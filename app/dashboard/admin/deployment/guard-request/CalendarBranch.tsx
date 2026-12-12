@@ -135,7 +135,7 @@ export default async function CalendarBranch({ detachmentId, daysAhead, type = n
 
       {/* Calendar-only scoping form. Native GET so the URL stays shareable.
           tab=calendar (and the filters the tabs keep) are preserved via hidden inputs. */}
-      <form method="get" className="flex flex-wrap items-end gap-3">
+      <form key={`${detachmentId ?? ''}:${daysAhead}`} method="get" className="flex flex-wrap items-end gap-3">
         {[...scopeParams.entries()].map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
         <div className="min-w-[240px] space-y-1">
           <Label className="text-xs uppercase tracking-wide font-bold text-muted-foreground">
@@ -154,7 +154,6 @@ export default async function CalendarBranch({ detachmentId, daysAhead, type = n
             Horizon
           </Label>
           <select
-            key={daysAhead}
             id="calendar-horizon"
             name="days"
             defaultValue={String(daysAhead)}

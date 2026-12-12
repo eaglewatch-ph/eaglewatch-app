@@ -15,7 +15,7 @@
 //     leave the JSON short or empty), and a shard that was RED without one failed row (Vitest's JSON success flag counts failed rows only, so an
 //     unhandled rejection or a crashed worker leaves every row 'passed'); the workflow writes each shard's own `Run unit tests` step outcome
 //     into its JSON as `ciOutcome`, and a shard without it is inconclusive too. Collection failures outside an affected plan, failed files outside it in an inconclusive pair, and red shards
-//     with no failed file are listed with their run link (a miss candidate must not shrink to a count).
+//     with no failed file (also those of the readable shards when another shard is missing or unusable) are listed with their run link (a miss candidate must not shrink to a count).
 //   - NOT-APPLICABLE: no plan and no results at all (a docs-only PR skips the suite; a run from before the shadow existed).
 // Complete pairs are reported as affected-candidate (the plan says `affected`: only these can show a miss) or full-fallback (the plan said
 // `full`) SEPARATELY, per plannerVersion: a planner change restarts the count toward the activation bar of TARGET_PAIRS complete
@@ -142,11 +142,12 @@ export function comparePair({ plan, shards, runId, attempt, later = [], shardCou
     }
     if (parsed.ciOutcome === 'failure' && !parsed.files.some((f) => f.failed)) red.push(`shard ${s}/${shardCount}`)
   }
-  if (firstReason) return inconclusive(firstReason)
   const rel = relative()
   const collection = files.filter((f) => f.collectionFailure).map((f) => rel(f.name)).sort()
-  const total = new Set(files.map((f) => rel(f.name))).size
   const outside = plan.mode === 'affected' ? collection.filter((t) => !plan.tests.includes(t)) : []
+  // a missing or unusable shard keeps its reason, but the readable shards' collection failures and red shards are miss candidates too: carried, not dropped
+  if (firstReason) return inconclusive(firstReason, { collectionFailures: collection, collectionOutsidePlan: outside, redWithoutFailedFile: red })
+  const total = new Set(files.map((f) => rel(f.name))).size
   if (collection.length) return inconclusive(`${collection.length} test file(s) failed to collect`, { collectionFailures: collection, collectionOutsidePlan: outside, redWithoutFailedFile: red, total })
   if (red.length) return inconclusive(`${red.join(' and ')} failed with no failed test file (an unhandled error or a crashed worker)`, { redWithoutFailedFile: red, total })
   // the two reports must hold the plan's whole test universe: a worker or setup failure can leave the JSON short, even empty

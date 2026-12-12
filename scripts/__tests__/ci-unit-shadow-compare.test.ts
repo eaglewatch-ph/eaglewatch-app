@@ -136,6 +136,20 @@ describe('comparePair', () => {
     expect(both).toMatchObject({ verdict: 'inconclusive', collectionFailures: ['lib/a.test.ts'], redWithoutFailedFile: ['shard 2/2'] })
   })
 
+  // A missing shard used to return before the readable shard's collection failures and red-without-failed-file status were read, so a miss
+  // candidate in the shard that did upload fell off the report.
+  it('a missing shard does not hide the readable shard\'s unplanned collection failure or its red-without-failed-file status', () => {
+    const p = plan('affected', ['lib/a.test.ts'], { counts: { universe: 3 } })
+    const collect = comparePair({ plan: p, shards: { 1: null, 2: shard(file('app/x.test.ts', 'failed', true)) } })
+    expect(collect).toMatchObject({ verdict: 'inconclusive', collectionFailures: ['app/x.test.ts'], collectionOutsidePlan: ['app/x.test.ts'] })
+    expect(collect.reason).toMatch(/shard 1\/2 are missing/)
+    const planned = comparePair({ plan: p, shards: { 1: null, 2: shard(file('lib/a.test.ts', 'failed', true)) } })
+    expect(planned).toMatchObject({ collectionFailures: ['lib/a.test.ts'], collectionOutsidePlan: [] })
+    const red = comparePair({ plan: p, shards: { 1: null, 2: redShard(file('lib/z.test.ts')) } })
+    expect(red).toMatchObject({ verdict: 'inconclusive', redWithoutFailedFile: ['shard 2/2'] })
+    expect(red.reason).toMatch(/shard 1\/2 are missing/)
+  })
+
   it('finds the repo root from the plan tests when the workspace is not recorded', () => {
     const r = comparePair({
       plan: plan('affected', ['lib/a.test.ts'], { meta: { runId: 77, runAttempt: 1 }, counts: { universe: 2 } }),
@@ -348,6 +362,65 @@ describe('collectPairs: a plan is paired with the SAME run attempt only', () => 
       },
     })
     expect(pairs[0]).toMatchObject({ key: '77:2', verdict: 'inconclusive', retry: true, failedOutsidePlan: ['app/x.test.ts'] })
+  })
+
+  // The retry override blanked collectionOutsidePlan and redWithoutFailedFile too, so a permanently corrupt artifact kept a readable shard's unplanned
+  // collection failure and red status off the report.
+  it('an unreadable artifact keeps the readable shard\'s unplanned collection failure and red status in the retry record', async () => {
+    const files: Record<string, unknown> = {
+      1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 3 }, meta: { runId: 77, runAttempt: 2, workspace: WS } }),
+      2: shard(file('app/x.test.ts', 'failed', true)),
+      4: redShard(file('lib/z.test.ts')),
+    }
+    const list = async () => [art(1, 'unit-plan-a2'), art(2, 'unit-results-a2-shard-1'), art(3, 'unit-results-a2-shard-2')]
+    const broken = (bad: number) => async (_id: number, a: { id: number }) => {
+      if (a.id === bad) throw new Error('truncated JSON')
+      return files[a.id === 3 ? 4 : a.id]
+    }
+    const collect = await collectPairs([run], { listArtifacts: list, fetchJson: broken(3) })
+    expect(collect[0]).toMatchObject({ key: '77:2', verdict: 'inconclusive', retry: true, misses: [], collectionFailures: [], collectionOutsidePlan: ['app/x.test.ts'] })
+    const red = await collectPairs([run], { listArtifacts: list, fetchJson: broken(2) })
+    expect(red[0]).toMatchObject({ retry: true, redWithoutFailedFile: ['shard 2/2'] })
+  })
+
+  // A run of a workflow with more shards than this comparer expects would read as a complete pair while a shard's failures sit in an artifact nobody opens.
+  it('a results artifact of a shard beyond the expected count makes the pair inconclusive (not retried), keeping the comparison\'s misses as triage items', async () => {
+    const files: Record<string, unknown> = {
+      1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 3 }, meta: { runId: 77, runAttempt: 2, workspace: WS } }),
+      2: shard(file('lib/a.test.ts')),
+      3: shard(file('app/x.test.ts', 'failed')),
+      4: shard(),
+      5: shard(file('lib/y.test.ts')),
+    }
+    const names = ['unit-plan-a2', 'unit-results-a2-shard-1', 'unit-results-a2-shard-2', 'unit-results-a2-shard-3', 'unit-results-a2-shard-4', 'unit-results-a2-shard-5']
+    const pairs = await collectPairsN([run], {
+      shardCount: 4,
+      listArtifacts: async () => names.map((n, i) => art(i + 1, n)),
+      fetchJson: async (_id: number, a: { id: number }) => files[a.id] ?? null,
+    })
+    expect(pairs[0]).toMatchObject({ key: '77:2', verdict: 'inconclusive', kind: null, misses: [], failedOutsidePlan: ['app/x.test.ts'] })
+    expect(pairs[0].reason).toMatch(/shard 5\b.*expected 4 shards/)
+    expect((pairs[0] as { retry?: boolean }).retry).toBeUndefined()
+  })
+
+  // A failed unplanned file that a rerun cleared (flaky) vanished from every report list once the extra shard made the pair inconclusive.
+  it('a rerun-cleared unplanned file stays listed for triage when a shard beyond the expected count makes the pair inconclusive', async () => {
+    const files: Record<string, unknown> = {
+      1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 4 } }),
+      2: shard(file('lib/a.test.ts')),
+      3: shard(file('app/x.test.ts', 'failed')),
+      4: shard(file('lib/z.test.ts')),
+      5: shard(file('lib/w.test.ts')),
+      6: shard(file('lib/y.test.ts')),
+      7: shard(file('app/x.test.ts')),
+    }
+    const names = ['unit-plan-a1', 'unit-results-a1-shard-1', 'unit-results-a1-shard-2', 'unit-results-a1-shard-3', 'unit-results-a1-shard-4', 'unit-results-a1-shard-5', 'unit-results-a2-shard-1']
+    const pairs = await collectPairsN([run], {
+      shardCount: 4,
+      listArtifacts: async () => names.map((n, i) => art(i + 1, n)),
+      fetchJson: async (_id: number, a: { id: number }) => files[a.id] ?? null,
+    })
+    expect(pairs.find((p) => p.key === '77:1')).toMatchObject({ verdict: 'inconclusive', kind: null, misses: [], flaky: [], failedOutsidePlan: ['app/x.test.ts'] })
   })
 
   it('a run with no artifacts is one not-applicable pair', async () => {

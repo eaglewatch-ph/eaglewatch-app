@@ -1,6 +1,6 @@
 {
   "base": "f6ce2e6afab17f7003c566946acb11556ffd94b5",
-  "count": 144,
+  "count": 143,
   "sites": [
     {
       "id": "app/(showcase)/dashboard/admin/showcase/preview/PublicPreviewPane.tsx:51:115",
@@ -809,12 +809,6 @@
     {
       "id": "components/guard-requests/records/RequestsRecordsTable.tsx:251:82",
       "valueText": "r.filed_at",
-      "preset": "medium",
-      "opts": {}
-    },
-    {
-      "id": "components/guard-requests/records/RequestsRecordsTable.tsx:260:84",
-      "valueText": "r.updated_at",
       "preset": "medium",
       "opts": {}
     },

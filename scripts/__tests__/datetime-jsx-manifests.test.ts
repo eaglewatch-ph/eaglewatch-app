@@ -9,7 +9,7 @@ import { verifyJsxManifest, phtElements, matchJsxSites, canon, writeJsxManifest,
 // (--jsx-c-verify) is a hand-run check; this test makes the same check part of every `vitest run`, so a later edit
 // that turns a recorded site back into formatPhtDateTime(…) text (or drops it) fails CI.
 const MANIFESTS: Array<[string, string, number]> = [
-  ['PR C record', JSX_MANIFEST_PATH, 144],
+  ['PR C record', JSX_MANIFEST_PATH, 143], // 144 until the supervisor portal's requests table dropped its false "Edited" timestamp (#55)
   ['PR D record', 'scripts/codemods/datetime-jsx-d.manifest.json', 11],
   ['PR E record', 'scripts/codemods/datetime-jsx-e.manifest.json', 27],
 ]

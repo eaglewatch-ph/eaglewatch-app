@@ -45,3 +45,4 @@ full record.
 - 2026-12-12 · #81 · Renewal address: a retried apply with an older city spelling is recognised as its own · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1245 runs (412 high)
 - 2026-12-12 · #91 · Spreadsheet downloads leave no empty tab; kiosk shows the blocked-lesson message · risk medium · rounds 2 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1246 runs (412 high)
 - 2026-12-12 · #86 · fix: shadow comparer keeps triage lists; queue-merge audit retries a failed read once · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1246 runs (412 high)
+- 2026-12-12 · #87 · Spreadsheet downloads leave no empty tab; kiosk lessons show a link when the tab is blocked · risk medium · rounds 3 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1246 runs (412 high)

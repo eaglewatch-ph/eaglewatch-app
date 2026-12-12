@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 // or its group header, if that group is collapsed — into view.
 const PATH = '/dashboard/reports/securityassistant/payroll'
 let pathname = PATH
-vi.mock('next/navigation', () => ({ usePathname: () => pathname }))
+vi.mock('next/navigation', () => ({ usePathname: () => pathname, useRouter: () => ({ prefetch: () => {} }) }))
 vi.mock('@/lib/settings/nav-open-groups-actions', () => ({ saveNavOpenGroups: async () => ({ ok: true }) }))
 
 import SidebarShell from '../SidebarShell'

@@ -1,9 +1,9 @@
 'use client'
 
-import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { TAP } from '@/lib/ui/tap-target'
 import { isFavouriteActive } from '@/lib/nav/favourite-match'
+import MenuLink from './MenuLink'
 import TabPendingIndicator from './TabPendingIndicator'
 import { navIcon } from './nav-icons'
 import { useFavourites } from './FavouritesProvider'
@@ -32,7 +32,7 @@ export default function FavouritesBlock() {
       {favourites.map((f) => {
         const active = isFavouriteActive(f.href, pathname, search)
         return (
-          <Link
+          <MenuLink
             key={f.href}
             href={f.href}
             title={f.label}
@@ -45,7 +45,7 @@ export default function FavouritesBlock() {
             <span className="w-5 h-5 flex-shrink-0">{navIcon(f.icon)}</span>
             <span className="flex-1 truncate">{f.label}</span>
             <TabPendingIndicator />
-          </Link>
+          </MenuLink>
         )
       })}
     </div>

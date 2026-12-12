@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/dashboard' }))
+vi.mock('next/navigation', () => ({ usePathname: () => '/dashboard', useRouter: () => ({ prefetch: () => {} }) }))
 vi.mock('../SignOutMenuItem', () => ({ default: () => <button type="submit">Sign out</button> }))
 
 import SidebarShell from '../SidebarShell'

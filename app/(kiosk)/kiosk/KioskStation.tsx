@@ -242,7 +242,7 @@ function KioskSessionBody({ sessionId }: { sessionId: string }) {
                   )}
                 </span>
                 {lessonNote?.lessonId === l.id && lessonNote.url && (
-                  <a className="w-full text-right text-sm underline" href={lessonNote.url} target="_blank" rel="noopener">Open lesson</a>
+                  <a className={cn(TAP_ALWAYS, 'inline-flex w-full items-center justify-end text-sm underline')} href={lessonNote.url} target="_blank" rel="noopener">Open lesson</a>
                 )}
                 {lessonNote?.lessonId === l.id && lessonNote.error && (
                   <p role="alert" className="w-full text-right text-sm text-red-600">{lessonNote.error}</p>

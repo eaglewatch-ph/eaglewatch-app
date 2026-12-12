@@ -18,3 +18,4 @@ full record.
 - 2026-12-12 · #46 · Security: glob 14 for advisory GHSA-qxr8-q827-836c (no Sentry or map upgrade) · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1104 runs (372 high)
 - 2026-12-12 · #37 · Day-off return proven after the middle request of a mixed chain is cancelled · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1105 runs (373 high)
 - 2026-12-12 · #47 · Access control: a slow save no longer closes the next account's sheet; steady import-preview test · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1105 runs (373 high)
+- 2026-12-12 · #43 · CI: run database, browser and unit tests on more machines at once · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1109 runs (374 high)

@@ -105,8 +105,9 @@ describe('runCronHealthWatchdog: escalation delivery before the stamp (#2208)', 
     expect(rpc).toHaveBeenCalledTimes(1)
     expect(stamp).toHaveBeenCalledTimes(1)
   })
-  it('group stamp function fails for another reason: counted as a failed stamp, no per-row fallback', async () => {
-    rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'permission denied' } })
+  // 42P01 / PGRST205 (a missing TABLE) must not count as the missing stamp FUNCTION: they would send the stamp to the non-atomic per-row fallback (PR #94 R1-B1).
+  it.each(['42501', '42P01', 'PGRST205'])('group stamp function fails for another reason (%s): counted as a failed stamp, no per-row fallback', async (code) => {
+    rpc.mockResolvedValue({ data: null, error: { code, message: 'stamp failed' } })
     const out = await runCronHealthWatchdog(sb)
     expect(out).toMatchObject({ escalated: 0, errors: ['escalation:job1'] })
     expect(stamp).not.toHaveBeenCalled()

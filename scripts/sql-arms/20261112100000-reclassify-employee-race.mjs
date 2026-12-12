@@ -20,6 +20,9 @@
 //   1  LOCK ORDER. holder: holds the store-group advisory lock (a store-group operation), uncommitted; arm: the RPC, seen waiting on
 //      the ADVISORY lock; a third session proves the arm holds NO employee row lock (FOR UPDATE NOWAIT succeeds); commit -> the RPC
 //      completes. CONTROL: the RPC that locks the employee row first holds it while it waits (NOWAIT fails 55P03).
+//   1p LOCK ORDER (login profile). holder: holds the selected login's profile row; arm: the RPC with that login selected, seen waiting on it; the
+//      NOWAIT probe proves the arm holds NO employee row; commit -> the RPC completes and rewrites the login. CONTROL: the profiles locked after the
+//      employee row hold it while they wait (55P03).
 //   2  DOUBLE CALL. holder: the RPC (guard -> sa), uncommitted; arm: the identical call, seen blocked; commit -> the arm gets
 //      reclassify_stale, one history row, one slot.   2b same with store groups OFF (the arm waits on the employee row instead).
 //      CONTROL: without the expected-type check the second caller is not told stale (the one-row assertion is the only thing left).
@@ -76,6 +79,12 @@ const BARRIER_KEY = 7112100001
 // control 1: the employee row first, the advisory lock after it (the order the repo contract forbids)
 const MIG_ROW_FIRST = payloadOf(mutate(mutate(MIG_LIVE, LOCK_BLOCK, '', 'the early lock block'),
   /  -- 2\. Expected-type compare-and-set/, `${lockText}\n  -- 2. Expected-type compare-and-set`, 'the compare-and-set anchor'))
+// control 1p: the selected login profiles locked AFTER the employee row (the order the accessibility filing's profiles-first lock cycles against)
+const PROFILE_LOCK = /  PERFORM 1\n     FROM public\.profiles p\n    WHERE p\.id = ANY \(SELECT DISTINCT a FROM unnest\(coalesce\(p_update_login_account_ids, '\{\}'::uuid\[\]\)\) AS a WHERE a IS NOT NULL\)\n    ORDER BY p\.id\n      FOR UPDATE;\n/
+const profileLockText = MIG_LIVE.match(PROFILE_LOCK)?.[0]
+if (!profileLockText) throw new Error('the login profile lock block of the live migration was not found')
+const MIG_PROFILES_AFTER_ROW = payloadOf(mutate(mutate(MIG_LIVE, PROFILE_LOCK, '', 'the early profile lock'),
+  /  -- 2\. Expected-type compare-and-set/, `${profileLockText}\n  -- 2. Expected-type compare-and-set`, 'the profile lock anchor'))
 // control 2: no stale check (the one-row UPDATE assertion is the only guard left)
 const MIG_NO_STALE = payloadOf(mutate(MIG_LIVE, /IF v_emp\.employee_type IS DISTINCT FROM p_expected_type THEN/, 'IF false THEN', 'the stale check'))
 // control 4: the detachment locked FOR SHARE (self-compatible), as before R1-B1
@@ -136,8 +145,15 @@ BEGIN
 END $f$;
 
 -- the statements the sessions send
-CREATE FUNCTION fx.rpc_sql(n int, p_from text, p_to text, p_det uuid DEFAULT NULL, p_title text DEFAULT NULL) RETURNS text LANGUAGE sql AS $f$
-  SELECT format('SELECT public.reclassify_employee(%L, %L, %L, ''race'', NULL, ''{}'', %L, %L)::text', fx.e(n), p_from, p_to, p_det, p_title) $f$;
+CREATE FUNCTION fx.rpc_sql(n int, p_from text, p_to text, p_det uuid DEFAULT NULL, p_title text DEFAULT NULL, p_logins uuid[] DEFAULT '{}') RETURNS text LANGUAGE sql AS $f$
+  SELECT format('SELECT public.reclassify_employee(%L, %L, %L, ''race'', NULL, %L::uuid[], %L, %L)::text', fx.e(n), p_from, p_to, p_logins, p_det, p_title) $f$;
+-- an employee of p_type whose login (profile id fx.e(1000 + n)) is linked through user_id
+CREATE FUNCTION fx.mk_login(n int, p_type text) RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+  PERFORM fx.mk(n, p_type);
+  INSERT INTO public.profiles (id) VALUES (fx.e(1000 + n));
+  UPDATE public.employees SET user_id = fx.e(1000 + n) WHERE id = fx.e(n);
+END $f$;
 CREATE FUNCTION fx.upd_type_sql(n int, p_type text) RETURNS text LANGUAGE sql AS $f$
   SELECT format('UPDATE public.employees SET employee_type = %L WHERE id = %L', p_type, fx.e(n)) $f$;
 
@@ -227,6 +243,18 @@ ${assert(`fx.waits_on_advisory('arm')`, 'race did not happen: the RPC is not wai
 CREATE TEMP TABLE probe_res AS SELECT fx.try_lock('probe', format('SELECT id::text FROM public.employees WHERE id = %L FOR UPDATE NOWAIT', fx.e(${n}))) AS r;
 SELECT fx.exec('holder', 'COMMIT');
 SELECT fx.finish('arm', 'a1');`
+
+// 1p: another transaction holds the SELECTED LOGIN PROFILE (the guard's accessibility filing locks profiles first); the RPC with that login selected
+// must wait on the profile holding NO employee row (profiles before the employee row, #3153)
+const schedule1p = (n) => `
+${open('holder', 'arm', 'probe')}
+SELECT fx.exec('holder', 'BEGIN');
+SELECT fx.call('holder', format('SELECT id::text FROM public.profiles WHERE id = %L FOR UPDATE', fx.e(1000 + ${n})));
+SELECT fx.send('arm', 'a1p', fx.rpc_sql(${n}, 'guard', 'sa', '${D1}'::uuid, NULL, ARRAY[fx.e(1000 + ${n})]));
+SELECT fx.wait_blocked('arm', 'holder');
+CREATE TEMP TABLE probe_res AS SELECT fx.try_lock('probe', format('SELECT id::text FROM public.employees WHERE id = %L FOR UPDATE NOWAIT', fx.e(${n}))) AS r;
+SELECT fx.exec('holder', 'COMMIT');
+SELECT fx.finish('arm', 'a1p');`
 
 // 2: a holder RPC (uncommitted) and the identical call behind it
 const schedule2 = (n) => `
@@ -351,6 +379,21 @@ SELECT fx.mk(2, 'guard', 'Supervisor');
 ${schedule1(2)}
 ${verdict(`(SELECT r FROM probe_res) = '55P03'`, 'lock order: the RPC held the employee row while waiting for the advisory lock', `(SELECT r FROM probe_res)`)}`,
       expectError: 'lock order: the RPC held the employee row while waiting for the advisory lock' },
+
+    { name: '1p. LOCK ORDER (login profile): the RPC with a login selected waits on the profile row held elsewhere and holds NO employee row while it waits; it then completes',
+      check: `
+SELECT fx.mk_login(21, 'guard');
+${schedule1p(21)}
+${assert(`(SELECT r FROM probe_res) = 'ok'`, 'profile lock order: the RPC held the employee row while waiting for the login profile')}
+${assert(`${out('a1p')} = 'ok' AND fx.etype(21) = 'sa' AND fx.nhist(21) = 1 AND (SELECT roles FROM public.profiles WHERE id = fx.e(1021)) <> '{}'`, 'profile lock order: the RPC must complete and rewrite the login after the holder commits')}`,
+      expect: 'pass' },
+    { name: '1p. LOCK ORDER (login profile) CONTROL: the RPC that locks the employee row before the profiles holds it while it waits for the profile (NOWAIT probe fails 55P03)',
+      payload: MIG_PROFILES_AFTER_ROW,
+      check: `
+SELECT fx.mk_login(22, 'guard');
+${schedule1p(22)}
+${verdict(`(SELECT r FROM probe_res) = '55P03'`, 'profile lock order: the RPC held the employee row while waiting for the login profile', `(SELECT r FROM probe_res)`)}`,
+      expectError: 'profile lock order: the RPC held the employee row while waiting for the login profile' },
 
     { name: '2. DOUBLE CALL (store groups on): the second identical call waits, then gets reclassify_stale; one history row, one slot',
       check: `

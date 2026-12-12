@@ -2128,16 +2128,20 @@ update public.licence_applied_ops set applied_txid = applied_txid - 1 where empl
 select is(pg_temp.evn(3052, 'borrow') || ':' || pg_temp.cpn(3052, 971) || ':' || pg_temp.cp(3052, 971, true) || ':' || pg_temp.dg(3052, 971), '1:ok:ok:ok', '#21 D10: releasing the middle request of a mixed chain leaves the last swap''s return proven (the released ledger owner''s evidence stands in for its posting and movement)');
 
 -- D10a (#21, the third shape is bound). The same release, three ways to use its evidence elsewhere: (date) the middle request B dated BEFORE the older consecutive C is denied as D9a is (the calendar order is read from the
--- evidence); (guard) the proof of B2 asked for another guard is denied; (another chain) a swap B3 that posts onto the same live row AFTER the release has no evidence of its own and is denied, while B2 of that chain is the
--- allowed control ('ok').
+-- evidence); (guard) the proof of D10's B2 asked for another guard is denied; (another chain) a swap B3 that posts onto the same live row AFTER the release has no evidence row of its own and is denied. Each denial has its
+-- own control in the same fixture: the one fact changed (the evidence's date; a copy of B2's evidence row for B3) turns the same call to 'ok', so the denial is that binding and nothing else.
 select pg_temp.mk(9001, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3900, 9001, -3, -2); select pg_temp.mkdo(3901, 9001, 'swap_day_off', -4); select pg_temp.mkdo(3902, 9001, 'swap_day_off', 0); select pg_temp.expire(9001);
 select pg_temp.rvq_on(3901, 9001, 'cancelled'); insert into t_x select 'd10a_rv1', v from rvq; select pg_temp.rvq_off();
 select pg_temp.mk(9002, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3903, 9002, -3, -2); select pg_temp.mkdo(3904, 9002, 'swap_day_off', -1); select pg_temp.mkdo(3905, 9002, 'swap_day_off', 0); select pg_temp.expire(9002);
 select pg_temp.rvq_on(3904, 9002, 'cancelled'); insert into t_x select 'd10a_rv2', v from rvq; select pg_temp.rvq_off();
 select pg_temp.mkdo(3906, 9002, 'swap_day_off', 0);
 update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id in (pg_temp.g(9001), pg_temp.g(9002));
-select is(pg_temp.evn(3902, 'borrow') || ':' || pg_temp.cpn(3902, 9001) || '|' || pg_temp.cpn(3905, 9002) || ':' || pg_temp.cpn(3905, 9001) || ':' || (select count(*)::int from public.guard_request_postings where request_id = pg_temp.q(3906)) || ':' || pg_temp.cpn(3906, 9002),
-  '1:NULL|ok:NULL:1:NULL', '#21 D10a: the middle-release evidence is not used for a middle request dated before the older day-off, for another guard, or for a swap posted after the release (control: B2 is ok)');
+insert into t_x values ('d10a_date', pg_temp.evn(3902, 'borrow') || ':' || pg_temp.cpn(3902, 9001)), ('d10a_guard', pg_temp.cpn(3052, 9001) || ':' || (select count(*)::int from public.guard_request_postings where request_id = pg_temp.q(3906))), ('d10a_b3', pg_temp.cpn(3906, 9002));
+update public.licence_dayoff_released_lenders set lender_start_date = pg_temp.d(-1) where survivor_request_id = pg_temp.q(3902);
+insert into public.licence_dayoff_released_lenders (shape, employee_id, lender_request_id, lender_movement_id, ledger_op_id, lender_start_date, survivor_request_id, survivor_movement_id)
+  select shape, employee_id, lender_request_id, lender_movement_id, ledger_op_id, lender_start_date, pg_temp.q(3906), pg_temp.mvof(3906) from public.licence_dayoff_released_lenders where survivor_request_id = pg_temp.q(3905);
+select is((select v from t_x where k = 'd10a_date') || ':' || pg_temp.cpn(3902, 9001) || '|' || (select v from t_x where k = 'd10a_guard') || '|' || (select v from t_x where k = 'd10a_b3') || ':' || pg_temp.cpn(3906, 9002),
+  '1:NULL:ok|NULL:1|NULL:ok', '#21 D10a: the middle-release evidence is not used for a middle request dated before the older day-off, for another guard, or for a swap posted after the release (each control: the one fact set right turns the call ok)');
 
 -- D11 (R1-B1: the retained lender / predecessor movement is read at use time). A status-only release (the owner UPDATE; the restricted admin's undo of E3) keeps the lender's movement, so the evidence names a movement
 -- that can still change. Allow (control before each step): E3 and D9 above are the 'ok' side (a retained live movement). Deny: a Deployment editor then cancels, un-applies or re-assigns the retained movement while the

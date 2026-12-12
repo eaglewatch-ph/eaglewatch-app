@@ -170,11 +170,11 @@ BEGIN
    WHERE extract(day FROM q.start_date) IN (1, 16) AND q.start_date >= date '2026-05-01'
      AND (d.submitted_at IS NOT NULL OR d.review_status <> 'pending')
      AND d.sa_id IS DISTINCT FROM v_sa   -- never the target SA itself (rows 7 / 19 need a settled SA distinct from it)
-   -- an SA with an active non-admin sa login of its own (primary or linked) first: rows 7 / 19 act as that login (the free-login fallback below finds none on production)
-   ORDER BY q.start_date DESC,
-            EXISTS (SELECT 1 FROM public.profiles p WHERE p.status = 'active' AND 'sa' = ANY (p.roles) AND NOT (p.roles && v_tier)
+   -- an SA with an active non-admin sa login of its own (primary or linked) first, whatever its period: rows 7 / 19 act as that login (the free-login fallback
+   -- below finds none on production), so an older settled SA with a login beats a newer one without; then the latest period, then the lowest sa_id
+   ORDER BY EXISTS (SELECT 1 FROM public.profiles p WHERE p.status = 'active' AND 'sa' = ANY (p.roles) AND NOT (p.roles && v_tier)
                        AND (p.id = e.user_id OR p.id = ANY (e.linked_user_ids))) DESC,
-            d.sa_id LIMIT 1;
+            q.start_date DESC, d.sa_id LIMIT 1;
   v_settled_by := coalesce(v_settled_by, v_admin);
 
   -- ============ 0a-0e: preconditions (asserted, not assumed) =========================================

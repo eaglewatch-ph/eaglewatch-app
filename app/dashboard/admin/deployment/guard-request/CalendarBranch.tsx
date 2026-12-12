@@ -10,11 +10,18 @@
 // rewrite dropped the standalone CalendarTab. Replaces the placeholder
 // added by Task 4.7 with the real interactive grid.
 
+import Link from 'next/link'
+import { TriangleAlert } from 'lucide-react'
 import { getDetachmentById } from '@/lib/detachment-search'
+import { Button } from '@/components/ui/button'
+import { Panel } from '@/components/ui/panel'
+import { EmptyState } from '@/components/ui/empty-state'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Label } from '@/components/ui/label'
 import DetachmentPicker from '@/components/pickers/DetachmentPicker'
 import CalendarTab from '@/components/admin/queue-page/CalendarTab'
 import type { CalendarBar, CalendarTabConfig } from '@/components/admin/queue-page/types'
-import { getCalendarData } from './calendar-data'
+import { CALENDAR_CAP, getCalendarData } from './calendar-data'
 import { REQUEST_TYPE_LABEL } from '@/lib/guard-requests/types'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -37,13 +44,17 @@ const TYPE_LABEL: Record<string, string> = {
 type Props = {
   detachmentId: string | null
   daysAhead: number
+  /** The list's request-type filter (?type=), applied to the calendar too. */
+  type?: string | null
+  /** Params the calendar does not use but the tabs keep (?q=, ?per_page=): carried through the scoping form. */
+  carry?: Record<string, string>
 }
 
 type BarWithKind = CalendarBar & { kind: string }
 
-export default async function CalendarBranch({ detachmentId, daysAhead }: Props) {
+export default async function CalendarBranch({ detachmentId, daysAhead, type = null, carry = {} }: Props) {
   const [data, detRow] = await Promise.all([
-    getCalendarData(detachmentId, daysAhead),
+    getCalendarData(detachmentId, daysAhead, type),
     detachmentId ? getDetachmentById(detachmentId) : Promise.resolve(null),
   ])
 
@@ -69,7 +80,7 @@ export default async function CalendarBranch({ detachmentId, daysAhead }: Props)
       // Transfer rows have null end_date — render as single-day point bar.
       endIso: b.end_date ?? b.start_date,
       label: `${TYPE_LABEL[b.request_type] ?? b.request_type}${b.reason ? ` — ${b.reason}` : ''}`,
-      toneClass: TYPE_TONE[b.request_type] ?? 'bg-gray-400',
+      toneClass: TYPE_TONE[b.request_type] ?? 'bg-muted-foreground',
       kind: b.request_type,
       priority: b.request_type === 'transfer' ? 1 : 0, // transfer wins overlap
     })),
@@ -100,21 +111,36 @@ export default async function CalendarBranch({ detachmentId, daysAhead }: Props)
     { id: 'transfer',            label: `Transfer (${counts.transfer})`,                toneClass: TYPE_TONE.transfer },
   ]
 
+  const scopeParams = new URLSearchParams({ tab: 'calendar', ...carry })
+  if (type) scopeParams.set('type', type)
+  const allTypesParams = new URLSearchParams({ tab: 'calendar', ...carry })
+  if (detachmentId) allTypesParams.set('det', detachmentId)
+  if (daysAhead !== 30) allTypesParams.set('days', String(daysAhead))
+
   return (
-    <div className="mt-2">
-      <p className="text-sm text-gray-600 mb-4">
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
         Approved leave + transfers over the next {daysAhead} days. Pending
         requests are not shown — review them on the Queue tab.
       </p>
 
+      {type && (
+        <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <span>Showing {TYPE_LABEL[type] ?? type} only.</span>
+          <Button variant="outline" asChild className={TAP_MD}>
+            <Link href={`?${allTypesParams.toString()}`} className={TAP_MD}>Show all types</Link>
+          </Button>
+        </div>
+      )}
+
       {/* Calendar-only scoping form. Native GET so the URL stays shareable.
-          tab=calendar is preserved via the hidden input. */}
-      <form method="get" className="flex flex-wrap items-end gap-3 mb-4">
-        <input type="hidden" name="tab" value="calendar" />
-        <div className="min-w-[240px]">
-          <label className="block text-[11px] uppercase tracking-wide font-bold text-gray-600 mb-1">
+          tab=calendar (and the filters the tabs keep) are preserved via hidden inputs. */}
+      <form key={`${detachmentId ?? ''}:${daysAhead}`} method="get" className="flex flex-wrap items-end gap-3">
+        {[...scopeParams.entries()].map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
+        <div className="min-w-[240px] space-y-1">
+          <Label className="text-xs uppercase tracking-wide font-bold text-muted-foreground">
             Detachment
-          </label>
+          </Label>
           <DetachmentPicker
             name="det"
             defaultValue={detachmentId ?? ''}
@@ -123,15 +149,15 @@ export default async function CalendarBranch({ detachmentId, daysAhead }: Props)
             placeholder="All detachments"
           />
         </div>
-        <div>
-          <label htmlFor="calendar-horizon" className="block text-[11px] uppercase tracking-wide font-bold text-gray-600 mb-1">
+        <div className="space-y-1">
+          <Label htmlFor="calendar-horizon" className="text-xs uppercase tracking-wide font-bold text-muted-foreground">
             Horizon
-          </label>
+          </Label>
           <select
             id="calendar-horizon"
             name="days"
             defaultValue={String(daysAhead)}
-            className={cn(TAP_SELECT_MD, 'rounded border-gray-300 text-base md:text-sm')}
+            className={cn(TAP_SELECT_MD, 'rounded border border-input bg-background px-2 text-base md:text-sm')}
           >
             <option value="7">7 days</option>
             <option value="14">14 days</option>
@@ -139,35 +165,36 @@ export default async function CalendarBranch({ detachmentId, daysAhead }: Props)
             <option value="60">60 days</option>
           </select>
         </div>
-        <button
-          type="submit"
-          className={cn(TAP_MD, 'rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700')}
-        >
-          Apply
-        </button>
+        <Button type="submit" className={TAP_MD}>Apply</Button>
         {(detachmentId || daysAhead !== 30) && (
-          <a
-            href="/dashboard/admin/deployment/guard-request?tab=calendar"
-            className={cn(TAP_MD, 'inline-flex items-center md:inline rounded border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50')}
-          >
-            Clear
-          </a>
+          <Button variant="outline" asChild className={TAP_MD}>
+            <Link href={`/dashboard/admin/deployment/guard-request?${scopeParams.toString()}`} className={TAP_MD}>Clear</Link>
+          </Button>
         )}
       </form>
 
-      <div className="mb-2 text-xs text-gray-500">
+      {data.truncated && (
+        <Alert role="status" className="flex items-center gap-3 border-warning-border bg-warning-surface text-warning-fg-strong">
+          <TriangleAlert aria-hidden="true" />
+          <AlertDescription className="min-w-0 flex-1 break-words text-warning-fg-strong">
+            Showing the first {CALENDAR_CAP} approved requests (earliest start dates). Pick a detachment or a shorter horizon to see the rest.
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <div className="text-xs text-muted-foreground">
         {data.rows.length} guard{data.rows.length === 1 ? '' : 's'} · {totalBars} bar{totalBars === 1 ? '' : 's'}
       </div>
 
       {/* Mobile hint — grid scrolls horizontally on small screens. */}
-      <p className="md:hidden mb-2 text-[11px] text-gray-500 italic">
+      <p className="md:hidden text-xs text-muted-foreground italic">
         Tip: scroll horizontally to see the full {daysAhead}-day window.
       </p>
 
       {data.rows.length === 0 ? (
-        <div className="rounded-lg border border-gray-200 bg-white px-6 py-8 text-center text-sm text-gray-500">
-          No approved leave or transfers in this {daysAhead}-day horizon.
-        </div>
+        <Panel>
+          <EmptyState kind="nothing-yet" message={`No approved leave or transfers in this ${daysAhead}-day horizon.`} />
+        </Panel>
       ) : (
         <CalendarTab config={config} chips={chips} />
       )}

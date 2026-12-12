@@ -177,7 +177,7 @@ export default function RequestsFilterBar({
               onChange={(e) => qField.setDraft(e.target.value)}
               placeholder="e.g. Pelarta or 14010"
               className={cn(
-                'w-full pl-9 pr-9 py-2 text-base md:text-sm border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500',
+                'w-full pl-9 pr-9 py-2 text-base md:text-sm border border-gray-300 rounded-md bg-white focus:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
                 TAP_MD
               )}
             />

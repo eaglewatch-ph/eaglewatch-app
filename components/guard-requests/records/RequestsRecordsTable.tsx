@@ -163,7 +163,7 @@ export default function RequestsRecordsTable({
                         <tr
                           id={`req-row-${r.id}`}
                           className={cn(
-                            `group hover:bg-gray-50 align-top cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${isExpanded ? 'bg-blue-50/30' : ''}`,
+                            `group hover:bg-gray-50 align-top cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50 ${isExpanded ? 'bg-blue-50/30' : ''}`,
                             TAP_ROW_MD
                           )}
                           tabIndex={0}
@@ -383,7 +383,7 @@ function RequestCard({
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded((v) => !v) }
         }}
         className={cn(
-          'flex items-start gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 rounded',
+          'flex items-start gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 rounded',
           TAP_MD
         )}
       >

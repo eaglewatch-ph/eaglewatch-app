@@ -10,6 +10,9 @@ const h = vi.hoisted(() => ({
   remove: vi.fn(async () => ({ error: null })),
   // the service-role read of dmc_documents.pdf_path the upload cleanup makes before removing
   refRead: { data: null as null | { id: string }, error: null as null | { message: string } },
+  // which table and which pdf_path that read asked for
+  refFrom: vi.fn(),
+  refEq: vi.fn(),
   period: { start_date: '2026-09-16', end_date: '2026-09-30' } as null | { start_date: string; end_date: string },
   periodLockState: vi.fn(async (): Promise<string> => 'closed'),
   buildDmcProps: vi.fn(),
@@ -52,8 +55,9 @@ vi.mock('@/lib/supabase/server', () => ({
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     storage: { from: () => ({ upload: h.upload, remove: h.remove }) },
-    from: () => {
-      const q: any = { select: () => q, eq: () => q, limit: () => q, maybeSingle: async () => h.refRead }
+    from: (table: string) => {
+      h.refFrom(table)
+      const q: any = { select: () => q, eq: (col: string, val: unknown) => { h.refEq(col, val); return q }, limit: () => q, maybeSingle: async () => h.refRead }
       return q
     },
   }),
@@ -279,6 +283,11 @@ describe('generateDmc — the one-step save keeps the batch the dates came from 
     expect(h.remove).toHaveBeenCalledTimes(1)
     expect(refreshBeyondSupplement).not.toHaveBeenCalled()
     expect(logAuditEvent).not.toHaveBeenCalled()
+    // the reference read asked dmc_documents.pdf_path about the very key that was uploaded and then removed
+    const key = (upload.mock.calls[0] as unknown as [string])[0]
+    expect(h.refFrom).toHaveBeenCalledWith('dmc_documents')
+    expect(h.refEq).toHaveBeenCalledWith('pdf_path', key)
+    expect(h.remove).toHaveBeenCalledWith([key])
   })
 
   // The failure caught (R5-B1): a refused save other than a stale one (a live sheet of the key already exists) leaves its uploaded PDF in storage with no document,
@@ -298,6 +307,8 @@ describe('generateDmc — the one-step save keeps the batch the dates came from 
     const r = await generateDmc({ ...INPUT, periodType: 'payroll' })
     expect(r.ok).toBe(false)
     expect(h.remove).not.toHaveBeenCalled()
+    expect(h.refFrom).toHaveBeenCalledWith('dmc_documents')
+    expect(h.refEq).toHaveBeenCalledWith('pdf_path', (upload.mock.calls[0] as unknown as [string])[0])
   })
 
   // The failure caught: when the reference check itself fails, guessing "unreferenced" deletes a committed sheet's PDF.

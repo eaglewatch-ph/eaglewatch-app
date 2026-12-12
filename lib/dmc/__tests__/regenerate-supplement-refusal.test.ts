@@ -13,6 +13,9 @@ const h = vi.hoisted(() => ({
   remove: vi.fn(async () => ({ error: null })),
   // the service-role read of dmc_documents.pdf_path the upload cleanup makes before removing
   refRead: { data: null as null | { id: string }, error: null as null | { message: string } },
+  // which table and which pdf_path that read asked for
+  refFrom: vi.fn(),
+  refEq: vi.fn(),
   refreshBeyondSupplement: vi.fn(),
   logAuditEvent: vi.fn(async () => {}),
   update: vi.fn(),
@@ -48,8 +51,9 @@ vi.mock('@/lib/supabase/server', () => ({
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     storage: { from: () => ({ upload: h.upload, remove: h.remove }) },
-    from: () => {
-      const q: any = { select: () => q, eq: () => q, limit: () => q, maybeSingle: async () => h.refRead }
+    from: (table: string) => {
+      h.refFrom(table)
+      const q: any = { select: () => q, eq: (col: string, val: unknown) => { h.refEq(col, val); return q }, limit: () => q, maybeSingle: async () => h.refRead }
       return q
     },
   }),
@@ -200,6 +204,9 @@ describe('regenerateDmc — render and upload come BEFORE the document is voided
     expect(r).toEqual({ ok: false, error: expect.stringContaining('replaced by a newer version') })
     expect(remove).toHaveBeenCalledTimes(1)
     expect(remove).toHaveBeenCalledWith([(upload.mock.calls[0] as unknown as [string])[0]])
+    // the reference read asked dmc_documents.pdf_path about that same uploaded key
+    expect(h.refFrom).toHaveBeenCalledWith('dmc_documents')
+    expect(h.refEq).toHaveBeenCalledWith('pdf_path', (upload.mock.calls[0] as unknown as [string])[0])
   })
 
   // The failure caught: a stale refusal deletes the PDF when another call already committed a sheet row pointing at the same path.

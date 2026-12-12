@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useState, useTransition } from 'react'
+import { useEffect, useId, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import LostPhotoNote, { type PhotoLostReason } from '@/components/reports/LostPhotoNote'
@@ -29,6 +29,7 @@ import type { SoundoffSummary, DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
 import type { DtrCellSoundoffsInput } from '@/lib/dmc/soundoff-summary-action'
 import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { OWN_DTR_RECORD_NOTICE, isOwnDtrCell } from '@/lib/dtr/own-record-text'
+import { isTopFocusTrap, useFocusTrap } from '@/lib/use-focus-trap'
 export type { SoundoffSummary }
 
 /** Which page's server gate loadDtrCellSoundoffs applies (see lib/dmc/soundoff-summary-action.ts). */
@@ -264,6 +265,26 @@ export default function SoundoffCellCard({
   const [isPending, startTransition] = useTransition()
   // A failed load asks the grid to repaint on close (a sound-off deleted elsewhere cannot be fixed by Retry).
   const closeRefresh = dirty || remote.phase === 'error'
+  // Dialog landmarks, focus trap and Escape follow DarConflictPanel: Escape takes the same path as the Close button, is ignored while a write is in flight,
+  // and is ignored when it already dismissed a delete confirmation above this card (those are not traps, so e.defaultPrevented says so).
+  const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useFocusTrap(true, dialogRef)
+  const pendingRef = useRef(isPending)
+  const closeRef = useRef<() => void>(() => {})
+  useEffect(() => {
+    pendingRef.current = isPending
+    closeRef.current = () => onClose(closeRefresh)
+  })
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented || pendingRef.current) return
+      if (!isTopFocusTrap(dialogRef.current)) return
+      closeRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   // Two independent confirms. The sound-off id is captured when Delete is clicked (not read from
   // the active tab at confirm time) and kept after close so the copy never blanks mid-animation.
   const [deleteSoundoffOpen, setDeleteSoundoffOpen] = useState(false)
@@ -438,14 +459,15 @@ export default function SoundoffCellCard({
       onClick={() => onClose(closeRefresh)}
     >
       <div
-        className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto"
+        ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
+        className="bg-white outline-none rounded-xl shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="px-6 py-4 border-b border-gray-200">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-gray-900">{target.guardName}</h2>
+              <h2 id={titleId} className="text-lg font-semibold text-gray-900">{target.guardName}</h2>
               <p className="text-sm text-gray-500 mt-0.5">
                 {target.workDate} · {target.detachmentName}
               </p>

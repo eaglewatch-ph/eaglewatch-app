@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useId, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
@@ -12,6 +12,7 @@ import { editDtrEntry, createDtrEntry, confirmDtrEntry, unconfirmDtrEntry, delet
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
 import { OWN_DTR_RECORD_NOTICE } from '@/lib/dtr/own-record-text'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
+import { isTopFocusTrap, useFocusTrap } from '@/lib/use-focus-trap'
 
 export type ReasonCode =
   | 'no_soundoff_submitted'
@@ -90,6 +91,27 @@ export default function EditCellModal({
   const [error, setError] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
   const [deleteOpen, setDeleteOpen] = useState(false)
+
+  // Dialog landmarks, focus trap and Escape follow DarConflictPanel: Escape takes the same pure-close path as Close / Cancel, is ignored while a write is in
+  // flight, and is ignored when it already dismissed the delete confirmation above this modal (that one is not a trap, so e.defaultPrevented says so).
+  const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useFocusTrap(true, dialogRef)
+  const pendingRef = useRef(isPending)
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    pendingRef.current = isPending
+    onCloseRef.current = onClose
+  })
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented || pendingRef.current) return
+      if (!isTopFocusTrap(dialogRef.current)) return
+      onCloseRef.current(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
 
   // The confirmed delete. isPending (the modal's one transition) covers it: every action button
   // here is disabled while it runs, so the dialog can only open while nothing is in flight.
@@ -179,9 +201,12 @@ export default function EditCellModal({
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         onClick={() => onClose(false)}
       >
-        <div className="bg-white rounded-xl shadow-xl w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+        <div
+          ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
+          className="bg-white outline-none rounded-xl shadow-xl w-full max-w-lg" onClick={(e) => e.stopPropagation()}
+        >
           <div className="px-6 py-4 border-b border-border">
-            <h2 className="text-lg font-semibold text-foreground">{target.mode === 'create' ? 'Add missing DTR entry' : 'DTR entry'}</h2>
+            <h2 id={titleId} className="text-lg font-semibold text-foreground">{target.mode === 'create' ? 'Add missing DTR entry' : 'DTR entry'}</h2>
             <p className="text-sm text-muted-foreground mt-1">{target.guardName} · {target.workDate}</p>
           </div>
           <p className="px-6 py-4 text-sm text-muted-foreground">{OWN_DTR_RECORD_NOTICE}</p>
@@ -206,12 +231,13 @@ export default function EditCellModal({
       onClick={() => onClose(false)}
     >
       <div
-        className="bg-white rounded-xl shadow-xl w-full max-w-lg"
+        ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
+        className="bg-white outline-none rounded-xl shadow-xl w-full max-w-lg"
         onClick={(e) => e.stopPropagation()}
       >
         <form onSubmit={handleSubmit}>
           <div className="px-6 py-4 border-b border-gray-200">
-            <h2 className="text-lg font-semibold text-gray-900">
+            <h2 id={titleId} className="text-lg font-semibold text-gray-900">
               {target.mode === 'create' ? 'Add missing DTR entry' : 'Edit DTR entry'}
             </h2>
             <p className="text-sm text-gray-500 mt-1">

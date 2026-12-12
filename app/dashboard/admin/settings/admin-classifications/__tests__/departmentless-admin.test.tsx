@@ -157,6 +157,25 @@ describe('UsersTab (Settings > Access control)', () => {
       expect(screen.getByRole('switch', { name: /department manager/i })).toBeInTheDocument()
     })
 
+    // Catches (#48): the first save's late success called the dismissed sheet's close handler, and the ids matched because the SAME account was
+    // reopened, so it closed the new sheet and discarded the edit made there.
+    it("a late success for a dismissed sheet does not close the same account's reopened sheet", async () => {
+      const late = deferred<unknown>()
+      setUserAdminRoles.mockReturnValueOnce(late.promise)
+      two()
+      edit('Tavun Pelio')
+      saveDeptMgr()
+      await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(1))
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('switch', { name: /department manager/i })).toBeNull())
+      edit('Tavun Pelio')
+      fireEvent.click(screen.getByRole('switch', { name: /department manager/i }))
+      expect(screen.getByRole('switch', { name: /department manager/i })).toBeChecked()
+      await act(async () => { late.resolve({ ok: true }) })
+      await settleProbes()
+      expect(screen.getByRole('switch', { name: /department manager/i })).toBeChecked()
+    })
+
     it('a success while still on the same account closes the sheet', async () => {
       two()
       edit('Tavun Pelio')

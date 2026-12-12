@@ -383,6 +383,26 @@ describe('collectPairs: a plan is paired with the SAME run attempt only', () => 
     expect(red[0]).toMatchObject({ retry: true, redWithoutFailedFile: ['shard 2/2'] })
   })
 
+  // A run of a workflow with more shards than this comparer expects would read as a complete pair while a shard's failures sit in an artifact nobody opens.
+  it('a results artifact of a shard beyond the expected count makes the pair inconclusive (not retried), keeping the comparison\'s misses as triage items', async () => {
+    const files: Record<string, unknown> = {
+      1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 3 }, meta: { runId: 77, runAttempt: 2, workspace: WS } }),
+      2: shard(file('lib/a.test.ts')),
+      3: shard(file('app/x.test.ts', 'failed')),
+      4: shard(),
+      5: shard(file('lib/y.test.ts')),
+    }
+    const names = ['unit-plan-a2', 'unit-results-a2-shard-1', 'unit-results-a2-shard-2', 'unit-results-a2-shard-3', 'unit-results-a2-shard-4', 'unit-results-a2-shard-5']
+    const pairs = await collectPairsN([run], {
+      shardCount: 4,
+      listArtifacts: async () => names.map((n, i) => art(i + 1, n)),
+      fetchJson: async (_id: number, a: { id: number }) => files[a.id] ?? null,
+    })
+    expect(pairs[0]).toMatchObject({ key: '77:2', verdict: 'inconclusive', kind: null, misses: [], failedOutsidePlan: ['app/x.test.ts'] })
+    expect(pairs[0].reason).toMatch(/shard 5\b.*expected 4 shards/)
+    expect((pairs[0] as { retry?: boolean }).retry).toBeUndefined()
+  })
+
   it('a run with no artifacts is one not-applicable pair', async () => {
     const pairs = await collectPairs([run], { listArtifacts: async () => [], fetchJson: async () => null })
     expect(pairs.map((p) => [p.key, p.verdict])).toEqual([['77:2', 'not-applicable']])

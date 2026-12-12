@@ -7,7 +7,8 @@
 //
 // Read-only on GitHub (the runs list, the artifacts list, artifact downloads) and writes only its own report. `--previous` is the report of
 // the last night: its pairs are kept (artifacts expire after 14 days, the bar needs >= 150 pairs), so the count accumulates; only a pair whose
-// artifacts were listed but could not be read (`retry`) is fetched again. Exits 0
+// artifacts were listed but could not be read (`retry`) is fetched again. A results artifact of a shard beyond the expected count makes its pair
+// inconclusive (its failures would go unread). Exits 0
 // whenever it could write a report, 1 when it could not list the runs at all or `--previous` is unreadable (a red nightly then says the shadow
 // is blind, or that it would have reset the accumulated pairs).
 
@@ -97,6 +98,19 @@ export async function collectPairs(runs, { listArtifacts, fetchJson, shardCount 
           later.push({ attempt: n, shards: l.shards })
         }
         if (later.length) compared = comparePair({ plan, shards, runId: run.id, attempt, later, shardCount })
+      }
+      // a results artifact of a shard outside 1..shardCount (a workflow with more shards than this comparer reads) is never opened: its failures would be
+      // lost, so the pair cannot be complete. Final (not retried); the comparison's misses move to failedOutsidePlan so they stay listed for triage.
+      const outOfRange = Object.keys(entry.shards).map(Number).filter((n) => n < 1 || n > shardCount).sort((a, b) => a - b)
+      if (outOfRange.length && !unreadable) {
+        compared = {
+          ...compared,
+          verdict: 'inconclusive',
+          kind: null,
+          reason: `results of shard ${outOfRange.join(', ')} exist, outside the expected ${shardCount} shards (the workflow has more shards than this comparer reads)`,
+          misses: [],
+          failedOutsidePlan: [...new Set([...compared.failedOutsidePlan, ...compared.misses])].sort(),
+        }
       }
       pairs.push({
         key: `${run.id}:${attempt}`,

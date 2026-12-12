@@ -23,7 +23,7 @@ import { exportColumns, exportFilename } from '../export-loader'
 import type { EmployeeRow } from './employee-config'
 import type { EmployeeStatus, EmployeeType } from '@/types/master-lists'
 import { getOpenArrivalOverlay } from '@/lib/deployment-soundoff/overlay'
-import { selectInChunks, selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { selectInChunks, selectInChunksStrict, selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { listFlaggedEmployeeIds, isRehireContext } from '@/lib/awol/rehire-flag'
 import { listExpiredMedicalIds } from '@/lib/medical/expiry-flag'
@@ -292,7 +292,7 @@ export default async function EmployeesListPage({
     // all 11k wide rows). Identical result, ~400 ms cheaper per load.
     const [rowsRead, countRead] = await Promise.all([dq, cq])
     if (rowsRead.error || countRead.error) {
-      console.error('[employees-list] section read failed', { sectionId, code: (rowsRead.error ?? countRead.error).code })
+      console.error('[employees-list] section read failed', { section: sectionId, code: (rowsRead.error ?? countRead.error).code })
     }
     return sectionFromReads<RawRow>(sectionId, page, rowsRead, countRead, toRow)
   }
@@ -351,7 +351,12 @@ export default async function EmployeesListPage({
       console.error('[employees-list] bulk-eligible count read failed', { code: becError.code })
       return null
     }
-    return bec ?? 0
+    // A missing exact count with no error is unavailable too, never a successful 0.
+    if (bec == null) {
+      console.error('[employees-list] bulk-eligible count missing')
+      return null
+    }
+    return bec
   }
 
   // Builds the shared cohort array when a cohort facet is on: fetch the matching
@@ -375,10 +380,17 @@ export default async function EmployeesListPage({
       const [seed, ...rest] = [...present].sort((a, b) => a.size - b.size)
       facetIds = [...seed].filter((id) => rest.every((s) => s.has(id)))
     }
-    const rows = await selectInChunks<RawRow>(
-      facetIds,
-      (chunk) => applyFilters(dataQuery()).in('id', chunk),
-    )
+    // Strict: a failed employee chunk must mark the sections failed, not leave a short or empty list.
+    let rows: RawRow[] = []
+    try {
+      rows = await selectInChunksStrict<RawRow>(
+        facetIds,
+        (chunk) => applyFilters(dataQuery()).in('id', chunk),
+      )
+    } catch {
+      console.error('[employees-list] facet employee read failed')
+      facetFailed = true
+    }
     if (sort?.key === 'experience') {
       // rows is bounded (flagged ids only) — a second chunked lookup against
       // v_guard_experience_days for just this sort comparison is cheap and does

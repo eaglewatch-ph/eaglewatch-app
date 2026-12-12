@@ -11,6 +11,9 @@ describe('employees list section shaping', () => {
     expect(rowsErr).toMatchObject({ loadFailed: true, rows: [], totalRows: 0 })
     const countErr = sectionFromReads('all', 2, { data: [{ id: 'a' }] }, { count: null, error: { code: '57014' } }, toRow)
     expect(countErr).toMatchObject({ loadFailed: true, rows: [], totalRows: 0, page: 2 })
+    // A reply with rows but no count and no error must not become a successful "0" that hides the rows.
+    const noCount = sectionFromReads('all', 1, { data: [{ id: 'a' }], error: null }, { count: null, error: null }, toRow)
+    expect(noCount).toMatchObject({ loadFailed: true, rows: [], totalRows: 0 })
   })
 
   it('allow: healthy reads give the rows and the total, with no loadFailed flag', () => {

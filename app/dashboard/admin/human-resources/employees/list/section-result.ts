@@ -9,7 +9,7 @@ export type ListSection = {
   loadFailed?: boolean
 }
 
-/** Shapes one section from its rows read and head-count read. Either read failing fails the section: an empty table with "0" would read as "no employees match". */
+/** Shapes one section from its rows read and head-count read. Either read failing, or a missing exact count, fails the section: an empty table with "0" would read as "no employees match". */
 export function sectionFromReads<R>(
   sectionId: string,
   page: number,
@@ -17,8 +17,8 @@ export function sectionFromReads<R>(
   countRead: { count: number | null; error?: unknown },
   toRow: (r: R) => EmployeeRow,
 ): ListSection {
-  if (rowsRead.error || countRead.error) return { sectionId, rows: [], totalRows: 0, page, loadFailed: true }
-  return { sectionId, rows: (rowsRead.data ?? []).map(toRow), totalRows: countRead.count ?? 0, page }
+  if (rowsRead.error || countRead.error || countRead.count == null) return { sectionId, rows: [], totalRows: 0, page, loadFailed: true }
+  return { sectionId, rows: (rowsRead.data ?? []).map(toRow), totalRows: countRead.count, page }
 }
 
 /** Every section marked failed (a cohort facet whose loader failed): fail closed, never over-inclusive, and never a silent empty list. */

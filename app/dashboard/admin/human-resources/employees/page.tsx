@@ -72,55 +72,8 @@ export default async function EmployeesPage() {
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <Panel title="Current guard count" className="lg:col-span-2">
-          {countsFailed ? (
-            <LoadFailedAlert what="the headcounts" />
-          ) : (
-            <div className="space-y-4">
-              {STATUS_GROUPS.map((group) => (
-                <div key={group.title}>
-                  <p className="mb-2 text-sm font-semibold">{group.title}</p>
-                  {group.subgroups.map((sub, i) => (
-                    <div key={i} className="mb-3 last:mb-0">
-                      {sub.label && (
-                        <p className="mb-1 text-sm font-medium text-muted-foreground">{sub.label}</p>
-                      )}
-                      <div className="divide-y rounded border">
-                        {sub.statuses.map((status) => {
-                          const count = counts.get(status) ?? 0
-                          const nc = nonConfirmingCounts.get(status) ?? 0
-                          return (
-                            <div key={status} className="flex items-center px-3 py-1.5 text-sm">
-                              <span className="mr-3 w-14 text-right font-medium tabular-nums text-foreground">
-                                {count.toLocaleString()}
-                              </span>
-                              <Link
-                                href={`/dashboard/admin/human-resources/employees/list?status=${status}`}
-                                className={cn(TAP_MD, 'inline-flex flex-1 items-center text-link hover:underline')}
-                              >
-                                {STATUS_LABELS[status]}
-                              </Link>
-                              {nc > 0 && (
-                                <Link
-                                  href={`/dashboard/admin/human-resources/employees/list?status=${status}&nc=1`}
-                                  className={cn(TAP_MD, 'ml-2 inline-flex items-center text-xs text-link hover:underline')}
-                                >
-                                  {nc} non-confirming
-                                </Link>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
-        </Panel>
-
-        <Panel title="Actions" className="self-start">
+        {/* Actions come first in the DOM so on phones (below lg) the search form sits above the long headcount list and focus order matches the screen; from lg the grid puts it in the right column. */}
+        <Panel title="Actions" className="self-start lg:col-start-3 lg:row-start-1">
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
               <Button asChild variant="outline" className={TAP_MD}>
@@ -177,6 +130,54 @@ export default async function EmployeesPage() {
               </div>
             </form>
           </div>
+        </Panel>
+
+        <Panel title="Current guard count" className="lg:col-span-2 lg:col-start-1 lg:row-start-1">
+          {countsFailed ? (
+            <LoadFailedAlert what="the headcounts" />
+          ) : (
+            <div className="space-y-4">
+              {STATUS_GROUPS.map((group) => (
+                <div key={group.title}>
+                  <p className="mb-2 text-sm font-semibold">{group.title}</p>
+                  {group.subgroups.map((sub, i) => (
+                    <div key={i} className="mb-3 last:mb-0">
+                      {sub.label && (
+                        <p className="mb-1 text-sm font-medium text-muted-foreground">{sub.label}</p>
+                      )}
+                      <div className="divide-y rounded border">
+                        {sub.statuses.map((status) => {
+                          const count = counts.get(status) ?? 0
+                          const nc = nonConfirmingCounts.get(status) ?? 0
+                          return (
+                            <div key={status} className="flex items-center px-3 py-1.5 text-sm">
+                              <span className="mr-3 w-14 text-right font-medium tabular-nums text-foreground">
+                                {count.toLocaleString()}
+                              </span>
+                              <Link
+                                href={`/dashboard/admin/human-resources/employees/list?status=${status}`}
+                                className={cn(TAP_MD, 'inline-flex flex-1 items-center text-link hover:underline')}
+                              >
+                                {STATUS_LABELS[status]}
+                              </Link>
+                              {nc > 0 && (
+                                <Link
+                                  href={`/dashboard/admin/human-resources/employees/list?status=${status}&nc=1`}
+                                  className={cn(TAP_MD, 'ml-2 inline-flex items-center text-xs text-link hover:underline')}
+                                >
+                                  {nc} non-confirming
+                                </Link>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
         </Panel>
       </div>
     </div>

@@ -77,12 +77,15 @@ export async function getEmployeePanelData(
     date: r.created_at as string,
   }))
 
+  // A missing count is a failed read: the panel shows Retry rather than a false "All clear".
+  if (movPendingRes.count == null || movFlaggedRes.count == null || reqRes.count == null) return null
+
   const recentActivity = sortRecentActivity([...movItems, ...reqItems]).slice(0, 3)
 
   return {
-    pendingMovements: movPendingRes.count ?? 0,
-    flaggedMovements: movFlaggedRes.count ?? 0,
-    pendingRequests: reqRes.count ?? 0,
+    pendingMovements: movPendingRes.count,
+    flaggedMovements: movFlaggedRes.count,
+    pendingRequests: reqRes.count,
     recentActivity,
   }
 }

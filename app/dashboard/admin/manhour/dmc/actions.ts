@@ -47,13 +47,15 @@ const PERIOD_MISMATCH = "These dates don't match this payroll period — refresh
 const PERIOD_CHANGED = "The store's payroll batch or calendar changed while the sheet was being made. Generate it again."
 
 // Best-effort drop of a PDF uploaded just before a refused save. The refusal can come from a call that lost a race to another save of the same path
-// (22023: path already referenced; 23505 when both passed that check), whose committed sheet row points at this very file, so the file goes only when
-// a service-role read shows no dmc_documents row referencing it. A failed read keeps the upload: an orphan is harmless, a deleted live PDF is not.
+// (22023: path already referenced; 23505 when both passed that check), whose committed sheet row points at this very file. The decision is the database's:
+// dmc_claim_upload_discard, under a per-path lock the save functions also take, answers true only when no sheet row references the path and then refuses
+// every later save of it, so a save cannot slip in between the check and the delete. Anything but a clean true (false, an rpc error) keeps the upload: an
+// orphan is harmless, a deleted live PDF is not.
 async function removeUnreferencedUpload(admin: ReturnType<typeof createAdminClient>, path: string): Promise<void> {
   try {
-    const { data: ref, error: refErr } = await admin.from('dmc_documents').select('id').eq('pdf_path', path).limit(1).maybeSingle()
-    if (refErr || ref) {
-      console.error('[dmc] upload kept: referenced or check failed')
+    const { data: claimed, error: claimErr } = await admin.rpc('dmc_claim_upload_discard', { p_path: path })
+    if (claimErr || claimed !== true) {
+      console.error('[dmc] upload kept: referenced or claim failed')
       return
     }
     const { error: rmErr } = await admin.storage.from('dmc-documents').remove([path])
@@ -200,7 +202,7 @@ export async function generateDmc(input: {
   if (insErr) {
     // A Postgres refusal (a five-character SQLSTATE: 23505, EWD01, 22023, 42501, …) rolled this save back, so the PDF uploaded above usually belongs to no
     // document: drop it (best effort), or it stays in storage as a path a later save could be offered (R5-B1). But 22023 / 23505 can come from a call whose
-    // committed row already references this path, so the file goes only when no sheet row references it (removeUnreferencedUpload). Any other error (a dropped
+    // committed row already references this path, so the database claim decides whether the file may go (removeUnreferencedUpload). Any other error (a dropped
     // connection, a gateway error) may have come after the save committed, so the upload stays; the save function accepts only a fresh upload.
     if (typeof insErr.code === 'string' && /^[0-9A-Z]{5}$/.test(insErr.code)) await removeUnreferencedUpload(admin, path)
     if (insErr.code === '23505')
@@ -353,8 +355,8 @@ export async function regenerateDmc(input: {
   })
   if (rpcErr) {
     if (rpcErr.code === 'EWD01') {
-      // EWD01 is raised before any write, so the PDF uploaded above belongs to no document: drop it (best effort), unless a sheet row already
-      // references that path (removeUnreferencedUpload). Any other error, or none, may have committed, so the upload stays.
+      // EWD01 is raised before any write, so the PDF uploaded above belongs to no document: drop it (best effort), unless the database claim finds a sheet
+      // row already referencing that path (removeUnreferencedUpload). Any other error, or none, may have committed, so the upload stays.
       await removeUnreferencedUpload(admin, path)
       return { ok: false, error: 'This DMC was replaced by a newer version while it was being regenerated. Reload the page and check the current version before regenerating again.' }
     }

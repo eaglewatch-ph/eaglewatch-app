@@ -113,15 +113,10 @@ describe('npm override for @sentry/bundler-plugins glob (issue #49)', () => {
       throw new Error('override removed: delete this check too')
     }
 
-    // Resolve from @sentry/nextjs, as the app does; fall back to the project root.
-    let pluginsPkgPath: string
-    try {
-      pluginsPkgPath = createRequire(join(nextjsDir, 'package.json')).resolve(
-        '@sentry/bundler-plugins/package.json',
-      )
-    } catch {
-      pluginsPkgPath = createRequire(import.meta.url).resolve('@sentry/bundler-plugins/package.json')
-    }
+    // Resolve from @sentry/nextjs, as the app does; no fallback, so a resolution error fails the test.
+    const pluginsPkgPath = createRequire(join(nextjsDir, 'package.json')).resolve(
+      '@sentry/bundler-plugins/package.json',
+    )
     const pluginsPkg = JSON.parse(readFileSync(pluginsPkgPath, 'utf8')) as {
       dependencies?: Record<string, string>
     }

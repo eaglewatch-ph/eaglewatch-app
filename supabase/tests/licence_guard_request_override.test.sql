@@ -34,7 +34,7 @@ create function pg_temp.core_ct(p jsonb) returns jsonb language sql security def
 create function pg_temp.core_cr(p jsonb) returns jsonb language sql security definer as $shim$ select public.gm_commit_revert_checked(p) $shim$;
 create function pg_temp.core_au(a uuid, b text, c jsonb) returns integer language sql security definer as $shim$ select public.gm_apply_update(a, b, c) $shim$;
 create extension if not exists pgtap with schema extensions;
-select plan(685);
+select plan(687);
 
 insert into auth.users (id, email, aud, role) values
   ('a8a8a8a8-0000-4000-8000-0000000000a1', 'pgtap-lgr-editor@pgtap.invalid',     'authenticated', 'authenticated'),
@@ -2183,6 +2183,32 @@ select pg_temp.rvq_on(3919, 9013, 'cancelled'); insert into t_x select 'd10c_rv4
 update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id = pg_temp.g(9013);
 select is(pg_temp.evn(3921, 'chain') || ':' || pg_temp.evn(3921, 'borrow') || ':' || pg_temp.cpn(3921, 9013) || ':' || pg_temp.dg(3921, 9013), '0:0:NULL:unproven',
   '#39 D10c (capture): C released after B with no borrow row for the survivor leaves no chain row and the return stays held (the capture does not invent evidence for a deleted owner posting)');
+
+-- D10d (#39, R3-B1 for the combined shape: a capture that commits after the revoke). Both older requests are released by a status-only update (their movements stay), so the evidence names two movements that can
+-- still change. Simulated as D13 does: the retained movement is cancelled (the revoke deletes the evidence naming it and records the id), the saved evidence is put back, and the movement flips back to live.
+-- (middle) B's movement: the borrow row names it. (predecessor) C's movement: the chain row names it. Each fixture reads 'ok' first; afterwards only the durable revoke record can refuse the return.
+select pg_temp.mk(9014, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3925, 9014, -3, -2); select pg_temp.mkdo(3926, 9014, 'swap_day_off', -1); select pg_temp.mkdo(3927, 9014, 'swap_day_off', 0); select pg_temp.expire(9014);
+insert into t_x values ('d10d_mv1', pg_temp.mvof(3926)::text), ('d10d_rs1', (select review_status from public.guard_movement_reports where id = pg_temp.mvof(3926)));
+select pg_temp.rel(3925); select pg_temp.rel(3926);
+update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id = pg_temp.g(9014);
+create temp table d10d_ev1 as select * from public.licence_dayoff_released_lenders where employee_id = pg_temp.g(9014);
+insert into t_x values ('d10d_ctl1', pg_temp.evn(3927, 'chain') || ':' || pg_temp.evn(3927, 'borrow') || ':' || pg_temp.cpn(3927, 9014) || ':' || pg_temp.dg(3927, 9014));
+update public.guard_movement_reports set review_status = 'cancelled' where id = (select v::uuid from t_x where k = 'd10d_mv1');
+insert into public.licence_dayoff_released_lenders select * from d10d_ev1 on conflict do nothing;
+update public.guard_movement_reports set review_status = (select v from t_x where k = 'd10d_rs1') where id = (select v::uuid from t_x where k = 'd10d_mv1');
+select is((select v from t_x where k = 'd10d_ctl1') || '|' || pg_temp.evn(3927, 'chain') || ':' || pg_temp.evn(3927, 'borrow') || ':' || pg_temp.cpn(3927, 9014) || ':' || pg_temp.dg(3927, 9014), '1:1:ok:ok|1:1:NULL:unproven',
+  '#39 D10d (middle): the borrow evidence committed after the cancel of the released owner''s movement revoked it, then the movement flipped back: both rows are present and the return is refused at use time (control before: ok)');
+select pg_temp.mk(9015, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3928, 9015, -3, -2); select pg_temp.mkdo(3929, 9015, 'swap_day_off', -1); select pg_temp.mkdo(3930, 9015, 'swap_day_off', 0); select pg_temp.expire(9015);
+insert into t_x values ('d10d_mv2', pg_temp.mvof(3928)::text), ('d10d_rs2', (select review_status from public.guard_movement_reports where id = pg_temp.mvof(3928)));
+select pg_temp.rel(3928); select pg_temp.rel(3929);
+update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id = pg_temp.g(9015);
+create temp table d10d_ev2 as select * from public.licence_dayoff_released_lenders where employee_id = pg_temp.g(9015);
+insert into t_x values ('d10d_ctl2', pg_temp.evn(3930, 'chain') || ':' || pg_temp.evn(3930, 'borrow') || ':' || pg_temp.cpn(3930, 9015) || ':' || pg_temp.dg(3930, 9015));
+update public.guard_movement_reports set review_status = 'cancelled' where id = (select v::uuid from t_x where k = 'd10d_mv2');
+insert into public.licence_dayoff_released_lenders select * from d10d_ev2 on conflict do nothing;
+update public.guard_movement_reports set review_status = (select v from t_x where k = 'd10d_rs2') where id = (select v::uuid from t_x where k = 'd10d_mv2');
+select is((select v from t_x where k = 'd10d_ctl2') || '|' || pg_temp.evn(3930, 'chain') || ':' || pg_temp.evn(3930, 'borrow') || ':' || pg_temp.cpn(3930, 9015) || ':' || pg_temp.dg(3930, 9015), '1:1:ok:ok|1:1:NULL:unproven',
+  '#39 D10d (predecessor): the chain evidence committed after the cancel of the released predecessor''s movement revoked it, then the movement flipped back: both rows are present and the return is refused at use time (control before: ok)');
 
 -- D11 (R1-B1: the retained lender / predecessor movement is read at use time). A status-only release (the owner UPDATE; the restricted admin's undo of E3) keeps the lender's movement, so the evidence names a movement
 -- that can still change. Allow (control before each step): E3 and D9 above are the 'ok' side (a retained live movement). Deny: a Deployment editor then cancels, un-applies or re-assigns the retained movement while the

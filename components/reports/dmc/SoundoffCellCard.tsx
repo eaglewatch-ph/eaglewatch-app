@@ -579,7 +579,7 @@ export default function SoundoffCellCard({
               </Link>
             )}
             {!hideDtrFooter && target.entryId && ownRecord && (
-              <p className="text-xs text-gray-500 self-center">{OWN_DTR_RECORD_NOTICE}</p>
+              <p className="text-xs text-muted-foreground self-center">{OWN_DTR_RECORD_NOTICE}</p>
             )}
             {!hideDtrFooter && target.entryId && !ownRecord && !target.confirmed && (
               <button

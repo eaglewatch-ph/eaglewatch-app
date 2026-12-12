@@ -180,16 +180,16 @@ export default function EditCellModal({
         onClick={() => onClose(false)}
       >
         <div className="bg-white rounded-xl shadow-xl w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
-          <div className="px-6 py-4 border-b border-gray-200">
-            <h2 className="text-lg font-semibold text-gray-900">{target.mode === 'create' ? 'Add missing DTR entry' : 'DTR entry'}</h2>
-            <p className="text-sm text-gray-500 mt-1">{target.guardName} · {target.workDate}</p>
+          <div className="px-6 py-4 border-b border-border">
+            <h2 className="text-lg font-semibold text-foreground">{target.mode === 'create' ? 'Add missing DTR entry' : 'DTR entry'}</h2>
+            <p className="text-sm text-muted-foreground mt-1">{target.guardName} · {target.workDate}</p>
           </div>
-          <p className="px-6 py-4 text-sm text-gray-600">{OWN_DTR_RECORD_NOTICE}</p>
-          <div className="px-6 py-3 border-t border-gray-200 flex justify-end bg-gray-50 rounded-b-xl">
+          <p className="px-6 py-4 text-sm text-muted-foreground">{OWN_DTR_RECORD_NOTICE}</p>
+          <div className="px-6 py-3 border-t border-border flex justify-end bg-muted rounded-b-xl">
             <button
               type="button"
               onClick={() => onClose(false)}
-              className={`${TAP_MD} text-sm px-4 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-gray-700`}
+              className={`${TAP_MD} text-sm px-4 py-1.5 rounded-lg border border-border bg-white hover:bg-muted text-foreground`}
             >
               Close
             </button>

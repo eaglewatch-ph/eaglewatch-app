@@ -59,6 +59,20 @@ describe('SoundoffCellCard Confirm', () => {
   })
 })
 
+// #65: keyboard users could Tab out of the card behind it and had no Escape; a screen reader heard no dialog.
+describe('SoundoffCellCard as a dialog', () => {
+  // FAILS IF the card loses role="dialog" / aria-modal / its heading as the name, or Escape stops taking the same path as the Close button.
+  it('is a named modal dialog and Escape closes it like Close', () => {
+    renderIt()
+    const dlg = screen.getByRole('dialog')
+    expect(dlg).toHaveAttribute('aria-modal', 'true')
+    expect(dlg).toHaveAccessibleName('Maria Santos')
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledWith(false)
+  })
+})
+
 // #3259 / #60: the server refuses Confirm, Unconfirm and Delete entry on a cell of the viewer's own employee record, so a non-admin must not be shown them
 describe('SoundoffCellCard on the viewer\'s own record', () => {
   const OWN = 'abcdef01-0000-4000-8000-00000000000a'

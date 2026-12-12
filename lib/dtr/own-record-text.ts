@@ -3,6 +3,8 @@
 export const OWN_DTR_RECORD_REFUSED = "You can't add, change or confirm hours on your own time record. Ask a colleague or an admin to do it."
 /** The muted line a cell shows in place of the buttons the server would refuse (#3259). */
 export const OWN_DTR_RECORD_NOTICE = "This is your own time record, so you can't add, change or confirm its hours. Ask a colleague or an admin."
+/** The line a DAR / sound-off conflict panel shows in place of Keep DAR / Use sound-off on the viewer's own record (the resolver refuses it, OWN_DMC_RESOLVE_REFUSED). */
+export const OWN_DAR_CONFLICT_NOTICE = "This is your own time record, so you can't pick which hours are paid. Ask a colleague or an admin."
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 

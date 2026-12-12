@@ -72,6 +72,31 @@ describe('EditCellModal on the viewer\'s own record', () => {
   })
 })
 
+// #65: keyboard users could Tab out of the modal behind it and had no Escape; a screen reader heard no dialog.
+describe('EditCellModal as a dialog', () => {
+  const esc = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+  // FAILS IF either branch loses role="dialog" / aria-modal / its heading as the name, or Escape stops taking the pure-close path.
+  it('the editor is a named modal dialog and Escape closes it without a refresh', () => {
+    renderIt()
+    const dlg = screen.getByRole('dialog')
+    expect(dlg).toHaveAttribute('aria-modal', 'true')
+    expect(dlg).toHaveAccessibleName('Edit DTR entry')
+    esc()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledWith(false)
+  })
+
+  // FAILS IF the read-only notice stays an anonymous overlay, focus is left behind it, or Escape does nothing there.
+  it('the own-record notice is a named dialog, focus starts on Close, and Escape closes it', () => {
+    render(<EditCellModal target={TARGET} revalidatePath="/dashboard/reports/dmc" onClose={onClose} ownRecord />)
+    expect(screen.getByRole('dialog')).toHaveAccessibleName('DTR entry')
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+    esc()
+    expect(onClose).toHaveBeenCalledWith(false)
+  })
+})
+
 describe('EditCellModal delete-entry confirmation', () => {
   it('opens an in-app alertdialog, never window.confirm, and does nothing yet', async () => {
     openConfirm()

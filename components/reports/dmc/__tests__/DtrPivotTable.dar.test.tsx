@@ -23,8 +23,8 @@ vi.mock('@/components/reports/dmc/EditCellModal', () => ({
   ),
 }))
 vi.mock('@/components/reports/dmc/DarConflictPanel', () => ({
-  default: ({ target }: { target: { view: { guardId: string; blocked: string | null }; canResolve: boolean; darHref: string | null } }) => (
-    <div data-testid="conflict-panel" data-resolve={String(target.canResolve)} data-href={target.darHref ?? ''}>
+  default: ({ target }: { target: { view: { guardId: string; blocked: string | null }; canResolve: boolean; ownRecord?: boolean; darHref: string | null } }) => (
+    <div data-testid="conflict-panel" data-resolve={String(target.canResolve)} data-own={String(!!target.ownRecord)} data-href={target.darHref ?? ''}>
       {target.view.guardId}{target.view.blocked ? ` ${target.view.blocked}` : ''}
     </div>
   ),
@@ -343,6 +343,25 @@ describe('DtrPivotTable own-record cells', () => {
       const m = openModal(name, col)
       expect(m.dataset.mode).toBe(mode)
       expect(m.dataset.own).toBe('false')
+    }
+  })
+
+  // FAILS IF the grid stops flagging the panel for the viewer's own open conflict (a supervisor gets Keep DAR / Use sound-off the server refuses, #66).
+  it('flags the DAR conflict panel for the viewer\'s own open conflict cell, and not for a colleague\'s', () => {
+    const conflictView = (guardId: string) => ({ ...view(guardId, null), workDate: D2 })
+    const p = makeProps({}, {
+      isAdmin: false,
+      viewer: { userId: 'u2', isAdmin: false, saDetachmentIds: ['det-1'], ownEmployeeIds: [OWN] },
+    })
+    p.detachmentBlocks[0].guards = [
+      { guardId: OWN, guardName: 'Own Guard', days: { [D2]: cell({ entryId: 'e-own', source: 'dar', darConflict: conflictView(OWN) }) }, totalHours: 8 },
+      { guardId: OTHER, guardName: 'Colleague Guard', days: { [D2]: cell({ entryId: 'e-col', source: 'dar', darConflict: conflictView(OTHER) }) }, totalHours: 8 },
+    ] as never
+    for (const [name, own] of [['Own Guard', 'true'], ['Colleague Guard', 'false']] as const) {
+      cleanup()
+      render(<DtrPivotTable {...(p as unknown as ComponentProps<typeof DtrPivotTable>)} />)
+      fireEvent.click(tdFor(name, 2))
+      expect(screen.getByTestId('conflict-panel').dataset.own).toBe(own)
     }
   })
 })

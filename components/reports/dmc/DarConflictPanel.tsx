@@ -21,12 +21,15 @@ import { PhtDate } from '@/components/datetime/PhtDate'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { useFocusTrap } from '@/lib/use-focus-trap'
 import { actionFailureText } from '@/lib/ui/failure-text'
+import { OWN_DAR_CONFLICT_NOTICE } from '@/lib/dtr/own-record-text'
 
 export type DarConflictTarget = {
   view: DarConflictView
   guardName: string
   detachmentName: string
   canResolve: boolean
+  /** The viewer's own time record (isOwnDtrCell): no resolve controls, the own-record reason instead of the role sentence. */
+  ownRecord?: boolean
   darHref: string | null
 }
 
@@ -60,7 +63,7 @@ export default function DarConflictPanel({
   target: DarConflictTarget
   onClose: (refresh: boolean) => void
 }) {
-  const { view, guardName, detachmentName, canResolve, darHref } = target
+  const { view, guardName, detachmentName, canResolve, ownRecord = false, darHref } = target
   const titleId = useId()
   const [note, setNote] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -190,6 +193,12 @@ export default function DarConflictPanel({
               <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                 This guard is on more than one DAR entry for this date. Fix it in the DAR first.
               </p>
+              {darLink('Open in DAR')}
+            </div>
+          ) : ownRecord ? (
+            // The DAR stays reachable: its own-line guard refuses only a closed period, and darHref is set only when the viewer can amend it.
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">{OWN_DAR_CONFLICT_NOTICE}</p>
               {darLink('Open in DAR')}
             </div>
           ) : !canResolve ? (

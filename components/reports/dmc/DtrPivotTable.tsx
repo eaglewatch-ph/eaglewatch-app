@@ -522,7 +522,9 @@ export default function DtrPivotTable({
       if (cell?.darConflict?.open) {
         setConflictTarget({
           view: cell.darConflict, guardName: guard.guardName, detachmentName: darBlock.detachmentName,
-          canResolve: canAmend && canResolveConflicts && cell.darConflict.blocked === null, darHref: href,
+          canResolve: canAmend && canResolveConflicts && cell.darConflict.blocked === null,
+          // The server refuses a resolve on the viewer's own record (OWN_DMC_RESOLVE_REFUSED): the panel shows the reason instead of the buttons.
+          ownRecord: isOwnDtrCell(viewer, guard.guardId), darHref: href,
         })
         return
       }

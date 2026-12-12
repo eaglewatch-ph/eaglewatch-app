@@ -137,12 +137,14 @@ export default function UsersTab({ users, canEdit, callerIsSuperAdmin, onMutated
       </table>
       </div>
 
-      {/* Keyed by account: a late save reply (its confirmation request) can only land in the sheet of the account it was sent for. */}
+      {/* Keyed by account: a late save reply (its confirmation request) can only land in the sheet of the account it was sent for.
+          Its close lands there too, so it closes only while that account is still the one being edited (#9): the handler a sheet
+          holds is the one from its own render, whose `editing` is its own account. */}
       <UserEditSheet
         key={editing?.id ?? 'none'}
         user={editing}
         open={editing !== null}
-        onOpenChange={(o) => { if (!o) setEditing(null) }}
+        onOpenChange={(o) => { if (!o) setEditing((cur) => (cur?.id === editing?.id ? null : cur)) }}
         canEdit={canEdit}
         callerIsSuperAdmin={callerIsSuperAdmin}
         onSaved={onMutated}

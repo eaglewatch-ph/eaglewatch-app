@@ -3,12 +3,13 @@
 // and the bulk bar's four actions run, ok -> one refresh through the ping probe; ok with the server unreachable -> no router.refresh; a rejected call -> the
 // fixed sentence (never the exception text), one breadcrumb, and a refresh only when it was not a sign-out. A failed row action says so ONCE.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { toast } from '@/__tests__/helpers/sonner-mock'
 import { expectNotRefreshed, expectRefreshed, resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
-import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
+import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { dialog, dialogBtn, nextRedirect } from '@/__tests__/helpers/confirm-dialog'
 import { STORE_CLOSED_CONFIRM_LABEL } from '@/components/movements/StoreClosedRevertDialog'
 
 const h = vi.hoisted(() => ({
@@ -52,10 +53,11 @@ const ROW = {
   edited_by_name: null, edited_by_is_admin: false, approval_snapshot: { start_date: '2030-01-01', end_date: null, reason: null },
 }
 
-function mount() {
+function mount(n = 1) {
+  const rows = Array.from({ length: n }, (_, i) => ({ ...ROW, id: `r${i + 1}` }))
   return render(
     <GuardRequestClient
-      sections={[{ taxonomy: REQUEST_STATUS_TAXONOMY[0], rows: [ROW as never], totalRows: 1, page: 1, perPage: 10 }]}
+      sections={[{ taxonomy: REQUEST_STATUS_TAXONOMY[0], rows: rows as never[], totalRows: n, page: 1, perPage: 10 }]}
       metrics={[]} initialQ="" initialType={null} initialDetachment={null} perPage={10} sortRaw={null} canEdit
     />,
   )
@@ -67,6 +69,16 @@ beforeEach(() => {
   ping = stubPing()
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
+
+/** An earlier REJECTED attempt with the server unreachable: the connection-lost toast is up and the online retry armed, so a refresh is owed. */
+async function leaveARefreshOwed() {
+  ping.setReachable(false)
+  const owing = renderHook(() => useSafeRefresh())
+  await act(async () => { await owing.result.current({ message: 'unsaved' }) })
+  expect(toast.error).toHaveBeenCalledTimes(1)
+  toast.error.mockClear()
+  ping.setReachable(true)
+}
 
 // The phone card and the table both render in jsdom (CSS hides one), so each control is found twice: the first is enough.
 const approveBtn = () => screen.getAllByRole('button', { name: 'Approve for Juan Dela Cruz' })[0]
@@ -120,6 +132,30 @@ describe('GuardRequestClient row main action', () => {
   })
 })
 
+describe('GuardRequestClient row main action: redirect and owed refresh', () => {
+  // Failure caught: a server action that redirect()ed (the session ended mid-click) toasted "Update failed" over the page that was navigating away.
+  it('a NEXT_REDIRECT rejection is quiet: no toast, no breadcrumb, no refresh', async () => {
+    h.approve.mockRejectedValue(nextRedirect())
+    mount(); fireEvent.click(approveBtn())
+    await waitFor(() => expect(h.approve).toHaveBeenCalledTimes(1))
+    await expectNotRefreshed(h.refresh)
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(addBreadcrumbLazy).not.toHaveBeenCalled()
+  })
+
+  // The row runner repaints after EVERY attempt, so a refresh an earlier rejected attempt left owed is covered by that one repaint, never doubled.
+  it('a returned error shows ONE message and refreshes exactly once when an earlier rejected attempt left a refresh owed', async () => {
+    await leaveARefreshOwed()
+    h.approve.mockResolvedValue({ ok: false, error: 'Denied by server' })
+    mount(); fireEvent.click(approveBtn())
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Denied by server'))
+    await expectRefreshed(h.refresh, 1)
+    await settleProbes()
+    expect(h.refresh).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('GuardRequestClient "Action ···" menu', () => {
   it('Cancel asks for a reason first (red confirm), then cancels and refreshes once', async () => {
     h.cancel.mockResolvedValue({ ok: true })
@@ -129,6 +165,27 @@ describe('GuardRequestClient "Action ···" menu', () => {
     fireEvent.click(await dialogBtn('Cancel request'))
     await waitFor(() => expect(h.cancel).toHaveBeenCalledTimes(1))
     await expectRefreshed(h.refresh, 1)
+  })
+
+  it('ok with the server unreachable: no router.refresh', async () => {
+    ping.setReachable(false)
+    h.cancel.mockResolvedValue({ ok: true })
+    mount(); await pickFromMenu('Cancel')
+    fireEvent.click(await dialogBtn('Cancel request'))
+    await waitFor(() => expect(h.cancel).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(ping.pings()).toBeGreaterThan(0))
+    await expectNotRefreshed(h.refresh)
+  })
+
+  it('a returned error from the menu refreshes exactly once when an earlier rejected attempt left a refresh owed', async () => {
+    await leaveARefreshOwed()
+    h.cancel.mockResolvedValue({ ok: false, error: 'Denied by server' })
+    mount(); await pickFromMenu('Cancel')
+    fireEvent.click(await dialogBtn('Cancel request'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Denied by server'))
+    await expectRefreshed(h.refresh, 1)
+    await settleProbes()
+    expect(h.refresh).toHaveBeenCalledTimes(1)
   })
 
   it('a returned error from the menu shows exactly ONE failure message', async () => {
@@ -142,74 +199,146 @@ describe('GuardRequestClient "Action ···" menu', () => {
 
 describe('GuardRequestClient bulk actions', () => {
   // The four bar buttons: Approve runs at once; the others ask first in the page's own dialog (Send back needs a reason).
-  const ASK = [['Send back for changes', 'Send back for changes'], ['Cancel', 'Cancel request'], ['Return to Pending', 'Return to Pending']]
-  async function tickAndPress(label: string) {
-    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
-    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select Juan Dela Cruz\u2019s Vacation Leave request' })[0])
-    fireEvent.click(await screen.findByRole('button', { name: label }))
-  }
+  // [bar label, dialog confirm button (null = no question), failure verb, breadcrumb name]
+  const BULK = [
+    ['Approve', null, 'Bulk approve', 'approve'],
+    ['Send back for changes', 'Send back for changes', 'Bulk send back', 'flag'],
+    ['Cancel', 'Cancel request', 'Bulk cancel', 'cancel'],
+    ['Return to Pending', 'Return to Pending', 'Bulk return to Pending', 'unflag'],
+  ] as const
+  const LABELS = BULK.map((b) => [b[0]] as const)
   async function answer(confirm: string) {
     await dialog()
     const box = screen.queryByLabelText(/Reason/)
     if (box) fireEvent.change(box, { target: { value: 'because' } })
     fireEvent.click(await dialogBtn(confirm))
   }
+  /** Select mode on, the rows ticked (one by its own tick, several by the section's select-all), the bar's button pressed and any question answered. */
+  async function press(label: string, n = 1) {
+    mount(n)
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+    if (n === 1) fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select Juan Dela Cruz\u2019s Vacation Leave request' })[0])
+    else fireEvent.click(screen.getByRole('checkbox', { name: `Select all ${n} on this page in Pending` }))
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    const confirm = BULK.find((b) => b[0] === label)![1]
+    if (confirm) await answer(confirm)
+  }
 
-  it('Approve ok: refreshes once through the probe', async () => {
+  it.each(LABELS)('%s ok: refreshes once through the probe', async (label) => {
     h.bulk.mockResolvedValue({ ok: true, results: [{ ok: true }] })
-    mount(); await tickAndPress('Approve')
+    await press(label)
     await expectRefreshed(h.refresh, 1)
-    expect(h.bulk).toHaveBeenCalledWith(expect.objectContaining({ ids: ['r1'], toStatus: 'approved' }))
+    expect(ping.pings()).toBeGreaterThan(0)
+    expect(h.bulk).toHaveBeenCalledWith(expect.objectContaining({ ids: ['r1'] }))
   })
 
-  it.each(ASK)('%s asks first, then runs with the reason and refreshes once', async (label, confirm) => {
+  it.each(LABELS)('%s ok with the server unreachable: no router.refresh', async (label) => {
+    ping.setReachable(false)
     h.bulk.mockResolvedValue({ ok: true, results: [{ ok: true }] })
-    mount(); await tickAndPress(label)
+    await press(label)
+    await waitFor(() => expect(ping.pings()).toBeGreaterThan(0))
+    await expectNotRefreshed(h.refresh)
+  })
+
+  it.each(BULK.filter((b) => b[1]))('%s asks first, then runs with the reason', async (label, confirm) => {
+    h.bulk.mockResolvedValue({ ok: true, results: [{ ok: true }] })
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select Juan Dela Cruz\u2019s Vacation Leave request' })[0])
+    fireEvent.click(await screen.findByRole('button', { name: label }))
     await dialog()
     expect(h.bulk).not.toHaveBeenCalled()
-    await answer(confirm)
+    await answer(confirm!)
     await waitFor(() => expect(h.bulk).toHaveBeenCalledTimes(1))
-    await expectRefreshed(h.refresh, 1)
+    expect(h.bulk).toHaveBeenCalledWith(expect.objectContaining({ reason: 'because' }))
   })
 
   it('dismissing the question runs nothing and refreshes nothing', async () => {
-    mount(); await tickAndPress('Cancel')
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select Juan Dela Cruz\u2019s Vacation Leave request' })[0])
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
     await dialog()
     fireEvent.click(await dialogBtn('Keep request'))
     expect(h.bulk).not.toHaveBeenCalled()
     await expectNotRefreshed(h.refresh)
   })
 
-  it('REJECTED: a fixed sentence on the bar (never the exception text), one breadcrumb, one probed refresh', async () => {
+  it.each(BULK)('%s REJECTED: a fixed sentence on the bar (never the exception text), one breadcrumb, one probed refresh', async (label, _c, verb, crumb) => {
     h.bulk.mockRejectedValue(new Error('Failed to find Server Action'))
-    mount(); await tickAndPress('Approve')
-    expect(await screen.findByText(/^Bulk approve failed — check your connection and try again/)).toBeTruthy()
+    await press(label)
+    expect(await screen.findByText(new RegExp(`^${verb} failed — check your connection and try again`))).toBeTruthy()
     expect(screen.queryByText(/Server Action/)).toBeNull()
-    expect(addBreadcrumbLazy).toHaveBeenCalledWith('action.rejected', 'guard-request:bulk-approve')
+    expect(addBreadcrumbLazy).toHaveBeenCalledWith('action.rejected', `guard-request:bulk-${crumb}`)
     await expectRefreshed(h.refresh, 1)
     await settleProbes()
     expect(h.refresh).toHaveBeenCalledTimes(1)
   })
 
+  it('REJECTED with the server unreachable: the fixed sentence, no router.refresh', async () => {
+    ping.setReachable(false)
+    h.bulk.mockRejectedValue(new Error('Failed to find Server Action'))
+    await press('Approve')
+    expect(await screen.findByText(/^Bulk approve failed — check your connection/)).toBeTruthy()
+    await expectNotRefreshed(h.refresh)
+  })
+
   it('a signed-out rejection shows the signed-out note and does not refresh', async () => {
     h.bulk.mockRejectedValue(new Error(SIGNED_OUT_BODY))
-    mount(); await tickAndPress('Approve')
+    await press('Approve')
     expect(await screen.findByText(SIGNED_OUT_NOTE)).toBeTruthy()
+    await expectNotRefreshed(h.refresh)
+  })
+
+  it('a NEXT_REDIRECT rejection is quiet: no sentence, no breadcrumb, no refresh', async () => {
+    h.bulk.mockRejectedValue(nextRedirect())
+    await press('Approve')
+    await waitFor(() => expect(h.bulk).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(/failed/)).toBeNull()
+    expect(addBreadcrumbLazy).not.toHaveBeenCalled()
     await expectNotRefreshed(h.refresh)
   })
 
   it('a returned error shows its text once and does not refresh when nothing is owed', async () => {
     h.bulk.mockResolvedValue({ ok: false, error: 'Not allowed' })
-    mount(); await tickAndPress('Approve')
-    expect(await screen.findByText('Not allowed')).toBeTruthy()
+    await press('Approve')
+    expect(await screen.findAllByText('Not allowed')).toHaveLength(1)
     await expectNotRefreshed(h.refresh)
   })
 
-  it('a partly failed run names the failures', async () => {
+  it('a partly failed run names the failures and does not refresh when nothing is owed', async () => {
     h.bulk.mockResolvedValue({ ok: true, results: [{ ok: false, error: 'Locked' }] })
-    mount(); await tickAndPress('Approve')
+    await press('Approve')
     expect(await screen.findByText('1 of 1 failed: Locked')).toBeTruthy()
     await expectNotRefreshed(h.refresh)
+  })
+
+  describe('mixed results (3 selected)', () => {
+    it.each(LABELS)('%s: one succeeded and two failed repaints once (the succeeded row changed) and still reports the failures', async (label) => {
+      h.bulk.mockResolvedValue({ ok: true, results: [{ ok: true }, { ok: false, error: 'Locked' }, { ok: false, error: 'Locked' }] })
+      await press(label, 3)
+      expect(await screen.findByText('2 of 3 failed: Locked')).toBeTruthy()
+      await expectRefreshed(h.refresh, 1)
+      await settleProbes()
+      expect(h.refresh).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(LABELS)('%s: all three failed and nothing owed does not refresh', async (label) => {
+      h.bulk.mockResolvedValue({ ok: true, results: [{ ok: false, error: 'Locked' }, { ok: false, error: 'Locked' }, { ok: false, error: 'Locked' }] })
+      await press(label, 3)
+      expect(await screen.findByText('3 of 3 failed: Locked')).toBeTruthy()
+      await expectNotRefreshed(h.refresh)
+    })
+  })
+
+  it('a returned error refreshes once when an earlier rejected attempt left a refresh owed', async () => {
+    await leaveARefreshOwed()
+    h.bulk.mockResolvedValue({ ok: false, error: 'Not allowed' })
+    await press('Approve')
+    expect(await screen.findByText('Not allowed')).toBeTruthy()
+    await expectRefreshed(h.refresh, 1)
+    await settleProbes()
+    expect(h.refresh).toHaveBeenCalledTimes(1)
   })
 })
 

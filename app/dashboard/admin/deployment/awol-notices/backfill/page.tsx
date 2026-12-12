@@ -6,6 +6,7 @@ import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { getPendingRbtdsForGuards } from '@/lib/movements/links'
 import { addressCompleteness } from '@/lib/awol/address-complete'
 import { PIPELINE_BYPASS_STATUSES } from '@/lib/awol/backfill-pure'
@@ -45,14 +46,24 @@ export default async function AwolBackfillPage() {
   const sb: any = createAdminClient()
   const today = getRequestTodayPHT()
 
-  const { data: emps, error: empsError, status: empsStatus } = await sb
-    // pii-read: service-role — admin/layout.tsx requireAdmin() + deployment + awol-notices requireAdminSection('deployment')
-    .from('employees')
-    .select('id, full_name, guard_code, status, detachment_id, address_street, address_barangay, address_city, address_postal_code, detachments!detachment_id(name, status)')
-    .in('status', PIPELINE_BYPASS_STATUSES as unknown as string[])
-    .order('full_name')
+  // The whole cohort, paged: one read is capped at 1,000 rows, and guards past it would vanish from the list while the
+  // all-clear claimed every guard has a case. Ordered by name, then id (fetchAllRows' tiebreak) so the pages never overlap.
+  let emps: any[]
+  let empsFailed = false
+  try {
+    emps = await fetchAllRows<any>(() => sb
+      // pii-read: service-role — admin/layout.tsx requireAdmin() + deployment + awol-notices requireAdminSection('deployment')
+      .from('employees')
+      .select('id, full_name, guard_code, status, detachment_id, address_street, address_barangay, address_city, address_postal_code, detachments!detachment_id(name, status)')
+      .in('status', PIPELINE_BYPASS_STATUSES as unknown as string[])
+      .order('full_name'))
+  } catch (e) {
+    console.error('[awol] backfill guards', { error: e })
+    empsFailed = true
+    emps = []
+  }
 
-  // A failed read is a failure, never "Nothing to reconcile": say so (with Retry) in place of the list.
+  // A failed read (any page) is a failure, never "Nothing to reconcile": say so (with Retry) in place of the list.
   const loadFailed = () => {
     return (
       <div className={cn(WIDE_PAGE, 'py-4 md:py-6')}>
@@ -61,13 +72,10 @@ export default async function AwolBackfillPage() {
       </div>
     )
   }
-  // An error-less status 0 reply is a request that never reached the server, not "no guards" (same contract as selectInChunksStrict).
-  if (empsError || empsStatus === 0) {
-    console.error('[awol] backfill guards', { error: empsError })
-    return loadFailed()
-  }
+  // fetchAllRows throws on an error or an error-less status 0 reply (a request that never reached the server).
+  if (empsFailed) return loadFailed()
 
-  const ids: string[] = (emps ?? []).map((e: any) => e.id)
+  const ids: string[] = emps.map((e: any) => e.id)
 
   // Open cases (marks "already has a case" rows) + prior CLOSED cases (2nd-episode chip). This read decides who
   // already has a case, so without it the list would offer guards the server then skips: it fails the page.
@@ -126,7 +134,7 @@ export default async function AwolBackfillPage() {
     sideChecksFailed.push(DATES_CHECK)
   }
 
-  const rows: BackfillRow[] = (emps ?? []).map((e: any) => ({
+  const rows: BackfillRow[] = emps.map((e: any) => ({
     employeeId: e.id,
     name: e.full_name ?? '—',
     guardCode: e.guard_code ?? '',

@@ -280,6 +280,9 @@ describe('collectPairs: a plan is paired with the SAME run attempt only', () => 
       }
       expect(await rerun(shard(file('lib/a.test.ts'), rerunRow('skipped') as never))).toMatchObject({ misses: ['app/layout-text.test.ts'], flaky: [] })
       expect(await rerun(shard(file('lib/a.test.ts'), rerunRow('passed') as never))).toMatchObject({ misses: [], flaky: ['app/layout-text.test.ts'] })
+      // the failed duplicate is OMITTED from the rerun (no skipped entry), only its passing namesake ran: one pass < the two occurrences of the original run
+      const omitted = { ...rerunRow('passed'), assertionResults: [{ status: 'passed', title: 'dup', fullName: 'layout dup' }] }
+      expect(await rerun(shard(file('lib/a.test.ts'), omitted as never))).toMatchObject({ misses: ['app/layout-text.test.ts'], flaky: [] })
     })
     // Catches: a red rerun shard with no failed row (a crashed worker) whose rows all read 'passed' clearing the miss (R1-F1).
     it('a rerun shard that is red with no failed row, or lacks its step outcome, does not clear the miss', async () => {

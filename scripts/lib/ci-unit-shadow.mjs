@@ -170,13 +170,19 @@ export function comparePair({ plan, shards, runId, attempt, later = [], shardCou
   // A file is flaky only if EVERY test that failed in the original run passed on the rerun: a rerun that skipped or dropped the failed test and passed a
   // sibling proves nothing about it, so the file stays a miss. (A failed file with no failed test row, e.g. an afterAll error, falls back to the file-level pass.)
   // Test ids are not unique (an it.each without a placeholder repeats a title), so ids are COUNTED: an id counts as cleared only if every rerun assertion with
-  // that id passed and the rerun passed at least as many as failed originally.
+  // that id passed and the rerun passed as many as the original run had in total (passed + failed): a duplicate omitted from the rerun keeps the miss.
   const countIds = (ids, into = new Map()) => {
     for (const x of ids) into.set(x, (into.get(x) ?? 0) + 1)
     return into
   }
   const failedIdsOf = new Map()
-  for (const f of files) if (f.failed) failedIdsOf.set(rel(f.name), countIds(f.failedIds, failedIdsOf.get(rel(f.name))))
+  for (const f of files) {
+    if (!f.failed) continue
+    const failedN = countIds(f.failedIds)
+    const totals = failedIdsOf.get(rel(f.name)) ?? new Map()
+    for (const id of failedN.keys()) totals.set(id, (totals.get(id) ?? 0) + failedN.get(id) + f.passedIds.filter((x) => x === id).length)
+    failedIdsOf.set(rel(f.name), totals)
+  }
   const laterPassed = new Set()
   for (const l of later) {
     for (let s = 1; s <= shardCount; s++) {

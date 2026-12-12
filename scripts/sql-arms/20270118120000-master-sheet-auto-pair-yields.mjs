@@ -22,7 +22,7 @@
 //   LG  per-pair NOWAITs: s3 holds a pair's advisory key, s4 holds the link row of a linked namesake; the batch (those two + one clean pair) returns exactly the clean pair.
 //   LH  (R1-B1) s3 holds profiles EXCLUSIVE (the foreign-key parent of a link insert): 55P03 on public.profiles up front, no detachments lock held while it sleeps, nothing written.
 //   LI  (R1-B1) s3 holds auth.users EXCLUSIVE (audit_log.actor_id parent; the arm adds that foreign key, the world lacks it): the call ends ONCE at the 500 ms backstop, nothing written.
-//   LJ  (R1-B1) a test trigger makes each link insert wait on a table s3 holds (an unreserved parent): the timeout is NOT swallowed per pair, the call ends once, nothing written.
+//   LJ  (R1-B1) a test trigger makes each link insert wait on a table s3 holds (an unreserved parent): the timeout is NOT swallowed per pair, the call ends once (the trigger bumps a sequence before it waits: exactly one bump, not a clock bound), nothing written.
 import fs from 'node:fs'
 import race from './20261108120000-gm-file-movement-race.mjs'
 import ms from './20261229100101-master-sheet-import-race.mjs'
@@ -278,7 +278,8 @@ ${assert(`${autoLinks} = '[]'::jsonb AND ${noAudit}`, 'LI: nothing written')}`,
       setup,
       check: `${data}
 CREATE TABLE public.fx_gate (x int);
-CREATE FUNCTION public.fx_gate_trg() RETURNS trigger LANGUAGE plpgsql AS $g$ BEGIN LOCK TABLE public.fx_gate IN ACCESS SHARE MODE; RETURN NEW; END $g$;
+CREATE SEQUENCE public.fx_gate_seq;
+CREATE FUNCTION public.fx_gate_trg() RETURNS trigger LANGUAGE plpgsql AS $g$ BEGIN PERFORM nextval('public.fx_gate_seq'); LOCK TABLE public.fx_gate IN ACCESS SHARE MODE; RETURN NEW; END $g$;
 CREATE TRIGGER fx_gate BEFORE INSERT ON public.master_sheet_links FOR EACH ROW EXECUTE FUNCTION public.fx_gate_trg();
 ${as('s3', 5000)}
 ${as('ap', 9000)}
@@ -288,7 +289,7 @@ SELECT fx.send('ap', 'ap', ${pairSql([A, B_M])});
 SELECT fx.finish('ap', 'ap');
 SELECT fx.exec('s3', 'ROLLBACK');
 ${assert(`${out('ap')} = '55P03' AND ${detail('ap')} LIKE '%lock timeout%'`, 'LJ: the lock timeout must end the call')}
-${assert(`${ms_('ap')} < 900`, 'LJ: the timeout must be paid once, not once per pair')}
+${assert(`(SELECT is_called AND last_value = 1 FROM public.fx_gate_seq)`, 'LJ: the trigger must have run exactly once (a sequence survives rollback), so the timeout was not swallowed and retried')}
 ${assert(`${autoLinks} = '[]'::jsonb AND ${noAudit}`, 'LJ: nothing written')}`,
       expect: 'pass',
     },

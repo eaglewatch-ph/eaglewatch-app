@@ -23,6 +23,8 @@ const m = vi.hoisted(() => ({
   approvalRow: { current: null as any },
   bulkSubs: { current: [] as any[] },
   limited: { n: 0 },
+  // the managed city list the recovery re-reads (labels + old spellings); `error` fails the read
+  cityList: { values: [{ id: 'c1', label: 'Sample City' }] as any[], aliases: [] as any[], error: null as any },
 }))
 
 vi.mock('server-only', () => ({}))
@@ -58,6 +60,7 @@ vi.mock('@/lib/supabase/admin', () => { const mod = {
       let updated = false
       const q: any = {
         select: () => q, eq: () => q, in: () => q, limit: () => q, order: () => q,
+        range: async () => ({ data: table === 'option_list_values' ? m.cityList.values : table === 'option_list_aliases' ? m.cityList.aliases : [], error: m.cityList.error }),
         update: (patch: unknown) => { updated = true; if (table === 'doc201_renewal_submissions') { m.subUpdates.push(patch); m.calls.push('claim-or-revert') } return q },
         maybeSingle: async () => {
           if (table === 'doc201_renewal_submissions') return { data: updated ? { id: 'sub-1' } : m.sub.current, error: null }
@@ -120,6 +123,9 @@ beforeEach(() => {
   m.approvalRow.current = null
   m.bulkSubs.current = []
   m.limited.n = 0
+  m.cityList.values = [{ id: 'c1', label: 'Sample City' }]
+  m.cityList.aliases = []
+  m.cityList.error = null
   m.rpc.mockImplementation(async (name: string, args?: any) => {
     if (name === 'doc201_apply_renewal') return { data: null, error: null }
     if (name === 'doc201_close_submission_already_current') return { data: { status: 'ok', outcome: 'already_current' }, error: null }
@@ -376,6 +382,26 @@ describe('the waiting-list membership check and decisions that someone else alre
     expect(audits()).toHaveLength(0)
     m.onFile.current = { ...VALUE, city: VALUE.city.toUpperCase() } // this call's text (city case aside): it did commit
     expect(await approveRenewal({ submissionId: 'sub-1', address: { ...APPLY, expected: m.onFile.current } })).toMatchObject({ ok: true, address: 'applied' })
+    expect(audits()).toHaveLength(1)
+  })
+
+  it('after a lost response, an Apply sent with an OLD SPELLING of the city is this call\'s when the list\'s label for it is on file (applied and audited); a different city on file, or an unreadable list, is not', async () => {
+    m.rpc.mockImplementation(async (name: string) => (name === 'doc201_renewal_decide_address' ? { data: null, error: { code: '08006' } } : { data: null, error: null }))
+    m.addrRow.current = { address_check: 'different', address_decision: 'applied', address_decided_by: 'u1', address_on_file_hash: 'h' }
+    m.cityList.aliases = [{ option_id: 'c1', alias_norm: 'old sample town' }]
+    const sent = { ...APPLY, value: { ...VALUE, city: ' Old  Sample Town ' }, expected: { ...VALUE } }
+    const audits = () => m.audit.mock.calls.filter((c) => c[0].action === 'doc201_renewal.address_decision')
+    m.onFile.current = { ...VALUE, city: 'Other City' } // someone saved another city
+    expect(await approveRenewal({ submissionId: 'sub-1', address: { ...sent, expected: m.onFile.current } })).toMatchObject({ ok: true, address: 'already_decided' })
+    expect(audits()).toHaveLength(0)
+    m.onFile.current = { ...VALUE } // the database saved the canonical label for the old spelling
+    m.cityList.error = { code: '57014' } // the list cannot be read: today's conservative answer
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await approveRenewal({ submissionId: 'sub-1', address: { ...sent, expected: m.onFile.current } })).toMatchObject({ ok: true, address: 'already_decided' })
+    expect(audits()).toHaveLength(0)
+    log.mockRestore()
+    m.cityList.error = null
+    expect(await approveRenewal({ submissionId: 'sub-1', address: { ...sent, expected: m.onFile.current } })).toMatchObject({ ok: true, address: 'applied' })
     expect(audits()).toHaveLength(1)
   })
 

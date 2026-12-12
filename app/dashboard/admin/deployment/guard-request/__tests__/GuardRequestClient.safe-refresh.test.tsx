@@ -320,6 +320,26 @@ describe('GuardRequestClient bulk actions', () => {
     expect((await dialog()).textContent).toContain('undo the approval')
   })
 
+  // Failure caught: one ticked request off the loaded page (status unknown) was worded flatly as approved, and its dialog dropped the "closed and cannot be reopened" warning.
+  it('a bulk cancel with a single unknown-status id words the undo as conditional and still says it cannot be reopened', async () => {
+    const { rerender } = mount(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all 2 on this page in Pending' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all 2 on this page in Pending' })) // clear both
+    fireEvent.click(screen.getAllByRole('checkbox', { name: /^Select .* request$/ })[1]) // tick r2 only
+    rerender(
+      <GuardRequestClient
+        sections={[{ taxonomy: REQUEST_STATUS_TAXONOMY[0], rows: [{ ...ROW, id: 'r1' }] as never[], totalRows: 2, page: 2, perPage: 1 }]}
+        metrics={[]} initialQ="" initialType={null} initialDetachment={null} perPage={1} sortRaw={null} canEdit
+      />,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    const text = (await dialog()).textContent ?? ''
+    expect(text).toContain('If this request is approved, the approval will be undone')
+    expect(text).toContain('cannot be reopened')
+    expect(text).not.toContain('This will undo the approval')
+  })
+
   it('dismissing the question runs nothing and refreshes nothing', async () => {
     mount()
     fireEvent.click(screen.getByRole('button', { name: 'Select' }))

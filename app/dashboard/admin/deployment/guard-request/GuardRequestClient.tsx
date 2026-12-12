@@ -91,7 +91,7 @@ type Props = {
 }
 
 /** The words of the reason question per transition: title, what it does, the confirm button, and whether the reason is required.
- *  `from` is the status the request(s) leave (a bulk cancel passes 'approved' when any ticked row is approved); `count` > 1 words it for several;
+ *  `from` is the status the request(s) leave (a bulk cancel passes 'approved' when any ticked row is approved, 'unknown' when a ticked row is not among the loaded rows and none is known approved); `count` > 1 words it for several;
  *  `bulk` = asked from the bulk bar, whose Return to Pending reaches flagged requests only. */
 function askCopy(to: Target, from: string, count = 1, bulk = false): { title: string; description: string; confirm: string; required: boolean; destructive: boolean; noun: string } {
   const many = count > 1
@@ -103,9 +103,11 @@ function askCopy(to: Target, from: string, count = 1, bulk = false): { title: st
     const undo = 'the guard goes back on duty, or keeps a status or store set after this request (a still-approved day-off or vacation that covers today, a newer transfer, or a later Movements-page entry). If the start date has passed, the started movement record will be deleted.'
     return {
       title: many ? `Cancel ${count} requests` : 'Cancel this request', required: false, destructive: true, noun: 'Reason (optional)', confirm: many ? 'Cancel requests' : 'Cancel request',
-      description: from === 'approved'
+      description: from === 'approved' || (from === 'unknown' && many)
         ? (many ? `This will undo the approval of every approved request selected; for each, ${undo} The others are closed and cannot be reopened.` : `This will undo the approval; ${undo}`)
-        : (many ? 'The requests are closed and cannot be reopened.' : 'The request is closed and cannot be reopened.'),
+        : from === 'unknown'
+          ? `If this request is approved, the approval will be undone; ${undo} Either way the request is closed and cannot be reopened.`
+          : (many ? 'The requests are closed and cannot be reopened.' : 'The request is closed and cannot be reopened.'),
     }
   }
   return {
@@ -304,10 +306,11 @@ export default function GuardRequestClient(props: Props) {
     new Promise<BulkResult>((resolve) => {
       const ids = bulkSelectionIds(selection) ?? []
       // A ticked id the page no longer holds (the selection survives paging) has an unknown status: word it as possibly approved, never as safe.
-      const anyApproved = ids.some((id) => { const st = statusById.get(id); return st === undefined || st === 'approved' })
+      const anyApproved = ids.some((id) => statusById.get(id) === 'approved')
+      const anyUnknown = ids.some((id) => statusById.get(id) === undefined)
       setReasonText('')
       setAsk({
-        to, from: to === 'pending' ? 'flagged' : anyApproved ? 'approved' : 'pending', count: ids.length, bulk: true, done: { v: false },
+        to, from: to === 'pending' ? 'flagged' : anyApproved ? 'approved' : anyUnknown ? 'unknown' : 'pending', count: ids.length, bulk: true, done: { v: false },
         go: (reason) => { void bulkRun(name, verb, done, to, selection, reason).then(resolve) },
         dismiss: () => resolve({ ok: true, applied: 0, cancelled: true }),
       })

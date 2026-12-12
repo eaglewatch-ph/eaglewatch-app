@@ -245,6 +245,9 @@ function commit<T>(
       if (!(seq > cursor.appliedSeq) || !(seq > fence)) return done(STALE)
       const stored = dataReq.result as DataRow | undefined
       const hadFence = fence > 0
+      // A row that already carries a seq keeps it current: a fence raised LATER (by a slower fenced decision with a lower seq) compares against the row's seq,
+      // so an unfenced renewal or save that left the old seq in place would be hidden by a fence it is newer than. Callers that never fence never stamp one.
+      const stamps = request.fence === true || hadFence || typeof stored?.seq === 'number'
 
       if (answer.status === 'denied') {
         const deletes = !stored || stored.value?.userId === u0 // another user's copy and stamps are left alone
@@ -259,7 +262,7 @@ function commit<T>(
 
       if (answer.status === 304) {
         if (!stored || r0 === undefined || stored.etag !== r0 || stored.value?.userId !== u0) return done(STALE)
-        if (request.fence || hadFence) store.put({ ...stored, seq }) // the newer revalidation is what a fence is compared with
+        if (stamps) store.put({ ...stored, seq }) // the newer revalidation is what a fence is compared with
         store.put({ key: seedCursorKey(resource), value: { ...cursor, appliedSeq: seq } })
         done({ result: 'renewed', revision: cursor.revision, changed: false, hadFence })
         return
@@ -273,7 +276,7 @@ function commit<T>(
           ? stored.etag !== answer.etag
           : JSON.stringify(stored?.value) !== JSON.stringify(merged.payload)
       const revision = changed ? cursor.revision + 1 : cursor.revision
-      store.put({ key: resource, value: merged.payload, etag: answer.etag, ...(request.fence || hadFence ? { seq } : {}) })
+      store.put({ key: resource, value: merged.payload, etag: answer.etag, ...(stamps ? { seq } : {}) })
       for (const key of merged.deleteMetaKeys ?? []) store.delete(key)
       store.put({ key: seedCursorKey(resource), value: { ...cursor, appliedSeq: seq, revision } })
       done({ result: 'applied', revision, changed, hadFence })

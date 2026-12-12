@@ -260,6 +260,27 @@ describe('collectPairs: a plan is paired with the SAME run attempt only', () => 
       expect(await rerun(shard(file('lib/a.test.ts'), { ...row('passed', 'passed'), assertionResults: [{ status: 'passed', title: 'B', fullName: 'layout B' }] } as never))).toMatchObject({ misses: ['app/layout-text.test.ts'], flaky: [] })
       expect(await rerun(shard(file('lib/a.test.ts'), row('passed', 'passed') as never))).toMatchObject({ misses: [], flaky: ['app/layout-text.test.ts'] })
     })
+    // Catches: two same-titled cases (an it.each without a placeholder) where one failed, the rerun skipped it and its namesake passed: a membership check cleared the miss (R1-B1).
+    it('two assertions sharing a fullName: a rerun that skipped one of them does not clear the miss; passing both does', async () => {
+      const row = (fileStatus: string, first: string) => ({
+        name: `${WS}/app/layout-text.test.ts`,
+        status: fileStatus,
+        assertionResults: [{ status: first, title: 'dup', fullName: 'layout dup' }, { status: 'passed', title: 'dup', fullName: 'layout dup' }],
+      })
+      const attempt1 = row('failed', 'failed')
+      const rerunRow = (first: string) => row('passed', first)
+      const files: Record<number, unknown> = { 1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 3 } }), 2: shard(file('lib/a.test.ts'), attempt1 as never), 3: shard(file('lib/z.test.ts')) }
+      const rerun = async (r: unknown) => {
+        files[4] = r
+        const pairs = await collectPairs([{ ...run, run_attempt: 2 }], {
+          listArtifacts: async () => [art(1, 'unit-plan-a1'), art(2, 'unit-results-a1-shard-1'), art(3, 'unit-results-a1-shard-2'), art(4, 'unit-results-a2-shard-1')],
+          fetchJson: async (_id: number, a: { id: number }) => files[a.id] ?? null,
+        })
+        return pairs.find((p) => p.key === '77:1')!
+      }
+      expect(await rerun(shard(file('lib/a.test.ts'), rerunRow('skipped') as never))).toMatchObject({ misses: ['app/layout-text.test.ts'], flaky: [] })
+      expect(await rerun(shard(file('lib/a.test.ts'), rerunRow('passed') as never))).toMatchObject({ misses: [], flaky: ['app/layout-text.test.ts'] })
+    })
     // Catches: a red rerun shard with no failed row (a crashed worker) whose rows all read 'passed' clearing the miss (R1-F1).
     it('a rerun shard that is red with no failed row, or lacks its step outcome, does not clear the miss', async () => {
       const noOutcome = { testResults: [file('lib/a.test.ts'), file('app/layout-text.test.ts')] }

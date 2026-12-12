@@ -3,7 +3,8 @@
 // must warn and refuse to save that state, and both admin lists must flag the
 // accounts already in it (3 on prod, 2026-09-24).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
+import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 
 const setUserAdminRoles = vi.fn()
 vi.mock('@/app/dashboard/admin/settings/admin-classifications/actions', () => ({
@@ -49,6 +50,42 @@ describe('UserEditSheet (Settings > Access control)', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Operations' }))
     expect(screen.queryByText(/pick at least one department/i)).toBeNull()
     expect(screen.getByRole('button', { name: /^save$/i })).not.toBeDisabled()
+  })
+
+  // Catches (#3528): a department edit on a Deactivated admin silently turning its access back on. The notice shows, the confirm gates the call,
+  // and only the confirmed call carries the opt-in; cancelling saves nothing.
+  describe('a deactivated admin', () => {
+    const gone = () => ({ ...row(['admin']), status: 'inactive' })
+    const tickOps = () => fireEvent.click(screen.getByRole('checkbox', { name: 'Operations' }))
+
+    it('shows the notice and asks to confirm before saving; confirming passes the opt-in', async () => {
+      open(gone())
+      expect(screen.queryByText(/turn this account.s access back on/i)).toBeNull()
+      tickOps()
+      expect(screen.getByText(/saving will turn this account.s access back on/i)).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+      await dialog()
+      expect(setUserAdminRoles).not.toHaveBeenCalled()
+      fireEvent.click(await dialogBtn('Save and turn on'))
+      await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledWith('u1', expect.objectContaining({ confirmActivation: true, classifications: ['operations'] })))
+    })
+
+    it('cancelling the confirm saves nothing', async () => {
+      open(gone())
+      tickOps()
+      fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+      fireEvent.click(await dialogBtn('Cancel'))
+      expect(setUserAdminRoles).not.toHaveBeenCalled()
+    })
+
+    it('an active admin saves straight away with no notice and no opt-in', async () => {
+      open(row(['admin']))
+      tickOps()
+      expect(screen.queryByText(/turn this account.s access back on/i)).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+      await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(1))
+      expect(setUserAdminRoles.mock.calls[0][1]).not.toHaveProperty('confirmActivation')
+    })
   })
 
   it('a Department Manager needs no department', () => {

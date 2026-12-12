@@ -246,4 +246,19 @@ describe('DetachmentsClient: a server refresh drops the cached map pins', () => 
     view.rerender(<DetachmentsClient {...asProps([])} />) // the refreshed payload: new section objects
     expect(getPinCache('{}')).toBeUndefined()
   })
+
+  it('the map gets a bumped reload signal only when the sections are replaced (a mounted map reloads its pins)', () => {
+    const asProps = (sections: unknown[]) => ({ ...props, sections }) as unknown as React.ComponentProps<typeof DetachmentsClient>
+    const signal = () => {
+      const el = captured.config?.mapView?.render({ serializedFilter: {} }) as { props: { pinsReloadSignal?: number } }
+      return el.props.pinsReloadSignal
+    }
+    const first: unknown[] = []
+    const view = render(<DetachmentsClient {...asProps(first)} />)
+    const initial = signal()
+    view.rerender(<DetachmentsClient {...asProps(first)} />)
+    expect(signal()).toBe(initial)
+    view.rerender(<DetachmentsClient {...asProps([])} />)
+    expect(signal()).toBe((initial ?? 0) + 1)
+  })
 })

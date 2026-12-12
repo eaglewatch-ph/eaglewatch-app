@@ -14,7 +14,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(88);
+select plan(92);
 
 insert into auth.users (id, email, aud, role) values
   ('c6c6c6c6-0000-4000-8000-0000000000a1', 'pgtap-tr-admin@pgtap.invalid',  'authenticated', 'authenticated'),
@@ -115,6 +115,7 @@ select pg_temp.mk(35, 'swap_day_off', 'pending', 'fil');   -- 35: the empty-list
 select pg_temp.mk(40, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(41, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(42, 'vacation_leave', 'flagged', 'fil');
 select pg_temp.mk(43, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(44, 'vacation_leave', 'approved', 'fil'); select pg_temp.mk(45, 'vacation_leave', 'flagged', 'rst');
 select pg_temp.mk(46, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(47, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(48, 'vacation_leave', 'pending', 'fil');
+select pg_temp.mk(70, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(71, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(72, 'vacation_leave', 'pending', 'rst'); select pg_temp.mk(73, 'vacation_leave', 'pending', 'rst');
 select pg_temp.mk(49, 'vacation_leave', 'pending', 'fil');
 -- 25..29, 32 and 34 materialize through the DEFINER function: they carry a movement link
 select public.materialize_one_request(pg_temp.q(n)) from unnest(array[25, 26, 27, 28, 29, 32, 34]) n;
@@ -274,6 +275,11 @@ select throws_ok(pg_temp.tr(42, 'flagged', '{"status":"pending","flagged_at":nul
 select is(pg_temp.st(40) || ' ' || pg_temp.st(41) || ' ' || pg_temp.st(42), 'pending|20|-|0|0 pending|20|-|0|0 flagged|20|-|0|0', 'DEP DENY x3: status, audit rows and votes unchanged (the 42501 rolled the UPDATE back)');
 select is(pg_temp.go(pg_temp.tr(43, 'pending', jsonb_build_object('status', 'cancelled', 'cancelled_at', now(), 'cancelled_by', pg_temp.u('rst'), 'cancelled_actor_role', 'admin'), pg_temp.aud('admin', 'not needed'))),
           pg_temp.ok(), 'DEP ALLOW a restricted admin cancels a pending request (the app lets any admin cancel)');
+-- owner decision 2026-12-13: a restricted admin's cancel is ALWAYS stamped cancelled_actor_role = 'admin', whether or not they filed the request. Catches a restricted admin writing 'supervisor' (or no role) on a cancel.
+select throws_ok(pg_temp.tr(70, 'pending', jsonb_build_object('status', 'cancelled', 'cancelled_at', now(), 'cancelled_by', pg_temp.u('rst'), 'cancelled_actor_role', 'supervisor'), pg_temp.aud('admin', 'not needed')), '42501', 'guard request: this change needs Deployment edit access', 'ROLE DENY a restricted admin cancels another user''s request stamped supervisor (twin: request 43, stamped admin)');
+select throws_ok(pg_temp.tr(71, 'pending', jsonb_build_object('status', 'cancelled', 'cancelled_at', now(), 'cancelled_by', pg_temp.u('rst'), 'cancelled_actor_role', null), pg_temp.aud('admin', 'not needed')), '42501', 'guard request: this change needs Deployment edit access', 'ROLE DENY a restricted admin cancels with no actor role stamped');
+select is(pg_temp.go(pg_temp.tr(72, 'pending', jsonb_build_object('status', 'cancelled', 'cancelled_at', now(), 'cancelled_by', pg_temp.u('rst'), 'cancelled_actor_role', 'admin'), pg_temp.aud('admin', 'not needed'))), pg_temp.ok(), 'ROLE ALLOW a restricted admin cancels a request THEY filed, stamped admin');
+select throws_ok(pg_temp.tr(73, 'pending', jsonb_build_object('status', 'cancelled', 'cancelled_at', now(), 'cancelled_by', pg_temp.u('rst'), 'cancelled_actor_role', 'supervisor'), pg_temp.aud('supervisor', 'not needed')), '42501', 'guard request: this change needs Deployment edit access', 'ROLE DENY a restricted admin cancels a request THEY filed stamped supervisor (the filer is an admin first)');
 select is(pg_temp.go(pg_temp.tr(44, 'approved', '{"status":"pending","approved_at":null,"approved_by":null}', pg_temp.aud('admin'))), pg_temp.ok(), 'DEP ALLOW a restricted admin undoes an approval');
 select is(pg_temp.st(43) || ' ' || pg_temp.st(44), 'cancelled|20|-|1|0 pending|20|-|1|0', 'DEP ALLOW: both landed with their one audit row');
 select is(pg_temp.go(pg_temp.tr(45, 'flagged', '{"status":"pending","flagged_at":null,"flagged_by":null}', pg_temp.aud('supervisor'))), pg_temp.ok(), 'DEP ALLOW a restricted admin who FILED the request resubmits their own flagged request');

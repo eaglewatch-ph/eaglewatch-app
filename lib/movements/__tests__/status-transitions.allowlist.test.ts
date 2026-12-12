@@ -121,6 +121,28 @@ describe('every transitionMovement branch sends only allowlisted columns', () =>
   })
 })
 
+/**
+ * The v_allowed list of the newest migration that restates fn's whole body. A NEWER migration that edits fn in place (an anchored
+ * replace() inside a DO block) carries no v_allowed declaration to read; if it so much as names v_allowed, it may have changed the list,
+ * so this throws rather than pin a stale one.
+ */
+function migrationAllowedKeys(fn: string): string[] {
+  const dir = join(__dirname, '../../../supabase/migrations')
+  const decl = /v_allowed constant text\[\] := ARRAY\[([^\]]*)\]/
+  const restates = new RegExp(`CREATE OR REPLACE FUNCTION public\\.${fn}\\b`)
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort()
+    .map((f) => ({ f, sql: readFileSync(join(dir, f), 'utf8') }))
+    .filter((x) => restates.test(x.sql))
+  const full = files.filter((x) => decl.test(x.sql)).pop()
+  if (!full) return []
+  const laterEditsOfList = files.filter((x) => x.f > full.f && /v_allowed/.test(x.sql)).map((x) => x.f)
+  if (laterEditsOfList.length) throw new Error(`${fn}: ${laterEditsOfList.join(', ')} edits v_allowed in place; restate the list there`)
+  const list = decl.exec(full.sql)?.[1] ?? ''
+  return [...list.matchAll(/'([a-z_]+)'/g)].map((x) => x[1])
+}
+
 describe('the gm_review_movement payload is pinned to the contract allowlist, both ways', () => {
   it('CommitRpcName is exactly the three RPC names the status-write inventory knows (the core is never one of them)', () => {
     // A Record over the union: adding or dropping a name fails typecheck until this list (and the inventory) follows.
@@ -139,11 +161,7 @@ describe('the gm_review_movement payload is pinned to the contract allowlist, bo
 
   // Catches the app sending a key gm_revert_movement refuses (22023 on every revert) or the function dropping one the app still sends.
   it('REVERT_MOVEMENT_KEYS equals v_allowed in the gm_revert_movement migration', () => {
-    const dir = join(__dirname, '../../../supabase/migrations')
-    const newest = readdirSync(dir).filter((f) => f.endsWith('.sql') && /CREATE OR REPLACE FUNCTION public\.gm_revert_movement/.test(readFileSync(join(dir, f), 'utf8'))).sort().pop()!
-    const sql = readFileSync(join(dir, newest), 'utf8')
-    const list = /v_allowed constant text\[\] := ARRAY\[([^\]]*)\]/.exec(sql)?.[1] ?? ''
-    const sqlKeys = [...list.matchAll(/'([a-z_]+)'/g)].map((x) => x[1])
+    const sqlKeys = migrationAllowedKeys('gm_revert_movement')
     expect(sqlKeys.length).toBeGreaterThan(0)
     expect([...REVERT_MOVEMENT_KEYS].sort()).toEqual(sqlKeys.sort())
   })
@@ -173,12 +191,9 @@ describe('the gm_review_movement payload is pinned to the contract allowlist, bo
   })
 
   it('REVIEW_MOVEMENT_KEYS equals v_allowed in the gm_review_movement migration', () => {
-    // The newest migration that restates the function is the live one (20270126120100 added duplicate_of).
-    const dir = join(__dirname, '../../../supabase/migrations')
-    const newest = readdirSync(dir).filter((f) => f.endsWith('.sql') && /CREATE OR REPLACE FUNCTION public\.gm_review_movement/.test(readFileSync(join(dir, f), 'utf8'))).sort().pop()!
-    const sql = readFileSync(join(dir, newest), 'utf8')
-    const list = /v_allowed constant text\[\] := ARRAY\[([^\]]*)\]/.exec(sql)?.[1] ?? ''
-    const sqlKeys = [...list.matchAll(/'([a-z_]+)'/g)].map((x) => x[1])
+    // The newest migration that restates the whole body holds the list (20270126120100 added duplicate_of); a later in-place edit
+    // (20270214100000) must leave v_allowed alone, or migrationAllowedKeys fails it.
+    const sqlKeys = migrationAllowedKeys('gm_review_movement')
     expect(sqlKeys.length).toBeGreaterThan(0)
     expect([...REVIEW_MOVEMENT_KEYS].sort()).toEqual(sqlKeys.sort())
   })

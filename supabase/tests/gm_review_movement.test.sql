@@ -119,7 +119,7 @@ create function pg_temp.code() returns text language sql as $f$ select regexp_re
 select ok(position('_gm_require' in pg_temp.code()) > 0 and position('_gm_require' in pg_temp.code()) < regexp_instr(pg_temp.code(), 'FROM public\.guard_movement_reports'), 'the Deployment gate comes before the first read or lock');
 select ok(regexp_instr(pg_temp.code(), 'FROM public\.employees[^;]*FOR UPDATE') > 0
           and regexp_instr(pg_temp.code(), 'FROM public\.employees[^;]*FOR UPDATE') < regexp_instr(pg_temp.code(), 'FROM public\.guard_movement_reports[^;]*FOR UPDATE'), 'lock order: the guard is locked before any movement');
-select ok(pg_temp.code() ~ 'v_ret := public\.gm_commit_transition\(jsonb_build_object' and pg_temp.code() ~ 'RETURN v_ret;', 'the reply is the core''s own, returned unchanged (PR 3 stamps the approval sequence after the commit, then returns v_ret)');
+select ok(pg_temp.code() ~ 'v_payload := jsonb_build_object' and pg_temp.code() ~ 'v_ret := public\.gm_commit_transition\(v_payload\)' and pg_temp.code() ~ 'RETURN v_ret;', 'the reply is the core''s own, returned unchanged (PR 3 stamps the approval sequence after the commit, then returns v_ret; only the one-open-request retry of the order-cancel walk-back adds linked = skipped)');
 -- the allowlist, both ways: a key that the page sends is never refused as a key, a key outside the list always is (the vitest pins the sent keys to this same list)
 set local role authenticated;
 select is((select array_agg(k order by k) from unnest(array['id', 'from', 'to_status', 'expected_status', 'expected_detachment_id', 'expected_movement_type', 'expected_movement_guard_id', 'expected_movement_detachment_id',
@@ -501,6 +501,21 @@ select pg_temp.mk(193, 99, 'on_sick_leave', 'pending', jsonb_build_object('creat
 set local role authenticated;
 select is(pg_temp.rv(2, pg_temp.pl(191, 'pending', 'cancelled', jsonb_build_object('reason', 'x'))), '{"linked": null, "status": "committed"}', 'R4-B1: the original is cancelled');
 select is(pg_temp.rv(2, pg_temp.pl(193, 'pending', 'acknowledged')), '22023|duplicate_exists', 'R4-B1: a new identical report is refused as a duplicate of the accepted (now canonical) report: duplicate_exists');
+reset role;
+
+-- ---- an UNAPPLIED order that a completed back-to-duty request still points at (the order was un-applied after the close): its cancel walks the request back in the same commit, as the applied order's cancel does
+-- Catches the cancel leaving the request back_to_duty and pointing at a cancelled order with the guard still on leave, reported as plain success.
+insert into public.employees (id, employee_type, status, detachment_id) select pg_temp.g(n), 'guard', 'on_vacation_leave', pg_temp.d(1) from generate_series(300, 301) n;
+-- the close needs an applied order (the table's link guard); the order is then un-applied back to pending (the owner-run update, as an editor's un-apply does), the request still pointing at it
+select pg_temp.mk(300, 300, 'assignment_order', 'acknowledged', jsonb_build_object('detachment_id', pg_temp.d(1), 'applied_to_status', true, 'prior_status', 'on_duty', 'prior_detachment_id', pg_temp.d(1)));
+select pg_temp.mk(301, 300, 'request_back_to_duty', 'back_to_duty', jsonb_build_object('resulting_movement_id', pg_temp.m(300), 'rbtd_leave_type', 'on_vacation_leave'));
+update public.guard_movement_reports set review_status = 'pending', applied_to_status = false, prior_status = null, prior_detachment_id = null where id = pg_temp.m(300);
+select is(pg_temp.rv(2, pg_temp.pl(300, 'pending', 'cancelled', jsonb_build_object('reason', 'wrong order'))), '{"linked": "updated", "status": "committed"}', 'B ALLOW: cancelling the pending order commits and reports the request walked back');
+select is((select r.review_status || '|' || coalesce(r.resulting_movement_id::text, '-') || '|' || coalesce(r.prior_status, '-') from public.guard_movement_reports r where r.id = pg_temp.m(301)), 'approved_back_to_duty|-|on_vacation_leave', 'B: the request is open again, its link cleared, the leave it returns from kept');
+select is(pg_temp.emp(300), 'on_vacation_leave|' || pg_temp.d(1)::text, 'B: the guard was never moved by an order that never applied');
+-- control: a pending order NO request points at cancels as before, no walk-back
+select pg_temp.mk(302, 301, 'assignment_order', 'pending', jsonb_build_object('detachment_id', pg_temp.d(2)));
+select is(pg_temp.rv(2, pg_temp.pl(302, 'pending', 'cancelled', jsonb_build_object('reason', 'wrong order'))), '{"linked": null, "status": "committed"}', 'B control: an order no request points at cancels with no walk-back');
 reset role;
 
 select * from finish();

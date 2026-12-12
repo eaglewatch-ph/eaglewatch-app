@@ -292,6 +292,16 @@ describe('cancelRequest / unapproveRequest: the Deployment edit gate', () => {
     expect(writesTo('guard_request_transition')).toHaveLength(1)
   })
 
+  // Catches the restricted-admin cancel of a request the admin filed themselves being stamped 'supervisor': the write trigger refuses that stamp from a restricted admin.
+  it('an admin who filed the request cancels it stamped cancelled_actor_role admin, not supervisor', async () => {
+    allowEditor(); m.isAdmin = true; m.user = 'sup-1'   // sup-1 is also the filing_supervisor_id
+    const r = await cancelRequest({ request_id: 'req-1' })
+    expect(r.ok).toBe(true)
+    const args = writesTo('guard_request_transition')[0].args as { p_update: Record<string, unknown>; p_audit: Record<string, unknown> }
+    expect(args.p_update.cancelled_actor_role).toBe('admin')
+    expect(args.p_audit.actor_role).toBe('admin')
+  })
+
   it('a Deployment editor undoes an approval', async () => {
     allowEditor(); m.isAdmin = true; m.user = 'admin-1'; m.existing = existing({ status: 'approved' })
     const r = await unapproveRequest({ request_id: 'req-1' })

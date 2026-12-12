@@ -257,7 +257,7 @@ export default function DetachmentsClient(props: Props) {
     columnControls: true,
     savedViews: true,
     mobileViewToggle: true,
-    mapView: { render: ({ serializedFilter }) => <MapViewDynamic serializedFilter={serializedFilter} canEdit={props.canEdit} canRoster={props.canRoster ?? false} canFileMovement={props.canFileMovement ?? false} accessibleLenses={props.accessibleLenses} heatSections={props.heatSections} troubleAccess={props.troubleAccess} /> },
+    mapView: { render: ({ serializedFilter }) => <MapViewDynamic serializedFilter={serializedFilter} canEdit={props.canEdit} canRoster={props.canRoster ?? false} canFileMovement={props.canFileMovement ?? false} accessibleLenses={props.accessibleLenses} heatSections={props.heatSections} troubleAccess={props.troubleAccess} pageData={props.sections} /> },
     tableMinWidth: props.hasClientGroups ? '1420px' : '1288px', // base 1080 + Client ID (84) + Phone (124) + Group (132, only when Client Groups exist)
     // Fixed column geometry so the Active / Single Post / Terminated section
     // tables line their columns up identically (each section's auto-layout

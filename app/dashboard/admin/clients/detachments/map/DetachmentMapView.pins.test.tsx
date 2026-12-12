@@ -130,3 +130,30 @@ describe('DetachmentMapView — pin changes', () => {
     expect(getDetachmentMapPins).toHaveBeenCalledTimes(2)
   })
 })
+
+// A re-geocode that rejected after writing the pin leaves a page refresh owed; whoever settles it (another action, the layout's settler) does not
+// carry the drawer's onGeocoded. The host therefore reloads its own pins whenever the server page data (`pageData`) is replaced by a refresh.
+describe('DetachmentMapView — server page refresh', () => {
+  it('drops the cached pins and refetches when the page data is replaced (refresh settled by another caller)', async () => {
+    getDetachmentMapPins.mockResolvedValue(result(1))
+    const pageA = [{ id: 'a' }]
+    searchParams = new URLSearchParams(ALL)
+    const view = render(<DetachmentMapView serializedFilter={ALL} canEdit={false} pageData={pageA} />)
+    await flush()
+    expect(getDetachmentMapPins).toHaveBeenCalledTimes(1)
+    view.rerender(<DetachmentMapView serializedFilter={ALL} canEdit={false} pageData={[{ id: 'a' }]} />)
+    await flush()
+    expect(getDetachmentMapPins).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not refetch on a re-render that carries the same page data', async () => {
+    getDetachmentMapPins.mockResolvedValue(result(1))
+    const pageA = [{ id: 'a' }]
+    searchParams = new URLSearchParams(ALL)
+    const view = render(<DetachmentMapView serializedFilter={ALL} canEdit={false} pageData={pageA} />)
+    await flush()
+    view.rerender(<DetachmentMapView serializedFilter={{ ...ALL }} canEdit={false} pageData={pageA} />)
+    await flush()
+    expect(getDetachmentMapPins).toHaveBeenCalledTimes(1)
+  })
+})

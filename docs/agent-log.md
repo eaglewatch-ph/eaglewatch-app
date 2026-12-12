@@ -40,3 +40,4 @@ full record.
 - 2026-12-12 · #76 · e2e seed: drop the guard request row only the removed swipe case used · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1206 runs (400 high)
 - 2026-12-12 · #68 · Security: pin patched helpers of the spreadsheet library (0 package advisories left) · risk high · rounds 2 · arbiter 2 (opus 1) · merged — prod smoke pending · Codex 7d: 1207 runs (400 high)
 - 2026-12-12 · #74 · DMC: a refused save's PDF cleanup can no longer delete a file a new save uses · risk high · rounds 3 · arbiter 3 (opus 2) · blocked · Codex 7d: 1207 runs (400 high)
+- 2026-12-12 · #79 · Cron Health alerts when a DTR flags site-day keeps erroring · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1207 runs (400 high)

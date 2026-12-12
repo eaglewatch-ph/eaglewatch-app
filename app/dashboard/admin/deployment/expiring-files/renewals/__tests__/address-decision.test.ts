@@ -405,6 +405,17 @@ describe('the waiting-list membership check and decisions that someone else alre
     expect(audits()).toHaveLength(1)
   })
 
+  it('after a lost response, an Apply whose city is already the saved spelling is recovered as applied even when the city list cannot be read', async () => {
+    m.rpc.mockImplementation(async (name: string) => (name === 'doc201_renewal_decide_address' ? { data: null, error: { code: '08006' } } : { data: null, error: null }))
+    m.addrRow.current = { address_check: 'different', address_decision: 'applied', address_decided_by: 'u1', address_on_file_hash: 'h' }
+    m.cityList.error = { code: '57014' }
+    m.onFile.current = { ...VALUE }
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await approveRenewal({ submissionId: 'sub-1', address: { ...APPLY, expected: m.onFile.current } })).toMatchObject({ ok: true, address: 'applied' })
+    expect(auditDecisions()).toHaveLength(1)
+    log.mockRestore()
+  })
+
   it('after a lost response, a decision the other tab already audited is not audited a second time (one decision, one audit row)', async () => {
     m.rpc.mockImplementation(async (name: string) => (name === 'doc201_renewal_decide_address' ? { data: null, error: { code: '08006' } } : { data: null, error: null }))
     m.addrRow.current = { address_check: 'different', address_decision: 'kept_old', address_decided_by: 'u1', address_on_file_hash: 'h' }

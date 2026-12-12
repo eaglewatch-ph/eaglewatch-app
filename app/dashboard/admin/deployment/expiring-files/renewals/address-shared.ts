@@ -325,14 +325,17 @@ export async function finishAddress(
         else if (plan.decision === 'kept_old') outcome = 'kept_old'
         else {
           // The same reviewer can Apply DIFFERENT text from two tabs: the stamp alone cannot tell which one committed. It is this call's only when
-          // the address now on file is what THIS call sent (cleaned like sameAddress; the city case-insensitively, and an old spelling of a city
-          // as the list's label for it: the database saves the canonical label). Anything else, or an unreadable address on file or city list,
-          // is not reported or audited as this call's.
+          // the address now on file is what THIS call sent (cleaned like sameAddress; the city case-insensitively). Only when that misses is the
+          // sent city resolved through the list: the database saves the canonical label for an old spelling. Anything else, or an unreadable
+          // address on file or (for that second look) city list, is not reported or audited as this call's.
           const cur = await loadAddressOnFile(employeeId, 'finishAddress: requireAdminSectionEdit(deployment)')
-          const canon = cur ? await loadCityCanon(admin) : null
           const lower = (v: HomeAddress): HomeAddress => ({ ...v, city: v.city?.toLowerCase() ?? null })
-          const sent = canon && plan.value.city ? { ...plan.value, city: canon(plan.value.city) } : plan.value
-          outcome = cur && canon && sameAddress(lower(cur), lower(sent)) ? 'applied' : 'already_decided'
+          let same = !!cur && sameAddress(lower(cur), lower(plan.value))
+          if (cur && !same && plan.value.city) {
+            const canon = await loadCityCanon(admin)
+            same = !!canon && sameAddress(lower(cur), lower({ ...plan.value, city: canon(plan.value.city) }))
+          }
+          outcome = same ? 'applied' : 'already_decided'
         }
       }
       // Recovery only: the same reviewer sending the same Apply from two tabs leaves the same stamp and address for either call, so the other

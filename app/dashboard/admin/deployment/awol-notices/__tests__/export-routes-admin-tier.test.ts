@@ -216,6 +216,17 @@ describe('resolved export: search and outcome narrow the cases before the 5,000-
     expect(csv).not.toContain('# Export limited')
   })
 
+  it('q and outcome together: the search index read carries the outcome filter, so an older case matching both is not cut', async () => {
+    // 5,099 newer cases match q but have the wrong outcome; only the oldest is 'permanent'. An index read without the outcome filter would cut at 5,000 and drop it.
+    seed(5100, (i) => (i === 5099 ? 'permanent' : 'returned'))
+    const csv = await (await callResolved('?q=guard&outcome=permanent')).text()
+    expect(resolvedFilters.queries[0].select).toMatch(/^id, closed_at/)
+    expect(resolvedFilters.queries[0].eq).toContainEqual(['outcome', 'permanent'])
+    expect(dataLines(csv)).toHaveLength(1)
+    expect(csv).toContain('G-05099')
+    expect(csv).not.toContain('# Export limited')
+  })
+
   it('an unsearched export over the limit keeps 5,000 rows and the notice', async () => {
     const csv = await (await callResolved('')).text()
     expect(csv).toContain('# Export limited to first 5000 rows')

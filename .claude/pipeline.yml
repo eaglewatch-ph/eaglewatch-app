@@ -355,7 +355,7 @@ hard_stops:
     - isPeriodClosed
 
 review:
-  codex_model: gpt-6.2-astra       # owner 2026-11-20: was gpt-6-astra (cp #697 switched first)
+  codex_model: gpt-6.3-astra       # owner 2026-12-12: was gpt-6.2-astra (Codex CLI 0.177.3 offers it)
   effort: {low: medium, medium: medium, high: high, followup: medium}
   max_rounds: 3                 # owner 2026-11-28: back to 3 (still disputed after round 3 → split it into an issue, no round 4); was 4 on 11-27, 2 until 10-30
   light_lane_max_lines: 50

@@ -53,6 +53,16 @@ describe('useFocusTrap stack', () => {
     expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab' })).toBe(true)
   })
 
+  // FAILS IF Shift+Tab from the focused container itself (tabIndex -1, e.g. after a click on the dialog heading) leaves the dialog backwards.
+  it('Shift+Tab from the container itself wraps to the last control', () => {
+    render(<Trap label="solo" active />)
+    const box = screen.getByTestId('solo')
+    box.setAttribute('tabindex', '-1')
+    box.focus()
+    expect(fireEvent.keyDown(box, { key: 'Tab', shiftKey: true })).toBe(false)
+    expect(document.activeElement).toBe(screen.getByText('solo last'))
+  })
+
   it('a summary counts as focusable at the wrap boundary', () => {
     render(<Trap label="solo" active summaryLast />)
     screen.getByText('solo first').focus()

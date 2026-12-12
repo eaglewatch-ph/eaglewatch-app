@@ -29,6 +29,7 @@ import type { SoundoffSummary, DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
 import type { DtrCellSoundoffsInput } from '@/lib/dmc/soundoff-summary-action'
 import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { OWN_DTR_RECORD_NOTICE, isOwnDtrCell } from '@/lib/dtr/own-record-text'
+import { SOUNDOFF_SELF_BACKFILL_REFUSED_MESSAGE } from '@/lib/soundoff/own-site-scope'
 import { isTopFocusTrap, useFocusTrap } from '@/lib/use-focus-trap'
 export type { SoundoffSummary }
 
@@ -529,6 +530,7 @@ export default function SoundoffCellCard({
             <PendingTab
               type={activeTab}
               canCreate={canCreate}
+              ownRecord={ownRecord}
               creating={creating}
               hours={hours}
               setHours={setHours}
@@ -970,6 +972,7 @@ function SoundoffPanel({
 function PendingTab({
   type,
   canCreate,
+  ownRecord,
   creating,
   hours, setHours,
   shift, setShift,
@@ -983,6 +986,8 @@ function PendingTab({
 }: {
   type: 'start' | 'end'
   canCreate: boolean
+  /** The viewer's own record: Create is hidden, so say why (the DTR footer notice does not render on the Sound-off pages). */
+  ownRecord: boolean
   creating: boolean
   hours: string
   setHours: (v: string) => void
@@ -1004,6 +1009,10 @@ function PendingTab({
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         ⚠ {label} not yet submitted. The guard hasn&apos;t filed this side of the session.
       </div>
+
+      {!creating && ownRecord && (
+        <p className="text-xs text-muted-foreground">{SOUNDOFF_SELF_BACKFILL_REFUSED_MESSAGE}</p>
+      )}
 
       {!creating && canCreate && (
         <div>

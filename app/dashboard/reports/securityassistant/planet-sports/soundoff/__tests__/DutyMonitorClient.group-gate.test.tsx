@@ -127,8 +127,11 @@ describe('Sound-off card on the viewer\'s own record (#66)', () => {
     openEndTab(OWN, 'Own Guard', [OWN])
     expect(screen.getByText(/End of Duty not yet submitted/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Create End of Duty/ })).toBeNull()
+    // FAILS IF the button is hidden with no reason (the DTR footer notice does not render on this page).
+    expect(screen.getByText(/can't backfill your own sound-off/)).toBeInTheDocument()
     cleanup()
     openEndTab(OTHER, 'Colleague Guard', [OWN])
     expect(screen.getByRole('button', { name: /Create End of Duty/ })).toBeInTheDocument()
+    expect(screen.queryByText(/can't backfill your own sound-off/)).toBeNull()
   })
 })

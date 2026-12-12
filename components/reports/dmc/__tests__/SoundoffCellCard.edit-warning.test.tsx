@@ -59,6 +59,18 @@ describe('SoundoffCellCard edit with a truthfulness warning', () => {
     expect(onClose).toHaveBeenCalledWith(true)
   })
 
+  // FAILS IF Escape closes with the stale first-render refresh flag (onClose(false)) and the grid keeps showing the pre-edit values.
+  it('Escape after the warned save also asks the parent to refresh', async () => {
+    editGuardSoundoffWithReason.mockResolvedValue({ ok: true, warning: WARNING })
+    await save()
+    await screen.findByRole('status')
+    // Escape is ignored until the save's transition has settled, so retry the key until it takes.
+    await waitFor(() => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledWith(true)
+    })
+  })
+
   it('no warning: unchanged — closes at once with a refresh', async () => {
     editGuardSoundoffWithReason.mockResolvedValue({ ok: true })
     await save()

@@ -12,6 +12,11 @@
 --   * dmc_insert_generated_sheet, dmc_regenerate and dmc_refresh_beyond_supplement take the SAME advisory lock when given a path and refuse 22023 'invalid input' when the
 --     path is tombstoned. Either the writer commits first (the claim then sees its row and returns false) or the claim commits first (the writer then refuses): the two can no
 --     longer both succeed.
+--   * a BEFORE UPDATE guard (dmc_documents_guard_pdf_path, R1-B1) refuses a SESSION (authenticated / anon) change of dmc_documents.pdf_path: the table grant and the editor policy let a
+--     raw PATCH point a live sheet at a claimed path, past the lock and the tombstone. The app never does that (pdf_path only travels as an RPC argument); the definer writers and
+--     service_role are not sessions and are unaffected.
+--   * the claim and the writers' path branches refuse any isolation level but READ COMMITTED (R1-B2, the sp_inspection / storage_retirements pattern): an advisory lock orders
+--     two transactions but does not refresh a REPEATABLE READ snapshot, so the read after the lock could miss the other side's commit. The 'void' action carries no path and is not gated.
 --
 -- LOCK ORDER: the claim takes only the advisory lock and then plain reads / one insert into its own table, so it holds no row lock any writer waits for. Each writer takes ONE
 -- advisory lock (its own path) and takes it before every table or row lock it already took (detachments / payroll_periods FOR SHARE, the live dmc_documents FOR UPDATE), the
@@ -33,6 +38,31 @@ ALTER TABLE public.dmc_discarded_uploads ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.dmc_discarded_uploads FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.dmc_discarded_uploads TO service_role;
 
+-- R1-B1: a session never changes the PDF of a sheet (same shape as dmc_documents_guard_signed_columns: INVOKER, current_user is the session role; definer writers and
+-- service_role run as other users and pass).
+CREATE OR REPLACE FUNCTION public.dmc_documents_guard_pdf_path()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $g$
+BEGIN
+  IF current_user NOT IN ('authenticated', 'anon') THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.pdf_path IS DISTINCT FROM OLD.pdf_path THEN
+    RAISE EXCEPTION 'The PDF of a DMC sheet is set when it is generated.' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$g$;
+REVOKE ALL ON FUNCTION public.dmc_documents_guard_pdf_path() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dmc_documents_guard_pdf_path() TO service_role;
+DO $drop_trg$ BEGIN DROP TRIGGER IF EXISTS dmc_documents_guard_pdf_path ON public.dmc_documents; END $drop_trg$;
+CREATE TRIGGER dmc_documents_guard_pdf_path
+  BEFORE UPDATE OF pdf_path ON public.dmc_documents
+  FOR EACH ROW EXECUTE FUNCTION public.dmc_documents_guard_pdf_path();
+
 CREATE OR REPLACE FUNCTION public.dmc_claim_upload_discard(p_path text)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -45,6 +75,12 @@ BEGIN
     RAISE EXCEPTION 'invalid input' USING ERRCODE = '22023';
   END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('dmc-upload:' || p_path, 0));
+  -- the advisory lock orders the two sides but does not refresh a REPEATABLE READ / SERIALIZABLE snapshot, so the read below could miss a row the other side has just
+  -- committed. App / PostgREST calls are read committed; any other isolation level is refused.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001',
+      MESSAGE = 'dmc_upload_isolation: This DMC upload cannot be saved or discarded in a repeatable-read or serializable transaction. Use a normal (read committed) transaction.';
+  END IF;
   -- a sheet row (voided or not) that references the path keeps the upload; each statement here reads a fresh snapshot, so a writer that held the lock first is seen
   IF EXISTS (SELECT 1 FROM public.dmc_documents d WHERE d.pdf_path = p_path) THEN
     RETURN false;
@@ -125,6 +161,12 @@ BEGIN
   -- the claim of dmc_claim_upload_discard: serialised with it on this path BEFORE any table lock below, and refused when the app already discarded the file
   IF p_pdf_path IS NOT NULL THEN
     PERFORM pg_advisory_xact_lock(hashtextextended('dmc-upload:' || p_pdf_path, 0));
+    -- the advisory lock orders the two sides but does not refresh a REPEATABLE READ / SERIALIZABLE snapshot, so the read below could miss a row the other side has just
+    -- committed. App / PostgREST calls are read committed; any other isolation level is refused.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+      RAISE EXCEPTION USING ERRCODE = 'P0001',
+        MESSAGE = 'dmc_upload_isolation: This DMC upload cannot be saved or discarded in a repeatable-read or serializable transaction. Use a normal (read committed) transaction.';
+    END IF;
     IF EXISTS (SELECT 1 FROM public.dmc_discarded_uploads u WHERE u.path = p_pdf_path) THEN
       RAISE EXCEPTION 'invalid input' USING ERRCODE = '22023';
     END IF;
@@ -236,6 +278,12 @@ BEGIN
   -- the claim of dmc_claim_upload_discard: serialised with it on this path BEFORE any table lock below, and refused when the app already discarded the file
   IF p_pdf_path IS NOT NULL THEN
     PERFORM pg_advisory_xact_lock(hashtextextended('dmc-upload:' || p_pdf_path, 0));
+    -- the advisory lock orders the two sides but does not refresh a REPEATABLE READ / SERIALIZABLE snapshot, so the read below could miss a row the other side has just
+    -- committed. App / PostgREST calls are read committed; any other isolation level is refused.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+      RAISE EXCEPTION USING ERRCODE = 'P0001',
+        MESSAGE = 'dmc_upload_isolation: This DMC upload cannot be saved or discarded in a repeatable-read or serializable transaction. Use a normal (read committed) transaction.';
+    END IF;
     IF EXISTS (SELECT 1 FROM public.dmc_discarded_uploads u WHERE u.path = p_pdf_path) THEN
       RAISE EXCEPTION 'invalid input' USING ERRCODE = '22023';
     END IF;
@@ -370,6 +418,12 @@ BEGIN
   -- the claim of dmc_claim_upload_discard: serialised with it on this path BEFORE any table lock below, and refused when the app already discarded the file
   IF p_action <> 'void' THEN
     PERFORM pg_advisory_xact_lock(hashtextextended('dmc-upload:' || p_pdf_path, 0));
+    -- the advisory lock orders the two sides but does not refresh a REPEATABLE READ / SERIALIZABLE snapshot, so the read below could miss a row the other side has just
+    -- committed. App / PostgREST calls are read committed; any other isolation level is refused.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+      RAISE EXCEPTION USING ERRCODE = 'P0001',
+        MESSAGE = 'dmc_upload_isolation: This DMC upload cannot be saved or discarded in a repeatable-read or serializable transaction. Use a normal (read committed) transaction.';
+    END IF;
     IF EXISTS (SELECT 1 FROM public.dmc_discarded_uploads u WHERE u.path = p_pdf_path) THEN
       RAISE EXCEPTION 'invalid input' USING ERRCODE = '22023';
     END IF;

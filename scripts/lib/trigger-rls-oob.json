@@ -1,0 +1,87 @@
+{
+  "_readme": [
+    "Reconciliation snapshot for scripts/check-trigger-rls-writes.mjs.",
+    "",
+    "WHY THIS FILE EXISTS. The guard models supabase/migrations/ as a replay, but this",
+    "database predates migration discipline: many objects were created in the Supabase",
+    "dashboard SQL editor and NO migration declares them (the same gap that forced",
+    "000_bootstrap_out_of_band.sql). A pure replay therefore believes 55 tables have no",
+    "write policy when prod says they do — which buried the one real finding under 8",
+    "false positives on the first run. This file records exactly that gap, and nothing",
+    "else: it is a list of KNOWN repo-vs-prod divergences, never a list of answers.",
+    "",
+    "Every entry should eventually disappear, by a migration taking ownership of the",
+    "object. Nothing is added here without the catalog query below returning it.",
+    "",
+    "VERIFIED 2026-08-27 against EWI prod (rpsofnajoxtapqclvfyp) at main 3a77b858:",
+    "with these suppressions applied the model's writeless-RLS set equals the live",
+    "catalog's exactly (49/49), plus three _backup_* scratch tables that migrations",
+    "create and never drop (they were dropped by hand on prod; no trigger writes to",
+    "them, and the model is right to reflect the repo).",
+    "",
+    "REGENERATE — run each query against prod, then re-run `node",
+    "scripts/check-trigger-rls-writes.mjs --reconcile` and paste what it reports.",
+    "",
+    "1. writePolicyOutOfBand — tables the live catalog says have a write policy:",
+    "   SELECT c.relname FROM pg_class c",
+    "     JOIN pg_namespace n ON n.oid=c.relnamespace AND n.nspname='public'",
+    "    WHERE c.relkind='r' AND c.relrowsecurity",
+    "      AND EXISTS (SELECT 1 FROM pg_policy pl",
+    "                   WHERE pl.polrelid=c.oid AND pl.polcmd IN ('w','a','d','*'));",
+    "   Keep only the ones the guard reports as model-only.",
+    "",
+    "2. triggerBindingsOutOfBand / functionsBoundButNotDefined:",
+    "   SELECT DISTINCT p.proname, p.prosecdef, c.relname FROM pg_trigger t",
+    "     JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_class c ON c.oid=t.tgrelid",
+    "     JOIN pg_namespace n ON n.oid=c.relnamespace AND n.nspname='public'",
+    "    WHERE NOT t.tgisinternal;"
+  ],
+
+  "generatedAt": "2026-08-27",
+  "againstCommit": "3a77b858",
+
+  "_writePolicyOutOfBand": [
+    "EMPTIED 2026-09-07. All 55 entries were a workaround for a matcher bug, not a",
+    "repo-vs-prod divergence. This repo names its policies `\"clients: admin write\"`,",
+    "and `IDENT` in trigger-rls-matchers.mjs matched a quoted name as `\"?<bare>\"?` —",
+    "so only a name that is also a legal bare identifier could be read. 189 CREATE",
+    "POLICY statements were therefore invisible, 55 correctly-policied tables read as",
+    "writeless, and 8 findings had to be suppressed here. With the identifier fixed,",
+    "all 55 tables get their write policy from a real migration (independently",
+    "re-verified against the raw SQL) and the model's writeless set is unchanged at",
+    "52 — this list suppressed nothing that the replay does not now derive.",
+    "",
+    "🚨 It is left EMPTY rather than deleted because the mechanism is still correct",
+    "for a genuine divergence. Adding an entry SUPPRESSES a finding: verify it",
+    "against the catalog query above first, and prefer a migration that takes",
+    "ownership of the policy."
+  ],
+  "writePolicyOutOfBand": [],
+
+  "_triggerBindingsOutOfBand": [
+    "Triggers that exist on prod but whose CREATE TRIGGER is in no migration. Unlike",
+    "the list above this one ADDS coverage: without it the guard never judges these",
+    "functions at all. Both write nothing today (verified: pg_get_functiondef contains",
+    "no INSERT/UPDATE/DELETE), so they produce no finding — but if a future migration",
+    "adds a write to one, the guard will now see it."
+  ],
+  "triggerBindingsOutOfBand": {
+    "set_incident_ref": ["sa_critical_incidents"],
+    "set_inspection_ref": ["sa_inspections_sp"]
+  },
+
+  "_functionsBoundButNotDefined": [
+    "Functions bound as a trigger by a migration whose CREATE FUNCTION is in no",
+    "migration — the guard cannot read a body it does not have, so it cannot judge",
+    "them. Listing one here is an explicit 'checked by hand, and here is what the",
+    "catalog said'. The guard FAILS on any bound-but-undefined function that is NOT",
+    "listed, so a new instance of this gap can never appear silently."
+  ],
+  "functionsBoundButNotDefined": {
+    "set_updated_at": {
+      "securityDefiner": false,
+      "writesNothing": true,
+      "note": "ias_records touch-updated_at trigger; 237-char body, sets NEW.updated_at only. Live catalog 2026-08-27: prosecdef=false, no INSERT/UPDATE/DELETE in the body."
+    }
+  }
+}

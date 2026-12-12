@@ -1,0 +1,548 @@
+name: Definer grant drift
+
+# Weekly comparison of PRODUCTION's real function privileges against what this
+# repository's migrations claim they should be.
+#
+# WHY THIS IS A SEPARATE, SCHEDULED WORKFLOW rather than another step in
+# static-guards.yml: every guard in that file reads repository TEXT, and the
+# finding that prompted this one is invisible to text.
+# 20260601140000_advisor_function_hardening.sql revokes EXECUTE on 40 functions,
+# is entirely correct in this repo, and never took effect on production — 37 of
+# the 40 were still callable with the anon key three months later, and the
+# migration does not appear in prod's applied-migration ledger under any
+# recognisable name. A static guard passes that migration every single time.
+# Only reading the live catalog can see it, and that needs credentials and a
+# clock rather than a diff.
+#
+# It is scheduled rather than per-PR for the same reason: the drift it looks for
+# is not introduced by a pull request. It appears when a migration silently fails
+# to apply, or when someone changes a grant directly in the Supabase SQL editor —
+# neither of which has a diff to hang a check on.
+#
+# CREDENTIALS. Needs two repository secrets:
+#   NEXT_PUBLIC_SUPABASE_URL      the project URL
+#   SUPABASE_SERVICE_ROLE_KEY     the audit RPC (20260907102000) is
+#                                 service_role-only, so an anon key cannot run it
+# Until they are added the script SKIPS with a notice and exits 0, so this
+# workflow is not permanently red before it can do its job. Adding the secrets is
+# what switches it on — nothing else needs changing.
+#
+# NOT REGISTERED in scripts/lib/expected-checks.mjs, and correctly so: that file
+# lists the checks a PR is OBLIGED to report, derived from its changed files.
+# This workflow has no `pull_request:` trigger, gates no merge, and answers a
+# question about production rather than about a diff. check-expected-checks.mjs
+# only flags unregistered workflows that DO carry a pull_request trigger, so this
+# omission is by design rather than an oversight for someone to "fix" later.
+#
+# RLS POLICY DRIFT (job `rls-drift`, label `rls-drift`). Reads PRODUCTION's policy catalog and helper functions
+# every Monday: the admin-tier ratchet and helper contract (`npm run audit:rls-admin-tier`) and the whole-catalog
+# policy snapshot (`npm run audit:policy-drift`). Both run read-only (`BEGIN READ ONLY`) with --no-self-test; the
+# census floors (>= 400 policies, all 4 admin-tier helpers, a functions floor) prove the read saw production, and
+# the replay arm on every migration PR proves the checks still catch a planted violation. Needs the same
+# SUPABASE_DB_URL secret as the relation arm and, like it, FAILS when the secret is missing (M14). NOT in
+# EXPECTED_CHECKS for the reason above: schedule-only, no pull_request trigger.
+
+on:
+  schedule:
+    # 02:15 UTC Monday = 10:15 Monday PHT — a working hour here, so a failure is
+    # seen the morning it appears rather than sitting over a weekend.
+    - cron: '15 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      strict:
+        description: 'Also fail on the pre-existing UNLOCKED backlog, not just drift'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  drift:
+    name: Definer grant drift
+    # Ops host only (OPS_HOST, see .github/workflows/README.md): a copy of this repository without the variable skips every job.
+    if: vars.OPS_HOST == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # issues: write is for the "Clear the broken-main issue" step at the end.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # Default: this repository, exactly as before. APP_REPO (a repository variable, unset today) points the audit at
+      # another repository's code instead (the public app repo): fetched anonymously (the clone step holds no token and no
+      # secret), no new secret anywhere. Issues and reports stay in THIS repository.
+      - uses: actions/checkout@v4
+        if: vars.APP_REPO == ''
+      - name: Fetch the public app repository (no token)
+        if: vars.APP_REPO != ''
+        env:
+          APP_REPO: ${{ vars.APP_REPO }}
+        run: |
+          valid='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'
+          if [[ ! "$APP_REPO" =~ $valid ]]; then
+            echo "::error::APP_REPO must be owner/name"
+            exit 1
+          fi
+          git clone --depth 1 "https://github.com/$APP_REPO.git" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - name: Compare production grants against the migrations
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        # github.event.inputs is always present (empty on a schedule run),
+        # whereas the `inputs` context is only populated for workflow_dispatch —
+        # and a weekly job that fails on an expression edge case would open a
+        # tripwire issue every Monday for no reason.
+        run: |
+          if [ "${{ github.event.inputs.strict }}" = "true" ]; then
+            node scripts/audit-definer-drift.mjs --strict
+          else
+            node scripts/audit-definer-drift.mjs
+          fi
+
+      # Green half of the tripwire below — see .github/actions/clear-broken-main.
+      # Any successful run counts: the audit reads PRODUCTION, so a green manual
+      # run is as true a verdict as the Monday one.
+      - name: Clear the drift issue
+        if: success()
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: definer-drift
+          token: ${{ github.token }}
+
+  # ---------------------------------------------------------------------------
+  # The RELATION half of the same question, and until now the missing half.
+  #
+  # The job above compares production's FUNCTION grants against the migrations.
+  # Nothing compared its TABLE / VIEW / SEQUENCE grants: `verify:relation-grants`
+  # ran only inside migration-replay.yml, against a database built from zero by
+  # replaying this repo's own migrations — which can only ever tell you what the
+  # migrations say, never what production actually has. A grant added by hand in
+  # the SQL editor, or one a failed migration never removed, is invisible to it
+  # by construction.
+  #
+  # That gap has a name and a date: `v_overdue_movements` and
+  # `v_employee_effective_status` carried `authenticated` INSERT/UPDATE/DELETE on
+  # production from May 2026 until September, when a hand audit found them
+  # (#1176). Both are invoker views with a writable mask, so the writes reached
+  # the base tables. Every job in this repo was green throughout.
+  #
+  # A SEPARATE JOB rather than a step, so a failure here does not mask a failure
+  # there and each keeps its own tripwire thread — the same reasoning that gave
+  # definer-drift its own label instead of joining broken-main.
+  #
+  # CREDENTIALS. Needs one more repository secret than the job above:
+  #   SUPABASE_DB_URL   a direct Postgres connection string for production.
+  #                     Read-only is sufficient and preferable — this arm only
+  #                     ever runs SELECTs inside a rolled-back transaction.
+  # While it is missing the first step FAILS the job (M14, 2026-10): a skipped
+  # check looked green and hid the drift it exists to catch. The failure trips
+  # the tripwire below. The script itself keeps --skip-without-url for local runs.
+  relation-drift:
+    name: Relation grant drift
+    # Ops host only (OPS_HOST, see .github/workflows/README.md): a copy of this repository without the variable skips every job.
+    if: vars.OPS_HOST == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # M14: a missing production secret FAILS the job (it used to skip green, which hid four drift checks
+      # when the secret was deleted or rotated). The failure trips this job's tripwire and opens the drift issue.
+      - name: Require the production connection secret
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::SUPABASE_DB_URL is not set, so this production drift check cannot run. Add or restore the repository secret."
+            exit 1
+          fi
+      # Default: this repository, exactly as before. APP_REPO (a repository variable, unset today) points the audit at
+      # another repository's code instead (the public app repo): fetched anonymously (the clone step holds no token and no
+      # secret), no new secret anywhere. Issues and reports stay in THIS repository.
+      - uses: actions/checkout@v4
+        if: vars.APP_REPO == ''
+      - name: Fetch the public app repository (no token)
+        if: vars.APP_REPO != ''
+        env:
+          APP_REPO: ${{ vars.APP_REPO }}
+        run: |
+          valid='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'
+          if [[ ! "$APP_REPO" =~ $valid ]]; then
+            echo "::error::APP_REPO must be owner/name"
+            exit 1
+          fi
+          git clone --depth 1 "https://github.com/$APP_REPO.git" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      # --no-self-test is deliberate and is NOT a weakening here. The self-test
+      # manufactures each violation shape with DDL — it creates tables, grants
+      # privileges and renames `biometric_scans_id_seq` — inside a transaction it
+      # rolls back. Rolled back or not, that is DDL against production and it will
+      # not run there. What stands in for it is the census floor, which is
+      # unconditional and which this arm depends on completely: the query prints
+      # how many tables, sequences, views and policies it examined, and the script
+      # exits non-zero if any of those is 0 or if the two pair counts have
+      # diverged. That proves the read SAW production. The other half — that the
+      # query still CATCHES a planted violation — is proved against a local replay
+      # on every migration PR, from the same query builder, so neither half is
+      # taken on trust.
+      - name: Compare production relation grants against the invariant
+        env:
+          # The script reads DATABASE_URL when no --database-url is passed, so
+          # the npm script is the same command a human runs locally:
+          #   DATABASE_URL=... npm run audit:relation-drift
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: npm run audit:relation-drift
+
+      - name: Clear the relation drift issue
+        if: success()
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: relation-drift
+          token: ${{ github.token }}
+
+  # Same tripwire pattern as static-guards.yml and unit-tests.yml. A scheduled
+  # run has no PR to show a red X on and nobody watching the Actions tab, so
+  # without this a drift finding would sit unread indefinitely — which is exactly
+  # how the June migration went unnoticed for three months in the first place.
+  # Its own label, so drift keeps a single thread of its own rather than joining
+  # the broken-main one: these are different problems with different fixes.
+  tripwire:
+    needs: drift
+    # `always()` is REQUIRED. An `if:` with no status-check function gets an implicit
+    # `success()` AND-ed in, and on a job with `needs` that means "every needed job
+    # succeeded" — so `needs.drift.result == 'failure'` alone can never be true: the
+    # needed job failing is exactly what makes the implicit gate skip this job, and no
+    # issue is opened (seen live: run 38228630589, "placeholder-history-tripwire:
+    # skipped" beside a red drift job). `always()` switches the implicit gate off so the
+    # explicit result test is the whole condition. Same for the four tripwires below.
+    #
+    # It names the job's own result rather than using bare `failure()`: with several
+    # independent jobs in this file, "did MY job fail" is the question being asked, and
+    # it should not depend on how GitHub scopes `failure()` across a `needs` graph.
+    if: vars.OPS_HOST == 'true' && (always() && needs.drift.result == 'failure')
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: definer-drift
+      summary: 'Production function grants have drifted from the migrations'
+      detail: |
+        `npm run audit:definer-drift` found at least one SECURITY DEFINER function whose
+        privileges on production do not match what this repository's migrations claim.
+
+        Open the run log for the per-function list. It separates three cases:
+
+        * **DRIFT** — the repo revokes it, production still exposes it. A merged
+          permission migration is not an applied one; re-apply and verify with
+          `has_function_privilege` rather than trusting the file.
+        * **REVOKED FROM PUBLIC ONLY** — the migration reads like a lock and is not.
+          `REVOKE ... FROM PUBLIC` drops only the implicit grant; the one
+          `pg_default_acl` hands to `anon`/`authenticated` is a ROLE grant and survives.
+          Name the roles explicitly.
+        * **UNLOCKED** — exposed with no migration revoking it. Triage by CALLER, and
+          never by adding `auth.uid()` to the body: that is NULL under the service role
+          and would break the legitimate callers instead.
+
+  # The relation arm's own tripwire, on its own label — a table granted to anon
+  # and a function left executable by anon are different problems with different
+  # fixes, and sharing one issue thread would interleave them.
+  relation-tripwire:
+    needs: relation-drift
+    if: vars.OPS_HOST == 'true' && (always() && needs.relation-drift.result == 'failure')
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: relation-drift
+      summary: 'Production relation grants have drifted from the invariant'
+      detail: |
+        `node scripts/check-relation-grants.mjs` read PRODUCTION's catalog and found at
+        least one relation whose privileges violate the invariant — or could not prove it
+        had read production at all.
+
+        Open the run log. There are three shapes of failure here, and they are not the
+        same problem:
+
+        * **A finding** (`deny-all-table-granted`, `anon-granted-relation`,
+          `sequence-granted`, ...) — a real grant on production. Note that a from-zero
+          replay is GREEN or this would have been caught on the PR that introduced it,
+          so the grant exists on production and not in the migrations: someone changed
+          it in the SQL editor, or a migration that should have removed it never applied.
+          Fix with a REVOKE migration, then verify against production rather than
+          trusting the merge.
+        * **A census tripwire** (`census reports ...=0`, or `all-granted-pairs` below
+          `session-granted-pairs`) — the scan set is empty or the two reads have
+          diverged. This is the query going blind, not production going clean. Nothing
+          about production was verified by this run.
+        * **`exception-object-missing`** — an entry in EXCEPTIONS points at an object
+          that no longer exists on production, so it is suppressing nothing and hiding
+          the fact. Remove the entry or fix the name.
+
+        The self-test does not run on this arm (it plants violations with DDL, which must
+        not touch a live database). Its counterpart runs against a from-zero replay on
+        every migration PR — if that one is also red, fix it FIRST: a query that cannot
+        catch a planted violation makes this arm's verdict meaningless in both directions.
+
+  # Weekly production arm of the admin-tier RLS rewrite (docs/rls/README.md): the admin-tier ratchet, the
+  # helper contract and the whole-catalog policy snapshot, all read against PRODUCTION. Same SUPABASE_DB_URL
+  # secret as the relation arm and the same fail-when-missing behaviour (M14; the scripts keep
+  # --skip-without-url for local runs). Read-only: both
+  # scripts wrap every query in BEGIN READ ONLY and run no self-test here (the self-tests plant violations with
+  # DDL, which must never touch a live database). The census floors (>= 400 policies, all 4 helpers) prove the
+  # read saw production; the replay arm on every migration PR proves the checks still catch a planted violation.
+  # setup-node has no cache / npm ci: both scripts are dependency-free (node: built-ins + psql).
+  rls-drift:
+    name: RLS policy drift
+    # Ops host only (OPS_HOST, see .github/workflows/README.md): a copy of this repository without the variable skips every job.
+    if: vars.OPS_HOST == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # M14: a missing production secret FAILS the job (it used to skip green, which hid four drift checks
+      # when the secret was deleted or rotated). The failure trips this job's tripwire and opens the drift issue.
+      - name: Require the production connection secret
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::SUPABASE_DB_URL is not set, so this production drift check cannot run. Add or restore the repository secret."
+            exit 1
+          fi
+      # Default: this repository, exactly as before. APP_REPO (a repository variable, unset today) points the audit at
+      # another repository's code instead (the public app repo): fetched anonymously (the clone step holds no token and no
+      # secret), no new secret anywhere. Issues and reports stay in THIS repository.
+      - uses: actions/checkout@v4
+        if: vars.APP_REPO == ''
+      - name: Fetch the public app repository (no token)
+        if: vars.APP_REPO != ''
+        env:
+          APP_REPO: ${{ vars.APP_REPO }}
+        run: |
+          valid='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'
+          if [[ ! "$APP_REPO" =~ $valid ]]; then
+            echo "::error::APP_REPO must be owner/name"
+            exit 1
+          fi
+          git clone --depth 1 "https://github.com/$APP_REPO.git" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Admin-tier ratchet and helper contract (production)
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: npm run audit:rls-admin-tier
+      # always(): a red ratchet must not hide the snapshot verdict (the job is still red; the tripwire keys on the job result).
+      - name: Policy snapshot vs production
+        if: always()
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: npm run audit:policy-drift
+      - name: Clear the RLS drift issue
+        if: success()
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: rls-drift
+          token: ${{ github.token }}
+
+  rls-tripwire:
+    needs: rls-drift
+    if: vars.OPS_HOST == 'true' && (always() && needs.rls-drift.result == 'failure')
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: rls-drift
+      summary: 'Production RLS policies have drifted (admin-tier ratchet, helper contract or snapshot)'
+      detail: |
+        The weekly read of PRODUCTION's policy catalog failed. Open the run log. Shapes:
+
+        * **NEW legacy policy**: a policy on prod gates on 'admin' without the admin tier and is not
+          in docs/rls/admin-tier-baseline.json. A from-zero replay is green, so it exists on prod only
+          (SQL editor, or a migration that never applied). Rewrite it to (SELECT public.is_admin_tier()).
+        * **helper contract**: is_admin_tier()/is_admin()/is_admin_or_supervisor()/has_admin_tier_role()
+          changed owner, volatility, search_path or grants on prod. IMMUTABLE or an anon grant is a
+          security problem: restore from the PR 1 migration.
+        * **snapshot differs**: prod's policies differ from docs/rls/policies.snapshot.json beyond
+          docs/rls/policies.prod-only.json. Either fix prod, or explain the difference in that file.
+        * **census / helpers missing**: the read went blind; nothing about prod was verified.
+        * **stale prod-only entry**: remove it.
+        * **baseline mostly stale**: N of M baseline entries look stale at once: the read went blind, or
+          prod is ahead of main (a batch applied before its baseline PR merged).
+        Each admin-tier batch is applied BEFORE merge, so a red here right after a merge means a batch was
+        merged before its prod apply. Apply it, or revert the baseline change.
+
+  # Weekly production arm of the DMC placeholder-history inventory (lib/dmc/placeholder-history-inventory.json).
+  # Every FK column into employees on PRODUCTION must be classified there, or addFreeTextGuardToDmc could
+  # reuse a placeholder that has history in an unlisted table. Same SUPABASE_DB_URL secret as the relation
+  # arm and the same fail-when-missing behaviour (M14); --no-self-test for the same reason (the self-test plants DDL).
+  placeholder-history-drift:
+    name: Placeholder history drift
+    # Ops host only (OPS_HOST, see .github/workflows/README.md): a copy of this repository without the variable skips every job.
+    if: vars.OPS_HOST == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # M14: a missing production secret FAILS the job (it used to skip green, which hid four drift checks
+      # when the secret was deleted or rotated). The failure trips this job's tripwire and opens the drift issue.
+      - name: Require the production connection secret
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::SUPABASE_DB_URL is not set, so this production drift check cannot run. Add or restore the repository secret."
+            exit 1
+          fi
+      # Default: this repository, exactly as before. APP_REPO (a repository variable, unset today) points the audit at
+      # another repository's code instead (the public app repo): fetched anonymously (the clone step holds no token and no
+      # secret), no new secret anywhere. Issues and reports stay in THIS repository.
+      - uses: actions/checkout@v4
+        if: vars.APP_REPO == ''
+      - name: Fetch the public app repository (no token)
+        if: vars.APP_REPO != ''
+        env:
+          APP_REPO: ${{ vars.APP_REPO }}
+        run: |
+          valid='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'
+          if [[ ! "$APP_REPO" =~ $valid ]]; then
+            echo "::error::APP_REPO must be owner/name"
+            exit 1
+          fi
+          git clone --depth 1 "https://github.com/$APP_REPO.git" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - name: Compare production FKs into employees against the inventory
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: npm run audit:placeholder-history
+
+      - name: Clear the placeholder history drift issue
+        if: success()
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: placeholder-history-drift
+          token: ${{ github.token }}
+
+  placeholder-history-tripwire:
+    needs: placeholder-history-drift
+    if: vars.OPS_HOST == 'true' && (always() && needs.placeholder-history-drift.result == 'failure')
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: placeholder-history-drift
+      summary: 'Production has an FK into employees the DMC placeholder-history inventory does not classify'
+      detail: |
+        `node scripts/check-placeholder-history.mjs` read PRODUCTION's catalog and found a foreign key
+        into `employees` that `lib/dmc/placeholder-history-inventory.json` does not list (or lists but
+        production no longer has), or could not prove it had read production at all (census floor).
+
+        Open the run log. Classify each finding in the inventory: `checked` if the column can hold a
+        guard's own history (a placeholder that appears there must never be reused), otherwise `skipped`
+        with a reason code. A from-zero replay (`npm run verify:placeholder-history`) is green on every
+        migration PR, so a finding here usually means a table or FK that exists only on production.
+
+  # Weekly production arm of the orphan-photo reference inventory (lib/storage/orphan-photo-ref-inventory.json).
+  # Every column on PRODUCTION that could hold a photos-bucket reference must be read by get_orphan_storage_paths()
+  # or listed there with a reason, or the nightly cleanup cron deletes the photos it holds. Same SUPABASE_DB_URL
+  # secret as the arms above and the same fail-when-missing behaviour (M14); --no-self-test for the same reason (the
+  # self-test plants DDL).
+  orphan-photo-refs-drift:
+    name: Orphan photo refs drift
+    # Ops host only (OPS_HOST, see .github/workflows/README.md): a copy of this repository without the variable skips every job.
+    if: vars.OPS_HOST == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # M14: a missing production secret FAILS the job (it used to skip green, which hid four drift checks
+      # when the secret was deleted or rotated). The failure trips this job's tripwire and opens the drift issue.
+      - name: Require the production connection secret
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::SUPABASE_DB_URL is not set, so this production drift check cannot run. Add or restore the repository secret."
+            exit 1
+          fi
+      # Default: this repository, exactly as before. APP_REPO (a repository variable, unset today) points the audit at
+      # another repository's code instead (the public app repo): fetched anonymously (the clone step holds no token and no
+      # secret), no new secret anywhere. Issues and reports stay in THIS repository.
+      - uses: actions/checkout@v4
+        if: vars.APP_REPO == ''
+      - name: Fetch the public app repository (no token)
+        if: vars.APP_REPO != ''
+        env:
+          APP_REPO: ${{ vars.APP_REPO }}
+        run: |
+          valid='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'
+          if [[ ! "$APP_REPO" =~ $valid ]]; then
+            echo "::error::APP_REPO must be owner/name"
+            exit 1
+          fi
+          git clone --depth 1 "https://github.com/$APP_REPO.git" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - name: Compare production photo columns against get_orphan_storage_paths and the inventory
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: npm run audit:orphan-photo-refs
+
+      - name: Clear the orphan photo refs drift issue
+        if: success()
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: orphan-photo-refs-drift
+          token: ${{ github.token }}
+
+  orphan-photo-refs-tripwire:
+    needs: orphan-photo-refs-drift
+    if: vars.OPS_HOST == 'true' && (always() && needs.orphan-photo-refs-drift.result == 'failure')
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: orphan-photo-refs-drift
+      summary: 'Production has a photo-like column the nightly orphan-photo cleanup does not read'
+      detail: |
+        `node scripts/check-orphan-photo-refs.mjs` read PRODUCTION's catalog and found a column that could
+        hold a photos-bucket reference which `get_orphan_storage_paths()` does not read and
+        `lib/storage/orphan-photo-ref-inventory.json` does not list (or lists although the function reads it,
+        or no longer exists), a function arm that reads a column that does not exist, or could not prove it had
+        read production at all (census floor).
+
+        **Act today:** the cleanup cron (`app/api/cron/cleanup-orphan-storage`) permanently deletes every
+        photos-bucket object the function does not see referenced, so an `unreferenced` photo column is
+        losing photos every night until it is fixed.
+
+        Open the run log. For each `unreferenced` column: if it holds a photos-bucket path or URL, add an arm to
+        `get_orphan_storage_paths()` in a new migration (keep the 8-day grace) and apply it; otherwise list it in
+        the inventory with a reason code. A from-zero replay (`npm run verify:orphan-photo-refs`) is green on
+        every migration PR, so a finding here usually means a column that exists only on production.

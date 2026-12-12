@@ -1,0 +1,116 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { makeFakeAdmin, hasCall, callArgs, type Call } from './fake-admin'
+import { DOC201_DOC_KEYS } from '@/lib/doc201/types'
+
+const mocks = vi.hoisted(() => ({
+  admin: { current: null as any },
+  parseWorkbook: vi.fn(),
+  audit: vi.fn(),
+}))
+
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('@/lib/admin-rbac/require', () => ({
+  requireAdminSectionEdit: vi.fn(async () => ({ ok: true, access: { userId: 'u1' } })),
+}))
+vi.mock('@/lib/rate-limit/wrap', () => ({
+  withRateLimit: (_name: unknown, fn: (user: unknown, ...a: any[]) => unknown) => (...a: any[]) => fn({ id: 'u1' }, ...a),
+}))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => mocks.admin.current }))
+vi.mock('@/lib/audit-log', () => ({ logAuditEvent: mocks.audit }))
+vi.mock('@/lib/doc201/parse', () => ({ parseDoc201Workbook: mocks.parseWorkbook }))
+vi.mock('../unfinished', async (orig) => ({ ...(await orig<typeof import('../unfinished')>()), unfinishedImportBlock: vi.fn(async () => null) }))
+
+import { parseDoc201Import } from '../actions'
+
+// Today is 2026-11-11 (PHT). The upload action must apply the same "not in the
+// future" bound the manual as-of edit does to the date parsed from the filename.
+const NOW = new Date('2026-11-11T04:00:00.000Z')
+
+function world() {
+  const fake = makeFakeAdmin((table, calls: Call[]) => {
+    if (table === 'document_types' && hasCall(calls, 'in')) {
+      return { data: DOC201_DOC_KEYS.map((key) => ({ id: `t-${key}`, key, reminder_days: null })) }
+    }
+    if (table === 'document_types') return { data: { id: 't-lesc' } }
+    if (table === 'doc201_import_batches' && hasCall(calls, 'insert')) return { data: { id: 'p1' } }
+    return { data: [] }
+  })
+  mocks.admin.current = fake.admin
+  return fake
+}
+
+async function upload(name: string) {
+  const fd = new FormData()
+  fd.set('file', new File([new Uint8Array([1])], name))
+  const res = await parseDoc201Import(fd)
+  return res
+}
+
+const staged = (chains: Array<{ table: string; calls: Call[] }>) =>
+  callArgs(chains.find((c) => c.table === 'doc201_import_batches' && hasCall(c.calls, 'insert'))!.calls, 'insert')![0] as any
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(NOW)
+  mocks.parseWorkbook.mockReturnValue({ rows: [], totalRows: 0, absentOptionalColumns: [] })
+  mocks.audit.mockResolvedValue(undefined)
+})
+afterEach(() => { vi.useRealTimers(); vi.clearAllMocks() })
+
+describe('parseDoc201Import — filename date upper bound', () => {
+  it('drops a future filename date (swapped day/month): stores null and reports it for the preview notice', async () => {
+    const { chains } = world()
+    const res = await upload('guard_masterlist_201expiration_20261211.xls')
+    expect(res).toMatchObject({ ok: true, preview: { fileDate: null, ignoredFutureFileDate: '2026-12-11' } })
+    const row = staged(chains)
+    expect(row.file_date).toBeNull()
+    expect(row.parsed_payload.fileDate).toBeNull()
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'doc201_import.preview',
+      metadata: expect.objectContaining({ ignoredFutureFileDate: '2026-12-11' }),
+    }))
+  })
+
+  it("keeps today's filename date", async () => {
+    const { chains } = world()
+    const res = await upload('guard_masterlist_201expiration_20261111.xls')
+    expect(res).toMatchObject({ ok: true, preview: { fileDate: '2026-11-11', ignoredFutureFileDate: null } })
+    expect(staged(chains).file_date).toBe('2026-11-11')
+  })
+
+  it('keeps a past filename date', async () => {
+    const { chains } = world()
+    const res = await upload('guard_masterlist_201expiration_20261028.xls')
+    expect(res).toMatchObject({ ok: true, preview: { fileDate: '2026-10-28', ignoredFutureFileDate: null } })
+    expect(staged(chains).file_date).toBe('2026-10-28')
+  })
+
+  it('an impossible calendar day in the filename: no stored date, no future reason, the digits reported as invalidFileDate (preview + audit)', async () => {
+    for (const [name, text] of [['list_20260931.xls', '2026-09-31'], ['list_20261131.xls', '2026-11-31']]) {
+      const { chains } = world()
+      mocks.audit.mockClear()
+      const res = await upload(name)
+      expect(res).toMatchObject({ ok: true, preview: { fileDate: null, ignoredFutureFileDate: null, invalidFileDate: text } })
+      expect(staged(chains).file_date).toBeNull()
+      expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'doc201_import.preview',
+        metadata: expect.objectContaining({ invalidFileDate: text, ignoredFutureFileDate: null }),
+      }))
+    }
+  })
+
+  it('invalidFileDate is null for a real date, a future date and a name with no date', async () => {
+    for (const name of ['list_20261028.xls', 'list_20261211.xls', 'masterlist.xls', 'list_20261350.xls']) {
+      world()
+      const res = await upload(name)
+      expect(res).toMatchObject({ ok: true, preview: { invalidFileDate: null } })
+    }
+  })
+
+  it('a filename with no date is unchanged: null, and no future-date reason', async () => {
+    const { chains } = world()
+    const res = await upload('masterlist.xls')
+    expect(res).toMatchObject({ ok: true, preview: { fileDate: null, ignoredFutureFileDate: null, invalidFileDate: null } })
+    expect(staged(chains).file_date).toBeNull()
+  })
+})

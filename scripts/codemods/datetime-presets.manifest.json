@@ -1,0 +1,3156 @@
+{
+ "base": "dc7ba65d1990cb15d5025134fa7ae49184d51b40",
+ "count": 157,
+ "entries": [
+  {
+   "id": "app/(showcase)/dashboard/admin/showcase/ShowcaseApp.tsx:48:24",
+   "file": "app/(showcase)/dashboard/admin/showcase/ShowcaseApp.tsx",
+   "line": 48,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "monthDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/(showcase)/dashboard/admin/showcase/preview/PublicPreviewPane.tsx:50:144",
+   "file": "app/(showcase)/dashboard/admin/showcase/preview/PublicPreviewPane.tsx",
+   "line": 50,
+   "column": 144,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(payload.updatedAt)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/api/export/critical-incident/route.ts:14:24",
+   "file": "app/api/export/critical-incident/route.ts",
+   "line": 14,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(v)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/api/export/uir/route.ts:45:24",
+   "file": "app/api/export/uir/route.ts",
+   "line": 45,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(v)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/ci/share/[token]/SharedCiView.tsx:20:23",
+   "file": "app/ci/share/[token]/SharedCiView.tsx",
+   "line": 20,
+   "column": 23,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(ts)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/AdminDashboard.tsx:324:28",
+   "file": "app/dashboard/admin/AdminDashboard.tsx",
+   "line": 324,
+   "column": 28,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "nowPHT",
+   "locale": "en-PH",
+   "options": {
+    "weekday": "short",
+    "day": "numeric",
+    "month": "short",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "UTC"
+   },
+   "preset": "weekdayMediumPadded",
+   "overrides": {
+    "timeZone": "UTC"
+   }
+  },
+  {
+   "id": "app/dashboard/admin/EmailPausedBanner.tsx:11:23",
+   "file": "app/dashboard/admin/EmailPausedBanner.tsx",
+   "line": 11,
+   "column": 23,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(until)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/audit-log/dtr-confirmations/export/route.ts:107:36",
+   "file": "app/dashboard/admin/audit-log/dtr-confirmations/export/route.ts",
+   "line": 107,
+   "column": 36,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.audited_at)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/audit-log/dtr-confirmations/page.tsx:37:24",
+   "file": "app/dashboard/admin/audit-log/dtr-confirmations/page.tsx",
+   "line": 37,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/audit-log/export/route.ts:89:42",
+   "file": "app/dashboard/admin/audit-log/export/route.ts",
+   "line": 89,
+   "column": 42,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.created_at as string)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/audit-log/page.tsx:24:24",
+   "file": "app/dashboard/admin/audit-log/page.tsx",
+   "line": 24,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/DetachmentExpandedPanel.tsx:11:24",
+   "file": "app/dashboard/admin/clients/detachments/DetachmentExpandedPanel.tsx",
+   "line": 11,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "monthDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/[id]/DetachmentShiftAuditTimeline.tsx:33:24",
+   "file": "app/dashboard/admin/clients/detachments/[id]/DetachmentShiftAuditTimeline.tsx",
+   "line": 33,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/[id]/PendingShiftChangeRow.tsx:24:24",
+   "file": "app/dashboard/admin/clients/detachments/[id]/PendingShiftChangeRow.tsx",
+   "line": 24,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/[id]/ddo/DdoHistoryTable.tsx:22:23",
+   "file": "app/dashboard/admin/clients/detachments/[id]/ddo/DdoHistoryTable.tsx",
+   "line": 22,
+   "column": 23,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(ts)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "year": "numeric",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/[id]/supervisors-tab/AllowanceAuditPanel.tsx:24:24",
+   "file": "app/dashboard/admin/clients/detachments/[id]/supervisors-tab/AllowanceAuditPanel.tsx",
+   "line": 24,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "year": "numeric",
+    "month": "short",
+    "day": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/geocoding/GeocodingClient.tsx:54:24",
+   "file": "app/dashboard/admin/clients/detachments/geocoding/GeocodingClient.tsx",
+   "line": 54,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/maintenance/idof-import/RunsPanel.tsx:51:70",
+   "file": "app/dashboard/admin/clients/detachments/maintenance/idof-import/RunsPanel.tsx",
+   "line": 51,
+   "column": 70,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.createdAt)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/map/DetachmentMapView.tsx:1072:66",
+   "file": "app/dashboard/admin/clients/detachments/map/DetachmentMapView.tsx",
+   "line": 1072,
+   "column": 66,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(coverageComputedAt)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "monthDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/map/HeatControls.tsx:53:67",
+   "file": "app/dashboard/admin/clients/detachments/map/HeatControls.tsx",
+   "line": 53,
+   "column": 67,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(asOf)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "monthDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/cron-health/CronAlertSettings.tsx:23:24",
+   "file": "app/dashboard/admin/cron-health/CronAlertSettings.tsx",
+   "line": 23,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "monthDayPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/cron-health/page.tsx:53:24",
+   "file": "app/dashboard/admin/cron-health/page.tsx",
+   "line": 53,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "second": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPaddedSeconds",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/arrival-soundoffs/export/route.ts:63:12",
+   "file": "app/dashboard/admin/deployment/arrival-soundoffs/export/route.ts",
+   "line": 63,
+   "column": 12,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "d",
+   "locale": "en-PH",
+   "options": {
+    "year": "numeric",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/awol-notices/resolved/export/route.ts:29:24",
+   "file": "app/dashboard/admin/deployment/awol-notices/resolved/export/route.ts",
+   "line": 29,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/clinic-batch/pdf/route.tsx:67:29",
+   "file": "app/dashboard/admin/deployment/expiring-files/clinic-batch/pdf/route.tsx",
+   "line": 67,
+   "column": 29,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/detachment/[id]/pdf/route.tsx:62:29",
+   "file": "app/dashboard/admin/deployment/expiring-files/detachment/[id]/pdf/route.tsx",
+   "line": 62,
+   "column": 29,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/print-pack/pdf/route.tsx:56:29",
+   "file": "app/dashboard/admin/deployment/expiring-files/print-pack/pdf/route.tsx",
+   "line": 56,
+   "column": 29,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/renewals/format.ts:16:24",
+   "file": "app/dashboard/admin/deployment/expiring-files/renewals/format.ts",
+   "line": 16,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "year": "numeric",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx:318:88",
+   "file": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx",
+   "line": 318,
+   "column": 88,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(initial.reviewed_at)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx:323:82",
+   "file": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx",
+   "line": 323,
+   "column": 82,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(initial.withdrawn_at)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx:606:63",
+   "file": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx",
+   "line": 606,
+   "column": 63,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(initial.rbtd_return_to_office_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx:623:92",
+   "file": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx",
+   "line": 623,
+   "column": 92,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(initial.rbtd_return_to_office_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx:718:24",
+   "file": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx",
+   "line": 718,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/[id]/page.tsx:33:24",
+   "file": "app/dashboard/admin/deployment/guard-movement/[id]/page.tsx",
+   "line": 33,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/forms/rbtd/DisciplineEndorsementTab.tsx:137:58",
+   "file": "app/dashboard/admin/deployment/guard-movement/forms/rbtd/DisciplineEndorsementTab.tsx",
+   "line": 137,
+   "column": 58,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iasSummary.created_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/human-resources/employees/[id]/SupervisorProfileAuditTimeline.tsx:18:12",
+   "file": "app/dashboard/admin/human-resources/employees/[id]/SupervisorProfileAuditTimeline.tsx",
+   "line": 18,
+   "column": 12,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "d",
+   "locale": "en-PH",
+   "options": {
+    "year": "numeric",
+    "month": "short",
+    "day": "2-digit",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPaddedDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/human-resources/employees/[id]/documents/DocumentsTabClient.tsx:26:24",
+   "file": "app/dashboard/admin/human-resources/employees/[id]/documents/DocumentsTabClient.tsx",
+   "line": 26,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "year": "numeric",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/human-resources/supervisors/PromotionsTab.tsx:9:23",
+   "file": "app/dashboard/admin/human-resources/supervisors/PromotionsTab.tsx",
+   "line": 9,
+   "column": 23,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(ts)",
+   "locale": "en-PH",
+   "options": {
+    "year": "numeric",
+    "month": "short",
+    "day": "2-digit",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPaddedDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/human-resources/supervisors/export-promotions/route.ts:131:34",
+   "file": "app/dashboard/admin/human-resources/supervisors/export-promotions/route.ts",
+   "line": 131,
+   "column": 34,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.changed_at)",
+   "locale": "en-PH",
+   "options": {
+    "year": "numeric",
+    "month": "short",
+    "day": "2-digit",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPaddedDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/archive/ArchiveTable.tsx:89:24",
+   "file": "app/dashboard/admin/manhour/archive/ArchiveTable.tsx",
+   "line": 89,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/BiometricsAuditTable.tsx:50:43",
+   "file": "app/dashboard/admin/manhour/biometrics/BiometricsAuditTable.tsx",
+   "line": 50,
+   "column": 43,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(b.uploadedAt)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/CrosscheckDrilldown.tsx:111:81",
+   "file": "app/dashboard/admin/manhour/biometrics/[batch_id]/CrosscheckDrilldown.tsx",
+   "line": 111,
+   "column": 81,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(dar.time_in)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/CrosscheckDrilldown.tsx:112:84",
+   "file": "app/dashboard/admin/manhour/biometrics/[batch_id]/CrosscheckDrilldown.tsx",
+   "line": 112,
+   "column": 84,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(dar.time_out)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/CrosscheckDrilldown.tsx:145:75",
+   "file": "app/dashboard/admin/manhour/biometrics/[batch_id]/CrosscheckDrilldown.tsx",
+   "line": 145,
+   "column": 75,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(bio.in_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/CrosscheckDrilldown.tsx:146:78",
+   "file": "app/dashboard/admin/manhour/biometrics/[batch_id]/CrosscheckDrilldown.tsx",
+   "line": 146,
+   "column": 78,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(bio.out_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/ReconcileQueue.tsx:447:110",
+   "file": "app/dashboard/admin/manhour/biometrics/[batch_id]/ReconcileQueue.tsx",
+   "line": 447,
+   "column": 110,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(v.supervisor_responded_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "short",
+    "timeStyle": "short"
+   },
+   "preset": "short",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/crosscheck-pdf.tsx:100:35",
+   "file": "app/dashboard/admin/manhour/biometrics/[batch_id]/crosscheck-pdf.tsx",
+   "line": 100,
+   "column": 35,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/export-loader.ts:65:32",
+   "file": "app/dashboard/admin/manhour/biometrics/export-loader.ts",
+   "line": 65,
+   "column": 32,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.created_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dar/DarAuditDrawer.tsx:94:43",
+   "file": "app/dashboard/admin/manhour/dar/DarAuditDrawer.tsx",
+   "line": 94,
+   "column": 43,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(e.created_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/CriticalIncidentBanner.tsx:35:42",
+   "file": "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/CriticalIncidentBanner.tsx",
+   "line": 35,
+   "column": 42,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(i.incident_date)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dmc/DmcListClient.tsx:109:50",
+   "file": "app/dashboard/admin/manhour/dmc/DmcListClient.tsx",
+   "line": 109,
+   "column": 50,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(doc.drift_checked_at)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "monthDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dmc/[detachment_id]/[period_code]/SingleDmcClient.tsx:172:41",
+   "file": "app/dashboard/admin/manhour/dmc/[detachment_id]/[period_code]/SingleDmcClient.tsx",
+   "line": 172,
+   "column": 41,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(e.created_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dmc/[detachment_id]/[period_code]/SingleDmcClient.tsx:209:24",
+   "file": "app/dashboard/admin/manhour/dmc/[detachment_id]/[period_code]/SingleDmcClient.tsx",
+   "line": 209,
+   "column": 24,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/manhour/manpower-deviation/_shared/ReadOnlyReviewBlock.tsx:24:12",
+   "file": "app/dashboard/admin/manhour/manpower-deviation/_shared/ReadOnlyReviewBlock.tsx",
+   "line": 24,
+   "column": 12,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "d",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/master-lists/_shared/BranchHistoryModal.tsx:9:24",
+   "file": "app/dashboard/admin/master-lists/_shared/BranchHistoryModal.tsx",
+   "line": 9,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/master-lists/stores/ReconciledChip.tsx:23:13",
+   "file": "app/dashboard/admin/master-lists/stores/ReconciledChip.tsx",
+   "line": 23,
+   "column": 13,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "d",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/non-conforming-tags/[id]/HistorySection.tsx:29:12",
+   "file": "app/dashboard/admin/non-conforming-tags/[id]/HistorySection.tsx",
+   "line": 29,
+   "column": 12,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "d",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/notifications/InboxClient.tsx:48:24",
+   "file": "app/dashboard/admin/notifications/InboxClient.tsx",
+   "line": 48,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit"
+   },
+   "preset": "monthDayPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/notifications/email-log/export/route.ts:101:44",
+   "file": "app/dashboard/admin/notifications/email-log/export/route.ts",
+   "line": 101,
+   "column": 44,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.created_at as string)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/notifications/email-log/page.tsx:23:24",
+   "file": "app/dashboard/admin/notifications/email-log/page.tsx",
+   "line": 23,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/notifications/export/route.ts:20:24",
+   "file": "app/dashboard/admin/notifications/export/route.ts",
+   "line": 20,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit"
+   },
+   "preset": "monthDayPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/notifications/settings/EmailSwitch.tsx:68:29",
+   "file": "app/dashboard/admin/notifications/settings/EmailSwitch.tsx",
+   "line": 68,
+   "column": 29,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(lastSentIso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/notifications/settings/MasterPauseCard.tsx:38:23",
+   "file": "app/dashboard/admin/notifications/settings/MasterPauseCard.tsx",
+   "line": 38,
+   "column": 23,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(until)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/reports-trash/TrashClient.tsx:53:34",
+   "file": "app/dashboard/admin/reports-trash/TrashClient.tsx",
+   "line": 53,
+   "column": 34,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(String(v))",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/reports/post-inspections/compliance/SubmissionDrawer.tsx:35:17",
+   "file": "app/dashboard/admin/reports/post-inspections/compliance/SubmissionDrawer.tsx",
+   "line": 35,
+   "column": 17,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true
+   },
+   "preset": "monthDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/reports/post-inspections/compliance/export-pdf/route.tsx:64:34",
+   "file": "app/dashboard/admin/reports/post-inspections/compliance/export-pdf/route.tsx",
+   "line": 64,
+   "column": 34,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/reports/post-inspections/findings/FindingsClient.tsx:20:44",
+   "file": "app/dashboard/admin/reports/post-inspections/findings/FindingsClient.tsx",
+   "line": 20,
+   "column": 44,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true
+   },
+   "preset": "monthDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/reports/share-links/ShareLinksTable.tsx:14:23",
+   "file": "app/dashboard/admin/reports/share-links/ShareLinksTable.tsx",
+   "line": 14,
+   "column": 23,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/security/rate-limits/RateLimitChart.tsx:79:58",
+   "file": "app/dashboard/admin/security/rate-limits/RateLimitChart.tsx",
+   "line": 79,
+   "column": 58,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(hour)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/security/rate-limits/page.tsx:123:90",
+   "file": "app/dashboard/admin/security/rate-limits/page.tsx",
+   "line": 123,
+   "column": 90,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(row.lastHit)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/settings/AiGrammarTab.tsx:191:48",
+   "file": "app/dashboard/admin/settings/AiGrammarTab.tsx",
+   "line": 191,
+   "column": 48,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(b.createdAt)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/settings/page.tsx:77:34",
+   "file": "app/dashboard/admin/settings/page.tsx",
+   "line": 77,
+   "column": 34,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(emailPause.until)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/soundoff-duplicates/DuplicatePairCard.tsx:33:24",
+   "file": "app/dashboard/admin/soundoff-duplicates/DuplicatePairCard.tsx",
+   "line": 33,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/admin/users/actions.ts:459:37",
+   "file": "app/dashboard/admin/users/actions.ts",
+   "line": 459,
+   "column": 37,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.created_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/admin/sa-payroll/[id]/OverrideAuditTrail.tsx:20:17",
+   "file": "app/dashboard/reports/admin/sa-payroll/[id]/OverrideAuditTrail.tsx",
+   "line": 20,
+   "column": 17,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "monthDayPadded",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/beyond-12-hours/[id]/page.tsx:48:49",
+   "file": "app/dashboard/reports/beyond-12-hours/[id]/page.tsx",
+   "line": 48,
+   "column": 49,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(rec.created_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/guard/arrival/ConfirmArrivalForm.tsx:49:24",
+   "file": "app/dashboard/reports/guard/arrival/ConfirmArrivalForm.tsx",
+   "line": 49,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/guard/soundoff/SessionRow.tsx:18:24",
+   "file": "app/dashboard/reports/guard/soundoff/SessionRow.tsx",
+   "line": 18,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/guard/soundoff/[id]/edit/EditGuardSoundoffForm.tsx:69:24",
+   "file": "app/dashboard/reports/guard/soundoff/[id]/edit/EditGuardSoundoffForm.tsx",
+   "line": 69,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "weekday": "short",
+    "month": "long",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "weekdayLong",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/guard/soundoff/[id]/page.tsx:15:24",
+   "file": "app/dashboard/reports/guard/soundoff/[id]/page.tsx",
+   "line": 15,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "weekday": "short",
+    "month": "long",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "weekdayLong",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/guard/soundoff/new/NewGuardSoundoffForm.tsx:843:62",
+   "file": "app/dashboard/reports/guard/soundoff/new/NewGuardSoundoffForm.tsx",
+   "line": 843,
+   "column": 62,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(state.open_session.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/guard/soundoff/new/NewGuardSoundoffForm.tsx:872:55",
+   "file": "app/dashboard/reports/guard/soundoff/new/NewGuardSoundoffForm.tsx",
+   "line": 872,
+   "column": 55,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(state.micro_shift.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/guard/soundoff/new/NewGuardSoundoffForm.tsx:902:53",
+   "file": "app/dashboard/reports/guard/soundoff/new/NewGuardSoundoffForm.tsx",
+   "line": 902,
+   "column": 53,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(state.duplicate.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/guard/uir/[id]/page.tsx:44:42",
+   "file": "app/dashboard/reports/guard/uir/[id]/page.tsx",
+   "line": 44,
+   "column": 42,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(uir.incident_date)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/sa-soundoff/page.tsx:54:45",
+   "file": "app/dashboard/reports/sa-soundoff/page.tsx",
+   "line": 54,
+   "column": 45,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/critical-incident/CiShareLinkDialog.tsx:87:35",
+   "file": "app/dashboard/reports/securityassistant/critical-incident/CiShareLinkDialog.tsx",
+   "line": 87,
+   "column": 35,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(link.last_seen_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx:344:19",
+   "file": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx",
+   "line": 344,
+   "column": 19,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "long",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "long",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/critical-incident/stats/CiStatsDashboard.tsx:406:194",
+   "file": "app/dashboard/reports/securityassistant/critical-incident/stats/CiStatsDashboard.tsx",
+   "line": 406,
+   "column": 194,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(now.generated_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/inspection/InspectionShareLinkDialog.tsx:88:35",
+   "file": "app/dashboard/reports/securityassistant/inspection/InspectionShareLinkDialog.tsx",
+   "line": 88,
+   "column": 35,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(link.last_seen_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/inspection/det/[id]/InspectionDetDetail.tsx:268:39",
+   "file": "app/dashboard/reports/securityassistant/inspection/det/[id]/InspectionDetDetail.tsx",
+   "line": 268,
+   "column": 39,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/mcdonalds/exam-summary/ExamSummaryClient.tsx:102:24",
+   "file": "app/dashboard/reports/securityassistant/mcdonalds/exam-summary/ExamSummaryClient.tsx",
+   "line": 102,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "monthDay",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/mcdonalds/inspection/new/SAInspectionSPForm.tsx:202:39",
+   "file": "app/dashboard/reports/securityassistant/mcdonalds/inspection/new/SAInspectionSPForm.tsx",
+   "line": 202,
+   "column": 39,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(lastInspectionAt)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/mcdonalds/store-shifts/pdf/route.tsx:33:34",
+   "file": "app/dashboard/reports/securityassistant/mcdonalds/store-shifts/pdf/route.tsx",
+   "line": 33,
+   "column": 34,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/payroll/stats/export-pdf/route.tsx:80:34",
+   "file": "app/dashboard/reports/securityassistant/payroll/stats/export-pdf/route.tsx",
+   "line": 80,
+   "column": 34,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/planet-sports/inspection/det/[id]/PsDetInspectionDetail.tsx:253:39",
+   "file": "app/dashboard/reports/securityassistant/planet-sports/inspection/det/[id]/PsDetInspectionDetail.tsx",
+   "line": 253,
+   "column": 39,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/planet-sports/inspection/new/SAInspectionSPForm.tsx:228:39",
+   "file": "app/dashboard/reports/securityassistant/planet-sports/inspection/new/SAInspectionSPForm.tsx",
+   "line": 228,
+   "column": 39,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(lastInspectionAt)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/planet-sports/store-shifts/pdf/route.tsx:39:34",
+   "file": "app/dashboard/reports/securityassistant/planet-sports/store-shifts/pdf/route.tsx",
+   "line": 39,
+   "column": 34,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx:31:24",
+   "file": "app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx",
+   "line": 31,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "long",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "long",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/[id]/edit/EditSASoundoffForm.tsx:25:24",
+   "file": "app/dashboard/reports/securityassistant/soundoff/[id]/edit/EditSASoundoffForm.tsx",
+   "line": 25,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "weekday": "short",
+    "month": "long",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "weekdayLong",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/[id]/page.tsx:32:24",
+   "file": "app/dashboard/reports/securityassistant/soundoff/[id]/page.tsx",
+   "line": 32,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "weekday": "short",
+    "month": "long",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "weekdayLong",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/actions.ts:268:89",
+   "file": "app/dashboard/reports/securityassistant/soundoff/actions.ts",
+   "line": 268,
+   "column": 89,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(openStart.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:303:54",
+   "file": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx",
+   "line": 303,
+   "column": 54,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(openDuty.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:358:48",
+   "file": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx",
+   "line": 358,
+   "column": 48,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(openDuty.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:545:64",
+   "file": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx",
+   "line": 545,
+   "column": 64,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(state.open_session.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:570:80",
+   "file": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx",
+   "line": 570,
+   "column": 80,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(state.day_off_open_duty.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:597:59",
+   "file": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx",
+   "line": 597,
+   "column": 59,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(state.already_ended.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:618:55",
+   "file": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx",
+   "line": 618,
+   "column": 55,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(state.duplicate.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/UirApprovalClient.tsx:127:24",
+   "file": "app/dashboard/reports/securityassistant/uir/UirApprovalClient.tsx",
+   "line": 127,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/UirShareLinkDialog.tsx:93:35",
+   "file": "app/dashboard/reports/securityassistant/uir/UirShareLinkDialog.tsx",
+   "line": 93,
+   "column": 35,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(link.last_seen_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/UirViewSheet.tsx:75:24",
+   "file": "app/dashboard/reports/securityassistant/uir/UirViewSheet.tsx",
+   "line": 75,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/[id]/page.tsx:177:39",
+   "file": "app/dashboard/reports/securityassistant/uir/[id]/page.tsx",
+   "line": 177,
+   "column": 39,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(row.created_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx:710:49",
+   "file": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx",
+   "line": 710,
+   "column": 49,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.approved_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx:728:45",
+   "file": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx",
+   "line": 728,
+   "column": 45,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.created_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx:731:48",
+   "file": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx",
+   "line": 731,
+   "column": 48,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(r.incident_date)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx:847:24",
+   "file": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx",
+   "line": 847,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/stats/UirStatsDashboard.tsx:552:91",
+   "file": "app/dashboard/reports/securityassistant/uir/stats/UirStatsDashboard.tsx",
+   "line": 552,
+   "column": 91,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(shellResult.meta.generated_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/expiring-files/chase-list/pdf/route.tsx:75:29",
+   "file": "app/dashboard/supervisors-portal/expiring-files/chase-list/pdf/route.tsx",
+   "line": 75,
+   "column": 29,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:49:79",
+   "file": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx",
+   "line": 49,
+   "column": 79,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(dar.time_in)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:50:82",
+   "file": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx",
+   "line": 50,
+   "column": 82,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(dar.time_out)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:82:73",
+   "file": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx",
+   "line": 82,
+   "column": 73,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(bio.in_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:83:76",
+   "file": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx",
+   "line": 83,
+   "column": 76,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(bio.out_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:246:73",
+   "file": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx",
+   "line": 246,
+   "column": 73,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(violation.supervisor_responded_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:395:61",
+   "file": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx",
+   "line": 395,
+   "column": 61,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(audit.reconciledAt)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "short",
+    "timeStyle": "short"
+   },
+   "preset": "short",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/roster/TableCells.tsx:32:24",
+   "file": "app/dashboard/supervisors-portal/roster/TableCells.tsx",
+   "line": 32,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/dashboard/training/records/page.tsx:12:23",
+   "file": "app/dashboard/training/records/page.tsx",
+   "line": 12,
+   "column": 23,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/inspection/share/[token]/SharedInspectionView.tsx:36:24",
+   "file": "app/inspection/share/[token]/SharedInspectionView.tsx",
+   "line": 36,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/inspection/share/[token]/SharedInspectionView.tsx:627:43",
+   "file": "app/inspection/share/[token]/SharedInspectionView.tsx",
+   "line": 627,
+   "column": 43,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(data.submitted_at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "app/uir/share/[token]/SharedUirView.tsx:20:23",
+   "file": "app/uir/share/[token]/SharedUirView.tsx",
+   "line": 20,
+   "column": 23,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(ts)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "components/admin/AdminNotificationBell.tsx:25:24",
+   "file": "components/admin/AdminNotificationBell.tsx",
+   "line": 25,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit"
+   },
+   "preset": "monthDayPadded",
+   "overrides": {}
+  },
+  {
+   "id": "components/admin/profile/ProfileHeaderCard.tsx:395:56",
+   "file": "components/admin/profile/ProfileHeaderCard.tsx",
+   "line": 395,
+   "column": 56,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(props.arrivalOverlay.deadline)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "monthDay",
+   "overrides": {}
+  },
+  {
+   "id": "components/ci-stats/CiDetailPanel.tsx:299:139",
+   "file": "components/ci-stats/CiDetailPanel.tsx",
+   "line": 299,
+   "column": 139,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "d",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "components/ias/IasHistoryPopover.tsx:97:53",
+   "file": "components/ias/IasHistoryPopover.tsx",
+   "line": 97,
+   "column": 53,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(e.changed_at)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "components/print/PrintOnlyHeader.tsx:7:21",
+   "file": "components/print/PrintOnlyHeader.tsx",
+   "line": 7,
+   "column": 21,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "year": "numeric",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "components/reports/DeviationActionMenu.tsx:28:22",
+   "file": "components/reports/DeviationActionMenu.tsx",
+   "line": 28,
+   "column": 22,
+   "rule": "R1",
+   "method": "DateTimeFormat",
+   "form": "intl",
+   "optional": false,
+   "receiver": null,
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "hour12": false
+   },
+   "preset": "mediumPadded",
+   "overrides": {
+    "hour12": false
+   },
+   "intlUses": 1
+  },
+  {
+   "id": "components/reports/IncidentViewSheet.tsx:60:24",
+   "file": "components/reports/IncidentViewSheet.tsx",
+   "line": 60,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "components/reports/ResolveActions.tsx:27:35",
+   "file": "components/reports/ResolveActions.tsx",
+   "line": 27,
+   "column": 35,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(resolvedAt)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "components/reports/UirSiblingsPanel.tsx:32:48",
+   "file": "components/reports/UirSiblingsPanel.tsx",
+   "line": 32,
+   "column": 48,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(dutyStart)",
+   "locale": "en-PH",
+   "options": {
+    "timeStyle": "short",
+    "dateStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "short",
+   "overrides": {}
+  },
+  {
+   "id": "components/reports/UirSiblingsPanel.tsx:33:55",
+   "file": "components/reports/UirSiblingsPanel.tsx",
+   "line": 33,
+   "column": 55,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(dutyEnd)",
+   "locale": "en-PH",
+   "options": {
+    "timeStyle": "short",
+    "dateStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "short",
+   "overrides": {}
+  },
+  {
+   "id": "components/reports/dmc/DtrPivotTable.tsx:157:24",
+   "file": "components/reports/dmc/DtrPivotTable.tsx",
+   "line": 157,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "components/reports/dmc/SoundoffCellCard.tsx:159:24",
+   "file": "components/reports/dmc/SoundoffCellCard.tsx",
+   "line": 159,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "components/reports/inspection/DetInspectionDashboard.tsx:59:24",
+   "file": "components/reports/inspection/DetInspectionDashboard.tsx",
+   "line": 59,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "components/uir-stats/DetailPanel.tsx:292:45",
+   "file": "components/uir-stats/DetailPanel.tsx",
+   "line": 292,
+   "column": 45,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "d",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "dateStyle": "medium",
+    "timeStyle": "short"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "lib/critical-incidents/incident-email-template.ts:77:23",
+   "file": "lib/critical-incidents/incident-email-template.ts",
+   "line": 77,
+   "column": 23,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(ts)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "lib/datetime/pht.ts:258:45",
+   "file": "lib/datetime/pht.ts",
+   "line": 258,
+   "column": 45,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "d",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "hour12": false
+   },
+   "preset": "numeric",
+   "overrides": {
+    "hour12": false
+   }
+  },
+  {
+   "id": "lib/deployment-soundoff/already-recorded.ts:39:39",
+   "file": "lib/deployment-soundoff/already-recorded.ts",
+   "line": 39,
+   "column": 39,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(a.soundedOffAt)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "lib/deployment-soundoff/email-batch.ts:101:43",
+   "file": "lib/deployment-soundoff/email-batch.ts",
+   "line": 101,
+   "column": 43,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(p.deadline)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit"
+   },
+   "preset": "monthDay",
+   "overrides": {}
+  },
+  {
+   "id": "lib/ias/render-pdf.tsx:102:42",
+   "file": "lib/ias/render-pdf.tsx",
+   "line": 102,
+   "column": 42,
+   "rule": "R2",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "numeric",
+   "overrides": {}
+  },
+  {
+   "id": "lib/movements/format.ts:64:24",
+   "file": "lib/movements/format.ts",
+   "line": 64,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "mediumPadded",
+   "overrides": {}
+  },
+  {
+   "id": "lib/notifications/render-personal.ts:177:24",
+   "file": "lib/notifications/render-personal.ts",
+   "line": 177,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(at)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "lib/offline/handlers/soundoff.ts:45:31",
+   "file": "lib/offline/handlers/soundoff.ts",
+   "line": 45,
+   "column": 31,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "at",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "lib/promotion-order/format.ts:56:21",
+   "file": "lib/promotion-order/format.ts",
+   "line": 56,
+   "column": 21,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "year": "numeric",
+    "month": "short",
+    "day": "2-digit",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "timeZone": "Asia/Manila",
+    "timeZoneName": "short"
+   },
+   "preset": "mediumPaddedDayZone",
+   "overrides": {}
+  },
+  {
+   "id": "lib/sa-other/format.ts:32:24",
+   "file": "lib/sa-other/format.ts",
+   "line": 32,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "Asia/Manila",
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "hour12": false
+   },
+   "preset": "mediumPadded",
+   "overrides": {
+    "hour12": false
+   }
+  },
+  {
+   "id": "lib/sa-other/format.ts:63:12",
+   "file": "lib/sa-other/format.ts",
+   "line": 63,
+   "column": 12,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "d",
+   "locale": "en-PH",
+   "options": {
+    "timeZone": "UTC",
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "2-digit",
+    "minute": "2-digit",
+    "second": "2-digit",
+    "hour12": false
+   },
+   "preset": "mediumPaddedSeconds",
+   "overrides": {
+    "timeZone": "UTC",
+    "hour12": false
+   }
+  },
+  {
+   "id": "lib/sa-payroll/grid-builder.ts:452:69",
+   "file": "lib/sa-payroll/grid-builder.ts",
+   "line": 452,
+   "column": 69,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(editedAt)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "lib/sa-payroll/open-duty-nudge.ts:91:24",
+   "file": "lib/sa-payroll/open-duty-nudge.ts",
+   "line": 91,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "lib/uir/UirPdf.tsx:43:21",
+   "file": "lib/uir/UirPdf.tsx",
+   "line": 43,
+   "column": 21,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date()",
+   "locale": "en-PH",
+   "options": {
+    "dateStyle": "medium",
+    "timeStyle": "short",
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  },
+  {
+   "id": "lib/uir/format-uir-copy.ts:51:24",
+   "file": "lib/uir/format-uir-copy.ts",
+   "line": 51,
+   "column": 24,
+   "rule": "R1",
+   "method": "toLocaleString",
+   "form": "member",
+   "optional": false,
+   "receiver": "new Date(iso)",
+   "locale": "en-PH",
+   "options": {
+    "month": "short",
+    "day": "numeric",
+    "year": "numeric",
+    "hour": "numeric",
+    "minute": "2-digit",
+    "hour12": true,
+    "timeZone": "Asia/Manila"
+   },
+   "preset": "medium",
+   "overrides": {}
+  }
+ ]
+}

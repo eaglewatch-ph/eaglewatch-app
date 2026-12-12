@@ -1,0 +1,225 @@
+import { describe, it, expect } from 'vitest'
+import * as XLSX from 'xlsx'
+import { parseDoc201Workbook, buildMissingColumnsMessage } from './parse'
+import { Doc201ParseError } from './types'
+
+const HEADERS = [
+  'Status', 'Guard Code', 'Name', 'Position', 'Latest Detachment', 'City', 'Region', 'Payroll Batch',
+  'Neuro- Psychiatric Expiration', 'Document Status',
+  'Drug Test Expiration', 'Document Status',
+  'NBI Expiration', 'Document Status',
+  'Barangay Clearance Expiration', 'Document Status',
+  'Police Clearance Expiration', 'Document Status',
+]
+
+// Takes the FULL grid (its own header row as element 0) rather than assuming
+// the module-level HEADERS, so tests can vary or shuffle the header row
+// itself (e.g. the optional medical columns below).
+function bufFromRows(grid: unknown[][]): Buffer {
+  const ws = XLSX.utils.aoa_to_sheet(grid)
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, 'Sheet1')
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xls' })
+}
+
+describe('parseDoc201Workbook', () => {
+  it('parses identity + 5 serial-date columns, maps headers by keyword', () => {
+    // Neuro serial 46243=2026-08-09, Drug blank, NBI 44583=2022-01-22, Barangay "No Record", Police 45254=2023-11-24
+    const buf = bufFromRows([
+      HEADERS,
+      ['On Duty', '110', 'Zuvogu, Tilera G.', 'Guard', 'UP-Ayala TechnoHub', 'Quezon City', 'Metro Manila', '5',
+        46243, 'Expires in 1 Month', null, 'No Record', 44583, 'Expired', 'No Record', 'No Record', 45254, 'Expired'],
+    ])
+    const res = parseDoc201Workbook(buf)
+    expect(res.totalRows).toBe(1)
+    const r = res.rows[0]
+    expect(r.rowIndex).toBe(1)
+    expect(r.guardCode).toBe('110')
+    expect(r.name).toBe('Zuvogu, Tilera G.')
+    expect(r.fileStatus).toBe('On Duty')
+    expect(r.expiries).toEqual({
+      neuro_psych: '2026-08-09',
+      drug_test: null,
+      nbi_clearance: '2022-01-22',
+      barangay_clearance: null, // "No Record" text in a date cell → null
+      police_clearance: '2023-11-24',
+      medical_cert: null,
+      chest_xray: null,
+    })
+  })
+
+  it('trims guard code and yields null for blank code', () => {
+    const buf = bufFromRows([
+      HEADERS,
+      ['Resigned', '  ', 'No Code Person', 'Guard', 'X', 'Y', 'Z', '1', null, 'No Record', null, 'No Record', null, 'No Record', null, 'No Record', null, 'No Record'],
+    ])
+    const r = parseDoc201Workbook(buf).rows[0]
+    expect(r.guardCode).toBeNull()
+  })
+
+  it('throws Doc201ParseError when an identity header is missing', () => {
+    const bad = [...HEADERS]; bad[1] = 'GuardCodeTypo'
+    const ws = XLSX.utils.aoa_to_sheet([bad, ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 1, 'x', 1, 'x', 1, 'x', 1, 'x', 1, 'x']])
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Sheet1')
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xls' })
+    expect(() => parseDoc201Workbook(buf)).toThrow(Doc201ParseError)
+  })
+
+  it('throws when a doc expiration column is missing', () => {
+    const bad = HEADERS.filter((h) => h !== 'Barangay Clearance Expiration')
+    const ws = XLSX.utils.aoa_to_sheet([bad])
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Sheet1')
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xls' })
+    expect(() => parseDoc201Workbook(buf)).toThrow(/barangay/i)
+  })
+})
+
+describe('APE + Chest PA columns', () => {
+  const HEADERS_24 = [
+    'Status', 'Guard Code', 'Name', 'Position', 'Latest Detachment', 'City', 'Region', 'Payroll Batch',
+    'Security License Expiration', 'Document Status',
+    'Neuro- Psychiatric Expiration', 'Document Status',
+    'Drug Test Expiration', 'Document Status',
+    'NBI Expiration', 'Document Status',
+    'Barangay Clearance Expiration', 'Document Status',
+    'Police Clearance Expiration', 'Document Status',
+    'Medical Result (APE) Expiration', 'Document Status',
+    'Medical Result (Chest PA) Expiration', 'Document Status',
+  ]
+
+  it('parses APE and Chest PA from the real header strings', () => {
+    const row = [
+      'On Duty', '110', 'Zuvogu, Tilera G.', 'Guard', 'UP-Ayala', 'Quezon City', 'Metro Manila', '5',
+      47010, 'OK', 46243, 'OK', 46180, 'Expired', 44583, 'Expired', 44397, 'Expired', 45254, 'Expired',
+      46302, 'Almost Expiring', 46119, 'Expired',
+    ]
+    const res = parseDoc201Workbook(bufFromRows([HEADERS_24, row]))
+    // 46302/46119 → 2026-10-07 / 2026-04-07 per XLSX.SSF.parse_date_code
+    // (cross-checked with a second, independent Excel-serial formula).
+    expect(res.rows[0].expiries.medical_cert).toBe('2026-10-07')
+    expect(res.rows[0].expiries.chest_xray).toBe('2026-04-07')
+    expect(res.absentOptionalColumns).toEqual([])
+  })
+
+  it('matches by header NAME, not column position', () => {
+    const shuffled = [
+      'Status', 'Guard Code', 'Name', 'Position', 'Latest Detachment', 'City', 'Region', 'Payroll Batch',
+      'Medical Result (APE) Expiration', 'Document Status',
+      'Medical Result (Chest PA) Expiration', 'Document Status',
+      'Security License Expiration', 'Document Status',
+      'Neuro- Psychiatric Expiration', 'Document Status',
+      'Drug Test Expiration', 'Document Status',
+      'NBI Expiration', 'Document Status',
+      'Barangay Clearance Expiration', 'Document Status',
+      'Police Clearance Expiration', 'Document Status',
+    ]
+    const row = [
+      'On Duty', '110', 'X, Y', 'Guard', 'D', 'C', 'R', '5',
+      46302, 'OK', 46119, 'Expired', 47010, 'OK', 46243, 'OK', 46180, 'Expired',
+      44583, 'Expired', 44397, 'Expired', 45254, 'Expired',
+    ]
+    const res = parseDoc201Workbook(bufFromRows([shuffled, row]))
+    expect(res.rows[0].expiries.medical_cert).toBe('2026-10-07')
+    expect(res.rows[0].expiries.chest_xray).toBe('2026-04-07')
+    expect(res.rows[0].expiries.neuro_psych).toBe('2026-08-09')
+  })
+
+  it('does not match "(ape)" against unrelated words containing "ape"', () => {
+    const headers = [...HEADERS_24]
+    headers[20] = 'Landscape Photo Expiration' // contains "ape", lacks "(ape)"
+    const row = [
+      'On Duty', '110', 'X, Y', 'Guard', 'D', 'C', 'R', '5',
+      47010, 'OK', 46243, 'OK', 46180, 'Expired', 44583, 'Expired', 44397, 'Expired', 45254, 'Expired',
+      46302, 'OK', 46119, 'Expired',
+    ]
+    const res = parseDoc201Workbook(bufFromRows([headers, row]))
+    expect(res.rows[0].expiries.medical_cert).toBeNull()
+    expect(res.absentOptionalColumns).toContain('medical_cert')
+  })
+
+  it('a pre-August 20-column file still imports, with the medical columns null', () => {
+    const headers20 = HEADERS_24.slice(0, 20)
+    const row = [
+      'On Duty', '110', 'X, Y', 'Guard', 'D', 'C', 'R', '5',
+      47010, 'OK', 46243, 'OK', 46180, 'Expired', 44583, 'Expired', 44397, 'Expired', 45254, 'Expired',
+    ]
+    const res = parseDoc201Workbook(bufFromRows([headers20, row]))
+    expect(res.rows[0].expiries.medical_cert).toBeNull()
+    expect(res.rows[0].expiries.chest_xray).toBeNull()
+    expect(res.rows[0].expiries.neuro_psych).toBe('2026-08-09')
+    expect(res.absentOptionalColumns.sort()).toEqual(['chest_xray', 'medical_cert'])
+  })
+
+  it('an 18-column pre-LESC file reports all three optional columns absent', () => {
+    const headers18 = [
+      'Status', 'Guard Code', 'Name', 'Position', 'Latest Detachment', 'City', 'Region', 'Payroll Batch',
+      'Neuro- Psychiatric Expiration', 'Document Status',
+      'Drug Test Expiration', 'Document Status',
+      'NBI Expiration', 'Document Status',
+      'Barangay Clearance Expiration', 'Document Status',
+      'Police Clearance Expiration', 'Document Status',
+    ]
+    const row = [
+      'On Duty', '110', 'X, Y', 'Guard', 'D', 'C', 'R', '5',
+      46243, 'OK', 46180, 'Expired', 44583, 'Expired', 44397, 'Expired', 45254, 'Expired',
+    ]
+    const res = parseDoc201Workbook(bufFromRows([headers18, row]))
+    expect(res.absentOptionalColumns.sort()).toEqual(['chest_xray', 'lesc', 'medical_cert'])
+    expect(res.rows[0].licenseExpiry).toBeNull()
+  })
+
+  it('still throws when a REQUIRED column is missing', () => {
+    const headers = HEADERS_24.filter((h) => h !== 'NBI Expiration')
+    expect(() => parseDoc201Workbook(bufFromRows([headers, []]))).toThrow(/nbi clearance/i)
+  })
+})
+
+describe('plain-words missing-column errors', () => {
+  const messageOf = (grid: unknown[][]): string => {
+    try { parseDoc201Workbook(bufFromRows(grid)) } catch (e) {
+      expect(e).toBeInstanceOf(Doc201ParseError)
+      return (e as Error).message
+    }
+    throw new Error('expected parse to throw')
+  }
+
+  it('one missing doc column: names it in plain words and tells the admin to ask HR', () => {
+    const msg = messageOf([HEADERS.filter((h) => h !== 'Drug Test Expiration'), []])
+    expect(msg).toBe(
+      'This file has no Drug Test expiry column, so nothing was imported. HR’s export left it out — ' +
+      'ask HR to export the 201 list again with every document column ' +
+      '(Neuro-Psychiatric, Drug Test, NBI Clearance, Barangay Clearance, Police Clearance), then upload the new file.',
+    )
+  })
+
+  it('two missing doc columns: names both, plural wording, one error', () => {
+    const msg = messageOf([HEADERS.filter((h) => h !== 'Drug Test Expiration' && h !== 'NBI Expiration'), []])
+    expect(msg).toContain('no Drug Test or NBI Clearance expiry columns')
+    expect(msg).toContain('left them out')
+    expect(msg).toContain('ask HR')
+  })
+
+  it('missing identity header: names it in title case and points at the guard masterlist export', () => {
+    const bad = [...HEADERS]; bad[1] = 'GuardCodeTypo'
+    const msg = messageOf([bad, []])
+    expect(msg).toContain('no Guard Code column')
+    expect(msg).toContain('does not look like the 201 list export')
+    expect(msg).toContain('guard masterlist 201-expiration export')
+    expect(msg).not.toContain('GuardCodeTypo')
+  })
+
+  it('several missing identity headers are all named', () => {
+    const bad = HEADERS.filter((h) => h !== 'Guard Code' && h !== 'Payroll Batch')
+    expect(messageOf([bad, []])).toContain('no Guard Code or Payroll Batch columns')
+  })
+
+  it('message builder is pure: three missing doc keys use a comma list', () => {
+    expect(buildMissingColumnsMessage([], ['neuro_psych', 'drug_test', 'police_clearance']))
+      .toContain('no Neuro-Psychiatric, Drug Test or Police Clearance expiry columns')
+  })
+
+  it('optional columns absent still parse', () => {
+    const res = parseDoc201Workbook(bufFromRows([HEADERS, []]))
+    expect(res.absentOptionalColumns.sort()).toEqual(['chest_xray', 'lesc', 'medical_cert'])
+  })
+})

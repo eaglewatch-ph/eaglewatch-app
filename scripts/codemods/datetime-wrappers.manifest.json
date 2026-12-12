@@ -1,0 +1,1120 @@
+{
+ "base": "89f4e160cb585b3fefe64fb365711275a2ffe746",
+ "count": 55,
+ "wrappers": [
+  {
+   "id": "app/(showcase)/dashboard/admin/showcase/ShowcaseApp.tsx:48:10 fmtCoverageStamp",
+   "file": "app/(showcase)/dashboard/admin/showcase/ShowcaseApp.tsx",
+   "name": "fmtCoverageStamp",
+   "exported": false,
+   "source": "function fmtCoverageStamp(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'monthDay')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "monthDay",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/audit-log/dtr-confirmations/page.tsx:37:10 fmtDateTime",
+   "file": "app/dashboard/admin/audit-log/dtr-confirmations/page.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'mediumPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/audit-log/page.tsx:24:10 fmtDateTime",
+   "file": "app/dashboard/admin/audit-log/page.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'mediumPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/DetachmentExpandedPanel.tsx:11:10 fmtDateTime",
+   "file": "app/dashboard/admin/clients/detachments/DetachmentExpandedPanel.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'monthDay')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "monthDay",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/[id]/DetachmentShiftAuditTimeline.tsx:33:10 fmtTimestamp",
+   "file": "app/dashboard/admin/clients/detachments/[id]/DetachmentShiftAuditTimeline.tsx",
+   "name": "fmtTimestamp",
+   "exported": false,
+   "source": "function fmtTimestamp(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/[id]/PendingShiftChangeRow.tsx:24:10 fmtTimestamp",
+   "file": "app/dashboard/admin/clients/detachments/[id]/PendingShiftChangeRow.tsx",
+   "name": "fmtTimestamp",
+   "exported": false,
+   "source": "function fmtTimestamp(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/[id]/ddo/DdoHistoryTable.tsx:21:10 fmtPht",
+   "file": "app/dashboard/admin/clients/detachments/[id]/ddo/DdoHistoryTable.tsx",
+   "name": "fmtPht",
+   "exported": false,
+   "source": "function fmtPht(ts: string): string {\n  // Timestamp → PHT (Asia/Manila). timeZone is REQUIRED here (lint:tz).\n  return formatPhtDateTime(new Date(ts), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/[id]/supervisors-tab/AllowanceAuditPanel.tsx:24:10 fmtTimestamp",
+   "file": "app/dashboard/admin/clients/detachments/[id]/supervisors-tab/AllowanceAuditPanel.tsx",
+   "name": "fmtTimestamp",
+   "exported": false,
+   "source": "function fmtTimestamp(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'mediumPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/geocoding/GeocodingClient.tsx:54:10 fmtPHT",
+   "file": "app/dashboard/admin/clients/detachments/geocoding/GeocodingClient.tsx",
+   "name": "fmtPHT",
+   "exported": false,
+   "source": "function fmtPHT(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/cron-health/CronAlertSettings.tsx:23:10 fmtSnoozeUntil",
+   "file": "app/dashboard/admin/cron-health/CronAlertSettings.tsx",
+   "name": "fmtSnoozeUntil",
+   "exported": false,
+   "source": "function fmtSnoozeUntil(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'monthDayPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "monthDayPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "app/dashboard/admin/cron-health/page.tsx:52:10 fmtDateTime",
+   "file": "app/dashboard/admin/cron-health/page.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string | null): string {\n  if (!iso) return '—'\n  return formatPhtDateTime(new Date(iso), 'mediumPaddedSeconds')\n}",
+   "paramType": "string | null",
+   "guard": "falsy",
+   "preset": "mediumPaddedSeconds",
+   "overrides": {},
+   "fallback": "—",
+   "receiverKind": "newDateParam",
+   "calls": 5
+  },
+  {
+   "id": "app/dashboard/admin/deployment/awol-notices/resolved/export/route.ts:28:10 fmtTimestamp",
+   "file": "app/dashboard/admin/deployment/awol-notices/resolved/export/route.ts",
+   "name": "fmtTimestamp",
+   "exported": false,
+   "source": "function fmtTimestamp(iso: string | null | undefined): string {\n  if (!iso) return ''\n  return formatPhtDateTime(new Date(iso), 'mediumPadded')\n}",
+   "paramType": "string | null | undefined",
+   "guard": "falsy",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": "",
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/renewals/format.ts:17:17 fmtDateTime",
+   "file": "app/dashboard/admin/deployment/expiring-files/renewals/format.ts",
+   "name": "fmtDateTime",
+   "exported": true,
+   "source": "export function fmtDateTime(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 5
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx:718:10 fmtDateTime",
+   "file": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'mediumPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/[id]/page.tsx:33:10 fmtDateTime",
+   "file": "app/dashboard/admin/deployment/guard-movement/[id]/page.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'mediumPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/human-resources/employees/[id]/SupervisorProfileAuditTimeline.tsx:17:10 formatLocal",
+   "file": "app/dashboard/admin/human-resources/employees/[id]/SupervisorProfileAuditTimeline.tsx",
+   "name": "formatLocal",
+   "exported": false,
+   "source": "function formatLocal(ts: string): string {\n  const d = new Date(ts)\n  return formatPhtDateTime(d, 'mediumPaddedDay')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPaddedDay",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/human-resources/employees/[id]/documents/DocumentsTabClient.tsx:25:10 fmtAuditTime",
+   "file": "app/dashboard/admin/human-resources/employees/[id]/documents/DocumentsTabClient.tsx",
+   "name": "fmtAuditTime",
+   "exported": false,
+   "source": "function fmtAuditTime(iso: string): string {\n  // Timestamp → format anchored to PHT to avoid SSR/client hydration drift.\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/human-resources/supervisors/PromotionsTab.tsx:9:10 fmt",
+   "file": "app/dashboard/admin/human-resources/supervisors/PromotionsTab.tsx",
+   "name": "fmt",
+   "exported": false,
+   "source": "function fmt(ts: string) {\n  return formatPhtDateTime(new Date(ts), 'mediumPaddedDay')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPaddedDay",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/manhour/archive/ArchiveTable.tsx:89:10 fmtOccurred",
+   "file": "app/dashboard/admin/manhour/archive/ArchiveTable.tsx",
+   "name": "fmtOccurred",
+   "exported": false,
+   "source": "function fmtOccurred(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'mediumPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dmc/[detachment_id]/[period_code]/SingleDmcClient.tsx:209:10 fmtStamp",
+   "file": "app/dashboard/admin/manhour/dmc/[detachment_id]/[period_code]/SingleDmcClient.tsx",
+   "name": "fmtStamp",
+   "exported": false,
+   "source": "function fmtStamp(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'numeric')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "numeric",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "app/dashboard/admin/manhour/manpower-deviation/_shared/ReadOnlyReviewBlock.tsx:22:10 fmtDateTime",
+   "file": "app/dashboard/admin/manhour/manpower-deviation/_shared/ReadOnlyReviewBlock.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string | null): string {\n  if (!iso) return '—'\n  const d = new Date(iso)\n  return formatPhtDateTime(d, 'medium')\n}",
+   "paramType": "string | null",
+   "guard": "falsy",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": "—",
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/master-lists/_shared/BranchHistoryModal.tsx:9:10 fmtDate",
+   "file": "app/dashboard/admin/master-lists/_shared/BranchHistoryModal.tsx",
+   "name": "fmtDate",
+   "exported": false,
+   "source": "function fmtDate(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/non-conforming-tags/[id]/HistorySection.tsx:28:10 fmtDateTime",
+   "file": "app/dashboard/admin/non-conforming-tags/[id]/HistorySection.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string): string {\n  const d = new Date(iso)\n  return formatPhtDateTime(d, 'mediumPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "app/dashboard/admin/notifications/InboxClient.tsx:47:10 phtFmt",
+   "file": "app/dashboard/admin/notifications/InboxClient.tsx",
+   "name": "phtFmt",
+   "exported": false,
+   "source": "function phtFmt(iso: string | null): string {\n  if (!iso) return ''\n  return formatPhtDateTime(new Date(iso), 'monthDayPadded')\n}",
+   "paramType": "string | null",
+   "guard": "falsy",
+   "preset": "monthDayPadded",
+   "overrides": {},
+   "fallback": "",
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "app/dashboard/admin/notifications/email-log/page.tsx:23:10 fmtDateTime",
+   "file": "app/dashboard/admin/notifications/email-log/page.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'mediumPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/notifications/export/route.ts:19:10 phtFmt",
+   "file": "app/dashboard/admin/notifications/export/route.ts",
+   "name": "phtFmt",
+   "exported": false,
+   "source": "function phtFmt(iso: string | null | undefined): string {\n  if (!iso) return ''\n  return formatPhtDateTime(new Date(iso), 'monthDayPadded')\n}",
+   "paramType": "string | null | undefined",
+   "guard": "falsy",
+   "preset": "monthDayPadded",
+   "overrides": {},
+   "fallback": "",
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "app/dashboard/admin/reports/post-inspections/compliance/SubmissionDrawer.tsx:35:7 fmtDateTime",
+   "file": "app/dashboard/admin/reports/post-inspections/compliance/SubmissionDrawer.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "const fmtDateTime = (iso: string) =>\n  formatPhtDateTime(new Date(iso), 'monthDay')",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "monthDay",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 3
+  },
+  {
+   "id": "app/dashboard/admin/reports/post-inspections/findings/FindingsClient.tsx:21:7 fmt",
+   "file": "app/dashboard/admin/reports/post-inspections/findings/FindingsClient.tsx",
+   "name": "fmt",
+   "exported": false,
+   "source": "const fmt = (iso: string) => formatPhtDateTime(new Date(iso), 'monthDay')",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "monthDay",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/admin/reports/share-links/ShareLinksTable.tsx:14:7 fmt",
+   "file": "app/dashboard/admin/reports/share-links/ShareLinksTable.tsx",
+   "name": "fmt",
+   "exported": false,
+   "source": "const fmt = (iso: string | null) =>\n  iso ? formatPhtDateTime(new Date(iso), 'medium') : '—'",
+   "paramType": "string | null",
+   "guard": "falsy",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": "—",
+   "receiverKind": "newDateParam",
+   "calls": 3
+  },
+  {
+   "id": "app/dashboard/admin/soundoff-duplicates/DuplicatePairCard.tsx:33:10 fmtDate",
+   "file": "app/dashboard/admin/soundoff-duplicates/DuplicatePairCard.tsx",
+   "name": "fmtDate",
+   "exported": false,
+   "source": "function fmtDate(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'mediumPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 7
+  },
+  {
+   "id": "app/dashboard/reports/admin/sa-payroll/[id]/OverrideAuditTrail.tsx:20:7 fmtEdited",
+   "file": "app/dashboard/reports/admin/sa-payroll/[id]/OverrideAuditTrail.tsx",
+   "name": "fmtEdited",
+   "exported": false,
+   "source": "const fmtEdited = (iso: string) =>\n  formatPhtDateTime(new Date(iso), 'monthDayPadded')",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "monthDayPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "app/dashboard/reports/guard/arrival/ConfirmArrivalForm.tsx:47:10 fmtDeadlinePht",
+   "file": "app/dashboard/reports/guard/arrival/ConfirmArrivalForm.tsx",
+   "name": "fmtDeadlinePht",
+   "exported": false,
+   "source": "function fmtDeadlinePht(iso: string): string {\n  // Timestamp → PHT-pinned formatting (CLAUDE.md hydration rule). This renders\n  // inside a 'use client' component, so the timeZone MUST be set explicitly.\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/reports/guard/soundoff/SessionRow.tsx:17:10 fmtDateTime",
+   "file": "app/dashboard/reports/guard/soundoff/SessionRow.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string | null | undefined): string {\n  if (!iso) return ''\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string | null | undefined",
+   "guard": "falsy",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": "",
+   "receiverKind": "newDateParam",
+   "calls": 8
+  },
+  {
+   "id": "app/dashboard/reports/guard/soundoff/[id]/edit/EditGuardSoundoffForm.tsx:69:10 fmtTime",
+   "file": "app/dashboard/reports/guard/soundoff/[id]/edit/EditGuardSoundoffForm.tsx",
+   "name": "fmtTime",
+   "exported": false,
+   "source": "function fmtTime(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'weekdayLong')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "weekdayLong",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 3
+  },
+  {
+   "id": "app/dashboard/reports/guard/soundoff/[id]/page.tsx:15:10 fmtSubmittedAt",
+   "file": "app/dashboard/reports/guard/soundoff/[id]/page.tsx",
+   "name": "fmtSubmittedAt",
+   "exported": false,
+   "source": "function fmtSubmittedAt(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'weekdayLong')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "weekdayLong",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx:373:9 fmtDate",
+   "file": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx",
+   "name": "fmtDate",
+   "exported": false,
+   "source": "const fmtDate = (iso: string) =>\n    formatPhtDateTime(new Date(iso), 'long')",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "long",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 10
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/mcdonalds/exam-summary/ExamSummaryClient.tsx:102:10 fmtWhen",
+   "file": "app/dashboard/reports/securityassistant/mcdonalds/exam-summary/ExamSummaryClient.tsx",
+   "name": "fmtWhen",
+   "exported": false,
+   "source": "function fmtWhen(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'monthDay')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "monthDay",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx:33:10 fmtDate",
+   "file": "app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx",
+   "name": "fmtDate",
+   "exported": false,
+   "source": "function fmtDate(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'long')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "long",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 8
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/[id]/edit/EditSASoundoffForm.tsx:25:10 fmtSubmittedAt",
+   "file": "app/dashboard/reports/securityassistant/soundoff/[id]/edit/EditSASoundoffForm.tsx",
+   "name": "fmtSubmittedAt",
+   "exported": false,
+   "source": "function fmtSubmittedAt(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'weekdayLong')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "weekdayLong",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/[id]/page.tsx:32:10 fmtSubmittedAt",
+   "file": "app/dashboard/reports/securityassistant/soundoff/[id]/page.tsx",
+   "name": "fmtSubmittedAt",
+   "exported": false,
+   "source": "function fmtSubmittedAt(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'weekdayLong')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "weekdayLong",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/UirApprovalClient.tsx:128:10 fmtDateTime",
+   "file": "app/dashboard/reports/securityassistant/uir/UirApprovalClient.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string | null): string {\n  if (!iso) return '—'\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string | null",
+   "guard": "falsy",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": "—",
+   "receiverKind": "newDateParam",
+   "calls": 4
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/UirViewSheet.tsx:74:10 fmtDateTime",
+   "file": "app/dashboard/reports/securityassistant/uir/UirViewSheet.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string | null): string {\n  if (!iso) return '—'\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string | null",
+   "guard": "falsy",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": "—",
+   "receiverKind": "newDateParam",
+   "calls": 3
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx:876:10 fmtDateTime",
+   "file": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 3
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/roster/TableCells.tsx:32:10 fmtEditedFull",
+   "file": "app/dashboard/supervisors-portal/roster/TableCells.tsx",
+   "name": "fmtEditedFull",
+   "exported": false,
+   "source": "function fmtEditedFull(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "app/dashboard/training/records/page.tsx:12:10 fmt",
+   "file": "app/dashboard/training/records/page.tsx",
+   "name": "fmt",
+   "exported": false,
+   "source": "function fmt(at: string): string {\n  return formatPhtDateTime(new Date(at), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "components/admin/AdminNotificationBell.tsx:25:10 phtTime",
+   "file": "components/admin/AdminNotificationBell.tsx",
+   "name": "phtTime",
+   "exported": false,
+   "source": "function phtTime(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'monthDayPadded');\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "monthDayPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "components/reports/IncidentViewSheet.tsx:59:10 fmtDateTime",
+   "file": "components/reports/IncidentViewSheet.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string | null): string {\n  if (!iso) return '—'\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string | null",
+   "guard": "falsy",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": "—",
+   "receiverKind": "newDateParam",
+   "calls": 3
+  },
+  {
+   "id": "components/reports/dmc/DtrPivotTable.tsx:156:10 fmtEditedAt",
+   "file": "components/reports/dmc/DtrPivotTable.tsx",
+   "name": "fmtEditedAt",
+   "exported": false,
+   "source": "function fmtEditedAt(iso: string | null): string {\n  if (!iso) return ''\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string | null",
+   "guard": "falsy",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": "",
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "components/reports/dmc/SoundoffCellCard.tsx:158:10 fmtDateTime",
+   "file": "components/reports/dmc/SoundoffCellCard.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string | null): string {\n  if (!iso) return ''\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string | null",
+   "guard": "falsy",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": "",
+   "receiverKind": "newDateParam",
+   "calls": 3
+  },
+  {
+   "id": "components/reports/inspection/DetInspectionDashboard.tsx:62:10 fmtDateTime",
+   "file": "components/reports/inspection/DetInspectionDashboard.tsx",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string) {\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "lib/critical-incidents/incident-email-template.ts:77:10 fmtPHT",
+   "file": "lib/critical-incidents/incident-email-template.ts",
+   "name": "fmtPHT",
+   "exported": false,
+   "source": "function fmtPHT(ts: string): string {\n  return formatPhtDateTime(new Date(ts), 'numeric')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "numeric",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 3
+  },
+  {
+   "id": "lib/movements/format.ts:64:17 fmtDateTime",
+   "file": "lib/movements/format.ts",
+   "name": "fmtDateTime",
+   "exported": true,
+   "source": "export function fmtDateTime(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'mediumPadded')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 66
+  },
+  {
+   "id": "lib/sa-other/format.ts:33:17 fmtDateTime",
+   "file": "lib/sa-other/format.ts",
+   "name": "fmtDateTime",
+   "exported": true,
+   "source": "export function fmtDateTime(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'mediumPadded', { hour12: false })\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "mediumPadded",
+   "overrides": {
+    "hour12": false
+   },
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 2
+  },
+  {
+   "id": "lib/sa-payroll/open-duty-nudge.ts:91:10 fmtPht",
+   "file": "lib/sa-payroll/open-duty-nudge.ts",
+   "name": "fmtPht",
+   "exported": false,
+   "source": "function fmtPht(iso: string): string {\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string",
+   "guard": "none",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": null,
+   "receiverKind": "newDateParam",
+   "calls": 1
+  },
+  {
+   "id": "lib/uir/format-uir-copy.ts:51:10 fmtDateTime",
+   "file": "lib/uir/format-uir-copy.ts",
+   "name": "fmtDateTime",
+   "exported": false,
+   "source": "function fmtDateTime(iso: string | null): string {\n  if (!iso) return '—'\n  return formatPhtDateTime(new Date(iso), 'medium')\n}",
+   "paramType": "string | null",
+   "guard": "falsy",
+   "preset": "medium",
+   "overrides": {},
+   "fallback": "—",
+   "receiverKind": "newDateParam",
+   "calls": 2
+  }
+ ],
+ "kept": [
+  {
+   "id": "app/(showcase)/dashboard/admin/showcase/preview/PublicPreviewPane.tsx:17:25 PublicPreviewPane",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/api/export/critical-incident/route.ts:12:10 formatDate",
+   "reason": "unrecognised statement TryStatement"
+  },
+  {
+   "id": "app/api/export/uir/route.ts:43:10 formatDate",
+   "reason": "unrecognised statement TryStatement"
+  },
+  {
+   "id": "app/ci/share/[token]/SharedCiView.tsx:19:10 fmt",
+   "reason": "unrecognised guard"
+  },
+  {
+   "id": "app/dashboard/admin/AdminDashboard.tsx:289:23 AdminDashboard",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "app/dashboard/admin/EmailPausedBanner.tsx:9:17 EmailPausedBanner",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/audit-log/dtr-confirmations/export/route.ts:36:23 GET",
+   "reason": "unrecognised statement TryStatement"
+  },
+  {
+   "id": "app/dashboard/admin/audit-log/export/route.ts:43:23 GET",
+   "reason": "unrecognised statement FirstStatement"
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/maintenance/idof-import/RunsPanel.tsx:19:25 RunsPanel",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/map/DetachmentMapView.tsx:80:17 DetachmentMapView",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/map/HeatControls.tsx:8:17 HeatControls",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/deployment/arrival-soundoffs/export/route.ts:60:10 fmtTsPHT",
+   "reason": "unrecognised statement IfStatement"
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/clinic-batch/pdf/route.tsx:38:16 handleGET",
+   "reason": "unrecognised statement ExpressionStatement"
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/detachment/[id]/pdf/route.tsx:31:16 handleGET",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/print-pack/pdf/route.tsx:35:16 handleGET",
+   "reason": "unrecognised statement ExpressionStatement"
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/GuardMovementSection.tsx:90:10 SubmittedEditedCell",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx:86:25 AdminEditPanel",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/forms/rbtd/DisciplineEndorsementTab.tsx:20:25 DisciplineEndorsementTab",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/human-resources/supervisors/export-promotions/route.ts:42:23 GET",
+   "reason": "unrecognised statement TryStatement"
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/CrosscheckDrilldown.tsx:27:17 CrosscheckDrilldown",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/ReconcileQueue.tsx:91:25 ReconcileQueue",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/crosscheck-pdf.tsx:94:17 CrosscheckPdf",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/export-loader.ts:20:23 loadAllForExport",
+   "reason": "a local other than `const d = new Date(p)`"
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dar/DarAuditDrawer.tsx:26:17 DarAuditDrawer",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/CriticalIncidentBanner.tsx:24:17 CriticalIncidentBanner",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dmc/DmcListClient.tsx:107:10 DriftBadge",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dmc/[detachment_id]/[period_code]/SingleDmcClient.tsx:110:10 DmcAuditDrawer",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/master-lists/stores/ReconciledChip.tsx:15:17 reconciledLabels",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "app/dashboard/admin/notifications/email-log/export/route.ts:40:23 GET",
+   "reason": "unrecognised statement FirstStatement"
+  },
+  {
+   "id": "app/dashboard/admin/notifications/settings/EmailSwitch.tsx:21:17 EmailSwitch",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/notifications/settings/MasterPauseCard.tsx:21:17 MasterPauseCard",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/reports-trash/TrashClient.tsx:53:10 dtt",
+   "reason": "body does more than guard + format"
+  },
+  {
+   "id": "app/dashboard/admin/reports/post-inspections/compliance/export-pdf/route.tsx:25:16 handleGET",
+   "reason": "a local other than `const d = new Date(p)`"
+  },
+  {
+   "id": "app/dashboard/admin/security/rate-limits/RateLimitChart.tsx:16:17 RateLimitChart",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/security/rate-limits/page.tsx:69:31 Page",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "app/dashboard/admin/settings/AiGrammarTab.tsx:44:25 AiGrammarTab",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/settings/last-edited.ts:9:17 formatLastEdited",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "app/dashboard/admin/settings/page.tsx:26:31 SettingsPage",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/admin/users/actions.ts:440:23 getUserAuditLog",
+   "reason": "unrecognised statement ExpressionStatement"
+  },
+  {
+   "id": "app/dashboard/reports/beyond-12-hours/[id]/page.tsx:13:31 Beyond12HoursDetailPage",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/guard/soundoff/new/NewGuardSoundoffForm.tsx:132:25 NewGuardSoundoffForm",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/guard/uir/[id]/page.tsx:13:31 GuardUirDetailPage",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/sa-soundoff/page.tsx:12:31 SASoundoffHistoryPage",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/critical-incident/CiShareLinkDialog.tsx:45:17 CiShareLinkDialog",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx:196:25 CriticalIncidentDetail",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/critical-incident/stats/CiStatsDashboard.tsx:167:25 CiStatsDashboard",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/inspection/InspectionShareLinkDialog.tsx:46:17 InspectionShareLinkDialog",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/inspection/det/[id]/InspectionDetDetail.tsx:153:25 InspectionDetDetail",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/mcdonalds/inspection/new/SAInspectionSPForm.tsx:189:10 Step1",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/mcdonalds/store-shifts/pdf/route.tsx:22:16 handleGET",
+   "reason": "unrecognised statement ExpressionStatement"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/payroll/stats/export-pdf/route.tsx:20:16 handleGET",
+   "reason": "a local other than `const d = new Date(p)`"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/planet-sports/inspection/det/[id]/PsDetInspectionDetail.tsx:144:25 PsDetInspectionDetail",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/planet-sports/inspection/new/SAInspectionSPForm.tsx:208:10 Step1",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/planet-sports/store-shifts/pdf/route.tsx:24:16 handleGET",
+   "reason": "unrecognised statement ExpressionStatement"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/actions.ts:206:23 updateSASoundoff",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:48:25 NewSASoundoffForm",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/UirShareLinkDialog.tsx:45:17 UirShareLinkDialog",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/[id]/page.tsx:26:31 UirDetailPage",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx:302:25 ApprovedUirDashboard",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/stats/UirStatsDashboard.tsx:117:25 UirStatsDashboard",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/expiring-files/chase-list/pdf/route.tsx:40:16 handleGET",
+   "reason": "a local other than `const d = new Date(p)`"
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:41:10 DarSidePanel",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:74:10 BioSidePanel",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:106:10 ViolationRow",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:292:10 AuditCard",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/inspection/share/[token]/SharedInspectionView.tsx:35:10 fmtDateTime",
+   "reason": "unrecognised guard"
+  },
+  {
+   "id": "app/inspection/share/[token]/SharedInspectionView.tsx:609:10 DetBody",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "app/uir/share/[token]/SharedUirView.tsx:19:10 fmt",
+   "reason": "unrecognised guard"
+  },
+  {
+   "id": "components/admin/profile/ProfileHeaderCard.tsx:201:25 ProfileHeaderCard",
+   "reason": "a local other than `const d = new Date(p)`"
+  },
+  {
+   "id": "components/ci-stats/CiDetailPanel.tsx:300:10 pht",
+   "reason": "unrecognised guard"
+  },
+  {
+   "id": "components/ias/IasHistoryPopover.tsx:50:17 IasHistoryPopover",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "components/print/PrintOnlyHeader.tsx:7:10 nowPht",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "components/reports/DeviationActionMenu.tsx:191:10 tooltipFor",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "components/reports/ResolveActions.tsx:14:25 ResolveActions",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "components/reports/UirSiblingsPanel.tsx:24:25 UirSiblingsPanel",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "components/uir-stats/DetailPanel.tsx:290:10 pht",
+   "reason": "unrecognised guard"
+  },
+  {
+   "id": "lib/deployment-soundoff/already-recorded.ts:38:17 alreadyRecordedMessage",
+   "reason": "a local other than `const d = new Date(p)`"
+  },
+  {
+   "id": "lib/deployment-soundoff/email-batch.ts:91:17 buildArrivalBatchEmail",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "lib/ias/render-pdf.tsx:33:17 IasPdf",
+   "reason": "parameter is destructured, defaulted or rest"
+  },
+  {
+   "id": "lib/notifications/render-personal.ts:50:17 renderPersonalNotif",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "lib/offline/handlers/soundoff.ts:34:17 alreadyFiledNote",
+   "reason": "a local other than `const d = new Date(p)`"
+  },
+  {
+   "id": "lib/promotion-order/format.ts:56:10 formatGeneratedAt",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "lib/sa-other/format.ts:60:17 fmtPhtShifted",
+   "reason": "UTC pin documents a pre-shifted wall-clock input — kept"
+  },
+  {
+   "id": "lib/sa-payroll/grid-builder.ts:179:23 buildSAPayrollGrid",
+   "reason": "not exactly one parameter"
+  },
+  {
+   "id": "lib/uir/UirPdf.tsx:43:10 nowPht",
+   "reason": "not exactly one parameter"
+  }
+ ]
+}

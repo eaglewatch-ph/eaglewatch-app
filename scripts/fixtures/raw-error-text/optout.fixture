@@ -1,0 +1,20 @@
+'use client'
+export function Optout() {
+  try {
+    go()
+  } catch (e) {
+    // raw-error-ok: composed by our own parser, safe to show
+    setError(e instanceof Error && e.message ? e.message : 'a')
+    setError(e instanceof Error && e.message ? e.message : 'b') // raw-error-ok: same-line reason
+    setError(
+      e instanceof Error && e.message ? e.message : 'c', // raw-error-ok: trailing comment on the node's line
+    )
+    setError(/* raw-error-ok: block-comment form */ e.message)
+    // raw-error-ok:
+    setError(e instanceof Error && e.message ? e.message : 'd') // bare line marker: STILL COUNTS
+    setError(/* raw-error-ok: */ e.message) // bare block marker: STILL COUNTS
+    setError(e instanceof Error && e.message ? e.message : 'e') // raw-error-ok: excuses this statement only
+    setError(e instanceof Error && e.message ? e.message : 'f') // the previous statement's trailing marker must NOT excuse this one: STILL COUNTS
+    setError(e instanceof Error && e.message ? e.message : '// raw-error-ok: inside a string literal is not a comment') // STILL COUNTS
+  }
+}

@@ -1,0 +1,49 @@
+'use client'
+import { useRouter } from 'next/navigation'
+import { failedText, maybeDoneText, loadFailedText, actionFailureText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+
+const REJECTED_TEXT = maybeDoneText('Save', 'saved')
+const SAVE_FAILED = "Couldn't save the row."
+
+export function Positive() {
+  const router = useRouter()
+  const safeRefresh = useSafeRefresh()
+  const refresh = useSafeRefresh()
+  // ── A1: a failure-text helper in a catch that is not the fallback of actionFailureText(<caught>, …)
+  async function a1() { try { await save() } catch (e) { setError(failedText('Save')) } }
+  async function a2() { try { await save() } catch { setError(failedText('Save')) } }
+  function a3() { save().catch(() => setError(maybeDoneText('Save', 'saved'))) }
+  function a4() { save().catch((e) => setError(loadFailedText('rows'))) }
+  async function a5() { try { await save() } catch (e) { setError(actionFailureText(other, failedText('Save'))) } }
+  async function a6() { try { await save() } catch (e) { setError(actionFailureText(e, 'fixed')); setNote(failedText('x')) } }
+  async function a7() { try { await save() } catch (e) { setTimeout(() => setError(failedText('Save')), 0) } }
+  async function a8() { try { await save() } catch (e) { setError(actionFailureText(failedText('x'), 'y')) } }
+  // ── A2: a module const built from a helper
+  async function c1() { try { await save() } catch (e) { setError(REJECTED_TEXT) } }
+  // ── B1: a page re-read in a catch that has not tested isSignedOutRejection(<caught>) first
+  async function b1() { try { await save() } catch (e) { setError(actionFailureText(e, failedText('Save'))); await safeRefresh() } }
+  async function b2() { try { await save() } catch (e) { router.refresh() } }
+  async function b3() { try { await save() } catch { window.location.reload() } }
+  async function b4() { try { await save() } catch (e) { await safeRefresh(); if (isSignedOutRejection(e)) return } }
+  function b5() { save().catch(() => safeRefresh()) }
+  async function b6() { try { await save() } catch (e) { if (isSignedOutRejection(other)) return; location.reload() } }
+  async function b7() { try { await save() } catch (e) { setTimeout(() => safeRefresh(), 500) } }
+  async function b8() { try { await save() } catch (e) { refresh() } }
+  // ── A3: a string-literal const handed to a state setter in a catch (module const, local const, ternary, object property, template)
+  async function s1() { try { await save() } catch (e) { setError(SAVE_FAILED) } }
+  async function s2() { try { await save() } catch { setError(cond ? SAVE_FAILED : 'x') } }
+  function s3() { save().catch(() => setNote({ error: SAVE_FAILED })) }
+  async function s4() { const LOCAL_FAILED = 'Could not save.'; try { await save() } catch (e) { props.setError(LOCAL_FAILED) } }
+  async function s5() { try { await save() } catch (e) { setError(`${SAVE_FAILED} Nothing was lost.`) } }
+  // an inline sentence (a string literal / no-substitution template with a space) handed to a setter reads as failure text too
+  async function s6() { try { await save() } catch { setError('Could not save the row.') } }
+  function s7() { save().catch(() => setState({ ok: false, error: `Could not save.` })) }
+  // ── B2: a flag the catch assigns, a re-read AFTER the try that runs on it (promotion-order PreFix shape: rejected = true, then `if (rejected) await safeRefresh()`)
+  async function p1() { let rejected = false; try { await save() } catch { rejected = true } if (rejected) await safeRefresh() }
+  async function p2() { let repaint = false; try { await save() } catch (e) { repaint = true } finally { if (repaint) await safeRefresh() } }
+  async function p3() { let ok = true; try { await save() } catch (e) { ok = false } if (!ok) router.refresh() }
+  async function p4() { let failed = false; try { await save() } catch (e) { failed = true } if (!failed) return; location.reload() }
+  async function p5() { let failed = false; try { await save() } catch (e) { failed = true } failed && safeRefresh() }
+}

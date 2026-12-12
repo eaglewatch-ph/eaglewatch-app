@@ -1,0 +1,334 @@
+[
+ {
+  "id": "ACTIVE_OPERATIONAL",
+  "status": "operational",
+  "end_date": null,
+  "closures": [],
+  "checks": [
+   {
+    "start": "2020-01-01",
+    "end": "2020-01-15",
+    "allowed": true
+   },
+   {
+    "start": "2030-01-01",
+    "end": "2030-01-15",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "ACTIVE_SINGLE_POST",
+  "status": "single_post",
+  "end_date": null,
+  "closures": [],
+  "checks": [
+   {
+    "start": "2026-10-01",
+    "end": "2026-10-15",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "TERMINATED_STRADDLES_END_DATE",
+  "status": "terminated",
+  "end_date": "2026-10-14",
+  "closures": [],
+  "checks": [
+   {
+    "start": "2026-10-01",
+    "end": "2026-10-15",
+    "allowed": true
+   },
+   {
+    "start": "2026-10-10",
+    "end": "2026-10-31",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "TERMINATED_PERIOD_STARTS_AFTER_END_DATE",
+  "status": "terminated",
+  "end_date": "2026-10-14",
+  "closures": [],
+  "checks": [
+   {
+    "start": "2026-10-15",
+    "end": "2026-10-31",
+    "allowed": false
+   },
+   {
+    "start": "2026-11-01",
+    "end": "2026-11-15",
+    "allowed": false
+   }
+  ]
+ },
+ {
+  "id": "END_DATE_EQUALS_PERIOD_START",
+  "status": "terminated",
+  "end_date": "2026-10-14",
+  "closures": [],
+  "checks": [
+   {
+    "start": "2026-10-14",
+    "end": "2026-10-28",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "END_DATE_EQUALS_PERIOD_END",
+  "status": "terminated",
+  "end_date": "2026-10-14",
+  "closures": [],
+  "checks": [
+   {
+    "start": "2026-10-01",
+    "end": "2026-10-14",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "PERIOD_WHOLLY_BEFORE_END_DATE",
+  "status": "terminated",
+  "end_date": "2026-10-14",
+  "closures": [],
+  "checks": [
+   {
+    "start": "2026-09-01",
+    "end": "2026-09-15",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "SINGLE_DAY_PERIODS",
+  "status": "terminated",
+  "end_date": "2026-10-14",
+  "closures": [],
+  "checks": [
+   {
+    "start": "2026-10-14",
+    "end": "2026-10-14",
+    "allowed": true
+   },
+   {
+    "start": "2026-10-15",
+    "end": "2026-10-15",
+    "allowed": false
+   }
+  ]
+ },
+ {
+  "id": "UNDATED_TERMINATED",
+  "status": "terminated",
+  "end_date": null,
+  "closures": [],
+  "checks": [
+   {
+    "start": "2026-10-01",
+    "end": "2026-10-15",
+    "allowed": false
+   },
+   {
+    "start": "2020-01-01",
+    "end": "2020-01-15",
+    "allowed": false
+   }
+  ]
+ },
+ {
+  "id": "PERIOD_WHOLLY_INSIDE_A_CLOSURE",
+  "status": "terminated",
+  "end_date": "2026-10-31",
+  "closures": [
+   [
+    "2026-10-01",
+    "2026-10-10"
+   ]
+  ],
+  "checks": [
+   {
+    "start": "2026-10-02",
+    "end": "2026-10-09",
+    "allowed": false
+   },
+   {
+    "start": "2026-10-01",
+    "end": "2026-10-10",
+    "allowed": false
+   }
+  ]
+ },
+ {
+  "id": "CLOSURE_COVERS_ONLY_PART_OF_THE_PERIOD",
+  "status": "terminated",
+  "end_date": "2026-10-31",
+  "closures": [
+   [
+    "2026-10-01",
+    "2026-10-10"
+   ]
+  ],
+  "checks": [
+   {
+    "start": "2026-10-02",
+    "end": "2026-10-11",
+    "allowed": true
+   },
+   {
+    "start": "2026-09-25",
+    "end": "2026-10-05",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "CLOSED_FOR_OVER_A_MONTH_THEN_SERVED",
+  "status": "terminated",
+  "end_date": "2026-10-20",
+  "closures": [
+   [
+    "2026-09-01",
+    "2026-10-01"
+   ]
+  ],
+  "checks": [
+   {
+    "start": "2026-09-01",
+    "end": "2026-10-31",
+    "allowed": true
+   },
+   {
+    "start": "2026-08-01",
+    "end": "2026-10-31",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "ADJACENT_CLOSURES_COVER_THE_WINDOW",
+  "status": "terminated",
+  "end_date": "2026-10-31",
+  "closures": [
+   [
+    "2026-08-01",
+    "2026-09-10"
+   ],
+   [
+    "2026-09-11",
+    "2026-10-31"
+   ]
+  ],
+  "checks": [
+   {
+    "start": "2026-08-01",
+    "end": "2026-10-31",
+    "allowed": false
+   }
+  ]
+ },
+ {
+  "id": "CLOSURES_WITH_A_ONE_DAY_GAP",
+  "status": "terminated",
+  "end_date": "2026-10-31",
+  "closures": [
+   [
+    "2026-08-01",
+    "2026-09-10"
+   ],
+   [
+    "2026-09-12",
+    "2026-10-31"
+   ]
+  ],
+  "checks": [
+   {
+    "start": "2026-08-01",
+    "end": "2026-10-31",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "OVERLAPPING_CLOSURES",
+  "status": "terminated",
+  "end_date": "2026-10-31",
+  "closures": [
+   [
+    "2026-10-01",
+    "2026-10-06"
+   ],
+   [
+    "2026-10-04",
+    "2026-10-10"
+   ]
+  ],
+  "checks": [
+   {
+    "start": "2026-10-02",
+    "end": "2026-10-09",
+    "allowed": false
+   },
+   {
+    "start": "2026-10-02",
+    "end": "2026-10-11",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "CLOSURE_RUNS_PAST_END_DATE",
+  "status": "terminated",
+  "end_date": "2026-10-14",
+  "closures": [
+   [
+    "2026-10-05",
+    "2026-10-30"
+   ]
+  ],
+  "checks": [
+   {
+    "start": "2026-10-05",
+    "end": "2026-10-20",
+    "allowed": false
+   },
+   {
+    "start": "2026-10-04",
+    "end": "2026-10-20",
+    "allowed": true
+   }
+  ]
+ },
+ {
+  "id": "CLOSURES_LISTED_OUT_OF_ORDER",
+  "status": "terminated",
+  "end_date": "2026-10-31",
+  "closures": [
+   [
+    "2026-10-08",
+    "2026-10-10"
+   ],
+   [
+    "2026-10-01",
+    "2026-10-07"
+   ]
+  ],
+  "checks": [
+   {
+    "start": "2026-10-01",
+    "end": "2026-10-10",
+    "allowed": false
+   },
+   {
+    "start": "2026-10-01",
+    "end": "2026-10-11",
+    "allowed": true
+   }
+  ]
+ }
+]

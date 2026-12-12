@@ -1,0 +1,383 @@
+import { cn } from '@/lib/utils'
+import { WIDE_PAGE } from '@/lib/ui/page-width'
+import { createClient } from '@/lib/supabase/server'
+import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
+import { getAdminContext } from '@/lib/auth'
+import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
+import type { Profile } from '@/types/auth'
+import UsersSection, { type LinkedEmployee, type Row } from './UsersSection'
+import UsersTabs from './UsersTabs'
+import type { LinkMatch } from './InlineLinkMatch'
+import GlobalUserSearch, { type UserSearchRecord } from './GlobalUserSearch'
+import MultipleLoginsSection from './MultipleLoginsSection'
+import { groupMultiLoginEmployees, type EmployeeLinks } from '@/lib/account-links/multi-login'
+import { splitAdminAccounts, isAdminAccount } from '@/lib/account-links/user-buckets'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { findEmployeesByClaimedCodes } from './match-lookup'
+import { lookupPendingNameMatches } from './name-match'
+import { isSystemActor } from '@/lib/system-actor'
+import { loadEmployeePii } from '@/lib/employees/pii-lookup'
+import { getRequestNow } from '@/lib/datetime/request-now'
+import { UUID_RE } from '@/lib/uuid'
+
+export const metadata = { title: 'Manage Users' }
+
+const PENDING_PROFILE_NEXT_STEP = 'Awaiting profile setup: ask them to finish the sign-up form, or link them now by their verified roster code (Manage → Employee link).'
+const UNLINKED_OFFICE_NEXT_STEP = 'Accounts marked Office staff have no guard code: nothing links them, and nothing is granted automatically.'
+const PENDING_PROFILE_NEXT_STEP_SUPER = ' Head-office staff with no guard code: grant admin access in Manage.'
+
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>
+
+export default async function AdminUsersPage({ searchParams }: { searchParams: SearchParams }) {
+  // ?login=<profile id> comes from the "needs linking" notice: show that exact login. Only a single well-formed uuid counts.
+  const sp = await searchParams
+  const loginParam = typeof sp.login === 'string' && UUID_RE.test(sp.login) ? sp.login : null
+  const ctx = await getAdminContext()
+  const supabase = await createClient()
+  // The employee profile's own gate (requireAdminSection('human-resources')): the link toast's "Open employee" is offered only to a viewer it admits.
+  const canOpenEmployees = canViewSection(await getAdminAccess(), 'human-resources')
+
+  // The three base reads are independent — run them in parallel instead of
+  // the previous 3 serial round-trips. Each goes through fetchAllRows (1000
+  // rows/page) because all three are already >500 rows and PostgREST silently
+  // caps a single request at 1000 — a bare .limit() would truncate this page
+  // the moment accounts pass that mark.
+  //
+  // Activity read: "last meaningful action" per account from the derived view.
+  // Use the service-role admin client so the full history is visible
+  // regardless of RLS (this is a server component, already admin-gated).
+  // Degrade gracefully to the SSR client if the service-role env isn't
+  // present. The view isn't in the generated types yet — cast at the boundary.
+  //
+  // Employees read: match by either employees.user_id OR any uuid in
+  // employees.linked_user_ids (additional Google accounts attached to the same
+  // physical guard). Filter server-side to employees that *could* match a
+  // profile — the employees table has 10K+ rows but only ~500 are user-linked.
+  // The old approach passed every profile UUID via PostgREST `.or(... .in(...))`,
+  // which built a 15K-char URL that Supabase silently truncates on production,
+  // losing most matches and showing nearly every account as unlinked / pending.
+  // `linked_user_ids` defaults to `{}` (empty array), not NULL, so we filter
+  // with `neq.{}` rather than `not.is.null` — the latter would match every
+  // row in the table.
+  // v_user_last_activity is service-role-only (audit_log's RLS policy
+  // subqueries auth.users, which authenticated cannot read) — without the
+  // admin client, skip the read instead of throwing.
+  const [allProfiles, activityData, empData] = await Promise.all([
+    fetchAllRows<Profile>(
+      () => supabase.from('profiles').select('*').order('created_at', { ascending: false }),
+      1000,
+    ),
+    hasAdminClient()
+      ? fetchAllRows<{ uid: string | null; last_activity: string | null }>(
+          () => (createAdminClient() as any).from('v_user_last_activity').select('uid, last_activity'),
+          1000,
+          { tiebreak: 'uid' },
+        )
+      : Promise.resolve([]),
+    // employees has two detachment FKs, so the embed names detachment_id (a bare detachments(name) throws PGRST201).
+    fetchAllRows<Omit<LinkedEmployee, 'contact_number' | 'detachment_name'> & { linked_user_ids?: string[] | null; detachments?: { name: string | null } | { name: string | null }[] | null }>(
+      () =>
+        supabase
+          .from('employees')
+          .select('id, user_id, linked_user_ids, guard_code, full_name, first_name, last_name, employee_type, status, detachment_id, detachments:detachment_id(name)')
+          .or('user_id.not.is.null,linked_user_ids.neq.{}'),
+      1000,
+    ),
+  ])
+
+  // Pending-profile rows have no typed name, only the Google one: look for the one employee it names. Started here, beside the pii read below, so it
+  // does not wait behind it. The Pending bucket's own test, from the profile row alone: pending, not an admin, never submitted, no employee holds the login.
+  const loginIds = new Set<string>()
+  for (const e of empData) {
+    if (e.user_id) loginIds.add(e.user_id)
+    for (const x of e.linked_user_ids ?? []) if (x) loginIds.add(x)
+  }
+  const nameWork = (async () => {
+    const pendingNames = allProfiles
+      .filter((p) => !isSystemActor(p.id) && p.status === 'pending' && !isAdminAccount(p.roles) && !p.profile_form_submitted_at && !loginIds.has(p.id) && p.full_name?.trim())
+      .map((p) => ({ id: p.id, name: p.full_name }))
+    const { matches, unavailable } = await lookupPendingNameMatches(supabase, pendingNames)
+    const byProfile: Record<string, LinkMatch> = {}
+    if (matches.size === 0) return { byProfile, unavailable }
+    try {
+      // contact_number is closed to `authenticated` (same admin-gated read as the linked employees below); the panel compares it.
+      const pii = await loadEmployeePii([...matches.values()].map((m) => m.id), ['contact_number'], "requireAdmin() in dashboard/admin/layout.tsx")
+      for (const [profileId, m] of matches) {
+        const det = Array.isArray(m.detachments) ? m.detachments[0] : m.detachments
+        byProfile[profileId] = {
+          id: m.id,
+          full_name: m.full_name ?? '(unnamed)',
+          status: m.status,
+          detachment_name: det?.name ?? null,
+          guard_code: m.guard_code,
+          contact_number: pii.get(m.id)?.contact_number ?? null,
+          linked_login_count: 0,
+        }
+      }
+      return { byProfile, unavailable }
+    } catch (e) {
+      console.error('[admin-users] name match contact read failed', { error: e })
+      return { byProfile: {} as Record<string, LinkMatch>, unavailable: true }
+    }
+  })()
+
+  // contact_number is closed to `authenticated` by the employees column
+  // grant — this page is already admin-gated (requireAdmin() in the RBAC
+  // NavGroup layout). This bucket is small (~500 user-linked employees, not
+  // the full ~10K-row table), so it's enriched in full rather than after a
+  // further filter.
+  const piiByEmployee = await loadEmployeePii(
+    empData.map((e) => e.id),
+    ['contact_number'],
+    "requireAdmin() in dashboard/admin/layout.tsx",
+  )
+
+  // Hide the seeded "System" automation actor from every bucket +
+  // the global search index — it's not a manageable account (can't log in,
+  // can't be deleted; the account-mutation gate refuses it server-side too).
+  const profiles = allProfiles.filter((p) => !isSystemActor(p.id))
+
+  const profileIds = new Set(profiles.map((p) => p.id))
+
+  const activityMap = new Map<string, string>()
+  for (const a of activityData) {
+    if (a.uid && a.last_activity) activityMap.set(a.uid, a.last_activity)
+  }
+
+  // Flatten the detachment embed once; every consumer below (linked rows + multi-login rows) reads detachment_name.
+  const employees = empData.map(({ detachments, ...e }) => {
+    const det = Array.isArray(detachments) ? detachments[0] : detachments
+    return { ...e, detachment_name: det?.name ?? null }
+  })
+
+  const linkedByUser = new Map<string, LinkedEmployee>()
+  for (const e of employees) {
+    const withPii: LinkedEmployee = { ...e, contact_number: piiByEmployee.get(e.id)?.contact_number ?? null }
+    if (e.user_id && profileIds.has(e.user_id)) linkedByUser.set(e.user_id, withPii)
+    for (const extra of (e.linked_user_ids ?? [])) {
+      if (extra && profileIds.has(extra)) linkedByUser.set(extra, withPii)
+    }
+  }
+
+  // Every employee a login is linked to (primary or alias), for the edit-history links in the Manage sheet.
+  const linkedAllByUser = new Map<string, Array<{ id: string; name: string | null }>>()
+  for (const e of employees) {
+    for (const uid of new Set([e.user_id, ...(e.linked_user_ids ?? [])])) {
+      if (!uid || !profileIds.has(uid)) continue
+      linkedAllByUser.set(uid, [...(linkedAllByUser.get(uid) ?? []), { id: e.id, name: e.full_name?.trim() || null }])
+    }
+  }
+
+  const rows: Row[] = profiles.map((p) => {
+    const linked = linkedByUser.get(p.id) ?? null
+    return {
+      profile: p,
+      linked,
+      linkedEmployees: linkedAllByUser.get(p.id) ?? [],
+      // Linked rows: pull from employees (canonical). Unlinked rows: fall
+      // back to whatever the user submitted on the /profile-setup form.
+      displayLast:      ((linked?.last_name      ?? p.last_name      ?? '') as string).trim(),
+      displayFirst:     ((linked?.first_name     ?? p.first_name     ?? '') as string).trim(),
+      displayGuardCode:  linked?.guard_code      ?? p.guard_code_input ?? null,
+      displayContact:    linked?.contact_number  ?? p.contact_number   ?? null,
+      // Activity signals (plain ISO strings — safe across the Server→Client boundary).
+      lastActivity: activityMap.get(p.id) ?? null,
+      lastSeen: (p as any).last_seen_at ?? null,
+    }
+  })
+
+  // Buckets are mutually exclusive: admin > linked > pending profile > unlinked.
+  // "Pending profile" = signed in via Google but never completed /profile-setup
+  // (no guard code, name, contact submitted yet). These can't be linked to an
+  // employee until they finish the form, so they get their own section instead
+  // of cluttering Unlinked accounts. Office staff aren't a separate bucket —
+  // they're admins (granted via the Manage panel's Admin-access section).
+  // "Admin" is the admin tier (splitAdminAccounts → isAdminRole), so a super admin or
+  // department manager lands here with or without the injected 'admin' bit.
+  const { adminRows, nonAdmin } = splitAdminAccounts(rows)
+  const linkedRows = nonAdmin.filter((r) => r.linked)
+  const pendingRows = nonAdmin.filter((r) => !r.linked && !r.profile.profile_form_submitted_at)
+  const unlinkedRows = nonAdmin.filter((r) => !r.linked && r.profile.profile_form_submitted_at)
+
+  // The notice's login is still waiting (Unlinked) or was reset to Pending profile: that section shows it. Neither: say so.
+  const loginShown = loginParam && [...unlinkedRows, ...pendingRows].some((r) => r.profile.id === loginParam) ? loginParam : null
+  const loginGone = loginParam !== null && loginShown === null
+
+  // For unlinked rows, look up whether their claimed guard_code already
+  // exists on an employee. Surfaced in the Unlinked table as a one-click
+  // "Match" hyperlink so the admin can jump to the candidate employee
+  // profile and finish the link without typing.
+  const claimedCodes = Array.from(new Set(
+    unlinkedRows.map((r) => r.displayGuardCode?.trim()).filter((c): c is string => !!c),
+  ))
+  const matchByGuardCode = new Map<string, LinkMatch>()
+  // A failed lookup must not read as "no employee with this code": the page still renders, the rows say "Matches unavailable".
+  let matchesUnavailable = false
+  let matchData: Awaited<ReturnType<typeof findEmployeesByClaimedCodes>> = []
+  if (claimedCodes.length > 0) {
+    try {
+      matchData = await findEmployeesByClaimedCodes(supabase, claimedCodes)
+    } catch (e) {
+      matchesUnavailable = true
+      console.error('[admin-users] claimed-code match lookup failed', { error: e })
+    }
+  }
+  if (matchData.length > 0) {
+    // contact_number is closed to `authenticated` (same admin-gated read as the linked employees above); the "Possible match" panel compares it.
+    const matchPii = await loadEmployeePii(
+      matchData.map((m) => m.id),
+      ['contact_number'],
+      "requireAdmin() in dashboard/admin/layout.tsx",
+    )
+    for (const m of matchData) {
+      const det = Array.isArray(m.detachments) ? m.detachments[0] : m.detachments
+      const logins = new Set([m.user_id, ...(m.linked_user_ids ?? [])].filter((x): x is string => !!x))
+      if (m.guard_code) {
+        matchByGuardCode.set(m.guard_code.trim().toLowerCase(), {
+          id: m.id,
+          full_name: m.full_name ?? '(unnamed)',
+          status: m.status,
+          detachment_name: det?.name ?? null,
+          guard_code: m.guard_code,
+          contact_number: matchPii.get(m.id)?.contact_number ?? null,
+          linked_login_count: logins.size,
+        })
+      }
+    }
+  }
+  const { byProfile: matchByName, unavailable: nameMatchesUnavailable } = await nameWork
+  const matchByGuardCodeObj: Record<string, LinkMatch> = {}
+  for (const [k, v] of matchByGuardCode) matchByGuardCodeObj[k] = v
+
+  // One server-side reference time, threaded into each section so the
+  // relative-time labels render identically on SSR and client hydration.
+  const now = getRequestNow()
+
+  // Multiple-logins triage: employees whose linked accounts resolve to >=2 real
+  // profiles. Reuses data already loaded (empData + profiles + activityMap).
+  const profileById = new Map<string, Profile>()
+  for (const p of profiles) profileById.set(p.id, p)
+  const multiLoginRows = groupMultiLoginEmployees(
+    employees as EmployeeLinks[],
+    (uid) => {
+      const p = profileById.get(uid)
+      if (!p) return null
+      return {
+        email: p.email ?? null,
+        fullName: (p as { full_name?: string | null }).full_name ?? null,
+        lastActivity: activityMap.get(uid) ?? null,
+        lastSeen: (p as { last_seen_at?: string | null }).last_seen_at ?? null,
+        accountStatus: p.status ?? null,
+      }
+    },
+  )
+
+  // Flat index for the global "find a user" box — every account across all
+  // four buckets, tagged with its bucket + section anchor.
+  const toRecord = (
+    r: Row,
+    bucket: UserSearchRecord['bucket'],
+    anchor: string,
+  ): UserSearchRecord => ({
+    profileId: r.profile.id,
+    email: r.profile.email ?? '',
+    guardCode: r.displayGuardCode,
+    name: [r.displayFirst, r.displayLast].filter(Boolean).join(' ').trim() || (r.linked || r.profile.profile_form_submitted_at ? '' : (r.profile.full_name?.trim() ?? '')),
+    bucket,
+    anchor,
+    employeeId: r.linked?.id ?? null,
+  })
+  const searchIndex: UserSearchRecord[] = [
+    ...adminRows.map((r) => toRecord(r, 'Admin', 'admin-accounts')),
+    ...linkedRows.map((r) => toRecord(r, 'Linked', 'linked-accounts')),
+    ...unlinkedRows.map((r) => toRecord(r, 'Unlinked', 'unlinked-accounts')),
+    ...pendingRows.map((r) => toRecord(r, 'Pending', 'pending-profile')),
+  ]
+
+  return (
+    <div className={cn(WIDE_PAGE, 'py-4 sm:py-6')}>
+      <div className="flex items-center justify-between mb-6 gap-3">
+        <h1 className="text-xl font-bold text-gray-900">Manage Users</h1>
+        {ctx.isSuperAdmin && (
+          <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
+            Super Admin
+          </span>
+        )}
+      </div>
+
+      <GlobalUserSearch records={searchIndex} />
+
+      <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-800 mb-4">
+        Actions the app files automatically (overnight AWOL sweeps, auto-closed
+        augmentation reports) are recorded under the built-in{' '}
+        <span className="font-semibold">System</span> actor. It
+        isn&apos;t a login account, can&apos;t be edited or deleted, and is
+        deliberately absent from the lists below.
+      </div>
+
+      {/* Two tabs separate accounts that can't use the app yet (Pending access
+          — the default, where triage work lives) from those that can (Active
+          accounts). The sticky tab toolbar hosts the per-tab section chips;
+          both panels stay mounted so the global search can deep-link across
+          tabs. See UsersTabs. */}
+      <UsersTabs
+        focusRowId={loginShown}
+        anchorTab={{
+          'unlinked-accounts': 'pending',
+          'pending-profile': 'pending',
+          'admin-accounts': 'active',
+          'linked-accounts': 'active',
+          'multiple-logins': 'active',
+        }}
+        pendingLabel="Pending access"
+        pendingCount={unlinkedRows.length + pendingRows.length}
+        pendingCaption="Signed up but not yet linked to an employee — these accounts can't use Eaglewatch yet."
+        pendingSections={[
+          { id: 'unlinked-accounts', label: 'Unlinked', count: unlinkedRows.length },
+          { id: 'pending-profile', label: 'Pending', count: pendingRows.length },
+        ]}
+        pendingPanel={
+          <>
+            <UsersSection
+              anchorId="unlinked-accounts"
+              title="Unlinked accounts"
+              rows={unlinkedRows}
+              empty="No unlinked accounts."
+              nextStep={unlinkedRows.some((r) => r.profile.office_staff_claim) ? UNLINKED_OFFICE_NEXT_STEP + (ctx.isSuperAdmin ? ' Grant admin access in Manage if they are head-office staff.' : ' Ask a super admin to grant admin access if they are head-office staff.') : undefined}
+              isSuperAdmin={ctx.isSuperAdmin}
+              canOpenEmployees={canOpenEmployees}
+              claimedGroup
+              matchByGuardCode={matchByGuardCodeObj}
+              matchesUnavailable={matchesUnavailable}
+              now={now}
+              bulkAction="delete"
+              canPromote
+              focusProfileId={loginShown}
+              notice={loginGone ? 'That login is no longer waiting to be linked.' : null}
+            />
+            <div className="h-8" />
+            <UsersSection anchorId="pending-profile" title="Pending profile" rows={pendingRows} empty="No pending signups." matchByName={matchByName} nameMatchesUnavailable={nameMatchesUnavailable} nextStep={PENDING_PROFILE_NEXT_STEP + (ctx.isSuperAdmin ? PENDING_PROFILE_NEXT_STEP_SUPER : '')} isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} stalePendingAfterDays={14} now={now} bulkAction="delete" canPromote focusProfileId={loginShown} />
+          </>
+        }
+        activeLabel="Active accounts"
+        activeCount={adminRows.length + linkedRows.length}
+        activeCaption="Admins, linked guards, and multi-login accounts — people who can sign in and use the app."
+        activeSections={[
+          { id: 'admin-accounts', label: 'Admin', count: adminRows.length },
+          { id: 'linked-accounts', label: 'Linked', count: linkedRows.length },
+          { id: 'multiple-logins', label: 'Multiple logins', count: multiLoginRows.length },
+        ]}
+        activePanel={
+          <>
+            <UsersSection anchorId="admin-accounts" title="Admin accounts" rows={adminRows} empty="No admin accounts yet." isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} now={now} bulkAction="assign-role" />
+            <div className="h-8" />
+            <UsersSection anchorId="linked-accounts" title="Linked accounts" rows={linkedRows} empty="No linked accounts yet." isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} now={now} bulkAction="assign-role" canPromote />
+            <div className="h-8" />
+            <MultipleLoginsSection anchorId="multiple-logins" rows={multiLoginRows} now={now} />
+          </>
+        }
+      />
+    </div>
+  )
+}

@@ -1,0 +1,473 @@
+'use client'
+
+import { useState, useTransition, useRef, useEffect, useMemo } from 'react'
+import { saveSlot, clearSlot, moveSlot } from './slot-actions'
+import { useUndoRedo } from './UndoRedoProvider'
+import { normalizePhone } from '@/lib/slot-linking/match-pure'
+import type { GuardOption } from './guard-options-loader'
+import { TAP_MD, TAP_CELL_MD } from '@/lib/ui/tap-target'
+import { cn } from '@/lib/utils'
+import { isInDisabledFieldset } from '@/lib/ui/fieldset-gate'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { toast } from 'sonner'
+import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { guardNameLabel } from '@/lib/manpower/guard-name'
+
+interface Props {
+  detachmentId: string
+  slotNumber: number
+  guardName: string | null
+  guardPhone: string | null
+  employeeId: string | null
+  isReliever: boolean
+  guardOptions: GuardOption[]
+  rowSpan?: number
+  /** tile = renders as a <div> for mobile card layouts; cell = default <td> */
+  mode?: 'cell' | 'tile'
+  /** The gated phone read failed: `guardPhone` is unknown, not empty. A slot that has a row then cannot be edited, cleared
+   *  or moved (the compare-and-swap expectation would carry phone=null and answer 'stale'), and shows as occupied. */
+  phonesFailed?: boolean
+  /** A slot ROW exists (the page's map has an entry): the slot is filled even when no name, phone or link is readable (a phone-only
+   *  slot whose phone is hidden from an SA of another client, #2448, or unreadable because the phone read failed). */
+  slotExists?: boolean
+}
+
+export const PHONES_FAILED_EDIT_NOTICE = 'Phone numbers could not be loaded — refresh to edit'
+
+export default function GuardSlotCell({
+  detachmentId, slotNumber, guardName, guardPhone, employeeId, isReliever, guardOptions, rowSpan, mode = 'cell', phonesFailed = false,
+  slotExists = false,
+}: Props) {
+  const [open, setOpen] = useState(false)
+  const [isPending, startTransition] = useTransition()
+  const [search, setSearch] = useState('')
+  const [manualMode, setManualMode] = useState(false)
+  const [name, setName] = useState(guardName ?? '')
+  const [phone, setPhone] = useState(guardPhone ?? '')
+  const [selectedId, setSelectedId] = useState<string | null>(employeeId)
+  const [clearPhone, setClearPhone] = useState(false)
+  const popRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const { recordOp } = useUndoRedo()
+  const safeRefresh = useSafeRefresh()
+
+  // Close on outside click + Escape — the ResolveDriftPopover (DutyCells.tsx)
+  // convention; the popover has no Close button of its own.
+  useEffect(() => {
+    if (!open) return
+    const handler = (e: MouseEvent) => {
+      if (popRef.current && !popRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', handler)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', handler)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (open && !manualMode) searchRef.current?.focus()
+  }, [open, manualMode])
+
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase().trim()
+    if (!q) return guardOptions.slice(0, 20)
+    return guardOptions.filter((g) =>
+      g.full_name.toLowerCase().includes(q) ||
+      (g.guard_code?.toLowerCase().includes(q)) ||
+      (g.detachment_name?.toLowerCase().includes(q))
+    ).slice(0, 20)
+  }, [search, guardOptions])
+
+  // "This phone belongs to X" — a manually-typed number that matches a current
+  // guard's contact number almost always means the encoder should link that
+  // guard instead of leaving free text (a typed row is invisible to rosters and
+  // exams). Gated on the open manual form so the ~1.1k grid cells never scan
+  // the roster on page render.
+  const phoneOwners = useMemo(() => {
+    if (!open || !manualMode) return []
+    const p = normalizePhone(phone)
+    if (!p) return []
+    return guardOptions.filter((g) => normalizePhone(g.phone) === p)
+  }, [open, manualMode, phone, guardOptions])
+  const phoneOwner = phoneOwners[0] ?? null
+
+  function selectEmployee(g: GuardOption) {
+    setSelectedId(g.id)
+    setName(g.full_name)
+    setPhone(g.phone ?? '')
+    setManualMode(false)
+  }
+
+  function openPopover(trigger: HTMLElement) {
+    if (open) return
+    // The trigger is a clickable <td>/<div>, which a <fieldset disabled> write
+    // gate cannot reach — so a view-only admin would get an editor whose every
+    // control is disabled. Stay closed instead, like the gate's own buttons.
+    if (isInDisabledFieldset(trigger)) return
+    if (editLocked) { toast.error(PHONES_FAILED_EDIT_NOTICE); return }
+    setSearch('')
+    setName(guardName ?? '')
+    setPhone(guardPhone ?? '')
+    setSelectedId(employeeId)
+    setClearPhone(false)
+    setManualMode(!employeeId && (!!guardName || !!guardPhone))
+    setOpen(true)
+  }
+
+  // A rejected action must not escape the transition (React reports it as an uncaught error). On
+  // failure the popover STAYS open so the typed input survives, and nothing is recorded for undo.
+  async function reportFailure(e: unknown, verb: 'save' | 'clear' | 'move') {
+    // Navigation is already under way: no toast.
+    if (isNextRedirect(e)) return
+    // The actions throw domain messages ("Forbidden: …"), but production redacts a thrown server error to a
+    // boilerplate message with a `digest` (and it may have thrown after the write): never show the caught text, and
+    // treat it like any other rejection.
+    addBreadcrumbLazy('action.rejected', `slot-cell:${verb}`)
+    // The write may have landed with only the response lost. The cell renders from props, so one refresh shows the
+    // truth; the popover (and what was typed) stays open. Awaited inside the caller's transition so the buttons stay
+    // locked until the (probed) refresh is decided; typed input is local state, so fresh props do not wipe it.
+    const [Verb, done] = verb === 'save' ? ['Save', 'saved'] : verb === 'clear' ? ['Clear', 'cleared'] : ['Move', 'moved']
+    toast.error(actionFailureText(e, maybeDoneText(Verb, done)))
+    if (!isSignedOutRejection(e)) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+  }
+
+  function save() {
+    const prev = { name: guardName, phone: guardPhone, employeeId }
+    startTransition(async () => {
+      let result: Awaited<ReturnType<typeof saveSlot>>
+      try {
+        // The undo op records what the save PERSISTED (trimmed / the employee's canonical name and phone), which is
+        // what the slot holds when undo / redo later compare it.
+        // The cell's guard is the compare-and-swap expectation: a slot someone else changed since is not overwritten
+        // (or, for a blank save, deleted).
+        // Phone tri-state: unreadable phone (phonesFailed) -> undefined keeps it, a typed value sets it, "Clear phone" clears.
+        const phoneArg = phonesFailed && !selectedId
+          ? (clearPhone ? null : phone.trim() || undefined)
+          : phone.trim() || null
+        result = await saveSlot(detachmentId, slotNumber, name.trim() || null, phoneArg, selectedId, { expect: prev })
+      } catch (e) {
+        await reportFailure(e, 'save')
+        return
+      }
+      // saveSlot revalidates the manpower paths on success: an owed refresh from an earlier rejection is covered.
+      const owed = noteServerReached()
+      if (result.status === 'rate_limited') {
+        // The pick limit refused: a known answer, nothing was written. The popover stays open so the pick can be retried
+        // after the wait; nothing changed, so no refresh of its own and nothing recorded for undo. A refresh an earlier
+        // rejected save left owed was just cleared and nothing revalidated, so it runs here.
+        toast.error(result.message)
+        if (owed) await safeRefresh()
+        return
+      }
+      if (result.status === 'stale') {
+        // The slot changed since this cell rendered: nothing was written, so there is nothing to undo. The popover
+        // closes (like Clear and Move): leaving the old form open invited a one-click retry that would overwrite the
+        // new occupant (#2247).
+        toast.error('This slot was updated — refreshed.')
+        setOpen(false)
+        await safeRefresh()
+        return
+      }
+      // 'unchanged' = nothing was written (a blank save of an already-empty slot): nothing to undo.
+      if (result.status !== 'unchanged') {
+        recordOp({ kind: 'save', detId: detachmentId, slot: slotNumber, prev, next: result.persisted })
+      }
+      setOpen(false)
+    })
+  }
+
+  function clear() {
+    const prev = { name: guardName, phone: guardPhone, employeeId }
+    startTransition(async () => {
+      let status: Awaited<ReturnType<typeof clearSlot>>
+      try {
+        // The cell's guard is the compare-and-swap expectation: a slot someone else changed since is not deleted.
+        status = await clearSlot(detachmentId, slotNumber, { expect: prev })
+      } catch (e) {
+        await reportFailure(e, 'clear')
+        return
+      }
+      // clearSlot revalidates the manpower paths on success: an owed refresh from an earlier rejection is covered.
+      noteServerReached()
+      if (status === 'stale') {
+        // The slot changed since this cell rendered: nothing was cleared, so there is nothing to undo.
+        toast.error('This slot was updated — refreshed. Try the clear again.')
+        setOpen(false)
+        await safeRefresh()
+        return
+      }
+      // 'unchanged' = the slot was already empty (someone else cleared or moved it): nothing was cleared, so there is
+      // nothing to undo (Undo would otherwise put the guard back into a slot he was just moved out of).
+      if (status === 'cleared') {
+        recordOp({ kind: 'save', detId: detachmentId, slot: slotNumber, prev, next: { name: null, phone: null, employeeId: null } })
+      }
+      setName(''); setPhone(''); setSelectedId(null)
+      setOpen(false)
+    })
+  }
+
+  function doMove(to: number) {
+    if (isEmptySlot) return
+    // The guard this cell is showing is the compare-and-swap expectation: the database moves it only if the slot still
+    // holds exactly this (verbatim, legacy blanks included). The destination is not checked: it is whoever is there now,
+    // and the swap hands that guard back as `displaced` so undo can restore it.
+    const guard = { name: guardName, phone: guardPhone, employeeId }
+    startTransition(async () => {
+      let result: Awaited<ReturnType<typeof moveSlot>>
+      try {
+        result = await moveSlot(detachmentId, slotNumber, to, { src: guard })
+      } catch (e) {
+        await reportFailure(e, 'move')
+        return
+      }
+      // moveSlot revalidates the manpower paths when it moved something: an owed refresh from an earlier rejection is
+      // covered. A stale answer wrote and revalidated nothing, so it refreshes itself (below).
+      const owed = noteServerReached()
+      if (result.status === 'stale') {
+        // The slot changed since this cell rendered: nothing moved, so there is nothing to undo.
+        toast.error('This slot was updated — refreshed. Try the move again.')
+        setOpen(false)
+        await safeRefresh()
+        return
+      }
+      if (result.status === 'moved') {
+        recordOp({ kind: 'move', detId: detachmentId, from: slotNumber, to, guard, displaced: result.displaced })
+      }
+      setOpen(false)
+      if (owed) await safeRefresh()
+    })
+  }
+
+  const hasText = (v: string | null) => !!v && v.trim() !== ''
+  // A slot ROW means filled, readable or not: the phone is unreadable when the phone read failed OR the viewer's scope hides it (#2448).
+  const hasValue = hasText(guardName) || hasText(guardPhone) || slotExists || !!employeeId
+  // A slot holding nothing has nothing to move (the database would answer 'stale' for an absent source).
+  const isEmptySlot = guardName === null && guardPhone === null && employeeId === null && !slotExists
+  // A filled slot with no readable name or phone: say the number is hidden rather than only "(no name)".
+  const nameText = !hasText(guardName) && !hasText(guardPhone) && !employeeId && slotExists && !phonesFailed
+    ? '(no name, number hidden)'
+    : guardNameLabel(guardName)
+  // A slot row whose phone could not be read: every write would carry phone=null as its expectation and be refused as
+  // 'stale', so the cell is read-only until the page is refreshed. An absent slot has no phone to protect and stays editable.
+  const editLocked = phonesFailed && hasValue
+  const isLinked = !!employeeId
+  const isUnlinked = hasValue && !isLinked
+  const bgCls = isUnlinked
+    ? 'bg-amber-100 hover:bg-amber-200'
+    : hasValue
+      ? (isReliever ? 'bg-cyan-100 hover:bg-cyan-200' : 'bg-emerald-100 hover:bg-emerald-200')
+      : (isReliever ? 'bg-cyan-50/30 hover:bg-cyan-50' : 'bg-white hover:bg-slate-100')
+
+  const innerContent = (
+    <>
+      {hasValue ? (
+        <>
+          <div className="flex items-center justify-center gap-1">
+            <span className="font-semibold text-gray-900 text-sm leading-tight">{nameText}</span>
+            {isLinked && (
+              <svg className="w-3 h-3 text-blue-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+              </svg>
+            )}
+          </div>
+          {guardPhone && <div className="text-xs text-gray-600 mt-0.5 font-mono">{guardPhone}</div>}
+        </>
+      ) : (
+        <span className="text-gray-400 text-lg">+</span>
+      )}
+    </>
+  )
+
+  const popover = open && (
+    <div
+      ref={popRef}
+      onClick={(e) => e.stopPropagation()}
+      className="absolute z-30 left-0 top-full mt-1 w-72 bg-white rounded-xl shadow-2xl border border-gray-200 text-left overflow-hidden"
+    >
+      {/* Header */}
+      <div style={{ backgroundColor: '#0F172A' }} className="px-3 py-2">
+        <span className="text-xs font-bold text-white uppercase tracking-widest">
+          Slot {slotNumber}{isReliever ? ' — Group Reliever' : ''}
+        </span>
+      </div>
+
+      {!manualMode ? (
+        <div className="p-2">
+          {/* Search */}
+          <div className="relative mb-2">
+            <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z" />
+            </svg>
+            <input
+              ref={searchRef}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search guards…"
+              className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg pl-8 pr-3 py-1.5 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-400')}
+            />
+          </div>
+
+          {/* Guard list */}
+          <div className="max-h-40 overflow-y-auto rounded-lg border border-gray-100 divide-y divide-gray-50">
+            {filtered.length > 0 ? filtered.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => selectEmployee(g)}
+                className={cn(TAP_MD, `w-full text-left px-3 py-2 hover:bg-blue-50 transition-colors ${selectedId === g.id ? 'bg-blue-100' : ''}`)}
+              >
+                <div className="text-sm font-semibold text-gray-900">{g.full_name}</div>
+                {(g.guard_code || g.detachment_name) && (
+                  <div className="text-xs text-gray-400">
+                    {g.guard_code && <span className="font-mono">#{g.guard_code}</span>}
+                    {g.guard_code && g.detachment_name && <span className="mx-1">·</span>}
+                    {g.detachment_name}
+                  </div>
+                )}
+              </button>
+            )) : (
+              <p className="px-3 py-3 text-xs text-gray-400 text-center">No guards found</p>
+            )}
+          </div>
+
+          {selectedId && (
+            <div className="mt-2 px-2 py-1.5 bg-blue-50 border border-blue-200 rounded-lg flex items-center gap-1.5">
+              <svg className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span className="text-xs font-medium text-blue-700 truncate">{name}</span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setManualMode(true)}
+            className={cn(TAP_MD, 'mt-2 w-full text-xs text-gray-500 hover:text-gray-700 text-center py-1 hover:bg-gray-50 rounded-lg transition-colors')}
+          >
+            Manual entry (guard not in system)
+          </button>
+        </div>
+      ) : (
+        <div className="p-3">
+          <label className="block text-xs text-gray-500 mb-1 font-medium">Name</label>
+          <input
+            value={name}
+            onChange={(e) => { setName(e.target.value); setSelectedId(null) }}
+            className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-base md:text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-blue-400')}
+          />
+          <label className="block text-xs text-gray-500 mb-1 font-medium">Phone</label>
+          <input
+            value={phone}
+            onChange={(e) => { setPhone(e.target.value); setClearPhone(false) }}
+            placeholder={phonesFailed ? 'Phone unavailable — leave blank to keep' : undefined}
+            className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-base md:text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-blue-400')}
+          />
+          {phonesFailed && (
+            <label className="flex items-center gap-1.5 text-[11px] text-gray-600 mb-2">
+              <input type="checkbox" className={cn(TAP_MD, 'size-4 align-middle')} checked={clearPhone} onChange={(e) => { setClearPhone(e.target.checked); if (e.target.checked) setPhone('') }} />
+              Clear phone
+            </label>
+          )}
+          {phoneOwner && phoneOwner.id !== selectedId && (
+            <div className="text-[11px] text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-2 py-1.5 mb-2">
+              📞 This number belongs to <span className="font-semibold">{phoneOwner.full_name}</span>
+              {phoneOwner.guard_code && <span className="font-mono"> #{phoneOwner.guard_code}</span>}
+              {phoneOwners.length > 1 && <span> (+{phoneOwners.length - 1} more with this number)</span>}
+              {' — '}
+              <button
+                type="button"
+                onClick={() => selectEmployee(phoneOwner)}
+                className={cn(TAP_MD, 'text-blue-600 underline font-medium hover:text-blue-800')}
+              >
+                link this guard
+              </button>
+            </div>
+          )}
+          <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 mb-2">
+            Typed names don&apos;t appear on rosters or exam pages — pick from the list if the guard has a record.
+          </p>
+          <button
+            type="button"
+            onClick={() => { setManualMode(false); setSearch('') }}
+            className={cn(TAP_MD, 'w-full text-xs text-blue-600 hover:text-blue-800 text-center py-1 hover:bg-blue-50 rounded-lg transition-colors mb-1')}
+          >
+            ← Back to guard list
+          </button>
+        </div>
+      )}
+
+      {/* Move to slot (only for a slot that holds a guard) */}
+      {!isEmptySlot && (
+        <div className="px-3 pb-2 flex items-center gap-1 flex-wrap">
+          <span className="text-xs text-gray-400 mr-1">Move to:</span>
+          {[1, 2, 3, 4, 5].filter((n) => n !== slotNumber).map((n) => (
+            <button key={n} type="button" disabled={isPending} onClick={() => doMove(n)}
+              className={cn(TAP_MD, 'text-xs px-2 py-0.5 bg-gray-100 hover:bg-blue-100 rounded-md transition-colors disabled:opacity-40')}>
+              {n}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Actions */}
+      <div className="px-3 pb-3 flex gap-2">
+        <button type="button" disabled={isPending} onClick={save}
+          className={cn(TAP_MD, 'flex-1 text-xs bg-blue-600 text-white rounded-lg px-2 py-1.5 hover:bg-blue-700 disabled:opacity-50 font-medium transition-colors')}>
+          {isPending ? 'Saving…' : 'Save'}
+        </button>
+        <button type="button" disabled={isPending} onClick={clear}
+          className={cn(TAP_MD, 'text-xs bg-red-50 text-red-600 rounded-lg px-3 py-1.5 hover:bg-red-100 transition-colors')}>
+          Clear
+        </button>
+      </div>
+    </div>
+  )
+
+  if (mode === 'tile') {
+    return (
+      <div
+        className={`relative rounded-lg border ${
+          isUnlinked
+            ? 'bg-amber-100 border-amber-300'
+            : hasValue
+              ? (isReliever ? 'bg-cyan-100 border-cyan-300' : 'bg-emerald-100 border-emerald-300')
+              : (isReliever ? 'bg-cyan-50/50 border-cyan-200' : 'bg-gray-50 border-gray-200')
+        } ${editLocked ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'} flex flex-col items-center justify-center min-h-[56px] px-2 py-2 text-center transition-colors active:opacity-70`}
+        onClick={(e) => openPopover(e.currentTarget)}
+        title={editLocked ? PHONES_FAILED_EDIT_NOTICE : isUnlinked ? 'Typed name — not linked to an employee record' : undefined}
+        aria-disabled={editLocked || undefined}
+      >
+        {innerContent}
+        {popover}
+      </div>
+    )
+  }
+
+  return (
+    // `TAP_CELL_MD` is INERT here: `mode="cell"` (the default) is only used
+    // inside the `hidden md:block` desktop table at all three call sites
+    // (stores/page.tsx, mcdonalds/manpower, planet-sports/manpower), and the
+    // phone always gets `mode="tile"` instead (see the div above) — so below
+    // `md` there is no cell to size, and from `md` up it reverts to `h-auto`.
+    // It carries the constant rather than a a desktop-only opt-out marker for the
+    // reason spelled out in RankedSection.tsx's SortHeader: that claim has
+    // shipped FALSE twice (#1004, #1009). If a fourth call site ever renders
+    // `mode="cell"` below `md`, it is 44px on the day that lands.
+    <td
+      className={cn(TAP_CELL_MD, `px-3 py-2 text-center border border-gray-300 relative ${bgCls} ${editLocked ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'} transition-colors`)}
+      onClick={(e) => openPopover(e.currentTarget)}
+      rowSpan={rowSpan}
+      title={editLocked ? PHONES_FAILED_EDIT_NOTICE : isUnlinked ? 'Typed name — not linked to an employee record' : undefined}
+        aria-disabled={editLocked || undefined}
+    >
+      {innerContent}
+      {popover}
+    </td>
+  )
+}

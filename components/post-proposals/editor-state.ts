@@ -1,0 +1,271 @@
+// components/post-proposals/editor-state.ts — pure reducer behind the
+// proposal editor grid. NO JSX / DOM here (the components that render this
+// state live in a separate task); this file only turns grid edits into
+// `ProposalItem`s.
+//
+// THE CRITICAL RULE (see lib/post-proposals/types.ts, and the fuller
+// rationale in lib/post-proposals/fields.ts): when a live post is edited,
+// the derived `op:'update'` item must carry the FULL field set, not just the
+// changed field, plus `expected_updated_at = live.updated_at`. Every code
+// path below that produces an `op:'update'` item goes through
+// `liveFieldSnapshot` / `itemFieldSnapshot` so the full set is always
+// present.
+import type { LivePost, Proposal, ProposalItem } from '@/lib/post-proposals/types'
+import { EDITABLE_KEYS, liveFieldSnapshot, type EditableProposalFields } from '@/lib/post-proposals/fields'
+
+export type EditorState = { items: ProposalItem[]; dirty: boolean }
+
+export const initialEditorState: EditorState = { items: [], dirty: false }
+
+// Compared for the "edit-then-revert drops the item" rule. `note` is
+// deliberately excluded — a live post has no note, so it plays no part in
+// deciding whether an update item is a no-op against the live table.
+const COMPARE_KEYS = EDITABLE_KEYS.filter(k => k !== 'note')
+
+export type EditorAction =
+  | { type: 'savedItems'; items: ProposalItem[] }
+  | { type: 'addRow' }
+  | { type: 'editRow'; clientKey: string; patch: Partial<EditableProposalFields> }
+  | { type: 'removeRow'; clientKey: string }
+  | { type: 'markDeactivate'; clientKey: string; note: string }
+  | { type: 'seed'; items: ProposalItem[] }
+  | { type: 'pasteAccept'; items: ProposalItem[] }
+  | { type: 'setArea'; clientKey: string; areaId: string | null; areaName: string | null }
+  | { type: 'loadProposal'; proposal: Proposal }
+
+/** Action-creator helpers — ergonomic `dispatch(editorActions.editRow(...))` call sites. */
+export const editorActions = {
+  addRow: (): EditorAction => ({ type: 'addRow' }),
+  editRow: (clientKey: string, patch: Partial<EditableProposalFields>): EditorAction => ({ type: 'editRow', clientKey, patch }),
+  removeRow: (clientKey: string): EditorAction => ({ type: 'removeRow', clientKey }),
+  markDeactivate: (clientKey: string, note: string): EditorAction => ({ type: 'markDeactivate', clientKey, note }),
+  seed: (items: ProposalItem[]): EditorAction => ({ type: 'seed', items }),
+  pasteAccept: (items: ProposalItem[]): EditorAction => ({ type: 'pasteAccept', items }),
+  setArea: (clientKey: string, areaId: string | null, areaName: string | null): EditorAction => ({ type: 'setArea', clientKey, areaId, areaName }),
+  loadProposal: (proposal: Proposal): EditorAction => ({ type: 'loadProposal', proposal }),
+}
+
+// ---------------------------------------------------------------------
+// Field snapshots
+// ---------------------------------------------------------------------
+
+function itemFieldSnapshot(item: ProposalItem): EditableProposalFields {
+  return {
+    post_code: item.post_code, post_name: item.post_name, shift_filter: item.shift_filter,
+    command_role: item.command_role, days_active: item.days_active, post_type: item.post_type,
+    ds_start: item.ds_start, ds_end: item.ds_end, ns_start: item.ns_start, ns_end: item.ns_end,
+    area_id: item.area_id, area_name: item.area_name, note: item.note,
+  }
+}
+
+function arraysEqual(a: readonly string[] | null | undefined, b: readonly string[] | null | undefined): boolean {
+  const aa = a ?? [], bb = b ?? []
+  return aa.length === bb.length && aa.every((v, i) => v === bb[i])
+}
+
+/** Field-by-field comparison against the live table, over COMPARE_KEYS only. */
+function fieldsEqual(a: EditableProposalFields, b: EditableProposalFields): boolean {
+  for (const k of COMPARE_KEYS) {
+    if (k === 'days_active') {
+      if (!arraysEqual(a.days_active, b.days_active)) return false
+      continue
+    }
+    if (a[k] !== b[k]) return false
+  }
+  return true
+}
+
+// ---------------------------------------------------------------------
+// Saved-content equality (lost-response recovery)
+// ---------------------------------------------------------------------
+
+// Postgres hands a `time` back as HH:MM:SS and a timestamptz as `+00:00`, where
+// the editor sent HH:MM and `Z`: bring both sides to one spelling. Anything that
+// does not parse as either is compared as it is.
+function normTime(v: string | null): string | null {
+  return v !== null && /^\d\d:\d\d$/.test(v) ? `${v}:00` : v
+}
+function normStamp(v: string | null): string | null {
+  const m = v === null ? null : /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)(?:\.(\d+))?(?:Z|[+-]00(?::?00)?)$/.exec(v)
+  return m ? `${m[1]}T${m[2]}.${(m[3] ?? '').padEnd(6, '0')}Z` : v
+}
+
+function savedShape(item: ProposalItem, index: number): unknown[] {
+  return [
+    item.op, item.post_id, normStamp(item.expected_updated_at), item.sort_order ?? index,
+    item.post_code, item.post_name, item.shift_filter, item.command_role, item.days_active === null || item.days_active === undefined ? null : item.days_active.join(','), item.post_type,
+    item.area_id, item.area_name, normTime(item.ds_start), normTime(item.ds_end), normTime(item.ns_start), normTime(item.ns_end), item.note,
+  ]
+}
+
+/** True when two item lists would be the same saved draft: every column the save writes, in order, ignoring the
+ *  client-only `clientKey` and the server `id` (a persisted item's key is its row id). The ONLY test a lost-response
+ *  recovery may use to decide that a draft it did not see being written is the user's own save. */
+export function sameSavedContent(a: readonly ProposalItem[], b: readonly ProposalItem[]): boolean {
+  if (a.length !== b.length) return false
+  // Rows tied on sort_order come back in no promised order, so ties are ordered by content.
+  const key = (items: readonly ProposalItem[]) => items.map(savedShape)
+    .sort((x, y) => (x[3] as number) - (y[3] as number) || (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1))
+    .map(r => JSON.stringify(r))
+  const ka = key(a), kb = key(b)
+  return ka.every((v, i) => v === kb[i])
+}
+
+// ---------------------------------------------------------------------
+// Item list helpers
+// ---------------------------------------------------------------------
+
+function replaceItem(state: EditorState, item: ProposalItem): EditorState {
+  return { ...state, items: state.items.map(i => (i.clientKey === item.clientKey ? item : i)) }
+}
+function removeItemByKey(state: EditorState, clientKey: string): EditorState {
+  return { ...state, items: state.items.filter(i => i.clientKey !== clientKey) }
+}
+function addItem(state: EditorState, item: ProposalItem): EditorState {
+  return { ...state, items: [...state.items, item] }
+}
+function nextSortOrder(items: ProposalItem[]): number {
+  return items.length ? Math.max(...items.map(i => i.sort_order)) + 1 : 0
+}
+function genClientKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+// ---------------------------------------------------------------------
+// Action handlers
+// ---------------------------------------------------------------------
+
+function handleAddRow(state: EditorState): EditorState {
+  const item: ProposalItem = {
+    clientKey: `new:${genClientKey()}`, op: 'create', post_id: null, expected_updated_at: null,
+    sort_order: nextSortOrder(state.items),
+    post_code: '', post_name: '', shift_filter: 'DS', command_role: null, days_active: [],
+    post_type: 'permanent', area_id: null, area_name: null,
+    ds_start: null, ds_end: null, ns_start: null, ns_end: null, note: null,
+  }
+  return addItem(state, item)
+}
+
+/**
+ * A live row keys its `clientKey` on the live post's `id` (a create row has
+ * no post_id, so its clientKey is whatever it was minted with). editRow /
+ * setArea both funnel through here.
+ *
+ * - No item yet, live row found: build a fresh `op:'update'` item seeded
+ *   with the FULL live field set, then apply the patch on top. If the
+ *   patched result is identical to the live snapshot (the patch was a
+ *   no-op, or it undid a prior edit in one step), no item is added.
+ * - Existing `create` item: patch merges directly onto it — there is no
+ *   live baseline to revert against, so it never drops out on its own
+ *   (removeRow is the only way to delete a create row).
+ * - Existing `update`/`deactivate` item: patch merges onto the item's own
+ *   current full field set (still full — merging a partial patch onto an
+ *   already-full snapshot keeps it full). An `update` item that lands back
+ *   on the live values is dropped (edit-then-revert); a `deactivate` item
+ *   never auto-reverts this way — only removeRow cancels a deactivation.
+ */
+function handleEditRow(
+  state: EditorState, live: LivePost[], clientKey: string, patch: Partial<EditableProposalFields>,
+): EditorState {
+  const existing = state.items.find(i => i.clientKey === clientKey)
+  const liveP = live.find(p => p.id === clientKey)
+
+  if (existing) {
+    const mergedFields = { ...itemFieldSnapshot(existing), ...patch }
+    if (existing.op === 'update' && liveP && fieldsEqual(mergedFields, liveFieldSnapshot(liveP))) {
+      return removeItemByKey(state, clientKey)
+    }
+    const merged: ProposalItem = { ...existing, ...mergedFields }
+    return replaceItem(state, merged)
+  }
+
+  if (!liveP) {
+    throw new Error(`editRow: unknown clientKey "${clientKey}" — no live post and no existing item for it.`)
+  }
+  const base = liveFieldSnapshot(liveP)
+  const mergedFields = { ...base, ...patch }
+  if (fieldsEqual(mergedFields, base)) return state // patch didn't actually change anything vs. live
+
+  const newItem: ProposalItem = {
+    clientKey: liveP.id, op: 'update', post_id: liveP.id, expected_updated_at: liveP.updated_at,
+    sort_order: liveP.display_order, ...mergedFields,
+  }
+  return addItem(state, newItem)
+}
+
+/** A `create` row disappears entirely; an `update` or `deactivate` row
+ *  reverts to its live values by simply dropping its item — with no item for
+ *  that post_id, the post is unchanged on the live table again. */
+function handleRemoveRow(state: EditorState, clientKey: string): EditorState {
+  return removeItemByKey(state, clientKey)
+}
+
+/** The ONLY path that produces an `op:'deactivate'` item. Requires a
+ *  non-blank note (whitespace-only counts as blank) and a real live post —
+ *  a create row can't be "deactivated", it's just removed. */
+function handleMarkDeactivate(state: EditorState, live: LivePost[], clientKey: string, note: string): EditorState {
+  if (!note || note.trim() === '') {
+    throw new Error('A note is required to deactivate a post.')
+  }
+  const liveP = live.find(p => p.id === clientKey)
+  if (!liveP) {
+    throw new Error(`markDeactivate: "${clientKey}" is not a live post.`)
+  }
+  const existing = state.items.find(i => i.clientKey === clientKey)
+  const item: ProposalItem = {
+    clientKey: liveP.id, op: 'deactivate', post_id: liveP.id, expected_updated_at: liveP.updated_at,
+    sort_order: existing?.sort_order ?? liveP.display_order,
+    ...liveFieldSnapshot(liveP), note,
+  }
+  return existing ? replaceItem(state, item) : addItem(state, item)
+}
+
+/** Shared by `seed` and `pasteAccept`: both append at the end of the current
+ *  items list — which, since existing `create` items are already in that
+ *  list, always lands the new rows after them — renumbering `sort_order` to
+ *  continue the existing sequence so the grid orders deterministically. */
+function appendItems(state: EditorState, incoming: ProposalItem[]): EditorState {
+  let next = nextSortOrder(state.items)
+  const withOrder = incoming.map(i => ({ ...i, sort_order: next++ }))
+  return { ...state, items: [...state.items, ...withOrder] }
+}
+
+function handleLoadProposal(proposal: Proposal): EditorState {
+  return { items: [...proposal.items], dirty: false }
+}
+
+// ---------------------------------------------------------------------
+// The reducer
+// ---------------------------------------------------------------------
+
+/**
+ * `live` is passed alongside `state`/`action` rather than folded into the
+ * state itself (state stays exactly `{ items, dirty }`, per spec) — the
+ * component wires this up as
+ * `useReducer((s, a) => editorReducer(s, a, live), initialEditorState)`,
+ * closing over the page's `live` prop, which is stable data, not editor
+ * state.
+ */
+export function editorReducer(state: EditorState, action: EditorAction, live: LivePost[]): EditorState {
+  switch (action.type) {
+    case 'addRow':
+      return { ...handleAddRow(state), dirty: true }
+    case 'editRow':
+      return { ...handleEditRow(state, live, action.clientKey, action.patch), dirty: true }
+    case 'removeRow':
+      return { ...handleRemoveRow(state, action.clientKey), dirty: true }
+    case 'markDeactivate':
+      return { ...handleMarkDeactivate(state, live, action.clientKey, action.note), dirty: true }
+    case 'seed':
+      return { ...appendItems(state, action.items), dirty: true }
+    case 'pasteAccept':
+      return { ...appendItems(state, action.items), dirty: true }
+    case 'setArea':
+      return { ...handleEditRow(state, live, action.clientKey, { area_id: action.areaId, area_name: action.areaName }), dirty: true }
+    case 'savedItems':
+      return { items: action.items, dirty: false }
+    case 'loadProposal':
+      return handleLoadProposal(action.proposal)
+  }
+}

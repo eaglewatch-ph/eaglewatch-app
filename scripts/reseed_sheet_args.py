@@ -1,0 +1,138 @@
+"""Where the roster-reseed scripts get their source sheet from, and where their reports go.
+
+The guard-profiling export is HR's data (names, IDs, contact details, financials).
+It is NOT kept in or near the repo. For every reseed round the owner downloads a
+FRESH export from Glide (HR's master), recomputes it to .xlsx, passes its path to the
+script and deletes it afterwards. Reseed reports carry names too, so they are written
+OUTSIDE the repo as well.
+
+  --sheet PATH        the fresh export (.xlsx). Required; falls back to the
+                      RESEED_SHEET environment variable. No default inside the repo,
+                      and a sheet that sits inside the git worktree is refused.
+  --report-dir DIR    where the HTML report goes. Default: the sheet's own folder.
+                      A directory inside the git worktree is refused.
+
+Every script that reads a sheet imports from here, so the rule lives in one place.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+SHEET_ENV = "RESEED_SHEET"
+
+NO_SHEET_MSG = (
+    "No source sheet: pass --sheet PATH (or set RESEED_SHEET) - a FRESH Glide export of the guard "
+    "profiling sheet (recomputed to .xlsx), kept OUTSIDE the repo and deleted after the round."
+)
+
+
+def _die(msg: str, code: int = 2) -> "None":
+    print(msg, file=sys.stderr)
+    raise SystemExit(code)
+
+
+def add_sheet_args(ap, report: bool = True, multiple: bool = False) -> None:
+    """Add --sheet (and --report-dir) to an argparse parser."""
+    ap.add_argument(
+        "--sheet", metavar="PATH", action="append" if multiple else "store", default=None,
+        help=("fresh Glide export (.xlsx), kept OUTSIDE the repo and deleted after the round; "
+              f"required unless ${SHEET_ENV} is set"
+              + ("; a folder of *-recomputed.xlsx exports also works; repeatable" if multiple else "")))
+    if report:
+        ap.add_argument(
+            "--report-dir", metavar="DIR", default=None,
+            help="where the report (it carries names) is written; default: the sheet's own folder; "
+                 "never inside the git worktree")
+
+
+def sheet_from_env() -> Path | None:
+    """The sheet named by $RESEED_SHEET, unchecked, or None. Module-level default for scripts
+    that other tools import: nothing in the repo is ever a fallback."""
+    raw = os.environ.get(SHEET_ENV)
+    return Path(raw).expanduser() if raw else None
+
+
+@lru_cache(maxsize=1)
+def repo_root() -> Path:
+    """The git worktree this checkout lives in (falls back to the scripts' parent folder)."""
+    here = Path(__file__).resolve().parent
+    try:
+        out = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=str(here), check=True,
+                             capture_output=True, text=True, timeout=15).stdout.strip()
+        if out:
+            return Path(out).resolve()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return here.parent
+
+
+def inside_repo(p: Path) -> bool:
+    p = Path(p).expanduser().resolve()
+    root = repo_root()
+    return p == root or root in p.parents
+
+
+def require_sheet(arg=None) -> Path:
+    """Resolve the sheet: --sheet, else $RESEED_SHEET. Exit non-zero with one clear line when it
+    is missing, absent on disk, or inside the git worktree."""
+    raw = arg or os.environ.get(SHEET_ENV)
+    if not raw:
+        _die(NO_SHEET_MSG)
+    p = Path(raw).expanduser().resolve()
+    if not p.is_file():
+        _die(f"Sheet not found: {p} - pass --sheet PATH to a fresh Glide export (.xlsx).", 1)
+    if inside_repo(p):
+        _die(f"Sheet is inside the git worktree ({p}): keep the export outside the repo and delete "
+             "it after the round.")
+    return p
+
+
+def require_sheets(args=None) -> list[Path]:
+    """Multi-sheet variant (backfill scripts): each --sheet is a file, or a folder whose
+    *-recomputed.xlsx files are all used. Falls back to $RESEED_SHEET."""
+    raws = list(args or [])
+    if not raws and os.environ.get(SHEET_ENV):
+        raws = [os.environ[SHEET_ENV]]
+    if not raws:
+        _die(NO_SHEET_MSG)
+    out: list[Path] = []
+    for raw in raws:
+        p = Path(raw).expanduser().resolve()
+        if inside_repo(p):
+            _die(f"Sheet path is inside the git worktree ({p}): keep the exports outside the repo "
+                 "and delete them after the round.")
+        if p.is_dir():
+            found = sorted(p.glob("*-recomputed.xlsx"))
+            if not found:
+                _die(f"No *-recomputed.xlsx exports in {p} - pass --sheet PATH to a fresh Glide export.", 1)
+            out.extend(found)
+        elif p.is_file():
+            out.append(p)
+        else:
+            _die(f"Sheet not found: {p} - pass --sheet PATH to a fresh Glide export (.xlsx).", 1)
+    return out
+
+
+def report_path(report_dir_arg, sheet: Path, name: str) -> Path:
+    """<report dir>/<name>; the dir defaults to the sheet's own folder. Refuses the git worktree."""
+    # resolve() follows symlinks (also through a not-yet-created folder), so a symlinked
+    # --report-dir that points into the repo is caught by inside_repo() below.
+    d = Path(report_dir_arg).expanduser().resolve() if report_dir_arg else Path(sheet).resolve().parent
+    if inside_repo(d):
+        _die(f"Report folder is inside the git worktree ({d}): reports carry names and never go in "
+             "the repo - pass --report-dir DIR outside it.")
+    out = d / name
+    if out.is_symlink():  # open(..., "w") follows it: a planted link could redirect the names into the repo
+        _die(f"Report file is a symlink ({out}): refusing to write through it - remove it or pick "
+             "another --report-dir.")
+    return out
+
+
+def resolve_paths(sheet_arg, report_dir_arg, report_name: str) -> tuple[Path, Path]:
+    """-> (sheet, report path) for a reseed script's main()."""
+    sheet = require_sheet(sheet_arg)
+    return sheet, report_path(report_dir_arg, sheet, report_name)

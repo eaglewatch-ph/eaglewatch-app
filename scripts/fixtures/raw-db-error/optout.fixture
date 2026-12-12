@@ -1,0 +1,16 @@
+'use server'
+export async function a() {
+  // raw-db-error-ok: the RPC raises this sentence for the user (P0001)
+  if (error) return { error: error.message }
+  if (error) return { error: error.message } // raw-db-error-ok: same-line reason
+  if (error)
+    return {
+      error: error.message, // raw-db-error-ok: trailing comment on the node's line
+    }
+  // raw-db-error-ok:
+  if (error) return { error: error.message } // a bare line marker: STILL COUNTS
+  if (error) return { error: /* raw-db-error-ok: */ error.message } // a bare block marker: STILL COUNTS
+  if (error) return { error: error.message } // raw-db-error-ok: excuses this statement only
+  if (error) return { error: error.message } // the previous statement's trailing marker must NOT excuse this one: STILL COUNTS
+  if (error) return { error: `// raw-db-error-ok: inside a template literal is not a comment ${error.message}` } // STILL COUNTS
+}

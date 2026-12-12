@@ -1,0 +1,64 @@
+// lib/experience/employment-history-load.ts
+// Guard-scoped employment-history loader. The employeeId MUST be server-
+// resolved (findEmployeeIdForUser / admin ?as= preview / a page's own
+// validated param) — never client-supplied. Uses the caller's session client:
+// employee_employment_episodes carries a blanket active-user SELECT policy
+// (verified live 2026-09-01), so no admin client and no new RLS.
+//
+// Deliberately NOT lib/episodes/load.ts — that loader is gated to HR-section
+// viewers and returns [] for guards. This one selects only the columns the
+// guard surfaces render (never notes, never created_by).
+import 'server-only'
+import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { buildEmploymentHistory, type EmploymentHistory } from './employment-history'
+
+type EpisodeRow = {
+  guard_code: string | null
+  start_date: string | null
+  end_date: string | null
+  exit_reason: string | null
+  source: string
+}
+
+export async function loadEmploymentHistory(
+  supabase: unknown,
+  employeeId: string,
+): Promise<EmploymentHistory> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sb = supabase as any
+
+  // Sibling employees rows for the same person (typo-pair case) — same
+  // person_group merge the HR timeline does (lib/episodes/load.ts).
+  const { data: emp } = await sb
+    .from('employees')
+    .select('person_group_id')
+    .eq('id', employeeId)
+    .maybeSingle()
+  const pgid: string | null = emp?.person_group_id ?? null
+
+  let siblingIds = [employeeId]
+  if (pgid) {
+    const { data: siblings } = await sb
+      .from('employees')
+      .select('id')
+      .eq('person_group_id', pgid)
+    const ids = ((siblings ?? []) as { id: string }[]).map(r => r.id)
+    if (ids.length > 0) siblingIds = ids
+  }
+
+  const { data: episodes } = await sb
+    .from('employee_employment_episodes')
+    .select('guard_code, start_date, end_date, exit_reason, source')
+    .in('employee_id', siblingIds)   // 1–3 ids, never a wide filter
+
+  return buildEmploymentHistory(
+    ((episodes ?? []) as EpisodeRow[]).map(r => ({
+      guardCode: r.guard_code,
+      startDate: r.start_date,
+      endDate: r.end_date,
+      exitReason: r.exit_reason,
+      source: r.source,
+    })),
+    getRequestTodayPHT(),
+  )
+}

@@ -1,0 +1,352 @@
+'use client'
+
+import { useEffect, useState, useTransition } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { toast } from 'sonner'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import { actionFailureText, loadFailedText, maybeDoneText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { noteServerReached, useSafeRefresh, type SafeRefreshResult } from '@/lib/ui/safe-refresh'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { getRoleLabel, isAdminRole } from '@/lib/roles'
+import { operationalRolesLabel } from '@/lib/employees/link-outcome'
+import type { UserRole } from '@/types/auth'
+import { linkEmployeeByGuardCode, previewLinkByGuardCode, type LinkConfirmation, type LinkPreview } from './actions'
+import type { ContactUpdate } from './match-compare'
+import { TAP_MD } from '@/lib/ui/tap-target'
+import { cn } from '@/lib/utils'
+
+const DETAILS_CHANGED = 'This person just updated their details — reload the page and check them before linking.'
+const EMPLOYEE_CHANGED = 'The employee for this code changed — close and confirm again.'
+// Long enough to read the result and reach for the next step (same length as the other toasts that carry an action).
+const NEXT_STEP_TOAST_MS = 10_000
+const ADMIN_CLASSIFICATIONS_HREF = '/dashboard/admin/settings/admin-classifications'
+
+/** The employee profile page, shared by every link to it from the Manage Users screens. */
+export function employeeProfileHref(employeeId: string): string {
+  return `/dashboard/admin/human-resources/employees/${employeeId}`
+}
+
+interface LinkAccountConfirmDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  userId: string
+  email: string | null
+  /** The guard code to resolve (typed, or the one the account claimed). */
+  code: string
+  /** The code the account itself claimed at signup, when known. A different `code` is labelled as the admin's entry, with this shown separately. */
+  claimedCode?: string | null
+  /** The employee the page showed. A code that now resolves to someone else is refused. */
+  expectedEmployeeId?: string
+  /** The suggestion came from a NAME match (the account typed no code): the preview and the link refuse when the employee already has a login. */
+  matchedByName?: boolean
+  /** Set only by the employee profile, which names its own employee: the preview then picks that employee when several share the code. Left off, a shared code is refused (an inline pick is only a guess). */
+  bindPreviewToEmployee?: boolean
+  /** The account's profile_form_submitted_at as the page showed it; details edited since are refused (null = never submitted). */
+  submittedAt: string | null
+  /** Extra line for the admin, e.g. "this is an admin account" (Manage sheet, privileged targets). */
+  warning?: string
+  /** Where a failed link is reported. Given ⇒ the dialog closes and reports there; absent ⇒ a toast and the dialog stays open to retry. */
+  onError?: (message: string) => void
+  /** Runs after the link (or an already-linked answer) succeeded, before the refresh. */
+  onLinked?: () => void
+  /** Super admins get "Grant admin access" as the next step after a link that gave no guard role (head-office staff). */
+  isSuperAdmin?: boolean
+  /** False on the employee's own profile, where "Open employee" would point at the page already open. Default true. */
+  showOpenEmployee?: boolean
+}
+
+// One confirmation for every "link this account to the employee behind this
+// guard code" button. Linking replaces the account's operational roles with
+// the ones the employee's type implies and the admin never picks them, so the
+// dialog asks the server what the link WILL do (previewLinkByGuardCode, the same
+// resolver the write uses) and shows it before the admin confirms.
+export default function LinkAccountConfirmDialog(props: LinkAccountConfirmDialogProps) {
+  const { open, onOpenChange } = props
+  const [busy, setBusy] = useState(false)
+  // Owned here, not in the body: the body unmounts the moment the dialog closes, and a refresh that outlives its hook instance is dropped.
+  const safeRefresh = useSafeRefresh()
+  return (
+    <AlertDialog open={open} onOpenChange={(o) => { if (!busy) onOpenChange(o) }}>
+      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        {/* Mounted only while open, so every opening starts at "loading" and fetches a fresh preview. */}
+        <DialogBody {...props} busy={busy} setBusy={setBusy} safeRefresh={safeRefresh} />
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+type PreviewState =
+  | { status: 'loading' }
+  | { status: 'error'; text: string }
+  | { status: 'ready'; data: LinkPreview }
+
+function labels(roles: readonly UserRole[]): string {
+  return roles.map((r) => getRoleLabel(r)).join(', ')
+}
+
+function DialogBody({
+  userId, email, code, claimedCode, expectedEmployeeId, matchedByName, bindPreviewToEmployee, submittedAt, warning, onError, onLinked, isSuperAdmin = false, showOpenEmployee = true, onOpenChange, busy, setBusy, safeRefresh,
+}: LinkAccountConfirmDialogProps & { busy: boolean; setBusy: (b: boolean) => void; safeRefresh: () => Promise<SafeRefreshResult> }) {
+  const [isPending, startTransition] = useTransition()
+  const [preview, setPreview] = useState<PreviewState>({ status: 'loading' })
+  // "Update contact number": pre-ticked whenever the preview offers it (the dialog body remounts on every opening).
+  const [updateContact, setUpdateContact] = useState(true)
+  const router = useRouter()
+
+  useEffect(() => {
+    let cancelled = false
+    const boundTo = bindPreviewToEmployee ? expectedEmployeeId : undefined
+    // The fourth argument is sent only for a name-matched suggestion.
+    const request = matchedByName ? previewLinkByGuardCode(userId, code, boundTo, true) : previewLinkByGuardCode(userId, code, boundTo)
+    request.then((res) => {
+      if (cancelled) return
+      if ('error' in res) { setPreview({ status: 'error', text: res.error }); return }
+      if (expectedEmployeeId && res.data.employee.id !== expectedEmployeeId) {
+        setPreview({ status: 'error', text: EMPLOYEE_CHANGED })
+        return
+      }
+      setPreview({ status: 'ready', data: res.data })
+    }).catch((e) => {
+      if (cancelled) return
+      addBreadcrumbLazy('action.rejected', 'admin-users:link-preview')
+      setPreview({ status: 'error', text: actionFailureText(e, loadFailedText('the link preview')) })
+    })
+    return () => { cancelled = true }
+  }, [userId, code, expectedEmployeeId, bindPreviewToEmployee, matchedByName])
+
+  function report(message: string) {
+    if (onError) { onError(message); onOpenChange(false) } else toast.error(message)
+  }
+
+  function handleConfirm(employeeId: string, outcome: LinkConfirmation) {
+    // The name the admin reviewed came with the preview: confirm THAT version, and refuse when the page now shows another one.
+    const reviewed = preview.status === 'ready' ? (preview.data.submittedAt ?? null) : null
+    if (preview.status === 'ready' && reviewed !== submittedAt) { report(DETAILS_CHANGED); return }
+    setBusy(true)
+    startTransition(async () => {
+      try {
+        const res = matchedByName
+          ? await linkEmployeeByGuardCode(userId, code, employeeId, outcome, reviewed, true)
+          : await linkEmployeeByGuardCode(userId, code, employeeId, outcome, reviewed)
+        const owed = noteServerReached() // the server answered: drop a stale connection toast (h34)
+        if ('error' in res) {
+          report(res.error)
+          if (owed) await safeRefresh() // a returned error revalidated nothing: run the owed recovery refresh
+          return
+        }
+        const openEmployee = showOpenEmployee ? { label: 'Open employee', onClick: () => router.push(employeeProfileHref(employeeId)) } : undefined
+        if (res.data.outcome === 'already_linked') {
+          toast.success('Already linked — nothing changed.', { duration: NEXT_STEP_TOAST_MS, ...(openEmployee && { action: openEmployee }) })
+        } else {
+          const now = operationalRolesLabel(res.data.roles)
+          // A link that gave no guard role is a head-office account: its next step is admin access, which only a super admin can grant (and which an account already holding an admin-tier role has: the result carries its preserved RBAC roles).
+          const action = !now && isSuperAdmin && !isAdminRole(res.data.roles) ? { label: 'Grant admin access', onClick: () => router.push(ADMIN_CLASSIFICATIONS_HREF) } : openEmployee
+          toast.success(now ? `Linked — now ${now}` : 'Linked — no guard role (head-office access comes from Admin Classifications)', { duration: NEXT_STEP_TOAST_MS, action })
+        }
+        onLinked?.()
+        onOpenChange(false)
+        await safeRefresh() // the action revalidated nothing: repaint once, after the server answered
+      } catch (e) {
+        if (isNextRedirect(e)) return
+        addBreadcrumbLazy('action.rejected', 'admin-users:link-employee')
+        // The link may have landed with only the response lost: fixed sentence, one probed repaint inside the transition.
+        report(actionFailureText(e, maybeDoneText('Link', 'linked')))
+        if (!isSignedOutRejection(e)) await safeRefresh()
+      } finally {
+        setBusy(false)
+      }
+    })
+  }
+
+  const ready = preview.status === 'ready' ? preview.data : null
+  const linkable = ready && ready.outcome.kind === 'link'
+    ? {
+        employeeId: ready.employee.id,
+        confirmation: {
+          slot: ready.outcome.slot,
+          newRoles: ready.outcome.newRoles,
+          removedRoles: ready.outcome.removedRoles,
+          movedFromIds: ready.outcome.movedFrom.map((m) => m.id),
+          sets: ready.outcome.linkDefaults,
+          // an offered update always sends the two numbers the admin saw, with the tick as `replace`; not offered sends nothing and the link only fills blanks
+          ...(ready.contactUpdate ? { contactOffer: { onFile: ready.contactUpdate.onFile, typed: ready.contactUpdate.typed, replace: updateContact } } : {}),
+        } satisfies LinkConfirmation,
+      }
+    : null
+  const canLink = linkable !== null
+
+  return (
+    <>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Link this account?</AlertDialogTitle>
+        <AlertDialogDescription>
+          Confirm the identity below, and what the account will be able to do, before linking.
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+
+      {preview.status === 'loading' ? (
+        <p className="text-sm text-gray-500" role="status">Checking what this link will do…</p>
+      ) : preview.status === 'error' ? (
+        <p className="text-sm text-red-700" role="alert">{preview.text}</p>
+      ) : (
+        <PreviewDetails
+          email={email} code={code} claimedCode={claimedCode} data={preview.data} warning={warning}
+          updateContact={updateContact} onUpdateContact={setUpdateContact} disabled={isPending || busy}
+        />
+      )}
+
+      <AlertDialogFooter>
+        <AlertDialogCancel className={TAP_MD} disabled={isPending}>
+          {canLink ? 'Cancel' : 'Close'}
+        </AlertDialogCancel>
+        {linkable ? (
+          <AlertDialogAction
+            className={TAP_MD}
+            disabled={isPending || busy}
+            onClick={(e) => { e.preventDefault(); handleConfirm(linkable.employeeId, linkable.confirmation) }}
+          >
+            {isPending ? 'Linking…' : 'Link account'}
+          </AlertDialogAction>
+        ) : null}
+      </AlertDialogFooter>
+    </>
+  )
+}
+
+function PreviewDetails({ email, code, claimedCode, data, warning, updateContact, onUpdateContact, disabled }: {
+  email: string | null; code: string; claimedCode?: string | null; data: LinkPreview; warning?: string
+  updateContact: boolean; onUpdateContact: (v: boolean) => void; disabled: boolean
+}) {
+  const claim = (claimedCode ?? '').trim()
+  const isClaim = claim !== '' && claim.toLowerCase() === code.toLowerCase()
+  const { employee, selfReportedName, outcome } = data
+  const name = employee.full_name ?? '(unnamed)'
+  const profileHref = employeeProfileHref(employee.id)
+  const profileLink = (
+    <Link href={profileHref} className={cn(TAP_MD, 'inline-flex items-center font-medium text-blue-700 hover:underline')}>{name}</Link>
+  )
+
+  if (outcome.kind === 'already_linked') {
+    return (
+      <p className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800">
+        This account is already linked to {profileLink}. Nothing to change.
+      </p>
+    )
+  }
+  if (outcome.kind === 'blocked_inactive') {
+    return (
+      <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+        {profileLink} is {outcome.status.replace(/_/g, ' ')} — reinstate the employee before linking.
+      </p>
+    )
+  }
+
+  const willGet = outcome.newRoles.filter((r) => !outcome.keptRoles.includes(r))
+  const setsParts = [
+    outcome.linkDefaults.position ? `position: ${outcome.linkDefaults.position}` : null,
+    outcome.linkDefaults.employment_type ? `employment type: ${outcome.linkDefaults.employment_type.replace(/_/g, ' ')}` : null,
+  ].filter((p): p is string => !!p)
+
+  return (
+    <div className="space-y-3 text-sm">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+        <dt className="text-gray-500">Account</dt>
+        <dd className="font-medium text-gray-900 break-all">{email ?? '—'}</dd>
+        <dt className="text-gray-500">Signed up as</dt>
+        <dd className="text-gray-900">
+          {selfReportedName ?? '—'} <span className="text-xs text-gray-500">(self-reported)</span>
+        </dd>
+        <dt className="text-gray-500">{isClaim ? 'Claimed code' : 'Guard code'}</dt>
+        <dd className="font-mono text-gray-900">{code}</dd>
+        {claim && !isClaim ? (
+          <>
+            <dt className="text-gray-500">Signed up with code</dt>
+            <dd className="font-mono text-gray-900">{claim}</dd>
+          </>
+        ) : null}
+        <dt className="text-gray-500">Links to</dt>
+        <dd className="text-gray-900">
+          {profileLink}
+          {outcome.slot === 'additional' ? (
+            <span className="block text-xs text-gray-600">Becomes a second login for this employee.</span>
+          ) : null}
+          {outcome.movedFrom.length > 0 ? (
+            <span className="block text-xs font-medium text-amber-800">
+              Also removes it from {outcome.movedFrom.map((m) => m.fullName ?? '(unnamed)').join(', ')} — a login belongs to one employee.
+            </span>
+          ) : null}
+        </dd>
+        <dt className="text-gray-500">Will get</dt>
+        <dd className="font-medium text-gray-900">
+          {willGet.length > 0
+            ? willGet.map((r) => getRoleLabel(r)).join(' + ')
+            : <span className="font-normal">No guard role — head-office access is granted in Admin Classifications</span>}
+        </dd>
+        {outcome.removedRoles.length > 0 ? (
+          <>
+            <dt className="text-gray-500">Removes</dt>
+            <dd className="text-red-800">{labels(outcome.removedRoles)}</dd>
+          </>
+        ) : null}
+        {outcome.keptRoles.length > 0 ? (
+          <>
+            <dt className="text-gray-500">Keeps</dt>
+            <dd className="text-gray-900">{labels(outcome.keptRoles)}</dd>
+          </>
+        ) : null}
+      </dl>
+
+      {setsParts.length > 0 ? (
+        <p className="text-xs text-gray-600">Also sets {setsParts.join(', ')}</p>
+      ) : null}
+
+      {data.contactUpdate ? (
+        <ContactUpdateOption update={data.contactUpdate} checked={updateContact} onChange={onUpdateContact} disabled={disabled} />
+      ) : null}
+
+      <p className="text-xs text-gray-600">
+        Need a different role? Use <span className="font-medium">Change role</span> on the{' '}
+        {/* tap-ok: inline link inside a sentence; the same destination is the full-size name link in the table above */}
+        <Link href={profileHref} className="text-blue-700 hover:underline">employee profile</Link> first.
+      </p>
+
+      {warning ? <p className="text-xs font-medium text-purple-800">{warning}</p> : null}
+
+      <p className={cn('rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800')}>
+        Self-reported — confirm this is the same person before linking.
+      </p>
+    </div>
+  )
+}
+
+// Offered only when the number the account typed differs from the one on the employee's record (the server decides, never this component).
+function ContactUpdateOption({ update, checked, onChange, disabled }: { update: ContactUpdate; checked: boolean; onChange: (v: boolean) => void; disabled: boolean }) {
+  return (
+    <label className={cn(TAP_MD, 'flex items-start gap-3 rounded-md border bg-background px-3 py-2 cursor-pointer')}>
+      {/* tap-ok: wrapping <label> above carries TAP_MD — a native checkbox is a replaced element and generates no ::before for a slop */}
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        disabled={disabled}
+        className="mt-0.5 size-4 rounded accent-primary"
+      />
+      <span className="text-sm">
+        <span className="font-medium text-foreground">Update contact number {update.onFile} → {update.typed}</span>
+        <span className="block text-xs text-muted-foreground">The old number stays in the employee&apos;s edit history.</span>
+      </span>
+    </label>
+  )
+}

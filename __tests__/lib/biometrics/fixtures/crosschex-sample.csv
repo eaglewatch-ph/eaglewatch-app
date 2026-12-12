@@ -1,0 +1,10 @@
+User ID,Name,Device No.,Verify Mode,Status,Date-Time
+G0001,Tito Nene,Device-A,FP,IN,2026-02-05 06:48:12
+G0001,Tito Nene,Device-A,FP,IN,2026-02-05 06:48:31
+G0001,Tito Nene,Device-A,FP,IN,2026-02-05 06:48:47
+G0001,Tito Nene,Device-A,FP,OUT,2026-02-05 19:02:10
+G0002,Rodel Nilda,Device-A,FP,IN,2026-02-05 19:05:55
+G0002,Rodel Nilda,Device-A,FP,OUT,2026-02-06 07:10:33
+G0003,Santos Ben,Device-A,FP,IN,2026-02-05 07:31:00
+,Missing User ID,Device-A,FP,IN,2026-02-05 08:00:00
+G0004,Efren Dan,Device-A,FP,IN,not-a-date

@@ -1,0 +1,385 @@
+// The shared "link this account" confirmation. Linking replaces the account's operational roles and the admin never picks
+// them, so each test names what an admin would otherwise confirm blind or what a stale/failed answer would do.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { stubPing, resetSafeRefresh } from '@/__tests__/helpers/safe-refresh'
+
+const refresh = vi.hoisted(() => vi.fn())
+const push = vi.hoisted(() => vi.fn())
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push, replace: vi.fn() }) }))
+const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), dismiss: vi.fn() }))
+vi.mock('sonner', () => ({ toast }))
+const actions = vi.hoisted(() => ({ previewLinkByGuardCode: vi.fn(), linkEmployeeByGuardCode: vi.fn() }))
+vi.mock('../actions', () => actions)
+
+import LinkAccountConfirmDialog from '../LinkAccountConfirmDialog'
+import InlineLinkMatch from '../InlineLinkMatch'
+import ClaimedAccountLink from '@/app/dashboard/admin/human-resources/employees/[id]/ClaimedAccountLink'
+
+type Outcome = Record<string, unknown>
+const preview = (outcome: Outcome, extra: Record<string, unknown> = {}) => ({
+  ok: true as const,
+  data: { employee: { id: 'e1', full_name: 'Test Guard' }, selfReportedName: 'Tess Guardian', outcome, ...extra },
+})
+const linkOutcome = (extra: Outcome = {}): Outcome => ({
+  kind: 'link', slot: 'primary', linkDefaults: {}, effectiveType: 'guard',
+  newRoles: ['guard'], removedRoles: [], keptRoles: [], addedRoles: ['guard'], movedFrom: [], ...extra,
+})
+
+function mount(props: Partial<React.ComponentProps<typeof LinkAccountConfirmDialog>> = {}) {
+  const onOpenChange = vi.fn()
+  render(
+    <LinkAccountConfirmDialog
+      open onOpenChange={onOpenChange} userId="u1" email="tess+synthetic@example.com" code="GC-001" submittedAt={null} {...props}
+    />,
+  )
+  return { onOpenChange }
+}
+
+afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
+beforeEach(() => {
+  refresh.mockReset(); push.mockReset()
+  toast.error.mockReset(); toast.success.mockReset()
+  actions.previewLinkByGuardCode.mockReset(); actions.linkEmployeeByGuardCode.mockReset()
+  stubPing()
+})
+
+describe('LinkAccountConfirmDialog', () => {
+  it('shows what the account will get, lose and keep before the admin confirms (a hand-set SA role is silently replaced otherwise)', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome({
+      newRoles: ['guard', 'super_admin'], removedRoles: ['supervisor', 'sa'], keptRoles: ['super_admin'],
+      linkDefaults: { position: 'Security Guard', employment_type: 'field_employee' },
+    })))
+    mount()
+    expect(screen.getByRole('status').textContent).toMatch(/Checking/)
+    await screen.findByText('Will get')
+    expect(screen.getByText('Guard').closest('dd')?.textContent).toBe('Guard')
+    expect(screen.getByText('Removes').nextElementSibling?.textContent).toBe('Supervisor, Security Assistant')
+    expect(screen.getByText('Keeps').nextElementSibling?.textContent).toBe('Super Admin')
+    expect(screen.getByText(/Also sets position: Security Guard, employment type: field employee/)).toBeTruthy()
+    expect(screen.getByText(/Tess Guardian/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Test Guard' }).getAttribute('href')).toBe('/dashboard/admin/human-resources/employees/e1')
+  })
+
+  // Manage opens the dialog with whatever the admin typed: presenting that as the account holder's own claim corroborates an identity nobody claimed.
+  it('labels a code the admin typed as "Guard code" and shows the account\'s own signup claim separately', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+    mount({ claimedCode: 'OTHER-9' })
+    await screen.findByText('Guard code')
+    expect(screen.queryByText('Claimed code')).toBeNull()
+    expect(screen.getByText('Signed up with code').nextElementSibling?.textContent).toBe('OTHER-9')
+  })
+
+  it('labels the code "Claimed code" when it is the account\'s own signup claim (any case)', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+    mount({ claimedCode: 'gc-001' })
+    await screen.findByText('Claimed code')
+    expect(screen.queryByText('Signed up with code')).toBeNull()
+  })
+
+  it('says plainly that an office link grants no guard role', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome({ effectiveType: 'office', newRoles: [], addedRoles: [] })))
+    mount()
+    await screen.findByText(/No guard role — head-office access is granted in Admin Classifications/)
+  })
+
+  it('names a second login as such', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome({ slot: 'additional' })))
+    mount()
+    await screen.findByText('Becomes a second login for this employee.')
+  })
+
+  // #2495: linking silently took the login off the employee it was on; the admin must see who loses it, and the
+  // confirmation must carry that employee so a different move is refused.
+  it('says which employee the login is taken off, and confirms with that employee', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome({ movedFrom: [{ id: 'e0', fullName: 'Old Holder' }] })))
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: ['guard'] } })
+    mount()
+    await screen.findByText('Also removes it from Old Holder — a login belongs to one employee.')
+    fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledWith(
+      'u1', 'GC-001', 'e1', { slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: ['e0'], sets: {} }, null,
+    ))
+  })
+
+  // The typed number replaces the one on file only when the admin leaves the box ticked: a pre-ticked box that ignores the untick, or a
+  // box shown for the same / unknown number, would overwrite a good number silently.
+  it('offers "Update contact number" pre-ticked when the numbers differ, and confirms with the number the admin saw', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome(), { contactUpdate: { typed: '09000020002', onFile: '09000010001' } }))
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: ['guard'] } })
+    mount()
+    const box = await screen.findByRole('checkbox', { name: /Update contact number 09000010001 → 09000020002/ })
+    expect((box as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByText(/old number stays in the employee's edit history/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledWith(
+      'u1', 'GC-001', 'e1', expect.objectContaining({ contactOffer: { onFile: '09000010001', typed: '09000020002', replace: true } }), null,
+    ))
+  })
+
+  // R1-B2: the unticked box is a decision the server must be able to see, or a number that goes blank meanwhile gets filled with the declined one.
+  it('unticking the box still sends the offer the admin saw, marked as a keep (replace false)', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome(), { contactUpdate: { typed: '09000020002', onFile: '09000010001' } }))
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: ['guard'] } })
+    mount()
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Update contact number/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(actions.linkEmployeeByGuardCode).toHaveBeenCalled())
+    expect(actions.linkEmployeeByGuardCode.mock.calls[0][3]).toMatchObject({ contactOffer: { onFile: '09000010001', typed: '09000020002', replace: false } })
+  })
+
+  it('shows no checkbox (and sends no replace) when the numbers are the same or one is unknown', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome(), { contactUpdate: null }))
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: ['guard'] } })
+    mount()
+    await screen.findByText('Will get')
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(actions.linkEmployeeByGuardCode).toHaveBeenCalled())
+    expect(actions.linkEmployeeByGuardCode.mock.calls[0][3]).not.toHaveProperty('contactOffer')
+  })
+
+  it('confirming links the PREVIEWED employee and the toast names the roles the server granted', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: ['guard', 'supervisor'] } })
+    const { onOpenChange } = mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Linked — now Guard + Supervisor', expect.anything()))
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledWith('u1', 'GC-001', 'e1', { slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {} }, null)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  })
+
+  // Failure caught: after a link the admin is left on a list with no way forward (finding the employee again by hand; head-office staff never reach admin access).
+  describe('next-step action on the success toast', () => {
+    const actionOf = () => (toast.success.mock.calls.at(-1)?.[1] as { action: { label: string; onClick: () => void } }).action
+
+    it('"Open employee" goes to the linked employee through the router', async () => {
+      actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+      actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: ['guard'] } })
+      mount({ isSuperAdmin: true })
+      fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+      await waitFor(() => expect(toast.success).toHaveBeenCalled())
+      expect(actionOf().label).toBe('Open employee')
+      actionOf().onClick()
+      expect(push).toHaveBeenCalledWith('/dashboard/admin/human-resources/employees/e1')
+    })
+
+    it('a head-office link (no guard role) offers a super admin "Grant admin access"; another viewer keeps "Open employee"', async () => {
+      actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome({ effectiveType: 'office', newRoles: [], addedRoles: [] })))
+      actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: [] } })
+      mount({ isSuperAdmin: true })
+      fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+      expect(actionOf().label).toBe('Grant admin access')
+      actionOf().onClick()
+      expect(push).toHaveBeenCalledWith('/dashboard/admin/settings/admin-classifications')
+      cleanup()
+      mount({ isSuperAdmin: false })
+      fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2))
+      expect(actionOf().label).toBe('Open employee')
+    })
+
+    // Failure caught: linking an account that already holds an admin-tier role (from any entry point) offered "Grant admin access" in place of "Open employee".
+    it('a head-office link of an account already holding an admin-tier role offers "Open employee", not "Grant admin access"', async () => {
+      actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome({ effectiveType: 'office', newRoles: [], addedRoles: [] })))
+      actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: ['department_manager'] } })
+      mount({ isSuperAdmin: true })
+      fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+      expect(actionOf().label).toBe('Open employee')
+    })
+
+    it('a refused link shows no success toast', async () => {
+      actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+      actions.linkEmployeeByGuardCode.mockResolvedValue({ error: 'nope' })
+      mount()
+      fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('nope'))
+      expect(toast.success).not.toHaveBeenCalled()
+    })
+  })
+
+  it('an already-linked account gets no Link button, so nothing is re-written', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview({ kind: 'already_linked' }))
+    mount()
+    await screen.findByText(/already linked to/)
+    expect(screen.queryByRole('button', { name: 'Link account' })).toBeNull()
+  })
+
+  it('an offboarded employee gets no Link button and the reinstate instruction', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview({ kind: 'blocked_inactive', status: 'awol_permanent' }))
+    mount()
+    await screen.findByText(/is awol permanent — reinstate the employee before linking/)
+    expect(screen.queryByRole('button', { name: 'Link account' })).toBeNull()
+  })
+
+  it('refuses when the code now resolves to a different employee than the one the page showed', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+    mount({ expectedEmployeeId: 'someone-else' })
+    await screen.findByText('The employee for this code changed — close and confirm again.')
+    expect(screen.queryByRole('button', { name: 'Link account' })).toBeNull()
+  })
+
+  it('a preview that rejects shows a fixed sentence, never the raw error, and offers only Close', async () => {
+    actions.previewLinkByGuardCode.mockRejectedValue(new Error('boom: secret detail'))
+    mount()
+    await screen.findByText(/Couldn't load the link preview/)
+    expect(screen.queryByText(/secret detail/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Link account' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
+  })
+
+  it('with onError a refused link is reported to the caller and the dialog closes', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ error: 'nope' })
+    const onError = vi.fn()
+    const { onOpenChange } = mount({ onError })
+    fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(onError).toHaveBeenCalledWith('nope'))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+})
+
+// Catches (R1-B4): the dialog showing the name it previewed while Confirm sends a newer page stamp the admin never reviewed.
+describe('LinkAccountConfirmDialog — reviewed details', () => {
+  it('refuses with the reload text and never links when the page stamp moved after the preview', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome(), { submittedAt: '2026-11-01T00:00:00Z' }))
+    mount({ submittedAt: '2026-11-02T00:00:00Z' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This person just updated their details — reload the page and check them before linking.'))
+    expect(actions.linkEmployeeByGuardCode).not.toHaveBeenCalled()
+  })
+})
+
+describe('InlineLinkMatch', () => {
+  it('opens the confirmation for the suggested employee and binds the link to that employee', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome(), { submittedAt: '2026-11-01T00:00:00Z' }))
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'already_linked', roles: ['guard'] } })
+    render(<InlineLinkMatch userId="u1" email="tess+synthetic@example.com" guardCode=" gc-001 " typedName="" typedContact={null} submittedAt="2026-11-01T00:00:00Z" match={{ id: 'e1', full_name: 'Test Guard' }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Already linked — nothing changed.', expect.anything()))
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledWith('u1', 'gc-001', 'e1', { slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {} }, '2026-11-01T00:00:00Z')
+  })
+
+  // Failure caught: an admin without Human Resources access got an "Open employee" button that only bounced them to the dashboard.
+  it('offers "Open employee" after a link only when the viewer can open employee profiles', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: ['guard'] } })
+    const link = { userId: 'u1', email: 'tess+synthetic@example.com', guardCode: 'GC-001', typedName: '', typedContact: null, submittedAt: null, match: { id: 'e1', full_name: 'Test Guard' } }
+    render(<InlineLinkMatch {...link} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    expect((toast.success.mock.calls[0][1] as { action?: unknown }).action).toBeUndefined()
+    cleanup()
+    render(<InlineLinkMatch {...link} canOpenEmployees />)
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2))
+    expect((toast.success.mock.calls[1][1] as { action?: { label: string } }).action?.label).toBe('Open employee')
+  })
+
+  // The inline match is a last-write-wins pick among employees sharing the code: binding the preview to it would skip the shared-code refusal.
+  it('previews by code alone, so a code shared by several employees is still refused', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue({ error: 'Several employees share this code — link from the employee profile.' })
+    render(<InlineLinkMatch userId="u1" email="tess+synthetic@example.com" guardCode="GC-001" typedName="" typedContact={null} submittedAt={null} match={{ id: 'e1', full_name: 'Test Guard' }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await screen.findByText(/Several employees share this code/)
+    expect(actions.previewLinkByGuardCode).toHaveBeenCalledWith('u1', 'GC-001', undefined)
+  })
+
+  // The Unlinked table offered a Link button that could only end in the refusal for an offboarded employee.
+  it('an offboarded match shows "Offboarded — reinstate first" (linking to the profile) and no Link button', () => {
+    render(<InlineLinkMatch userId="u1" email={null} guardCode="GC-001" typedName="" typedContact={null} submittedAt={null} match={{ id: 'e1', full_name: 'Test Guard', status: 'resigned' }} />)
+    expect(screen.queryByRole('button', { name: 'Link' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Offboarded — reinstate first' }).getAttribute('href')).toBe('/dashboard/admin/human-resources/employees/e1')
+  })
+
+  // The suggested employee's status and detachment moved out of their own Unlinked columns into this cell; losing them
+  // here leaves the admin linking without seeing whether the match is on duty or where they work.
+  it('shows the match status pill and detachment on a second line, with no stray separator when one is missing', () => {
+    const { container, rerender } = render(<InlineLinkMatch userId="u1" email={null} guardCode="GC-001" typedName="" typedContact={null} submittedAt={null} match={{ id: 'e1', full_name: 'Test Guard', status: 'on_duty', detachment_name: 'Alpha Detachment' }} />)
+    expect(container.textContent).toContain('On Duty·Alpha Detachment')
+    rerender(<InlineLinkMatch userId="u1" email={null} guardCode="GC-001" typedName="" typedContact={null} submittedAt={null} match={{ id: 'e1', full_name: 'Test Guard', status: 'on_duty', detachment_name: null }} />)
+    expect(container.textContent).toContain('On Duty')
+    expect(container.textContent).not.toContain('·')
+    rerender(<InlineLinkMatch userId="u1" email={null} guardCode="GC-001" typedName="" typedContact={null} submittedAt={null} match={{ id: 'e1', full_name: 'Test Guard', status: 'office_staff', detachment_name: 'Alpha Detachment' }} />)
+    expect(container.textContent).toContain('Office staff·Alpha Detachment')
+  })
+})
+
+describe('InlineLinkMatch possible-match panel', () => {
+  const match = { id: 'e1', full_name: 'Dela Cruz, Juan A.', guard_code: 'GC-001', contact_number: '0917 123 4567', status: 'on_duty', detachment_name: 'Alpha Detachment', linked_login_count: 0 }
+  const mountMatch = (over: Partial<React.ComponentProps<typeof InlineLinkMatch>> = {}) =>
+    render(<InlineLinkMatch userId="u1" email="tess+synthetic@example.com" guardCode="gc-001" typedName="Dela Cruz, Juan A." typedContact="+639171234567" submittedAt={null} match={match} {...over} />)
+
+  // The admin lost their place in a long list every time they checked a match; a modified click must still reach the full profile.
+  it('a plain click on the name opens the panel without navigating; a Ctrl/Cmd-click is left to the browser; closing returns focus to the name', async () => {
+    mountMatch()
+    const name = screen.getByRole('link', { name: /Dela Cruz, Juan A\./ })
+    expect(fireEvent.click(name, { ctrlKey: true })).toBe(true)
+    expect(fireEvent.click(name, { metaKey: true })).toBe(true)
+    expect(screen.queryByText('Possible match')).toBeNull()
+    expect(fireEvent.click(name)).toBe(false) // preventDefault: no navigation
+    expect(screen.getByText('Possible match')).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Open full profile/ }).getAttribute('target')).toBe('_blank')
+    // Escape closes it and the admin lands back on the name they clicked, not at the top of the page.
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(name))
+  })
+
+  // A wrong-person match that looks right at a glance is the impersonation risk: differences must be named in words, not colour.
+  it('marks a different name and a case-only code difference in words, and a matching phone as matching', () => {
+    mountMatch({ typedName: 'Pedro Santos' })
+    fireEvent.click(screen.getByRole('link', { name: /Dela Cruz, Juan A\./ }))
+    const rows = screen.getAllByRole('row')
+    const rowOf = (label: string) => rows.find((r) => r.textContent?.startsWith(label))!
+    expect(rowOf('Name').textContent).toContain('differs')
+    expect(rowOf('Guard code').textContent).toContain('same code, different case')
+    expect(rowOf('Contact number').textContent).toContain('matches') // 09171234567 = +639171234567
+    expect(rowOf('Contact number').textContent).not.toContain('differs')
+  })
+
+})
+
+describe('ClaimedAccountLink (employee profile)', () => {
+  // #2494: the profile button linked behind an inline "Confirm link" that showed no roles, so a hand-set Supervisor/SA role was replaced unseen.
+  it('shows the roles to be removed before linking, then links bound to the profile employee', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome({ removedRoles: ['supervisor'] })))
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: ['guard'] } })
+    render(<ClaimedAccountLink profileId="u1" employeeId="e1" guardCode="GC-001" submittedAt={null} email="tess+synthetic@example.com" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await screen.findByText('Removes')
+    expect(actions.previewLinkByGuardCode).toHaveBeenCalledWith('u1', 'GC-001', 'e1')
+    expect(actions.linkEmployeeByGuardCode).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Linked — now Guard', expect.anything()))
+    // already on this employee's profile: no "Open employee" action pointing at the open page
+    expect((toast.success.mock.calls.at(-1)?.[1] as { action?: unknown }).action).toBeUndefined()
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledWith('u1', 'GC-001', 'e1', expect.objectContaining({ removedRoles: ['supervisor'] }), null)
+  })
+
+  // Failure caught: the profile page never told the button the viewer is a super admin, so a head-office link ended with no "Grant admin access" step.
+  it('a head-office link by a super admin still offers "Grant admin access" (and never "Open employee")', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome({ effectiveType: 'office', newRoles: [], addedRoles: [] })))
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ ok: true, data: { outcome: 'linked', roles: [] } })
+    render(<ClaimedAccountLink profileId="u1" employeeId="e1" guardCode="GC-001" submittedAt={null} email="tess+synthetic@example.com" isSuperAdmin />)
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    expect((toast.success.mock.calls[0][1] as { action?: { label: string } }).action?.label).toBe('Grant admin access')
+  })
+
+  // The code now resolving to someone else (employee mismatch) must be refused here too, not linked.
+  it('refuses when the code now resolves to a different employee than this profile', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+    render(<ClaimedAccountLink profileId="u1" employeeId="other-employee" guardCode="GC-001" submittedAt={null} email="tess+synthetic@example.com" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await screen.findByText(/The employee for this code changed/)
+    expect(screen.queryByRole('button', { name: 'Link account' })).toBeNull()
+  })
+})

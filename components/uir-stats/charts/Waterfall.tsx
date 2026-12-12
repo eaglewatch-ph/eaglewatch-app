@@ -1,0 +1,13 @@
+'use client'
+// components/uir-stats/charts/Waterfall.tsx — lazy boundary (same shape as DailyTrend.tsx).
+import type { ComponentProps } from 'react'
+import dynamic from 'next/dynamic'
+import { ChartSkeleton } from '@/components/ui/ChartSkeleton'
+
+export type { WaterfallRow } from './Waterfall.impl'
+
+const Lazy = dynamic(() => import('./Waterfall.impl').then((m) => m.Waterfall), { ssr: false, loading: () => <ChartSkeleton className="h-full w-full" /> })
+
+export function Waterfall(props: ComponentProps<typeof Lazy>) {
+  return <div style={{ height: props.height ?? 260 }} className="w-full"><Lazy {...props} /></div>
+}

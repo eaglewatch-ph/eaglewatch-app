@@ -1,0 +1,124 @@
+// lib/dmc/cell-types.ts
+//
+// The DMC grid's cell / row / block shapes, shared by the page loaders, the
+// pivot table and the DAR-source panels. Client-safe: type-only imports.
+import type { DmcPoolGuard } from '@/lib/dmc/guard-pool'
+import type { CellSource, DarConflictView, DarBlockInfo } from '@/lib/dmc/dar-source'
+
+// Subset of the soundoff row that the DMC cell card needs. lib/dmc/soundoff-summary.ts builds
+// it from guard_soundoffs (+ guard_soundoff_audit + duty_extensions + undertime_reports); the
+// Duty Monitor ships it to the card directly, the DTR/DMC grids load it for the clicked cell.
+export type SoundoffSummary = {
+  id: string
+  type: 'start' | 'end' | 'day_off'
+  shift: 'DS' | 'NS' | null
+  hoursRendered: number | null
+  photoUrl: string | null
+  // Set when the photo file was deleted by the old orphan cleanup; photo_url is kept.
+  photoLostAt?: string | null
+  photoLostReason?: string | null
+  photoSource: 'camera' | 'picker' | null
+  // True when another live sound-off of the same guard carries the same photo
+  // (lib/soundoff/photo-reuse.ts). Optional: loaders that don't compute it
+  // simply show no badge.
+  photoReused?: boolean
+  latitude: number | null
+  longitude: number | null
+  submittedAt: string
+  updatedAt: string | null
+  // Original submitter (guard, or the SA who manually backfilled). Used
+  // both for the always-on "Submitted by" attribution line and for the
+  // self-permission branch (caller can mutate their own submission).
+  submittedById: string
+  submittedByName: string | null
+  // Last editor. lastEditedById is for the canMutate self-check; the name
+  // drives the display. The "Edited by" line only renders when the editor
+  // differs from the submitter (don't show two identical actor lines for
+  // a guard who simply re-edited their own row).
+  lastEditedById: string | null
+  lastEditedByName: string | null
+  editReasonCode: string | null
+  editReasonDetail: string | null
+  prior: { type: 'start' | 'end' | 'day_off' | null; shift: 'DS' | 'NS' | null; hoursRendered: number | null } | null
+  extensionDetail: {
+    prescribed: number
+    actual: number
+    // Not sent by the Sound-off pages (never read there); the DMC loader still fills it.
+    extensionHours?: number
+    // Populated when duty_*_end was configured for this cell's detachment (P1a rule)
+    scheduledEndIso?: string | null
+    actualOutIso?: string | null
+    minutesPastEnd?: number | null
+  } | null
+  undertimeDetail: { prescribed: number; actual: number; shortageHours?: number } | null
+}
+
+export type DmcCellSoundoffIds = { start: string | null; end: string | null; dayOff: string | null }
+
+export type DmcDayCell = {
+  entryId: string
+  /** The store the cell is at: with the grid's post and `status`, the scope a single Confirm is pinned to (a Day-Off can replace the cell in place). */
+  storeId: string | null
+  /** The shift's times as shown: a single Confirm is pinned to them too (a later Start re-files the same cell with a new time in). */
+  timeIn: string | null
+  timeOut: string | null
+  hours: number | null
+  isExtension: boolean
+  status: string
+  shift: string | null
+  confirmed: boolean
+  edited: boolean
+  editReasonCode: string | null
+  editReasonDetail: string | null
+  // Display name + timestamp for the most recent manual edit. Surfaced in the
+  // hover tooltip (replaces the generic "Manually edited by SA" string).
+  editedByName: string | null
+  editedAt: string | null
+  /** dtr_entries.updated_at as epoch microseconds (dtrRowRevision; null when unset): the revision a single Confirm is pinned to; moves on every write, even one that restores the shown values. */
+  rev: number | null
+  // Same shape for the confirmation actor — surfaced in tooltip alongside the
+  // green corner badge.
+  confirmedByName: string | null
+  confirmedAt: string | null
+  flagType: string | null
+  // Ids of the underlying guard sound-off submissions for this (guard, work_date). When any of
+  // these exist, the cell click opens SoundoffCellCard instead of the EditCellModal — the SA
+  // reviews/edits what the guard actually submitted. Ids only: the details (~70% of the RSC
+  // payload when shipped for every cell) are loaded for the clicked cell by
+  // lib/dmc/soundoff-summary-action.ts.
+  soundoffIds: DmcCellSoundoffIds
+  /** Where the cell's hours came from (DAR / sound-off / hand-corrected / other). */
+  source: CellSource
+  /** Set when a DAR-owned cell disagrees with the guard's sound-offs (or has 2+ DAR claims). */
+  darConflict: DarConflictView | null
+  /** A no-post Day-Off shown under its guard's home-store site (lib/dmc/home-store-dayoffs.ts): the cell has no post, so the grid never opens or edits it. Absent otherwise. */
+  readOnly?: true
+} | null
+
+export type DmcGuardRow = {
+  guardId: string
+  guardName: string
+  days: Record<string, DmcDayCell>
+  totalHours: number
+  manuallyAdded?: boolean
+  dmcAddedGuardId?: string
+}
+
+export type DmcDetachmentBlock = {
+  detachmentId: string
+  detachmentName: string
+  guards: DmcGuardRow[]
+  totalHours: number
+  authByDate: Record<string, { ds: number; ns: number }>
+  primarySa: string | null
+  clientGuardPool?: DmcPoolGuard[]
+  /** "Group 22 · Iloilo" chip text (extra E2); absent on pages that do not carry store groups. */
+  groupLabel?: string | null
+  /** DAR-ownership summary for the range; null/absent when no date in range is DAR-owned. */
+  dar?: DarBlockInfo | null
+  /**
+   * A closed store's inclusive last day served (detachments.end_date). Days after it are muted: no "no entry" placeholder, no
+   * authorization figure, nothing to add. Absent / null = an active store. Cells that already hold an entry still render.
+   */
+  closedAfter?: string | null
+}

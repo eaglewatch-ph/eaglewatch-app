@@ -1,0 +1,248 @@
+import { describe, expect, it, vi, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { MISSING_RECIPIENTS_NUDGE } from '@/lib/detachments/remediation'
+import { REMEDIATION_FIELD_TAB } from '@/lib/detachments/remediation-targets'
+
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => '/dashboard/admin/clients/detachments/det-1',
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+}))
+vi.mock('@/lib/datetime/today-context', () => ({ useToday: () => '2026-10-14' }))
+vi.mock('../similar-name-actions', () => ({ findSimilarDetachmentNames: vi.fn(async () => []) }))
+vi.mock('@/lib/option-lists/actions', () => ({
+  addOptionListValue: vi.fn(), renameOptionListValue: vi.fn(), deleteOptionListValue: vi.fn(),
+  undoOptionListChange: vi.fn(), fetchOptionListChanges: vi.fn(), fetchOptionList: vi.fn(),
+}))
+vi.mock('@/app/dashboard/admin/clients/companies/actions', () => ({ quickAddClient: vi.fn() }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
+vi.mock('@/components/pickers/DetachmentPicker', () => ({
+  default: (p: Record<string, unknown>) => (
+    <input type="hidden" name={p.name as string} defaultValue={(p.defaultValue as string) ?? ''} data-disabled={String(!!p.disabled)} />
+  ),
+}))
+
+import DetachmentForm, { FORM_ID } from '../DetachmentForm'
+
+const NO_PERMS = { canAdd: false, canManage: false }
+function renderForm(over: Partial<React.ComponentProps<typeof DetachmentForm>> = {}) {
+  const utils = render(
+    <DetachmentForm
+      action={vi.fn(async () => ({}))}
+      clients={[{ id: 'globe', name: 'Globe Telecom' }]}
+      batches={[{ id: 'b1', batch_number: 1 }]}
+      cityOptions={[]} cityPerms={NO_PERMS} cityDegraded={false}
+      uniformTypeOptions={[]} uniformTypePerms={NO_PERMS} uniformTypeDegraded={false}
+      userId="user-1"
+      {...over}
+    />,
+  )
+  const form = utils.container.querySelector(`form#${FORM_ID}`) as HTMLFormElement
+  return { ...utils, form }
+}
+const panelOf = (container: HTMLElement, name: string) =>
+  container.querySelector(`[name="${name}"]`)?.closest('[data-tab-panel]')?.getAttribute('data-tab-panel')
+
+afterEach(cleanup)
+
+describe('DetachmentForm — layout', () => {
+  it('keeps every deep-linked tab id; renamed labels', () => {
+    renderForm()
+    const ids = screen.getAllByRole('tab').map((t) => t.id)
+    for (const id of ['basic', 'manhours', 'dar', 'supervisors', 'requirements', 'deployment', 'dmc-billing']) {
+      expect(ids).toContain(`tab-${id}`)
+    }
+    expect(screen.getByRole('tab', { name: 'Timekeeping & DAR' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Documents & Billing' })).toBeInTheDocument()
+  })
+
+  it('every tab body is a tabpanel wired to its tab button', () => {
+    const { container } = renderForm()
+    for (const id of ['basic', 'manhours', 'dar', 'supervisors', 'requirements', 'deployment', 'dmc-billing']) {
+      const panel = container.querySelector(`#panel-${id}`)
+      expect(panel).toHaveAttribute('role', 'tabpanel')
+      expect(panel).toHaveAttribute('aria-labelledby', `tab-${id}`)
+      expect(panel).toHaveAttribute('data-tab-panel', id)
+    }
+  })
+
+  it.each([
+    ['ddo_email_paused', 'dmc-billing'], ['ddo_auto_email_enabled', 'dmc-billing'], ['ddo_email_day', 'dmc-billing'],
+    ['ddo_shift_hours', 'dmc-billing'], ['dmc_signatory_name', 'dmc-billing'], ['reliever_ratio', 'manhours'],
+    ['min_years_experience', 'requirements'], ['batch_id', 'dar'], ['shift_cutoff_time', 'dar'],
+    ['supervisor_day_off', 'supervisors'], ['primary_contact', 'basic'], ['client_email_recipients', 'basic'],
+    ['name', 'basic'], ['area', 'basic'], ['ojt_days', 'deployment'], ['remarks', 'deployment'],
+  ])('%s lives on the %s tab', (name, tab) => {
+    const { container } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' } })
+    expect(panelOf(container, name)).toBe(tab)
+  })
+
+  it('every form-kind remediation field lives on the tab REMEDIATION_FIELD_TAB names (the jump list opens it)', () => {
+    // end_date only renders for a terminated detachment.
+    const { container } = renderForm({
+      defaultValues: { id: 'det-1', client_id: 'globe', status: 'terminated', end_date: '2026-09-01' } as never,
+    })
+    const formKeys = Object.entries(REMEDIATION_FIELD_TAB).filter(([, tab]) => tab !== null)
+    expect(formKeys.length).toBeGreaterThan(0)
+    for (const [key, tab] of formKeys) {
+      expect(container.querySelector(`[name="${key}"]`), `field ${key} is rendered`).not.toBeNull()
+      expect(panelOf(container, key), `field ${key}`).toBe(tab)
+    }
+  })
+
+  it('every moved field still posts with the form while another tab is shown', () => {
+    const { form } = renderForm({
+      defaultValues: {
+        id: 'det-1', client_id: 'globe', reliever_ratio: '4:1', min_years_experience: 2, shift_cutoff_time: '06:00',
+        batch_id: 'b1', primary_contact: 'Front desk', supervisor_day_off: ['monday'], ddo_email_paused: true,
+        parent_detachment_id: 'main-1',
+      } as never,
+    })
+    fireEvent.click(screen.getByRole('tab', { name: 'Deployment' }))
+    const fd = new FormData(form)
+    expect(fd.get('reliever_ratio')).toBe('4:1')
+    expect(fd.get('min_years_experience')).toBe('2')
+    expect(fd.get('shift_cutoff_time')).toBe('06:00')
+    expect(fd.get('batch_id')).toBe('b1')
+    expect(fd.get('primary_contact')).toBe('Front desk')
+    expect(fd.getAll('supervisor_day_off')).toEqual(['monday'])
+    expect(fd.get('ddo_email_paused')).toBe('pause')
+    // The grouping fields moved to the Sub-detachments tab: a missing parent would read as "unlink" on save.
+    expect(fd.get('parent_detachment_id')).toBe('main-1')
+  })
+
+  it('a ticked main-office box still posts while another tab is shown', () => {
+    const { form } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', is_main_office: true } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Deployment' }))
+    expect(new FormData(form).get('is_main_office')).toBe('on')
+  })
+
+  it('Basic Info is three titled cards', () => {
+    renderForm()
+    for (const h of ['Identity', 'Location & contact', 'Photo & map']) {
+      expect(screen.getByRole('heading', { name: h })).toBeInTheDocument()
+    }
+  })
+
+  it('the "Add recipients" button opens Basic Info, where the recipients field now lives', () => {
+    renderForm({ defaultValues: { id: 'det-1' }, initialWarning: MISSING_RECIPIENTS_NUDGE })
+    fireEvent.click(screen.getByRole('tab', { name: 'Deployment' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add recipients' }))
+    expect(screen.getByRole('tab', { name: 'Basic Info' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('supervisor day-off ticks are 44 px pills (phone tap targets)', () => {
+    const { container } = renderForm()
+    const label = container.querySelector('input[name="supervisor_day_off"]')!.closest('label')!
+    expect(label.className).toMatch(/rounded-full/)
+    expect(label.className).toMatch(/min-w-\[44px\]/)
+  })
+
+  it('explains the two education settings', () => {
+    renderForm()
+    expect(screen.getByText(/Used to screen applicants for this site/)).toBeInTheDocument()
+    expect(screen.getByText(/Kept on the detachment record only/)).toBeInTheDocument()
+  })
+})
+
+describe('DetachmentForm — Sub-detachments tab', () => {
+  it('sits right after Basic Info and carries the sub count on a main', () => {
+    renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' }, subCount: 5 })
+    const ids = screen.getAllByRole('tab').map((t) => t.id)
+    expect(ids.slice(0, 2)).toEqual(['tab-basic', 'tab-sub-detachments'])
+    expect(screen.getByRole('tab', { name: 'Sub-detachments (5)' })).toBeInTheDocument()
+  })
+
+  it('Part-of and the main-office tick live in that tab and STILL post while Basic Info is shown (no silent unlink)', () => {
+    const { form, container } = renderForm({
+      defaultValues: { id: 'det-1', client_id: 'globe', parent_detachment_id: 'main-1' }, parentName: 'Main One',
+    })
+    expect(panelOf(container, 'parent_detachment_id')).toBe('sub-detachments')
+    expect(panelOf(container, 'is_main_office')).toBe('sub-detachments')
+    expect(screen.getByRole('tab', { name: 'Basic Info' })).toHaveAttribute('aria-selected', 'true')
+    expect(new FormData(form).get('parent_detachment_id')).toBe('main-1')
+  })
+
+  it('a sub says which main it is pooled with, and its Part-of picker stays editable', () => {
+    const { container } = renderForm({
+      defaultValues: { id: 'det-1', client_id: 'globe', parent_detachment_id: 'main-1' }, parentName: 'Main One',
+    })
+    expect(screen.getByRole('link', { name: 'Main One' })).toHaveAttribute(
+      'href', '/dashboard/admin/clients/detachments/main-1?tab=sub-detachments',
+    )
+    expect(container.querySelector('[name="parent_detachment_id"]')).toHaveAttribute('data-disabled', 'false')
+  })
+
+  it('the main office says it is never grouped', () => {
+    renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', is_main_office: true } })
+    expect(screen.getByText('The Eaglewatch main office is never grouped.')).toBeInTheDocument()
+  })
+
+  it('a new detachment is told to save first', () => {
+    renderForm()
+    expect(screen.getByText('Save the detachment first, then add sub-detachments here.')).toBeInTheDocument()
+  })
+
+  it('the slot renders OUTSIDE the form element and shows only on its tab', () => {
+    const { form } = renderForm({
+      defaultValues: { id: 'det-1', client_id: 'globe' },
+      subDetachmentsSlot: <input name="sub_pick" defaultValue="x" data-testid="slot-input" />,
+    })
+    const wrapper = screen.getByTestId('sub-detachments-outside-form')
+    expect(form.contains(wrapper)).toBe(false)
+    expect(new FormData(form).get('sub_pick')).toBeNull()
+    expect(wrapper).toHaveClass('hidden')
+    fireEvent.click(screen.getByRole('tab', { name: 'Sub-detachments' }))
+    expect(wrapper).not.toHaveClass('hidden')
+  })
+})
+
+describe('DetachmentForm — Supervisors tab count', () => {
+  it('shows the number of assigned supervisors on the tab label', () => {
+    renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' }, supervisorCount: 3 })
+    expect(screen.getByRole('tab', { name: 'Supervisors (3)' })).toBeInTheDocument()
+  })
+  it('zero assigned still shows (0); the create form (no prop) shows none', () => {
+    const { unmount } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' }, supervisorCount: 0 })
+    expect(screen.getByRole('tab', { name: 'Supervisors (0)' })).toBeInTheDocument()
+    unmount()
+    renderForm()
+    expect(screen.getByRole('tab', { name: 'Supervisors' })).toBeInTheDocument()
+  })
+  it('the tab id stays "supervisors" (deep links) and the Sub-detachments count is unaffected', () => {
+    renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' }, supervisorCount: 2, subCount: 5 })
+    expect(screen.getByRole('tab', { name: 'Supervisors (2)' }).id).toBe('tab-supervisors')
+    expect(screen.getByRole('tab', { name: 'Sub-detachments (5)' })).toBeInTheDocument()
+  })
+})
+
+describe('DetachmentForm — master sheet requirement fields', () => {
+  it('Height (LG) appears only after ticking Lady guard required', () => {
+    renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', lady_guard_required: false } as never })
+    expect(screen.getByLabelText('Height (SG)')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Height (LG)')).toBeNull()
+    fireEvent.click(screen.getByLabelText('Lady guard required'))
+    expect(screen.getByLabelText('Height (LG)')).toBeInTheDocument()
+  })
+
+  it("a stored LG height still posts while the flag is off, so an unrelated save cannot clear it", () => {
+    const { form } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', lady_guard_required: false, lg_height_req: "5'3" } as never })
+    const fd = new FormData(form)
+    expect(fd.get('lg_height_req')).toBe("5'3")
+    expect(fd.get('lady_guard_required')).toBeNull()
+    // unticking after typing keeps what was typed
+    fireEvent.click(screen.getByLabelText('Lady guard required'))
+    fireEvent.change(screen.getByLabelText('Height (LG)'), { target: { value: "5'4" } })
+    fireEvent.click(screen.getByLabelText('Lady guard required'))
+    expect(new FormData(form).get('lg_height_req')).toBe("5'4")
+  })
+
+  it('PPE and OJT allowance stay "not set" until chosen; final interviewer and the relabelled additional field post', () => {
+    const { form } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', final_interview_by: 'Client', additional_req: 'Supervisor', ojt_allowance: false } as never })
+    const fd = new FormData(form)
+    expect(fd.get('ppe_exposed')).toBe('')
+    expect(fd.get('ojt_allowance')).toBe('false')
+    expect(fd.get('final_interview_by')).toBe('Client')
+    expect(screen.getByLabelText('Additional requirements interview')).toHaveValue('Supervisor')
+  })
+})

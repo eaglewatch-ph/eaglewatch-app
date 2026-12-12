@@ -1,0 +1,551 @@
+// Behavioural coverage for the one-day-off-per-Manila-day index (migration
+// 20260928190000): what each guard-side write path DOES when Postgres refuses
+// a write with 23505. day-off-rule.test.ts only reads source text.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { ONE_STORE_DB_REFUSAL, ONE_STORE_DB_REFUSAL_SELF } from '@/lib/soundoff/one-store-per-day'
+import { ONE_DAY_OFF_MESSAGE } from '@/lib/soundoff/day-off-rule'
+import {
+  fakeSupabase, dayOffViolation, clientSubmissionViolation, type TableScript,
+} from '@/lib/soundoff/__tests__/fake-supabase'
+
+let fake = fakeSupabase({ tables: {} })
+const requireSAScope = vi.hoisted(() => vi.fn())
+
+vi.mock('next/navigation', () => ({
+  redirect: (url: string) => { throw Object.assign(new Error('NEXT_REDIRECT'), { digest: `NEXT_REDIRECT;${url}` }) },
+}))
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => fake.client }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fake.client, hasAdminClient: () => true }))
+vi.mock('@/lib/rate-limit/wrap', () => ({
+  gate: async () => ({ allowed: true }),
+  rateLimitError: () => ({ error: 'rate limited' }),
+}))
+vi.mock('@/lib/audit-log', () => ({
+  resolveAuditContext: async () => ({ actor: { role: 'admin' }, ip: null, userAgent: null }),
+  logAuditEvent: vi.fn().mockResolvedValue(undefined),
+  AUDIT_ACTIONS: { soundoff: { create: 'c', edit: 'e', day_off_blocked: 'b', delete: 'd' } },
+}))
+vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: async () => ({ ok: true }) }))
+vi.mock('@/lib/dtr-scope', async (importOriginal) => ({
+  requireSAScope,
+  periodLockState: async () => 'open',
+  periodLockMessage: (await importOriginal<typeof import('@/lib/dtr-scope')>()).periodLockMessage,
+  REASON_CODES: ['forgot', 'other'],
+}))
+vi.mock('@/lib/soundoff/own-site-scope', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/soundoff/own-site-scope')>()),
+  getOwnSiteDetachmentIds: async () => null,
+}))
+
+import { submitGuardSoundoff, updateGuardSoundoff, createGuardSoundoffAsSA } from '../actions'
+
+// The one-store-per-day check (lib/soundoff/one-store-per-day) reads: window start/end rows,
+// latest Start before it, latest End before it, day-offs — all empty here.
+const NO_OTHER_STORE_READS = [{ data: [] }, { data: [] }, { data: [] }, { data: [] }]
+
+// The open-Start read is ONE my_open_start rpc (#3240); a sequence answers it call by call (the last one repeats): [] = no open Start, [row] = open.
+const openStartSeq = (...answers: Array<unknown[] | { error: unknown }>) => {
+  let i = 0
+  return () => {
+    const a = answers[Math.min(i++, answers.length - 1)]
+    return Array.isArray(a) ? { data: a, error: null } : { data: null, error: a.error }
+  }
+}
+
+const EXISTING = { id: 'existing-1', type: 'day_off', shift: null, submitted_at: '2026-09-30T01:00:00Z' }
+
+function submitTables(insertErr: unknown, refetch: unknown): Record<string, TableScript> {
+  return {
+    employees: { select: { data: { id: 'g1', store_id: 's1', detachment_id: 'd1' } } },
+    detachments: { select: { data: { status: 'active' } } },
+    guard_soundoffs: {
+      // 1: client_submission_id lookup (only when the form sends one),
+      // 2: worked-rows (day_off block), 3: pre-insert duplicate check, then the one-store reads,
+      // then the re-read after the refused insert.
+      select: [{ data: null }, { data: [] }, { data: null }, ...NO_OTHER_STORE_READS, { data: refetch }],
+      insert: { data: null, error: insertErr },
+    },
+  }
+}
+
+function dayOffForm(withSubmissionId = false) {
+  const fd = new FormData()
+  fd.set('type', 'day_off')
+  fd.set('detachment_id', 'd1')
+  if (withSubmissionId) fd.set('client_submission_id', 'cs-1')
+  return fd
+}
+
+// With a client_submission_id the first select is the replay lookup; without
+// it that select never happens, so drop it from the queue.
+function useSubmit(insertErr: unknown, refetch: unknown, withSubmissionId: boolean) {
+  const tables = submitTables(insertErr, refetch)
+  if (!withSubmissionId) (tables.guard_soundoffs.select as unknown[]).shift()
+  fake = fakeSupabase({ tables })
+}
+
+beforeEach(() => { fake = fakeSupabase({ tables: {} }); requireSAScope.mockReset() })
+
+describe('submitGuardSoundoff — day-off refused by the one-day-off index', () => {
+  it('returns { duplicate } (not ok) when the existing day-off is found', async () => {
+    useSubmit(dayOffViolation('guard_soundoffs'), EXISTING, false)
+    const res = await submitGuardSoundoff({}, dayOffForm())
+    expect(res).toEqual({ duplicate: EXISTING })
+    expect(res.ok).toBeUndefined()
+  })
+
+  it('returns the friendly day-off message when the existing row cannot be found', async () => {
+    useSubmit(dayOffViolation('guard_soundoffs'), null, false)
+    const res = await submitGuardSoundoff({}, dayOffForm())
+    expect(res).toEqual({ error: ONE_DAY_OFF_MESSAGE })
+  })
+
+  it('still treats a client_submission_id 23505 as a replay (ok) — the two are distinguished', async () => {
+    useSubmit(clientSubmissionViolation('guard_soundoffs'), EXISTING, true)
+    const res = await submitGuardSoundoff({}, dayOffForm(true))
+    expect(res).toEqual({ ok: true })
+  })
+
+  it('surfaces an unrelated Postgres error verbatim, never as ok or the day-off message', async () => {
+    useSubmit({ code: '23503', message: 'fk violation' }, null, false)
+    expect(await submitGuardSoundoff({}, dayOffForm())).toEqual({ error: 'fk violation' })
+  })
+})
+
+describe('updateGuardSoundoff — day-off refused by the index', () => {
+  function editForm() {
+    const fd = new FormData()
+    fd.set('id', 'r1')
+    fd.set('type', 'day_off')
+    fd.set('expected_shift', ''); fd.set('expected_hours', ''); fd.set('expected_detachment_id', ''); fd.set('expected_type', 'day_off')
+    return fd
+  }
+  function setup(updateErr: unknown) {
+    fake = fakeSupabase({
+      tables: {
+        guard_soundoffs: {
+          // the row by id (`.single()`), and an empty neighbourhood for the guard's start/end window read
+          select: (filters) => (filters.some((f) => f[0] === 'eq' && f[1] === 'id')
+            ? { data: { id: 'r1', submitted_by: 'u1', filed_on_behalf: false, type: 'day_off', guard_id: 'g1', detachment_id: null, submitted_at: '2026-09-30T04:00:00.000Z' } }
+            : { data: [], error: null }),
+          // the write is edit_guard_soundoff_locked (service role): the index refusal arrives as the RPC's error
+          update: { data: [{ id: 'r1' }], error: updateErr },
+        },
+        profiles: { select: { data: { roles: [], status: 'active' } } },
+      },
+    })
+  }
+
+  it('maps the index refusal to ONE_DAY_OFF_MESSAGE, not the raw Postgres text', async () => {
+    setup(dayOffViolation('guard_soundoffs'))
+    expect(await updateGuardSoundoff({}, editForm())).toEqual({ error: ONE_DAY_OFF_MESSAGE })
+  })
+
+  it('any other error becomes the fixed copy, never the exception text', async () => {
+    setup({ code: '42501', message: 'permission denied' })
+    expect(await updateGuardSoundoff({}, editForm())).toEqual({ error: 'Could not save the edit. Try again.' })
+  })
+})
+
+describe('the database one-store refusal (#2573) on the insert writers', () => {
+  const ews01 = { code: 'EWS01', message: 'one_store_clash', details: '2026-11-02' }
+  // Catches: a two-store day only the database sees (the guard cannot read the SA-filed row) surfacing as the raw trigger text or "Could not save".
+  it('submitGuardSoundoff: EWS01 -> the guard\'s own sentence', async () => {
+    useSubmit(ews01, null, false)
+    const res = await submitGuardSoundoff({}, dayOffForm())
+    expect(res).toEqual({ error: ONE_STORE_DB_REFUSAL_SELF })
+  })
+  it('createGuardSoundoffAsSA: EWS01 -> the staff sentence', async () => {
+    fake = fakeSupabase({
+      tables: {
+        detachments: { select: { data: { status: 'active' } } },
+        guard_soundoffs: { select: NO_OTHER_STORE_READS as never, insert: { error: ews01 } },
+      },
+    })
+    requireSAScope.mockResolvedValue({ error: null, supabase: fake.client, user: { id: 'u1' }, isAdmin: true })
+    const res = await createGuardSoundoffAsSA({ guardId: 'g1', detachmentId: 'd1', workDate: '2026-09-30', type: 'start', shift: 'DS', hoursRendered: null, reasonCode: 'forgot' as never, reasonDetail: null }, '/x')
+    expect(res).toEqual({ error: ONE_STORE_DB_REFUSAL })
+  })
+})
+
+describe('createGuardSoundoffAsSA', () => {
+  const base = {
+    guardId: 'g1', detachmentId: 'd1', workDate: '2026-09-30', type: 'start' as 'start' | 'end',
+    shift: 'DS' as const, hoursRendered: null, reasonCode: 'forgot' as never, reasonDetail: null,
+  }
+  function scope() {
+    requireSAScope.mockResolvedValue({ error: null, supabase: fake.client, user: { id: 'u1' }, isAdmin: true })
+  }
+
+  it('refuses a type other than start/end at runtime (day_off cannot be backfilled here)', async () => {
+    fake = fakeSupabase({ tables: {} })
+    scope()
+    const res = await createGuardSoundoffAsSA({ ...base, type: 'day_off' as never }, '/x')
+    expect(res).toEqual({ error: 'Only Start or End can be backfilled here.' })
+    expect(fake.calls.filter((c) => c.op === 'insert')).toHaveLength(0)
+  })
+
+  it('still files a valid start', async () => {
+    fake = fakeSupabase({
+      tables: { detachments: { select: { data: { status: 'active' } } }, guard_soundoffs: { select: NO_OTHER_STORE_READS as never, insert: { data: { id: 'n1' } } } },
+    })
+    scope()
+    expect(await createGuardSoundoffAsSA(base, '/x')).toEqual({ ok: true })
+  })
+
+  // A server action's arguments can carry NaN, which fails every < / > comparison and used to file an End with NULL hours.
+  it.each([NaN, null, -1, 48.5, Infinity])('refuses an End with hours %s and writes nothing', async (hoursRendered) => {
+    fake = fakeSupabase({ tables: {} })
+    scope()
+    const res = await createGuardSoundoffAsSA({ ...base, type: 'end', hoursRendered } as never, '/x')
+    expect(res).toEqual({ error: 'Hours must be between 0 and 48.' })
+    expect(fake.calls.filter((c) => c.op === 'insert')).toHaveLength(0)
+  })
+
+  // #2695: an SA backfilling an End on their OWN employee record was stored as their own report at up to 48 h; the 0.5-24 filing range now follows whose hours.
+  describe('End hours above 24 follow whose hours they are', () => {
+    const OWN_ERROR = 'Hours rendered must be a number between 0.5 and 24.'
+    const endAt = (hoursRendered: number) => ({ ...base, type: 'end' as const, hoursRendered })
+    const tables = (employees: unknown): Record<string, TableScript> => ({
+      employees: { select: employees as never },
+      detachments: { select: { data: { status: 'active' } } },
+      guard_soundoffs: { select: NO_OTHER_STORE_READS as never, insert: { data: { id: 'n1' } } },
+    })
+    it('refuses the caller\'s OWN End at 30 h and writes nothing (guard g1 is one of the caller\'s employee records)', async () => {
+      fake = fakeSupabase({ tables: tables({ data: [{ id: 'g1' }], error: null }) })
+      scope()
+      expect(await createGuardSoundoffAsSA(endAt(30), '/x')).toEqual({ error: OWN_ERROR })
+      expect(fake.calls.filter((c) => c.op === 'insert')).toHaveLength(0)
+    })
+    it('accepts a COLLEAGUE\'s End at 30 h (the caller\'s own record is another employee)', async () => {
+      fake = fakeSupabase({ tables: tables({ data: [{ id: 'sa-own-employee' }], error: null }) })
+      scope()
+      expect(await createGuardSoundoffAsSA(endAt(30), '/x')).toEqual({ ok: true })
+      expect(fake.calls.filter((c) => c.op === 'insert')).toHaveLength(1)
+    })
+    it('still accepts the caller\'s own End at 24 h (top of the range) without needing the lookup', async () => {
+      fake = fakeSupabase({ tables: tables({ data: [{ id: 'g1' }], error: null }) })
+      scope()
+      expect(await createGuardSoundoffAsSA(endAt(24), '/x')).toEqual({ ok: true })
+      expect(fake.calls.filter((c) => c.table === 'employees')).toHaveLength(0)
+    })
+    it('fails closed when the caller\'s own employee records cannot be read', async () => {
+      fake = fakeSupabase({ tables: tables({ data: null, error: { message: 'boom' } }) })
+      scope()
+      expect(await createGuardSoundoffAsSA(endAt(30), '/x')).toEqual({ error: 'Could not check whose hours these are — try again.' })
+      expect(fake.calls.filter((c) => c.op === 'insert')).toHaveLength(0)
+    })
+  })
+
+  it('maps an index refusal to ONE_DAY_OFF_MESSAGE', async () => {
+    fake = fakeSupabase({
+      tables: {
+        detachments: { select: { data: { status: 'active' } } },
+        guard_soundoffs: { select: NO_OTHER_STORE_READS as never, insert: { error: dayOffViolation('guard_soundoffs') } },
+      },
+    })
+    scope()
+    expect(await createGuardSoundoffAsSA(base, '/x')).toEqual({ error: ONE_DAY_OFF_MESSAGE })
+  })
+})
+
+// A deadlock (40P01) rolls the ONE insert request back whole, so each filing path repeats just that request. The audit row, the
+// photo upload and the follow-on reads stay outside the retry, so they happen once however many tries the insert took.
+describe('a deadlock on the one insert request', () => {
+  const DEADLOCK = { data: null, error: { code: '40P01', message: 'deadlock detected' } }
+  const BUSY = 'The system was busy and your sound-off was not saved. Please try again.'
+  const sa = { guardId: 'g1', detachmentId: 'd1', workDate: '2026-09-30', type: 'start' as const, shift: 'DS' as const, hoursRendered: null, reasonCode: 'forgot' as never, reasonDetail: null }
+  const inserts = () => fake.calls.filter((c) => c.table === 'guard_soundoffs' && c.op === 'insert')
+  beforeEach(async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { logAuditEvent } = await import('@/lib/audit-log')
+    vi.mocked(logAuditEvent).mockClear()
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  function saTables(insert: unknown): Record<string, TableScript> {
+    return { detachments: { select: { data: { status: 'active' } } }, guard_soundoffs: { select: NO_OTHER_STORE_READS as never, insert: insert as never } }
+  }
+  function scope() { requireSAScope.mockResolvedValue({ error: null, supabase: fake.client, user: { id: 'u1' }, isAdmin: true }) }
+
+  // FAILS IF an SA-filed sound-off that lost a deadlock shows "deadlock detected" (main: one request, no retry) or is audited per try.
+  it('SA-filed: first try 40P01, second files it -> ok, two insert requests, ONE audit row', async () => {
+    fake = fakeSupabase({ tables: saTables([DEADLOCK, { data: { id: 'n1' } }]) }); scope()
+    expect(await createGuardSoundoffAsSA(sa, '/x')).toEqual({ ok: true })
+    expect(inserts()).toHaveLength(2)
+    const { logAuditEvent } = await import('@/lib/audit-log')
+    expect(logAuditEvent).toHaveBeenCalledTimes(1)
+  })
+
+  // FAILS IF the SA is shown the raw database text when every try lost.
+  it('SA-filed: every try 40P01 -> the fixed busy copy, no audit', async () => {
+    fake = fakeSupabase({ tables: saTables(DEADLOCK) }); scope()
+    const res = await createGuardSoundoffAsSA(sa, '/x')
+    expect(res).toEqual({ error: BUSY })
+    expect(inserts()).toHaveLength(3)
+    const { logAuditEvent } = await import('@/lib/audit-log')
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // FAILS IF an ONLINE guard submit (the form calls the action directly; only a queued one is replayed by the offline handler) is told
+  // "busy" although repeating the idempotent insert (client_submission_id) succeeds.
+  it('guard submit: first try 40P01, second files it -> ok, ONE audit row', async () => {
+    const tables = submitTables(null, null)
+    tables.guard_soundoffs.insert = [DEADLOCK, { data: { id: 'n1' }, error: null }]
+    fake = fakeSupabase({ tables })
+    expect(await submitGuardSoundoff({}, dayOffForm(true))).toEqual({ ok: true })
+    expect(inserts()).toHaveLength(2)
+    const { logAuditEvent } = await import('@/lib/audit-log')
+    expect(logAuditEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('guard submit: every try 40P01 -> the busy answer the offline queue keeps (retryAfter 30), never the raw text', async () => {
+    const tables = submitTables(null, null)
+    tables.guard_soundoffs.insert = DEADLOCK
+    fake = fakeSupabase({ tables })
+    expect(await submitGuardSoundoff({}, dayOffForm(true))).toEqual({ error: BUSY, retryAfter: 30 })
+    expect(inserts()).toHaveLength(3)
+  })
+
+  // FAILS IF a Day-Off whose first insert deadlocked just before Manila midnight is repeated after midnight: the insert takes now() from the database, so
+  // the repeat would file it against the NEXT Manila day.
+  it('guard submit: the Manila date changed while the first try waited -> the repeat is refused with the busy copy, one insert only', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-30T15:59:59Z')) // 23:59:59 Manila
+    try {
+      const tables = submitTables(null, null)
+      let n = 0
+      tables.guard_soundoffs.insert = (() => { if (n++ === 0) { vi.setSystemTime(new Date('2026-09-30T16:00:01Z')); return DEADLOCK } return { data: { id: 'n1' }, error: null } }) as never
+      fake = fakeSupabase({ tables })
+      expect(await submitGuardSoundoff({}, dayOffForm(true))).toEqual({ error: BUSY, retryAfter: 30 })
+      expect(inserts()).toHaveLength(1)
+      const { logAuditEvent } = await import('@/lib/audit-log')
+      expect(logAuditEvent).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+  // FAILS IF the repeat files a second entry for the shift/day another submission (a different client_submission_id) committed during the backoff:
+  // the first try's duplicate check was a read made before that commit.
+  it('guard submit: a duplicate that landed during the backoff is answered as a duplicate, not inserted again', async () => {
+    const tables = submitTables(null, EXISTING) // the last scripted read (the duplicate re-check) finds the other row
+    ;(tables.guard_soundoffs.select as unknown[]).shift() // no client_submission_id on this form
+    ;(tables.guard_soundoffs.select as unknown[]).splice(-1, 0, { data: [] }) // the repeat's worked-row re-check (nothing worked) comes before the duplicate re-check
+    tables.guard_soundoffs.insert = [DEADLOCK, { data: { id: 'n1' }, error: null }]
+    fake = fakeSupabase({ tables })
+    expect(await submitGuardSoundoff({}, dayOffForm())).toEqual({ duplicate: EXISTING })
+    expect(inserts()).toHaveLength(1)
+    const { logAuditEvent } = await import('@/lib/audit-log')
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // FAILS IF a Start that lost its first insert is filed again after another Start for the same guard opened a shift meanwhile (two live Starts).
+  it('guard submit (Start): an open Start that appeared during the backoff is answered as the open session, not inserted again', async () => {
+    const OPEN = { id: 'st-1', submitted_at: '2026-09-30T01:00:00Z', shift: 'DS', detachment_id: null }
+    const tables = submitTables(null, null)
+    // table reads in order: duplicate check, 4 one-store reads, photo reuse. my_open_start: none at first, then the re-check finds the Start that appeared
+    tables.guard_soundoffs.select = [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }]
+    tables.guard_soundoffs.insert = [DEADLOCK, { data: { id: 'n1' }, error: null }]
+    fake = fakeSupabase({ tables, rpc: { my_open_start: openStartSeq([], [OPEN]) } })
+    const fd = new FormData()
+    fd.set('type', 'start'); fd.set('shift', 'DS'); fd.set('detachment_id', 'd1'); fd.set('photo_url', 'https://x/p.jpg')
+    expect(await submitGuardSoundoff({}, fd)).toEqual({ open_session: { ...OPEN, detachment_name: null } })
+    expect(inserts()).toHaveLength(1)
+    const { logAuditEvent } = await import('@/lib/audit-log')
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  const startForm = (type: 'start' | 'end') => {
+    const fd = new FormData()
+    fd.set('type', type); fd.set('shift', 'DS'); fd.set('detachment_id', 'd1'); fd.set('photo_url', 'https://x/p.jpg')
+    if (type === 'end') fd.set('hours_rendered', '8')
+    return fd
+  }
+  const OPEN_START_CHANGED = 'Your open Start of Duty changed while this End of Duty was being sent, so it was not saved. Please check your shift and file your End of Duty again.'
+  const LATER_START_BY_STAFF = 'A later Start of Duty was filed for you by staff, so this End of Duty was not saved. Ask your SA or supervisor to fix your shift before you file your End of Duty.'
+  const OPEN_FROM_YESTERDAY = { id: 'st-1', submitted_at: '2026-09-29T01:00:00Z', shift: 'DS', detachment_id: null }
+
+  // FAILS IF a retried End is filed after its Start was trashed during the backoff: nothing is left to close, yet the End is written (and reported against yesterday's cached Start).
+  it('guard submit (End): the open Start was trashed during the backoff -> the "no open Start" answer, not inserted again', async () => {
+    const tables = submitTables(null, null)
+    // table reads in order: duplicate check, 4 one-store reads, photo reuse. my_open_start: the Start is open at first, then the repeat's re-read finds it gone
+    tables.guard_soundoffs.select = [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }]
+    tables.guard_soundoffs.insert = [DEADLOCK, { data: { id: 'n1' }, error: null }]
+    fake = fakeSupabase({ tables, rpc: { my_open_start: openStartSeq([OPEN_FROM_YESTERDAY], []) } })
+    expect(await submitGuardSoundoff({}, startForm('end'))).toEqual({ error: 'No open Start of Duty to close. File a Start of Duty first.' })
+    expect(inserts()).toHaveLength(1)
+    const { logAuditEvent } = await import('@/lib/audit-log')
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // FAILS IF the re-check before a retried End answers a replaced Start as retryable: the queued End would be replayed onto the replacement Start with the first Start's hours and photo.
+  it('guard submit (End): another Start took the place of the open Start during the backoff -> the non-retryable "re-file" answer, not inserted again', async () => {
+    const tables = submitTables(null, null)
+    tables.guard_soundoffs.select = [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }]
+    tables.guard_soundoffs.insert = [DEADLOCK, { data: { id: 'n1' }, error: null }]
+    fake = fakeSupabase({ tables, rpc: { my_open_start: openStartSeq([OPEN_FROM_YESTERDAY], [{ ...OPEN_FROM_YESTERDAY, id: 'st-2' }]) } })
+    const res = await submitGuardSoundoff({}, startForm('end'))
+    expect(res).toEqual({ error: OPEN_START_CHANGED })
+    expect(res).not.toHaveProperty('retryAfter')
+    expect(inserts()).toHaveLength(1)
+  })
+
+  // FAILS IF a failed latest-Start lookup is read as "no open Start": an End then tells the guard to file a Start while one is open, and a Start is filed on top of it.
+  it('guard submit: a failed open-Start lookup is the retryable busy answer for an End and for a Start, nothing written', async () => {
+    for (const type of ['end', 'start'] as const) {
+      const tables = submitTables(null, null)
+      fake = fakeSupabase({ tables, rpc: { my_open_start: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } } } })
+      expect(await submitGuardSoundoff({}, startForm(type))).toEqual({ error: BUSY, retryAfter: 30 })
+      expect(inserts()).toHaveLength(0)
+    }
+  })
+
+  // FAILS IF an errored my_open_start answer is read for its data: a failed read that still carries a row would show the guard a session that may already be over.
+  it('guard submit (Start): a my_open_start answer that errors -> busy, even when it carries a row, not the open-session answer', async () => {
+    const tables = submitTables(null, null)
+    fake = fakeSupabase({ tables, rpc: { my_open_start: () => ({ data: [OPEN_FROM_YESTERDAY], error: { code: '57014', message: 'timeout' } }) } })
+    expect(await submitGuardSoundoff({}, startForm('start'))).toEqual({ error: BUSY, retryAfter: 30 })
+    expect(inserts()).toHaveLength(0)
+  })
+
+  // FAILS IF a Day-Off whose first insert deadlocked is repeated after a worked Start landed during the backoff: the one-Day-Off index cannot see the Start, so the guard gets "ok" for a day that stays worked.
+  it('guard submit (Day-Off): a worked Start landed during the backoff -> refused with the worked-day sentence, not inserted again', async () => {
+    const tables = submitTables(null, null)
+    ;(tables.guard_soundoffs.select as unknown[]).shift() // no client_submission_id on this form
+    const worked = [{ type: 'start', submitted_at: new Date().toISOString() }]
+    ;(tables.guard_soundoffs.select as unknown[]).splice(-1, 1, { data: worked }) // the repeat's worked-row re-check finds it
+    tables.guard_soundoffs.insert = [DEADLOCK, { data: { id: 'n1' }, error: null }]
+    fake = fakeSupabase({ tables })
+    expect(await submitGuardSoundoff({}, dayOffForm())).toEqual({ error: expect.stringContaining('already filed a Start or End of Duty for today') })
+    expect(inserts()).toHaveLength(1)
+  })
+
+  // FAILS IF a Start that lost the race to another Start at the database (EWS02 from the guard lock check) is shown the raw trigger text instead of the open session it collided with.
+  it('guard submit (Start): the database refuses a second open Start (EWS02) -> the open session answer', async () => {
+    const OPEN = { id: 'st-2', submitted_at: '2026-09-30T01:00:00Z', shift: 'DS', detachment_id: null }
+    const tables = submitTables(null, null)
+    tables.guard_soundoffs.select = [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }]
+    tables.guard_soundoffs.insert = { data: null, error: { code: 'EWS02', message: 'open_start_exists' } }
+    fake = fakeSupabase({ tables, rpc: { my_open_start: openStartSeq([], [OPEN]) } })
+    expect(await submitGuardSoundoff({}, startForm('start'))).toEqual({ open_session: { ...OPEN, detachment_name: null } })
+  })
+
+  // FAILS IF the app reads the open Start under the guard's own RLS again (a linked login then cannot see the other login's open Start, #3240) instead of asking my_open_start about THIS guard.
+  it('guard submit (Start): the open Start is read by the my_open_start rpc for this guard, whichever login filed it', async () => {
+    const tables = submitTables(null, null)
+    fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [OPEN_FROM_YESTERDAY], error: null } } })
+    expect(await submitGuardSoundoff({}, startForm('start'))).toEqual({ open_session: { ...OPEN_FROM_YESTERDAY, detachment_name: null } })
+    expect(fake.rpcCalls.filter((c) => c.fn === 'my_open_start')).toEqual([{ fn: 'my_open_start', args: { p_guard: 'g1' } }])
+    expect(inserts()).toHaveLength(0)
+  })
+
+  // FAILS IF an End (or its queued replay, after a retryable refusal) is saved onto a Start other than the one its form was rendered against: the original hours and photo would close a replacement Start.
+  it('guard submit (End): the form names a Start that is not the open one -> the non-retryable "re-file" answer, nothing inserted; a matching id is the header sent', async () => {
+    const tables = submitTables(null, null)
+    tables.guard_soundoffs.select = [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }]
+    tables.guard_soundoffs.insert = { data: { id: 'n1' }, error: null }
+    fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [{ ...OPEN_FROM_YESTERDAY, id: 'st-2' }], error: null }, prescribed_hours_for_shift: { data: 8, error: null } } })
+    const stale = startForm('end'); stale.set('expected_start_id', 'st-1')
+    const res = await submitGuardSoundoff({}, stale)
+    expect(res).toEqual({ error: OPEN_START_CHANGED })
+    expect(res).not.toHaveProperty('retryAfter')
+    expect(inserts()).toHaveLength(0)
+    const same = startForm('end'); same.set('expected_start_id', 'st-2')
+    expect(await submitGuardSoundoff({}, same)).toEqual({ ok: true })
+    expect(inserts()[0].headers).toEqual({ 'x-ew-expected-start': 'st-2' })
+  })
+
+  // FAILS IF the End insert stops naming the Start it was judged against: the database then cannot refuse an End whose Start was replaced between the app's read and the insert (#3241).
+  it('guard submit (End): the insert carries the x-ew-expected-start header with the open Start the checks judged it against', async () => {
+    const tables = submitTables(null, null)
+    tables.guard_soundoffs.select = [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }]
+    tables.guard_soundoffs.insert = { data: { id: 'n1' }, error: null }
+    fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [OPEN_FROM_YESTERDAY], error: null }, prescribed_hours_for_shift: { data: 8, error: null } } })
+    expect(await submitGuardSoundoff({}, startForm('end'))).toEqual({ ok: true })
+    expect(inserts()[0].headers).toEqual({ 'x-ew-expected-start': 'st-1' })
+  })
+
+  // FAILS IF the database's EWS03 refusals reach the guard as the raw trigger text, or a changed Start (open_start_changed) / a later staff Start is answered retryable: the offline handler would replay the
+  // queued End (the first Start's hours and photo) onto the replacement Start; end_not_after_start is the one retryable refusal (the retry takes a fresh stamp).
+  it.each([
+    ['no_open_start', { error: 'No open Start of Duty to close. File a Start of Duty first.' }],
+    ['open_start_changed', { error: OPEN_START_CHANGED }],
+    ['end_not_after_start', { error: BUSY, retryAfter: 30 }],
+    ['later_start_by_staff', { error: LATER_START_BY_STAFF }],
+  ])('guard submit (End): the database refuses the End (EWS03 %s) -> fixed copy, never the raw text, nothing audited', async (message, expected) => {
+    const tables = submitTables(null, null)
+    tables.guard_soundoffs.select = [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }]
+    tables.guard_soundoffs.insert = { data: null, error: { code: 'EWS03', message } }
+    fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [OPEN_FROM_YESTERDAY], error: null } } })
+    expect(await submitGuardSoundoff({}, startForm('end'))).toEqual(expected)
+    const { logAuditEvent } = await import('@/lib/audit-log')
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // FAILS IF the staff backfill writer shows an admin-tier / non-exempt caller the raw trigger text open_start_exists when the open-Start check refuses their Start.
+  it('createGuardSoundoffAsSA: EWS02 -> the fixed staff sentence, never open_start_exists', async () => {
+    fake = fakeSupabase({
+      tables: {
+        detachments: { select: { data: { status: 'active' } } },
+        guard_soundoffs: { select: NO_OTHER_STORE_READS as never, insert: { error: { code: 'EWS02', message: 'open_start_exists' } } },
+      },
+    })
+    requireSAScope.mockResolvedValue({ error: null, supabase: fake.client, user: { id: 'u1' }, isAdmin: true })
+    const res = await createGuardSoundoffAsSA({ guardId: 'g1', detachmentId: 'd1', workDate: '2026-09-30', type: 'start', shift: 'DS', hoursRendered: null, reasonCode: 'forgot' as never, reasonDetail: null }, '/x')
+    expect(res).toEqual({ error: 'You already have an open Start of Duty of your own. File its End first.' })
+  })
+
+  // FAILS IF a filing whose stamp went stale in a stalled request (the database's one-minute window, #3224) shows the guard the raw trigger text, or is not retryable: the offline queue would record a permanent failure.
+  it('guard submit: the database refuses a stale own filing time (soundoff_filing_time_refused) -> the busy answer with a retry, never the raw text', async () => {
+    useSubmit({ code: '42501', message: 'soundoff_filing_time_refused' }, null, false)
+    expect(await submitGuardSoundoff({}, dayOffForm())).toEqual({
+      error: 'The system was busy and your sound-off was not saved. Please try again.', retryAfter: 30,
+    })
+  })
+
+  const BACKFILL_INPUT = { guardId: 'g1', detachmentId: 'd1', workDate: '2026-09-30', type: 'start' as const, shift: 'DS' as const, hoursRendered: null, reasonCode: 'forgot' as never, reasonDetail: null }
+  const SELF_BACKFILL = "You can't backfill your own sound-off. Ask another SA or an admin."
+
+  // FAILS IF a non-admin SA backfilling a record they own (owner D2) gets as far as a write attempt, or sees a raw database error.
+  it('createGuardSoundoffAsSA (D2): a non-admin on their own guard record is refused before any write', async () => {
+    fake = fakeSupabase({ tables: { employees: { select: { data: [{ id: 'g1' }] } }, guard_soundoffs: { select: NO_OTHER_STORE_READS as never } } })
+    requireSAScope.mockResolvedValue({ error: null, supabase: fake.client, user: { id: 'u1' }, isAdmin: false })
+    expect(await createGuardSoundoffAsSA(BACKFILL_INPUT, '/x')).toEqual({ error: SELF_BACKFILL })
+    expect(inserts()).toHaveLength(0)
+  })
+
+  // FAILS IF an unreadable own-record set lets the backfill through as "not yours" (the check must fail closed).
+  it('createGuardSoundoffAsSA (D2): an unreadable own-record lookup fails closed, nothing written', async () => {
+    fake = fakeSupabase({ tables: { employees: { select: { data: null, error: { message: 'boom' } } } } })
+    requireSAScope.mockResolvedValue({ error: null, supabase: fake.client, user: { id: 'u1' }, isAdmin: false })
+    expect(await createGuardSoundoffAsSA(BACKFILL_INPUT, '/x')).toEqual({ error: 'Could not check whose hours these are — try again.' })
+    expect(inserts()).toHaveLength(0)
+  })
+
+  // FAILS IF the database's own-filing refusal (a request that slips past the app check) reaches the SA as the raw trigger text.
+  it('createGuardSoundoffAsSA: the database refusal soundoff_self_backfill_refused shows the same sentence, never the raw text', async () => {
+    fake = fakeSupabase({
+      tables: {
+        detachments: { select: { data: { status: 'active' } } },
+        guard_soundoffs: { select: NO_OTHER_STORE_READS as never, insert: { error: { code: '42501', message: 'soundoff_self_backfill_refused' } } },
+      },
+    })
+    requireSAScope.mockResolvedValue({ error: null, supabase: fake.client, user: { id: 'u1' }, isAdmin: true })
+    expect(await createGuardSoundoffAsSA(BACKFILL_INPUT, '/x')).toEqual({ error: SELF_BACKFILL })
+  })
+
+  // FAILS IF the insert leaves the filing time to the database clock: midnight passing between the last read and the insert files the sound-off on the NEXT Manila day.
+  it('guard submit: the filing time is stamped by the action on the validated Manila date, never left to the database clock', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-30T15:59:30Z'))
+    try {
+      const tables = submitTables(null, null)
+      tables.guard_soundoffs.insert = { data: { id: 'n1' }, error: null }
+      fake = fakeSupabase({ tables })
+      expect(await submitGuardSoundoff({}, dayOffForm(true))).toEqual({ ok: true })
+      const row = (inserts()[0] as unknown as { payload?: Record<string, unknown>; values?: Record<string, unknown> })
+      expect(JSON.stringify(row)).toContain('2026-09-30T15:59:30.000Z')
+    } finally { vi.useRealTimers() }
+  })
+})

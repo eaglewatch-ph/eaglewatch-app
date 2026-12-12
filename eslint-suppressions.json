@@ -1,0 +1,77 @@
+{
+  "app/dashboard/admin/clients/detachments/map/DetachmentMapView.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 3
+    }
+  },
+  "app/dashboard/admin/deployment/roster-builder/RosterBuilderClient.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "app/dashboard/admin/human-resources/experience/InteractiveSparkline.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/ManageAreasDrawer.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/ReliefCoverageDialog.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/UnmannedReasonDialog.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "app/dashboard/reports/securityassistant/payroll/print/PayrollPrintView.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "app/dashboard/supervisors-portal/expiring-files/ExpiringFilesView.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/admin/movements/DeploymentDrilldownSheet.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/ci-stats/CiDetailPanel.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/post-proposals/ProposalEditor.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/reports/InspectionDashboard.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/reports/inspection/DetInspectionDashboard.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/uir-stats/DetailPanel.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/uir-stats/GuardTable.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  }
+}

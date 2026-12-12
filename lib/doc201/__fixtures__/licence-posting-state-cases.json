@@ -1,0 +1,30 @@
+{
+  "verdict": [
+    { "id": "guard_future", "type": "guard", "placeholder": false, "expiry": "2026-12-01", "today": "2026-11-17", "verdict": "valid" },
+    { "id": "guard_expires_today_is_valid", "type": "guard", "placeholder": false, "expiry": "2026-11-17", "today": "2026-11-17", "verdict": "valid" },
+    { "id": "guard_expired_yesterday", "type": "guard", "placeholder": false, "expiry": "2026-11-16", "today": "2026-11-17", "verdict": "expired" },
+    { "id": "guard_no_date", "type": "guard", "placeholder": false, "expiry": null, "today": "2026-11-17", "verdict": "missing" },
+    { "id": "supervisor_no_date", "type": "supervisor", "placeholder": false, "expiry": null, "today": "2026-11-17", "verdict": "missing" },
+    { "id": "sa_expired", "type": "sa", "placeholder": false, "expiry": "2026-01-01", "today": "2026-11-17", "verdict": "expired" },
+    { "id": "office_no_date_out_of_scope", "type": "office", "placeholder": false, "expiry": null, "today": "2026-11-17", "verdict": "valid" },
+    { "id": "office_expired_out_of_scope", "type": "office", "placeholder": false, "expiry": "2020-01-01", "today": "2026-11-17", "verdict": "valid" },
+    { "id": "placeholder_no_date_exempt", "type": "guard", "placeholder": true, "expiry": null, "today": "2026-11-17", "verdict": "valid" },
+    { "id": "no_type_is_out_of_scope", "type": null, "placeholder": false, "expiry": null, "today": "2026-11-17", "verdict": "valid" },
+    { "id": "year_boundary_expired", "type": "guard", "placeholder": false, "expiry": "2026-12-31", "today": "2027-01-01", "verdict": "expired" },
+    { "id": "year_boundary_valid_on_the_day", "type": "guard", "placeholder": false, "expiry": "2026-12-31", "today": "2026-12-31", "verdict": "valid" }
+  ],
+  "posting": [
+    { "id": "reserve_to_on_duty", "oldStatus": "reserve", "oldDet": null, "newStatus": "on_duty", "newDet": "00000000-0000-4000-8000-0000000000a1", "insert": false, "posting": true },
+    { "id": "reserve_to_on_duty_no_store", "oldStatus": "reserve", "oldDet": null, "newStatus": "on_duty", "newDet": null, "insert": false, "posting": true },
+    { "id": "leave_to_borrowed", "oldStatus": "on_sick_leave", "oldDet": "00000000-0000-4000-8000-0000000000a1", "newStatus": "borrowed", "newDet": "00000000-0000-4000-8000-0000000000a2", "insert": false, "posting": true },
+    { "id": "no_old_status", "oldStatus": null, "oldDet": null, "newStatus": "issued_assignment_order", "newDet": null, "insert": false, "posting": true },
+    { "id": "on_duty_same_store_stays", "oldStatus": "on_duty", "oldDet": "00000000-0000-4000-8000-0000000000a1", "newStatus": "on_duty", "newDet": "00000000-0000-4000-8000-0000000000a1", "insert": false, "posting": false },
+    { "id": "on_duty_to_other_store", "oldStatus": "on_duty", "oldDet": "00000000-0000-4000-8000-0000000000a1", "newStatus": "on_duty", "newDet": "00000000-0000-4000-8000-0000000000a2", "insert": false, "posting": true },
+    { "id": "on_duty_unassigned_is_not_a_posting", "oldStatus": "on_duty", "oldDet": "00000000-0000-4000-8000-0000000000a1", "newStatus": "on_duty", "newDet": null, "insert": false, "posting": false },
+    { "id": "on_duty_to_leave_is_off_duty", "oldStatus": "on_duty", "oldDet": "00000000-0000-4000-8000-0000000000a1", "newStatus": "on_sick_leave", "newDet": "00000000-0000-4000-8000-0000000000a1", "insert": false, "posting": false },
+    { "id": "on_duty_to_reserve_is_off_duty", "oldStatus": "on_duty", "oldDet": "00000000-0000-4000-8000-0000000000a1", "newStatus": "reserve", "newDet": null, "insert": false, "posting": false },
+    { "id": "insert_on_duty", "oldStatus": null, "oldDet": null, "newStatus": "on_duty", "newDet": "00000000-0000-4000-8000-0000000000a1", "insert": true, "posting": true },
+    { "id": "insert_reserve", "oldStatus": null, "oldDet": null, "newStatus": "reserve", "newDet": null, "insert": true, "posting": false },
+    { "id": "on_duty_to_borrowed_same_store", "oldStatus": "on_duty", "oldDet": "00000000-0000-4000-8000-0000000000a1", "newStatus": "borrowed", "newDet": "00000000-0000-4000-8000-0000000000a1", "insert": false, "posting": false }
+  ]
+}

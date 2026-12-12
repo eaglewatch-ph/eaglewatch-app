@@ -1,0 +1,181 @@
+[
+  {
+    "name": "private key",
+    "ref": "movement-documents/guard-movements/s/u/a.jpg",
+    "kind": "private",
+    "path": "guard-movements/s/u/a.jpg"
+  },
+  {
+    "name": "literal %41 in a private key is raw",
+    "ref": "movement-documents/guard-movements/s/u/a%41.jpg",
+    "kind": "private",
+    "path": "guard-movements/s/u/a%41.jpg"
+  },
+  {
+    "name": "encoded slash in a private key is a literal name",
+    "ref": "movement-documents/guard-movements/s/a%2Fb.jpg",
+    "kind": "private",
+    "path": "guard-movements/s/a%2Fb.jpg"
+  },
+  {
+    "name": "double prefix is the key movement-documents/x",
+    "ref": "movement-documents/movement-documents/x.jpg",
+    "kind": "private",
+    "path": "movement-documents/x.jpg"
+  },
+  {
+    "name": "legacy https",
+    "ref": "https://h.supabase.co/storage/v1/object/public/photos/guard-movements/u/x.jpg",
+    "kind": "legacy",
+    "path": "guard-movements/u/x.jpg"
+  },
+  {
+    "name": "legacy http (local stack)",
+    "ref": "http://127.0.0.1:54321/storage/v1/object/public/photos/guard-movements/u/x.jpg",
+    "kind": "legacy",
+    "path": "guard-movements/u/x.jpg"
+  },
+  {
+    "name": "legacy without /public/",
+    "ref": "https://h/storage/v1/object/photos/a.jpg",
+    "kind": "legacy",
+    "path": "a.jpg"
+  },
+  {
+    "name": "legacy encoded percent (%2541) stays raw",
+    "ref": "https://h.supabase.co/storage/v1/object/public/photos/guard-movements/u/a%2541.jpg",
+    "kind": "legacy",
+    "path": "guard-movements/u/a%2541.jpg"
+  },
+  {
+    "name": "foreign host is still legacy-shaped (the host is never trusted)",
+    "ref": "https://evil.example/storage/v1/object/public/photos/guard-movements/u/x.jpg",
+    "kind": "legacy",
+    "path": "guard-movements/u/x.jpg"
+  },
+  {
+    "name": "userinfo in the host",
+    "ref": "https://a@evil.example/storage/v1/object/public/photos/guard-movements/u/x.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "legacy encoded slash",
+    "ref": "https://h.supabase.co/storage/v1/object/public/photos/guard-movements/u%2Fx.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "legacy lower-case encoded slash",
+    "ref": "https://h.supabase.co/storage/v1/object/public/photos/guard-movements/u%2fx.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "legacy encoded dot segment",
+    "ref": "https://h.supabase.co/storage/v1/object/public/photos/guard-movements/%2e%2e/x.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "legacy encoded backslash",
+    "ref": "https://h.supabase.co/storage/v1/object/public/photos/guard-movements/u%5Cx.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "legacy dot-dot segment",
+    "ref": "https://h.supabase.co/storage/v1/object/public/photos/guard-movements/../x.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "private dot-dot segment",
+    "ref": "movement-documents/guard-movements/../x.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "private single dot segment",
+    "ref": "movement-documents/guard-movements/./x.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "private empty segment",
+    "ref": "movement-documents/guard-movements//x.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "private trailing slash",
+    "ref": "movement-documents/guard-movements/",
+    "kind": "invalid"
+  },
+  {
+    "name": "trailing space",
+    "ref": "movement-documents/guard-movements/s/u/a.jpg ",
+    "kind": "invalid"
+  },
+  {
+    "name": "leading space",
+    "ref": " movement-documents/guard-movements/s/u/a.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "legacy trailing space",
+    "ref": "https://h.supabase.co/storage/v1/object/public/photos/guard-movements/u/x.jpg ",
+    "kind": "invalid"
+  },
+  {
+    "name": "query",
+    "ref": "https://h.supabase.co/storage/v1/object/public/photos/guard-movements/u/x.jpg?token=1",
+    "kind": "invalid"
+  },
+  {
+    "name": "fragment",
+    "ref": "https://h.supabase.co/storage/v1/object/public/photos/guard-movements/u/x.jpg#frag",
+    "kind": "invalid"
+  },
+  {
+    "name": "private query",
+    "ref": "movement-documents/guard-movements/s/u/a.jpg?x=1",
+    "kind": "invalid"
+  },
+  {
+    "name": "uppercase prefix",
+    "ref": "Movement-Documents/guard-movements/s/u/a.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "empty key",
+    "ref": "movement-documents/",
+    "kind": "invalid"
+  },
+  {
+    "name": "bare key",
+    "ref": "guard-movements/u/x.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "other bucket",
+    "ref": "https://h/storage/v1/object/public/videos/a.mp4",
+    "kind": "invalid"
+  },
+  {
+    "name": "backslash",
+    "ref": "movement-documents/guard-movements\\x.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "non-ASCII",
+    "ref": "movement-documents/guard-movements/é.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "newline",
+    "ref": "movement-documents/guard-movements/a\n.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "tab",
+    "ref": "movement-documents/guard-movements/a\t.jpg",
+    "kind": "invalid"
+  },
+  {
+    "name": "empty string",
+    "ref": "",
+    "kind": "empty"
+  }
+]

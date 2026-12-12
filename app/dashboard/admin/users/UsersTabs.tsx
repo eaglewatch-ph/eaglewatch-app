@@ -1,0 +1,147 @@
+// app/dashboard/admin/users/UsersTabs.tsx
+'use client'
+
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import SectionJumpBar, { type JumpSection } from './SectionJumpBar'
+import { TAP_MD } from '@/lib/ui/tap-target'
+import { cn } from '@/lib/utils'
+
+type TabKey = 'pending' | 'active'
+
+/**
+ * Splits Manage Users into two tabs so accounts that can't use the app yet are
+ * clearly separated from those that can:
+ *
+ *  - "Pending access" (default landing) — Unlinked + Pending profile. Accounts
+ *    that signed up but aren't linked to an employee, so they have no working
+ *    access. This is where the admin's triage work lives, hence it's first.
+ *  - "Active accounts" — Admin + Linked + Multiple logins. People who can sign
+ *    in and use Eaglewatch.
+ *
+ * Both panels stay mounted (the inactive one is `hidden`) so the global user
+ * search can deep-link to a section in either tab: a hash change switches to
+ * the owning tab, then scrolls the now-visible section into view.
+ */
+export default function UsersTabs({
+  pendingLabel,
+  pendingCount,
+  pendingCaption,
+  pendingSections,
+  pendingPanel,
+  activeLabel,
+  activeCount,
+  activeCaption,
+  activeSections,
+  activePanel,
+  anchorTab,
+  focusRowId = null,
+}: {
+  pendingLabel: string
+  pendingCount: number
+  pendingCaption: string
+  pendingSections: JumpSection[]
+  pendingPanel: ReactNode
+  activeLabel: string
+  activeCount: number
+  activeCaption: string
+  activeSections: JumpSection[]
+  activePanel: ReactNode
+  /** anchor id → owning tab, so a hash deep-link selects the right tab first. */
+  anchorTab: Record<string, TabKey>
+  /** An account row the page was opened for (?login=): a bare section hash then scrolls to that row, not just the section. */
+  focusRowId?: string | null
+}) {
+  const [tab, setTab] = useState<TabKey>('pending')
+  const [scrollTarget, setScrollTarget] = useState<string | null>(null)
+  // The notice's row (focusRowId) is the scroll target once, on arrival; later bare-section hashes (the global search) go to their section.
+  const rowTargetDone = useRef<string | null>(null)
+
+  // Deep-link support: when the URL hash points at a section (set by the global
+  // search or a shared link), select the owning tab and queue a scroll. Runs on
+  // mount and on every subsequent hashchange.
+  useEffect(() => {
+    function syncFromHash() {
+      const id = decodeURIComponent(window.location.hash.slice(1))
+      if (!id) return
+      // '<section>/<profileId>' targets one account row inside a section.
+      const owner = anchorTab[id.split('/')[0]]
+      if (owner) setTab(owner)
+      setScrollTarget(focusRowId && rowTargetDone.current !== focusRowId && !id.includes('/') ? `${id}/${focusRowId}` : id)
+    }
+    syncFromHash()
+    window.addEventListener('hashchange', syncFromHash)
+    return () => window.removeEventListener('hashchange', syncFromHash)
+  }, [anchorTab, focusRowId])
+
+  // Scroll AFTER the tab switch is committed (the target lives in a panel that
+  // was `hidden` until this render), so scrollIntoView has a laid-out element.
+  useEffect(() => {
+    if (!scrollTarget) return
+    const [sectionId, profileId] = scrollTarget.split('/')
+    // The row exists twice (table + phone card); take the one that is laid out.
+    const rowEl = profileId
+      ? Array.from(document.querySelectorAll<HTMLElement>(`[data-account-row="${CSS.escape(profileId)}"]`)).find((n) => n.offsetParent !== null)
+      : undefined
+    const el = rowEl ?? document.getElementById(sectionId)
+    if (el) {
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      // A row has no scroll margin (the section does): centre it so the sticky toolbar cannot cover it.
+      el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: rowEl ? 'center' : 'start' })
+    }
+    if (profileId && profileId === focusRowId) rowTargetDone.current = profileId
+    setScrollTarget(null)
+  }, [tab, scrollTarget, focusRowId])
+
+  const tabs: { key: TabKey; label: string; count: number }[] = [
+    { key: 'pending', label: pendingLabel, count: pendingCount },
+    { key: 'active', label: activeLabel, count: activeCount },
+  ]
+  const sections = tab === 'pending' ? pendingSections : activeSections
+  const caption = tab === 'pending' ? pendingCaption : activeCaption
+
+  return (
+    <>
+      {/* Sticky tab toolbar (replaces the old standalone jump bar's sticky
+          slot): tab buttons on top, the active tab's section chips below. */}
+      <div className="sticky top-12 z-30 -mx-4 mb-4 border-y border-gray-200 bg-white/95 px-4 py-2.5 backdrop-blur supports-[backdrop-filter]:bg-white/80 md:top-0 md:-mx-6 md:mb-6 md:px-6">
+        <div role="tablist" aria-label="User account groups" className="flex flex-wrap items-center gap-2">
+          {tabs.map((t) => {
+            const isActive = tab === t.key
+            return (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setTab(t.key)}
+                className={cn(TAP_MD, `inline-flex items-center gap-2 rounded-lg border px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                  isActive
+                    ? 'border-blue-300 bg-blue-50 text-blue-700'
+                    : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'
+                }`)}
+              >
+                {t.label}
+                <span
+                  className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                    isActive ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-500'
+                  }`}
+                >
+                  {t.count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+        <p className="mt-2 text-xs text-gray-500">{caption}</p>
+        <div className="mt-2">
+          <SectionJumpBar sections={sections} embedded />
+        </div>
+      </div>
+
+      {/* Both panels stay mounted; the inactive one is hidden so cross-tab
+          search deep-links still resolve their target element. */}
+      <div hidden={tab !== 'pending'}>{pendingPanel}</div>
+      <div hidden={tab !== 'active'}>{activePanel}</div>
+    </>
+  )
+}

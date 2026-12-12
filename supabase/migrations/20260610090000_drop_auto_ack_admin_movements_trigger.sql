@@ -1,0 +1,38 @@
+-- ============================================================================
+-- Drop enforce_admin_movement_acked() — the auto-acknowledge BEFORE-INSERT
+-- trigger on guard_movement_reports (added 20260524000000_auto_ack_admin_movements).
+--
+-- WHY IT WAS REMOVED
+-- ------------------
+-- The trigger promoted any admin-submitted INSERT landing on review_status
+-- 'pending' straight to 'acknowledged' (stamping reviewer_id / reviewed_at),
+-- but it deliberately did NOT touch applied_to_status and could not flip
+-- employees.status. Its comment assumed "any downstream 'needs sync' worker
+-- will pick the row up" — but no such worker exists.
+--
+-- Concrete failure (reported 2026-06-09): an admin filing a leave from the
+-- supervisors-portal Manpower Roster goes through submitMovement(audience=
+-- 'supervisor'), which intentionally inserts review_status='pending' and
+-- DEFERS the employees.status flip to a later admin acknowledge (transitionMovement).
+-- This trigger silently flipped that row to 'acknowledged' at the DB layer, so
+-- the deferred acknowledge never happened: the movement showed
+-- "Acknowledged · Sick Leave" while the guard stayed status='on_duty' and kept
+-- appearing On Duty on the roster. applied_to_status was left FALSE forever.
+--
+-- THE REPLACEMENT
+-- ---------------
+-- The auto-acknowledge intent now lives in the app layer (lib/movements/submit.ts):
+-- the immediate-apply path is gated on the *filer's* admin role (rbacGate.access.isAdmin,
+-- the same 'admin' role bit this trigger checked) rather than the portal audience.
+-- An admin filing from any portal now acknowledges AND runs the full apply
+-- (employees.status flip + applied_to_status=TRUE + prior_status snapshot, and
+-- the type-specific lifecycle that keeps RBTD pending) in one place. A real
+-- supervisor's submission correctly stays pending for admin review.
+--
+-- Raw-SQL writers (seed scripts, one-off manual fixes) must now set
+-- review_status explicitly — acceptable, since those are controlled and rare,
+-- and a backstop that corrupts state is worse than none.
+-- ============================================================================
+
+DROP TRIGGER IF EXISTS enforce_admin_movement_acked_tr ON public.guard_movement_reports;
+DROP FUNCTION IF EXISTS public.enforce_admin_movement_acked();

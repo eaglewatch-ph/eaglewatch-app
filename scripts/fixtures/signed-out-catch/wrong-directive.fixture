@@ -1,0 +1,7 @@
+'use server'
+import { failedText } from '@/lib/ui/failure-text'
+
+// A server action's own text is server-side: the same catch that fails the client scan is out of scope here.
+export async function save() {
+  try { await write() } catch (e) { return { error: failedText('Save') } }
+}

@@ -1,0 +1,102 @@
+[
+ {
+  "input": "",
+  "expected": ""
+ },
+ {
+  "input": "   ",
+  "expected": ""
+ },
+ {
+  "input": "Globe Telecom, Inc.",
+  "expected": "globe telecom"
+ },
+ {
+  "input": "globe telecom",
+  "expected": "globe telecom"
+ },
+ {
+  "input": "  ACME   Co.  ",
+  "expected": "acme"
+ },
+ {
+  "input": "Allied Security Services",
+  "expected": "allied security services"
+ },
+ {
+  "input": "Allied Security",
+  "expected": "allied security"
+ },
+ {
+  "input": "Smith & Sons Ltd.",
+  "expected": "smith sons"
+ },
+ {
+  "input": "Inc",
+  "expected": ""
+ },
+ {
+  "input": "Co. Company LLC",
+  "expected": ""
+ },
+ {
+  "input": "co-op Corporation",
+  "expected": "op"
+ },
+ {
+  "input": "coinc incorporated",
+  "expected": "coinc"
+ },
+ {
+  "input": "A1-B2 Limited",
+  "expected": "a1 b2"
+ },
+ {
+  "input": "Caf\u00e9 \u00d1and\u00fa Corp",
+  "expected": "cafe nandu"
+ },
+ {
+  "input": "Cafe\u0301 N\u0303andu\u0301 Corp",
+  "expected": "cafe nandu"
+ },
+ {
+  "input": "Zo\u00eb\u2019s Co",
+  "expected": "zoe s"
+ },
+ {
+  "input": "\u0130stanbul Ltd",
+  "expected": "istanbul"
+ },
+ {
+  "input": "Stra\u00dfe Inc",
+  "expected": "stra e"
+ },
+ {
+  "input": "\uff21\uff22\uff23 Holdings",
+  "expected": "holdings"
+ },
+ {
+  "input": "Mc Donalds",
+  "expected": "mc donalds"
+ },
+ {
+  "input": "McDonald\u2019s",
+  "expected": "mcdonald s"
+ },
+ {
+  "input": "Tab\tNew\nLine Inc",
+  "expected": "tab new line"
+ },
+ {
+  "input": "pgTAP WL co 1",
+  "expected": "pgtap wl 1"
+ },
+ {
+  "input": "pgTAP WL Co 1 Inc.",
+  "expected": "pgtap wl 1"
+ },
+ {
+  "input": "\u212a Corp",
+  "expected": "k"
+ }
+]

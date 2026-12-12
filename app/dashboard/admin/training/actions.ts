@@ -1,0 +1,976 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { requireAdminSectionEdit, requireSectionEdit, requireSectionView } from '@/lib/admin-rbac/require'
+import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
+import { parseQuestionImport } from '@/lib/training/question-import'
+import { validateModuleForPublish } from '@/lib/training/module-validation'
+import { audioExt, buildAudioPath, ALLOWED_AUDIO_EXTS } from '@/lib/training/audio-upload'
+import { reopenModule } from '@/lib/training/reopen'
+import { userFacingDbError } from '@/lib/supabase/user-facing-error'
+import { buildCadenceRowPayload, type CadenceRow } from '@/lib/training/cadence-write'
+import { POSITION_ORDER, type Position } from '@/lib/allowance/types'
+import type { LessonType, ModuleStatus, TrainingExamQuestion } from '@/types/training'
+import { isUuid, logId } from '@/lib/uuid'
+
+// Caller-supplied ids reach failure logs only when they are real uuids; anything else could be a pasted email or note.
+
+type Result<T = undefined> = { ok: true; data?: T } | { ok: false; error: string }
+const ROUTE = '/dashboard/admin/training'
+// No revalidatePath in these writes: every caller router.refresh()es on success
+// and after any attempt that may have written (returned partial failure or a
+// rejected call), and a revalidatePath in an action makes its response carry a
+// second full render of the route. Kept: forceRetakeModule (its caller does not
+// refresh on success) and createCurriculum (its caller only pushes, and on Next 16
+// a push-only caller shows stale data on Back unless the action revalidated).
+
+/** The DB CHECK training_modules_refresher_value_chk requires interval value+unit to be set
+ *  or cleared TOGETHER (value ≥ 1). Validate the pair before writing so the admin gets a
+ *  clear message instead of a raw Postgres constraint error. */
+function validateInterval(value: number | null | undefined, unit: 'months' | 'days' | null | undefined): string | null {
+  const hasValue = value !== null && value !== undefined
+  const hasUnit = unit !== null && unit !== undefined
+  if (hasValue !== hasUnit) return 'Set both a refresher interval number and a unit, or leave both blank.'
+  if (hasValue && (!Number.isInteger(value) || (value as number) < 1)) return 'The refresher interval must be a whole number of at least 1.'
+  return null
+}
+
+const MAX_VIDEO_URL_LENGTH = 2000
+
+/** A lesson's video link must be an absolute http(s) URL (the lesson player embeds YouTube links and offers any other as
+ *  an "open in a new tab" link). Returns the normalised URL, or a fixed message for the admin. */
+function parseVideoUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
+  const url = (raw ?? '').trim()
+  if (!url) return { ok: false, error: 'Paste the video link first.' }
+  if (url.length > MAX_VIDEO_URL_LENGTH) return { ok: false, error: 'That video link is too long.' }
+  let parsed: URL
+  try { parsed = new URL(url) } catch { return { ok: false, error: 'That does not look like a link. Paste the full video address, starting with https://' } }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { ok: false, error: 'The video link must start with https:// or http://' }
+  }
+  // Store the normalised absolute form: `https:example.com/v` passes the check above but would open relative to the app page as typed.
+  if (parsed.href.length > MAX_VIDEO_URL_LENGTH) return { ok: false, error: 'That video link is too long.' }
+  return { ok: true, url: parsed.href }
+}
+
+export async function createModule(input: {
+  curriculumId: string; title: string; isRequired: boolean
+  refresherValue?: number | null; refresherUnit?: 'months' | 'days' | null; refresherScope?: 'full' | 'exam_only'
+  contentLanguage: string; notebooklmUrl: string | null
+}): Promise<Result<{ id: string }>> {
+  const g = await requireAdminSectionEdit('training', 'create training modules'); if (!g.ok) return g
+  if (!input.title.trim()) return { ok: false, error: 'Title is required.' }
+  const ivErr = validateInterval(input.refresherValue, input.refresherUnit)
+  if (ivErr) return { ok: false, error: ivErr }
+  const admin: any = createAdminClient()
+  const { data: maxRow } = await admin.from('training_modules')
+    .select('position').eq('curriculum_id', input.curriculumId)
+    .order('position', { ascending: false }).limit(1).maybeSingle()
+  const position = (maxRow?.position ?? -1) + 1
+  const { data, error } = await admin.from('training_modules').insert({
+    curriculum_id: input.curriculumId, title: input.title.trim(), is_required: input.isRequired,
+    refresher_interval_value: input.refresherValue ?? null,
+    refresher_interval_unit: input.refresherUnit ?? null,
+    refresher_scope: input.refresherScope ?? 'full',
+    content_language: input.contentLanguage,
+    notebooklm_url: input.notebooklmUrl, position,
+  }).select('id').single()
+  if (error) {
+    console.error('[training] create module failed', { curriculumId: logId(input.curriculumId), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not create the module. Please try again.') }
+  }
+  return { ok: true, data: { id: data.id } }
+}
+
+export async function updateModule(id: string, patch: {
+  title?: string; isRequired?: boolean
+  refresherValue?: number | null; refresherUnit?: 'months' | 'days' | null; refresherScope?: 'full' | 'exam_only'
+  contentLanguage?: string; notebooklmUrl?: string | null
+}): Promise<Result> {
+  const g = await requireAdminSectionEdit('training', 'edit training modules'); if (!g.ok) return g
+  const admin: any = createAdminClient()
+  if (patch.title !== undefined && !patch.title.trim()) return { ok: false, error: 'Title is required.' }
+  const row: Record<string, unknown> = {}
+  if (patch.refresherValue !== undefined || patch.refresherUnit !== undefined) {
+    const ivErr = validateInterval(patch.refresherValue, patch.refresherUnit)
+    if (ivErr) return { ok: false, error: ivErr }
+  }
+  if (patch.title !== undefined) row.title = patch.title.trim()
+  if (patch.isRequired !== undefined) row.is_required = patch.isRequired
+  if (patch.refresherValue !== undefined) row.refresher_interval_value = patch.refresherValue
+  if (patch.refresherUnit !== undefined) row.refresher_interval_unit = patch.refresherUnit
+  if (patch.refresherScope !== undefined) row.refresher_scope = patch.refresherScope
+  if (patch.contentLanguage !== undefined) row.content_language = patch.contentLanguage
+  if (patch.notebooklmUrl !== undefined) row.notebooklm_url = patch.notebooklmUrl
+  if (Object.keys(row).length === 0) return { ok: true }
+  const { error } = await admin.from('training_modules').update(row).eq('id', id)
+  if (error) {
+    console.error('[training] update module failed', { moduleId: logId(id), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not save the module. Please try again.') }
+  }
+  return { ok: true }
+}
+
+/**
+ * Admin force-retake: reopen a published module's CURRENT completed cycle for every guard who
+ * is currently certified on it (optionally narrowed to one detachment), so they must re-certify.
+ *
+ * - `contentUpdate:true` bumps training_modules.version FIRST — that invalidates every guard's
+ *   acknowledgement for the module (acks are version-gated), forcing a fresh signature even for
+ *   exam_only scope. Use when the module content changed.
+ * - `contentUpdate:false` ("cohort") reopens without a version bump — existing signatures stand;
+ *   guards redo lessons/exam per the module's refresher_scope.
+ *
+ * Soft: reopen flips the curriculum enrollment back to in_progress but never gates duty.
+ * Audited. Rate-limited (training_force_retake) because it fans out across many guards.
+ */
+export async function forceRetakeModule(moduleId: string, opts: {
+  contentUpdate: boolean; detachmentId?: string | null
+}): Promise<Result<{ count: number; failures: number }>> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('training_force_retake', `user:${user.id}`, { userId: user.id, resourceType: 'training_force_retake' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_force_retake').message }
+
+  const admin: any = createAdminClient()
+  const { data: mod } = await admin.from('training_modules')
+    .select('id, status, version').eq('id', moduleId).maybeSingle()
+  if (!mod || mod.status !== 'published') return { ok: false, error: 'Only a published module can be force-retaken.' }
+
+  // (1) enumerate currently-certified guards (live cycle, completed), optionally per detachment.
+  //     Done BEFORE the version bump so an enumeration error can't leave acks invalidated with
+  //     zero reopens (the bump is app-wide and irreversible-by-this-action). The target set is
+  //     unaffected by version, so order is otherwise immaterial.
+  let q = admin.from('training_module_completions')
+    .select('employee_id, employees!inner(detachment_id)')
+    .eq('module_id', moduleId).is('superseded_at', null).not('completed_at', 'is', null)
+  if (opts.detachmentId) q = q.eq('employees.detachment_id', opts.detachmentId)
+  const { data: targets, error: tErr } = await q
+  if (tErr) {
+    console.error('[training] force retake list failed', { moduleId: logId(moduleId), code: tErr.code })
+    return { ok: false, error: userFacingDbError(tErr, 'Could not look up who to re-open the module for. Please try again.') }
+  }
+  const employeeIds = [...new Set(((targets ?? []) as any[]).map((r) => r.employee_id))]
+
+  // (2) content-update → bump version (invalidates acks app-wide for this module).
+  if (opts.contentUpdate) {
+    const { error: vErr } = await admin.from('training_modules')
+      .update({ version: (mod.version ?? 1) + 1 }).eq('id', moduleId)
+    if (vErr) {
+      console.error('[training] bump module version failed', { moduleId: logId(moduleId), code: vErr.code })
+      return { ok: false, error: userFacingDbError(vErr, 'Could not bump the module version, so nobody was re-opened. Please try again.') }
+    }
+  }
+
+  // (3) reopen each. reopenModule is idempotent + no-ops on a not-complete guard.
+  // Sequential fan-out — training cohorts are small. The training_force_retake rate-limit
+  // gates repeat CALLS, not this per-guard loop, so a hypothetical org-wide module would
+  // need batching here.
+  let count = 0, failures = 0
+  for (const employeeId of employeeIds) {
+    const res = await reopenModule(admin, employeeId, moduleId, { source: 'recert' })
+    if (res.ok) count++; else failures++
+  }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({
+    action: 'training.module.force_retake',
+    resourceType: 'training_modules', resourceId: moduleId,
+    metadata: { content_update: opts.contentUpdate, detachment_id: opts.detachmentId ?? null, reopened: count, failures },
+  })
+
+  revalidatePath(ROUTE)
+  return { ok: true, data: { count, failures } }
+}
+
+export async function addLesson(input: {
+  moduleId: string; type: LessonType; title: string
+  videoUrl?: string | null; audioPath?: string | null; guideMarkdown?: string | null
+  ackText?: string | null; ackRequiresSignature?: boolean; estMinutes?: number | null
+}): Promise<Result<{ id: string }>> {
+  const g = await requireAdminSectionEdit('training', 'add training lessons'); if (!g.ok) return g
+  if (!input.title.trim()) return { ok: false, error: 'Lesson title is required.' }
+  // Same link check as setLessonVideoUrl; a blank link stays allowed (the lesson row offers "Add link" later).
+  let videoUrl = input.videoUrl ?? null
+  if (input.type === 'video' && videoUrl !== null) {
+    if (videoUrl.trim()) {
+      const parsed = parseVideoUrl(videoUrl)
+      if (!parsed.ok) return parsed
+      videoUrl = parsed.url
+    } else videoUrl = null
+  }
+  const admin: any = createAdminClient()
+  const { data: maxRow } = await admin.from('training_lessons')
+    .select('position').eq('module_id', input.moduleId)
+    .order('position', { ascending: false }).limit(1).maybeSingle()
+  const position = (maxRow?.position ?? -1) + 1
+  const { data, error } = await admin.from('training_lessons').insert({
+    module_id: input.moduleId, type: input.type, title: input.title.trim(), position,
+    is_primary_modality: input.type === 'audio',
+    video_url: videoUrl, audio_path: input.audioPath ?? null,
+    guide_markdown: input.guideMarkdown ?? null, ack_text: input.ackText ?? null,
+    ack_requires_signature: input.ackRequiresSignature ?? false, est_minutes: input.estMinutes ?? null,
+  }).select('id').single()
+  if (error) {
+    console.error('[training] add lesson failed', { moduleId: logId(input.moduleId), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not add the lesson. Please try again.') }
+  }
+  return { ok: true, data: { id: data.id } }
+}
+
+export async function deleteLesson(id: string): Promise<Result> {
+  const g = await requireAdminSectionEdit('training', 'delete training lessons'); if (!g.ok) return g
+  const admin: any = createAdminClient()
+  const { error } = await admin.from('training_lessons').delete().eq('id', id)
+  if (error) {
+    console.error('[training] delete lesson failed', { lessonId: logId(id), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not delete the lesson. Please try again.') }
+  }
+  return { ok: true }
+}
+
+/**
+ * Mint a one-time signed URL the browser uses to upload an audio file DIRECTLY
+ * to Storage (bypassing the Vercel server-action body cap, so large NotebookLM
+ * Audio Overviews work). The extension is re-validated server-side.
+ */
+export async function createAudioUploadUrl(input: {
+  moduleId: string; lessonId: string; fileName: string
+}): Promise<Result<{ path: string; token: string }>> {
+  const g = await requireAdminSectionEdit('training', 'upload lesson audio'); if (!g.ok) return g
+  const ext = audioExt(input.fileName)
+  if (!ext || !(ALLOWED_AUDIO_EXTS as readonly string[]).includes(ext)) {
+    return { ok: false, error: `Unsupported audio type. Use ${ALLOWED_AUDIO_EXTS.join(', ')}.` }
+  }
+  // The ids go straight into the storage key: a non-uuid one could carry a typed note into a Storage error message.
+  if (!isUuid(input.moduleId) || !isUuid(input.lessonId)) {
+    return { ok: false, error: 'Could not start the upload. Refresh the page and try again.' }
+  }
+  const path = buildAudioPath(input.moduleId, input.lessonId, input.fileName)
+  const admin: any = createAdminClient()
+  const { data, error } = await admin.storage.from('training-content')
+    .createSignedUploadUrl(path, { upsert: true })
+  if (error || !data?.token) {
+    console.error('[training] audio upload url failed', { moduleId: logId(input.moduleId), lessonId: logId(input.lessonId), name: error?.name, statusCode: error?.statusCode })
+    return { ok: false, error: userFacingDbError(error, 'Could not start the upload. Please try again.') }
+  }
+  return { ok: true, data: { path: data.path ?? path, token: data.token } }
+}
+
+/** Save the uploaded object's path onto the lesson. */
+export async function setLessonAudio(input: { lessonId: string; audioPath: string }): Promise<Result> {
+  const g = await requireAdminSectionEdit('training', 'attach lesson audio'); if (!g.ok) return g
+  const admin: any = createAdminClient()
+  const { error } = await admin.from('training_lessons')
+    .update({ audio_path: input.audioPath }).eq('id', input.lessonId)
+  if (error) {
+    console.error('[training] attach lesson audio failed', { lessonId: logId(input.lessonId), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not attach the audio to the lesson. Please try again.') }
+  }
+  return { ok: true }
+}
+
+/** Change the video link of an existing video lesson. */
+export async function setLessonVideoUrl(input: { lessonId: string; videoUrl: string }): Promise<Result> {
+  const g = await requireAdminSectionEdit('training', 'change lesson video links'); if (!g.ok) return g
+  const parsed = parseVideoUrl(input.videoUrl)
+  if (!parsed.ok) return parsed
+  const admin: any = createAdminClient()
+  const { data, error } = await admin.from('training_lessons')
+    .update({ video_url: parsed.url }).eq('id', input.lessonId).eq('type', 'video').select('id').maybeSingle()
+  if (error) return { ok: false, error: userFacingDbError(error, 'Could not save the video link. Please try again.') }
+  if (!data) return { ok: false, error: 'That video lesson no longer exists. Refresh the page.' }
+  return { ok: true }
+}
+
+/** 1-hour signed playback URL for an admin to preview a lesson's audio (drafts included). A READ:
+ *  Training VIEW (plus the admin role) is enough, like the module list that shows the Preview button. */
+export async function getLessonAudioSignedUrl(lessonId: string): Promise<Result<{ url: string }>> {
+  const g = await requireSectionView('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Only admins can preview lesson audio' }
+  const admin: any = createAdminClient()
+  const { data: lesson } = await admin.from('training_lessons')
+    .select('audio_path').eq('id', lessonId).maybeSingle()
+  if (!lesson?.audio_path) return { ok: false, error: 'No audio on this lesson yet.' }
+  const { data, error } = await admin.storage.from('training-content')
+    .createSignedUrl(lesson.audio_path, 3600)
+  if (error) console.error('[training] could not sign the lesson audio link', { lessonId: logId(lessonId), name: error.name, statusCode: error.statusCode })
+  if (error || !data?.signedUrl) return { ok: false, error: userFacingDbError(error, 'Could not load audio. Please try again.') }
+  return { ok: true, data: { url: data.signedUrl } }
+}
+
+/** Upsert the module's exam config, then REPLACE its question bank from a pasted block. */
+export async function importExam(input: {
+  moduleId: string; passPct: number; drawCount: number; attemptsBeforeAlert: number
+  timeLimitSeconds: number | null; showAnswersPolicy: 'after_pass' | 'always' | 'never'
+  rawQuestions: string
+}): Promise<Result<{ imported: number }>> {
+  const g = await requireAdminSectionEdit('training', 'import exam questions'); if (!g.ok) return g
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('default_server_action', `user:${user.id}`,
+    { userId: user.id, resourceType: 'training_exam_import' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'default_server_action').message }
+
+  const parsed = parseQuestionImport(input.rawQuestions)
+  if (parsed.errors.length) return { ok: false, error: parsed.errors.join(' ') }
+  if (parsed.questions.length === 0) return { ok: false, error: 'No questions found in the pasted text.' }
+
+  const admin: any = createAdminClient()
+  const { data: exam, error: exErr } = await admin.from('training_exams').upsert({
+    module_id: input.moduleId, pass_pct: input.passPct, draw_count: input.drawCount,
+    attempts_before_alert: input.attemptsBeforeAlert, time_limit_seconds: input.timeLimitSeconds,
+    show_answers_policy: input.showAnswersPolicy,
+  }, { onConflict: 'module_id' }).select('id').single()
+  if (exErr) {
+    console.error('[training] import exam save failed', { moduleId: logId(input.moduleId), code: exErr.code })
+    return { ok: false, error: userFacingDbError(exErr, 'Could not save the exam settings. Please try again.') }
+  }
+
+  // Replace the bank: delete then insert. Not wrapped in a transaction (supabase-js
+  // has no client-side transaction API) — if the insert fails the old questions are
+  // already cleared, so surface that clearly. The questions passed parseQuestionImport
+  // before reaching here, so the window is narrow; an RPC-wrapped replace is a Plan 2/3
+  // follow-up. Re-importing recovers the bank.
+  await admin.from('training_exam_questions').delete().eq('exam_id', exam.id)
+  const rows = parsed.questions.map((q, i) => ({
+    exam_id: exam.id, position: i, stem: q.stem, options: q.options,
+    correct_key: q.correctKey, explanation: q.explanation ?? null, hint: q.hint ?? null,
+  }))
+  const { error: insErr } = await admin.from('training_exam_questions').insert(rows)
+  if (insErr) {
+    console.error('[training] import exam questions failed', { moduleId: logId(input.moduleId), code: insErr.code })
+    return { ok: false, error: userFacingDbError(insErr, 'Import failed and the previous questions were cleared — re-import to restore.') }
+  }
+
+  return { ok: true, data: { imported: rows.length } }
+}
+
+/** Toggle module status; publishing runs validateModuleForPublish first. */
+export async function setModuleStatus(id: string, status: ModuleStatus): Promise<Result> {
+  const g = await requireAdminSectionEdit('training', 'publish or unpublish training modules'); if (!g.ok) return g
+  const admin: any = createAdminClient()
+
+  if (status === 'published') {
+    const { data: m, error: mErr } = await admin.from('training_modules')
+      .select('is_required').eq('id', id).single()
+    if (mErr) {
+      console.error('[training] read module for publish failed', { moduleId: logId(id), code: mErr.code })
+      return { ok: false, error: userFacingDbError(mErr, 'Could not check the module before publishing. Please try again.') }
+    }
+    if (!m) return { ok: false, error: 'Module not found.' }
+    const { count: lessonCount } = await admin.from('training_lessons')
+      .select('id', { count: 'exact', head: true }).eq('module_id', id)
+    // "required acknowledgement" means a lesson that actually requires a signature
+    const { count: ackCount } = await admin.from('training_lessons')
+      .select('id', { count: 'exact', head: true })
+      .eq('module_id', id).eq('type', 'acknowledgement').eq('ack_requires_signature', true)
+    const { data: exam } = await admin.from('training_exams')
+      .select('id, draw_count, pass_pct').eq('module_id', id).maybeSingle()
+    let questionCount = 0
+    if (exam) {
+      const { count } = await admin.from('training_exam_questions')
+        .select('id', { count: 'exact', head: true }).eq('exam_id', exam.id).eq('active', true)
+      questionCount = count ?? 0
+    }
+    const v = validateModuleForPublish({
+      lessonCount: lessonCount ?? 0, hasExam: Boolean(exam), questionCount,
+      drawCount: exam?.draw_count ?? 10, passPct: exam?.pass_pct ?? 80,
+      isRequired: Boolean(m?.is_required), hasRequiredAck: (ackCount ?? 0) > 0,
+    })
+    if (!v.ok) return { ok: false, error: v.reasons.join(' ') }
+  }
+
+  const { error } = await admin.from('training_modules').update({ status }).eq('id', id)
+  if (error) {
+    console.error('[training] set module status failed', { moduleId: logId(id), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not change the module status. Please try again.') }
+  }
+  return { ok: true }
+}
+
+/** Read back the full question bank for an exam so an admin can REVIEW it
+ *  (stem, options, correct answer, hint, explanation) before publishing — the
+ *  live draw path is unavailable for drafts and never returns correct_key.
+ *  Admin-only via requireSectionEdit; service-role read (guards have no RLS
+ *  read on training_exam_questions). */
+export async function getExamQuestions(examId: string): Promise<Result<TrainingExamQuestion[]>> {
+  const g = await requireAdminSectionEdit('training', 'view exam questions and answer keys'); if (!g.ok) return g
+  const admin: any = createAdminClient()
+  const { data, error } = await admin.from('training_exam_questions')
+    .select('id, exam_id, position, stem, options, correct_key, explanation, hint, language, active')
+    .eq('exam_id', examId).order('position', { ascending: true })
+  if (error) {
+    console.error('[training] read exam questions failed', { code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not load the exam questions. Please try again.') }
+  }
+  return { ok: true, data: (data ?? []) as TrainingExamQuestion[] }
+}
+
+export async function addCurriculumAssignment(input: {
+  curriculumId: string; detachmentId?: string | null; clientId?: string | null; position?: string | null
+}): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  const targets = [input.detachmentId, input.clientId, input.position].filter(Boolean)
+  if (targets.length !== 1) return { ok: false, error: 'Pick exactly one target (a detachment, a client, or a position).' }
+  if (input.position && !POSITION_ORDER.includes(input.position as Position))
+    return { ok: false, error: 'Unknown position.' }
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('default_server_action', `user:${user.id}`, { userId: user.id, resourceType: 'training_assignment' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'default_server_action').message }
+  const admin: any = createAdminClient()
+  const { error } = await admin.from('training_curriculum_assignments').insert({
+    curriculum_id: input.curriculumId,
+    detachment_id: input.detachmentId ?? null, client_id: input.clientId ?? null,
+    position: input.position ?? null,
+    created_by: user.id,
+  })
+  if (error) {
+    if (error.code === '23505') return { ok: false, error: 'That target is already assigned.' }
+    console.error('[training] add curriculum assignment failed', { curriculumId: logId(input.curriculumId), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not add the assignment. Please try again.') }
+  }
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.assignment.add', resourceType: 'training_curricula', resourceId: input.curriculumId, metadata: { detachment_id: input.detachmentId ?? null, client_id: input.clientId ?? null, position: input.position ?? null } })
+  return { ok: true }
+}
+
+export async function removeCurriculumAssignment(input: {
+  curriculumId: string; detachmentId?: string | null; clientId?: string | null; position?: string | null
+}): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  const targets = [input.detachmentId, input.clientId, input.position].filter(Boolean)
+  if (targets.length !== 1) return { ok: false, error: 'Pick exactly one target to remove.' }
+  const admin: any = createAdminClient()
+  let qy = admin.from('training_curriculum_assignments').delete().eq('curriculum_id', input.curriculumId)
+  qy = input.detachmentId ? qy.eq('detachment_id', input.detachmentId)
+     : input.clientId ? qy.eq('client_id', input.clientId)
+     : qy.eq('position', input.position)
+  const { error } = await qy
+  if (error) {
+    console.error('[training] remove curriculum assignment failed', { curriculumId: logId(input.curriculumId), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not remove the assignment. Please try again.') }
+  }
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.assignment.remove', resourceType: 'training_curricula', resourceId: input.curriculumId, metadata: { detachment_id: input.detachmentId ?? null, client_id: input.clientId ?? null, position: input.position ?? null } })
+  return { ok: true }
+}
+
+export async function createCurriculum(input: {
+  key: string; name: string; description: string | null; appliesTo: string; showToAll?: boolean
+}): Promise<Result<{ id: string }>> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('default_server_action', `user:${user.id}`, { userId: user.id, resourceType: 'training_curriculum_create' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'default_server_action').message }
+  const key = input.key.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_')
+  if (!key) return { ok: false, error: 'Key is required.' }
+  if (!input.name.trim()) return { ok: false, error: 'Name is required.' }
+  const admin: any = createAdminClient()
+  const { data, error } = await admin.from('training_curricula').insert({
+    key, name: input.name.trim(), description: input.description?.trim() || null,
+    applies_to: input.appliesTo, is_default: false, show_to_all: input.showToAll ?? false, active: true,
+  }).select('id').single()
+  if (error) {
+    if (error.code === '23505') return { ok: false, error: 'A curriculum with that key already exists.' }
+    console.error('[training] create curriculum failed', { code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not create the curriculum. Please try again.') }
+  }
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.curriculum.create', resourceType: 'training_curricula', resourceId: data.id, metadata: { key, name: input.name.trim(), applies_to: input.appliesTo, show_to_all: input.showToAll ?? false } })
+  revalidatePath(ROUTE)
+  return { ok: true, data: { id: data.id } }
+}
+
+/** Rename / re-describe a curriculum. (Key, applies_to and show_to_all are
+ *  structural — set at creation, not editable here.) */
+export async function updateCurriculum(id: string, patch: {
+  name?: string; description?: string | null
+}): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('default_server_action', `user:${user.id}`, { userId: user.id, resourceType: 'training_curriculum_update' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'default_server_action').message }
+  if (patch.name !== undefined && !patch.name.trim()) return { ok: false, error: 'Name is required.' }
+  const row: Record<string, unknown> = {}
+  if (patch.name !== undefined) row.name = patch.name.trim()
+  if (patch.description !== undefined) row.description = patch.description?.trim() || null
+  if (Object.keys(row).length === 0) return { ok: true }
+  const admin: any = createAdminClient()
+  const { error } = await admin.from('training_curricula').update(row).eq('id', id)
+  if (error) {
+    console.error('[training] update curriculum failed', { curriculumId: logId(id), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not save the curriculum. Please try again.') }
+  }
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.curriculum.update', resourceType: 'training_curricula', resourceId: id, metadata: row })
+  return { ok: true }
+}
+
+/** Toggle the app-wide training completion gate mode.
+ *  Admin-only: requireSectionEdit is permissive for non-admins (invariant #17),
+ *  so we re-check isAdmin explicitly before this privileged settings write. */
+export async function setTrainingGateMode(mode: 'off' | 'soft' | 'hard'): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  if (mode !== 'off' && mode !== 'soft' && mode !== 'hard') {
+    return { ok: false, error: 'Invalid gate mode.' }
+  }
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+
+  const limit = await gate('training_gate_settings', `user:${user.id}`, {
+    userId: user.id, resourceType: 'training_gate_mode',
+  })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
+
+  const admin: any = createAdminClient()
+  const { data: prevRow } = await admin
+    .from('app_settings').select('value').eq('key', 'training.gate_mode').maybeSingle()
+  const previous = prevRow?.value ?? 'soft'
+
+  const { error } = await admin.from('app_settings').upsert(
+    { key: 'training.gate_mode', value: mode, updated_at: new Date().toISOString() },
+    { onConflict: 'key' },
+  )
+  if (error) {
+    console.error('[training] save gate mode failed', { code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not save the training gate setting. Please try again.') }
+  }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({
+    action: 'training.gate_mode.change',
+    resourceType: 'app_settings',
+    resourceId: 'training.gate_mode',
+    metadata: { before: previous, after: mode },
+  })
+
+  return { ok: true }
+}
+
+/** Retro-enforcement mode (off|soft|hard). Same admin + rate-limit + audit as setTrainingGateMode. */
+export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard'): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  if (mode !== 'off' && mode !== 'soft' && mode !== 'hard') return { ok: false, error: 'Invalid mode.' }
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_mode' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
+
+  const admin: any = createAdminClient()
+  const { data: prev } = await admin.from('app_settings').select('value').eq('key', 'training.retro_enforcement_mode').maybeSingle()
+  const { error } = await admin.from('app_settings').upsert(
+    { key: 'training.retro_enforcement_mode', value: mode, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  if (error) {
+    console.error('[training] save retro mode failed', { code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not save the retroactive enforcement setting. Please try again.') }
+  }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.retro_enforcement.change', resourceType: 'app_settings', resourceId: 'training.retro_enforcement_mode', metadata: { before: prev?.value ?? 'soft', after: mode } })
+  return { ok: true }
+}
+
+/** Mark a curriculum enforced / not enforced. */
+export async function setCurriculumRetroEnforced(curriculumId: string, enabled: boolean): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  if (!curriculumId) return { ok: false, error: 'Missing curriculum.' }
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_enforced' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
+
+  const admin: any = createAdminClient()
+  const { error } = await admin.from('training_curricula').update({ retro_enforced: enabled }).eq('id', curriculumId)
+  if (error) {
+    console.error('[training] save curriculum retro flag failed', { curriculumId: logId(curriculumId), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not save the retroactive enforcement setting for this curriculum. Please try again.') }
+  }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.curriculum_retro_enforced.change', resourceType: 'training_curricula', resourceId: curriculumId, metadata: { enabled } })
+  return { ok: true }
+}
+
+/** Grace days before a hard retro lock engages (0–365). */
+export async function setRetroGraceDays(days: number): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  if (!Number.isInteger(days) || days < 0 || days > 365) return { ok: false, error: 'Grace must be a whole number of days (0–365).' }
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_grace' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
+
+  const admin: any = createAdminClient()
+  const { data: prev } = await admin.from('app_settings').select('value').eq('key', 'training.retro_grace_days').maybeSingle()
+  const { error } = await admin.from('app_settings').upsert(
+    { key: 'training.retro_grace_days', value: String(days), updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  if (error) {
+    console.error('[training] save retro grace days failed', { code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not save the grace period. Please try again.') }
+  }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.retro_grace_days.change', resourceType: 'app_settings', resourceId: 'training.retro_grace_days', metadata: { before: prev?.value ?? '14', after: String(days) } })
+  return { ok: true }
+}
+
+/** Owner-tunable "due soon" window: how many days before a refresher's due date it starts
+ *  showing/nudging as due_soon. Drives BOTH the recert sweep (guard + supervisor nudges) and
+ *  the portal badge + admin lenses, so they always agree (app-setting
+ *  `training.refresher_due_soon_days`, clamped 1–365). Mirrors setRetroGraceDays. */
+export async function setRefresherDueSoonDays(days: number): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  if (!Number.isInteger(days) || days < 1 || days > 365) return { ok: false, error: 'The reminder window must be a whole number of days (1–365).' }
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_refresher_due_soon' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
+
+  const admin: any = createAdminClient()
+  const { data: prev } = await admin.from('app_settings').select('value').eq('key', 'training.refresher_due_soon_days').maybeSingle()
+  const { error } = await admin.from('app_settings').upsert(
+    { key: 'training.refresher_due_soon_days', value: String(days), updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  if (error) {
+    console.error('[training] save refresher due-soon days failed', { code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not save the refresher reminder window. Please try again.') }
+  }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.refresher_due_soon_days.change', resourceType: 'app_settings', resourceId: 'training.refresher_due_soon_days', metadata: { before: prev?.value ?? '14', after: String(days) } })
+  return { ok: true }
+}
+
+/** Add a (curriculum, detachment) exemption. */
+export async function addRetroExemption(curriculumId: string, detachmentId: string, reason: string | null): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  if (!curriculumId || !detachmentId) return { ok: false, error: 'Pick both a curriculum and a detachment.' }
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_exemption' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
+
+  const admin: any = createAdminClient()
+  const { error } = await admin.from('training_retro_exemptions').upsert(
+    { curriculum_id: curriculumId, detachment_id: detachmentId, reason: reason?.trim() || null, created_by: user.id },
+    { onConflict: 'curriculum_id,detachment_id' })
+  if (error) {
+    console.error('[training] add retro exemption failed', { curriculumId: logId(curriculumId), detachmentId: logId(detachmentId), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not add the exemption. Please try again.') }
+  }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.retro_exemption.add', resourceType: 'training_retro_exemptions', resourceId: `${curriculumId}:${detachmentId}`, metadata: { curriculumId, detachmentId, reason: reason?.trim() || null } })
+  return { ok: true }
+}
+
+/** Remove an exemption by id. */
+export async function removeRetroExemption(id: string): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  if (!id) return { ok: false, error: 'Missing exemption.' }
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_exemption' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
+
+  const admin: any = createAdminClient()
+  const { data: row } = await admin.from('training_retro_exemptions').select('curriculum_id, detachment_id').eq('id', id).maybeSingle()
+  const { error } = await admin.from('training_retro_exemptions').delete().eq('id', id)
+  if (error) {
+    console.error('[training] remove retro exemption failed', { code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not remove the exemption. Please try again.') }
+  }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.retro_exemption.remove', resourceType: 'training_retro_exemptions', resourceId: id, metadata: { curriculumId: row?.curriculum_id ?? null, detachmentId: row?.detachment_id ?? null } })
+  return { ok: true }
+}
+
+// ── Cadence overrides (PR6a track-level + PR6b per-module / never / bulk) ─────────────
+// Unique key: (curriculum_id, module_id, detachment_id, client_id) nulls-not-distinct.
+// "Upsert" = find existing matching row, then update or insert.
+
+async function writeCadenceRow(admin: any, row: CadenceRow): Promise<{ ok: true } | { ok: false; error: string }> {
+  let q = admin.from('training_cadence_overrides').select('id').eq('curriculum_id', row.curriculum_id)
+  q = row.module_id ? q.eq('module_id', row.module_id) : q.is('module_id', null)
+  // row is pre-validated by buildCadenceRowPayload: exactly one of detachment_id/client_id is non-null
+  q = row.detachment_id
+    ? q.eq('detachment_id', row.detachment_id).is('client_id', null)
+    : q.eq('client_id', row.client_id).is('detachment_id', null)
+  const { data: existing } = await q.maybeSingle()
+  const { error } = existing
+    ? await admin.from('training_cadence_overrides').update(row).eq('id', existing.id)
+    : await admin.from('training_cadence_overrides').insert(row)
+  if (error) {
+    console.error('[training] write cadence override failed', { curriculumId: logId(row.curriculum_id), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not save the cadence override. Please try again.') }
+  }
+  return { ok: true }
+}
+
+async function deleteCadenceRow(
+  admin: any,
+  key: { curriculumId: string; moduleId: string | null; detachmentId?: string | null; clientId?: string | null },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  // Guard against a silent no-op: a `.eq('client_id', null)` becomes `client_id = NULL` (never true).
+  if (!key.detachmentId && !key.clientId) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
+  let q = admin.from('training_cadence_overrides').delete().eq('curriculum_id', key.curriculumId)
+  q = key.moduleId ? q.eq('module_id', key.moduleId) : q.is('module_id', null)
+  q = key.detachmentId
+    ? q.eq('detachment_id', key.detachmentId).is('client_id', null)
+    : q.eq('client_id', key.clientId).is('detachment_id', null)
+  const { error } = await q
+  if (error) {
+    console.error('[training] clear cadence override failed', { curriculumId: logId(key.curriculumId), code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not clear the cadence override. Please try again.') }
+  }
+  return { ok: true }
+}
+
+/** Auth + rate-limit shared by every cadence write. Returns the admin client or an error. */
+async function guardCadenceWrite(): Promise<{ ok: true; admin: any } | { ok: false; error: string }> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('default_server_action', `user:${user.id}`, { userId: user.id, resourceType: 'training_cadence_override' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'default_server_action').message }
+  return { ok: true, admin: createAdminClient() }
+}
+
+/** Track-level cadence override (whole track, module_id null) for a client OR detachment.
+ *  PR6b: now mode-aware ('interval' | 'never'). */
+export async function setAssignmentCadence(input: {
+  curriculumId: string
+  detachmentId?: string | null
+  clientId?: string | null
+  mode?: 'interval' | 'never'
+  value?: number | null
+  unit?: 'months' | 'days' | null
+}): Promise<Result> {
+  const g = await guardCadenceWrite(); if (!g.ok) return g
+  const payload = buildCadenceRowPayload({ ...input, moduleId: null, mode: input.mode ?? 'interval' })
+  if (!payload.ok) return payload
+  const w = await writeCadenceRow(g.admin, payload.row)
+  if (!w.ok) return w
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({
+    action: 'training.cadence.set', resourceType: 'training_curricula', resourceId: input.curriculumId,
+    metadata: { detachment_id: input.detachmentId ?? null, client_id: input.clientId ?? null, module_id: null, mode: payload.row.mode, value: payload.row.refresher_interval_value, unit: payload.row.refresher_interval_unit },
+  })
+  return { ok: true }
+}
+
+/** Remove the track-level cadence override (reverts to module defaults). */
+export async function clearAssignmentCadence(input: {
+  curriculumId: string
+  detachmentId?: string | null
+  clientId?: string | null
+}): Promise<Result> {
+  const g = await guardCadenceWrite(); if (!g.ok) return g
+  const hasDet = !!input.detachmentId, hasClient = !!input.clientId
+  if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
+  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: null, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null })
+  if (!d.ok) return d
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({
+    action: 'training.cadence.clear', resourceType: 'training_curricula', resourceId: input.curriculumId,
+    metadata: { detachment_id: input.detachmentId ?? null, client_id: input.clientId ?? null, module_id: null },
+  })
+  return { ok: true }
+}
+
+/** Per-module cadence override (module_id set) for a client OR detachment. Beats track-level
+ *  at the same target via the resolver's precedence. */
+export async function setModuleCadence(input: {
+  curriculumId: string
+  moduleId: string
+  detachmentId?: string | null
+  clientId?: string | null
+  mode?: 'interval' | 'never'
+  value?: number | null
+  unit?: 'months' | 'days' | null
+}): Promise<Result> {
+  const g = await guardCadenceWrite(); if (!g.ok) return g
+  if (!input.moduleId) return { ok: false, error: 'Pick a module.' }
+  const payload = buildCadenceRowPayload({ ...input, mode: input.mode ?? 'interval' })
+  if (!payload.ok) return payload
+  const w = await writeCadenceRow(g.admin, payload.row)
+  if (!w.ok) return w
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({
+    action: 'training.cadence.module.set', resourceType: 'training_curricula', resourceId: input.curriculumId,
+    metadata: { detachment_id: input.detachmentId ?? null, client_id: input.clientId ?? null, module_id: input.moduleId, mode: payload.row.mode, value: payload.row.refresher_interval_value, unit: payload.row.refresher_interval_unit },
+  })
+  return { ok: true }
+}
+
+/** Remove a per-module cadence override. */
+export async function clearModuleCadence(input: {
+  curriculumId: string
+  moduleId: string
+  detachmentId?: string | null
+  clientId?: string | null
+}): Promise<Result> {
+  const g = await guardCadenceWrite(); if (!g.ok) return g
+  if (!input.moduleId) return { ok: false, error: 'Pick a module.' }
+  const hasDet = !!input.detachmentId, hasClient = !!input.clientId
+  if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
+  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: input.moduleId, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null })
+  if (!d.ok) return d
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({
+    action: 'training.cadence.module.clear', resourceType: 'training_curricula', resourceId: input.curriculumId,
+    metadata: { detachment_id: input.detachmentId ?? null, client_id: input.clientId ?? null, module_id: input.moduleId },
+  })
+  return { ok: true }
+}
+
+/** Dry-run: how the proposed cadence would land on the matched cohort's live completions.
+ *  No writes. Backs the §6.2 preview confirm step. */
+export async function previewCadenceImpact(input: {
+  curriculumId: string
+  moduleId?: string | null
+  detachmentId?: string | null
+  clientId?: string | null
+  mode: 'interval' | 'never'
+  value?: number | null
+  unit?: 'months' | 'days' | null
+}): Promise<Result<{ affectedGuards: number; dueNow: number; overdueNow: number }>> {
+  const g = await guardCadenceWrite(); if (!g.ok) return g
+  const hasDet = !!input.detachmentId, hasClient = !!input.clientId
+  if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
+
+  let proposed: { value: number; unit: 'months' | 'days' } | null = null
+  if (input.mode === 'interval') {
+    const ivErr = validateInterval(input.value ?? null, input.unit ?? null)
+    if (ivErr) return { ok: false, error: ivErr }
+    if (input.value == null || input.unit == null) return { ok: false, error: 'Set both a refresher interval number and a unit.' }
+    proposed = { value: input.value, unit: input.unit }
+  }
+
+  const { loadCohortCompletions } = await import('@/lib/training/recert-admin')
+  const { summarizeCadenceImpact } = await import('@/lib/training/cadence-preview')
+  const { getRefresherDueSoonDays } = await import('@/lib/training/settings')
+  const [completions, dueSoonDays] = await Promise.all([
+    loadCohortCompletions(g.admin, {
+      curriculumId: input.curriculumId, moduleId: input.moduleId ?? null,
+      detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null,
+    }),
+    getRefresherDueSoonDays(g.admin),
+  ])
+  return { ok: true, data: summarizeCadenceImpact(completions, proposed, Date.now(), dueSoonDays) }
+}
+
+/** Apply one cadence to many targets at once (track-level when moduleId is null, else per-module).
+ *  Validates every target first (all-or-nothing on bad input), writes each, then ONE audit event. */
+export async function bulkSetCadence(input: {
+  curriculumId: string
+  moduleId?: string | null
+  targets: { detachmentId?: string | null; clientId?: string | null }[]
+  mode: 'interval' | 'never'
+  value?: number | null
+  unit?: 'months' | 'days' | null
+}): Promise<Result<{ count: number }>> {
+  const g = await guardCadenceWrite(); if (!g.ok) return g
+  if (!input.targets || input.targets.length === 0) return { ok: false, error: 'Pick at least one target.' }
+
+  // Validate & shape every row up front — reject the whole batch on any bad input.
+  const rows: CadenceRow[] = []
+  for (const t of input.targets) {
+    const payload = buildCadenceRowPayload({
+      curriculumId: input.curriculumId, moduleId: input.moduleId ?? null,
+      detachmentId: t.detachmentId ?? null, clientId: t.clientId ?? null,
+      mode: input.mode, value: input.value ?? null, unit: input.unit ?? null,
+    })
+    if (!payload.ok) return payload
+    rows.push(payload.row)
+  }
+
+  let count = 0
+  for (const row of rows) {
+    const w = await writeCadenceRow(g.admin, row)
+    if (!w.ok) return { ok: false, error: w.error }
+    count++
+  }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({
+    action: 'training.cadence.bulk_set', resourceType: 'training_curricula', resourceId: input.curriculumId,
+    metadata: {
+      module_id: input.moduleId ?? null, mode: input.mode, value: input.value ?? null, unit: input.unit ?? null,
+      target_count: count,
+      targets: input.targets.map((t) => ({ detachment_id: t.detachmentId ?? null, client_id: t.clientId ?? null })),
+    },
+  })
+  return { ok: true, data: { count } }
+}
+
+/** Schedule (or clear) an automatic soft→hard flip. Pass null to clear. */
+export async function setRetroScheduledHardAt(iso: string | null): Promise<Result> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  if (iso !== null) {
+    const t = Date.parse(iso)
+    if (Number.isNaN(t)) return { ok: false, error: 'Invalid date.' }
+  }
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: 'Not authenticated.' }
+  const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_schedule' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
+
+  const admin: any = createAdminClient()
+  const { data: prev } = await admin.from('app_settings').select('value').eq('key', 'training.retro_enforcement_scheduled_hard_at').maybeSingle()
+  const { error } = await admin.from('app_settings').upsert(
+    { key: 'training.retro_enforcement_scheduled_hard_at', value: iso ?? '', updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  if (error) {
+    console.error('[training] save retro hard-enforcement date failed', { code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not save the hard-enforcement date. Please try again.') }
+  }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.retro_scheduled_hard_at.change', resourceType: 'app_settings', resourceId: 'training.retro_enforcement_scheduled_hard_at', metadata: { before: prev?.value ?? null, after: iso } })
+  return { ok: true }
+}

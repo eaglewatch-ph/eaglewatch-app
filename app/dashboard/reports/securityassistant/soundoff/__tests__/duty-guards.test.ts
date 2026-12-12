@@ -1,0 +1,220 @@
+// The sound-off duty guards added after JO Ruperto's split duty (2026-10-07):
+// a Start filed minutes after an End asks first, and an edit records what it
+// actually changed.
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { fakeSupabase } from '@/lib/soundoff/__tests__/fake-supabase'
+import { fakeWith, so, uid } from '@/__tests__/lib/sa-payroll/corrections/fake-admin'
+
+let fake = fakeSupabase({ tables: {} })
+const audit = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const softDelete = vi.hoisted(() => vi.fn())
+const adminGate = vi.hoisted(() => vi.fn())
+const mergeAdmin = vi.hoisted(() => ({ client: null as unknown, rpc: vi.fn() }))
+
+vi.mock('next/navigation', () => ({
+  redirect: (url: string) => { throw Object.assign(new Error('NEXT_REDIRECT'), { digest: `NEXT_REDIRECT;${url}` }) },
+}))
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => fake.client }))
+vi.mock('@/lib/auth', () => ({
+  requireUser: async () => ({ id: 'u1' }),
+  findEmployeeIdForUserRead: async (supabase: unknown, userId: string) => ({ employeeId: await (await import('@/lib/auth')).findEmployeeIdForUser(supabase, userId), readFailed: false }), findEmployeeIdForUser: async () => 'sa1',
+}))
+vi.mock('@/lib/rate-limit/wrap', () => ({
+  gate: async () => ({ allowed: true }),
+  rateLimitError: () => ({ message: 'rate limited' }),
+}))
+vi.mock('@/lib/audit-log', () => ({
+  logAuditEvent: audit,
+  AUDIT_ACTIONS: { soundoff: { create: 'c', edit: 'e', day_off_blocked: 'b' }, sa_soundoff: { merge_split_duty: 'm' } },
+}))
+vi.mock('@/app/dashboard/admin/reports-trash/actions', () => ({ softDeleteSoundoffs: softDelete }))
+vi.mock('@/lib/admin-rbac/require', () => ({ requireAdminSectionEdit: adminGate }))
+vi.mock('@/lib/supabase/admin', () => ({ hasAdminClient: () => true, createAdminClient: () => mergeAdmin.client }))
+// updateSASoundoff's canonical read + engine verdict has its own suites (guard-prepare.test.ts, edit-guarded.test.ts); here the verdict is "fine".
+vi.mock('@/lib/sa-payroll/corrections/guard-prepare', () => ({ prepareGuardedChange: async () => ({ ok: true, fingerprint: 'fp', ts: [] }) }))
+vi.mock('@/lib/sa-payroll/submitted-window', async (orig) => ({
+  ...(await orig<typeof import('@/lib/sa-payroll/submitted-window')>()),
+  loadSubmittedWindows: async () => ({ ok: true, windows: [] }),
+}))
+
+import { mergeSplitSaDuty, submitSASoundoff, updateSASoundoff } from '../actions'
+
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString()
+
+function startForm(confirm = false) {
+  const fd = new FormData()
+  fd.set('entry_type', 'start')
+  fd.set('shift', 'DS')
+  fd.set('photo_url', 'https://example.test/p.jpg')
+  fd.set('latitude', '15.8')
+  fd.set('longitude', '120.4')
+  if (confirm) fd.set('confirm_quick_restart', '1')
+  return fd
+}
+
+// sa_soundoffs selects: latest Start, the End after it (findOpenSaStart), then
+// the duplicate check; insert succeeds.
+function setupClosedDuty(endMinutesAgo: number) {
+  const start = { id: 's1', submitted_at: minutesAgo(600), shift: 'DS' }
+  const end = { id: 'e1', submitted_at: minutesAgo(endMinutesAgo), shift: 'DS' }
+  fake = fakeSupabase({
+    tables: { sa_soundoffs: { select: [{ data: start }, { data: end }, { data: null }], insert: { error: null } } },
+  })
+  return end
+}
+
+beforeEach(() => {
+  audit.mockClear()
+  softDelete.mockReset()
+  mergeAdmin.rpc.mockReset()
+  adminGate.mockReset().mockResolvedValue({ ok: true, access: { userId: 'admin1', isAdmin: true } })
+})
+
+describe('submitSASoundoff — Start minutes after an End', () => {
+  it('asks first instead of starting a second duty (no insert)', async () => {
+    const end = setupClosedDuty(1)
+    const res = await submitSASoundoff({}, startForm())
+    expect(res).toEqual({ quick_restart: { id: 'e1', submitted_at: end.submitted_at, shift: 'DS', minutes: 1 } })
+    expect(fake.calls.some((c) => c.op === 'insert')).toBe(false)
+  })
+
+  it('files the Start once the SA confirms', async () => {
+    setupClosedDuty(1)
+    await expect(submitSASoundoff({}, startForm(true))).rejects.toMatchObject({
+      digest: expect.stringContaining('flash=sa_soundoff_submitted'),
+    })
+    expect(fake.calls.filter((c) => c.op === 'insert')).toHaveLength(1)
+  })
+
+  it('does not ask once the window has passed', async () => {
+    setupClosedDuty(16)
+    await expect(submitSASoundoff({}, startForm())).rejects.toMatchObject({
+      digest: expect.stringContaining('flash=sa_soundoff_submitted'),
+    })
+  })
+})
+
+describe('updateSASoundoff — the audit row says what changed', () => {
+  // The write is the service-role RPC edit_sa_soundoff_guarded; `saved` is the STORED row it returns as `after` (null = echo the submitted values).
+  function setupEdit(saved: Record<string, unknown> | null = null) {
+    fake = fakeSupabase({
+      tables: {
+        sa_soundoffs: {
+          select: {
+            data: {
+              id: 'r1', submitted_by: 'u1', status: 'on_duty', sa_id: 'sa1', type: 'start',
+              submitted_at: minutesAgo(60), shift: 'DS', cities: ['Tarlac'],
+            },
+          },
+        },
+        profiles: { select: { data: { roles: [] } } },
+      },
+    })
+    mergeAdmin.client = {
+      // loadOwnEmployeeIds: the user is employee sa1
+      from: () => ({ select: () => ({ or: async () => ({ data: [{ id: 'sa1' }], error: null }) }) }),
+      rpc: async () => ({ data: { status: 'edited', windows: [], before: {}, ...(saved ? { after: saved } : { after: undefined }) }, error: null }),
+    }
+  }
+
+  it('logs only the changed fields, with before and after', async () => {
+    setupEdit()
+    const fd = new FormData()
+    fd.set('id', 'r1')
+    fd.set('version', 'v-1')
+    fd.set('entry_type', 'end')
+    fd.set('shift', 'DS')
+    fd.append('cities', 'Tarlac')
+    await expect(updateSASoundoff({}, fd)).rejects.toMatchObject({ digest: expect.stringContaining('flash=saved') })
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'e',
+      resourceId: 'r1',
+      metadata: { sa: true, changed: ['type'], before: { type: 'start' }, after: { type: 'end' } },
+    }))
+  })
+
+  it('diffs against the stored row (the trigger canonicalised the city), not the submitted one', async () => {
+    setupEdit({ status: 'on_duty', type: 'start', shift: 'DS', cities: ['Tarlac'] })
+    const fd = new FormData()
+    fd.set('id', 'r1')
+    fd.set('version', 'v-1')
+    fd.set('entry_type', 'start')
+    fd.set('shift', 'DS')
+    fd.append('cities', 'Tarlac City') // an alias the trigger maps back to Tarlac
+    await expect(updateSASoundoff({}, fd)).rejects.toMatchObject({ digest: expect.stringContaining('flash=saved') })
+    expect(audit.mock.calls[0][0].metadata).toEqual({ sa: true, changed: [], before: {}, after: {} })
+  })
+
+  it('logs an empty change list for a save that changed nothing', async () => {
+    setupEdit()
+    const fd = new FormData()
+    fd.set('id', 'r1')
+    fd.set('version', 'v-1')
+    fd.set('entry_type', 'start')
+    fd.set('shift', 'DS')
+    fd.append('cities', 'Tarlac')
+    await expect(updateSASoundoff({}, fd)).rejects.toMatchObject({ digest: expect.stringContaining('flash=saved') })
+    expect(audit.mock.calls[0][0].metadata).toEqual({ sa: true, changed: [], before: {}, after: {} })
+  })
+})
+
+describe('mergeSplitSaDuty', () => {
+  // The 10-07 shape in a seeded period (May 2026): Start, End, Start 25 s later, End. The write is the guarded RPC (all-or-nothing),
+  // faked here; the full behaviour matrix (windows, fingerprint, ambiguity, strict reads) is in
+  // __tests__/app/dashboard/reports/securityassistant/soundoff/merge-split-duty.test.ts.
+  const S1 = () => so(1, 'start', '2026-05-05T21:58:43Z')
+  const E1 = () => so(2, 'end', '2026-05-06T07:09:06Z')
+  const S2 = () => so(3, 'start', '2026-05-06T07:09:31Z')
+  const E2 = () => so(4, 'end', '2026-05-06T10:24:03Z')
+  type Row = Record<string, unknown>
+  function setupTimeline(rows: Row[] = [S1(), E1(), S2(), E2()], commit: (rows: Row[], ids: string[]) => void = (rs, ids) => { for (const r of rs) if (ids.includes(r.id as string)) { r.deleted_at = 'x'; r.deleted_by = 'admin1' } }) {
+    const admin = fakeWith(rows, { tables: { employees: [] } })
+    mergeAdmin.rpc.mockImplementation(async (_fn: string, a: { p_ids: string[] }) => {
+      commit(rows, a.p_ids)
+      return { data: { status: 'trashed', count: a.p_ids.length, windows: [{ start: '2026-05-01', end: '2026-05-15' }] }, error: null }
+    })
+    mergeAdmin.client = { ...(admin.client as object), rpc: mergeAdmin.rpc }
+    return admin
+  }
+
+  it('trashes the End between and the second Start through the guarded RPC, and audits the merge', async () => {
+    setupTimeline()
+    expect(await mergeSplitSaDuty(uid(3))).toEqual({ ok: true, merged: 2 })
+    expect(mergeAdmin.rpc).toHaveBeenCalledTimes(1)
+    expect(mergeAdmin.rpc.mock.calls[0][0]).toBe('trash_sa_soundoffs_guarded')
+    expect(mergeAdmin.rpc.mock.calls[0][1]).toMatchObject({ p_ids: [uid(2), uid(3)] })
+    expect(softDelete).not.toHaveBeenCalled()
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'm',
+      resourceId: uid(3),
+      metadata: expect.objectContaining({ trashed_ids: [uid(2), uid(3)], trashed: 2, previous_start_id: uid(1), merged_end_id: uid(4), verified: true }),
+    }))
+  })
+
+  it('refuses a non-admin before reading anything', async () => {
+    adminGate.mockResolvedValue({ ok: false, error: 'Only admins can merge duties' })
+    const admin = setupTimeline()
+    expect(await mergeSplitSaDuty(uid(3))).toEqual({ error: 'Only admins can merge duties' })
+    expect(admin.requests).toHaveLength(0)
+    expect(mergeAdmin.rpc).not.toHaveBeenCalled()
+    expect(softDelete).not.toHaveBeenCalled()
+  })
+
+  it('refuses when the plan does not allow it (gap too long) and trashes nothing', async () => {
+    setupTimeline([S1(), E1(), so(3, 'start', '2026-05-06T09:30:00Z'), E2()])
+    const res = await mergeSplitSaDuty(uid(3))
+    expect(res).toMatchObject({ error: expect.stringMatching(/more than 60 minutes/) })
+    expect(mergeAdmin.rpc).not.toHaveBeenCalled()
+  })
+
+  it('does not claim success when the read-back shows a different pairing (a concurrent change)', async () => {
+    // someone trashed the earlier Start meanwhile: E2 now closes nothing
+    setupTimeline(undefined, (rs, ids) => {
+      for (const r of rs) if (ids.includes(r.id as string)) { r.deleted_at = 'x'; r.deleted_by = 'admin1' }
+      rs.find((r) => r.id === uid(1))!.deleted_at = 'y'
+    })
+    expect(await mergeSplitSaDuty(uid(3))).toMatchObject({ error: expect.stringMatching(/changed at the same time/) })
+    expect(audit.mock.calls[0][0].metadata.verified).toBe(false)
+  })
+})

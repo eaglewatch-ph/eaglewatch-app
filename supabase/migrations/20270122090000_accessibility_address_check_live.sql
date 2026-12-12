@@ -1,0 +1,22 @@
+-- pipeline: apply-after-deploy
+-- 20270122090000_accessibility_address_check_live.sql
+--
+-- F6 PR 2 (Task 11): go-live. Sets accessibility_address_check_settings.live_since once, after PR 2's code is deployed. Until then the supervisor functions
+-- (confirm / flag / unflag) refuse not_live, the 7-day clock never runs and the supervisor page says "Not live yet". Applied automatically by the pipeline once
+-- this PR's merge is the deployed commit (AGENTS.md); numbered after the PR's unmarked file 20270122080000 (accessibility_address_own_case).
+-- Set once: a row that already has a date is never moved (a re-run is a no-op).
+--
+-- VERIFY AFTER APPLYING (read-only):
+--   select live_since from public.accessibility_address_check_settings;        -- not NULL, about the time of the deploy
+--
+-- ROLLBACK (owner's go only): the switch.
+--   UPDATE public.accessibility_address_check_settings SET live_since = NULL;
+--   Effect: new supervisor decisions are refused (not_live) and the overdue clock stops at once; the page says "Not live yet". Open cases stay visible on HR's panel,
+--   HR rulings and hr_decide keep working, and the submit RPC keeps protecting the address of every guard with an open case (it is keyed on the case, not on live_since).
+--   Reverting PR 2's CODE is allowed only after (1) live_since is NULL and (2) HR has ruled every open case:
+--     select count(*) from public.accessibility_address_cases where status = 'open';     -- must be 0
+--   because PR 1's guard form has no notice and no locked rendering, and its own Required check can block a guard whose restored address is partial. Until both hold,
+--   roll back by the switch only and keep PR 2's code (including the guard form) deployed. An old cached form still posts through the same submit RPC, which keeps
+--   ignoring address arguments under an open case, so it cannot change a protected address.
+
+UPDATE public.accessibility_address_check_settings SET live_since = now() WHERE live_since IS NULL;

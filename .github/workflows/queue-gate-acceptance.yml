@@ -1,0 +1,103 @@
+name: Queue gate acceptance
+
+# Proves queue-gate.yml end to end on ANY two shas without a queue: the nested reusable workflows and permissions
+# through two levels of `workflow_call` (no secrets are passed: the callees run on managed runners, lint:runner-policy), and
+# the verdict. NEVER a required check: its checks are named
+# `Acceptance / Queue gate`, `Acceptance / replay / Replay from zero`, … and never exactly `Queue gate`, so nothing it
+# reports can satisfy the queue's required context (and the merge audit refuses any required check on a queue commit whose
+# run is not a merge_group run of queue-gate.yml).
+#
+# A second job, `Acceptance / probe queue tips`, runs the real `pull_request` verdict read once (read-only, `contents: read`)
+# so the live ref listing is proven under the Actions token before merge (review R2-F2).
+#
+# Two routes:
+#   workflow_dispatch  inputs base / head / members / e2e. GitHub only dispatches a workflow file that is on the default
+#                      branch, so this serves later checks (Phase D pre-canary) on any two shas.
+#   pull_request labelled `queue-acceptance`  base = the PR's base sha, head = the PR's head sha, no members, no e2e,
+#                      force_all: replay, embed and webkit run whatever the diff (no throwaway commit needed). It lets the
+#                      PR that introduces these workflows prove them BEFORE it merges. Label a READY (non-draft) PR: the
+#                      gated workflows skip draft pull_request events.
+#
+# CAUTION (dispatch): the callees' broken-main tripwires fire on a non-PR run on main. Dispatch this on a branch, not on main,
+# or a deliberately failing acceptance run files a broken-main issue.
+# `members` (dispatch): JSON [{ "pr": 123, "head": "<40 hex>" }]; empty (the default) skips the member-failure rules and the
+# verdict says "acceptance: no members".
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Base sha of the diff that decides what is owed'
+        type: string
+        required: true
+      head:
+        description: 'The sha to test'
+        type: string
+        required: true
+      members:
+        description: 'JSON [{ "pr": 123, "head": "<40 hex>" }]; empty skips the member rules'
+        type: string
+        default: '[]'
+      e2e:
+        description: 'Also run the E2E suite'
+        type: boolean
+        default: false
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    # The caller's job name prefixes every nested check: "Acceptance / Queue gate". Never rename it to "Queue gate".
+    name: Acceptance
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.label.name == 'queue-acceptance' }}
+    # A ceiling for every nested job (queue-gate.yml and its callees).
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      statuses: read
+      issues: write
+      pull-requests: read
+    uses: ./.github/workflows/queue-gate.yml
+    with:
+      base: ${{ inputs.base || github.event.pull_request.base.sha }}
+      head: ${{ inputs.head || github.event.pull_request.head.sha }}
+      members: ${{ inputs.members || '[]' }}
+      e2e: ${{ inputs.e2e || false }}
+      force_all: ${{ github.event_name == 'pull_request' }}
+
+  probe:
+    # R2-F2: the live `pull_request` read of `Queue gate` (the paged `git/matching-refs/heads/gh-readonly-queue/` call) is
+    # otherwise only ever run against mocks before merge. This job runs the REAL script once, under the Actions token with
+    # `contents: read` only, so a systematic failure (path, token scope, output shape) shows here and not as a red
+    # `Queue gate` on every PR after merge. Never named `Queue gate`.
+    name: Acceptance / probe queue tips
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.label.name == 'queue-acceptance' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the verdict script (this workflow's own sha)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/queue-gate-verdict.mjs
+            scripts/lib/
+            scripts/pipeline/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Run the pull_request verdict against the live repo (read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+          MODE: pull_request
+          PR_HEAD_SHA: ${{ inputs.head || github.event.pull_request.head.sha }}
+          NEEDS: '{}'
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node scripts/queue-gate-verdict.mjs

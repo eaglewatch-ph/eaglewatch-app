@@ -1,0 +1,714 @@
+#!/usr/bin/env python3
+"""
+Re-seed public.employees from the 2026-07-01 guards-profiling snapshot.
+
+This is the v2 reseed (the May-28 run was v1). Two things changed in the source
+and one in policy:
+
+  * COLUMN LAYOUT changed (37 -> 53 cols, new columns inserted mid-sheet), so we
+    map every field BY HEADER NAME, never by fixed index. If a required header is
+    missing/renamed the script fails loudly instead of importing garbage.
+  * The xls "Guard Name" column is formula-only with no cached value, so xlrd /
+    pandas read it blank. Workaround (same as v1): open the .xls in Excel, Save As
+    .xlsx (forces recalc + caches values), then openpyxl data_only=True reads them.
+    The recomputed file is NOT archived in the repo: keep it outside (pass it with --sheet PATH) and delete it after the round.
+  * POLICY = "sheet is the master" (confirmed with the owner 2026-07-01 ahead of
+    the real beta). For matched guards the xls now WINS on every imported field
+    when it carries a value (server-side COALESCE(incoming, existing)); a blank
+    xls cell never nulls existing data. Carve-out: home address is never touched
+    on existing rows. DETACHMENT placement is synced from "Current Detachment"
+    (resolved here to detachment_id by a confident name match; unresolved rows
+    leave placement untouched and are listed in the report).
+
+Matching cascade (server-side, in _reseed_employees_run):
+    1) DB.guard_code == xls.current_code      -> 'direct'
+    2) DB.guard_code IN xls.prev_codes        -> 'prev_code' (promote new, archive old)
+    3) lower(DB.full_name) == lower(xls.name) -> 'name'
+    4) otherwise                              -> INSERT new
+
+Within-xls dedup (here, before staging), identical to v1:
+    - same guard_code -> 2+ distinct names  : skip entirely (data-quality issue)
+    - same name -> 2+ distinct codes        : keep highest code, absorb rest into prev_codes
+    - guard_code 'Unknown'                   : code=NULL, rely on name match
+
+Run:
+    /usr/bin/python3 scripts/reseed_employees_from_xls_2026_07_01.py --sheet PATH  # DRY RUN (default; no writes)
+    /usr/bin/python3 scripts/reseed_employees_from_xls_2026_07_01.py --sheet PATH --apply  # live apply
+
+Idempotent. The dry run reports per-field "would change" counts + sample diffs.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import sys
+import urllib.error
+import urllib.request
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+# Sheet + report locations come from --sheet / --report-dir (see reseed_sheet_args.py):
+# the HR export is never kept in the repo.
+_HERE_DIR = str(Path(__file__).resolve().parent)
+if _HERE_DIR not in sys.path:
+    sys.path.insert(0, _HERE_DIR)
+from reseed_sheet_args import add_sheet_args, require_sheet, resolve_paths, sheet_from_env  # noqa: E402
+
+# --------------------------------------------------------------------------
+# Config
+# --------------------------------------------------------------------------
+
+ROOT = Path(__file__).resolve().parent.parent
+XLSX_PATH = sheet_from_env()  # --sheet / $RESEED_SHEET (resolved in main()); NO in-repo default
+ENV_FILE = ROOT / ".env.local"
+REPORT_NAME = "2026-07-01-guard-roster-reseed-deliverable.html"
+# The report carries names, so it is written OUTSIDE the repo: --report-dir, default = the sheet's own
+# folder (set in main(); gen_ship_report_*.py sets it the same way).
+REPORT_PATH = None
+
+
+def load_env() -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not ENV_FILE.exists():
+        return out
+    for line in ENV_FILE.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.strip()] = v.strip().strip("'").strip('"')
+    return out
+
+
+# --------------------------------------------------------------------------
+# Status mapping (xls -> employees_status_check)
+# --------------------------------------------------------------------------
+
+STATUS_MAP = {
+    "awol_permament": "awol_permanent",      # typo in source
+    "awol_in_process": "awol_notice_sent",
+    "awol_verified": "awol_confirmed",
+    "deployed": "on_duty",
+}
+
+ALLOWED_STATUS = {
+    "new_guard", "for_interview", "for_ojt", "issued_assignment_order", "on_duty",
+    "borrowed", "on_sick_leave", "on_emergency_leave", "on_vacation_leave",
+    "on_maternity_leave", "on_paternity_leave", "on_201_completion_leave",
+    "on_training_leave", "on_educational_leave", "under_investigation",
+    "suspended", "awol_unverified", "awol_confirmed", "awol_notice_sent",
+    "awol_permanent", "reserve", "floating", "quarantine", "on_lockdown",
+    "no_transportation", "deceased", "dismissed", "resigned", "backout",
+    "swap_day_off", "consecutive_day_off",
+}
+
+ALLOWED_CIVIL = {"single", "married", "widowed", "separated", "divorced"}
+
+
+# --------------------------------------------------------------------------
+# Parse helpers
+# --------------------------------------------------------------------------
+
+
+def clean(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, dt.datetime):
+        return v.date().isoformat()
+    if isinstance(v, dt.date):
+        return v.isoformat()
+    s = str(v).strip()
+    return "" if s.lower() in {"none", "nan", "-"} else s
+
+
+def parse_code(raw) -> str | None:
+    s = clean(raw)
+    if not s or s.lower() == "unknown":
+        return None
+    if re.fullmatch(r"\d+\.0", s):
+        s = s.split(".")[0]
+    return s
+
+
+def parse_prev_codes_field(raw, current: str | None) -> list[str]:
+    s = clean(raw)
+    if not s:
+        return []
+    parts = [p.strip() for p in s.split(",") if p.strip() and p.strip().lower() != "unknown"]
+    parts = [p.split(".")[0] if re.fullmatch(r"\d+\.0", p) else p for p in parts]
+    return [p for p in parts if current is None or p != current]
+
+
+def parse_status(raw) -> str | None:
+    s = clean(raw).lower()
+    if not s:
+        return None
+    mapped = STATUS_MAP.get(s, s)
+    return mapped if mapped in ALLOWED_STATUS else None
+
+
+def parse_height(raw) -> tuple[int | None, int | None]:
+    s = clean(raw)
+    if not s:
+        return (None, None)
+    m = re.search(r"(\d+)\s*'\s*(\d+(?:\.\d+)?)", s)
+    if not m:
+        return (None, None)
+    try:
+        feet = int(m.group(1))
+        inches = int(round(float(m.group(2))))
+        if 0 <= feet <= 8 and 0 <= inches <= 11:
+            return (feet, inches)
+    except ValueError:
+        pass
+    return (None, None)
+
+
+_MONTHS = {m.lower(): i for i, m in enumerate(
+    ["January", "February", "March", "April", "May", "June", "July", "August",
+     "September", "October", "November", "December"], start=1)}
+
+
+def parse_date(raw) -> dt.date | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, dt.datetime):
+        return raw.date()
+    if isinstance(raw, dt.date):
+        return raw
+    s = str(raw).strip()
+    if not s or s.lower() in {"none", "nan", "-"}:
+        return None
+    try:
+        return dt.date.fromisoformat(s[:10])
+    except ValueError:
+        pass
+    m = re.match(r"([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})", s)
+    if m:
+        mon = _MONTHS.get(m.group(1).lower())
+        if mon:
+            try:
+                return dt.date(int(m.group(3)), mon, int(m.group(2)))
+            except ValueError:
+                return None
+    return None
+
+
+def parse_gender(raw) -> str | None:
+    s = clean(raw).lower()
+    return s if s in {"male", "female"} else None
+
+
+def parse_civil(raw) -> str | None:
+    s = clean(raw).lower()
+    return s if s in ALLOWED_CIVIL else None
+
+
+def parse_numeric(raw) -> float | None:
+    s = clean(raw)
+    if not s:
+        return None
+    try:
+        return float(s.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def parse_contact(latest, contact) -> str | None:
+    s = clean(latest) or clean(contact)
+    if not s:
+        return None
+    return s.split(",")[0].strip() or None
+
+
+# --------------------------------------------------------------------------
+# Detachment name resolution
+# --------------------------------------------------------------------------
+
+
+def _norm(s) -> str:
+    return re.sub(r"\s+", " ", str(s).lower().strip())
+
+
+def _strip_last_paren(s) -> str:
+    # drop only the final " (....)" group — the client suffix in the xls naming
+    # convention "<Detachment> (<Client>)". Keep internal parentheticals so
+    # "Megaworld Uptown 4 (Mega Town) (Megaworld Corporation)" stays distinct.
+    return _norm(re.sub(r"\s*\([^()]*\)\s*$", "", str(s)))
+
+
+class DetachmentResolver:
+    def __init__(self, detachments: list[dict]):
+        self.by_norm: dict[str, list[dict]] = {}
+        for d in detachments:
+            self.by_norm.setdefault(_norm(d["name"]), []).append(d)
+        self.unmatched: Counter = Counter()
+        self.matched_exact = 0
+        self.matched_strip = 0
+        self.none_or_blank = 0
+
+    def resolve(self, raw) -> str | None:
+        if raw in (None, "") or str(raw).strip().lower() == "none":
+            self.none_or_blank += 1
+            return None
+        n = _norm(raw)
+        hit = self.by_norm.get(n)
+        if hit and len(hit) == 1:
+            self.matched_exact += 1
+            return hit[0]["id"]
+        sp = _strip_last_paren(raw)
+        hit = self.by_norm.get(sp)
+        if hit and len(hit) == 1:
+            self.matched_strip += 1
+            return hit[0]["id"]
+        # ambiguous (>1) or no match -> don't guess
+        self.unmatched[str(raw)] += 1
+        return None
+
+
+# --------------------------------------------------------------------------
+# Read xls (by header name)
+# --------------------------------------------------------------------------
+
+REQUIRED_HEADERS = [
+    "Guard Name", "Guard Code", "Previous Guard Code", "Status", "Height",
+    "Birthdate", "Gender", "Civil Status", "Religion", "Contact Number",
+    "Latest Contact", "Email Address", "Current Address (complete)",
+    "Current Address (city only)", "Current Detachment", "Date Hired", "Networth",
+    "Educational Attainment", "SSS no.", "BIR TIN", "PhilHealth PIN",
+    "Date Resigned", "Date Dismissed", "Date Backed Out", "AWOL Date", "ATM Number",
+]
+
+
+def load_rows(resolver: DetachmentResolver):
+    wb = load_workbook(str(require_sheet(XLSX_PATH)), read_only=True, data_only=True)
+    s = wb.active
+    it = s.iter_rows(min_row=1, values_only=True)
+    header = next(it)
+    idx = {str(h).strip(): i for i, h in enumerate(header) if h is not None}
+
+    missing = [h for h in REQUIRED_HEADERS if h not in idx]
+    if missing:
+        raise SystemExit(f"FATAL: required header(s) missing from xls: {missing}\n"
+                         f"Headers seen: {sorted(idx)}")
+
+    def g(row, name):
+        return row[idx[name]]
+
+    rows = []
+    for r in it:
+        name = clean(g(r, "Guard Name")) or None
+        cur = parse_code(g(r, "Guard Code"))
+        prev = parse_prev_codes_field(g(r, "Previous Guard Code"), cur)
+        hf, hi = parse_height(g(r, "Height"))
+        rows.append({
+            "name": name,
+            "guard_code": cur,
+            "prev_codes": prev,
+            "status": parse_status(g(r, "Status")),
+            "birth_date": parse_date(g(r, "Birthdate")),
+            "height_feet": hf, "height_inches": hi,
+            "gender": parse_gender(g(r, "Gender")),
+            "civil_status": parse_civil(g(r, "Civil Status")),
+            "religion": clean(g(r, "Religion")) or None,
+            "educational_attainment": clean(g(r, "Educational Attainment")) or None,
+            "contact_number": parse_contact(g(r, "Latest Contact"), g(r, "Contact Number")),
+            "email": clean(g(r, "Email Address")).lower() or None,
+            "street": clean(g(r, "Current Address (complete)")) or None,
+            "city": clean(g(r, "Current Address (city only)")) or None,
+            "date_hired": parse_date(g(r, "Date Hired")),
+            "sss_number": clean(g(r, "SSS no.")) or None,
+            "bir_tin": clean(g(r, "BIR TIN")) or None,
+            "philhealth_prn": clean(g(r, "PhilHealth PIN")) or None,
+            "atm_number": clean(g(r, "ATM Number")) or None,
+            "net_worth": parse_numeric(g(r, "Networth")),
+            "detachment_id": resolver.resolve(g(r, "Current Detachment")),
+            "date_resigned": parse_date(g(r, "Date Resigned")),
+            "date_dismissed": parse_date(g(r, "Date Dismissed")),
+            "date_backed_out": parse_date(g(r, "Date Backed Out")),
+            "awol_date": parse_date(g(r, "AWOL Date")),
+        })
+    return rows
+
+
+# --------------------------------------------------------------------------
+# Within-xls dedup (identical policy to v1)
+# --------------------------------------------------------------------------
+
+
+def dedupe(rows):
+    by_code = defaultdict(list)
+    for r in rows:
+        if r["guard_code"]:
+            by_code[r["guard_code"]].append(r)
+    skipped_same_code = []
+    skip_codes = set()
+    for code, group in by_code.items():
+        distinct_names = {(r["name"] or "").lower() for r in group}
+        if len(distinct_names) > 1:
+            skip_codes.add(code)
+            skipped_same_code.extend(group)
+
+    survivors = [r for r in rows if r["guard_code"] not in skip_codes]
+
+    by_name = defaultdict(list)
+    for r in survivors:
+        if r["name"]:
+            by_name[r["name"].lower().strip()].append(r)
+    merged_same_name = []
+    drop_ids = set()
+    for name, group in by_name.items():
+        codes = [r["guard_code"] for r in group if r["guard_code"]]
+        if len(codes) > 1:
+            def code_key(c):
+                try:
+                    return int(c)
+                except (TypeError, ValueError):
+                    return -1
+            sorted_group = sorted(group, key=lambda r: code_key(r["guard_code"]), reverse=True)
+            keeper = sorted_group[0]
+            for dropped in sorted_group[1:]:
+                if dropped["guard_code"] and dropped["guard_code"] != keeper["guard_code"]:
+                    keeper["prev_codes"] = list(dict.fromkeys(
+                        keeper["prev_codes"] + [dropped["guard_code"]] + dropped["prev_codes"]
+                    ))
+                merged_same_name.append({"kept": keeper["guard_code"], "dropped": dropped["guard_code"], "name": dropped["name"]})
+                drop_ids.add(id(dropped))
+    survivors = [r for r in survivors if id(r) not in drop_ids]
+
+    return survivors, skipped_same_code, merged_same_name
+
+
+# --------------------------------------------------------------------------
+# DB
+# --------------------------------------------------------------------------
+
+
+def http_get(url: str, key: str, path: str):
+    req = urllib.request.Request(
+        f"{url}/rest/v1/{path}",
+        headers={"apikey": key, "Authorization": f"Bearer {key}", "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _row_to_json(r: dict) -> dict:
+    out: dict = {}
+    for k, v in r.items():
+        if v is None:
+            out[k] = ""
+        elif isinstance(v, dt.date):
+            out[k] = v.isoformat()
+        elif isinstance(v, list):
+            out[k] = v
+        else:
+            out[k] = v
+    return out
+
+
+def call_rpc(url: str, key: str, payload_rows: list[dict], apply: bool) -> dict:
+    body = json.dumps({"payload": payload_rows, "p_apply": apply}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{url}/rest/v1/rpc/_reseed_employees_run",
+        data=body, method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "apikey": key, "Authorization": f"Bearer {key}",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        err = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"RPC HTTP {e.code}: {err}") from None
+
+
+# --------------------------------------------------------------------------
+# Main
+# --------------------------------------------------------------------------
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    add_sheet_args(ap)
+    ap.add_argument("--apply", action="store_true", help="apply for real (default = dry run)")
+    args = ap.parse_args()
+
+    global XLSX_PATH, REPORT_PATH
+    XLSX_PATH, REPORT_PATH = resolve_paths(args.sheet, args.report_dir, REPORT_NAME)
+    env = load_env()
+    url = env.get("NEXT_PUBLIC_SUPABASE_URL", "")
+    key = env.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not url or not key:
+        print("Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in .env.local", file=sys.stderr)
+        return 1
+
+    print("Fetching detachments ...")
+    dets = http_get(url, key, "detachments?select=id,name,status&limit=5000")
+    resolver = DetachmentResolver(dets)
+    print(f"  {len(dets)} detachments")
+
+    print(f"Loading {XLSX_PATH.name} ...")
+    raw_rows = load_rows(resolver)
+    print(f"  parsed {len(raw_rows)} rows")
+    print(f"  detachment resolve: exact={resolver.matched_exact} "
+          f"strip={resolver.matched_strip} none/blank={resolver.none_or_blank} "
+          f"unmatched={sum(resolver.unmatched.values())} ({len(resolver.unmatched)} distinct names)")
+
+    rows, skipped_same_code, merged_same_name = dedupe(raw_rows)
+    print(f"  after dedup: {len(rows)}  (skipped same-code {len(skipped_same_code)}, "
+          f"merged same-name {len(merged_same_name)})")
+
+    payload = [_row_to_json(r) for r in rows]
+    body_size = sum(len(json.dumps(r)) for r in payload)
+    print(f"Payload: {len(payload)} rows, {body_size/1024:.1f} KB")
+
+    mode = "APPLY (LIVE)" if args.apply else "DRY RUN"
+    print(f"\nCalling _reseed_employees_run  [{mode}] ...")
+    result = call_rpc(url, key, payload, args.apply)
+
+    match = result.get("match", {})
+    changes = result.get("changes", {})
+    post = result.get("post") or {}
+    trans = result.get("status_transitions", [])
+    samples = result.get("samples", {})
+
+    code_supp = result.get("name_code_suppressed", 0)
+
+    print("\nMatch cascade:")
+    for k in ("direct", "prev_code", "name", "inserted"):
+        print(f"  {k:10} {match.get(k, 0)}")
+    print(f"  guard_code rewrites suppressed (name-match, invariant #16): {code_supp}")
+
+    print("\nWould change (sheet differs from DB, matched rows):")
+    order = ["status", "detachment", "detach_newly_set", "detach_moved", "gender",
+             "civil_status", "religion", "birth_date", "educational_attainment",
+             "contact_number", "email", "sss_number", "bir_tin", "philhealth_prn",
+             "atm_number", "net_worth", "start_date", "height"]
+    for k in order:
+        if k in changes:
+            print(f"  {k:22} {changes[k]}")
+
+    print("\nTop status transitions (old -> new):")
+    for t in trans[:15]:
+        print(f"  {str(t.get('from')):24} -> {str(t.get('to')):20} {t.get('n')}")
+
+    if post:
+        print("\nPost-import DB state:")
+        for k in ("total_guards", "with_detachment", "with_atm", "with_prev_codes", "with_sss", "with_gender"):
+            print(f"  {k:18} {post.get(k)}")
+
+    write_report(
+        raw_count=len(raw_rows), survivor_count=len(rows),
+        skipped_same_code=skipped_same_code, merged_same_name=merged_same_name,
+        resolver=resolver, match=match, changes=changes, trans=trans,
+        samples=samples, post=post, applied=bool(result.get("applied")),
+        code_supp=code_supp,
+    )
+    print(f"\nWrote ship report -> {REPORT_PATH}")
+    if not args.apply:
+        print("\nDRY RUN only — no rows were modified. Re-run with --apply to commit.")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# Report
+# --------------------------------------------------------------------------
+
+
+def _esc(s) -> str:
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_name,
+                 resolver: DetachmentResolver, match, changes, trans, samples, post, applied,
+                 code_supp=0):
+    css = """
+      body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+             max-width: 1000px; margin: 24px auto; padding: 0 16px; color: #1f2937; }
+      h1 { font-size: 24px; margin: 0 0 4px; }
+      h2 { font-size: 18px; margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 1px solid #e5e7eb; }
+      .sub { color: #6b7280; font-size: 13px; margin-bottom: 24px; }
+      .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0; }
+      .stat { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; }
+      .stat .lbl { font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: .04em; }
+      .stat .val { font-size: 22px; font-weight: 600; margin-top: 4px; }
+      table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+      th, td { padding: 6px 10px; border-bottom: 1px solid #f3f4f6; text-align: left; }
+      th { background: #f9fafb; font-weight: 600; }
+      .pill { display: inline-block; padding: 2px 10px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+      .pill-live { background: #d1fae5; color: #065f46; }
+      .pill-dry { background: #fef3c7; color: #92400e; }
+      .muted { color: #9ca3af; }
+      details { margin: 8px 0; }
+      summary { cursor: pointer; font-weight: 600; color: #374151; padding: 6px 0; }
+      code { background:#f3f4f6; padding:1px 5px; border-radius:4px; }
+    """
+
+    def stat(lbl, val):
+        return f'<div class="stat"><div class="lbl">{lbl}</div><div class="val">{val}</div></div>'
+
+    mode_pill = ('<span class="pill pill-live">APPLIED (LIVE)</span>' if applied
+                 else '<span class="pill pill-dry">DRY RUN — no writes</span>')
+
+    # change rows
+    change_order = [
+        ("status", "Status"), ("detachment", "Detachment (any change)"),
+        ("detach_newly_set", "…newly assigned"), ("detach_moved", "…moved"),
+        ("gender", "Gender"), ("civil_status", "Civil status"), ("religion", "Religion"),
+        ("birth_date", "Birth date"), ("educational_attainment", "Education"),
+        ("contact_number", "Contact number"), ("email", "Email"),
+        ("sss_number", "SSS"), ("bir_tin", "BIR TIN"), ("philhealth_prn", "PhilHealth"),
+        ("atm_number", "ATM"), ("net_worth", "Net worth"), ("start_date", "Start date"),
+        ("height", "Height"),
+    ]
+    change_rows = "".join(
+        f"<tr><td>{lbl}</td><td>{changes.get(k, 0)}</td></tr>" for k, lbl in change_order
+    )
+
+    trans_rows = "".join(
+        f"<tr><td>{_esc(t.get('from'))}</td><td>{_esc(t.get('to'))}</td><td>{t.get('n')}</td></tr>"
+        for t in trans
+    ) or '<tr><td colspan="3" class="muted">None.</td></tr>'
+
+    samp_stat = samples.get("status", []) if samples else []
+    samp_det = samples.get("detachment", []) if samples else []
+    samp_stat_rows = "".join(
+        f"<tr><td>{_esc(s.get('guard_code'))}</td><td>{_esc(s.get('name'))}</td>"
+        f"<td>{_esc(s.get('old'))}</td><td>{_esc(s.get('new'))}</td></tr>" for s in samp_stat
+    ) or '<tr><td colspan="4" class="muted">None.</td></tr>'
+    samp_det_rows = "".join(
+        f"<tr><td>{_esc(s.get('guard_code'))}</td><td>{_esc(s.get('name'))}</td>"
+        f"<td>{_esc(s.get('old'))}</td><td>{_esc(s.get('new'))}</td></tr>" for s in samp_det
+    ) or '<tr><td colspan="4" class="muted">None.</td></tr>'
+
+    samp_code = samples.get("code_suppressed", []) if samples else []
+    code_rows = "".join(
+        f"<tr><td>{_esc(s.get('db_code'))}</td><td>{_esc(s.get('sheet_code'))}</td><td>{_esc(s.get('name'))}</td></tr>"
+        for s in samp_code
+    ) or '<tr><td colspan="3" class="muted">None.</td></tr>'
+
+    unmatched_rows = "".join(
+        f"<tr><td>{c}</td><td>{_esc(name)}</td></tr>"
+        for name, c in resolver.unmatched.most_common()
+    ) or '<tr><td colspan="2" class="muted">None — every detachment name resolved.</td></tr>'
+
+    same_code_rows = "".join(
+        f"<tr><td>{_esc(r['guard_code'])}</td><td>{_esc(r['name'])}</td><td>{_esc(r['status'])}</td></tr>"
+        for r in skipped_same_code[:300]
+    ) or '<tr><td colspan="3" class="muted">None.</td></tr>'
+
+    merged_rows = "".join(
+        f"<tr><td>{_esc(m['kept'])}</td><td>{_esc(m['dropped'])}</td><td>{_esc(m['name'])}</td></tr>"
+        for m in merged_same_name[:300]
+    ) or '<tr><td colspan="3" class="muted">None.</td></tr>'
+
+    det_total = resolver.matched_exact + resolver.matched_strip
+    det_unmatched = sum(resolver.unmatched.values())
+
+    post_block = ""
+    if post:
+        post_block = f"""
+<h2>Post-import DB state</h2>
+<div class="grid">
+  {stat("Total guards", post.get("total_guards"))}
+  {stat("With detachment", post.get("with_detachment"))}
+  {stat("With ATM", post.get("with_atm"))}
+  {stat("With prev codes", post.get("with_prev_codes"))}
+</div>"""
+
+    html = f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>Guard Roster Reseed v2 — 2026-07-01</title>
+<style>{css}</style></head><body>
+<h1>Guard Roster Reseed v2 — Ship Report {mode_pill}</h1>
+<div class="sub">Source: {XLSX_PATH.name} &middot; Run: {dt.datetime.now().isoformat(timespec='seconds')} &middot;
+Policy: <b>sheet is the master</b> (xls wins per-field; addresses protected) &middot; detachment placement synced</div>
+
+<h2>Run summary</h2>
+<div class="grid">
+  {stat("Raw rows in xls", raw_count)}
+  {stat("After dedup", survivor_count)}
+  {stat("Skipped (same code, diff names)", len(skipped_same_code))}
+  {stat("Merged (same name, diff codes)", len(merged_same_name))}
+</div>
+
+<h2>Match cascade</h2>
+<div class="grid">
+  {stat("Matched by code", match.get("direct", 0))}
+  {stat("Matched by prev code", match.get("prev_code", 0))}
+  {stat("Matched by name", match.get("name", 0))}
+  {stat("New inserts", match.get("inserted", 0))}
+</div>
+
+<h2>Detachment sync</h2>
+<div class="grid">
+  {stat("Resolved (exact)", resolver.matched_exact)}
+  {stat("Resolved (paren-strip)", resolver.matched_strip)}
+  {stat("None / blank in sheet", resolver.none_or_blank)}
+  {stat("Unmatched (left as-is)", det_unmatched)}
+</div>
+<div class="sub">{det_total} of {det_total + det_unmatched} named placements resolved confidently
+(detachment names are unique in the DB, so no ambiguous guesses). Unmatched names below are
+detachments that don't exist in the app yet — those guards keep their current placement; add the
+detachment and re-run (idempotent) to sync them.</div>
+<details open><summary>Unmatched detachment names ({len(resolver.unmatched)} distinct, {det_unmatched} guards)</summary>
+<table><thead><tr><th>Guards</th><th>Detachment name in sheet</th></tr></thead><tbody>{unmatched_rows}</tbody></table>
+</details>
+
+<h2>What {"changed" if applied else "would change"} (sheet ≠ DB, on matched guards)</h2>
+<table><thead><tr><th>Field</th><th>Rows</th></tr></thead><tbody>{change_rows}</tbody></table>
+<div class="sub">Counts are matched guards where the sheet carries a value that differs from the current DB value.
+Under "sheet is master" these are overwritten. Home address is never in this list (protected).</div>
+
+<h2>Status transitions (old → new)</h2>
+<table><thead><tr><th>From</th><th>To</th><th>Guards</th></tr></thead><tbody>{trans_rows}</tbody></table>
+
+<h2>Suppressed guard_code rewrites <span class="pill pill-dry">invariant #16</span></h2>
+<details {"open" if code_supp else ""}><summary>{code_supp} name-matched guard(s) where the sheet carries a DIFFERENT, unclaimed code — NOT promoted.</summary>
+<div class="sub">A pure name match has no lineage proving the sheet's code is the newer one (the prev_code path, which is empty this run, would). <code>guard_code</code> is the identity key biometrics / DTR / movements reconcile against, and CLAUDE.md invariant #16 says never auto-update it from an external source. The DB code is kept; promote any of these by hand if they are genuine reapplies.</div>
+<table><thead><tr><th>DB code (kept)</th><th>Sheet code (ignored)</th><th>Name</th></tr></thead><tbody>{code_rows}</tbody></table>
+</details>
+
+<h2>Sample changes</h2>
+<details open><summary>Status — sample of {len(samp_stat)}</summary>
+<table><thead><tr><th>Code</th><th>Name</th><th>Old</th><th>New</th></tr></thead><tbody>{samp_stat_rows}</tbody></table>
+</details>
+<details open><summary>Detachment moves — sample of {len(samp_det)}</summary>
+<table><thead><tr><th>Code</th><th>Name</th><th>From</th><th>To</th></tr></thead><tbody>{samp_det_rows}</tbody></table>
+</details>
+{post_block}
+
+<h2>Skipped: same code, different names <span class="pill pill-dry">audit</span></h2>
+<details><summary>{len(skipped_same_code)} row(s) — same guard_code used by 2+ distinct names in the sheet (data-quality issue). Not written.</summary>
+<table><thead><tr><th>Guard Code</th><th>Name</th><th>Status</th></tr></thead><tbody>{same_code_rows}</tbody></table>
+</details>
+
+<h2>Merged: same name, different codes <span class="pill pill-live">reapplied</span></h2>
+<details><summary>{len(merged_same_name)} row(s) — same person under different codes. Highest code kept; lower archived in previous_guard_codes.</summary>
+<table><thead><tr><th>Kept (current)</th><th>Dropped (archived)</th><th>Name</th></tr></thead><tbody>{merged_rows}</tbody></table>
+</details>
+
+<h2>Conventions applied</h2>
+<ul>
+<li><b>Policy:</b> sheet is the master — for matched guards the xls overwrites every imported field when it has a value; a blank cell never nulls existing data.</li>
+<li><b>Home address:</b> never overwritten on existing rows (guards may have self-updated). Set on new inserts only.</li>
+<li><b>Detachment:</b> synced from "Current Detachment" via confident name match (exact, then trailing-client-paren strip). Unmatched / ambiguous left untouched.</li>
+<li><b>Columns mapped by header name</b>, not position — survives the next re-export's column shuffle.</li>
+<li><b>Status mappings:</b> <code>awol_permament→awol_permanent</code>, <code>awol_in_process→awol_notice_sent</code>, <code>awol_verified→awol_confirmed</code>, <code>deployed→on_duty</code>.</li>
+<li><b>previous_guard_codes:</b> additive union of (existing, sheet "Previous Guard Code", superseded DB code).</li>
+</ul>
+</body></html>"""
+
+    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    REPORT_PATH.write_text(html, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

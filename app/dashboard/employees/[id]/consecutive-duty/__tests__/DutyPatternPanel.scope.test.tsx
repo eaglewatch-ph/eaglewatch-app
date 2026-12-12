@@ -1,0 +1,152 @@
+import type { ReactElement } from 'react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+// Row-scoped RLS: the panel's day rows come from the SESSION client (only the viewer's own sites). Two server-only
+// all-site calculations keep reading every site through the ADMIN client, and only their RESULT reaches the page:
+//   - the streak RPC (counts include days worked elsewhere; used only to tint rows that are rendered),
+//   - the leave-window closure (a leave closes at the guard's first duty day, which may be at another site).
+// Nothing of another site (a date, a time, a detachment) may appear in the props handed to the client component.
+
+type Tables = Record<string, unknown[]>
+const state = vi.hoisted(() => ({
+  session: null as unknown,
+  admin: null as unknown,
+  sessionReads: [] as string[],
+  adminReads: [] as string[],
+  adminRpcArgs: [] as unknown[],
+}))
+
+function client(tables: Tables, reads: string[], rpcRows: unknown[] = [], rpcArgs: unknown[] = []) {
+  return {
+    from: (table: string) => {
+      reads.push(table)
+      const res = { data: tables[table] ?? [], error: null, status: 200 }
+      const chain: Record<string, unknown> = {}
+      for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'is', 'order']) chain[m] = () => chain
+      chain.range = async () => res
+      chain.then = (ok: (v: unknown) => unknown) => Promise.resolve(res).then(ok)
+      return chain
+    },
+    rpc: async (_fn: string, args: unknown) => { rpcArgs.push(args); return { data: rpcRows, error: null } },
+  }
+}
+
+vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => state.session) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => state.admin) }))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-07' }))
+
+import DutyPatternPanel from '../DutyPatternPanel'
+import DutyPatternClient, { type DutyPatternRow } from '../DutyPatternClient'
+import DeviationLoadBanner from '@/components/deviations/DeviationLoadBanner'
+
+function findElement(node: unknown, type: unknown): ReactElement | null {
+  if (!node || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    for (const n of node) { const hit = findElement(n, type); if (hit) return hit }
+    return null
+  }
+  const el = node as ReactElement<{ children?: unknown }>
+  if (el.type === type) return el
+  return findElement(el.props?.children, type)
+}
+function textOf(node: unknown): string {
+  if (node == null || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join(' ')
+  return textOf((node as ReactElement<{ children?: unknown }>).props?.children)
+}
+
+const A = 'det-A'
+const B = 'det-B'
+// In-scope (site A) day rows the session client returns after RLS; the guard also worked at site B on 2026-10-05,
+// which RLS hides from the viewer.
+const sessionTables: Tables = {
+  dtr_entries: [
+    { work_date: '2026-10-10', status: 'present', shift: 'DS', time_in: null, time_out: null, hours_rendered: 8, detachment_id: A, flag_type: null, is_extension: false, is_undertime: false },
+    { work_date: '2026-10-07', status: 'day_off', shift: null, time_in: null, time_out: null, hours_rendered: null, detachment_id: A, flag_type: null, is_extension: false, is_undertime: false },
+    { work_date: '2026-10-02', status: 'day_off', shift: null, time_in: null, time_out: null, hours_rendered: null, detachment_id: A, flag_type: null, is_extension: false, is_undertime: false },
+  ],
+  guard_movement_reports: [{ movement_type: 'on_vacation_leave', effective_date: '2026-10-01', expected_return: null, review_status: 'acknowledged' }],
+  detachments: [{ id: A, name: 'Store A' }],
+  guard_soundoffs: [],
+}
+// All-site view (admin client): the present days include the B day that closes the open-ended leave.
+const adminTables: Tables = {
+  dtr_entries: [{ work_date: '2026-10-05' }, { work_date: '2026-10-10' }],
+}
+const streakRows = [
+  { work_date: '2026-10-05', duty_streak_days: 5, off_streak_days: null }, // worked at B: not rendered
+  { work_date: '2026-10-07', duty_streak_days: null, off_streak_days: 2 },
+  { work_date: '2026-10-10', duty_streak_days: 6, off_streak_days: null },
+]
+
+async function render() {
+  const tree = await DutyPatternPanel({ guardId: 'g1', focusDate: '2026-10-07' })
+  const el = findElement(tree, DutyPatternClient)
+  expect(el).not.toBeNull()
+  return { tree, rows: (el!.props as { rows: DutyPatternRow[] }).rows }
+}
+
+beforeEach(() => {
+  state.sessionReads = []; state.adminReads = []; state.adminRpcArgs = []
+  state.session = client(sessionTables, state.sessionReads)
+  state.admin = client(adminTables, state.adminReads, streakRows, state.adminRpcArgs)
+})
+
+describe('DutyPatternPanel row scope', () => {
+  it('day rows come from the session client; the all-site duty-date read and the streak RPC use the admin client', async () => {
+    await render()
+    expect(state.sessionReads.filter((t) => t === 'dtr_entries')).toHaveLength(1) // day rows only, no unbounded duty-dates read
+    expect(state.adminReads).toEqual(['dtr_entries'])
+    expect(state.adminRpcArgs).toEqual([expect.objectContaining({ p_guard_id: 'g1' })])
+  })
+
+  it('a home guard back on duty at another site after leave is NOT leave-covered on later in-scope rows', async () => {
+    const { rows } = await render()
+    const label = (d: string) => rows.find((r) => r.workDate === d)?.statusLabel
+    expect(label('2026-10-02')).toBe('Leave-covered') // before the first duty day (the B day, 2026-10-05)
+    expect(label('2026-10-07')).toBe('day_off')        // after it: leave closed by the other-site duty day
+    expect(label('2026-10-10')).toBe('present')
+  })
+
+  it('only in-scope rendered rows are tinted by the streak output, and the streak numbers still count other sites', async () => {
+    const { rows } = await render()
+    expect(rows.map((r) => r.workDate)).toEqual(['2026-10-10', '2026-10-07', '2026-10-02'])
+    expect(rows.find((r) => r.workDate === '2026-10-10')).toMatchObject({ dutyStreak: 6, rowCls: expect.stringContaining('bg-red-100') })
+    expect(rows.find((r) => r.workDate === '2026-10-07')).toMatchObject({ offStreak: 2 })
+  })
+
+  it('no other-site date, time, detachment or leave-closing date reaches the props', async () => {
+    const { rows } = await render()
+    const json = JSON.stringify(rows)
+    expect(json).not.toContain('2026-10-05')
+    expect(json).not.toContain(B)
+    expect(rows.every((r) => r.detachmentId === A)).toBe(true)
+    // the client component receives rows + isAdmin only: no dutyDates / streak list rides along
+    const el = findElement((await DutyPatternPanel({ guardId: 'g1', focusDate: '2026-10-07' })), DutyPatternClient)
+    expect(Object.keys(el!.props as object).sort()).toEqual(['isAdmin', 'rows'])
+  })
+
+  it('the legend says streak counts include days worked at other sites that are not listed', async () => {
+    const { tree } = await render()
+    expect(textOf(tree)).toContain('Streak counts include days worked at other sites, which are not listed here.')
+  })
+
+  it('a failed all-site duty-date read is surfaced, not read as "no leave"', async () => {
+    state.admin = {
+      ...client(adminTables, state.adminReads, streakRows),
+      from: () => {
+        const res = { data: null, error: { message: 'boom' }, status: 500 }
+        const chain: Record<string, unknown> = {}
+        for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'is', 'order']) chain[m] = () => chain
+        chain.range = async () => res
+        chain.then = (ok: (v: unknown) => unknown) => Promise.resolve(res).then(ok)
+        return chain
+      },
+    }
+    const { tree } = await render()
+    const banner = findElement(tree, DeviationLoadBanner)
+    expect(banner).not.toBeNull()
+    expect((banner!.props as { failure: { sources: string[] } }).failure.sources).toContain('duty dates')
+  })
+})

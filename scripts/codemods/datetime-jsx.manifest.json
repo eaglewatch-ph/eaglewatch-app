@@ -1,0 +1,970 @@
+{
+  "base": "f6ce2e6afab17f7003c566946acb11556ffd94b5",
+  "count": 144,
+  "sites": [
+    {
+      "id": "app/(showcase)/dashboard/admin/showcase/preview/PublicPreviewPane.tsx:51:115",
+      "valueText": "new Date(payload.updatedAt)",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/detachments/DetachmentExpandedPanel.tsx:100:19",
+      "valueText": "item.createdAt",
+      "preset": "monthDay",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/detachments/[id]/DetachmentShiftAuditTimeline.tsx:98:70",
+      "valueText": "row.changed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/detachments/[id]/PendingShiftChangeRow.tsx:76:29",
+      "valueText": "requestedAt",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/detachments/[id]/ddo/DdoHistoryTable.tsx:91:43",
+      "valueText": "r.generated_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/detachments/[id]/supervisors-tab/AllowanceAuditPanel.tsx:69:19",
+      "valueText": "row.changed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/detachments/maintenance/idof-import/RunsPanel.tsx:67:47",
+      "valueText": "new Date(r.createdAt)",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/detachments/map/HeatControls.tsx:54:51",
+      "valueText": "new Date(asOf)",
+      "preset": "monthDay",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/idof/(hub)/augmentation/AugmentationExpandedPanel.tsx:225:44",
+      "valueText": "row.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/idof/(hub)/augmentation/AugmentationExpandedPanel.tsx:251:47",
+      "valueText": "row.reviewed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/idof/(hub)/augmentation/AugmentationExpandedPanel.tsx:252:49",
+      "valueText": "row.completed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/clients/idof/(hub)/augmentation/augmentation-queue-config.tsx:274:58",
+      "valueText": "r.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/cron-health/CronAlertSettings.tsx:59:64",
+      "valueText": "row.snoozedUntil",
+      "preset": "monthDay",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/cron-health/page.tsx:263:80",
+      "valueText": "r.lastCronAt",
+      "preset": "mediumSeconds",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/cron-health/page.tsx:264:80",
+      "valueText": "r.lastSuccessAt",
+      "preset": "mediumSeconds",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/cron-health/page.tsx:266:21",
+      "valueText": "lastFiredByKey.get(r.cron.key) ?? null",
+      "preset": "mediumSeconds",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/cron-health/page.tsx:307:87",
+      "valueText": "lastFailure.start_time",
+      "preset": "mediumSeconds",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/cron-health/page.tsx:341:80",
+      "valueText": "r.start_time",
+      "preset": "mediumSeconds",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/arrival-soundoffs/AoPopup.tsx:171:23",
+      "valueText": "data.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/arrival-soundoffs/AoPopup.tsx:181:25",
+      "valueText": "data.reviewed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/expiring-files/renewals/RenewalsQueueClient.tsx:598:25",
+      "valueText": "row.submittedAt",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/expiring-files/renewals/RenewalsQueueClient.tsx:658:23",
+      "valueText": "row.submittedAt",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/expiring-files/renewals/RenewalsQueueClient.tsx:927:29",
+      "valueText": "editing.submittedAt",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/GuardMovementSection.tsx:101:58",
+      "valueText": "row.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/GuardMovementSection.tsx:110:60",
+      "valueText": "row.updated_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx:607:19",
+      "valueText": "new Date(initial.rbtd_return_to_office_at)",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx:624:48",
+      "valueText": "new Date(initial.rbtd_return_to_office_at)",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/[id]/AdminEditPanel.tsx:731:57",
+      "valueText": "timestamp",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/[id]/MovementStatusHistory.tsx:68:56",
+      "valueText": "r.occurred_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/[id]/MovementTimeline.tsx:122:58",
+      "valueText": "r.changed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/[id]/MovementTimeline.tsx:134:58",
+      "valueText": "r.changed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/[id]/MovementTimeline.tsx:166:61",
+      "valueText": "r.changed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/[id]/page.tsx:103:67",
+      "valueText": "data.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/forms/rbtd/DisciplineEndorsementTab.tsx:138:25",
+      "valueText": "new Date(iasSummary.created_at)",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/guard-movement-config.tsx:461:60",
+      "valueText": "r.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/guard-movement-config.tsx:470:62",
+      "valueText": "r.updated_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/tracker/TrackerSection.tsx:488:74",
+      "valueText": "r.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/tracker/TrackerSection.tsx:497:76",
+      "valueText": "r.updated_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-request/GuardRequestExpandedPanel.tsx:117:44",
+      "valueText": "row.filed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-request/GuardRequestExpandedPanel.tsx:130:46",
+      "valueText": "row.updated_at!",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-request/guard-request-config.tsx:221:60",
+      "valueText": "r.filed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-request/guard-request-config.tsx:230:62",
+      "valueText": "r.updated_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/health/datetime/HydrationProbeCell.tsx:8:39",
+      "valueText": "iso",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/human-resources/employees/[id]/SupervisorProfileAuditTimeline.tsx:79:47",
+      "valueText": "e.changed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/human-resources/employees/[id]/documents/DocumentsTabClient.tsx:226:75",
+      "valueText": "a.changed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/human-resources/supervisors/PromotionsTab.tsx:68:61",
+      "valueText": "r.changed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/manhour/archive/ArchiveTable.tsx:307:109",
+      "valueText": "r.occurredAt",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/ReconcileQueue.tsx:486:73",
+      "valueText": "new Date(v.supervisor_responded_at)",
+      "preset": "short",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/manhour/dar/DarAuditDrawer.tsx:95:19",
+      "valueText": "new Date(e.created_at)",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/manhour/dmc/[detachment_id]/[period_code]/SingleDmcClient.tsx:173:17",
+      "valueText": "new Date(e.created_at)",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/manhour/dmc/[detachment_id]/[period_code]/SingleDmcClient.tsx:316:74",
+      "valueText": "data.signedAt",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/manhour/dmc/[detachment_id]/[period_code]/SingleDmcClient.tsx:355:85",
+      "valueText": "data.snapshotAt",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/manhour/manpower-deviation/_shared/ReadOnlyReviewBlock.tsx:41:40",
+      "valueText": "reviewedAt",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/master-lists/_shared/BranchHistoryModal.tsx:107:69",
+      "valueText": "r.changed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/non-conforming-tags/[id]/HistorySection.tsx:67:21",
+      "valueText": "r.changed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/reports/post-inspections/compliance/SubmissionDrawer.tsx:208:29",
+      "valueText": "s.filedAt",
+      "preset": "monthDay",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/reports/post-inspections/compliance/SubmissionDrawer.tsx:249:35",
+      "valueText": "detail.submission.filed_at",
+      "preset": "monthDay",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/reports/post-inspections/compliance/SubmissionDrawer.tsx:360:28",
+      "valueText": "h.createdAt",
+      "preset": "monthDay",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/reports/post-inspections/findings/FindingsClient.tsx:153:95",
+      "valueText": "r.createdAt",
+      "preset": "monthDay",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/reports/share-links/ShareLinksTable.tsx:118:85",
+      "valueText": "r.createdAt",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/reports/share-links/ShareLinksTable.tsx:119:85",
+      "valueText": "r.expiresAt",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/security/rate-limits/page.tsx:124:67",
+      "valueText": "new Date(row.lastHit)",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/settings/AiGrammarTab.tsx:192:25",
+      "valueText": "new Date(b.createdAt)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/soundoff-duplicates/DuplicatePairCard.tsx:211:15",
+      "valueText": "r.submitted_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/website-leads/configs.tsx:338:47",
+      "valueText": "row.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/website-leads/configs.tsx:372:54",
+      "valueText": "entry.at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/website-leads/configs.tsx:625:67",
+      "valueText": "r.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/website-leads/configs.tsx:731:17",
+      "valueText": "r.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/website-leads/configs.tsx:783:67",
+      "valueText": "r.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/website-leads/configs.tsx:886:17",
+      "valueText": "r.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/website-leads/trash/TrashClient.tsx:100:69",
+      "valueText": "row.leadCreatedAt",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/admin/website-leads/trash/TrashClient.tsx:112:58",
+      "valueText": "row.deletedAt",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/admin/sa-payroll/[id]/OverrideAuditTrail.tsx:33:78",
+      "valueText": "o.edited_at",
+      "preset": "monthDay",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/admin/sa-payroll/[id]/OverrideAuditTrail.tsx:34:75",
+      "valueText": "o.edited_at",
+      "preset": "monthDay",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/admin/sa-payroll/queue-config.tsx:289:67",
+      "valueText": "row.submitted_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/admin/sa-payroll/queue-config.tsx:406:71",
+      "valueText": "row.reviewed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/admin/sa-payroll/queue-config.tsx:480:27",
+      "valueText": "row.submitted_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/admin/sa-payroll/queue-config.tsx:490:46",
+      "valueText": "row.reviewed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/guard/arrival/ConfirmArrivalForm.tsx:184:53",
+      "valueText": "deadlineIso",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/SessionRow.tsx:82:48",
+      "valueText": "day_off!.submitted_at",
+      "preset": "medium",
+      "opts": {
+        "fallback": ""
+      }
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/SessionRow.tsx:84:70",
+      "valueText": "day_off!.updated_at",
+      "preset": "medium",
+      "opts": {
+        "fallback": ""
+      }
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/SessionRow.tsx:110:13",
+      "valueText": "start.submitted_at",
+      "preset": "medium",
+      "opts": {
+        "fallback": ""
+      }
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/SessionRow.tsx:112:72",
+      "valueText": "start.updated_at",
+      "preset": "medium",
+      "opts": {
+        "fallback": ""
+      }
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/SessionRow.tsx:153:13",
+      "valueText": "end.submitted_at",
+      "preset": "medium",
+      "opts": {
+        "fallback": ""
+      }
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/SessionRow.tsx:155:72",
+      "valueText": "end.updated_at",
+      "preset": "medium",
+      "opts": {
+        "fallback": ""
+      }
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/SessionRow.tsx:271:44",
+      "valueText": "leg.submitted_at",
+      "preset": "medium",
+      "opts": {
+        "fallback": ""
+      }
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/SessionRow.tsx:332:51",
+      "valueText": "day_off!.submitted_at",
+      "preset": "medium",
+      "opts": {
+        "fallback": ""
+      }
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/[id]/edit/EditGuardSoundoffForm.tsx:107:62",
+      "valueText": "submittedAt",
+      "preset": "weekdayLong",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/[id]/edit/EditGuardSoundoffForm.tsx:109:66",
+      "valueText": "updatedAt",
+      "preset": "weekdayLong",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/[id]/edit/EditGuardSoundoffForm.tsx:267:63",
+      "valueText": "a.auditedAt",
+      "preset": "weekdayLong",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/[id]/page.tsx:125:64",
+      "valueText": "record.submitted_at",
+      "preset": "weekdayLong",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/new/NewGuardSoundoffForm.tsx:877:19",
+      "valueText": "new Date(state.open_session.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/new/NewGuardSoundoffForm.tsx:906:13",
+      "valueText": "new Date(state.micro_shift.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/guard/soundoff/new/NewGuardSoundoffForm.tsx:936:13",
+      "valueText": "new Date(state.duplicate.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/guard/uir/[id]/page.tsx:45:13",
+      "valueText": "new Date(uir.incident_date)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx:441:15",
+      "valueText": "incident.created_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx:783:54",
+      "valueText": "incident.incident_date",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx:799:54",
+      "valueText": "incident.created_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx:810:56",
+      "valueText": "incident.resolved_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx:991:19",
+      "valueText": "incident.last_emailed_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/critical-incident/[id]/CriticalIncidentDetail.tsx:1055:29",
+      "valueText": "incident.last_email_recipients.shareLink.expires_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/critical-incident/stats/CiStatsDashboard.tsx:407:166",
+      "valueText": "new Date(now.generated_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/inspection/det/[id]/InspectionDetDetail.tsx:281:13",
+      "valueText": "new Date(r.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/inspection/other/[id]/page.tsx:59:11",
+      "valueText": "data.created_at",
+      "preset": "medium",
+      "opts": {
+        "hour12": false
+      }
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/mcdonalds/inspection/new/SAInspectionSPForm.tsx:204:11",
+      "valueText": "new Date(lastInspectionAt)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/payroll/SubmitRefusalPanel.tsx:29:42",
+      "valueText": "d.at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/payroll/OpenDutyCallout.tsx:21:20",
+      "valueText": "o.at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/planet-sports/inspection/det/[id]/PsDetInspectionDetail.tsx:254:13",
+      "valueText": "new Date(r.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/planet-sports/inspection/new/SAInspectionSPForm.tsx:230:11",
+      "valueText": "new Date(lastInspectionAt)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx:205:59",
+      "valueText": "entry.submitted_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx:247:59",
+      "valueText": "entry.submitted_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx:478:42",
+      "valueText": "start.submitted_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx:495:42",
+      "valueText": "end.submitted_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx:1034:23",
+      "valueText": "r.submitted_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx:1099:25",
+      "valueText": "r.submitted_at",
+      "preset": "long",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/[id]/edit/EditSASoundoffForm.tsx:55:57",
+      "valueText": "submittedAt",
+      "preset": "weekdayLong",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/[id]/page.tsx:215:15",
+      "valueText": "record.submitted_at",
+      "preset": "weekdayLong",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:337:21",
+      "valueText": "new Date(openDuty.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:392:15",
+      "valueText": "new Date(openDuty.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:579:21",
+      "valueText": "new Date(state.open_session.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:604:32",
+      "valueText": "new Date(state.day_off_open_duty.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:631:15",
+      "valueText": "new Date(state.already_ended.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/soundoff/new/NewSASoundoffForm.tsx:652:15",
+      "valueText": "new Date(state.duplicate.submitted_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/uir/UirApprovalClient.tsx:193:58",
+      "valueText": "when",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/uir/UirApprovalClient.tsx:1164:22",
+      "valueText": "r.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/uir/UirViewSheet.tsx:337:75",
+      "valueText": "attributionWhen",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/uir/[id]/page.tsx:178:13",
+      "valueText": "new Date(row.created_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/uir/stats/UirStatsDashboard.tsx:553:50",
+      "valueText": "new Date(shellResult.meta.generated_at)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:247:28",
+      "valueText": "new Date(violation.supervisor_responded_at)",
+      "preset": "numeric",
+      "opts": {}
+    },
+    {
+      "id": "app/dashboard/training/records/page.tsx:142:75",
+      "valueText": "r.at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "components/admin/profile/ProfileHeaderCard.tsx:396:15",
+      "valueText": "new Date(props.arrivalOverlay.deadline)",
+      "preset": "monthDay",
+      "opts": {}
+    },
+    {
+      "id": "components/guard-requests/records/RequestsRecordsTable.tsx:251:82",
+      "valueText": "r.filed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "components/guard-requests/records/RequestsRecordsTable.tsx:260:84",
+      "valueText": "r.updated_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "components/movements/MovementDetailsBody.tsx:322:25",
+      "valueText": "row.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "components/movements/MovementDetailsBody.tsx:335:27",
+      "valueText": "row.updated_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "components/movements/MovementDetailsBody.tsx:349:27",
+      "valueText": "row.reviewed_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "components/movements/MovementDetailsBody.tsx:832:46",
+      "valueText": "data.rbtd_return_to_office_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "components/movements/records/RecordsTable.tsx:247:72",
+      "valueText": "r.created_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "components/movements/records/RecordsTable.tsx:256:74",
+      "valueText": "r.updated_at",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "components/reports/ResolveActions.tsx:28:13",
+      "valueText": "new Date(resolvedAt)",
+      "preset": "medium",
+      "opts": {}
+    },
+    {
+      "id": "components/reports/UirSiblingsPanel.tsx:33:27",
+      "valueText": "new Date(dutyStart)",
+      "preset": "short",
+      "opts": {}
+    },
+    {
+      "id": "components/reports/dmc/SoundoffCellCard.tsx:631:57",
+      "valueText": "s.submittedAt",
+      "preset": "medium",
+      "opts": {
+        "fallback": ""
+      }
+    },
+    {
+      "id": "components/reports/dmc/SoundoffCellCard.tsx:638:59",
+      "valueText": "s.updatedAt",
+      "preset": "medium",
+      "opts": {
+        "fallback": ""
+      }
+    },
+    {
+      "id": "components/reports/inspection/DetInspectionDashboard.tsx:298:75",
+      "valueText": "r.submitted_at",
+      "preset": "medium",
+      "opts": {}
+    }
+  ],
+  "kept": [
+    {
+      "id": "app/(showcase)/dashboard/admin/showcase/ShowcaseApp.tsx:670:30",
+      "reason": "inline style with sibling content"
+    },
+    {
+      "id": "app/dashboard/admin/clients/idof/(hub)/augmentation/augmentation-queue-config.tsx:139:17",
+      "reason": "flex/grid parent with sibling content"
+    },
+    {
+      "id": "app/dashboard/admin/clients/idof/(hub)/post-proposals/proposal-queue-config.tsx:161:32",
+      "reason": "parent <> is a component"
+    },
+    {
+      "id": "app/dashboard/admin/deployment/guard-movement/tracker/TrackerSection.tsx:413:45",
+      "reason": "parent <> is a component"
+    },
+    {
+      "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/crosscheck-pdf.tsx:101:23",
+      "reason": "React-PDF file"
+    },
+    {
+      "id": "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/CriticalIncidentBanner.tsx:36:15",
+      "reason": "parent is already a <time> (no nested <time>)"
+    },
+    {
+      "id": "app/dashboard/admin/notifications/InboxClient.tsx:373:23",
+      "reason": "parent is already a <time> (no nested <time>)"
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/mcdonalds/exam-summary/ExamSummaryClient.tsx:1168:41",
+      "reason": "flex/grid parent with sibling content"
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/uir/UirViewSheet.tsx:263:47",
+      "reason": "parent <FieldRow> is a component"
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/uir/UirViewSheet.tsx:264:45",
+      "reason": "parent <FieldRow> is a component"
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx:748:21",
+      "reason": "parent <TableCell> is a component"
+    },
+    {
+      "id": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx:751:21",
+      "reason": "parent <TableCell> is a component"
+    },
+    {
+      "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:396:31",
+      "reason": "parent <> is a component"
+    },
+    {
+      "id": "components/admin/AdminNotificationBell.tsx:523:23",
+      "reason": "parent is already a <time> (no nested <time>)"
+    },
+    {
+      "id": "components/guard-requests/records/RequestsRecordsTable.tsx:419:15",
+      "reason": "parent <CardField> is a component"
+    },
+    {
+      "id": "components/reports/IncidentViewSheet.tsx:437:45",
+      "reason": "parent <FieldRow> is a component"
+    },
+    {
+      "id": "components/reports/IncidentViewSheet.tsx:438:42",
+      "reason": "parent <FieldRow> is a component"
+    },
+    {
+      "id": "components/reports/IncidentViewSheet.tsx:508:19",
+      "reason": "parent <FieldRow> is a component"
+    },
+    {
+      "id": "lib/ias/render-pdf.tsx:103:30",
+      "reason": "React-PDF file"
+    }
+  ]
+}

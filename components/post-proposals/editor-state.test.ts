@@ -1,0 +1,241 @@
+// components/post-proposals/editor-state.test.ts — no DOM usage, runs under
+// the `node` vitest project (see vitest.config.ts).
+import { describe, it, expect } from 'vitest'
+import { applyItemsToPosts } from '@/lib/post-proposals/apply-preview'
+import type { LivePost, Proposal, ProposalItem } from '@/lib/post-proposals/types'
+import { editorActions, editorReducer, initialEditorState, sameSavedContent, type EditorAction, type EditorState } from './editor-state'
+
+const live = (o: Partial<LivePost>): LivePost => ({
+  id: 'p1', post_code: 'P1', post_name: 'Lobby', display_order: 10, shift_filter: 'DS', command_role: null,
+  days_active: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'], post_type: 'permanent',
+  is_active: true, updated_at: 't0', area_id: null, ds_start: null, ds_end: null, ns_start: null, ns_end: null, ...o,
+})
+
+const item = (o: Partial<ProposalItem>): ProposalItem => ({
+  clientKey: 'k', op: 'create', post_id: null, expected_updated_at: null, sort_order: 0,
+  post_code: 'X', post_name: 'X', shift_filter: 'DS', command_role: null,
+  days_active: ['monday'], post_type: 'permanent', area_id: null, area_name: null,
+  ds_start: null, ds_end: null, ns_start: null, ns_end: null, note: null, ...o,
+})
+
+function dispatch(state: EditorState, live: LivePost[], action: EditorAction): EditorState {
+  return editorReducer(state, action, live)
+}
+
+describe('editorReducer', () => {
+  // -------------------------------------------------------------------
+  // THE CRITICAL RULE
+  // -------------------------------------------------------------------
+  it('an update item built from editing only post_name still carries the five unconditional fields (command_role, ds_start, ds_end, ns_start, ns_end) from the live post', () => {
+    const p1 = live({ id: 'p1', post_name: 'Lobby', command_role: 'dc', ds_start: '07:00', ds_end: '19:00', ns_start: null, ns_end: null, updated_at: 'v1' })
+    let state = dispatch(initialEditorState, [p1], editorActions.editRow('p1', { post_name: 'Main Lobby' }))
+
+    const built = state.items.find(i => i.clientKey === 'p1')!
+    expect(built.op).toBe('update')
+    expect(built.post_name).toBe('Main Lobby')
+    // The five unconditional fields round-trip from live even though only post_name was edited.
+    expect(built.command_role).toBe('dc')
+    expect(built.ds_start).toBe('07:00')
+    expect(built.ds_end).toBe('19:00')
+    expect(built.ns_start).toBeNull()
+    expect(built.ns_end).toBeNull()
+    expect(built.expected_updated_at).toBe('v1')
+    // The five COALESCE'd fields also carry through (correctness, not required by the DB).
+    expect(built.post_code).toBe('P1')
+    expect(built.shift_filter).toBe('DS')
+    expect(built.post_type).toBe('permanent')
+    expect(built.days_active).toEqual(p1.days_active)
+
+    // And the proof that matters: applying the item does NOT blank the live post's
+    // command_role/duty windows — this is exactly the bug the round-trip invariant prevents.
+    const after = applyItemsToPosts([p1], state.items)
+    expect(after[0].command_role).toBe('dc')
+    expect(after[0].ds_start).toBe('07:00')
+    expect(after[0].ds_end).toBe('19:00')
+    expect(after[0].post_name).toBe('Main Lobby')
+  })
+
+  // -------------------------------------------------------------------
+  // Edit-then-revert
+  // -------------------------------------------------------------------
+  it('edit-then-revert (editing every field back to its live value) drops the item entirely', () => {
+    const p1 = live({ id: 'p1', post_name: 'Lobby', command_role: 'dc', ds_start: '07:00', ds_end: '19:00' })
+    let state = dispatch(initialEditorState, [p1], editorActions.editRow('p1', { post_name: 'Renamed' }))
+    expect(state.items).toHaveLength(1)
+
+    state = dispatch(state, [p1], editorActions.editRow('p1', { post_name: 'Lobby' }))
+    expect(state.items).toHaveLength(0)
+
+    const after = applyItemsToPosts([p1], state.items)
+    expect(after[0]).toMatchObject({ post_name: 'Lobby', command_role: 'dc', ds_start: '07:00', ds_end: '19:00' })
+  })
+
+  it('a patch that never differs from the live value never creates an item in the first place', () => {
+    const p1 = live({ id: 'p1', post_name: 'Lobby' })
+    const state = dispatch(initialEditorState, [p1], editorActions.editRow('p1', { post_name: 'Lobby' }))
+    expect(state.items).toHaveLength(0)
+  })
+
+  it('editing a create row toward and then away from arbitrary values never drops it (no live baseline)', () => {
+    let state = dispatch(initialEditorState, [], editorActions.addRow())
+    const key = state.items[0].clientKey
+    state = dispatch(state, [], editorActions.editRow(key, { post_name: 'Gate' }))
+    state = dispatch(state, [], editorActions.editRow(key, { post_name: '' }))
+    expect(state.items).toHaveLength(1)
+    expect(state.items[0].op).toBe('create')
+  })
+
+  // -------------------------------------------------------------------
+  // markDeactivate
+  // -------------------------------------------------------------------
+  it('markDeactivate requires a non-blank note — whitespace-only counts as blank', () => {
+    const p1 = live({ id: 'p1' })
+    expect(() => editorReducer(initialEditorState, { type: 'markDeactivate', clientKey: 'p1', note: '' }, [p1])).toThrow()
+    expect(() => editorReducer(initialEditorState, { type: 'markDeactivate', clientKey: 'p1', note: '   ' }, [p1])).toThrow()
+  })
+
+  it('markDeactivate is the only path that produces an op:deactivate item, and carries the full field set + expected_updated_at', () => {
+    const p1 = live({ id: 'p1', command_role: 'adc', ds_start: '06:00', ds_end: '18:00', updated_at: 'v7' })
+    const state = dispatch(initialEditorState, [p1], editorActions.markDeactivate('p1', 'Post merged into P2'))
+    const built = state.items.find(i => i.clientKey === 'p1')!
+    expect(built.op).toBe('deactivate')
+    expect(built.note).toBe('Post merged into P2')
+    expect(built.expected_updated_at).toBe('v7')
+    expect(built.command_role).toBe('adc')
+    expect(built.ds_start).toBe('06:00')
+
+    const after = applyItemsToPosts([p1], state.items)
+    expect(after[0].is_active).toBe(false)
+  })
+
+  it('markDeactivate throws for a clientKey that is not a live post', () => {
+    expect(() => editorReducer(initialEditorState, { type: 'markDeactivate', clientKey: 'ghost', note: 'x' }, [])).toThrow()
+  })
+
+  // -------------------------------------------------------------------
+  // removeRow
+  // -------------------------------------------------------------------
+  it('removeRow deletes a create row entirely', () => {
+    let state = dispatch(initialEditorState, [], editorActions.addRow())
+    const key = state.items[0].clientKey
+    state = dispatch(state, [], editorActions.removeRow(key))
+    expect(state.items).toHaveLength(0)
+  })
+
+  it('removeRow on an update row reverts it to the live values (drops the item)', () => {
+    const p1 = live({ id: 'p1', post_name: 'Lobby' })
+    let state = dispatch(initialEditorState, [p1], editorActions.editRow('p1', { post_name: 'Renamed' }))
+    expect(state.items).toHaveLength(1)
+    state = dispatch(state, [p1], editorActions.removeRow('p1'))
+    expect(state.items).toHaveLength(0)
+    const after = applyItemsToPosts([p1], state.items)
+    expect(after[0].post_name).toBe('Lobby')
+  })
+
+  it('removeRow cancels a deactivation', () => {
+    const p1 = live({ id: 'p1' })
+    let state = dispatch(initialEditorState, [p1], editorActions.markDeactivate('p1', 'temp'))
+    state = dispatch(state, [p1], editorActions.removeRow('p1'))
+    expect(state.items).toHaveLength(0)
+    const after = applyItemsToPosts([p1], state.items)
+    expect(after[0].is_active).toBe(true)
+  })
+
+  // -------------------------------------------------------------------
+  // addRow / seed / pasteAccept ordering
+  // -------------------------------------------------------------------
+  it('addRow appends a blank create item', () => {
+    const state = dispatch(initialEditorState, [], editorActions.addRow())
+    expect(state.items).toHaveLength(1)
+    expect(state.items[0]).toMatchObject({ op: 'create', post_id: null, post_code: '', post_name: '' })
+  })
+
+  it('seed appends seeded items after existing creates rather than replacing them', () => {
+    let state = dispatch(initialEditorState, [], editorActions.addRow())
+    const manualKey = state.items[0].clientKey
+    const seeded = [item({ clientKey: 'seed:DS-01', post_code: 'DS-01' }), item({ clientKey: 'seed:DS-02', post_code: 'DS-02' })]
+    state = dispatch(state, [], editorActions.seed(seeded))
+    expect(state.items).toHaveLength(3)
+    expect(state.items[0].clientKey).toBe(manualKey) // the manual create row is untouched, still first
+    expect(state.items.slice(1).map(i => i.clientKey)).toEqual(['seed:DS-01', 'seed:DS-02'])
+  })
+
+  it('pasteAccept appends parsed paste rows', () => {
+    const pasted = [item({ clientKey: 'paste:1:P9', post_code: 'P9' })]
+    const state = dispatch(initialEditorState, [], editorActions.pasteAccept(pasted))
+    expect(state.items.map(i => i.clientKey)).toEqual(['paste:1:P9'])
+  })
+
+  // -------------------------------------------------------------------
+  // setArea
+  // -------------------------------------------------------------------
+  it('setArea on a live row produces an update item carrying area_id/area_name plus the unconditional fields', () => {
+    const p1 = live({ id: 'p1', command_role: 'dc', ds_start: '07:00', ds_end: '19:00', area_id: null })
+    const state = dispatch(initialEditorState, [p1], editorActions.setArea('p1', 'area-9', 'North Wing'))
+    const built = state.items.find(i => i.clientKey === 'p1')!
+    expect(built.area_id).toBe('area-9')
+    expect(built.area_name).toBe('North Wing')
+    expect(built.command_role).toBe('dc')
+    expect(built.ds_start).toBe('07:00')
+  })
+
+  it('setArea back to the live area reverts (drops the item)', () => {
+    const p1 = live({ id: 'p1', area_id: 'area-1', area_name: 'South' })
+    let state = dispatch(initialEditorState, [p1], editorActions.setArea('p1', 'area-9', 'North'))
+    state = dispatch(state, [p1], editorActions.setArea('p1', 'area-1', 'South'))
+    expect(state.items).toHaveLength(0)
+  })
+
+  // -------------------------------------------------------------------
+  // loadProposal / dirty
+  // -------------------------------------------------------------------
+  it('dirty starts false and becomes true on any mutation', () => {
+    expect(initialEditorState.dirty).toBe(false)
+    const state = dispatch(initialEditorState, [], editorActions.addRow())
+    expect(state.dirty).toBe(true)
+  })
+
+  it('loadProposal hydrates items and resets dirty to false', () => {
+    const proposal: Proposal = {
+      id: 'prop1', detachment_id: 'd1', template_name: null, status: 'draft', proposed_by: 'u1',
+      submitted_at: null, reviewed_by: null, reviewed_at: null, reject_reason: null, idof_entry_id: null,
+      applied_at: null, enable_dar: false, created_at: 't', updated_at: 't',
+      items: [item({ clientKey: 'a' }), item({ clientKey: 'b' })],
+    }
+    let state = dispatch(initialEditorState, [], editorActions.addRow())
+    expect(state.dirty).toBe(true)
+    state = dispatch(state, [], editorActions.loadProposal(proposal))
+    expect(state.dirty).toBe(false)
+    expect(state.items.map(i => i.clientKey)).toEqual(['a', 'b'])
+  })
+
+  it('editRow throws for a clientKey with neither an existing item nor a matching live post', () => {
+    expect(() => editorReducer(initialEditorState, { type: 'editRow', clientKey: 'ghost', patch: { post_name: 'X' } }, [])).toThrow()
+  })
+
+  it('a mixed scenario (one create, one update, one deactivate) produces the intended after-table', () => {
+    const p1 = live({ id: 'p1', post_code: 'P1' })
+    const p2 = live({ id: 'p2', post_code: 'P2' })
+    let state = dispatch(initialEditorState, [p1, p2], editorActions.addRow())
+    const newKey = state.items[0].clientKey
+    state = dispatch(state, [p1, p2], editorActions.editRow(newKey, { post_code: 'P3', post_name: 'New Post', shift_filter: 'BOTH', days_active: ['monday'] }))
+    state = dispatch(state, [p1, p2], editorActions.editRow('p1', { post_name: 'Renamed Lobby' }))
+    state = dispatch(state, [p1, p2], editorActions.markDeactivate('p2', 'Store closed a wing'))
+
+    const after = applyItemsToPosts([p1, p2], state.items)
+    expect(after.map(p => [p.post_code, p.is_active, p.post_name]).sort()).toEqual(
+      [['P1', true, 'Renamed Lobby'], ['P2', false, 'Lobby'], ['P3', true, 'New Post']].sort(),
+    )
+  })
+})
+
+// Catches: a refreshed draft whose days_active is [] (clear the live post's days) adopted as the user's own save of null (keep them): SQL COALESCE treats them differently.
+describe('sameSavedContent', () => {
+  // The column is nullable (text[]) and a row read back from the database can carry null although the TS type says Weekday[].
+  const NULL_DAYS = null as unknown as ProposalItem['days_active']
+  it('days_active null and [] are different saved content; equal values are equal', () => {
+    expect(sameSavedContent([item({ days_active: NULL_DAYS })], [item({ days_active: [] })])).toBe(false)
+    expect(sameSavedContent([item({ days_active: NULL_DAYS })], [item({ days_active: NULL_DAYS })])).toBe(true)
+    expect(sameSavedContent([item({ days_active: [] })], [item({ days_active: [] })])).toBe(true)
+  })
+})

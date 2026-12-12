@@ -1,0 +1,192 @@
+import { describe, it, expect } from 'vitest'
+import { findUniqueNameMatch, lastNameGuesses, lastNameTerm, lookupPendingNameMatches, normalizeName } from '../name-match'
+
+const emp = (id: string, first_name: string, last_name: string) => ({ id, first_name, last_name })
+
+describe('Pending-profile name match', () => {
+  // Catches: "Juan Dela Cruz" (Google) never matching the employee stored as first "Juan", last "Dela Cruz" because only the last token was tried.
+  it('matches a compound surname from the last 1-3 Google tokens', () => {
+    expect(findUniqueNameMatch('Juan Dela Cruz', [emp('a', 'Juan', 'Dela Cruz'), emp('b', 'Juan', 'Cruz Santos')])?.id).toBe('a')
+    expect(findUniqueNameMatch('Maria Santos Reyes', [emp('a', 'Maria', 'Reyes')])?.id).toBe('a')
+    expect(findUniqueNameMatch('Ana De La Cruz', [emp('a', 'Ana', 'De la Cruz')])?.id).toBe('a')
+  })
+
+  // Catches: auto-suggesting one of two same-name employees (a coin flip the admin would trust because the app suggested it).
+  it('two candidates with the same name give no suggestion', () => {
+    expect(findUniqueNameMatch('Juan Dela Cruz', [emp('a', 'Juan', 'Dela Cruz'), emp('b', 'Juan Carlo', 'Dela Cruz')])).toBeNull()
+  })
+
+  // Catches: a surname-only match ("Pedro Dela Cruz" suggested for "Juan Dela Cruz").
+  it('a different first name gives no suggestion', () => {
+    expect(findUniqueNameMatch('Juan Dela Cruz', [emp('a', 'Pedro', 'Dela Cruz')])).toBeNull()
+  })
+
+  // Catches: "Juan Dela Cruz Jr." failing to match "Dela Cruz" because the suffix was read as part of the surname.
+  it('a trailing suffix is ignored', () => {
+    expect(findUniqueNameMatch('Juan Dela Cruz Jr.', [emp('a', 'Juan', 'Dela Cruz')])?.id).toBe('a')
+    expect(lastNameGuesses('Juan Dela Cruz III')).toEqual(['cruz', 'dela cruz'])
+  })
+
+  it('accents, case and punctuation do not matter; a one-word name never matches', () => {
+    expect(normalizeName('  José  Peña-Reyes, Jr. ')).toBe('jose pena reyes jr')
+    expect(findUniqueNameMatch('JOSÉ PEÑA', [emp('a', 'Jose', 'Pena')])?.id).toBe('a')
+    expect(findUniqueNameMatch('Madonna', [emp('a', 'Madonna', 'Madonna')])).toBeNull()
+  })
+})
+
+describe('lookupPendingNameMatches', () => {
+  type Row = { id: string; first_name: string; last_name: string; linked_user_ids?: Array<string | null> }
+  function fake(rows: Row[], failWith?: string) {
+    const calls: Array<{ ors: string[]; filters: string[] }> = []
+    const b = () => {
+      const call = { ors: [] as string[], filters: [] as string[] }
+      calls.push(call)
+      let range: [number, number] = [0, 999] // PostgREST's response cap when no range is asked
+      const q: any = {
+        select: () => q,
+        is: (c: string, v: unknown) => (call.filters.push(`is ${c} ${v}`), q),
+        eq: (c: string, v: unknown) => (call.filters.push(`eq ${c} ${v}`), q),
+        not: (c: string, op: string, v: string) => (call.filters.push(`not ${c} ${op} ${v}`), q),
+        or: (s: string) => (call.ors.push(s), q),
+        order: () => q,
+        range: (from: number, to: number) => (range = [from, to], q),
+        then: (res: (v: unknown) => unknown) => res(failWith ? { data: null, error: { message: failWith } } : { data: rows.slice(range[0], range[1] + 1), error: null }),
+      }
+      return q
+    }
+    return { client: { from: () => b() }, calls }
+  }
+
+  // Catches: the candidate pool including logged-in, offboarded, office-staff or placeholder employees, and a comma/quote in a name splitting the
+  // PostgREST filter (the or() terms are quoted).
+  it('queries only login-free, active, non-office, non-placeholder employees with quoted terms', async () => {
+    const f = fake([{ id: 'e1', first_name: 'Juan', last_name: 'Dela Cruz' }])
+    const r = await lookupPendingNameMatches(f.client, [{ id: 'p1', name: 'Juan Dela Cruz' }, { id: 'p2', name: 'Maria "Mimi" Reyes, Jr' }, { id: 'p3', name: null }])
+    expect(r.matches.get('p1')?.id).toBe('e1')
+    expect(r.matches.has('p2')).toBe(false)
+    expect(r.unavailable).toBe(false)
+    expect(f.calls).toHaveLength(1)
+    expect(f.calls[0].filters).toEqual(expect.arrayContaining(['is user_id null', 'eq is_placeholder false']))
+    expect(f.calls[0].filters.find((x) => x.startsWith('not status in'))).toContain('office_staff')
+    expect(f.calls[0].ors[0]).toContain(`last_name.imatch."${lastNameTerm('dela cruz').split('"')[1]}"`)
+    expect(f.calls[0].ors[0]).not.toMatch(/[,](?!last_name)/)
+  })
+
+  // Catches (#3351 R1-B2): retrieving by the plain normalised guess ("pena"), so an employee stored as "Peña" (or "Cruz-Santos", or with a doubled space) was
+  // never read and a same-name employee looked unique: "Ana Peña" was offered the one "Ana Pena". The term must reach every spelling matchesName accepts.
+  // Catches (#3351 R2-B4): only some letters being wildcarded, so a namesake whose surname carries another accented letter ("Šato" for the guess "sato") was
+  // never read and the one fetched "Sato" was offered as the only match.
+  // Catches (#3351 R3-B2): the pattern starting at the first letter, so a surname stored with a leading space or hyphen (" Sato", "-Sato": normalizeName
+  // trims it) was never read and the other "Ana Sato" looked unique.
+  it('the retrieval term reaches every stored spelling that normalises to the guess, whatever the accented letter', () => {
+    const toRegex = (term: string) => new RegExp(term.split('"')[1], 'i')
+    for (const [guess, stored] of [['pena', 'Peña'], ['pena', 'Pena'], ['cruz santos', 'Cruz-Santos'], ['cruz santos', 'Cruz  Santos'], ['jose', 'José'], ['dela cruz', 'De la Cruz'], ['dela cruz', 'Dela-Cruz'], ['sato', 'Šato'], ['sato', 'Sato'], ['sato', ' Sato'], ['sato', '-Sato'], ['sato', 'SATO'], ['sato', 'ŠATO'], ['sato', 'Šato'.normalize('NFD')], ['lopez', 'Lopéz'], ['dizon', 'Ďizon'], ['reyes', 'Řeyes'], ['cruz 2', 'Cruz 2'], ['cruz 2', 'Cruz 2.'], ['cruz 2', 'Cruz 2 ']] as const) {
+      const hits = normalizeName(stored).replace(/ /g, '') === guess.replace(/ /g, '') && toRegex(lastNameTerm(guess)).test(stored)
+      expect(hits, `${guess} vs ${stored}`).toBe(true)
+    }
+    expect(toRegex(lastNameTerm('sato')).test('Kato')).toBe(false)
+  })
+
+  // Catches (#3351 R4-B4): a digit emitted bare, so the term for "cruz 2" ended in `2$` and never read a stored "Cruz 2." (normalizeName accepts it), and the
+  // one "Cruz 2" fetched was offered as the only match.
+  // Catches (#3351 R3-B3): a term spelling out every accented form per letter (~3 KB for "Villanueva"): a few long surnames in one chunk made a GET the
+  // API gateway truncates or refuses, which silently drops rows (a namesake then looks unique) or fails the whole lookup. Every request's
+  // percent-encoded or() stays under 4 KB, for the longest surnames, and for the longest compound name's three guesses.
+  it('keeps every request\'s encoded or() filter under 4 KB for long surnames and a long compound name', async () => {
+    const f = fake([])
+    const names = ['Ana Villanueva', 'Ana Constantino', 'Ana Evangelista', 'Ana Buenaventura', 'Maria Villanueva Dela Cruz Santos', 'Ana Villanueva-Constantino Evangelista']
+    await lookupPendingNameMatches(f.client, names.map((name, i) => ({ id: `p${i}`, name })))
+    expect(f.calls.length).toBeGreaterThan(0)
+    for (const c of f.calls) expect(encodeURIComponent(c.ors[0]).length).toBeLessThan(4096)
+    // the compound name really contributes its terms (not vacuously skipped): its long guesses are among the requests
+    expect(f.calls.some((c) => c.ors[0].includes(lastNameTerm('villanueva constantino evangelista')))).toBe(true)
+  })
+
+  // Catches (#3351 R5-F1): a per-term cap of a quarter of the budget switching suggestions off for ordinary names with a middle name ("Maria Theresa
+  // Villanueva": 'theresa villanueva' is 17 letters), which had suggestions before; each request is packed by encoded size instead.
+  it('ordinary names with a middle name keep their suggestion, in requests packed under 4 KB', async () => {
+    expect(lastNameGuesses('Maria Theresa Villanueva')).toHaveLength(2)
+    expect(lastNameGuesses('John Michael Santos Villanueva')).toHaveLength(3)
+    const f = fake([{ id: 'e1', first_name: 'Maria', last_name: 'Villanueva' }, { id: 'e2', first_name: 'John', last_name: 'Santos Villanueva' }])
+    const r = await lookupPendingNameMatches(f.client, [
+      { id: 'p1', name: 'Maria Theresa Villanueva' }, { id: 'p2', name: 'John Michael Santos Villanueva' }, { id: 'p3', name: 'Jose Antonio Villanueva' },
+    ])
+    expect(r.matches.get('p1')?.id).toBe('e1')
+    expect(r.matches.get('p2')?.id).toBe('e2')
+    expect(f.calls.length).toBeGreaterThan(1) // more than one request's worth of terms, so the packing split it
+    for (const c of f.calls) expect(encodeURIComponent(c.ors[0]).length).toBeLessThanOrEqual(4096)
+  })
+
+  // Catches (#3351 R4-B3): one pending profile with an absurdly long name pushing its chunk past the bound (a 100-letter surname alone is ~6 KB), so the
+  // gateway refused the request and the lookup went unavailable for EVERY pending row. The over-long guess is skipped: the others still get theirs.
+  it('an absurdly long name gets no suggestion but keeps every request under 4 KB and every other profile\'s suggestion', async () => {
+    const f = fake([{ id: 'e1', first_name: 'Juan', last_name: 'Dela Cruz' }, { id: 'e2', first_name: 'Ana', last_name: 'Reyes' }])
+    const long = `Ana ${'Q'.repeat(100)}`
+    const pending = [
+      ...Array.from({ length: 5 }, (_, i) => ({ id: `long${i}`, name: `Ana ${'Q'.repeat(100 + i)}` })),
+      { id: 'p1', name: 'Juan Dela Cruz' }, { id: 'p2', name: 'Ana Reyes' }, { id: 'p3', name: long.replace('Ana', 'Maria Villanueva') },
+    ]
+    const r = await lookupPendingNameMatches(f.client, pending)
+    expect(r.unavailable).toBe(false)
+    expect(r.matches.get('p1')?.id).toBe('e1')
+    expect(r.matches.get('p2')?.id).toBe('e2')
+    expect(r.matches.has('long0')).toBe(false)
+    expect(f.calls.length).toBeGreaterThan(0)
+    for (const c of f.calls) expect(encodeURIComponent(c.ors[0]).length).toBeLessThan(4096)
+  })
+
+  // Catches: only the over-long compound guess being dropped while "reyes" is still fetched, so a namesake stored under the long compound
+  // surname (which matchesName also accepts) is never read and the plain "Reyes" employee is offered as unique.
+  it('a name whose longest surname guess is over the bound gets no guesses at all', () => {
+    const name = `Ana ${'Q'.repeat(40)} ${'R'.repeat(40)} Reyes`
+    expect(lastNameGuesses(name)).toEqual([])
+    expect(lastNameGuesses('Ana Dela Cruz Reyes')).toEqual(['reyes', 'cruz reyes', 'dela cruz reyes'])
+  })
+
+  // Catches (#3351 R5-B1): a profile whose name was withheld from the lookup (over-long guess) still being matched against the pool another profile's
+  // 'reyes' term fetched, so "Ana <long> Reyes" was offered the plain "Ana Reyes" employee while a namesake under the long surname was never read.
+  it('a profile withheld from the lookup gets no suggestion from the pool another profile fetched; the plain one still does', async () => {
+    const f = fake([{ id: 'e1', first_name: 'Ana', last_name: 'Reyes' }])
+    const r = await lookupPendingNameMatches(f.client, [{ id: 'long', name: `Ana ${'Q'.repeat(40)} ${'R'.repeat(40)} Reyes` }, { id: 'plain', name: 'Ana Reyes' }])
+    expect(r.matches.has('long')).toBe(false)
+    expect(r.matches.get('plain')?.id).toBe('e1')
+  })
+
+  it('two eligible namesakes, one with an accented letter, give no unique suggestion', () => {
+    expect(findUniqueNameMatch('Ana Sato', [emp('a', 'Ana', 'Sato'), emp('b', 'Ana', 'Šato')])).toBeNull()
+  })
+
+  // Catches (#3351 R1-B3): a chunk matching more than one 1,000-row response page deciding uniqueness on the first page only: the namesake on page 2 was
+  // never seen, so the first employee was offered as "the one employee who has that name".
+  it('reads every page, so a namesake past the first 1,000 rows still makes the match ambiguous', async () => {
+    const rows: Row[] = Array.from({ length: 1001 }, (_, i) => ({ id: `e${i}`, first_name: i === 0 || i === 1000 ? 'Ana' : `F${i}`, last_name: 'Reyes' }))
+    const r = await lookupPendingNameMatches(fake(rows).client, [{ id: 'p1', name: 'Ana Reyes' }])
+    expect(r.unavailable).toBe(false)
+    expect(r.matches.has('p1')).toBe(false)
+  })
+
+  // Catches (#3351 R1-B9): an employee whose linked_user_ids is {NULL} (legacy shape; the link action treats it as no login) being left out of the pool,
+  // so a namesake looked unique; and the opposite, an employee with a real alias login being offered for a link.
+  it('counts real login ids only: a {NULL} alias is login-free, a real alias is not a candidate', async () => {
+    const rows: Row[] = [
+      { id: 'e1', first_name: 'Ana', last_name: 'Reyes', linked_user_ids: [null] },
+      { id: 'e2', first_name: 'Ana', last_name: 'Reyes', linked_user_ids: [] },
+      { id: 'e3', first_name: 'Rosa', last_name: 'Reyes', linked_user_ids: ['11111111-1111-1111-1111-111111111111'] },
+      { id: 'e4', first_name: 'Rosa', last_name: 'Reyes' },
+    ]
+    const r = await lookupPendingNameMatches(fake(rows).client, [{ id: 'p1', name: 'Ana Reyes' }, { id: 'p2', name: 'Rosa Reyes' }])
+    expect(r.matches.has('p1')).toBe(false)
+    expect(r.matches.get('p2')?.id).toBe('e4')
+  })
+
+  // Catches: a failed read shown as "no match"; and a query issued when no pending row has a usable name.
+  it('a failed read says unavailable; nothing to look up sends no request', async () => {
+    const err = (await import('vitest')).vi.spyOn(console, 'error').mockImplementation(() => {})
+    const bad = fake([], 'boom')
+    expect(await lookupPendingNameMatches(bad.client, [{ id: 'p1', name: 'Juan Dela Cruz' }])).toEqual({ matches: new Map(), unavailable: true })
+    const none = fake([])
+    expect((await lookupPendingNameMatches(none.client, [{ id: 'p1', name: null }, { id: 'p2', name: 'Madonna' }])).unavailable).toBe(false)
+    expect(none.calls).toHaveLength(0)
+    err.mockRestore()
+  })
+})

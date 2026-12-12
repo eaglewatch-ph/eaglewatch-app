@@ -1,0 +1,227 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+const B = '1b4e28ba-2fa1-11d2-883f-0016d3cca427'
+
+const mocks = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  from: vi.fn(),
+  gate: vi.fn(),
+  audit: vi.fn(),
+}))
+
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
+vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => ({ id: 'admin' })) }))
+vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: mocks.gate }))
+vi.mock('@/lib/audit-log', () => ({
+  logAuditEvent: mocks.audit,
+  AUDIT_ACTIONS: { detachment: { status_update: 'su', bulk_status: 'bs', bulk_status_undo: 'bsu', bulk_min_years: 'bm' } },
+}))
+vi.mock('@/lib/datetime/pht', async () => ({
+  ...(await vi.importActual<typeof import('@/lib/datetime/pht')>('@/lib/datetime/pht')),
+  todayPHT: () => '2026-10-07',
+}))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-07', getRequestNow: () => Date.parse('2026-10-07T04:00:00Z') }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ rpc: mocks.rpc, from: mocks.from })) }))
+
+import { updateDetachmentStatus } from '../actions'
+import { bulkUpdateDetachmentStatus, undoDetachmentStatusChange, countDatedTerminated } from '../bulk-actions'
+import { TERMINATION_COPY as C, parseStatusUndoToken } from '@/lib/detachments/termination'
+
+const setRow = (over: Partial<{ batch_id: string; changed: number; unchanged: number; stale: number }> = {}) =>
+  ({ data: [{ batch_id: B, changed: 1, unchanged: 0, stale: 0, ...over }], error: null })
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.gate.mockResolvedValue({ ok: true })
+})
+
+describe('updateDetachmentStatus', () => {
+  it('refuses a future termination date without calling the RPC', async () => {
+    const r = await updateDetachmentStatus('a', 'terminated', { endDate: '2026-10-08' })
+    expect(r).toEqual({ ok: false, error: C.future })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  it('terminates with today (PHT) and returns an undo token for the batch', async () => {
+    mocks.rpc.mockResolvedValueOnce(setRow())
+    const r = await updateDetachmentStatus('a', 'terminated', { endDate: '2026-10-07', expectedStatus: 'operational' })
+    expect(mocks.rpc).toHaveBeenCalledWith('set_detachment_status', expect.objectContaining({
+      p_ids: ['a'], p_status: 'terminated', p_end_date: '2026-10-07', p_expected_status: 'operational',
+    }))
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(parseStatusUndoToken(r.undoToken!)).toBe(B)
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+      resourceId: 'a', metadata: expect.objectContaining({ batch_id: B, to: 'terminated', end_date: '2026-10-07' }),
+    }))
+  })
+
+  it('stale: refuses with the changed-since copy and writes no audit', async () => {
+    mocks.rpc.mockResolvedValueOnce(setRow({ changed: 0, stale: 1 }))
+    const r = await updateDetachmentStatus('a', 'terminated', { endDate: '2026-10-07', expectedStatus: 'operational' })
+    expect(r).toEqual({ ok: false, error: C.stale })
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  it('pill (single_post) on a stale tab also refuses with the stale copy', async () => {
+    mocks.rpc.mockResolvedValueOnce(setRow({ changed: 0, unchanged: 0, stale: 1 }))
+    const r = await updateDetachmentStatus('a', 'single_post', { expectedStatus: 'operational' })
+    expect(r).toEqual({ ok: false, error: C.stale })
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  it('an invisible/gone row (nothing changed, unchanged or stale) is "Store not found.", never success', async () => {
+    mocks.rpc.mockResolvedValueOnce(setRow({ changed: 0, unchanged: 0, stale: 0 }))
+    const r = await updateDetachmentStatus('a', 'operational')
+    expect(r).toEqual({ ok: false, error: 'Store not found.' })
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  it('already in that status: ok with no undo token and no audit', async () => {
+    mocks.rpc.mockResolvedValueOnce(setRow({ changed: 0, unchanged: 1 }))
+    const r = await updateDetachmentStatus('a', 'operational')
+    expect(r).toEqual({ ok: true, undoToken: null })
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  it('gate denial throws and never reaches the RPC', async () => {
+    mocks.gate.mockResolvedValueOnce({ ok: false, error: 'Read-only' })
+    await expect(updateDetachmentStatus('a', 'operational')).rejects.toThrow('Read-only')
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('bulkUpdateDetachmentStatus', () => {
+  it('terminating needs a date; with one it returns applied + an undo token', async () => {
+    const bad = await bulkUpdateDetachmentStatus('terminated', { mode: 'ids', ids: ['a', 'b'] })
+    expect(bad).toEqual({ ok: false, error: C.needDate })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+
+    mocks.rpc.mockResolvedValueOnce(setRow({ changed: 2 }))
+    const r = await bulkUpdateDetachmentStatus('terminated', { mode: 'ids', ids: ['a', 'b'] }, { endDate: '2026-10-07' })
+    expect(mocks.rpc).toHaveBeenCalledWith('set_detachment_status', expect.objectContaining({
+      p_ids: ['a', 'b'], p_status: 'terminated', p_end_date: '2026-10-07',
+    }))
+    expect(r).toMatchObject({ ok: true, applied: 2, undo: { token: expect.any(String) } })
+    if (r.ok) expect(parseStatusUndoToken(r.undo!.token)).toBe(B)
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ batch_id: B, count: 2 }) }))
+  })
+
+  it('M2: the audit row carries the resolved ids next to batch_id (self-contained)', async () => {
+    mocks.rpc.mockResolvedValueOnce(setRow({ changed: 2 }))
+    await bulkUpdateDetachmentStatus('terminated', { mode: 'ids', ids: ['a', 'b'] }, { endDate: '2026-10-07' })
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ ids: ['a', 'b'], batch_id: B, count: 2 }),
+    }))
+  })
+
+  it('an active target ignores any endDate: the RPC gets p_end_date null and a future date is not even judged', async () => {
+    mocks.rpc.mockResolvedValueOnce(setRow({ changed: 1 }))
+    const r = await bulkUpdateDetachmentStatus('operational', { mode: 'ids', ids: ['a'] }, { endDate: '2099-01-01' })
+    expect(r).toMatchObject({ ok: true, applied: 1 })
+    expect(mocks.rpc).toHaveBeenCalledWith('set_detachment_status', expect.objectContaining({ p_status: 'operational', p_end_date: null }))
+  })
+
+  it('a denied gate returns { ok:false } and never reads or writes anything', async () => {
+    mocks.gate.mockResolvedValue({ ok: false, error: 'Read-only' })
+    expect(await bulkUpdateDetachmentStatus('operational', { mode: 'ids', ids: ['a'] })).toEqual({ ok: false, error: 'Read-only' })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+    expect(mocks.from).not.toHaveBeenCalled()
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  it('filter mode with a failed read says so (never "applied: 0") and does not call the RPC', async () => {
+    const b: Record<string, unknown> = {}
+    for (const m of ['select', 'order', 'eq', 'or', 'in']) b[m] = vi.fn(() => b)
+    b.range = vi.fn(async () => ({ data: null, error: { message: 'boom' } }))
+    mocks.from.mockReturnValue(b)
+    expect(await bulkUpdateDetachmentStatus('operational', { mode: 'filter', filter: {}, excludedIds: [] }))
+      .toEqual({ ok: false, error: 'Could not read the selection. Try again.' })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('undoDetachmentStatusChange', () => {
+  it('a denied gate returns { ok:false } without calling the RPC', async () => {
+    mocks.gate.mockResolvedValue({ ok: false, error: 'Read-only' })
+    expect(await undoDetachmentStatusChange(JSON.stringify({ __kind: 'status', batchId: B }))).toEqual({ ok: false, error: 'Read-only' })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  it('rejects a legacy bare-map token as expired without calling the RPC', async () => {
+    const r = await undoDetachmentStatusChange(JSON.stringify({ a: 'operational' }))
+    expect(r).toEqual({ ok: false, error: C.undoExpired })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  it("words a 'not visible' skip from the RPC's own details (end to end through the action)", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: [{ restored: 1, skipped: 1, details: [{ detachment_id: 'b', restored: false, reason: 'not visible' }] }], error: null })
+    const r = await undoDetachmentStatusChange(JSON.stringify({ __kind: 'status', batchId: B }))
+    expect(r).toEqual({ ok: true, restored: 1, skipped: 1, message: '1 store restored, 1 skipped (no longer visible to you).' })
+  })
+
+  it('replays a valid batch and reports restored/skipped', async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: [{ restored: 1, skipped: 1, details: [{ detachment_id: 'b', restored: false, reason: 'changed since' }] }], error: null })
+    const r = await undoDetachmentStatusChange(JSON.stringify({ __kind: 'status', batchId: B }))
+    expect(mocks.rpc).toHaveBeenCalledWith('undo_detachment_status_batch', { p_batch_id: B })
+    expect(r).toEqual({ ok: true, restored: 1, skipped: 1, message: '1 store restored, 1 skipped (changed since).' })
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: { batch_id: B, restored: 1, skipped: 1 } }))
+  })
+})
+
+describe('countDatedTerminated', () => {
+  it('counts only terminated stores that carry a date', async () => {
+    const rows = [
+      { id: 'a', status: 'terminated', end_date: '2026-09-01' },
+      { id: 'b', status: 'terminated', end_date: null },
+      { id: 'c', status: 'operational', end_date: null },
+    ]
+    // fetchAllRows pages with .order().range(); one short page ends the loop.
+    const builder: Record<string, unknown> = {}
+    for (const m of ['select', 'in', 'order']) builder[m] = vi.fn(() => builder)
+    builder.range = vi.fn(async () => ({ data: rows, error: null }))
+    mocks.from.mockReturnValue(builder)
+    expect(await countDatedTerminated({ mode: 'ids', ids: ['a', 'b', 'c'] })).toBe(1)
+    expect(mocks.from).toHaveBeenCalledWith('detachments')
+  })
+
+  // A fake detachments table behind fetchAllRows: .order().range(from, to) slices a fixed row list.
+  function pagedTable(rows: { id: string; status: string; end_date: string | null }[]) {
+    const ranges: [number, number][] = []
+    const b: Record<string, unknown> = {}
+    for (const m of ['select', 'order', 'eq', 'or', 'in']) b[m] = vi.fn(() => b)
+    b.range = vi.fn(async (from: number, to: number) => {
+      ranges.push([from, to])
+      return { data: rows.slice(from, to + 1), error: null }
+    })
+    mocks.from.mockReturnValue(b)
+    return { ranges, order: b.order as ReturnType<typeof vi.fn> }
+  }
+
+  it('filter mode honours excludedIds', async () => {
+    pagedTable([
+      { id: 'a', status: 'terminated', end_date: '2026-09-01' },
+      { id: 'b', status: 'terminated', end_date: '2026-09-02' },
+      { id: 'c', status: 'terminated', end_date: null },
+      { id: 'd', status: 'operational', end_date: null },
+    ])
+    expect(await countDatedTerminated({ mode: 'filter', filter: {}, excludedIds: [] })).toBe(2)
+    expect(await countDatedTerminated({ mode: 'filter', filter: {}, excludedIds: ['b'] })).toBe(1)
+  })
+
+  it('M14: a filter matching more than 1,000 stores is PAGED (two pages, unique id tiebreak), never truncated', async () => {
+    const all = Array.from({ length: 1005 }, (_, i) => ({ id: `id-${String(i).padStart(4, '0')}`, status: 'terminated', end_date: '2026-09-01' }))
+    const { ranges, order } = pagedTable(all)
+    expect(await countDatedTerminated({ mode: 'filter', filter: {}, excludedIds: [] })).toBe(1005)
+    expect(ranges).toEqual([[0, 999], [1000, 1999]])
+    expect(order).toHaveBeenCalledWith('id', { ascending: true })
+    // an exclusion that lives on page 2 is still honoured
+    expect(await countDatedTerminated({ mode: 'filter', filter: {}, excludedIds: ['id-1003'] })).toBe(1004)
+  })
+
+  it('a denied gate THROWS (the caller cannot mistake a denial for "0 dated stores")', async () => {
+    mocks.gate.mockResolvedValue({ ok: false, error: 'Read-only' })
+    await expect(countDatedTerminated({ mode: 'ids', ids: ['a'] })).rejects.toThrow('Read-only')
+    expect(mocks.from).not.toHaveBeenCalled()
+  })
+})

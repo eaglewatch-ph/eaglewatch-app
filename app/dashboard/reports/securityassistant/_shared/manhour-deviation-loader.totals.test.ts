@@ -1,0 +1,285 @@
+// Characterization of loadManhourDeviationData's NUMBERS, driven by a chainable
+// supabase fake. Written BEFORE the SA-heading change (store-group extra E6,
+// decision D6) and kept unchanged after it: the totals tests below must stay green
+// through that change, because only the SA headings may move, never an hour.
+//
+// The fake answers exactly the reads the loader makes and applies .eq/.in filters
+// for real, so a dropped filter or a lost store changes the totals and goes red.
+import { describe, it, expect, vi } from 'vitest'
+import { loadManhourDeviationData } from './manhour-deviation-loader'
+
+type Row = Record<string, unknown>
+type Result = { data: unknown; error: { message: string } | null }
+
+type World = {
+  tables: Record<string, Row[]>
+  rpc: Record<string, (args: Record<string, unknown>) => Result>
+}
+
+/** A thenable query that filters its table like PostgREST would. */
+function makeQuery(rows: Row[]) {
+  let out = rows
+  let from = 0
+  let to = Infinity
+  const q = {
+    select: () => q,
+    order: () => q,
+    eq: (col: string, v: unknown) => { out = out.filter((r) => r[col] === v); return q },
+    in: (col: string, vs: unknown[]) => { out = out.filter((r) => vs.includes(r[col])); return q },
+    range: (a: number, b: number) => { from = a; to = b; return q },
+    single: async (): Promise<Result> => ({ data: out[0] ?? null, error: null }),
+    then: (res: (r: Result) => unknown, rej?: (e: unknown) => unknown) =>
+      Promise.resolve({ data: out.slice(from, to === Infinity ? undefined : to + 1), error: null } as Result).then(res, rej),
+  }
+  return q
+}
+
+function fakeSupabase(w: World) {
+  return {
+    from: (table: string) => makeQuery(w.tables[table] ?? []),
+    rpc: async (name: string, args: Record<string, unknown>): Promise<Result> => {
+      const fn = w.rpc[name]
+      if (!fn) return { data: null, error: { message: `unexpected rpc ${name}` } }
+      return fn(args)
+    },
+  }
+}
+
+// ── The world ───────────────────────────────────────────────────────────
+const PERIOD = { periodStart: '2026-09-14', periodEnd: '2026-09-20' } // Mon..Sun, 7 days
+
+const DOW = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+function idof(det: string, ds: number, ns: number, hpd = 12): Row {
+  const r: Row = {
+    id: `idof-${det}`, detachment_id: det, post_type: 'permanent', request_type: 'increase',
+    start_date: '2020-01-01', end_date: null, hours_per_day: hpd,
+  }
+  for (const d of DOW) { r[`${d}_ds_count`] = ds; r[`${d}_ns_count`] = ns }
+  return r
+}
+
+function det(id: string, name: string, over: Row = {}): Row {
+  return {
+    id, name, status: 'operational', batch_id: null, sa_name_raw: null, client_id: 'c-ps',
+    duty_ds_start: null, duty_ds_end: null, duty_ns_start: null, duty_ns_end: null, shift_cutoff_time: null,
+    ...over,
+  }
+}
+
+// e1 is a SUPERVISOR listed as 'Security Assistant' on Alpha; e2 is the real 'sa'-type
+// employee on the same store. e1 sorts first, which is what the old rule picked.
+const EMPLOYEES: Row[] = [
+  { id: 'e1', full_name: 'Sam Supervisor' },
+  { id: 'e2', full_name: 'Ana Reyes' },
+  { id: 'e3', full_name: 'Cora Diaz' },
+  { id: 'e4', full_name: 'Dan Cruz' },
+]
+
+const DETACHMENTS: Row[] = [
+  det('d-alpha', 'Alpha'),                                          // two SA junction rows
+  det('d-bravo', 'Bravo', { sa_name_raw: ' Dee Lim ' }),            // raw name only
+  det('d-charlie', 'Charlie'),                                      // nobody
+  det('d-delta', 'Delta', { client_id: null }),                     // clientless, has an SA
+  det('d-echo', 'Echo'),                                            // Detachment Commander only
+]
+
+const JUNCTION: Row[] = [
+  { id: 'j1', detachment_id: 'd-alpha', employee_id: 'e1', position: 'Security Assistant' },
+  { id: 'j2', detachment_id: 'd-alpha', employee_id: 'e2', position: 'Security Assistant' },
+  { id: 'j3', detachment_id: 'd-delta', employee_id: 'e3', position: 'Security Assistant' },
+  { id: 'j4', detachment_id: 'd-echo', employee_id: 'e4', position: 'Detachment Commander' },
+  // a position the grouping never reads — must not influence anything
+  { id: 'j5', detachment_id: 'd-bravo', employee_id: 'e4', position: 'Supervisor' },
+]
+
+const IDOFS: Row[] = [
+  idof('d-alpha', 2, 1),      // DS 2×12×7 = 168, NS 1×12×7 = 84
+  idof('d-bravo', 1, 0, 8),   // DS 56, NS 0
+  idof('d-charlie', 3, 2),    // DS 252, NS 168
+  idof('d-delta', 1, 1),      // DS 84, NS 84
+  idof('d-echo', 1, 0),       // DS 84, NS 0
+]
+
+const DTR: Row[] = [
+  { detachment_id: 'd-alpha', ds_actual_hrs: 160, ns_actual_hrs: 90 },
+  { detachment_id: 'd-bravo', ds_actual_hrs: 60, ns_actual_hrs: 0 },
+  { detachment_id: 'd-charlie', ds_actual_hrs: 250.5, ns_actual_hrs: 170 },
+  { detachment_id: 'd-delta', ds_actual_hrs: 80, ns_actual_hrs: 80 },
+  // d-echo has no DTR rows at all
+]
+
+// What store_group_sa_keys would answer for every visible store (Migration C).
+const SA_KEY_ROWS: Row[] = [
+  { detachment_id: 'd-alpha', sa_key: 'e2', sa_name_raw: null },               // 'sa'-type beats the supervisor (D6)
+  { detachment_id: 'd-bravo', sa_key: 'raw:dee lim', sa_name_raw: ' Dee Lim ' },
+  { detachment_id: 'd-charlie', sa_key: 'unassigned', sa_name_raw: null },
+  { detachment_id: 'd-delta', sa_key: 'e3', sa_name_raw: null },               // clientless store keeps its SA
+  { detachment_id: 'd-echo', sa_key: 'unassigned', sa_name_raw: null },
+]
+
+function world(over: Partial<World> = {}): World {
+  return {
+    tables: {
+      detachments: DETACHMENTS,
+      clients: [{ id: 'c-ps', name: 'Planet Sports' }],
+      detachment_supervisors: JUNCTION,
+      employees: EMPLOYEES,
+      idof_entries: IDOFS,
+      payroll_periods: [],
+    },
+    rpc: {
+      compute_dtr_shift_sums: () => ({ data: DTR, error: null }),
+      store_group_sa_keys: (a) => ({
+        data: SA_KEY_ROWS.filter((r) => (a.p_detachment_ids as string[]).includes(r.detachment_id as string)),
+        error: null,
+      }),
+    },
+    ...over,
+  }
+}
+
+async function load(w: World, clientName: string | null = null) {
+  return loadManhourDeviationData({
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    supabase: fakeSupabase(w) as any,
+    userId: 'u1', isAdmin: true, isSA: false, clientName, ...PERIOD,
+  })
+}
+
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+
+// ── Totals: these must not change when only the SA headings do ──────────
+describe('loadManhourDeviationData — totals (unchanged by the SA-heading rule)', () => {
+  it('every store lands exactly once, with its own authorized + actual hours', async () => {
+    const { blocks } = await load(world())
+    const byName = Object.fromEntries(blocks.map((b) => [b.name, b]))
+    expect(blocks).toHaveLength(5)
+    expect(new Set(blocks.map((b) => b.id)).size).toBe(5)
+    const pick = (n: string) => ({
+      dsAuth: byName[n].dsAuthHrs, nsAuth: byName[n].nsAuthHrs,
+      dsAct: byName[n].dsActualHrs, nsAct: byName[n].nsActualHrs,
+    })
+    expect(pick('Alpha')).toEqual({ dsAuth: 168, nsAuth: 84, dsAct: 160, nsAct: 90 })
+    expect(pick('Bravo')).toEqual({ dsAuth: 56, nsAuth: 0, dsAct: 60, nsAct: 0 })
+    expect(pick('Charlie')).toEqual({ dsAuth: 252, nsAuth: 168, dsAct: 250.5, nsAct: 170 })
+    expect(pick('Delta')).toEqual({ dsAuth: 84, nsAuth: 84, dsAct: 80, nsAct: 80 })
+    expect(pick('Echo')).toEqual({ dsAuth: 84, nsAuth: 0, dsAct: 0, nsAct: 0 })
+  })
+
+  it('grand totals (DS + NS, authorized + actual) across all clients', async () => {
+    const { blocks } = await load(world())
+    expect(sum(blocks.map((b) => b.dsAuthHrs))).toBe(168 + 56 + 252 + 84 + 84)
+    expect(sum(blocks.map((b) => b.nsAuthHrs))).toBe(84 + 0 + 168 + 84 + 0)
+    expect(sum(blocks.map((b) => b.dsActualHrs))).toBe(160 + 60 + 250.5 + 80 + 0)
+    expect(sum(blocks.map((b) => b.nsActualHrs))).toBe(90 + 0 + 170 + 80 + 0)
+    expect(sum(blocks.map((b) => b.dsAuthHrs))).toBe(644)
+    expect(sum(blocks.map((b) => b.nsAuthHrs))).toBe(336)
+    expect(sum(blocks.map((b) => b.dsActualHrs))).toBe(550.5)
+    expect(sum(blocks.map((b) => b.nsActualHrs))).toBe(340)
+  })
+
+  it('scoped to one client the clientless store drops out, and the other totals are untouched', async () => {
+    const { blocks } = await load(world(), 'Planet Sports')
+    // the fake applies the real client_id filter, so Delta (client_id null) is absent
+    expect(blocks.map((b) => b.name)).toEqual(['Alpha', 'Bravo', 'Charlie', 'Echo'])
+    expect(sum(blocks.map((b) => b.dsAuthHrs))).toBe(168 + 56 + 252 + 84)
+    expect(sum(blocks.map((b) => b.nsAuthHrs))).toBe(84 + 168)
+    expect(sum(blocks.map((b) => b.dsActualHrs))).toBe(160 + 60 + 250.5)
+    expect(sum(blocks.map((b) => b.nsActualHrs))).toBe(90 + 170)
+  })
+
+  it('a single-store filter keeps that store\'s numbers', async () => {
+    const { blocks } = await loadManhourDeviationData({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      supabase: fakeSupabase(world()) as any,
+      userId: 'u1', isAdmin: true, isSA: false, clientName: null, detFilter: 'd-charlie', ...PERIOD,
+    })
+    expect(blocks).toHaveLength(1)
+    expect([blocks[0].dsAuthHrs, blocks[0].dsActualHrs, blocks[0].nsAuthHrs, blocks[0].nsActualHrs]).toEqual([252, 250.5, 168, 170])
+  })
+})
+
+// ── Headings: the part the E6 change is allowed to move ─────────────────
+describe('loadManhourDeviationData — SA headings (one canonical rule, D6)', () => {
+  it('every store takes its heading from the SQL key: the sa-type SA beats a supervisor, raw names merge, clientless stores keep their SA', async () => {
+    const { blocks, saBucketsError } = await load(world())
+    expect(saBucketsError).toBeNull()
+    const h = Object.fromEntries(blocks.map((b) => [b.name, { saKey: b.saKey, saName: b.saName }]))
+    expect(h.Alpha).toEqual({ saKey: 'e2', saName: 'Ana Reyes' })                 // was the supervisor Sam, before D6
+    expect(h.Bravo).toEqual({ saKey: 'raw:dee lim', saName: 'Dee Lim' })          // key is the normalized form
+    expect(h.Charlie).toEqual({ saKey: 'unassigned', saName: 'Unassigned' })
+    expect(h.Delta).toEqual({ saKey: 'e3', saName: 'Cora Diaz' })                 // client_id is null; still under its SA
+  })
+
+  it('asks the key RPC once, for exactly the visible stores', async () => {
+    const w = world()
+    const spy = vi.spyOn(w.rpc, 'store_group_sa_keys')
+    await load(w, 'Planet Sports')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect((spy.mock.calls[0][0].p_detachment_ids as string[]).sort()).toEqual(['d-alpha', 'd-bravo', 'd-charlie', 'd-echo'])
+  })
+
+  it('a store the key leaves unassigned still reads as its Detachment Commander\'s site (owner decision 2026-10-06)', async () => {
+    const { blocks } = await load(world())
+    const echo = blocks.find((b) => b.name === 'Echo')!
+    expect({ saKey: echo.saKey, saName: echo.saName }).toEqual({ saKey: 'dc:e4', saName: 'Dan Cruz' })
+  })
+
+  it('a store missing from the key rows is Unassigned with its hours kept, and one warning says so', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const w = world()
+    w.rpc.store_group_sa_keys = () => ({ data: SA_KEY_ROWS.filter((r) => r.detachment_id !== 'd-bravo'), error: null })
+    const { blocks, saBucketsError } = await load(w)
+    const bravo = blocks.find((b) => b.name === 'Bravo')!
+    expect(saBucketsError).toBeNull()
+    expect({ saKey: bravo.saKey, saName: bravo.saName }).toEqual({ saKey: 'unassigned', saName: 'Unassigned' })
+    expect([bravo.dsAuthHrs, bravo.dsActualHrs]).toEqual([56, 60])
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0][0]).not.toMatch(/\d/) // constant message: the count rides in the structured arg
+    expect(warn.mock.calls[0][1]).toEqual({ count: 1 })
+    warn.mockRestore()
+  })
+
+  it('a failed Detachment Commander read degrades: one console.error, no DC heading, every store and hour kept', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const sb = fakeSupabase(world())
+    const realFrom = sb.from
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    sb.from = ((table: string): any => {
+      const q = realFrom(table)
+      if (table !== 'detachment_supervisors') return q
+      let isDcRead = false
+      const realEq = q.eq
+      q.eq = (col: string, v: unknown) => { if (col === 'position' && v === 'Detachment Commander') isDcRead = true; return realEq(col, v) }
+      const realThen = q.then
+      q.then = (res: (r: Result) => unknown, rej?: (e: unknown) => unknown) =>
+        isDcRead ? Promise.resolve({ data: null, error: { message: 'dc down' } } as Result).then(res, rej) : realThen(res, rej)
+      return q
+    })
+    const { blocks, saBucketsError } = await loadManhourDeviationData({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      supabase: sb as any, userId: 'u1', isAdmin: true, isSA: false, clientName: null, ...PERIOD,
+    })
+    expect(saBucketsError).toBeNull()
+    expect(blocks).toHaveLength(5)
+    const echo = blocks.find((b) => b.name === 'Echo')!
+    expect({ saKey: echo.saKey, saName: echo.saName }).toEqual({ saKey: 'unassigned', saName: 'Unassigned' })   // canonical key, no DC heading
+    expect(blocks.find((b) => b.name === 'Alpha')!.saKey).toBe('e2')                                            // the SA headings are untouched
+    expect(sum(blocks.map((b) => b.dsAuthHrs))).toBe(644)
+    expect(err).toHaveBeenCalledTimes(1)
+    err.mockRestore()
+  })
+
+  it('an RPC error surfaces as saBucketsError; every store is still listed, hours intact, headings Unassigned', async () => {
+    const w = world()
+    w.rpc.store_group_sa_keys = () => ({ data: null, error: { message: 'rpc down' } })
+    const { blocks, saBucketsError } = await load(w)
+    expect(saBucketsError).toBe('rpc down')
+    expect(blocks).toHaveLength(5)
+    expect(new Set(blocks.map((b) => b.saKey))).toEqual(new Set(['unassigned']))   // no half-and-half (no DC heading on Echo)
+    expect(sum(blocks.map((b) => b.dsAuthHrs))).toBe(644)
+    expect(sum(blocks.map((b) => b.nsAuthHrs))).toBe(336)
+    expect(sum(blocks.map((b) => b.dsActualHrs))).toBe(550.5)
+    expect(sum(blocks.map((b) => b.nsActualHrs))).toBe(340)
+  })
+})

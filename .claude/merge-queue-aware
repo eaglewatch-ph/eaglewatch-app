@@ -1,0 +1,6 @@
+# The first commit on main whose `npm run merge` script knows GitHub's merge queue (#1767, 2026-11-10).
+# claude-pipeline reads this file from the BASE branch and refuses a queue-mode merge of a PR whose branch
+# does not contain this commit: a branch made before it still runs the old merge script, which takes the
+# queue's "queued" for "merged" and deletes the branch (#1735). Remedy: `P update-branch --pr N`.
+# Never move it to a later commit unless the merge script's queue handling itself changes incompatibly.
+84e3121d0a4843a59ec9bba6b2aefd73dcad93d3

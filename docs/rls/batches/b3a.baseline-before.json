@@ -1,0 +1,327 @@
+{
+ "about": "B3a baseline entries as they were before B3a (input to the generator pin and the differential arm)",
+ "policies": [
+  {
+   "schema": "public",
+   "table": "beyond_12_hours",
+   "name": "beyond_12: read own or higher",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "biometric_import_batches",
+   "name": "biometric_import_batches_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "biometric_import_batches",
+   "name": "biometric_import_batches_admin_write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "biometric_scan_events",
+   "name": "biometric_scan_events_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "biometric_scan_events",
+   "name": "biometric_scan_events_admin_write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "biometric_scans",
+   "name": "biometric_scans_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "biometric_scans",
+   "name": "biometric_scans_admin_write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "biometric_unmapped_scans",
+   "name": "biometric_unmapped_scans_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "biometric_unmapped_scans",
+   "name": "biometric_unmapped_scans_admin_write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "biometric_violations",
+   "name": "biometric_violations_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "biometric_violations",
+   "name": "biometric_violations_admin_write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_entries",
+   "name": "dar_entries_select_scoped",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_entries",
+   "name": "dar_entries_write_admin",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_escalations",
+   "name": "dar_escalations_admin_all",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_handover_notes",
+   "name": "dar_handover_notes_select_scoped",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_handover_notes",
+   "name": "dar_handover_notes_write_admin",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_status_codes",
+   "name": "dar_status_codes_admin_write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_supervisor_coverage",
+   "name": "dar_cov_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_supervisor_coverage",
+   "name": "dar_cov_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_supervisor_coverage",
+   "name": "dar_cov_write",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_templates",
+   "name": "dar_templates_admin_write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dar_templates",
+   "name": "dar_templates_select_supervisor_or_admin",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dtr_conflict_resolutions",
+   "name": "dtr_conflict_resolutions_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "dtr_source_conflicts",
+   "name": "dtr_source_conflicts_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "duty_extensions",
+   "name": "duty_ext: read own or higher",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "duty_extensions",
+   "name": "duty_ext: sa admin update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_fatigue_alerts",
+   "name": "guard_fatigue_alerts_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "kpi_daily_snapshots",
+   "name": "kpi_daily_snapshots_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "non_conforming_tag_labels",
+   "name": "nctl: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "non_conforming_tag_labels",
+   "name": "nctl: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "non_conforming_tag_labels",
+   "name": "nctl: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "non_conforming_tags",
+   "name": "nct: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "non_conforming_tags",
+   "name": "nct: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "non_conforming_tags",
+   "name": "nct: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_payroll_cell_overrides",
+   "name": "sa_dmc_override: delete own or admin, unlocked",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_payroll_cell_overrides",
+   "name": "sa_dmc_override: insert own or admin, unlocked",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_payroll_cell_overrides",
+   "name": "sa_dmc_override: read own or admin",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_payroll_dmcs",
+   "name": "sa_dmc: admin delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_payroll_dmcs",
+   "name": "sa_dmc: insert own or admin",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_payroll_dmcs",
+   "name": "sa_dmc: read own or admin",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_payroll_dmcs",
+   "name": "sa_dmc: update own or admin",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_soundoffs",
+   "name": "sa_soundoffs: read own or admin",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_soundoffs",
+   "name": "sa_soundoffs: submitter or admin delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_soundoffs",
+   "name": "sa_soundoffs: submitter or admin update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "undertime_reports",
+   "name": "undertime: read own or higher",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "undertime_reports",
+   "name": "undertime: sa admin update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  }
+ ]
+}

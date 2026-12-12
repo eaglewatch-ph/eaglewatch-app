@@ -1,0 +1,88 @@
+name: Affected-unit shadow report
+
+# Nightly comparer of the SHADOW phase of "affected-only Vitest on pull-request pushes" (stage 1; design:
+# claude-notes/plans/2026-11-16-ci-bloat/design-affected-unit-2026-11-19.md, Rev 2). checks.yml writes, on every ready PR push, a plan
+# (`unit-plan-a<N>`: which test files an affected-only run WOULD run) and each full Vitest shard's per-file results
+# (`unit-results-a<N>-shard-<S>`), and still runs and proves the full suite. This job pairs a plan with the SAME run attempt's results:
+# a test that failed in the full run but is not in an `affected` plan is a MISS; an incomplete pair (missing plan or shard, collection
+# failure, cancelled shard) is inconclusive. It reports, per plannerVersion, the complete affected-candidate pairs and full-fallback pairs
+# separately, the selected fraction, the fallback rate and each miss with its run link, to the job summary and to the artifact
+# `unit-shadow-report` (kept 90 days; tomorrow's run starts from it, so the count accumulates past the 14-day artifact retention).
+# Activation (stage 2, a later PR and the owner's go) needs at least 150 complete affected-candidate pairs and 0 misses on the FINAL planner
+# version; the planner's version is a hash of its own source, so any planner change restarts the count.
+#
+# NOT REGISTERED in scripts/lib/expected-checks.mjs and not a gate, for the reason time-bomb.yml and ci-allowance.yml give: it is
+# schedule-only (plus a manual dispatch), has no pull_request trigger and answers a question about the planner, not about a diff.
+# COST: one hosted runner for about a minute a night (the artifact downloads are the bulk), about 30 minutes a month. Reads only: the
+# runs list, the artifacts list and artifact downloads, with the job token's `actions: read`.
+# TURN OFF: `gh workflow disable ci-unit-shadow.yml` (checks.yml keeps writing its two small artifacts per push until its shadow steps go).
+
+on:
+  schedule:
+    # 20:45 UTC = 04:45 Manila, after the nightly checks (17:30), e2e (18:00) and time-bomb (19:15) runs.
+    - cron: '45 20 * * *'
+  workflow_dispatch:
+    inputs:
+      fresh_start:
+        description: Start the accumulated pair count over (skips the previous report; only for an intentional reset)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ci-unit-shadow
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    name: Compare plans with the full runs
+    # Hosted, a literal: a ~1 minute reporter must not queue for a managed runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-unit-shadow-compare.mjs
+            scripts/lib/ci-unit-shadow.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # Yesterday's report carries the pairs already decided. "No previous successful run" (the first run) starts from the current 14-day
+      # window. A previous run that EXISTS but whose report cannot be listed or downloaded (an API blip, an expired artifact) FAILS the job:
+      # carrying on would write a report from the 14-day window only, and the next night's `--status success` lookup would pick that reset
+      # report, losing every older pair and every known miss for good. A red night keeps the last good report as the one tomorrow resumes from.
+      # To restart the accumulation on purpose, dispatch the workflow with `fresh_start` set.
+      - name: Fetch the previous report
+        if: ${{ !inputs.fresh_start }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          id="$(gh run list --repo "$REPO" --workflow ci-unit-shadow.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          if [ -z "$id" ]; then echo "no previous successful run; starting from the current window"; exit 0; fi
+          mkdir -p previous
+          gh run download "$id" --repo "$REPO" --name unit-shadow-report --dir previous
+          ls previous
+
+      - name: Compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          prev=""
+          if [ -f previous/unit-shadow-report.json ]; then prev="--previous previous/unit-shadow-report.json"; fi
+          node scripts/ci-unit-shadow-compare.mjs --days 14 $prev --out unit-shadow-report.json --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unit-shadow-report
+          path: unit-shadow-report.json
+          retention-days: 90

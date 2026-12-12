@@ -1,0 +1,122 @@
+name: Time-bomb tripwire
+
+# Runs the unit suite with the clock set a week AHEAD, so a test that hard-codes a date fails about seven days BEFORE it
+# breaks main's own nightly (checks.yml).
+#
+# WHY: a "time-bomb" test says `const TODAY = '2026-11-06'` without pinning the clock and passes only until the real calendar
+# passes that date. StatsFilterBar.all / CiStatsFilterBar.all did exactly that and failed main's nightly every night from
+# 2026-11-07 (#1739) — green on every PR until the morning it was not, and nothing had warned anyone. Running the suite with
+# the clock shifted forward turns that surprise into a week's notice.
+#
+# HOW: vitest.clock-offset.ts (a setup file of both Vitest projects) shifts `new Date()` and `Date.now()` by
+# VITEST_CLOCK_OFFSET_DAYS whole days; every other Date form is untouched and `vi.useFakeTimers()` / `vi.setSystemTime()` still
+# win, so a test that pins its clock is not flagged. Unset, 0 or anything that is not an integer: the shim does nothing, which
+# is what every other workflow and every local run sees. Reproduce a failure locally with
+# `VITEST_CLOCK_OFFSET_DAYS=7 npx vitest run <file>`. THE FIX is in the failing test, never in the shim: for a real hard-coded date,
+# pin the clock with `vi.useFakeTimers({ toFake: ['Date'] })` + `vi.setSystemTime(...)` (restore with `vi.useRealTimers()` in afterEach);
+# for a FALSE ALARM - a test comparing this process's shifted clock with another clock source (a child process, DB now(), a file
+# mtime) - compare against `realWallClockNow()` from vitest.clock-offset.ts instead (see ai-grammar-seed.test.ts).
+#
+# A WORKFLOW OF ITS OWN, on purpose: checks.yml's jobs are the required `Typecheck + Vitest` check, and its expected-checks
+# registration is derived from that file. This one has NO `pull_request:` trigger — it is a nightly early warning, not a gate, so
+# it is not in scripts/lib/expected-checks.mjs and can never block or redden a PR. It mirrors checks.yml's two Vitest legs
+# (same setup, same `vars.CI_RUNNER_CHECKS || 'ubuntu-latest'` runner, 2 shards, 30-min cap) and nothing else: no tsc, no lints.
+#
+# NO QUIET-MAIN SKIP, unlike checks.yml / e2e.yml: those re-verify unchanged code, but a clock-shifted result changes with the
+# CALENDAR as well as with main — a hard-coded 11-20 is fine on 11-09 (window to 11-16) and red on 11-14 whatever merged in
+# between. So it runs every night.
+#
+# The shard count (`/2`) is in two places that must agree: the `Vitest (shard N/2)` matrix names and `--shard=N/2` below.
+#
+# FAILURE: the `tripwire` job opens (or comments on) ONE issue labelled `time-bomb` through broken-main-issue.yml — its OWN
+# label, so a clock-ahead failure never claims that main is broken (`broken-main:checks` stays for that), and it closes itself
+# the next night this workflow is green. Like the other nightlies it keys on `schedule`: a manual dispatch is an experiment
+# (it can take a different offset) and must neither open nor close the issue.
+
+on:
+  schedule:
+    # 19:15 UTC = 03:15 Asia/Manila — after checks.yml (17:30), e2e.yml (18:00) and embed-probe.yml (18:45), so this does not
+    # compete with them for managed runners. GitHub fires crons late (README.md → "The nightlies fire roughly 2.5 hours LATE").
+    - cron: '15 19 * * *'
+  workflow_dispatch:
+    inputs:
+      offset_days:
+        description: Days to run the clock ahead (integer; look further out than the nightly's 7)
+        required: false
+        default: '7'
+        type: string
+
+# One run per ref at a time; a dispatch on main while the nightly runs supersedes it (same as checks.yml's nightly).
+concurrency:
+  group: time-bomb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: ${{ matrix.check }}
+    # fail-fast off: a red shard must not cancel the other — one run then names every failing file.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: Vitest (shard 1/2, clock ahead)
+            shard: 1
+          - check: Vitest (shard 2/2, clock ahead)
+            shard: 2
+    # Managed runner when vars.CI_RUNNER_CHECKS is set (Ubicloud), else GitHub-hosted. See README.md → Runners.
+    runs-on: ${{ vars.CI_RUNNER_CHECKS || 'ubuntu-latest' }}
+    # Same cap as checks.yml's Vitest shards (a shard holds about half the suite).
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - name: Run unit tests with the clock ahead
+        # --maxWorkers=100% and isolation ON: see the `Run unit tests` step in checks.yml.
+        # The offset is an env value, never interpolated into the shell. The shim reads it as a plain integer and ignores
+        # anything else, so a bad dispatch input runs a normal (unshifted) suite instead of failing oddly.
+        env:
+          VITEST_CLOCK_OFFSET_DAYS: ${{ inputs.offset_days || '7' }}
+        run: npm run test:run -- --maxWorkers=100% --shard=${{ matrix.shard }}/2
+
+  # The green half of the tripwire: when both shards pass on the nightly, close the open `time-bomb` issue (if any). Hosted, not
+  # CI_RUNNER_CHECKS: a ~10 s job must not queue for a managed runner (same as checks.yml's `checks` aggregator).
+  clear:
+    name: Clear the time-bomb issue
+    needs: unit
+    if: success() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # The local composite action below is read from the checkout.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/clear-broken-main
+        with:
+          label: time-bomb
+          token: ${{ github.token }}
+
+  # `!cancelled()` is false for a run the concurrency group cancelled, so a superseded nightly never files an issue.
+  tripwire:
+    needs: unit
+    if: failure() && !cancelled() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: time-bomb
+      summary: 'Unit tests will fail within 7 days (clock run 7 days ahead)'
+      detail: 'This is an EARLY WARNING, not a broken main: the nightly unit suite was run with the clock set 7 days ahead (`VITEST_CLOCK_OFFSET_DAYS=7`, vitest.clock-offset.ts) and the files named in the run log below failed. Tell the two kinds of failure apart by reading the test, then fix the TEST (never the shim). (1) A REAL time-bomb: it hard-codes a date and relies on the real calendar not having reached it yet, so it will go red on main inside a week. Pin the clock with `vi.useFakeTimers({ toFake: [''Date''] })` + `vi.setSystemTime(...)` (restore with `vi.useRealTimers()` in afterEach) and keep the assertions as they are. (2) A FALSE ALARM from the shim itself: the test compares this process''s shifted clock (`new Date()` / `Date.now()`) with ANOTHER clock source that the shim cannot move - a child process, the database `now()`, a file mtime. It would pass on main, so do not pin it; compare against `realWallClockNow()` from vitest.clock-offset.ts instead, as scripts/render-fixtures/__tests__/ai-grammar-seed.test.ts does. Reproduce locally with `VITEST_CLOCK_OFFSET_DAYS=7 npx vitest run <file>`. This issue closes itself the next night the clock-ahead run is green.'

@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""
+Chunked runner for the 2026-06-17 guard-roster reseed.
+
+Why this exists: the single 7.6 MB JSON POST to _reseed_employees_run hangs the
+Supabase REST gateway (the RPC itself is fast — 1000 rows ≈ 2.7 s). So we reuse
+the EXACT parsing + dedup + RPC from reseed_employees_from_xls_2026_06_17.py, but
+send the payload in batches and aggregate the per-batch result dicts.
+
+Correctness of chunking: the RPC matches each row independently (by code/name)
+against the live employees table, so batching does not change which employee a
+row matches. The only cross-row logic is the in-payload email-dedup; the global
+"email collides with a DIFFERENT existing employee" sanitize still catches a
+cross-batch duplicate once the first batch commits. Inserts are ~0 this run.
+
+    python3 scripts/reseed_run_chunked_2026_06_17.py --sheet PATH  # DRY RUN
+    python3 scripts/reseed_run_chunked_2026_06_17.py --sheet PATH --apply  # live apply
+
+Idempotent. Re-running a dry run after an apply should show ~0 would-change.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+_HERE_DIR = str(Path(__file__).resolve().parent)
+if _HERE_DIR not in sys.path:
+    sys.path.insert(0, _HERE_DIR)
+from reseed_sheet_args import add_sheet_args, require_sheet  # noqa: E402  (--sheet / $RESEED_SHEET; never in the repo)
+
+ROOT = Path(__file__).resolve().parent.parent
+MOD_PATH = ROOT / "scripts" / "reseed_employees_from_xls_2026_06_17.py"
+
+spec = importlib.util.spec_from_file_location("reseed0617", str(MOD_PATH))
+r = importlib.util.module_from_spec(spec)
+# NOTE: do NOT touch sys.argv here — the imported module only parses args inside its
+# own main() under `if __name__ == "__main__"`, which does not run on import. Resetting
+# sys.argv would silently strip OUR --apply flag (it did, in the first apply attempt).
+spec.loader.exec_module(r)
+
+CHUNK = 1000
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    add_sheet_args(ap, report=False)
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--chunk", type=int, default=CHUNK)
+    args = ap.parse_args()
+    r.XLSX_PATH = require_sheet(args.sheet)
+
+    env = r.load_env()
+    url = env.get("NEXT_PUBLIC_SUPABASE_URL", "")
+    key = env.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not url or not key:
+        print("Missing env", file=sys.stderr)
+        return 1
+
+    dets = r.http_get(url, key, "detachments?select=id,name,status&limit=5000")
+    resolver = r.DetachmentResolver(dets)
+    raw_rows = r.load_rows(resolver)
+    rows, skipped_same_code, merged_same_name = r.dedupe(raw_rows)
+
+    # SAFETY GUARD (advisor-flagged): a CODELESS row that does not EXACTLY name-match
+    # an existing employee would be INSERTed by the RPC — but the exact match is only
+    # lower(trim(full_name)), which misses internal double-spaces and suffix-slot
+    # variance (e.g. sheet "Bazupu Jr., Vobadi" vs DB "Bazupu, Vobadi Jr.";
+    # sheet "Valdor, Kemin  B." vs DB "Valdor, Kemin B."). Both proved to be
+    # EXISTING people → inserting them creates duplicates. With no guard_code there is
+    # no identity key to safely insert on, so drop codeless-unmatched rows and report.
+    db_names = set()
+    for off in range(0, 20000, 1000):
+        pg = r.http_get(url, key, f"employees?select=full_name&limit=1000&offset={off}")
+        db_names |= {(e["full_name"] or "").strip().lower() for e in pg if e.get("full_name")}
+        if len(pg) < 1000:
+            break
+    skipped_codeless = [x for x in rows
+                        if not x["guard_code"]
+                        and not (x["name"] and x["name"].strip().lower() in db_names)]
+    skip_ids = {id(x) for x in skipped_codeless}
+    rows = [x for x in rows if id(x) not in skip_ids]
+    if skipped_codeless:
+        print(f"SKIPPED {len(skipped_codeless)} codeless row(s) with no exact name match "
+              f"(would insert a duplicate of an existing employee):")
+        for x in skipped_codeless:
+            print(f"   - {x['name']!r} status={x['status']} bdate={x['birth_date']}")
+
+    # OWNER DECISION (2026-06-17): net_worth=0 in the export is ambiguous
+    # ("genuinely zero" vs "no fresh data this export"). To avoid zeroing real
+    # positive declarations (33 rows this round, e.g. P53,757 -> 0), treat a
+    # sheet net_worth of 0 as "no value" -> None, so the RPC's COALESCE keeps the
+    # existing DB value. The reseed thus only ever FILLS/raises net_worth, never
+    # zeroes it. No-op for the ~4,729 guards already at 0. Idempotent.
+    nw_protected = 0
+    for x in rows:
+        if x.get("net_worth") is not None and float(x["net_worth"]) == 0:
+            x["net_worth"] = None
+            nw_protected += 1
+    print(f"net_worth protection: {nw_protected} sheet-zero values treated as no-value "
+          f"(existing DB value preserved; reseed never zeroes net_worth)")
+
+    payload = [r._row_to_json(x) for x in rows]
+
+    mode = "APPLY (LIVE)" if args.apply else "DRY RUN"
+    print(f"[{mode}] rows={len(payload)} chunk={args.chunk}  "
+          f"detach: exact={resolver.matched_exact} strip={resolver.matched_strip} "
+          f"none={resolver.none_or_blank} unmatched={sum(resolver.unmatched.values())} "
+          f"| dedup: skipped_same_code={len(skipped_same_code)} merged={len(merged_same_name)}")
+
+    match = defaultdict(int)
+    changes = defaultdict(int)
+    code_supp = 0
+    trans = defaultdict(int)  # (from,to) -> n
+    post = None
+
+    n = len(payload)
+    for i in range(0, n, args.chunk):
+        batch = payload[i:i + args.chunk]
+        res = r.call_rpc(url, key, batch, args.apply)
+        mb = res.get("match", {})
+        for k in ("direct", "prev_code", "name", "inserted"):
+            match[k] += mb.get(k, 0)
+        for k, v in (res.get("changes") or {}).items():
+            if isinstance(v, int):
+                changes[k] += v
+        code_supp += res.get("name_code_suppressed", 0)
+        for t in res.get("status_transitions", []):
+            trans[(t.get("from"), t.get("to"))] += t.get("n", 0)
+        if res.get("post"):
+            post = res["post"]  # last non-null wins (apply only)
+        print(f"  batch {i//args.chunk + 1:>2} rows {i+1}-{min(i+len(batch),n):<5} "
+              f"direct={mb.get('direct',0)} name={mb.get('name',0)} ins={mb.get('inserted',0)}")
+
+    print("\n=== MATCH CASCADE ===")
+    for k in ("direct", "prev_code", "name", "inserted"):
+        print(f"  {k:10} {match[k]}")
+    print(f"  guard_code rewrites suppressed (invariant #16): {code_supp}")
+
+    print("\n=== WOULD CHANGE (sheet differs from DB, matched rows) ===")
+    order = ["matched", "status", "detachment", "detach_newly_set", "detach_moved",
+             "gender", "civil_status", "religion", "birth_date", "educational_attainment",
+             "contact_number", "email", "sss_number", "bir_tin", "philhealth_prn",
+             "atm_number", "net_worth", "start_date", "height"]
+    for k in order:
+        if k in changes:
+            print(f"  {k:24} {changes[k]}")
+
+    print("\n=== TOP STATUS TRANSITIONS (old -> new) ===")
+    for (frm, to), nn in sorted(trans.items(), key=lambda kv: -kv[1])[:25]:
+        print(f"  {str(frm):22} -> {str(to):20} {nn}")
+    print(f"  (distinct transitions: {len(trans)}; total guards changing status: {sum(trans.values())})")
+
+    # offboard transitions specifically (trigger: episode lifecycle + account revoke)
+    OFFBOARD = {'dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased'}
+    into_off = sum(n for (f, t), n in trans.items() if t in OFFBOARD and f not in OFFBOARD)
+    outof_off = sum(n for (f, t), n in trans.items() if f in OFFBOARD and t not in OFFBOARD)
+    print(f"\n  -> into offboard status:  {into_off}")
+    print(f"  -> out of offboard status: {outof_off}")
+
+    if post:
+        print("\n=== POST-IMPORT DB STATE ===")
+        for k, v in post.items():
+            print(f"  {k:18} {v}")
+
+    if not args.apply:
+        print("\nDRY RUN only — no rows modified.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

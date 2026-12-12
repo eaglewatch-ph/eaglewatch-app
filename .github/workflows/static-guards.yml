@@ -1,0 +1,502 @@
+name: Static guards
+
+# Fast, dependency-free static checks that gate every PR. Currently:
+#   • timezone-hydration guard — blocks new toLocale* calls on timestamps in
+#     'use client' files without timeZone: 'Asia/Manila' (React #418 trap,
+#     CLAUDE.md invariant #5). See scripts/check-timezone-hydration.mjs.
+#   • date-math guard — blocks a hand-rolled calendar-date shift: .setUTCDate(
+#     / .setUTCMonth( / .setUTCFullYear( in app/ components/ lib/ hooks/ (not
+#     lib/datetime/**, not tests). new Date(`${d}T12:00:00Z`) + setUTC* +
+#     toISOString() rolls an impossible day (2026-02-30) into the next month on
+#     V8 but throws RangeError on JavaScriptCore (every iPhone); addDaysPHT /
+#     addMonthsPHT / addYearsPHT / eachDayPHT / mondayOfWeekPHT in
+#     lib/datetime/pht.ts give V8's answer everywhere. NO baseline; opt out in
+#     place with `// date-math-ok: <why>`. A scanned-file floor and a planted
+#     fixture keep a blind matcher from passing. See scripts/check-date-math.mjs.
+#   • clock-render guard — blocks a NEW client-side clock READ (as opposed to
+#     a FORMATTED one, which is the timezone-hydration guard's job) that can
+#     produce the same React #418 or seed a real record off a guard's
+#     possibly-skewed phone clock. Two rules: (R1) a useState/useMemo/useRef/
+#     useReducer initializer in a 'use client' file that calls Date.now(),
+#     zero-arg new Date(), todayPHT() or zero-arg phtNowLocal() — direct or
+#     inside a lazy `() => …` initializer; (R2) a parameter default that reads
+#     the clock in a module reachable (directly or transitively, via a real
+#     import-graph traversal — not just direct imports) from a 'use client'
+#     file — lib/datetime/pht.ts's `phtNowLocal(nowMs = Date.now())` and
+#     `formatPhtRelative(ts, nowSec = Math.floor(Date.now() / 1000))` were
+#     the shape PR #1236's hydration sweep fixed at ~45 sites by threading a
+#     server-computed value down as a prop instead. NO baseline — the repo
+#     must sit at zero, via a fix or an in-place `// clock-render-ok: <why>`
+#     (reason mandatory). A wholly type-only import and a 'use server' actions
+#     file are NOT treated as reachability edges — see
+#     scripts/lib/clock-render-matchers.mjs for why both matter (two real
+#     false positives found writing this guard: lib/training/recert-admin.ts
+#     and lib/training/retro-admin.ts, both createAdminClient()-only and
+#     server-only, were false-flagged reachable through exactly those two
+#     shapes). See scripts/check-clock-render.mjs.
+#   • utc-today guard — blocks a "today" computed in UTC: `new Date()` (or
+#     `new Date(Date.now() ± N)` without the +8h PHT term, or a `const d = new
+#     Date()` local) sliced to a YYYY-MM-DD date, or a getFullYear/getMonth/
+#     getDate/getDay/getHours read off a now-Date (U4: the server zone is UTC).
+#     From 00:00 to 08:00 PHT that is YESTERDAY in Manila — 55 such sites (DAR redirects, the current
+#     payroll-period pick, trend windows, export filenames) were swept to zero
+#     when this guard landed, plus 27 U4 calendar-piece reads (blotter years,
+#     five copies of the half-month fallback, ages). NO baseline; opt out in place with
+#     `// utc-today-ok: <why>` (reason mandatory). Scans app/ components/ lib/
+#     hooks/ scripts/. See scripts/check-utc-today.mjs.
+#   • request-now guard — blocks a server page.tsx / layout.tsx under app/
+#     from reading the clock for itself (zero-arg Date.now(), new Date(),
+#     todayPHT()). getRequestNow() / getRequestTodayPHT() (lib/datetime/
+#     request-now.ts) are React cache()'d, so the layout, the page and every
+#     streamed Suspense section of one render share one instant; separate
+#     reads can straddle PHT midnight and show two "todays" on one screen.
+#     All 172 files (247 reads) were moved onto the helper when it landed.
+#     It also covers the server RENDER GRAPH (every module a server page/
+#     layout reaches by static import, stopping at 'use client' files and
+#     following 'use server' ones, whose exports a server component can
+#     await mid-render): a zero-arg todayPHT() there must be
+#     getRequestTodayPHT(), or a required `today` parameter if a client file
+#     can reach the module too (133 reads moved when it widened). Date.now()/new Date() stay legal in
+#     those modules (TTLs, durations, write stamps). NO baseline; opt out in
+#     place with `// request-now-ok: <why>`. Scanned-file + graph-size floors
+#     and positive controls keep a blind matcher from passing.
+#     See scripts/check-request-now.mjs.
+#   • log-args guard — blocks a server console.error/warn whose FIRST argument
+#     is not a constant string (a template literal with ${…}, a string
+#     concatenation, or a bare variable like console.error(err)). Sentry Logs
+#     keeps only a 160-char window of the message and reads values from
+#     structured object arguments (PARAMETER_KEY_ALLOW_LIST in
+#     lib/monitoring/scrub-log.ts), so an interpolated name/email/narrative
+#     rides along in the message and no pattern scrubber can see it. Write
+#     console.error('[tag] what failed', { guardId, code: error.code, error }).
+#     'use client' files are skipped (no Sentry Logs in the browser). NO
+#     baseline; opt out in place with `// log-args-ok: <why>`. A call-count floor
+#     and planted fixtures keep a blind matcher from passing.
+#     See scripts/check-log-args.mjs.
+#   • migration-version guard — blocks duplicate / non-14-digit migration
+#     version prefixes, which abort the e2e replay-from-zero with
+#     schema_migrations_pkey 23505. See scripts/check-migration-versions.mjs.
+#     This is the cheap early-warning for e2e.yml: 31 duplicates accumulated
+#     unnoticed over ~6 weeks because nothing but the replay reads those names.
+#   • migration-replay guard — blocks a one-time data repair keyed to production
+#     rows whose pre-flight RAISEs instead of no-opping when it finds nothing.
+#     Such a migration can only ever succeed against prod, so it kills the
+#     from-zero replay and the whole e2e suite goes dark. Three times now, twice
+#     from a generator script that writes into supabase/migrations/ — so scripts/
+#     is scanned for embedded migration SQL too.
+#     See scripts/check-migration-replay-guard.mjs.
+#   • view-invoker guard — blocks new migrations that CREATE [OR REPLACE] VIEW
+#     without security_invoker = true. A replace RESETS the flag, silently
+#     reverting a view to definer semantics (RLS bypass, advisor lint 0010) —
+#     which is how the June soft-delete migrations undid the 20260601130000
+#     hardening on four views. See scripts/check-view-invoker.mjs.
+#   • SECURITY DEFINER grant guard — blocks a new SECURITY DEFINER function
+#     that ships without revoking EXECUTE from PUBLIC/anon/authenticated. This
+#     database GRANTs EXECUTE to anon and authenticated on every new function in
+#     public by default, so the safe state is NOT the default: a migration that
+#     only adds a service_role grant still ships the function callable with the
+#     anon key that lives in the browser bundle.
+#     20260717170100_augmentation_rpcs.sql did exactly that, and for two months
+#     anyone who read the page source could have approved any augmentation report
+#     — a write into the headcount ledger a client is billed against. PR #1043
+#     closed those four; 20260907100000 closed 29 more from the same sweep.
+#     Trigger functions are exempt: Postgres refuses a direct call to one
+#     regardless of privilege ("0A000: trigger functions can only be called as
+#     triggers"), so a grant on one exposes nothing.
+#     This guard proves the REPOSITORY is right and cannot prove production is:
+#     20260601140000_advisor_function_hardening.sql is correct here and simply
+#     never applied on prod, where 37 of its 40 functions are still open. That is
+#     what the definer-drift audit reads the live catalog for.
+#     See scripts/check-definer-function-grants.mjs.
+#   • plan-cache pin guard — blocks a CREATE OR REPLACE FUNCTION that drops a
+#     function-level SET an earlier migration put on a plan-cache-pinned
+#     function. Postgres builds a GENERIC plan on the sixth execution of a
+#     cached statement; in a plpgsql function every filter is a plan parameter,
+#     so nothing folds, every estimate collapses to rows=1, and it picks per-row
+#     nested loops. Measured on prod: uir_stats 1,567 ms -> 16,094 ms on the
+#     sixth call of a pooled connection, ci_stats 421 ms -> 6,485 ms forced.
+#     The fix is SET plan_cache_mode = 'force_custom_plan' — and it is fragile
+#     in the same way security_invoker is on a view: a replace REPLACES the
+#     whole proconfig array rather than merging, so any later migration that
+#     restates the body silently unpins the function. No error, no wrong answer,
+#     just ~15x slower on production only, weeks later. search_path is covered
+#     too; it lives in the same array and is lost to the same replace.
+#     The rule is a REPLAY of proconfig across the whole migration history, so
+#     the scan set is derived rather than listed and definitions older than the
+#     first pin are grandfathered for free. The anti-blindness control is
+#     KNOWN_CLIFF_FUNCTIONS (the functions the cliff was measured on): every one
+#     this branch mentions must come back out of the derivation, or the guard
+#     fails rather than reporting a clean run over an empty scan set.
+#     See scripts/check-plan-cache-pins.mjs.
+#   • trigger-RLS write guard — blocks a trigger function that writes to an
+#     RLS-enabled table with no write policy while NOT being SECURITY DEFINER.
+#     Such a write runs under the caller's RLS and matches zero rows with no
+#     error: awol_auto_offramp() no-opped for three months that way and left 66
+#     AWOL cases open (PR #1003). It survived because service_role has
+#     rolbypassrls — every cron path was immune and only human `authenticated`
+#     sessions hit it, so the surface looked healthy from every automated angle.
+#     Positive-controlled: with #1003's fix migrations removed the guard points
+#     straight at 20260607161000_awol_offramp_closing_movement.sql, the migration
+#     that actually shipped the bug. See scripts/check-trigger-rls-writes.mjs.
+#   • wide-scope filter guard — blocks a wide id list inlined into a `.in()` on a
+#     scope column (detachment_id / store_id / client_id). Past ~8KB the proxy
+#     truncates the query string and PostgREST answers on the PARTIAL list with
+#     no error. PR #785 fixed 17 such sites at once; this stops the 18th.
+#     See scripts/check-wide-scope-filters.mjs.
+#   • realtime channel-topic guard — blocks a STATIC Supabase realtime channel
+#     topic. `supabase.channel('name')` dedupes to the previous still-joined
+#     channel on the singleton client and crashes with "cannot add
+#     postgres_changes callbacks ... after subscribe()"; topics must be unique
+#     per (re)subscribe. Folded in from the standalone realtime-channel-guard.yml
+#     (2026-08): as its own ~30s workflow it billed a rounded-up minute per push
+#     on the same triggers as this one, and as a step here it also gains the
+#     post-merge tripwire below, which the standalone workflow never had.
+#     See scripts/check-static-channels.mjs.
+#   • tap-target guard — blocks a new <button>/<a>/<Link>/<Button> that doesn't
+#     carry a TAP* constant from lib/ui/tap-target.ts, across the app shell
+#     chrome (top bar, nav drawer + rows, notification bell) AND the phone-first
+#     guard / SA portals. The chrome is the one surface every role touches on
+#     every page and the first thing a thumb hits; PR #940 took it to 44px and
+#     PR #942 immediately found a 36px target it had missed, with nothing but a
+#     human reading the diff in the way of the next one. The portals are where
+#     the app is genuinely used from a phone — a guard files a sound-off at a
+#     post, an SA files an inspection in a store.
+#     Mostly a file ALLOWLIST rather than a tree walk, because the right
+#     breakpoint is per-LAYOUT (the shell switches at md, the exam summary at
+#     lg, the SA unmatched-soundoffs notice at sm, and most portal forms never
+#     switch at all — hence TAP_ALWAYS), so a repo-wide version cannot know
+#     which constant a file owes and would be wrong, not just noisy.
+#     The one exception is the admin sections, which are covered by DIRECTORY:
+#     inside app/dashboard/admin/** the breakpoint question has a single answer
+#     (the admin shell's own md drawer/sidebar switch), so a list of paths buys
+#     nothing and costs the thing that matters — a new file added to a covered
+#     section tomorrow is checked the day it lands. The six big domain sections
+#     (deployment, clients, human-resources, manhour, reports, training) are
+#     deliberately not among them yet; each is its own sweep.
+#     <Button> is checked because components/ui/button.tsx tops out at h-10.
+#     Opt out in place with `tap-ok: <reason>`.
+#     The guard asks TWO questions. The first is "does this element carry a
+#     TAP_* constant". The second, added after the admin sweep, is "is it the
+#     RIGHT one" — because a wrong constant is worse than a missing one, the
+#     missing one being red. A native <select> given a min-height measures ~23px
+#     in WebKit (which discards the padding with it), SMALLER than the 36px it
+#     started at, while Chromium reports a clean 44px; an <a> is an inline box
+#     and ignores min-height outright; and a constant that is misspelled or
+#     unimported is `undefined`, emits no CSS, and satisfies the first question
+#     from the class string alone.
+#     See scripts/check-shell-tap-targets.mjs.
+#   • claude-md rulebook guard — blocks a CLAUDE.md edit that drops or renumbers
+#     an architecture invariant, breaks a hard-rule (#N) back-reference, or
+#     names an npm script / guard script / workflow / "Where things live" path
+#     that no longer exists. PR #897 showed the failure mode: a whole-file
+#     rewrite branched before an invariant was rewritten doesn't conflict —
+#     it silently wins, and only a human diff stood in the way.
+#     Checks the summary plus docs/agent-guide/ and their connecting anchors.
+#     See scripts/check-claude-md.mjs.
+#   • claude-md size guard — caps the always-loaded summary at 18,000 bytes.
+#     See scripts/check-claude-md-size.mjs.
+#   • employees column-read guard — blocks a read of public.employees that names
+#     a column the shared `authenticated` role does not hold. RLS filters rows,
+#     never columns, and employees' SELECT policy is is_active_user() — true for
+#     ANY active login — so until 20260908030000 all 697 plain-guard logins could
+#     read all 110 columns of all 11,318 employee rows, including 9,308 SSS
+#     numbers and 9,567 ATM account numbers. That migration replaced the
+#     table-wide grant with a 66-column one, which makes a read of any of the
+#     other 44 a runtime 42501 on whatever page issues it — so the enumeration
+#     has to be mechanical, and this is it.
+#     It checks selects, PostgREST embeds, and the .eq()/.in()/.or()/.order()
+#     arguments too, because a column-level grant is checked on WHERE and
+#     ORDER BY columns just as much as on the target list. A select whose column
+#     set is built at runtime is REPORTED rather than skipped: an unresolvable
+#     read is one nobody can clear by eye either.
+#     The keep-list is parsed out of lib/employees/authenticated-columns.ts, the
+#     same file the migration's fail-loud DO block asserts the live grant
+#     against, so the guard, the database and the app cannot drift apart.
+#     Registered here only now, with the migration: it exited 1 by design for
+#     two PRs (330 then 216 violations) while the reads were being moved, and a
+#     permanently red required check trains people to ignore the whole workflow.
+#     A genuinely admin-only read moves to createAdminClient() behind its
+#     existing gate and says so with a `// pii-read: service-role` marker on
+#     the line immediately above the .from() call.
+#     See scripts/check-employee-column-reads.mjs.
+#   • viewer-projection boundary guard — blocks a server->client statistics
+#     serialization that does not apply the admin-only redaction. ci_stats()
+#     returns delivery data to EVERY viewer (the RPC gates the delivery-event
+#     half and nothing else), and every card that displays it self-gates — so
+#     the page looks correct while the data sits in the RSC payload of every SA
+#     and supervisor who opens it. That is what shipped: the server action, the
+#     page's own deferred tier and the rows action all handed the RPC's answer
+#     over verbatim for eleven days, past a fully green gate suite, while the
+#     export route and three components applied the rule correctly.
+#     The primary enforcement is a TYPE — a branded payload only
+#     lib/ci-stats/viewer-projection.ts can produce, so `npm run typecheck`
+#     refuses an unprojected value at a boundary. This guard covers the two
+#     things a type cannot: a NEW file that reads lib/ci-stats/query and
+#     projects nothing (the scan set is DERIVED from that import, so it is
+#     covered the day it lands), and a cast to the raw result type, which puts
+#     the redacted fields' optionality back to sleep — CiDetailPanel.tsx did
+#     exactly that. It also asserts the redaction lists still resolve against
+#     types.ts and csv-columns.ts: a renamed field would otherwise leave the
+#     projection deleting nothing, and every run would look clean.
+#     See scripts/check-stats-viewer-projection.mjs.
+#   • presentation-contract guard — five contracts on the statistics dashboards
+#     that tsc and vitest are structurally unable to check, every one of which
+#     shipped and was found only by a human reading the file (design review,
+#     2026-09-14). Arms 1-2 are about what the ACCESSIBILITY TREE says: a
+#     `role="img"` wrapping an interactive descendant announces the subtree as
+#     one picture, so every control inside loses its name and its role (eight
+#     live instances); a serialized view key rendered into sr-only text is read
+#     aloud verbatim at the end of every drill. Arm 3 is a copy of BAND_RANGE,
+#     by NAME and — since a renamed copy was live while the by-name half printed
+#     "BAND_RANGE has one owner" over it — by VALUE. Arm 4 is a nullable
+#     interpolated bare into an aria-label, read out as the literal word "null"
+#     beside a screen showing the fallback.
+#     Arm 5 is a value the RPC ROUNDS for display, used as an operand of a
+#     COMPARISON. Rounding moves the boundary by up to half a unit, and the
+#     direction that costs is that the tile beside it was counted in SQL from
+#     the exact value, so the dashboard disagrees with itself. It shipped twice:
+#     ops-digest.ts filtered `c.age_days > target`, and a 14.25-day case rounds
+#     to 14, fails `14 > 14` and was reported as "nothing outstanding" by the
+#     07:00 digest while the "past target" tile counted it (Codex finding 9);
+#     then insights.ts read its 30-day recency test off the same field. Writing
+#     this arm found two more of the same class in that same file, on days_since
+#     and on the delivery-lag days.
+#     Both of arm 5's inputs are DERIVED rather than listed — the field names
+#     out of the migration SQL that rounds them (union across every ci_stats
+#     definition, because the newest is routinely a prosrc rebuild with no
+#     literal body), and the scan set out of the ci-stats imports, which is what
+#     keeps a word like `days` from meaning this payload in the unmanned sweep.
+#     Each derivation has its own anti-blindness control in the run, because an
+#     empty field set and an empty scan set both report a clean tree.
+#     See scripts/check-stats-presentation.mjs and
+#     scripts/lib/stats-presentation-matchers.mjs, whose header lists what the
+#     guard CANNOT see — read that before trusting a green run.
+#   • committed-pii guard — personal data never enters the repo. Names, mobile
+#     numbers, SSS / PhilHealth / TIN / Pag-IBIG numbers and personal e-mail
+#     addresses of guards and store staff are sensitive personal information
+#     under the Philippine Data Privacy Act, and a repo is copied into every
+#     clone, CI log and review tool. Rule D: a tracked data file (xlsx, csv,
+#     pdf, zip, ...) is red unless it is on DATA_FILE_ALLOWLIST with an honest
+#     reason. Rule P: a personal-data SHAPE in any tracked text file is red
+#     unless it is obviously synthetic (0900 phones, repeated / ascending
+#     digits, an e-mail whose local part ends in +synthetic), carries a
+#     pii-ok marker comment with a reason (a REAL comment
+#     on the line or the line above — a marker in a string does not count), or
+#     sits in a json / csv / tsv file with a file-level allowlist entry. NO
+#     baseline. It never prints a value, only file:line and a masked shape.
+#     Anti-blindness: a planted-fixture self-test with exact counts (exit 2 on
+#     any difference) and scanned-file floors. It only sees files git lists.
+#     See scripts/check-committed-pii.mjs.
+#   • guide-sites guard — guide text must not name a real client site. The staff
+#     guides (in-app guide routes and components, scripts/guides/**, the e2e
+#     fixtures restating their examples) use the invented guide world; a name on
+#     the small denylist in scripts/lib/guide-sites-matchers.mjs is red unless a
+#     real comment on its line or the line above carries `real-site-ok: <why>`.
+#     NO baseline. Anti-blindness: a planted-fixture self-test with exact counts
+#     (exit 2 on any difference) and a scanned-file floor. See
+#     scripts/check-guide-sites.mjs.
+#   • expected-checks registry guard — blocks a gating workflow that is missing
+#     from scripts/lib/expected-checks.mjs (so it can go red without blocking a
+#     merge), and a registration whose job `name:` no longer exists (so it could
+#     never be satisfied). This is the guard the Vitest gap needed: `npm test`
+#     ran nowhere in CI for months and nothing enumerated what CI must cover.
+#     See scripts/check-expected-checks.mjs and .github/workflows/README.md.
+#   • RLS admin-tier ratchet — blocks a NEW migration (≥ 20261012200000) whose policy or function checks
+#     the literal 'admin' role without the admin tier, calls a function that does (followed transitively
+#     through the whole history), or calls is_admin_tier()/is_admin()/is_admin_or_supervisor() outside
+#     a (SELECT …) wrapper (206 ms vs 9 ms measured on guard_uirs). 346 of 496 prod policies gated on
+#     'admin' when this landed; the app's tier is admin + super_admin + department_manager and only
+#     mergeAdminRoles()' injection kept the two in step. Opt out in place with
+#     `-- admin-tier-ok: <object> — <why>`. Blind spot: policies built at replay time from the catalog;
+#     the replay's catalog audit + policy snapshot cover those. See scripts/check-rls-admin-tier.mjs.
+#   • RLS active-account gate ratchet — fails when a policy part (docs/rls/policies.snapshot.json) or a public function (latest definition in
+#     supabase/migrations) is a ROLE GATE with no active-account check (is_active_user(), status = 'active', or an active-aware helper).
+#     Legacy hits are grandfathered in docs/rls/active-gate-baseline.json, which may only shrink. See scripts/check-rls-active-gate.mjs.
+#
+# Unlike e2e.yml (opt-in via label, ~10 runner-min), this is ~20s and cheap, so
+# it runs automatically on EVERY PR (no path filter since 2026-10-06 — see the
+# `pull_request:` comment below for why a required check must always report) and
+# NIGHTLY on main (since 2026-10-09 — it used to run on every push to main; see
+# the `schedule:` comment below). Add future grep-grade guards as steps here
+# rather than spinning up new workflows.
+#
+# The real from-zero replay — which catches the failures no static check can —
+# runs separately in .github/workflows/migration-replay.yml on every PR that
+# touches supabase/migrations/**.
+
+on:
+  # NIGHTLY on main instead of on every push to main (changed 2026-10-09). WHY: a
+  # push-to-main run re-checked code whose PR had just passed the very same job —
+  # `npm run merge` refuses a PR whose `Static guards` is not green for its head
+  # (and for the base it tested), so the per-merge run only ever re-verified a tree
+  # that was already covered. It billed ~280 min/month (a minute per merge, merges
+  # landing in bursts) to re-verify what the PR run had already judged. The TRADE-OFF: a
+  # guard break that lands by a route that skips the PR run — a direct push to
+  # main (docs-only CLAUDE.md edits do go that way, see the pre-push hook), or two
+  # PRs that were each green alone and red together — is caught the next night,
+  # not minutes later. Same trade checks.yml, e2e.yml and tap-target-smoke.yml made
+  # (2026-09-07 / 09-15). merge-audit.yml stays per-PR and still sees a bypassed
+  # merge the minute it lands.
+  # 19:17 UTC = 03:17 Asia/Manila: after checks.yml (01:30 Manila, 17:30 UTC), e2e.yml
+  # (02:00, 18:00 UTC) and tap-target-smoke.yml (02:30, 18:30 UTC), and off the
+  # top of the hour, where scheduled runs queue.
+  schedule:
+    - cron: '17 19 * * *'
+  # A manual run for checking main by hand. The tripwire and the clear step below
+  # only act when the run is ON main (`github.ref`), so a dispatch on a branch
+  # is an experiment that neither opens nor closes the broken-main issue.
+  workflow_dispatch:
+  # NO `paths:` ON pull_request (changed 2026-10-06) — this workflow now reports
+  # on EVERY PR, docs-only included. WHY: GitHub branch protection (coming once the
+  # repo is on GitHub Pro) will REQUIRE the check `Static guards`, and a required
+  # check whose workflow is path-filtered never reports on a PR outside its paths —
+  # GitHub then waits on "Expected — waiting for status to be reported" forever and
+  # the PR can never merge. A required guard must always report. The cost is one
+  # ~20s job on a docs-only PR (~1 billed minute); the registry mirrors it as an
+  # ALWAYS obligation (`when: always` in scripts/lib/expected-checks.mjs), and
+  # Direction 7 of check-expected-checks.mjs refuses a path filter creeping back.
+  # Unlike checks.yml this has no docs-only skip: ~20s is cheaper than the decide
+  # job a skip would need (a runner boot is billed as a whole minute either way).
+  pull_request:
+  # The merge queue (2026-11): `Static guards` is a required check, and GitHub asks for it AGAIN on the
+  # queue's temporary commit (the PR's change on top of the PRs ahead of it). A required check that does not
+  # run on `merge_group` leaves every queued PR waiting on "Expected" forever, so it runs there too, under
+  # the SAME job name. The job has no `if:`, so it runs on every event; the guards read only the checkout
+  # (the queue commit), never a pull_request payload. The clear / tripwire below key on `github.ref ==
+  # refs/heads/main`, which a queue ref (gh-readonly-queue/...) is not, so a queue run never speaks for main.
+  merge_group:
+    types: [checks_requested]
+
+jobs:
+  guards:
+    name: Static guards
+    # Managed runner when vars.CI_RUNNER_LIGHT is set (Ubicloud), else GitHub-hosted.
+    # See README.md → Runners; switch with `npm run ci:runner`.
+    runs-on: ${{ vars.CI_RUNNER_LIGHT || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    # issues: write is for the "Clear the broken-main issue" step at the end; pull-requests: read lets the migration-version
+    # guard list the other open PRs' migration files (scripts/check-migration-versions.mjs, check 7).
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: timezone-hydration guard
+        run: node scripts/check-timezone-hydration.mjs
+      - name: naive-day-bounds guard
+        run: node scripts/check-naive-day-bounds.mjs
+      - name: date-math guard
+        run: node scripts/check-date-math.mjs
+      - name: clock-render guard
+        run: node scripts/check-clock-render.mjs
+      - name: utc-today guard
+        run: node scripts/check-utc-today.mjs
+      - name: request-now guard
+        run: node scripts/check-request-now.mjs
+      - name: log-args guard
+        run: node scripts/check-log-args.mjs
+      - name: csv-injection guard
+        run: node scripts/check-csv-injection.mjs
+      - name: cron-registry guard
+        run: node scripts/check-cron-registry.mjs
+      - name: migration-version guard
+        run: node scripts/check-migration-versions.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: migration-replay guard
+        run: node scripts/check-migration-replay-guard.mjs
+      - name: retryable-SQLSTATE raise guard
+        run: node scripts/check-serialization-raise.mjs
+      - name: array bare-literal append guard
+        run: node scripts/check-array-literal-append.mjs
+      - name: view-invoker guard
+        run: node scripts/check-view-invoker.mjs
+      - name: SECURITY DEFINER grant guard
+        run: node scripts/check-definer-function-grants.mjs
+      - name: new-table GRANT guard
+        run: node scripts/check-new-table-grants.mjs
+      - name: plan-cache pin guard
+        run: node scripts/check-plan-cache-pins.mjs
+      - name: trigger-RLS write guard
+        run: node scripts/check-trigger-rls-writes.mjs
+      - name: wide-scope filter guard
+        run: node scripts/check-wide-scope-filters.mjs
+      - name: realtime channel-topic guard
+        run: node scripts/check-static-channels.mjs
+      - name: tap-target guard
+        run: node scripts/check-shell-tap-targets.mjs
+      - name: claude-md rulebook guard
+        run: node scripts/check-claude-md.mjs
+      - name: claude-md byte budget
+        run: node scripts/check-claude-md-size.mjs
+      - name: employee-cohort filter guard
+        run: node scripts/check-employee-cohort-filter.mjs
+      - name: employees column-read guard
+        run: node scripts/check-employee-column-reads.mjs
+      - name: statistics key-map guard
+        run: node scripts/check-stats-keys.mjs
+      - name: viewer-projection boundary guard
+        run: node scripts/check-stats-viewer-projection.mjs
+      - name: presentation-contract guard
+        run: node scripts/check-stats-presentation.mjs
+      # Blocks only a shallow write of a param the server reads (a page that would
+      # not re-render); the reverse direction prints as advisory because the route
+      # attribution is a guess for a shared component. See the script's header.
+      - name: shallow URL-param guard
+        run: node scripts/check-shallow-url-params.mjs
+      - name: storage-access guard
+        run: node scripts/check-storage-access.mjs
+      - name: legacy-paths guard
+        run: node scripts/check-legacy-paths.mjs
+      - name: committed-pii guard
+        run: node scripts/check-committed-pii.mjs
+      - name: guide-sites guard
+        run: node scripts/check-guide-sites.mjs
+      - name: expected-checks registry guard
+        run: node scripts/check-expected-checks.mjs
+      - name: RLS admin-tier ratchet
+        run: node scripts/check-rls-admin-tier.mjs
+      - name: RLS active-account gate ratchet
+        run: node scripts/check-rls-active-gate.mjs
+      - name: managed-runner policy guard
+        run: node scripts/check-runner-policy.mjs
+      - name: workflow expression-context guard
+        run: node scripts/pipeline/workflow-contexts.mjs
+
+      # Green half of the tripwire below: close this workflow's open
+      # broken-main issue so the next failure files a fresh one. A step, not
+      # a job — see .github/actions/clear-broken-main/action.yml for why.
+      # Only a run that speaks for main (the nightly, or a dispatch ON main —
+      # never a PR, never a dispatch on a branch) may close it.
+      - name: Clear the broken-main issue
+        if: success() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: broken-main:static-guards
+          token: ${{ github.token }}
+
+  # Nightly tripwire. On a PR these guards are advisory — required status
+  # checks need GitHub Pro, so nothing stops a merge past a red one. If a failure
+  # reaches main anyway, make it impossible to miss rather than leaving it in the
+  # Actions tab. It keys on "not a PR, and on main" (the nightly or a dispatch on
+  # main), so a dispatch on a branch cannot file the broken-main issue.
+  # See .github/workflows/broken-main-issue.yml.
+  tripwire:
+    needs: guards
+    if: failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      # Per-workflow label (was the shared `broken-main`): the clear step
+      # above must only ever close THIS workflow's issue.
+      label: broken-main:static-guards
+      summary: 'main is red: Static guards failing'
+      detail: 'One of the static guards failed on `main` in the nightly run. Open the run log below and look for the first red step.'

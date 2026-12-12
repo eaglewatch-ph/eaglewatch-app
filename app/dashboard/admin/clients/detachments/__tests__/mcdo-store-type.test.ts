@@ -1,0 +1,218 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+// The post form's "McDo store type" field: the gate pairing, the write order and the partial-save wording of createDetachment /
+// updateDetachment. The classification core and the Supabase client are mocked; `calls` records the order of every write.
+
+const MCDO = '68b884c5-3658-43e8-b386-bbe68c14022e'
+const POST = '1b4e28ba-2fa1-11d2-883f-0016d3cca427'
+
+const m = vi.hoisted(() => ({
+  calls: [] as string[],
+  denied: new Set<string>(),
+  gateSections: [] as string[],
+  core: vi.fn(),
+  results: {} as Record<string, unknown>,
+  redirect: vi.fn((url: string) => { throw new Error(`REDIRECT:${url}`) }),
+  rpc: vi.fn(async (..._a: unknown[]) => ({ error: null })),
+}))
+
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('next/navigation', () => ({ redirect: m.redirect }))
+vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => undefined) }))
+vi.mock('@/lib/admin-rbac/require', () => ({
+  requireSectionEdit: vi.fn(async (section: string) => {
+    m.gateSections.push(section)
+    return m.denied.has(section) ? { ok: false, error: `denied ${section}` } : { ok: true, access: { userId: 'user-1' } }
+  }),
+}))
+vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(), AUDIT_ACTIONS: { detachment: { update: 'u' } } }))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-11-20' }))
+vi.mock('@/lib/detachments/resolve-location', () => ({ resolveLocation: vi.fn(async () => ({ lat: null, lng: null })) }))
+vi.mock('@/lib/detachments/similar-names', () => ({ loadNameCandidates: vi.fn(async () => []), duplicateBlockError: vi.fn(() => null) }))
+vi.mock('@/lib/screening/data', () => ({ upsertScreeningCriteriaFromForm: vi.fn(async () => undefined) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({ admin: true })) }))
+vi.mock('@/lib/mcdo-stores/classify-detachment', () => ({
+  changeClassificationCore: vi.fn(async (...a: unknown[]) => { m.calls.push('classify'); return m.core(...a) }),
+}))
+
+// A chainable, awaitable query builder: the first verb (select / insert / update) decides which canned result it resolves to.
+function builder(table: string) {
+  let op = 'select'
+  const b: Record<string, unknown> = {}
+  const result = () => {
+    if (op !== 'select') m.calls.push(`${table}.${op}`)
+    return m.results[`${table}.${op}`] ?? { data: null, error: null }
+  }
+  for (const verb of ['select', 'insert', 'update'] as const) {
+    b[verb] = (arg?: unknown) => { if (verb !== 'select' || op === 'select') op = verb; void arg; return b }
+  }
+  for (const f of ['eq', 'order', 'limit']) b[f] = () => b
+  b.single = async () => result()
+  b.maybeSingle = async () => result()
+  b.then = (res: (v: unknown) => unknown) => Promise.resolve(result()).then(res)
+  return b
+}
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: vi.fn(async () => ({ from: (t: string) => builder(t), rpc: (...a: unknown[]) => m.rpc(...a) })),
+}))
+
+import { createDetachment, updateDetachment } from '../actions'
+
+function form(over: Record<string, string | null> = {}) {
+  const fd = new FormData()
+  const base: Record<string, string> = {
+    name: 'Synthetic Post', city: 'Quezon City', area: 'NCR', status: 'single_post', reliever_ratio: '5:1', client_email_recipients: 'ops@example.com',
+    client_id: MCDO, batch_id: '00000000-0000-4000-8000-0000000000b1', mcdo_store_type: 'franchise', mcdo_store_type_expected: '',
+  }
+  for (const [k, v] of Object.entries({ ...base, ...over })) if (v !== null) fd.set(k, v)
+  return fd
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  m.calls.length = 0
+  m.gateSections.length = 0
+  m.denied.clear()
+  m.core.mockResolvedValue({ ok: true, changed: true })
+  m.results = {
+    'detachments.select': { data: { name: 'Synthetic Post', client_id: 'other-client', status: 'single_post', start_date: null, end_date: null }, error: null },
+    'detachments.update': { data: null, error: null },
+    'detachments.insert': { data: { id: POST }, error: null },
+    'detachment_supervisors.select': { data: [], error: null },
+    'mcdo_stores.select': { data: { store_code: '123' }, error: null },
+  }
+})
+
+const coreArgs = () => m.core.mock.calls[0][1]
+
+describe('updateDetachment — McDo store type', () => {
+  it('Franchise on a McDo post changes classification once and writes the post', async () => {
+    const r = await updateDetachment(POST, {}, form({ mcdo_store_type_expected: '' }))
+    expect(r).toMatchObject({ ok: true })
+    expect(m.core).toHaveBeenCalledTimes(1)
+    expect(coreArgs()).toMatchObject({ detachmentId: POST, expected: null, to: 'franchise', reviewerId: 'user-1' })
+    // Post write first, then the classification (the CAS must see the post's new client).
+    expect(m.calls.filter((c) => c === 'detachments.update' || c === 'classify')).toEqual(['detachments.update', 'classify'])
+  })
+
+  it('forged Corporate from a clients-only editor is refused and nothing is written', async () => {
+    m.denied.add('reports-sa')
+    const r = await updateDetachment(POST, {}, form({ mcdo_store_type: 'corporate', mcdo_store_type_expected: 'franchise' }))
+    expect(r).toEqual({ error: "You can't change the McDo store type: your access to McDo reconciliation is read-only." })
+    expect(m.calls).toEqual([])
+    expect(m.core).not.toHaveBeenCalled()
+  })
+
+  it('a user without reports-sa edit cannot save Franchise and the post is not written', async () => {
+    m.denied.add('reports-sa')
+    const r = await updateDetachment(POST, {}, form())
+    expect(r).toEqual({ error: "You can't change the McDo store type: your access to McDo reconciliation is read-only." })
+    expect(m.calls).toEqual([])
+  })
+
+  it('a stale form (expected differs) saves the post, changes no classification and says so', async () => {
+    m.core.mockResolvedValue({ error: 'x', stale: true })
+    const r = await updateDetachment(POST, {}, form())
+    expect(m.calls).toContain('detachments.update')
+    expect(r.ok).toBeUndefined()
+    expect(r.error).toBe('Post saved, but the McDo store type was not changed: it changed since you opened the form. Reload and set it again.')
+  })
+
+  it("moving a post from another client to McDonald's with Franchise saves both", async () => {
+    const r = await updateDetachment(POST, {}, form({ client_id: MCDO }))
+    expect(r).toMatchObject({ ok: true })
+    expect(m.calls.indexOf('detachments.update')).toBeLessThan(m.calls.indexOf('classify'))
+  })
+
+  it('a failed post update makes no classification call', async () => {
+    m.results['detachments.update'] = { data: null, error: { message: 'boom' } }
+    const r = await updateDetachment(POST, {}, form())
+    expect(r.error).toBeTruthy()
+    expect(m.core).not.toHaveBeenCalled()
+  })
+
+  it('an unchanged save makes no classification call', async () => {
+    await updateDetachment(POST, {}, form({ mcdo_store_type: 'franchise', mcdo_store_type_expected: 'franchise' }))
+    await updateDetachment(POST, {}, form({ mcdo_store_type: 'corporate', mcdo_store_type_expected: '' }))
+    await updateDetachment(POST, {}, form({ mcdo_store_type: null, mcdo_store_type_expected: null }))
+    expect(m.core).not.toHaveBeenCalled()
+    expect(m.gateSections).not.toContain('reports-sa')
+  })
+
+  it('Corporate removes a franchise row but leaves a roving one', async () => {
+    await updateDetachment(POST, {}, form({ mcdo_store_type: 'corporate', mcdo_store_type_expected: 'franchise' }))
+    expect(m.core).toHaveBeenCalledTimes(1)
+    expect(coreArgs()).toMatchObject({ expected: 'franchise', to: null })
+    m.core.mockClear()
+    await updateDetachment(POST, {}, form({ mcdo_store_type: 'corporate', mcdo_store_type_expected: 'roving' }))
+    expect(m.core).not.toHaveBeenCalled()
+  })
+
+  it('a linked post is refused Franchise', async () => {
+    m.core.mockResolvedValue({ error: 'x', linked: true })
+    const r = await updateDetachment(POST, {}, form())
+    expect(r.error).toBe('Post saved, but the McDo store type was not changed: the post is linked to store 123. Unlink it on Reconcile first.')
+  })
+
+  it("a non-McDonald's client ignores the field", async () => {
+    m.denied.add('reports-sa')
+    const r = await updateDetachment(POST, {}, form({ client_id: 'other-client' }))
+    expect(r).toMatchObject({ ok: true })
+    expect(m.core).not.toHaveBeenCalled()
+    expect(m.gateSections).not.toContain('reports-sa')
+  })
+
+  it('Franchise over a roving post sends an empty seen list, and a non-empty roving list is refused with a Reconcile pointer', async () => {
+    // Failure caught (#2776): no seenStoreIds meant no list check, so leaving roving silently deleted the post's whole roving store list.
+    m.core.mockResolvedValue({ error: 'x', listChanged: true })
+    const r = await updateDetachment(POST, {}, form({ mcdo_store_type_expected: 'roving' }))
+    expect(coreArgs()).toMatchObject({ expected: 'roving', to: 'franchise', seenStoreIds: [] })
+    expect(m.calls).toContain('detachments.update')
+    expect(r.error).toBe('Post saved, but the McDo store type was not changed: this post is roving and has stores on its list. Change it on Reconcile, where you can see the list.')
+  })
+
+  it('an unexpected classification failure still saves the post and says to use Reconcile', async () => {
+    m.core.mockResolvedValue({ error: 'Could not save. Please try again.' })
+    const r = await updateDetachment(POST, {}, form())
+    expect(r.error).toBe('Post saved, but the McDo store type could not be saved: set it on Reconcile.')
+  })
+})
+
+describe('createDetachment — McDo store type', () => {
+  it('Franchise on a new McDo post classifies it after the insert and then redirects', async () => {
+    await expect(createDetachment({}, form())).rejects.toThrow(`REDIRECT:/dashboard/admin/clients/detachments/${POST}?created=1`)
+    expect(m.calls.filter((c) => c === 'detachments.insert' || c === 'classify')).toEqual(['detachments.insert', 'classify'])
+  })
+
+  it('a refused classification on create redirects to the new post with a nudge, never an error on the New form', async () => {
+    // Failure caught: an error returned after the insert makes the user resubmit and create a second post.
+    m.core.mockResolvedValue({ error: 'Could not save. Please try again.' })
+    await expect(createDetachment({}, form())).rejects.toThrow(`REDIRECT:/dashboard/admin/clients/detachments/${POST}?created=1&nudge=mcdo_store_type`)
+  })
+
+  it('a user without reports-sa edit cannot create a Franchise post and nothing is written', async () => {
+    m.denied.add('reports-sa')
+    const r = await createDetachment({}, form())
+    expect(r.error).toMatch(/read-only/)
+    expect(m.calls).toEqual([])
+  })
+})
+
+// #3487: the Supervisors tab loads lazily, so a save from Basic Info never posts the roster inputs. sync_detachment_supervisors is a
+// wipe-and-replace; running it with nothing posted deleted every supervisor and SA of the post.
+describe('updateDetachment — supervisors roster save-guard (#3487)', () => {
+  const syncCalls = () => m.rpc.mock.calls.filter((c) => c[0] === 'sync_detachment_supervisors')
+
+  it('a save without the Supervisors tab marker leaves the roster untouched', async () => {
+    const r = await updateDetachment(POST, {}, form())
+    expect(r).toMatchObject({ ok: true })
+    expect(syncCalls()).toHaveLength(0)
+  })
+
+  it('a save with the tab loaded and zero rows still replaces the roster with an empty one', async () => {
+    const r = await updateDetachment(POST, {}, form({ supervisors_loaded: '1' }))
+    expect(r).toMatchObject({ ok: true })
+    expect(syncCalls()).toHaveLength(1)
+    expect(syncCalls()[0][1]).toMatchObject({ p_detachment_id: POST, p_rows: [] })
+  })
+})

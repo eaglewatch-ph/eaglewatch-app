@@ -1,0 +1,41 @@
+'use client'
+import { useRouter } from 'next/navigation'
+import { failedText } from '@/lib/ui/failure-text'
+
+const SAVE_FAILED = 'Could not save.'
+
+export function Optout() {
+  const router = useRouter()
+  async function f() {
+    try { await save() } catch (e) {
+      // signed-out-ok: the reason sits on the line above
+      setError(failedText('a'))
+      setError(failedText('b')) // signed-out-ok: same-line reason
+      /* signed-out-ok: block-comment form */
+      router.refresh()
+      // signed-out-ok:
+      setError(failedText('c')) // bare marker: STILL COUNTS
+      setError(failedText('d')) // the previous statement's marker must NOT excuse this one: STILL COUNTS
+      setError(failedText('e')) // signed-out-ok: excuses this statement only
+      setError(failedText('f')) // STILL COUNTS
+      const s = '// signed-out-ok: inside a string literal is not a comment'; setError(failedText('g'))
+    }
+  }
+  async function consts() {
+    try { await save() } catch (e) {
+      // signed-out-ok: a reasoned marker excuses a string const
+      setError(SAVE_FAILED)
+      setNote(SAVE_FAILED) // signed-out-ok:
+    }
+  }
+  async function inline() {
+    // signed-out-ok: a reasoned marker excuses an inline sentence
+    try { await save() } catch (e) { setError('Could not save the row.') }
+  }
+  async function flag() {
+    let rejected = false
+    try { await save() } catch { rejected = true }
+    // signed-out-ok: a reasoned marker excuses a flag re-read
+    if (rejected) await safeRefresh()
+  }
+}

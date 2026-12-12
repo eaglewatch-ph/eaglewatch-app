@@ -1,0 +1,63 @@
+// UniformReleaseForm only ever creates, so unlike OffenseForm it binds no record to the picker.
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+
+vi.mock('../actions', () => ({ createUniformRelease: vi.fn() }))
+const fetchList = vi.fn()
+vi.mock('@/lib/option-lists/actions', () => ({
+  addOptionListValue: vi.fn(),
+  renameOptionListValue: vi.fn(),
+  deleteOptionListValue: vi.fn(),
+  undoOptionListChange: vi.fn(),
+  fetchOptionListChanges: vi.fn(),
+  fetchOptionList: (...a: unknown[]) => fetchList(...a),
+}))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
+
+import UniformReleaseForm from '../UniformReleaseForm'
+
+afterEach(cleanup)
+beforeEach(() => vi.clearAllMocks())
+
+describe('UniformReleaseForm managed Item name picker', () => {
+  it('loads the uniform_item list lazily and picking an item fills item_name', async () => {
+    fetchList.mockResolvedValue({ ok: true, options: [{ id: '1', label: 'Polo shirt', count: 5 }], perms: { canAdd: false, canManage: false } })
+    const { container } = render(<UniformReleaseForm employeeId="emp-1" />)
+    const proxy = container.querySelector('input[name="item_name"]') as HTMLInputElement
+    expect(proxy.required).toBe(true)
+    // The lazy read waits for the page's stream to settle (lib/ui/stream-settled.ts), one tick.
+    await waitFor(() => expect(fetchList).toHaveBeenCalledWith('uniform_item'))
+    fireEvent.click(screen.getByRole('button', { name: 'Item name' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Polo shirt/ }))
+    expect(proxy.value).toBe('Polo shirt')
+  })
+
+  it('a viewer who cannot add may still type a new item name (it joins the list on save)', async () => {
+    fetchList.mockResolvedValue({ ok: true, options: [], perms: { canAdd: false, canManage: false } })
+    const { container } = render(<UniformReleaseForm employeeId="emp-1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Item name' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search Item name' }), { target: { value: 'Raincoat' } })
+    fireEvent.click(await screen.findByRole('option', { name: 'Use “Raincoat”' }))
+    expect((container.querySelector('input[name="item_name"]') as HTMLInputElement).value).toBe('Raincoat')
+  })
+
+  it('T-27: a list that fails to load shows the notice in the picker', async () => {
+    fetchList.mockResolvedValue({ ok: false, error: 'Couldn’t load the list.' })
+    render(<UniformReleaseForm employeeId="emp-1" />)
+    await waitFor(() => expect(fetchList).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Item name' }))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Couldn’t load the list — you can still type a value.'))
+  })
+
+  it('a click on blank popover content keeps the popover open (picker is not inside a <label>)', async () => {
+    fetchList.mockResolvedValue({ ok: true, options: [], perms: { canAdd: true, canManage: false } })
+    const { container } = render(<UniformReleaseForm employeeId="emp-1" />)
+    const trigger = screen.getByRole('button', { name: 'Item name' })
+    fireEvent.click(trigger)
+    fireEvent.click(await screen.findByText('No matches.'))
+    expect(screen.getByRole('combobox', { name: 'Search Item name' })).toBeTruthy()
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(trigger.closest('label')).toBeNull()
+    expect(container.querySelector(`label[for="${trigger.id}"]`)).not.toBeNull()
+  })
+})

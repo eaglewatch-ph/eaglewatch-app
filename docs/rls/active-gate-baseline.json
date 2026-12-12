@@ -1,0 +1,36 @@
+{
+  "about": "Grandfathered role-gate hits: legacy gates with no active-account check (profiles.status = 'active' / is_active_user() / an active-aware helper), trigger functions that are not caller gates, and functions that do refuse inactive accounts in a form the matcher cannot read. This file may only SHRINK: a new gate must carry the active check; the lint fails on a hit not listed here and on an entry that is no longer a hit. Policy identity = schema, table, name, cmd, part (using | check); function identity = public.name/arity pinned to the migration file holding its reviewed definition (a later re-creation of the function is a new hit). Remove an entry in the PR that fixes it. Regenerate (shrink only): node scripts/check-rls-active-gate.mjs --write-baseline.",
+  "policies": [],
+  "functions": [
+    {
+      "schema": "public",
+      "name": "delete_pending_account",
+      "arity": 5,
+      "file": "20261230100200_delete_pending_account_atomic.sql"
+    },
+    {
+      "schema": "public",
+      "name": "nav_badge_signals_profiles_del",
+      "arity": 0,
+      "file": "20261010110000_nav_badge_signals.sql"
+    },
+    {
+      "schema": "public",
+      "name": "nav_badge_signals_profiles_ins",
+      "arity": 0,
+      "file": "20261010110000_nav_badge_signals.sql"
+    },
+    {
+      "schema": "public",
+      "name": "nav_badge_signals_profiles_upd",
+      "arity": 0,
+      "file": "20261010110000_nav_badge_signals.sql"
+    },
+    {
+      "schema": "public",
+      "name": "sa_save_dmc",
+      "arity": 15,
+      "file": "20261231100100_sa_dmc_print.sql"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+# Anti-blindness fixture for scripts/check-runner-policy.mjs — exactly 4 findings.
+on:
+  pull_request_target: {}
+jobs:
+  literal-ubicloud:            # 1: literal non-hosted label
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    steps:
+      - run: echo
+  no-fallback:                 # 2: routed without the fallback
+    runs-on: ${{ vars.CI_RUNNER_CHECKS }}
+    steps:
+      - run: echo
+  routed-under-prt:            # 3 + 4: routed under pull_request_target + persisted checkout
+    runs-on: ${{ vars.CI_RUNNER_LIGHT || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4

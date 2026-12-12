@@ -1,0 +1,323 @@
+// Issue #1819: the reseed wrong-person guard (`drop_name_code_conflicts`) must resolve the employee the RPC
+// would match with the RPC's own cascade (detachment_aliases.match_employee): direct code, then the HIGHEST
+// held prev_code. Before the fix it only looked at the row's own code, so a row with an unknown new code whose
+// prev code belonged to a DIFFERENT person was imported and overwrote that person's record.
+// Python stdlib only; no network, no Supabase.
+import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+const SCRIPTS = join(__dirname, '..')
+const PYTHON = existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3'
+
+const DRIVER = [
+  'import json, sys',
+  'sys.path.insert(0, sys.argv[1])',
+  'import reseed_name_code_guard as g',
+  'case = json.loads(sys.argv[2])',
+  'rows = [case["row"]]',
+  'dropped = g.drop_name_code_conflicts(rows, case["names"])',
+  'print(json.dumps({"dropped": dropped, "kept": len(rows)}))',
+].join('\n')
+
+type Out = { dropped: Array<Record<string, string | null>>; kept: number }
+
+function run(row: Record<string, unknown>, names: Record<string, string>): Out {
+  const out = execFileSync(PYTHON, ['-c', DRIVER, SCRIPTS, JSON.stringify({ row, names })], {
+    encoding: 'utf8',
+  })
+  return JSON.parse(out.trim().split('\n').pop() as string)
+}
+
+const SHEET = 'Morvel, Brisa P.'
+const TAVOLO = 'Tavolo, Quenti V.'
+const row = (over: Record<string, unknown> = {}) => ({
+  guard_code: '20001',
+  name: SHEET,
+  status: 'on_duty',
+  prev_codes: ['14600'],
+  ...over,
+})
+
+describe('drop_name_code_conflicts resolves the RPC match (own code, then highest prev_code)', () => {
+  it('drops a row whose unknown code matches, via a previous code, a different person (the issue example)', () => {
+    const r = run(row(), { '14600': TAVOLO })
+    expect(r.kept).toBe(0)
+    expect(r.dropped).toHaveLength(1)
+    expect(r.dropped[0]).toMatchObject({
+      guard_code: '20001',
+      sheet_name: SHEET,
+      db_name: TAVOLO,
+      status: 'on_duty',
+      matched_code: '14600',
+      matched_by: 'prev_code',
+    })
+  })
+
+  it('keeps the row when the prev code holder has the same person name', () => {
+    const r = run(row(), { '14600': 'Morvel, Brisa P.' })
+    expect(r.kept).toBe(1)
+    expect(r.dropped).toEqual([])
+  })
+
+  it('still drops a direct-code conflict, reported as matched_by direct', () => {
+    const r = run(row({ guard_code: '14600', prev_codes: [] }), { '14600': TAVOLO })
+    expect(r.kept).toBe(0)
+    expect(r.dropped[0]).toMatchObject({ guard_code: '14600', matched_code: '14600', matched_by: 'direct' })
+  })
+
+  it('keeps the row when its own code is held by a matching name, even with a conflicting prev code (direct wins)', () => {
+    const r = run(row({ guard_code: '20001' }), { '20001': 'Morvel, Brisa P.', '14600': TAVOLO })
+    expect(r.kept).toBe(1)
+    expect(r.dropped).toEqual([])
+  })
+
+  it('with two held prev codes, the HIGHEST decides', () => {
+    const prev = ['14600', '15000']
+    // conflict on the highest -> dropped
+    const hi = run(row({ prev_codes: prev }), { '14600': 'Morvel, Brisa P.', '15000': TAVOLO })
+    expect(hi.kept).toBe(0)
+    expect(hi.dropped[0]).toMatchObject({ matched_code: '15000', matched_by: 'prev_code' })
+    // conflict only on the lower -> kept
+    const lo = run(row({ prev_codes: prev }), { '14600': TAVOLO, '15000': 'Morvel, Brisa P.' })
+    expect(lo.kept).toBe(1)
+    expect(lo.dropped).toEqual([])
+  })
+
+  it('keeps the row when the highest prev code holder has no name (empty name never conflicts)', () => {
+    const r = run(row({ prev_codes: ['14600', '15000'] }), { '14600': TAVOLO, '15000': '' })
+    expect(r.kept).toBe(1)
+    expect(r.dropped).toEqual([])
+  })
+
+  it('keeps rows with no code, or an unknown code without prev codes', () => {
+    expect(run(row({ guard_code: null, prev_codes: [] }), { '14600': TAVOLO }).kept).toBe(1)
+    expect(run(row({ guard_code: '20001', prev_codes: [] }), { '14600': TAVOLO }).kept).toBe(1)
+    expect(run(row({ guard_code: '20001', prev_codes: undefined }), { '14600': TAVOLO }).kept).toBe(1)
+  })
+
+  it('module self-test passes', () => {
+    const out = execFileSync(PYTHON, [join(SCRIPTS, 'reseed_name_code_guard.py')], { encoding: 'utf8' })
+    expect(out).toContain('self-test OK')
+  })
+})
+
+// Newest dated parser: its DB-side wrapper must hand the guard EVERY coded employee, nameless ones included.
+describe('newest parser drop_name_code_conflicts_from_db', () => {
+  const parser = readdirSync(SCRIPTS)
+    .filter((f) => /^reseed_employees_from_xls_\d{4}_\d{2}_\d{2}\.py$/.test(f))
+    .sort()
+    .pop() as string
+  const WRAP = [
+    'import importlib.util, io, contextlib, json, sys, types',
+    'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+    'spec = importlib.util.spec_from_file_location("parser_under_test", sys.argv[1])',
+    'p = importlib.util.module_from_spec(spec)',
+    'spec.loader.exec_module(p)',
+    'emps = json.loads(sys.argv[2])',
+    'p.http_get = lambda url, key, path: emps if "offset=0" in path else []',
+    'rows = [json.loads(sys.argv[3])]',
+    'buf = io.StringIO()',
+    'with contextlib.redirect_stdout(buf):',
+    '    dropped = p.drop_name_code_conflicts_from_db(rows, "u", "k")',
+    'print(json.dumps({"dropped": dropped, "kept": len(rows), "out": buf.getvalue()}))',
+  ].join('\n')
+  const wrap = (emps: unknown[]) =>
+    JSON.parse(
+      execFileSync(PYTHON, ['-c', WRAP, join(SCRIPTS, parser), JSON.stringify(emps), JSON.stringify(row({ prev_codes: ['14600', '15000'] }))], {
+        encoding: 'utf8',
+      })
+        .trim()
+        .split('\n')
+        .pop() as string,
+    )
+
+  it('prints that a prev-code drop matched through the Previous Guard Code', () => {
+    const r = wrap([{ guard_code: '14600', full_name: TAVOLO }])
+    expect(r.kept).toBe(0)
+    expect(r.out).toContain('previous code 14600 belongs to Tavolo')
+  })
+
+  it('a nameless holder of the highest prev code wins the match, so the row is kept', () => {
+    const r = wrap([
+      { guard_code: '14600', full_name: TAVOLO },
+      { guard_code: '15000', full_name: null },
+    ])
+    expect(r.kept).toBe(1)
+    expect(r.dropped).toEqual([])
+  })
+})
+
+// Issue #1828: the guard must also see code holders the SAME sheet creates in an earlier chunk. A multi-row
+// driver for `drop_chunked_name_code_conflicts`, the chunk-aware simulation of the RPC cascade (each chunk is
+// matched against the table as the earlier chunks left it). Names are synthetic ("Tavolo"/"Morvel" are the issue's).
+const MULTI = [
+  'import json, sys',
+  'sys.path.insert(0, sys.argv[1])',
+  'import reseed_name_code_guard as g',
+  'from detachment_aliases import match_employee',
+  'case = json.loads(sys.argv[2])',
+  'rows = case["rows"]',
+  'kept_in = [dict(r) for r in rows]',
+  'dropped = g.drop_chunked_name_code_conflicts(rows, case["names"], case["chunk"], case.get("all_names"))',
+  'old_rows = [dict(r) for r in kept_in]',
+  'old = g.drop_name_code_conflicts(old_rows, case["names"])',
+  'print(json.dumps({"dropped": dropped, "kept": [r["guard_code"] for r in rows],',
+  '                  "old_dropped": old, "old_kept": [r["guard_code"] for r in old_rows]}))',
+].join('\n')
+
+type Multi = {
+  dropped: Array<Record<string, string | null>>
+  kept: string[]
+  old_dropped: Array<Record<string, string | null>>
+  old_kept: string[]
+}
+
+function runChunks(
+  rows: Array<Record<string, unknown>>,
+  names: Record<string, string>,
+  chunk: number,
+  allNames?: string[],
+): Multi {
+  const out = execFileSync(
+    PYTHON,
+    ['-c', MULTI, SCRIPTS, JSON.stringify({ rows, names, chunk, all_names: allNames })],
+    { encoding: 'utf8' },
+  )
+  return JSON.parse(out.trim().split('\n').pop() as string)
+}
+
+const P = (over: Record<string, unknown> = {}) => ({
+  guard_code: '14600',
+  name: TAVOLO,
+  status: 'on_duty',
+  prev_codes: [],
+  ...over,
+})
+const Q = (over: Record<string, unknown> = {}) => ({
+  guard_code: '20001',
+  name: SHEET,
+  status: 'on_duty',
+  prev_codes: ['14600'],
+  ...over,
+})
+
+describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', () => {
+  it('the #1828 schedule: P in chunk 1 creates 14600, Q in chunk 2 reaches it through its previous code -> Q dropped prev_code_sheet', () => {
+    const r = runChunks([P(), Q()], {}, 1)
+    expect(r.kept).toEqual(['14600'])
+    expect(r.dropped).toHaveLength(1)
+    expect(r.dropped[0]).toMatchObject({
+      guard_code: '20001',
+      sheet_name: SHEET,
+      db_name: TAVOLO,
+      matched_code: '14600',
+      matched_by: 'prev_code_sheet',
+    })
+  })
+
+  it('the same two rows in ONE chunk: the RPC matches the chunk against the pre-chunk state, so both are kept', () => {
+    const r = runChunks([P(), Q()], {}, 2)
+    expect(r.dropped).toEqual([])
+    expect(r.kept).toEqual(['14600', '20001'])
+  })
+
+  it('Q BEFORE P (Q in chunk 1): nobody holds 14600 yet, both kept', () => {
+    const r = runChunks([Q(), P()], {}, 1)
+    expect(r.dropped).toEqual([])
+    expect(r.kept).toEqual(['20001', '14600'])
+  })
+
+  it('Codex counterexample A: the DB holds 90000 = same person as Q, so the text-order winner is 90000 and Q is kept', () => {
+    const r = runChunks([P(), Q({ prev_codes: ['90000', '14600'] })], { '90000': SHEET }, 1)
+    expect(r.dropped).toEqual([])
+    expect(r.kept).toEqual(['14600', '20001'])
+  })
+
+  it('Codex counterexample B: P matches BY NAME (its code is unheld), the DB keeps 11111, so nobody holds 14600 and Q is kept', () => {
+    const r = runChunks([P(), Q()], { '11111': TAVOLO }, 1)
+    expect(r.dropped).toEqual([])
+    expect(r.kept).toEqual(['14600', '20001'])
+  })
+
+  it('B with a CODELESS DB employee of that name: all_names carries it, so P still name-matches and creates no holder', () => {
+    const r = runChunks([P(), Q()], {}, 1, [TAVOLO])
+    expect(r.dropped).toEqual([])
+  })
+
+  it('a code bump: P (14600, prev 14000 held by the same person) re-codes the employee, so Q is no longer matched through 14000', () => {
+    const r = runChunks([P({ prev_codes: ['14000'] }), Q({ prev_codes: ['14000'] })], { '14000': TAVOLO }, 1)
+    expect(r.dropped).toEqual([])
+    expect(r.kept).toEqual(['14600', '20001'])
+  })
+
+  it('the same bump: Q reaching the NEW code 14600 through its previous code is dropped prev_code_sheet', () => {
+    const r = runChunks([P({ prev_codes: ['14000'] }), Q()], { '14000': TAVOLO }, 1)
+    expect(r.dropped).toHaveLength(1)
+    expect(r.dropped[0]).toMatchObject({ matched_code: '14600', matched_by: 'prev_code_sheet', db_name: TAVOLO })
+  })
+
+  it('a sheet holder re-coded in the simulation keeps its DB name (the RPC writes no full_name)', () => {
+    const r = runChunks([P({ prev_codes: ['14000'], name: 'Zzzzzzzzz, Yyyyyyyy' }), Q()], { '14000': TAVOLO }, 1)
+    expect(r.dropped[0]).toMatchObject({ db_name: TAVOLO })
+  })
+
+  it('a name akin to the holder (a one-letter typo) is kept', () => {
+    const r = runChunks([P(), Q({ name: 'Tavole, Quenti V.' })], {}, 1)
+    expect(r.dropped).toEqual([])
+  })
+
+  it('a DROPPED P creates no holder, so Q is kept', () => {
+    // P (15000, prev 14600) hits the unrelated DB holder of 14600 and is dropped; Q names P's code as a prev code.
+    const p = P({ guard_code: '15000', prev_codes: ['14600'] })
+    const q = Q({ prev_codes: ['15000'] })
+    const r = runChunks([p, q], { '14600': 'Zuniga, Marcos Q.' }, 1)
+    expect(r.dropped).toHaveLength(1)
+    expect(r.dropped[0]).toMatchObject({ guard_code: '15000', matched_by: 'prev_code' })
+    expect(r.kept).toEqual(['20001'])
+  })
+
+  it('a dropped row does not use up a chunk slot: chunks fill with KEPT rows, as the runner slices the payload', () => {
+    // chunk size 1: rows are [bad, P, Q]. bad is dropped, so P is chunk 1 and Q is chunk 2 -> Q sees P's holder.
+    const bad = { guard_code: '12345', name: 'Nobody, Wrong', status: 'on_duty', prev_codes: [] }
+    const r = runChunks([bad, P(), Q()], { '12345': 'Different, Person X.' }, 1)
+    expect(r.dropped.map((d) => d.guard_code)).toEqual(['12345', '20001'])
+    expect(r.dropped[1]).toMatchObject({ matched_by: 'prev_code_sheet' })
+  })
+
+  it('codes of different lengths use TEXT order (9999 beats 10000), like the SQL ORDER BY guard_code DESC', () => {
+    // DB: 9999 = Q's person, 10000 = someone else. Text-max is '9999' -> same person -> kept (numeric max would drop).
+    const q = Q({ prev_codes: ['9999', '10000'] })
+    const db = runChunks([q], { '9999': SHEET, '10000': TAVOLO }, 1)
+    expect(db.dropped).toEqual([])
+    // the single-row evaluator agrees
+    expect(db.old_dropped).toEqual([])
+    // and the simulation: P creates 9999 in chunk 1, the DB holds 10000 = Q's person -> 9999 wins, held by Tavolo -> dropped
+    const p = P({ guard_code: '9999' })
+    const sim = runChunks([p, q], { '10000': SHEET }, 1)
+    expect(sim.dropped).toHaveLength(1)
+    expect(sim.dropped[0]).toMatchObject({ matched_code: '9999', matched_by: 'prev_code_sheet' })
+  })
+
+  it('chunk 1 alone is today\'s DB pass: with one chunk the result equals drop_name_code_conflicts, existing cases included', () => {
+    const cases: Array<[Array<Record<string, unknown>>, Record<string, string>]> = [
+      [[Q()], { '14600': TAVOLO }],
+      [[Q()], { '14600': SHEET }],
+      [[Q({ guard_code: '14600', prev_codes: [] })], { '14600': TAVOLO }],
+      [[Q({ prev_codes: ['14600', '15000'] })], { '14600': TAVOLO, '15000': SHEET }],
+      [[Q({ prev_codes: ['14600', '15000'] })], { '14600': TAVOLO, '15000': '' }],
+      [[Q({ guard_code: null, prev_codes: [] }), P()], { '14600': 'Different, Person X.' }],
+    ]
+    for (const [rows, names] of cases) {
+      const r = runChunks(rows, names, 1000)
+      expect(r.dropped).toEqual(r.old_dropped)
+      expect(r.kept).toEqual(r.old_kept)
+    }
+  })
+
+  it('the module self-test (now with the chunked cases) passes', () => {
+    const out = execFileSync(PYTHON, [join(SCRIPTS, 'reseed_name_code_guard.py')], { encoding: 'utf8' })
+    expect(out).toContain('self-test OK')
+  })
+})

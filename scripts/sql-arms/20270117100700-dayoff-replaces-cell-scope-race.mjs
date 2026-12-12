@@ -1,0 +1,164 @@
+// scripts/sql-arms/20270117100700-dayoff-replaces-cell-scope-race.mjs
+// replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
+// #2763 R3-F1 / R3-B3: the CROSS-SESSION proof for supabase/migrations/20270117100700_dayoff_replaces_cell_scope.sql. The one-session proofs (which scope a Day-Off cell gets, which cells keep their
+// old site) are supabase/tests/guard_soundoff_locked_writes.test.sql and cannot show what only a second session can: a cell that gets old-site history WHILE the Day-Off is being filed. The owner rule
+// (R1-B2): a cell with a confirmation audit row or a cover-up review keeps its post and store, because both side tables read through the cell's CURRENT scope.
+// THE WORLD is a mini-schema (dtr_entries, dtr_confirmation_audit, sa_coverup_reviews, guard_soundoffs, plus stubs of the five helpers the Day-Off branch calls); the payload is the migration's REAL
+// apply_soundoff_to_dtr() and review trigger, cut by markers. Guard G holds a worked cell at post P1 / store S1; the Day-Off is filed for the guard's home store S2 with no post.
+//   A1  a supervisor confirmation is in flight: s1 updates the cell and inserts its audit row, uncommitted; s2 files the Day-Off, waits, s1 commits -> the cell keeps P1 / S1.
+//   A2  (R3-B3) the cell itself is still uncommitted: s1 INSERTs the cell and its audit row; s2's Day-Off finds no committed cell to lock, waits on the insert, s1 commits -> the cell keeps P1 / S1.
+//   A3  a cover-up review is in flight: s1 inserts a review (the trigger takes FOR SHARE on the cell, uncommitted); s2 files the Day-Off -> the cell keeps P1 / S1.
+//   CONTROL A1 + A2 (one upsert statement, no lock, the shape before R2-B1): the same interleavings MOVE the cell to S2 / no post, the audit row with it (the upsert judges its history on the snapshot
+//     it started with, which predates the audit row). A1 and A2 are protected by the INSERT ... ON CONFLICT DO NOTHING waiting for the other transaction and the history check running in a LATER statement;
+//     the FOR UPDATE is not what saves them (the insert's own wait is), so their control is the single upsert, not a lock removed.
+//   CONTROL A3 (FOR UPDATE removed): a share lock does not make the unique check wait, so without the lock s2 reads the cell, then its UPDATE blocks on the review's share lock and judges history on a
+//     snapshot older than the review -> the cell MOVES. This one IS the lock-removed control of the FOR UPDATE.
+// Nothing is timed by sleeping: every wait is "until blocked" / "until finished", bounded; a race that did not happen fails the arm.
+import { slice, id, asService, asPostgres, assert } from './lib/kit.mjs'
+
+const MIG = 'supabase/migrations/20270117100700_dayoff_replaces_cell_scope.sql'
+const FN = slice(MIG, 'CREATE OR REPLACE FUNCTION public.apply_soundoff_to_dtr(', '$function$;')
+const REVIEW_FN = slice(MIG, 'CREATE OR REPLACE FUNCTION public.sa_coverup_reviews_guard_worked_cell()', '$function$;')
+const REVIEW_TRG = slice(MIG, 'CREATE TRIGGER sa_coverup_reviews_guard_worked_cell', 'EXECUTE FUNCTION public.sa_coverup_reviews_guard_worked_cell();')
+const PAYLOAD = `${FN}\n${REVIEW_FN}\n${REVIEW_TRG}`
+
+// CONTROL A3: the existing-cell lock removed (a plain read)
+const LOCK = /(WHERE guard_id = p_guard_id AND work_date = v_work_date)\s+FOR UPDATE;\n(\s+IF NOT FOUND)/
+if (!LOCK.test(PAYLOAD)) throw new Error('control: the FOR UPDATE read of the existing cell is not in the payload')
+const noLock = PAYLOAD.replace(LOCK, '$1;\n$2')
+
+// CONTROL A1 + A2: the Day-Off branch's insert / lock / update statements replaced by ONE upsert (the history check on the statement's own snapshot)
+const LOOP_FROM = '      LOOP\n        INSERT INTO public.dtr_entries'
+const LOOP_TO = '      END LOOP;\n'
+const a = PAYLOAD.indexOf(LOOP_FROM)
+const b = PAYLOAD.indexOf(LOOP_TO, a)
+if (a < 0 || b < 0) throw new Error('control: the Day-Off statement loop is not in the payload')
+const HISTORY = `(EXISTS (SELECT 1 FROM public.dtr_confirmation_audit x WHERE x.dtr_entry_id = public.dtr_entries.id)
+                    OR EXISTS (SELECT 1 FROM public.sa_coverup_reviews r WHERE r.dtr_entry_id = public.dtr_entries.id))`
+const singleUpsert = `      INSERT INTO public.dtr_entries (guard_id, store_id, detachment_id, work_date, status, hours_worked, source)
+      VALUES (p_guard_id, p_store_id, p_detachment_id, v_work_date, 'day_off', 0, 'soundoff')
+      ON CONFLICT (guard_id, work_date) DO UPDATE SET
+        status = 'day_off',
+        store_id = CASE WHEN ${HISTORY} THEN public.dtr_entries.store_id ELSE EXCLUDED.store_id END,
+        detachment_id = CASE WHEN ${HISTORY} THEN public.dtr_entries.detachment_id ELSE EXCLUDED.detachment_id END,
+        updated_at = now()
+      WHERE public.dtr_entries.status NOT IN ('leave', 'absent') AND public.dtr_entries.manually_edited_at IS NULL;
+`
+const upsertOnly = PAYLOAD.slice(0, a) + singleUpsert + PAYLOAD.slice(b + LOOP_TO.length)
+
+const G = id(701), P1 = id(801), S1 = id(601), S2 = id(602)
+const DAY = '2026-07-20'
+const FILED_AT = `${DAY} 09:00+08`
+
+const fixture = `
+CREATE TABLE public.guard_soundoffs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), guard_id uuid, type text, deleted_at timestamptz, submitted_at timestamptz);
+CREATE TABLE public.dtr_entries (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), guard_id uuid NOT NULL, work_date date NOT NULL, store_id uuid, detachment_id uuid,
+  status text, hours_worked numeric, hours_rendered numeric, source text, shift text, flag_type text, time_in timestamptz, time_out timestamptz,
+  is_extension boolean DEFAULT false, is_undertime boolean DEFAULT false, time_from_schedule boolean DEFAULT false,
+  confirmed_by uuid, confirmed_at timestamptz, updated_at timestamptz DEFAULT now(), manually_edited_at timestamptz,
+  UNIQUE (guard_id, work_date));
+CREATE TABLE public.dtr_confirmation_audit (id serial PRIMARY KEY, dtr_entry_id uuid NOT NULL REFERENCES public.dtr_entries (id) ON DELETE CASCADE, work_date date, action text);
+CREATE TABLE public.sa_coverup_reviews (dtr_entry_id uuid PRIMARY KEY REFERENCES public.dtr_entries (id) ON DELETE CASCADE,
+  pay_status text NOT NULL DEFAULT 'via_guard_payroll', notes text, reviewed_scope text);
+CREATE TABLE public.race_results (session text, outcome text);
+-- stubs of the helpers the Day-Off branch calls (none of them is what is under test)
+CREATE FUNCTION public.dar_owns_hours(p_det uuid, p_date date) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+CREATE FUNCTION public.soundoff_work_date(p_guard uuid, p_type text, p_at timestamptz) RETURNS date LANGUAGE sql AS $$ SELECT (p_at AT TIME ZONE 'Asia/Manila')::date $$;
+CREATE FUNCTION public.dtr_log_soundoff_refusal(uuid, date, timestamptz, timestamptz, numeric, text) RETURNS void LANGUAGE sql AS $$ SELECT $$;
+CREATE FUNCTION public.dtr_record_source_conflict(public.dtr_entries, text, text, timestamptz, timestamptz, numeric, text) RETURNS void LANGUAGE sql AS $$ SELECT $$;
+CREATE FUNCTION public.recompute_dtr_flags(uuid, date) RETURNS void LANGUAGE sql AS $$ SELECT $$;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
+`
+
+// A1 / A3: the worked cell is already committed
+const cell = `INSERT INTO public.dtr_entries (guard_id, store_id, detachment_id, work_date, status, source) VALUES ('${G}', '${S1}', '${P1}', '${DAY}', 'present', 'soundoff');`
+
+// s2 starts once s1 has written and is waiting (its pg_sleep): s1's locks are then held
+const GATE_SLEEPING = `DO $g$ DECLARE i int; BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.application_name = 'race_s1' AND a.wait_event = 'PgSleep') THEN RETURN; END IF;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+  RAISE EXCEPTION 'race setup: s1 never reached its wait';
+END $g$;`
+// s1 commits once s2 is seen BLOCKED by it
+const WAIT_BLOCKED = `RESET ROLE;
+DO $w$ DECLARE i int; BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.application_name = 'race_s2' AND pg_backend_pid() = ANY (pg_blocking_pids(a.pid))) THEN RETURN; END IF;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+  RAISE EXCEPTION 'race did not happen: s2 was never blocked';
+END $w$;`
+
+const tryDo = (session, sql) => `DO $x$ BEGIN ${sql} INSERT INTO public.race_results VALUES ('${session}', 'ok');
+  EXCEPTION WHEN OTHERS THEN INSERT INTO public.race_results VALUES ('${session}', 'refused:' || SQLSTATE || ':' || SQLERRM); END $x$;`
+const confirm = `UPDATE public.dtr_entries SET confirmed_at = now() WHERE guard_id = '${G}' AND work_date = '${DAY}';
+  INSERT INTO public.dtr_confirmation_audit (dtr_entry_id, work_date, action) SELECT id, work_date, 'confirmed' FROM public.dtr_entries WHERE guard_id = '${G}' AND work_date = '${DAY}';`
+const insertCellAndAudit = `${cell}
+  INSERT INTO public.dtr_confirmation_audit (dtr_entry_id, work_date, action) SELECT id, work_date, 'confirmed' FROM public.dtr_entries WHERE guard_id = '${G}' AND work_date = '${DAY}';`
+const insertReview = `INSERT INTO public.sa_coverup_reviews (dtr_entry_id, notes) SELECT id, 'old-site note' FROM public.dtr_entries WHERE guard_id = '${G}' AND work_date = '${DAY}';`
+const fileDayOff = `PERFORM public.apply_soundoff_to_dtr('${G}', '${S2}', NULL, NULL, 'day_off', '${FILED_AT}'::timestamptz, 0);`
+
+const raceOf = (s1Sql) => ({
+  s1: `BEGIN; ${asService} ${tryDo('s1', s1Sql)} ${WAIT_BLOCKED} COMMIT;`,
+  s2: `${GATE_SLEEPING} ${asService} ${tryDo('s2', fileDayOff)}`,
+})
+const outcome = (session) => assert(`(SELECT outcome FROM public.race_results WHERE session = '${session}') = 'ok'`, `race: ${session} must be ok`)
+const cellIs = (det, store, msg) => assert(
+  `(SELECT status = 'day_off' AND detachment_id IS NOT DISTINCT FROM ${det === null ? 'NULL::uuid' : `'${det}'::uuid`} AND store_id = '${store}' FROM public.dtr_entries WHERE guard_id = '${G}' AND work_date = '${DAY}')`, msg)
+const check = (det, store, msg) => `${asPostgres} ${outcome('s1')} ${outcome('s2')} ${cellIs(det, store, msg)}`
+
+const A1 = { setup: cell, race: raceOf(confirm) }
+const A2 = { race: raceOf(insertCellAndAudit) }
+const A3 = { setup: cell, race: raceOf(insertReview) }
+
+export default {
+  fixture,
+  payload: PAYLOAD,
+  arms: [
+    {
+      name: 'A1 RACE: a Day-Off is filed while a confirmation of the worked cell is in flight (uncommitted) -> the cell keeps post 1 / store 1 (the audit row must not move to the home store)',
+      ...A1,
+      check: check(P1, S1, 'A1: the cell with a committed confirmation audit row must keep P1 / S1'),
+      expect: 'pass',
+    },
+    {
+      name: 'A2 RACE (R3-B3): a Day-Off is filed while the cell itself and its audit row are still uncommitted -> the cell keeps post 1 / store 1',
+      ...A2,
+      check: check(P1, S1, 'A2: the cell created with a confirmation audit row must keep P1 / S1'),
+      expect: 'pass',
+    },
+    {
+      name: 'A3 RACE: a Day-Off is filed while a cover-up review of the cell is being saved (uncommitted) -> the cell keeps post 1 / store 1 (the review trigger\'s share lock and the Day-Off\'s FOR UPDATE meet)',
+      ...A3,
+      check: check(P1, S1, 'A3: the cell with a committed review must keep P1 / S1'),
+      expect: 'pass',
+    },
+    {
+      name: 'CONTROL A1 (one upsert statement, no lock): the same interleaving MOVES the cell to the home store, the audit row with it, so the race above really happened',
+      payload: upsertOnly,
+      ...A1,
+      check: check(null, S2, 'control A1: a single upsert must have moved the cell to S2 / no post (the race did not happen)'),
+      expect: 'pass',
+    },
+    {
+      name: 'CONTROL A2 (one upsert statement, no lock): the same interleaving MOVES the not-yet-committed cell (R3-B3)',
+      payload: upsertOnly,
+      ...A2,
+      check: check(null, S2, 'control A2: a single upsert must have moved the cell to S2 / no post (the race did not happen)'),
+      expect: 'pass',
+    },
+    {
+      name: 'CONTROL A3 (FOR UPDATE removed): the same interleaving MOVES the cell, the review with it, so the lock is what keeps it',
+      payload: noLock,
+      ...A3,
+      check: check(null, S2, 'control A3: without the lock the cell must have moved to S2 / no post (the race did not happen)'),
+      expect: 'pass',
+    },
+  ],
+}

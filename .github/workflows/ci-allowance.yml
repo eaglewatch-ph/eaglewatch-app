@@ -1,0 +1,173 @@
+name: CI allowance check (backup)
+
+# The GitHub-side BACKUP for `npm run ci:allowance`: the watchdog that keeps the four routed runner groups on Ubicloud all
+# month (owner decision 2026-11-17, so the $300 Actions credit pays for the jobs that must stay on GitHub-hosted runners):
+# it moves a group found on GitHub-hosted back to Ubicloud unless an open issue carries the hold label, reports Ubicloud
+# being unreachable, and warns when the credit is projected to run out (runbook: .github/workflows/README.md, "CI
+# allowance"). The MAIN runner stays the LaunchAgent on the owner's Mac (every 3 hours). This workflow runs the same tool every 3 hours in standby mode (`--standby=200`): it
+# always reads the figures, but acts only when the Mac's last successful check (the repo variable
+# CI_ALLOWANCE_LAST_CHECK) is missing or more than 200 minutes old. Whichever runner goes second sees the first one's
+# work (the runner variables, the credit issue) and does nothing, so nothing is done twice. If a backup run acts on a stale
+# heartbeat while the Mac wakes, both may open a credit issue for the month: the next run closes the duplicate.
+#
+# WHY IT EXISTS. The Mac was asleep from 2026-11-15 02:53Z to 2026-11-16 11:34Z, no check ran, and usage went from about
+# $230 to $262 of $300 in that time. A backup that does not depend on one laptop being awake closes that gap.
+#
+# WHY IT IS ALWAYS ON A GITHUB-HOSTED RUNNER (`ubuntu-latest`, a literal, never a vars.CI_RUNNER_* expression, and listed
+# in REQUIRED_HOSTED in scripts/lib/runner-groups.mjs). A watchdog must not sit on the Ubicloud runners it watches: when
+# the Ubicloud app is disconnected the job would queue forever, exactly when it is needed. It also holds a secret, and
+# secret-bearing jobs never run on managed runners. COST: 8 runs a day of about 1 billed minute each, about 240 minutes
+# a month, about $1.44 a month of the allowance; the `clear` job adds up to as much again (a second runner boot per run).
+#
+# CREDENTIAL. The secret CI_ALLOWANCE_TOKEN lives in the environment `ci-allowance`, whose deployment branches are limited
+# to `main`, so a copy of this workflow edited on a PR branch cannot read it. GitHub does not create that rule with the
+# secret: the runbook sets it up BEFORE the secret, and the first step of the job (scripts/ci-allowance-env-check.mjs)
+# fails the run red unless the environment allows exactly one branch policy, `main` (defence in depth only: the rule
+# itself is what stops a copy of this workflow that omits the step). It is a classic personal access token of
+# the SAME account the Mac's `gh` uses (scopes: repo, read:org, manage_billing:enterprise): one account's token budget and
+# scopes, and one author on the tool's issues.
+# The built-in GITHUB_TOKEN cannot read Enterprise billing or the org's app installations, and cannot write Actions
+# variables. Without the secret every run fails loudly (red run, nothing changed). Setup, rotation and the other
+# details are in the README runbook.
+#
+# NOTICES. This path cannot raise the Mac pop-up. Its notices are the GitHub issues the tool opens (email/phone), a red run
+# (GitHub emails the failure) and the job summary (hold and failure text). A failed SCHEDULED run also opens (or comments
+# on) one `broken-main:ci-allowance` issue through broken-main-issue.yml (the `tripwire` job, as the other scheduled
+# watchdogs have), so a dead backup does not depend on a failure email reaching anyone; the next green scheduled run
+# closes it (the `clear` job, as time-bomb.yml). Both use the built-in token with their own `issues: write`; neither
+# can read CI_ALLOWANCE_TOKEN (no environment).
+#
+# NOT REGISTERED in scripts/lib/expected-checks.mjs, and correctly so, for the reason definer-drift.yml gives: that file
+# lists the checks a PR is OBLIGED to report. This workflow is schedule-only, has no `pull_request:` trigger, gates no
+# merge and answers a question about billing, not about a diff.
+#
+# MANUAL RUN: Actions -> "CI allowance check (backup)" -> Run workflow. It is a DRY RUN unless "apply" is ticked.
+# TURN OFF: `gh workflow disable ci-allowance.yml` (the Mac check is unaffected).
+
+on:
+  schedule:
+    # Every 3 hours at :47 (off the top of the hour, when the scheduler is busiest).
+    - cron: '47 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Actually change things (move runner groups, open or close issues). Unticked, a manual run is a dry run.'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-allowance
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: CI allowance check
+    # Only the default branch: a dispatch from another branch must not even queue (the environment also refuses it).
+    if: vars.OPS_HOST == 'true' && (github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    # A normal run is under a minute. The STEP timeouts below add up to less than this (a test asserts it), so a stall in any
+    # step is a step failure and never a job timeout (cancelled: no tripwire). The extra room costs nothing on a normal run.
+    timeout-minutes: 25
+    environment: ci-allowance
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 2
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        timeout-minutes: 3
+        with:
+          node-version: 24
+      - name: Verify the environment is limited to main
+        id: envcheck
+        # Five reads, each also limited to 30 seconds inside the script; the step limit is the backstop.
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ secrets.CI_ALLOWANCE_TOKEN }}
+          REPO: ${{ github.repository }}
+        # Fails red, with a clear message and no token output, unless the ci-allowance environment allows exactly one
+        # deployment branch policy, named main. An empty token is skipped here; the next step reports it.
+        run: node scripts/ci-allowance-env-check.mjs
+      - name: Check the allowance (standby for the Mac)
+        id: check
+        # Every step has its own limit and they add up to under the job's 25 (2 + 3 + 3 + 10 + 2 = 20): a JOB timeout ends the run
+        # as cancelled, which the tripwire (and the clear job) ignore; a STEP timeout is a step failure, so the job ends red,
+        # the always() summary step runs and the tripwire files its issue.
+        # 10 is plenty: the tool makes a few dozen API calls and no longer waits on any requeue.
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ secrets.CI_ALLOWANCE_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          APPLY_INPUT: ${{ github.event.inputs.apply }}
+        # Actions runs this with `bash -e -o pipefail`; nothing here is piped into anything, so the tool's exit code
+        # stays the step's result. The tool's one JSON line goes to a file (the summary step reads it) and is echoed.
+        run: |
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::CI_ALLOWANCE_TOKEN is empty. Add the CI_ALLOWANCE_TOKEN secret to the ci-allowance environment (see .github/workflows/README.md, CI allowance)."
+            echo "code=1" >> "$GITHUB_OUTPUT"
+            echo "started=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          result="${RUNNER_TEMP}/ci-allowance-result.json"
+          code=0
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$APPLY_INPUT" = "true" ]; then
+            echo "apply=true" >> "$GITHUB_OUTPUT"
+            node scripts/ci-allowance.mjs --apply --json --standby=200 > "$result" || code=$?
+          else
+            echo "apply=false" >> "$GITHUB_OUTPUT"
+            node scripts/ci-allowance.mjs --json --standby=200 > "$result" || code=$?
+          fi
+          cat "$result"
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: Job summary
+        if: always()
+        timeout-minutes: 2
+        env:
+          CI_ALLOWANCE_EXIT: ${{ steps.check.outputs.code }}
+          CI_ALLOWANCE_APPLY: ${{ steps.check.outputs.apply }}
+          CI_ALLOWANCE_CHECK: ${{ steps.check.conclusion }}
+          CI_ALLOWANCE_STARTED: ${{ steps.check.outputs.started }}
+          CI_ALLOWANCE_ENVCHECK_KIND: ${{ steps.envcheck.outputs.kind }}
+        run: node scripts/ci-allowance-summary.mjs "${RUNNER_TEMP}/ci-allowance-result.json" >> "$GITHUB_STEP_SUMMARY"
+
+  # The green half of the tripwire: a green scheduled run closes the open `broken-main:ci-allowance` issue (if any), as
+  # time-bomb.yml's `clear` does. Hosted and tiny; the built-in token, never the allowance token.
+  clear:
+    name: Clear the backup-failed issue
+    needs: check
+    if: vars.OPS_HOST == 'true' && (success() && github.event_name == 'schedule')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # The local composite action below is read from the checkout.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/clear-broken-main
+        with:
+          label: broken-main:ci-allowance
+          token: ${{ github.token }}
+
+  # A dead backup (expired token, a loosened environment, a billing read that keeps failing) must not rely on GitHub's
+  # failure email: a scheduled failure opens one tracking issue through broken-main-issue.yml, like every scheduled
+  # watchdog. `!cancelled()` is false for a run the concurrency group cancelled, so a superseded run never files one.
+  tripwire:
+    needs: check
+    if: vars.OPS_HOST == 'true' && (failure() && !cancelled() && github.event_name == 'schedule')
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: broken-main:ci-allowance
+      summary: 'The CI allowance backup check is failing'
+      detail: 'The GitHub-side backup for `npm run ci:allowance` (ci-allowance.yml) failed on its schedule, so if the Mac is asleep nothing watches the runner groups or the Actions credit. Open the run log below and its job summary: they say whether the `CI_ALLOWANCE_TOKEN` secret is missing or expired, whether the `ci-allowance` environment is no longer limited to the branch main, or whether a run stopped part-way (then inspect the runner settings (the CI runner repository variables) and the open `ci-allowance:warning` / `ci-allowance:credit` issues). Runbook: .github/workflows/README.md, CI allowance, "GitHub-side backup". This issue closes itself the next time a scheduled run is green.'

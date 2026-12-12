@@ -1,0 +1,528 @@
+[
+  {
+    "id": "ACTIVE_OPERATIONAL",
+    "status": "operational",
+    "end_date": null,
+    "closures": [],
+    "history": [
+      {
+        "at": "2025-01-01T09:00:00+08:00",
+        "old": null,
+        "new": "operational"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-01-10",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2024-12-31",
+        "served": true,
+        "kind": null
+      }
+    ]
+  },
+  {
+    "id": "ACTIVE_FLIPPED",
+    "status": "single_post",
+    "end_date": null,
+    "closures": [],
+    "history": [
+      {
+        "at": "2025-01-01T09:00:00+08:00",
+        "old": null,
+        "new": "operational"
+      },
+      {
+        "at": "2026-01-10T10:00:00+08:00",
+        "old": "operational",
+        "new": "single_post"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-01-09",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-01-10",
+        "served": true,
+        "kind": "single_post"
+      },
+      {
+        "date": "2026-01-11",
+        "served": true,
+        "kind": "single_post"
+      }
+    ]
+  },
+  {
+    "id": "FLIP_PHT_2359",
+    "status": "single_post",
+    "end_date": null,
+    "closures": [],
+    "history": [
+      {
+        "at": "2025-01-01T09:00:00+08:00",
+        "old": null,
+        "new": "operational"
+      },
+      {
+        "at": "2026-01-10T23:59:00+08:00",
+        "old": "operational",
+        "new": "single_post"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-01-09",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-01-10",
+        "served": true,
+        "kind": "single_post"
+      }
+    ]
+  },
+  {
+    "id": "FLIP_PHT_0001",
+    "status": "single_post",
+    "end_date": null,
+    "closures": [],
+    "history": [
+      {
+        "at": "2025-01-01T09:00:00+08:00",
+        "old": null,
+        "new": "operational"
+      },
+      {
+        "at": "2026-01-11T00:01:00+08:00",
+        "old": "operational",
+        "new": "single_post"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-01-10",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-01-11",
+        "served": true,
+        "kind": "single_post"
+      }
+    ]
+  },
+  {
+    "id": "ACTIVE_WITH_PAST_CLOSURE",
+    "status": "single_post",
+    "end_date": null,
+    "closures": [
+      [
+        "2026-01-20",
+        "2026-01-21"
+      ]
+    ],
+    "history": [
+      {
+        "at": "2025-01-01T09:00:00+08:00",
+        "old": null,
+        "new": "single_post"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-01-19",
+        "served": true,
+        "kind": "single_post"
+      },
+      {
+        "date": "2026-01-20",
+        "served": true,
+        "kind": "single_post"
+      },
+      {
+        "date": "2026-01-22",
+        "served": true,
+        "kind": "single_post"
+      }
+    ]
+  },
+  {
+    "id": "S1_CORRECTED_END_DATE",
+    "status": "terminated",
+    "end_date": "2026-02-10",
+    "closures": [],
+    "history": [
+      {
+        "at": "2026-01-05T09:00:00+08:00",
+        "old": null,
+        "new": "single_post"
+      },
+      {
+        "at": "2026-02-01T09:00:00+08:00",
+        "old": "single_post",
+        "new": "terminated"
+      },
+      {
+        "at": "2026-02-12T09:00:00+08:00",
+        "old": "terminated",
+        "new": "terminated",
+        "kind": "correction"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-01-04",
+        "served": true,
+        "kind": null
+      },
+      {
+        "date": "2026-02-05",
+        "served": true,
+        "kind": "single_post"
+      },
+      {
+        "date": "2026-02-10",
+        "served": true,
+        "kind": "single_post"
+      },
+      {
+        "date": "2026-02-11",
+        "served": false,
+        "kind": null
+      }
+    ]
+  },
+  {
+    "id": "S2_MISTAKE_THEN_REAL_TERMINATION",
+    "status": "terminated",
+    "end_date": "2026-03-09",
+    "closures": [],
+    "history": [
+      {
+        "at": "2025-01-01T09:00:00+08:00",
+        "old": null,
+        "new": "operational"
+      },
+      {
+        "at": "2026-01-20T09:00:00+08:00",
+        "old": "operational",
+        "new": "terminated"
+      },
+      {
+        "at": "2026-01-22T09:00:00+08:00",
+        "old": "terminated",
+        "new": "operational",
+        "kind": "reopen"
+      },
+      {
+        "at": "2026-03-10T09:00:00+08:00",
+        "old": "operational",
+        "new": "terminated"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-01-19",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-01-20",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-01-21",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-03-09",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-03-10",
+        "served": false,
+        "kind": null
+      }
+    ]
+  },
+  {
+    "id": "S2_GENUINE_REOPEN",
+    "status": "terminated",
+    "end_date": "2026-03-09",
+    "closures": [
+      [
+        "2026-01-20",
+        "2026-01-21"
+      ]
+    ],
+    "history": [
+      {
+        "at": "2025-01-01T09:00:00+08:00",
+        "old": null,
+        "new": "operational"
+      },
+      {
+        "at": "2026-01-20T09:00:00+08:00",
+        "old": "operational",
+        "new": "terminated"
+      },
+      {
+        "at": "2026-01-22T09:00:00+08:00",
+        "old": "terminated",
+        "new": "operational",
+        "kind": "reopen"
+      },
+      {
+        "at": "2026-03-10T09:00:00+08:00",
+        "old": "operational",
+        "new": "terminated"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-01-19",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-01-20",
+        "served": false,
+        "kind": null
+      },
+      {
+        "date": "2026-01-21",
+        "served": false,
+        "kind": null
+      },
+      {
+        "date": "2026-01-22",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-03-09",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-03-10",
+        "served": false,
+        "kind": null
+      }
+    ]
+  },
+  {
+    "id": "UNDO_OF_MISTAKEN_CLOSURE",
+    "status": "single_post",
+    "end_date": null,
+    "closures": [],
+    "history": [
+      {
+        "at": "2025-01-01T09:00:00+08:00",
+        "old": null,
+        "new": "single_post"
+      },
+      {
+        "at": "2026-04-01T09:00:00+08:00",
+        "old": "single_post",
+        "new": "terminated"
+      },
+      {
+        "at": "2026-04-02T09:00:00+08:00",
+        "old": "terminated",
+        "new": "single_post",
+        "kind": "undo"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-03-31",
+        "served": true,
+        "kind": "single_post"
+      },
+      {
+        "date": "2026-04-01",
+        "served": true,
+        "kind": "single_post"
+      },
+      {
+        "date": "2026-04-02",
+        "served": true,
+        "kind": "single_post"
+      }
+    ]
+  },
+  {
+    "id": "FORMERLY_OPERATIONAL",
+    "status": "terminated",
+    "end_date": "2026-02-10",
+    "closures": [],
+    "history": [
+      {
+        "at": "2025-01-01T09:00:00+08:00",
+        "old": null,
+        "new": "operational"
+      },
+      {
+        "at": "2026-02-11T09:00:00+08:00",
+        "old": "operational",
+        "new": "terminated"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-02-05",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-02-10",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-02-11",
+        "served": false,
+        "kind": null
+      }
+    ]
+  },
+  {
+    "id": "FLIPPED_THEN_TERMINATED",
+    "status": "terminated",
+    "end_date": "2026-01-31",
+    "closures": [],
+    "history": [
+      {
+        "at": "2025-01-01T09:00:00+08:00",
+        "old": null,
+        "new": "operational"
+      },
+      {
+        "at": "2026-01-10T10:00:00+08:00",
+        "old": "operational",
+        "new": "single_post"
+      },
+      {
+        "at": "2026-02-01T09:00:00+08:00",
+        "old": "single_post",
+        "new": "terminated"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-01-09",
+        "served": true,
+        "kind": "operational"
+      },
+      {
+        "date": "2026-01-10",
+        "served": true,
+        "kind": "single_post"
+      },
+      {
+        "date": "2026-01-31",
+        "served": true,
+        "kind": "single_post"
+      },
+      {
+        "date": "2026-02-01",
+        "served": false,
+        "kind": null
+      }
+    ]
+  },
+  {
+    "id": "LEGACY_DATED_NO_HISTORY",
+    "status": "terminated",
+    "end_date": "2026-02-10",
+    "closures": [],
+    "history": [],
+    "checks": [
+      {
+        "date": "2026-02-05",
+        "served": true,
+        "kind": "active"
+      },
+      {
+        "date": "2026-02-10",
+        "served": true,
+        "kind": "active"
+      },
+      {
+        "date": "2026-02-11",
+        "served": false,
+        "kind": null
+      }
+    ]
+  },
+  {
+    "id": "LEGACY_UNDATED_NO_HISTORY",
+    "status": "terminated",
+    "end_date": null,
+    "closures": [],
+    "history": [],
+    "checks": [
+      {
+        "date": "2025-06-01",
+        "served": false,
+        "kind": null
+      },
+      {
+        "date": "2026-02-05",
+        "served": false,
+        "kind": null
+      }
+    ]
+  },
+  {
+    "id": "LEGACY_ACTIVE_NO_HISTORY",
+    "status": "single_post",
+    "end_date": null,
+    "closures": [],
+    "history": [],
+    "checks": [
+      {
+        "date": "2026-02-05",
+        "served": true,
+        "kind": "single_post"
+      }
+    ]
+  },
+  {
+    "id": "LEGACY_FLIPPED_LATER_NO_INSERT_ROW",
+    "status": "operational",
+    "end_date": null,
+    "closures": [],
+    "history": [
+      {
+        "at": "2026-02-01T09:00:00+08:00",
+        "old": "single_post",
+        "new": "operational"
+      }
+    ],
+    "checks": [
+      {
+        "date": "2026-01-15",
+        "served": true,
+        "kind": "single_post"
+      },
+      {
+        "date": "2026-02-01",
+        "served": true,
+        "kind": "operational"
+      }
+    ]
+  }
+]

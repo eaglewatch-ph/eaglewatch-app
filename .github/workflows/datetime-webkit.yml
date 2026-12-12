@@ -1,0 +1,226 @@
+name: WebKit date+time parity
+
+# Safari (WebKit) joins the date and time halves of ONE Intl call with " at " where Node,
+# which renders the server HTML, prints ", " → hydration error 418 on every iPhone.
+# lib/datetime/pht-datetime.ts formats the halves separately; this job proves every preset
+# prints the same text in WebKit, Chromium and Node (and the frozen fixture), including in a
+# non-Manila device time zone. Spec: docs/superpowers/specs/2026-10-05-webkit-datetime-join-design.md §4.
+#
+# It also renders <PhtDateTime> (components/datetime/**) in WebKit + Chromium against the Node server markup and
+# hydrates it for real (scripts/lib/pht-element-hydration.mjs) — text AND attributes, with a hydration commit signal.
+# Same for <PhtDate> / <PhtTime> and for the three date-only / time-only helpers they wrap (formatDatePHT,
+# formatTimestampDatePHT, formatPhtTimeIso — esbuild-bundled by scripts/lib/load-pht-date-time.mjs): Node vs WebKit vs Chromium,
+# at Asia/Manila and America/Los_Angeles, strings compared exactly.
+#
+# package-lock.json is in the paths because it pins Playwright → the WebKit build; package.json is NOT
+# (dropped 2026-10-09). The macOS run used to fire on every dependency bump (~2–3 macOS minutes, ~10× the Linux
+# price) and 0 of 29 dependency PRs in a month changed Playwright. So a lockfile-only PR now runs the macOS job only
+# when the resolved version of playwright / playwright-core / @playwright/test differs between the base and head
+# lockfiles (see THREE JOBS below). No nightly: the helper, the fixture and the Playwright version can only change
+# through a PR touching these paths. Registered in scripts/lib/expected-checks.mjs (identical path list).
+#
+# THREE JOBS, SO THE REGISTERED CHECK STILL REPORTS ON EVERY PR THAT TRIGGERS THIS WORKFLOW (2026-10-09).
+# A job skipped by its own `if:` reports `skipping`, and the merge gate refuses `skipping` for an OBLIGED check — so
+# the skip may never sit on the job carrying the registered name `WebKit date+time parity`.
+#   decide        ubuntu, ~10 s. Answers run=true|false. The rule is ONE pure function (scripts/lib/webkit-parity-needed.mjs,
+#                 CLI scripts/webkit-parity-needed.mjs) run from the BASE branch's copy — a sparse checkout of the base sha
+#                 into .base-classifier/, like checks.yml's docs-only decide step ("THE RULE LIVES IN ONE PLACE" there) —
+#                 so a PR cannot rewrite its own skip rule. The changed-file list comes from the API (pulls/{n}/files,
+#                 paginated). EVERY failure answers run=true: an API error, a file list shorter than the PR's own count,
+#                 an unreadable lockfile, a base that has no script yet (the PR that introduces it), a failed checkout, the
+#                 decide step itself crashing (it is continue-on-error and the later jobs test `!= 'false'`, never `== 'true'`).
+#   parity-macos  the real run, on macOS. `needs: decide` and skips itself when run=false (and on a draft); skipping is fine
+#                 here because THIS name is not registered (NON_GATING_JOBS in expected-checks.mjs).
+#   parity        the reporter, named `WebKit date+time parity` (the registered name). ubuntu, `if: always()` plus the draft
+#                 condition, `needs: [decide, parity-macos]`. It fails unless decide succeeded AND (run == 'false' OR the
+#                 macOS job succeeded) — webkitParityVerdict(), unit-tested; a cancelled or skipped macOS job with run=true is
+#                 a FAIL. It checks out the PR (persist-credentials: false) because the merge gate's freshness check reads the
+#                 checkout line of the registered job's log ("HEAD is now at … Merge <head> into <base>").
+# Trade-off: a PR that touches only the lockfile now pays two ~1-minute Linux jobs instead of one macOS job; a PR that
+# touches the date+time code pays those two as well on top of the macOS run.
+#
+# macOS, not ubuntu: the " at " join comes from Apple ICU (Safari on iOS and macOS). Playwright
+# WebKit on ubuntu prints ", " like Node (measured on PR 1315: the canary printed
+# "Oct 4, 2026, 8:05 PM"), so there the job could never go red on a restored combined call.
+# The image is pinned (not macos-latest) because its ICU is the thing under test.
+
+on:
+  pull_request:
+    # `converted_to_draft` (2026-11) starts nothing (every job's draft-skip `if:` swallows it) but shares the PR's concurrency
+    # group below, so converting to draft cancels a running parity check.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - 'lib/datetime/**'
+      - 'components/datetime/**'
+      - 'scripts/lib/pht-element-entry.tsx'
+      - 'scripts/lib/pht-element-hydration.mjs'
+      - 'scripts/webkit-datetime-parity.mjs'
+      - 'scripts/lib/datetime-parity.mjs'
+      - 'scripts/lib/load-pht-datetime.mjs'
+      - 'scripts/lib/load-pht-date-time.mjs'
+      - 'scripts/lib/pht-date-time-entry.ts'
+      - 'scripts/lib/pht-datetime-cases.mjs'
+      - 'scripts/webkit-parity-needed.mjs'
+      - 'scripts/lib/webkit-parity-needed.mjs'
+      - '.github/workflows/datetime-webkit.yml'
+      - 'package-lock.json'
+  workflow_dispatch:
+  # CALLED by queue-gate.yml (merge queue, 2026-11) with the sha to test; never triggered by an event of its own on a queue
+  # commit. A called workflow sees the CALLER's event, so on `merge_group` every `github.event_name != 'pull_request'`
+  # condition below already holds. `sha` is the commit the code under test is built from (execution checkouts take it);
+  # `tested_sha` reports back what the macOS run actually checked out, so Queue gate can refuse a mismatch.
+  workflow_call:
+    inputs:
+      sha:
+        description: 'The commit whose date+time code is run in WebKit, Chromium and Node'
+        type: string
+        required: true
+    outputs:
+      tested_sha:
+        description: 'The sha the macOS parity job checked out'
+        value: ${{ jobs.parity-macos.outputs.tested_sha }}
+
+# Every PR event, `converted_to_draft` included, is in the PR's group, so converting to draft cancels a running check.
+concurrency:
+  # The first segment keeps an ACCEPTANCE run (queue-gate-acceptance.yml, labelled `queue-acceptance`) out of the PR's real group.
+  group: datetime-webkit-${{ github.event.label.name == 'queue-acceptance' && 'acceptance-' || '' }}${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  decide:
+    # Not a registered check (NON_GATING_JOBS). Drafts skip (same disjunction as checks.yml:
+    # `draft == false` is TRUE for null) — nothing downstream runs on a draft either.
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # pull-requests: read is for GET pulls/{n}/files below.
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      # The BASE sha's copy of the rule (trusted code, sparse, no credentials) plus its lockfile, then the PR HEAD's
+      # lockfile alone. Both are only ever PARSED as JSON. `continue-on-error`: a failed checkout leaves no script or
+      # lockfile, and the decide step then answers run=true.
+      - name: Check out the base branch's parity rule and lockfile
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .base-classifier
+          sparse-checkout: |
+            scripts/webkit-parity-needed.mjs
+            scripts/lib/webkit-parity-needed.mjs
+            scripts/lib/expected-checks.mjs
+            package-lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check out the PR head's lockfile
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .head-lock
+          sparse-checkout: package-lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: decide
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # The PR's own file count: the files endpoint stops at 3000, so a shorter list is a truncated one.
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          # Called by queue-gate.yml: it has already decided (from the queue commit's diff), so this decision is skipped.
+          CALLED_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" != "pull_request" ] || [ -n "$CALLED_SHA" ]; then
+            echo "$EVENT_NAME ${CALLED_SHA:+(called by Queue gate) }— the macOS parity run is not skipped."
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Fail OPEN to "run it": `if` swallows any non-zero status of the whole pipeline (pipefail makes a
+          # failed `gh api` count, not just node's own exit), so an API error, a missing script or lockfile and
+          # "this PR needs the run" all land in the else branch. Only exit 0 from the rule skips.
+          if verdict="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" \
+              --jq '.[] | {filename, previous_filename} | tojson' \
+              | node .base-classifier/scripts/webkit-parity-needed.mjs --event "$EVENT_NAME" \
+                  --expect-count "$CHANGED_FILES" \
+                  --base-lock .base-classifier/package-lock.json \
+                  --head-lock .head-lock/package-lock.json)"; then
+            echo "$verdict"
+            echo "PR #$PR_NUMBER: $verdict" >> "$GITHUB_STEP_SUMMARY"
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          else
+            echo "${verdict:-the rule did not answer}"
+            echo "PR #$PR_NUMBER needs (or cannot be proven not to need) the macOS parity run."
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  parity-macos:
+    # NOT the registered name: this job is skipped on purpose when decide says run=false, and a skipped job reports
+    # `skipping`. The registered "WebKit date+time parity" is the `parity` reporter below.
+    name: WebKit date+time parity (macOS)
+    needs: decide
+    # An empty output (the decide step died) is NOT 'false', so it runs. Drafts skip (same disjunction as decide).
+    if: ${{ needs.decide.outputs.run != 'false' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tested_sha: ${{ steps.tested.outputs.sha }}
+    steps:
+      # EXECUTION: the parity run builds and runs THIS tree's date+time code. `inputs.sha` is empty outside workflow_call:
+      # default checkout. (The decide job's two checkouts above and the reporter's below are decision / freshness: unchanged.)
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - name: Record the tested sha
+        id: tested
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      # No --with-deps: that installs Linux system packages; macOS needs none.
+      - run: npx playwright install webkit chromium
+      - run: npm run test:webkit-datetime
+
+  parity:
+    # THIS name is the GitHub check name, and scripts/lib/expected-checks.mjs matches on it EXACTLY. It must report
+    # on every PR that triggers the workflow, so its `if` has `always()` and NO skip condition but the draft one
+    # (a test parses this file and enforces that). It passes only on webkitParityVerdict().
+    name: WebKit date+time parity
+    needs: [decide, parity-macos]
+    # Drafts skip (same disjunction as checks.yml). `always()` so a skipped / failed / cancelled macOS job still gets a
+    # verdict instead of this job being skipped with it.
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # Not for the files: the merge gate's freshness check reads THIS job's checkout line to learn which main it tested.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verdict
+        env:
+          DECIDE_RESULT: ${{ needs.decide.result }}
+          RUN: ${{ needs.decide.outputs.run }}
+          MACOS_RESULT: ${{ needs.parity-macos.result }}
+        run: node scripts/webkit-parity-needed.mjs --verdict --decide-result "$DECIDE_RESULT" --run "$RUN" --macos-result "$MACOS_RESULT"

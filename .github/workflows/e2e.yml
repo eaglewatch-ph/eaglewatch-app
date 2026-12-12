@@ -1,0 +1,400 @@
+name: E2E (Playwright)
+
+# Runs the Playwright e2e suite against an EPHEMERAL local Supabase stack built
+# inside the GitHub runner (Docker). Cost $0, fully isolated, can never touch
+# prod: every credential is a public local demo key committed in
+# e2e/fixtures/test-env.sh, and the seed/test helpers refuse any non-local URL.
+#
+# Flow (mirrors the local loop in e2e/README.md):
+#   supabase start  → containers up
+#   supabase db reset → replay ALL migrations from zero onto a clean DB
+#   seed-db.mjs     → fixed-UUID admin/supervisor/guards/detachments
+#   playwright test → boots `npm run dev` (:4000) + runs the suite
+#
+# No GitHub secrets/variables required — the env is the committed test-env.sh.
+
+# Cost control: this suite is ~19 runner-minutes per run (27-29 of wall-clock
+# — see the timeout note below). To avoid burning the monthly Actions allowance,
+# it does NOT run automatically on each PR push, and — since 2026-09-07 — no
+# longer on every merge to main either. Instead:
+#   • PRs  — opt in by adding the `run-e2e` label to the PR. The suite runs ONCE per
+#            opt-in: when the label is added (`labeled`) or when a labelled PR is marked
+#            ready (`ready_for_review`). A later push does NOT re-run it (2026-11-11;
+#            from 2026-10-19 until then every push on a labelled PR re-ran the whole
+#            ~19-minute suite). The merge queue re-tests the exact tree that lands:
+#            queue-gate.yml calls this workflow (`force: true`) for any queue group with a
+#            `run-e2e` member, so the post-push verdict now comes from the queue, once per
+#            merge, instead of from every push. A push still STARTS a workflow run (the
+#            `synchronize` type is kept), but only to cancel a suite in flight on the
+#            now-stale head through the concurrency group below; its jobs skip, which bills
+#            ~0 minutes. To test a later head before the queue, dispatch by hand (below)
+#            or remove and re-add the label.
+#            The pipeline's own flow (`ci.e2e_label` in .claude/pipeline.yml: the review
+#            skill adds the label to a high-risk PR just before `gh pr ready`) still gets
+#            its one run, at ready.
+#            NO DRAFT EVENT STARTS IT, and converting to draft cancels a running one
+#            (pipeline revision Phase 5, 2026-11): a label event or push on a draft is
+#            a no-op (it starts nothing and cancels nothing), but `converted_to_draft`
+#            joins the PR's real group, so it cancels the suite in flight (its own jobs
+#            still skip), and marking a labelled draft
+#            ready (`ready_for_review`) is what starts the suite. A draft is
+#            still being iterated on, so a 19-minute run there was spent on a head
+#            that would change; the review skill adds `run-e2e` to high-risk PRs
+#            (its risk lane: .claude/pipeline.yml risk.high_risk_paths) just before
+#            `gh pr ready`, and gets exactly one run, at ready. To test a draft on
+#            purpose, dispatch it by hand (below).
+#   • main — NIGHTLY, 02:00 Asia/Manila (18:00 UTC), against main's tip, and
+#            only when main moved in the last 26h (the `decide` job checks; the
+#            window is wider than a day on purpose — see that step).
+#            Until 2026-09-07 this ran on every push to main touching app/**,
+#            components/**, lib/**, supabase/** …, which is nearly every merge:
+#            measured 09-04 → 09-07 that was 12 runs / 230 runner-minutes in 3
+#            days — a QUARTER of everything CI spent, for a suite whose
+#            verdicts mostly duplicated each other (each run tests the tip,
+#            and the tip moved ~4 times a day). One run a day covers the same
+#            tip for ~5% of the minutes. The trade: a regression that only the
+#            browser suite would catch now surfaces the next morning instead
+#            of ~30 min after the merge. Migration replay-from-zero — the
+#            failure that actually took main down (#735, #751) — is NOT part
+#            of that trade, see the next paragraph.
+#   • manual — `workflow_dispatch` (Actions tab → Run workflow → pick a branch),
+#            or `gh workflow run e2e.yml --ref <branch>`. Tick "Record every
+#            attempt" (`-f trace_all=true`) to keep the trace of each FAILED
+#            attempt, not only the retry — for chasing a flake. It roughly doubles
+#            the suite (4.8 → 8.3 min measured), so it is never on by default.
+#            (Not a label: adding any label to a PR re-fires this workflow, and
+#            the trace setting would then need its own label event — a dispatch
+#            input keeps it one deliberate choice per run.)
+#
+# Because PRs are label-opt-in, a migration that cannot replay from zero used to
+# land green and only break main afterwards. The replay half of this job is now
+# ALSO run on its own, automatically, by .github/workflows/migration-replay.yml on
+# every PR touching supabase/migrations/** — ~3-5 min, no browsers. Keep the
+# supabase/setup-cli version pin here and there in lockstep.
+on:
+  schedule:
+    # 18:00 UTC = 02:00 Asia/Manila. GitHub disables a schedule after 60 days
+    # without a commit; this repo merges daily, so that does not apply.
+    - cron: '0 18 * * *'
+  pull_request:
+    # `synchronize` is here ONLY to cancel a suite in flight on a head a push just made stale (the
+    # concurrency group below hands it the real group); the `decide` `if:` skips it, so it starts no job.
+    types: [labeled, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+    inputs:
+      trace_all:
+        description: 'Record every attempt and keep the trace of each failed one (slower; for chasing a flake)'
+        type: boolean
+        default: false
+  # CALLED by queue-gate.yml (merge queue, 2026-11) with the sha to test; never triggered by an event of its own on a queue
+  # commit. A called workflow sees the CALLER's event, so on `merge_group` every `github.event_name != 'pull_request'`
+  # condition below already holds. `sha` is the commit the code under test is built from (execution checkouts take it);
+  # `tested_sha` reports back what the suite actually checked out, so Queue gate can refuse a mismatch.
+  workflow_call:
+    inputs:
+      sha:
+        description: 'The commit to build and run the suite against'
+        type: string
+        required: true
+      force:
+        description: 'Queue gate already decided (a member carries run-e2e, or the members were unreadable): run the suite, whatever the event'
+        type: boolean
+        default: false
+    outputs:
+      tested_sha:
+        description: 'The sha the e2e job checked out'
+        value: ${{ jobs.e2e.outputs.tested_sha }}
+
+# One in-flight suite per ref. Merging several PRs in quick succession used to
+# start a fresh ~22-minute run per merge and let them all run at once — four
+# overlapped on 2026-08-17 and the account's Actions minutes ran out mid-morning,
+# after which EVERY job on every workflow died in 2-3s with no runner assigned
+# and no logs (which reads as "main is red", not "CI is out of minutes").
+# The push trigger is gone now, but the group still matters: a manual dispatch
+# on main while the nightly is running supersedes it rather than doubling up.
+#
+# Superseding is safe for the post-merge net: each run replays migrations from
+# zero and tests the ref's TIP, so the newest run already covers the commits
+# whose runs it cancelled. Cancellation is also not a failure — the tripwire
+# below is `if: failure()`, and `failure()` is false for a cancelled job, so
+# superseded runs cannot raise a spurious broken-main issue.
+#
+# A pull_request event that is NOT ours — any other label added, a push to a
+# PR without `run-e2e`, or any event on a draft — still starts a run of this workflow (its jobs then
+# skip), and the group is claimed BEFORE any job-level `if` is read. Sharing
+# the ref's group, it would cancel a suite in flight: the pipeline labelling a
+# PR (needs-human, awaiting-review …) mid-run used to kill that PR's E2E. Such a
+# run gets a group of its own (its run id), so it cancels nothing.
+# Two exceptions take the REAL group although their jobs skip:
+#   • `synchronize` on a labelled, non-draft PR (2026-11-11): a push makes a suite already
+#     running on the old head stale, and a ~19-minute run of a head nobody will merge is
+#     wasted minutes, so the push cancels it (the merge queue re-tests the final tree). It
+#     starts no suite of its own — `decide` skips it, ~0 billed minutes.
+#   • `converted_to_draft` (2026-11): it takes the REAL group whatever the labels (a suite
+#     can be in flight even if `run-e2e` was removed mid-run), so cancel-in-progress stops
+#     the suite of a PR that went back to draft. Its jobs still skip (the payload has
+#     draft: true).
+concurrency:
+  group: ${{ (github.event_name == 'pull_request' && github.event.action != 'converted_to_draft' && !(!github.event.pull_request.draft && ((github.event.action == 'labeled' && github.event.label.name == 'run-e2e') || ((github.event.action == 'synchronize' || github.event.action == 'ready_for_review') && contains(github.event.pull_request.labels.*.name, 'run-e2e'))))) && format('e2e-noop-{0}', github.run_id) || format('e2e-{0}', github.ref) }}
+  cancel-in-progress: true
+
+jobs:
+  # ~5s, no checkout. On the nightly, skip the whole suite when main has not
+  # moved since the last one — a quiet day should cost nothing, not 19 min.
+  # Label and manual runs always go ahead: those are someone asking.
+  decide:
+    name: Decide whether to run
+    # On PRs, only on a non-draft PR (see "NO DRAFT EVENT STARTS IT" above; `converted_to_draft`
+    # is the one draft event that reaches the real group, to cancel a running suite, and skips here), and only
+    # when the `run-e2e` label was the one added (the `labeled` event fires for
+    # every label — gate to ours), or on the ready-marking of a PR that already carries it.
+    # A push (`synchronize`) is NOT here since 2026-11-11: it only cancels a stale run through
+    # the concurrency group above (the merge queue re-runs the suite on the tree that lands).
+    # IF THE MERGE QUEUE IS TURNED OFF, restore the `synchronize` arm here (and migration-replay.yml's
+    # `push: branches: [main]`): see .github/workflows/README.md → Merge queue → "On, off and rollback".
+    # Keep this in step with the concurrency group above.
+    if: >-
+      github.event_name != 'pull_request' || (!github.event.pull_request.draft && (
+      (github.event.action == 'labeled' && github.event.label.name == 'run-e2e') ||
+      (github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'run-e2e'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    # Explicit, because the default GITHUB_TOKEN on this repo is restricted
+    # (tap-target-smoke.yml's decide job 403'd on its first run for this).
+    # issues: read is for the open broken-main:e2e lookup below.
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "schedule" ] || [ "${FORCE:-}" = "true" ]; then
+            echo "$EVENT — running"
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 26h, NOT 24h, and the two extra hours are load-bearing. This window
+          # is measured from when the job ACTUALLY runs, and GitHub fires this
+          # repo's crons ~2.5h late with an hour-plus of night-to-night variance
+          # (see .github/workflows/README.md). So consecutive nightlies are not
+          # 24h apart: measured over eight gaps in 2026-09, four EXCEEDED 24h —
+          # 24h02m, 24h00m, 24h06m and 25h10m. Every minute of that excess is a
+          # hole no nightly looks at: a commit landing there is after the
+          # previous run and before this run's 24h cut-off, so it gets no
+          # nightly coverage at all AND this job prints "main has not moved",
+          # which is indistinguishable from a healthy skip. (Latent so far — no
+          # commit has landed in one of those holes yet.) The asymmetry decides
+          # the fix: a window too WIDE costs one nightly re-run of a tip that was
+          # already green; a window too NARROW costs silent zero coverage. Widen
+          # this further if the observed lag variance ever exceeds ~2h.
+          LOOKBACK_HOURS=26
+          since="$(date -u -d "$LOOKBACK_HOURS hours ago" +%Y-%m-%dT%H:%M:%SZ)"
+          # A quiet main is not proof of a healthy one: #1551 ("main is red: E2E") sat open
+          # 10-20 -> 10-28 while every nightly printed "main has not moved" and went green. So
+          # the nightly skips ONLY when BOTH lookups succeed AND say "no commit in the window"
+          # AND "no open broken-main:e2e issue" (the tripwire's issue; the green run's
+          # clear-broken-main step closes it, so the re-runs stop by themselves). Any lookup
+          # error runs the suite (fail open): a wasted nightly is cheap, a silently unchecked
+          # main is not.
+          if n="$(gh api "repos/$REPO/commits?sha=main&since=$since&per_page=1" --jq 'length')" \
+            && open="$(gh api "repos/$REPO/issues?state=open&labels=broken-main:e2e&per_page=1" --jq 'length')" \
+            && [ "$n" = "0" ] && [ "$open" = "0" ]; then
+            echo "main has not moved since $since and no broken-main:e2e issue is open — skipping the nightly suite."
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          else
+            echo "main moved since $since, a broken-main:e2e issue is open, or a lookup failed — running"
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  e2e:
+    name: Playwright suite
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    # Managed runner when vars.CI_RUNNER_BROWSER is set (Ubicloud), else GitHub-hosted
+    # ubuntu-24.04 (pinned: Playwright 1.59 cannot install chromium on ubuntu-latest = 26.04).
+    # See README.md → Runners; switch with `npm run ci:runner`.
+    runs-on: ${{ vars.CI_RUNNER_BROWSER || 'ubuntu-24.04' }}
+    # issues: write is for the "Clear the broken-main issue" step at the end.
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      tested_sha: ${{ steps.tested.outputs.sha }}
+    # 45, not 30. A job timeout is a backstop against a HANG; at 30 it was
+    # racing the suite's normal runtime and losing. Measured job wall-clock on
+    # 2026-08-26: 27m26s (b55cb7d8), 28m33s (4b2600e8), 28m55s (#972's PR run)
+    # — and 82ebe7e5 was killed at exactly 30m00s mid-`Run Playwright suite`,
+    # which reports as `cancelled`, not `failure`, so it does not even look like
+    # a test result. Setup (npm ci + supabase start + db reset + browsers +
+    # seed) is ~4-5 min of that; the suite itself is ~25 min because `workers:1`
+    # + `retries:2` re-runs every flaky spec up to three times. If this ever
+    # needs raising again, cut the runtime instead — the number here should stay
+    # comfortably above it, not track it.
+    timeout-minutes: 45
+    steps:
+      # EXECUTION: builds and runs the app under test. `inputs.sha` is empty outside workflow_call: default checkout.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Record the tested sha
+        id: tested
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          # PINNED, not `latest`: v2.106.0 (released 2026-06-11 12:01Z) broke the
+          # replay-from-zero — `supabase db reset` came up with missing grants and
+          # the seed died with "permission denied for table profiles" on every run
+          # after that release (last green 09:08Z, first red 15:03Z, no repo diff
+          # in the window). v2.105.0 was the stable behind those green runs; bumped
+          # to v2.118.0 on 2026-10-08 (the local CLI version) with one full labelled
+          # run-e2e run as proof. When bumping: change the pin deliberately and watch
+          # one full e2e run. Bumped to v3.1.0 on 2026-11-20 with the config.toml v3
+          # key renames (v2 can't read auth.email.enabled); proof = migration-replay
+          # green + one full labelled run-e2e run.
+          version: 3.1.0
+
+      - name: Start local Supabase + replay migrations from zero
+        run: |
+          # Skip services the suite doesn't need (faster, lighter runner).
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+          # Authoritative clean replay of every migration onto a fresh DB.
+          supabase db reset
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Seed fixtures
+        run: |
+          set -a; . e2e/fixtures/test-env.sh; set +a
+          node e2e/fixtures/seed-db.mjs
+
+      - name: Build the app (production)
+        # The suite runs against `next start`, not `next dev`. next dev on this
+        # ~7GB runner (shared with the Supabase containers and Chromium) grows
+        # until Next 15.5's 80%-of-heap self-restart fires — 3-5 times a run,
+        # each killing every in-flight request (flaky first attempts) — and
+        # raising its heap only moves the failure: 6144 MB (run 37444445825)
+        # and 4608 MB without source maps (run 37581738207) both ran the runner
+        # out of memory and lost it mid-suite; 4608 with source maps
+        # (37579241306) still restarted 3 times with 387 MB RAM left. A
+        # production server compiles nothing at request time and never
+        # self-restarts. NEXT_PUBLIC_* values are baked in at build, so the
+        # build sources the same test env as the suite.
+        run: |
+          set -a; . e2e/fixtures/test-env.sh; set +a
+          npm run build
+
+      - name: Run Playwright suite
+        # E2E_SERVER=start makes playwright.config.ts boot `next start -p 4000`
+        # on the build above. Production mode has no dev fallback secrets, so
+        # the two cookie/token secrets get throwaway test values here, and email
+        # goes to the e2e sink below. The
+        # memory sampler + report still run: the job summary's
+        # `app server (next start):` line shows restarts (0 expected) and the
+        # server's peak RSS.
+        env:
+          E2E_SERVER: start
+          UNSUBSCRIBE_SECRET: e2e-ci-unsubscribe-secret-not-a-real-secret
+          TRAINING_GATE_COOKIE_SECRET: e2e-ci-training-gate-secret-not-a-real-secret
+          # Production treats a failed email send as a failure; CI has no Resend
+          # key, so sendEmail reports success without sending
+          # (lib/notifications/e2e-email-sink.ts — also requires a loopback
+          # Supabase URL, so it can never act on a deployed build).
+          E2E_EMAIL_SINK: '1'
+          # Manual runs only (see the header): record every attempt.
+          E2E_TRACE_ALL: ${{ inputs.trace_all && '1' || '' }}
+        run: |
+          set -a; . e2e/fixtures/test-env.sh; set +a
+          scripts/sample-memory.sh "$RUNNER_TEMP/memory.log" &
+          sampler=$!
+          # --project=chromium, NOT a bare `playwright test`. The config also
+          # defines `webkit-phone` (the tap-target suite), and this job installs
+          # chromium only — a bare run launches WebKit, cannot find it, and every
+          # one of those 10 specs fails with
+          #   browserType.launch: Executable doesn't exist at …/webkit-2272/pw_run.sh
+          # which is what made main's E2E "10 failed / 59 passed" on every push
+          # since the suite landed. WebKit has its own workflow that installs it
+          # (.github/workflows/tap-target-smoke.yml, same triggers) — running it
+          # here too would pay for a second browser download and a duplicate run.
+          #
+          # The report never changes the step's verdict — the suite's own exit
+          # code is passed through.
+          set +e -o pipefail
+          npx playwright test --project=chromium 2>&1 | tee "$RUNNER_TEMP/playwright.log"
+          status=$?
+          kill "$sampler"
+          node scripts/dev-server-memory-report.mjs "$RUNNER_TEMP/playwright.log" "$RUNNER_TEMP/memory.log"
+          exit "$status"
+
+      - name: Upload Playwright report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
+
+      # The raw memory samples behind the job summary's `app server (next start):` line, for
+      # judging the server's memory headroom (one line per 10s: free RAM, swap, next-server RSS).
+      - name: Upload memory samples
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-server-memory
+          path: ${{ runner.temp }}/memory.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # Green half of the tripwire below — see .github/actions/clear-broken-main.
+      # `schedule`, matching the tripwire: only the nightly speaks for main.
+      - name: Clear the broken-main issue
+        if: success() && github.event_name == 'schedule'
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: broken-main:e2e
+          token: ${{ github.token }}
+
+  # Post-merge tripwire. This suite is the LAST line of defence — it is the only
+  # thing that replays migrations from zero after a merge, which is exactly the
+  # failure that took main down in #735 and #751. When the replay dies the job
+  # fails without a spec ever running, so the reason is buried in a step log.
+  # Surface it as an issue instead. See .github/workflows/broken-main-issue.yml.
+  # `schedule`, not `push`: the nightly is the only run that tests main's tip
+  # unasked. A manual dispatch on a feature branch must NOT file a broken-main
+  # issue, and a labelled PR run reports on the PR itself.
+  tripwire:
+    needs: e2e
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: broken-main:e2e
+      summary: 'main is red: E2E (Playwright) failing'
+      detail: 'The nightly suite failed on `main`. Check the "Start local Supabase + replay migrations from zero" step FIRST — when the from-zero replay dies, no spec ever runs and the real reason is buried there, not in a test failure. The commit below is the tip at run time; anything merged in the previous 26h is a suspect.'

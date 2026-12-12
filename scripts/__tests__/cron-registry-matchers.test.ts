@@ -1,0 +1,438 @@
+// Unit test for the cron-registry guard's parsers
+// (`scripts/lib/cron-registry-matchers.mjs`, used by `npm run lint:crons`).
+//
+// **Why this file exists: every parser here is a grep-grade regex/scan over TS
+// source, and a parser that silently matches nothing (or matches the wrong
+// span) prints the same "OK" line as a guard that read the file correctly.**
+// When that happens a scheduled cron job runs unmonitored and nobody finds
+// out. Three traps found while writing these assertions were SILENT and have
+// since been FIXED in `cron-registry-matchers.mjs` (brace/bracket-matching
+// instead of a naive regex) — the tests below now assert the CORRECT
+// behaviour, with a comment naming what the defect used to be:
+//
+//   1. `LITERAL_HEAD_RE` used to require the hand-written literal's closing
+//      `}` at column 0 — an indented close made the entry vanish entirely,
+//      no problem reported. Fixed: brace-matched forward from the opening
+//      `{`, so indentation is irrelevant.
+//   2. The `MONITORED_CRONS` array capture used to stop at the first literal
+//      `]` anywhere in the body (including inside a `//` comment), silently
+//      dropping every entry past that point. Fixed: bracket-matched forward
+//      from the opening `[`.
+//   3. The membership set used to strip `//` comments but not `/* */` —
+//      a block comment sharing a line with a member corrupted that entry.
+//      Fixed: `stripArrayComments` strips both.
+//   4. `parseCronCalls`'s body capture used to be LAZY up to the first `}`
+//      immediately followed by `)`, which truncated on a nested
+//      function-call value (`buildHref({foo:1})`) while parsing a plain
+//      nested object field fine either way. Fixed the same way: brace-match
+//      forward from the opening `{`, so both shapes now parse correctly
+//      regardless of field order.
+//
+// One trap was left alone because it already fails LOUD, not silently:
+// `KEY_RE`/`SCHEDULE_RE` only accept single-quoted strings — a double-quoted
+// or backtick key/schedule fails to parse and surfaces an explicit "could
+// not parse key/schedule" problem. Same for `VERCEL_CRON_PATH_RE` rejecting
+// a trailing slash / nested path. Nothing to fix there.
+//
+// So, as in tap-target-matchers.test.ts, the assertions below are still
+// mostly NEGATIVE-shaped (what must NOT silently vanish, what must still
+// parse despite an indentation/comment/nesting shape that used to defeat
+// it) — a happy-path test alone would have passed against all of the above.
+
+import { describe, it, expect } from 'vitest'
+import {
+  CALL_HEAD_RE,
+  LITERAL_HEAD_RE,
+  MONITORED_ARRAY_HEAD_RE,
+  KEY_RE,
+  SCHEDULE_RE,
+  VERCEL_CRON_PATH_RE,
+  matchingBrace,
+  matchingBracket,
+  stripArrayComments,
+  parseCronCalls,
+  parseHandWrittenLiterals,
+  parseMonitoredMembership,
+  matchVercelCronPath,
+  analyzeRegistry,
+  analyzeVercelCrons,
+  crossCheck,
+  VERCEL_EXEMPT,
+} from '../lib/cron-registry-matchers.mjs'
+
+describe('matchingBrace / matchingBracket', () => {
+  it('finds the balanced close, skipping nested pairs', () => {
+    const src = '{ a: { b: 1 }, c: 2 }REST'
+    expect(matchingBrace(src, 0)).toBe(src.indexOf('}REST'))
+    const arr = '[ 1, [2, 3], 4 ]REST'
+    expect(matchingBracket(arr, 0)).toBe(arr.indexOf(']REST'))
+  })
+
+  it('is quote-aware — a brace/bracket inside a string does not affect depth', () => {
+    const src = `{ href: '/x}y' }REST`
+    expect(matchingBrace(src, 0)).toBe(src.indexOf('}REST'))
+    const arr = `[ '/x]y', 2 ]REST`
+    expect(matchingBracket(arr, 0)).toBe(arr.indexOf(']REST'))
+  })
+
+  it('returns -1 when unbalanced', () => {
+    expect(matchingBrace('{ a: 1', 0)).toBe(-1)
+    expect(matchingBracket('[ 1, 2', 0)).toBe(-1)
+  })
+})
+
+describe('stripArrayComments', () => {
+  it('strips both // and /* */ forms', () => {
+    const out = stripArrayComments('foo, // line\n bar, /* block */ baz,')
+    expect(out).not.toContain('line')
+    expect(out).not.toContain('block')
+    expect(out).toContain('foo')
+    expect(out).toContain('bar')
+    expect(out).toContain('baz')
+  })
+})
+
+describe('parseCronCalls', () => {
+  it('parses a normal defineHeartbeatCron / definePgCron call', () => {
+    const src = `
+export const foo = defineHeartbeatCron({
+  key: 'foo',
+  label: 'Foo',
+  schedule: '0 * * * *',
+})
+export const bar = definePgCron({
+  key: 'bar',
+  label: 'Bar',
+  schedule: '*/5 * * * *',
+})
+`
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([
+      { constName: 'foo', mode: 'heartbeat', key: 'foo', schedule: '0 * * * *' },
+      { constName: 'bar', mode: 'pg_cron', key: 'bar', schedule: '*/5 * * * *' },
+    ])
+  })
+
+  it('fails loud (left as-is): a double-quoted or backtick key/schedule is NOT parsed', () => {
+    // KEY_RE / SCHEDULE_RE only accept single quotes — a silent miss that
+    // surfaces as an explicit "could not parse" problem, not silence. This
+    // trap was deliberately left alone (see the header docblock).
+    const src = `export const foo = defineHeartbeatCron({ key: "foo", schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual(['registry.ts: could not parse key/schedule for const foo'])
+  })
+
+  it('a backtick key is also not parsed', () => {
+    const src = 'export const foo = defineHeartbeatCron({ key: `foo`, schedule: \'0 * * * *\' })'
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems.length).toBe(1)
+  })
+
+  it('a plain nested config object parses correctly regardless of field order', () => {
+    const before = `export const x = defineHeartbeatCron({ key: 'x', schedule: '0 * * * *', audience: { admins: true } })`
+    const after = `export const x = defineHeartbeatCron({ audience: { admins: true }, key: 'x', schedule: '0 * * * *' })`
+    for (const src of [before, after]) {
+      const { entries, problems } = parseCronCalls(src)
+      expect(problems).toEqual([])
+      expect(entries).toEqual([{ constName: 'x', mode: 'heartbeat', key: 'x', schedule: '0 * * * *' }])
+    }
+  })
+
+  it('a multi-line entry parses fully', () => {
+    const src = `export const x = defineHeartbeatCron({
+  key: 'x',
+  label: 'X',
+  schedule: '0 * * * *',
+  defaultStaleHours: 4,
+})`
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'x', mode: 'heartbeat', key: 'x', schedule: '0 * * * *' }])
+  })
+
+  it('FIXED: a nested function-call value no longer truncates the body, regardless of field order', () => {
+    // Defect this used to be: `buildHref({foo:1})`'s inner `}` sits directly
+    // against a `)`, so the OLD lazy-regex capture (`\{([\s\S]*?)\}\)`)
+    // stopped there instead of at the outer call's own close. With
+    // key/schedule BEFORE the truncation point they still parsed — looking
+    // fully parsed while the trailing config silently vanished; with
+    // key/schedule AFTER, they were lost outright. Brace-matching forward
+    // from the opening `{` fixes both shapes: the scanner tracks `{`/`}`
+    // depth for real, so a `}` that closes an inner call no longer looks
+    // like the outer object's own end.
+    const keyFirst = `export const x = defineHeartbeatCron({ key: 'x', schedule: '0 * * * *', degradedDrillHref: buildHref({foo:1}) })`
+    const keyAfter = `export const x = defineHeartbeatCron({ degradedDrillHref: buildHref({foo:1}), key: 'x', schedule: '0 * * * *' })`
+    for (const src of [keyFirst, keyAfter]) {
+      const { entries, problems } = parseCronCalls(src)
+      expect(problems).toEqual([])
+      expect(entries).toEqual([{ constName: 'x', mode: 'heartbeat', key: 'x', schedule: '0 * * * *' }])
+    }
+  })
+
+  it('reports a problem (does not silently vanish) when the braces are genuinely unbalanced', () => {
+    const src = `export const x = defineHeartbeatCron({ key: 'x', schedule: '0 * * * *' )`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual(['registry.ts: could not find a balanced {...}) for const x — unbalanced braces'])
+  })
+})
+
+describe('parseHandWrittenLiterals', () => {
+  it('parses a hand-written literal whose closing brace is at column 0', () => {
+    const src = `export const ddoAutomation: HeartbeatCron = {
+  key: 'ddo-automation',
+  label: 'DDO automation',
+  schedule: '0 */6 * * *',
+}
+`
+    const { entries, problems } = parseHandWrittenLiterals(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'ddoAutomation', mode: 'heartbeat', key: 'ddo-automation', schedule: '0 */6 * * *' }])
+  })
+
+  it('FIXED: an INDENTED closing brace now parses correctly (used to make the entry vanish silently)', () => {
+    // Defect this used to be: `LITERAL_RE` required the closing `}` at
+    // column 0 (`\n\}`, not `\n\s*\}`). An indented close made the entry
+    // disappear ENTIRELY — no problem reported, just silently absent from
+    // `entries`. Fixed: brace-matched forward from the opening `{`, so the
+    // closing brace's indentation (or lack of a trailing newline before it)
+    // no longer matters.
+    const src = `export const ddoAutomation: HeartbeatCron = {
+  key: 'ddo-automation',
+  label: 'DDO automation',
+  schedule: '0 */6 * * *',
+  }
+`
+    const { entries, problems } = parseHandWrittenLiterals(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'ddoAutomation', mode: 'heartbeat', key: 'ddo-automation', schedule: '0 */6 * * *' }])
+  })
+
+  it('reports a problem (does not silently vanish) when the braces are genuinely unbalanced', () => {
+    const src = `export const ddoAutomation: HeartbeatCron = {\n  key: 'x',\n  schedule: '0 * * * *',\n`
+    const { entries, problems } = parseHandWrittenLiterals(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([
+      'registry.ts: could not find a balanced {...} for hand-written const ddoAutomation — unbalanced braces',
+    ])
+  })
+})
+
+describe('parseMonitoredMembership', () => {
+  it('parses a normal array', () => {
+    const src = `export const MONITORED_CRONS: MonitoredCron[] = [
+  foo,
+  bar,
+]`
+    const { listed, problems } = parseMonitoredMembership(src)
+    expect(problems).toEqual([])
+    expect(listed).toEqual(new Set(['foo', 'bar']))
+  })
+
+  it('FIXED: a stray `]` inside a comment no longer truncates the list', () => {
+    // Defect this used to be: the array capture stopped at the first
+    // literal `]` anywhere in the body, including inside a `//` comment
+    // (e.g. one mentioning a TS array type) — everything after was silently
+    // dropped, and a real entry past the cut was wrongly reported as
+    // "defined but NOT in MONITORED_CRONS". Fixed: bracket-matched forward
+    // from the opening `[`, so a `]` inside a comment no longer looks like
+    // the array's own close.
+    const src = `export const MONITORED_CRONS: MonitoredCron[] = [
+  foo,
+  bar, // tags: string[]
+  baz,
+]`
+    const { listed, problems } = parseMonitoredMembership(src)
+    expect(problems).toEqual([])
+    expect(listed).toEqual(new Set(['foo', 'bar', 'baz']))
+  })
+
+  it('FIXED: a /* */ block comment no longer corrupts the neighbouring entry', () => {
+    // Defect this used to be: the membership set stripped `//` line
+    // comments but not `/* */` block comments, so a block comment sharing a
+    // line with an identifier corrupted that set entry
+    // (`'/* deprecated */\n  baz'` instead of `'baz'`), and the real member
+    // was then wrongly reported as missing. Fixed: `stripArrayComments`
+    // strips both forms before splitting on commas.
+    const src = `export const MONITORED_CRONS: MonitoredCron[] = [
+  foo,
+  bar, /* deprecated */
+  baz,
+]`
+    const { listed, problems } = parseMonitoredMembership(src)
+    expect(problems).toEqual([])
+    expect(listed).toEqual(new Set(['foo', 'bar', 'baz']))
+  })
+
+  it('reports a problem (not a silent empty Set) when the array cannot be found at all', () => {
+    const src = 'export const SOMETHING_ELSE = 1'
+    const { listed, problems } = parseMonitoredMembership(src)
+    expect(listed).toBeNull()
+    expect(problems).toEqual(['registry.ts: could not find the MONITORED_CRONS array'])
+  })
+
+  it('reports a problem (not a silent empty Set) when the brackets are unbalanced', () => {
+    const src = 'export const MONITORED_CRONS: MonitoredCron[] = [\n  foo,\n  bar,\n'
+    const { listed, problems } = parseMonitoredMembership(src)
+    expect(listed).toBeNull()
+    expect(problems).toEqual(['registry.ts: MONITORED_CRONS array is not closed — unbalanced brackets'])
+  })
+})
+
+describe('KEY_RE / SCHEDULE_RE — single-quote only', () => {
+  it('rejects double-quoted and backtick strings', () => {
+    expect(KEY_RE.exec('key: "foo"')).toBeNull()
+    expect(KEY_RE.exec('key: `foo`')).toBeNull()
+    expect(SCHEDULE_RE.exec('schedule: "0 * * * *"')).toBeNull()
+  })
+
+  it('accepts single-quoted strings', () => {
+    expect(KEY_RE.exec("key: 'foo'")?.[1]).toBe('foo')
+    expect(SCHEDULE_RE.exec("schedule: '0 * * * *'")?.[1]).toBe('0 * * * *')
+  })
+})
+
+describe('matchVercelCronPath', () => {
+  it('accepts a bare /api/cron/<key>', () => {
+    expect(matchVercelCronPath('/api/cron/foo')).toBe('foo')
+  })
+
+  it('rejects a trailing slash', () => {
+    expect(matchVercelCronPath('/api/cron/foo/')).toBeNull()
+  })
+
+  it('rejects a nested path', () => {
+    expect(matchVercelCronPath('/api/cron/foo/bar')).toBeNull()
+  })
+
+  it('rejects a path with the wrong prefix', () => {
+    expect(matchVercelCronPath('/api/other/foo')).toBeNull()
+  })
+})
+
+describe('analyzeRegistry — the positive control', () => {
+  it('reports the guard-regexes-broken problem when parsing finds ZERO entries', () => {
+    // This is the one thing standing between this guard and total silence:
+    // if a future rewrite of registry.ts changes shape enough that every
+    // parser stops matching, entries.length === 0 must be loud.
+    const src = 'export const NOTHING_MATCHES_HERE = 1'
+    const { entries, problems } = analyzeRegistry(src)
+    expect(entries).toEqual([])
+    expect(problems).toContain('registry.ts: parsed ZERO cron entries — the guard regexes no longer match; fix the guard')
+  })
+
+  it('flags a defined const that is missing from MONITORED_CRONS', () => {
+    const src = `
+export const foo = defineHeartbeatCron({ key: 'foo', schedule: '0 * * * *' })
+export const MONITORED_CRONS: MonitoredCron[] = [
+]`
+    const { problems } = analyzeRegistry(src)
+    expect(problems).toContain(`registry.ts: const foo ('foo') is defined but NOT in MONITORED_CRONS — it is silently unmonitored`)
+  })
+
+  it('does not flag a const that IS listed', () => {
+    const src = `
+export const foo = defineHeartbeatCron({ key: 'foo', schedule: '0 * * * *' })
+export const MONITORED_CRONS: MonitoredCron[] = [
+  foo,
+]`
+    const { problems } = analyzeRegistry(src)
+    expect(problems).toEqual([])
+  })
+})
+
+describe('analyzeVercelCrons', () => {
+  it('builds the key->schedule map from a normal vercel.json', () => {
+    const { vercelByKey, problems } = analyzeVercelCrons({
+      crons: [{ path: '/api/cron/foo', schedule: '0 * * * *' }],
+    })
+    expect(problems).toEqual([])
+    expect(vercelByKey.get('foo')).toBe('0 * * * *')
+  })
+
+  it('flags a cron path that does not match /api/cron/<key>', () => {
+    const { vercelByKey, problems } = analyzeVercelCrons({
+      crons: [{ path: '/api/other/foo', schedule: '0 * * * *' }],
+    })
+    expect(vercelByKey.size).toBe(0)
+    expect(problems).toEqual(['vercel.json: cron path "/api/other/foo" does not match /api/cron/<key>'])
+  })
+
+  it('flags a duplicate cron path', () => {
+    const { problems } = analyzeVercelCrons({
+      crons: [
+        { path: '/api/cron/foo', schedule: '0 * * * *' },
+        { path: '/api/cron/foo', schedule: '5 * * * *' },
+      ],
+    })
+    expect(problems).toEqual(['vercel.json: duplicate cron path "/api/cron/foo"'])
+  })
+})
+
+describe('crossCheck', () => {
+  const routeExists = (existing: Set<string>) => (key: string) => existing.has(key)
+
+  it('flags a heartbeat entry with no vercel.json schedule', () => {
+    const entries = [{ constName: 'foo', mode: 'heartbeat' as const, key: 'foo', schedule: '0 * * * *' }]
+    const problems = crossCheck(entries, new Map(), routeExists(new Set(['foo'])))
+    expect(problems).toContain(
+      `registry 'foo': heartbeat cron has NO vercel.json entry — it will never run and will go 'missing' after the grace window`,
+    )
+  })
+
+  it('flags a schedule mismatch', () => {
+    const entries = [{ constName: 'foo', mode: 'heartbeat' as const, key: 'foo', schedule: '0 * * * *' }]
+    const vercelByKey = new Map([['foo', '5 * * * *']])
+    const problems = crossCheck(entries, vercelByKey, routeExists(new Set(['foo'])))
+    expect(problems).toContain(`'foo': schedule mismatch — registry '0 * * * *' vs vercel.json '5 * * * *' (they must be identical)`)
+  })
+
+  it('flags a missing route file', () => {
+    const entries = [{ constName: 'foo', mode: 'heartbeat' as const, key: 'foo', schedule: '0 * * * *' }]
+    const vercelByKey = new Map([['foo', '0 * * * *']])
+    const problems = crossCheck(entries, vercelByKey, routeExists(new Set()))
+    expect(problems).toContain(`'foo': route file app/api/cron/foo/route.ts does not exist`)
+  })
+
+  it('does not flag a clean matching heartbeat entry', () => {
+    const entries = [{ constName: 'foo', mode: 'heartbeat' as const, key: 'foo', schedule: '0 * * * *' }]
+    const vercelByKey = new Map([['foo', '0 * * * *']])
+    const problems = crossCheck(entries, vercelByKey, routeExists(new Set(['foo'])))
+    expect(problems).toEqual([])
+  })
+
+  it('pg_cron entries are exempt from the vercel.json cross-check', () => {
+    const entries = [{ constName: 'foo', mode: 'pg_cron' as const, key: 'foo', schedule: '0 * * * *' }]
+    const problems = crossCheck(entries, new Map(), routeExists(new Set()))
+    expect(problems).toEqual([])
+  })
+
+  it('flags a vercel.json cron with no heartbeat entry', () => {
+    const vercelByKey = new Map([['orphan', '0 * * * *']])
+    const problems = crossCheck([], vercelByKey, routeExists(new Set()))
+    expect(problems).toContain(
+      `vercel.json '/api/cron/orphan': scheduled cron has NO MONITORED_CRONS heartbeat entry — it runs unmonitored. Add a defineHeartbeatCron entry (lib/cron-health/registry.ts) and wrap the route with withCronHealth.`,
+    )
+  })
+
+  it('does NOT flag the VERCEL_EXEMPT watchdog route even with no heartbeat entry', () => {
+    expect(VERCEL_EXEMPT.has('cron-health')).toBe(true)
+    const vercelByKey = new Map([['cron-health', '0 * * * *']])
+    const problems = crossCheck([], vercelByKey, routeExists(new Set()))
+    expect(problems).toEqual([])
+  })
+})
+
+describe('regex source sanity (documents the shapes above operate on)', () => {
+  it('CALL_HEAD_RE / LITERAL_HEAD_RE / MONITORED_ARRAY_HEAD_RE are the exact patterns this test pins', () => {
+    // If any of these ever change, the tests above are testing stale
+    // behaviour — this is a tripwire, not a real assertion about semantics.
+    expect(CALL_HEAD_RE.source).toContain('define(Heartbeat|Pg)Cron')
+    expect(LITERAL_HEAD_RE.source).toContain(': HeartbeatCron')
+    expect(MONITORED_ARRAY_HEAD_RE.source).toContain('MONITORED_CRONS')
+    expect(VERCEL_CRON_PATH_RE.source).toBe('^\\/api\\/cron\\/([^/]+)$')
+  })
+})

@@ -1,0 +1,43 @@
+'use client'
+export function Negative({ value }: { value: unknown }) {
+  async function run() {
+    try {
+      await go()
+    } catch (e) {
+      setError('Save failed — check your connection and try again.')
+      console.error(e.message) // logging is fine
+      Sentry.captureException(e)
+      const kind = e instanceof Error ? e.name : 'other' // whenTrue is not .message
+      setError('x' /* e.message */) // inside a comment, not code
+      // setError(e instanceof Error && e.message ? e.message : 'x')   <- commented out
+      /* toast.error(e.message) */
+      /* const z = e instanceof Error ? e.message : 'x' */
+    }
+    setError(e.message) // outside the catch: not a catch binding
+  }
+  function notACatch(x: { message: string }, result: { message: string }) {
+    setError(x.message) // R2 needs a CATCH binding; a parameter is not one
+    toast.error(result.message)
+    setMessage(`${x.message}`)
+  }
+  const label = value instanceof Error ? 'error' : 'other'
+  const other = value instanceof Date ? value.toISOString() : ''
+  return null
+}
+
+// R16 (appended): narrowed names that are NOT a leak.
+export function NegativeNarrowed() {
+  function narrowed(x: unknown, y: { message: string }) {
+    if (x instanceof Error) console.error(x.message) // logging is not a sink
+    if (x instanceof Error) setError('Save failed — check your connection and try again.')
+    if (x instanceof Date) setError(x.message) // narrowed to something else
+    if (x instanceof Error) setError(y.message) // a different identifier than the narrowed one
+    if (x instanceof Error) {
+      Sentry.captureException(x)
+    } else {
+      setError(x.message) // the else branch is not narrowed
+    }
+    setError(x.message) // after the if: not narrowed
+  }
+  return null
+}

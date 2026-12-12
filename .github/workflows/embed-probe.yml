@@ -1,0 +1,202 @@
+name: Embed probe
+
+# Replays every migration onto a throwaway local Supabase, then asks that stack's PostgREST to resolve EVERY literal
+# `.from('<table>')…select(<literal>)` in app/ and lib/ (`GET /rest/v1/<t>?select=<sel>&limit=0`, no rows read).
+# scripts/check-postgrest-embeds.mjs has the extraction rules and the outcome policy.
+#
+# WHY A WORKFLOW OF ITS OWN: the bug class is "a select that resolves on PROD but not on the schema the migrations build"
+# (#1553: the Stores master list's `temp_out_guards … detachments(name)` embed logged PGRST200 on every replayed stack
+# because no migration ever created that foreign key). It is introduced by a change to app/ or lib/ (a new embed) just as
+# well as by a change to the migrations (a dropped FK), so it must run on a PR that touches ONLY app/** or lib/**.
+# migration-replay.yml cannot be widened that far without replaying + running every SQL arm on almost every PR.
+# This job is the replay and one script: no browsers, no dev server, no seed beyond the config's own.
+#
+# NO DOCS-ONLY SKIP, on purpose. checks.yml skips its steps on a docs-only PR (scripts/lib/expected-checks.mjs isDocsPath),
+# and that classifier treats docs/**/*.json as documentation, which would swallow a PR that edits only
+# docs/postgrest-embeds-baseline.json (removing a baseline entry changes the verdict). The path filters below alone decide
+# whether this runs; the job then runs EVERY step. Registered in scripts/lib/expected-checks.mjs without `skipsDocsOnly`.
+#
+# The service-role key proves schema RESOLUTION, not row-level security. The app-role path is covered by the e2e specs.
+
+on:
+  pull_request:
+    # Draft PRs are skipped, like migration-replay.yml and checks.yml; `ready_for_review` is spelled out because it is not in
+    # GitHub's default type list (a PR opened as a draft would otherwise never get its first run).
+    # `converted_to_draft` (2026-11) starts nothing (the job's draft-skip `if:` swallows it) but shares the PR's concurrency
+    # group below, so converting to draft cancels a running probe.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - 'app/**'
+      - 'lib/**'
+      - 'supabase/migrations/**'
+      - 'supabase/config.toml'
+      - 'scripts/check-postgrest-embeds.mjs'
+      - 'scripts/lib/postgrest-embeds.mjs'
+      - 'docs/postgrest-embeds-baseline.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/embed-probe.yml'
+  schedule:
+    # 18:45 UTC = 02:45 PHT, after the 17:30 checks and 18:00 e2e nightlies. Like them, it skips when main has not moved
+    # AND no broken-main:embed-probe issue is open (decide step below).
+    - cron: '45 18 * * *'
+  workflow_dispatch:
+  # CALLED by queue-gate.yml (merge queue, 2026-11) with the sha to test; never triggered by an event of its own on a queue
+  # commit. A called workflow sees the CALLER's event, so on `merge_group` every `github.event_name != 'pull_request'`
+  # condition below already holds. `sha` is the commit the code under test is built from (execution checkouts take it);
+  # `tested_sha` reports back what the probe actually checked out, so Queue gate can refuse a mismatch.
+  workflow_call:
+    inputs:
+      sha:
+        description: 'The commit whose app/ and lib/ selects are probed against the replayed schema'
+        type: string
+        required: true
+    outputs:
+      tested_sha:
+        description: 'The sha the probe job checked out'
+        value: ${{ jobs.probe.outputs.tested_sha }}
+
+# A PR that pushes three times in a row only needs the last probe. Only a pull_request run cancels its predecessor; a
+# cancelled nightly would neither file nor close the broken-main issue. `converted_to_draft` (2026-11) is a pull_request
+# event in the PR's group, so it cancels a running probe; its own jobs skip.
+concurrency:
+  # The first segment keeps an ACCEPTANCE run (queue-gate-acceptance.yml, labelled `queue-acceptance`) out of the PR's real
+  # group.
+  group: embed-probe-${{ github.event.label.name == 'queue-acceptance' && 'acceptance-' || '' }}${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  probe:
+    name: Embed probe
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ${{ vars.CI_RUNNER_DB || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    # issues: read for the open broken-main:embed-probe lookup in `decide`; issues: write for the Clear step at the end.
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      tested_sha: ${{ steps.tested.outputs.sha }}
+    steps:
+      # Nightly skip rule (same shape as checks.yml / e2e.yml): skip ONLY when main has not moved in the window AND no
+      # broken-main:embed-probe issue is open; any lookup error runs the probe (fail open). Every other event runs.
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "schedule" ]; then
+            echo "$EVENT — running"
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 26h, NOT 24h: GitHub fires this repo's crons hours late with night-to-night variance, so consecutive nightlies
+          # are not 24h apart. A window too wide costs one re-run of a tip that was already green; too narrow costs silent
+          # zero coverage (see .github/workflows/README.md, "nightly decide").
+          LOOKBACK_HOURS=26
+          since="$(date -u -d "$LOOKBACK_HOURS hours ago" +%Y-%m-%dT%H:%M:%SZ)"
+          # A quiet main is not proof of a healthy one (#1551 sat open eight days under "main has not moved"): skip ONLY
+          # when BOTH lookups succeed AND say "no commit in the window" AND "no open broken-main:embed-probe issue". The
+          # green run's clear step closes the issue, so the re-runs stop by themselves.
+          if n="$(gh api "repos/$REPO/commits?sha=main&since=$since&per_page=1" --jq 'length')" \
+            && open="$(gh api "repos/$REPO/issues?state=open&labels=broken-main:embed-probe&per_page=1" --jq 'length')" \
+            && [ "$n" = "0" ] && [ "$open" = "0" ]; then
+            echo "main has not moved since $since and no broken-main:embed-probe issue is open — skipping the nightly probe (this job reports success)."
+            echo "main has not moved since $since and no broken-main:embed-probe issue is open — nightly embed probe skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          else
+            echo "main moved since $since, a broken-main:embed-probe issue is open, or a lookup failed — running"
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      # EXECUTION: the probe reads THIS tree's selects. `inputs.sha` is empty outside workflow_call: default checkout.
+      - uses: actions/checkout@v4
+        if: steps.decide.outputs.run != 'false'
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Record the tested sha
+        id: tested
+        if: steps.decide.outputs.run != 'false'
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        if: steps.decide.outputs.run != 'false'
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      # The guard needs the `typescript` package to read the source; nothing else from the install.
+      - run: npm ci --ignore-scripts
+        if: steps.decide.outputs.run != 'false'
+
+      - name: Install Supabase CLI
+        if: steps.decide.outputs.run != 'false'
+        uses: supabase/setup-cli@v1
+        with:
+          # PINNED, in lockstep with e2e.yml and migration-replay.yml (see the note on e2e.yml's pin).
+          # Bumped to v3.1.0 on 2026-11-20 with the config.toml v3 key renames (v2 can't
+          # read auth.email.enabled); proof = migration-replay green + one full labelled
+          # run-e2e run.
+          version: 3.1.0
+
+      - name: Start local Supabase + replay migrations from zero
+        if: steps.decide.outputs.run != 'false'
+        run: |
+          # migration-replay.yml's exclusions, plus the services this job never talks to (mail, the metadata API and the
+          # pooler). auth, storage and realtime stay: migrations create objects in their schemas and reference auth.users.
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector,mailpit,postgres-meta,supavisor
+          supabase db reset
+
+      - name: Read the stack URL and service key
+        if: steps.decide.outputs.run != 'false'
+        run: |
+          status="$(supabase status -o json)"
+          # Newer CLIs report the service key as SECRET_KEY; scripts/pipeline/supabase-local.mjs falls back the same way.
+          key="$(jq -r '.SERVICE_ROLE_KEY // .SECRET_KEY // empty' <<<"$status")"
+          url="$(jq -r '.API_URL // empty' <<<"$status")"
+          if [ -z "$key" ]; then
+            echo "::error::supabase status -o json reported neither SERVICE_ROLE_KEY nor SECRET_KEY"
+            exit 1
+          fi
+          if [ -z "$url" ]; then
+            echo "::error::supabase status -o json reported no API_URL"
+            exit 1
+          fi
+          echo "::add-mask::$key"
+          echo "SUPABASE_URL=$url" >> "$GITHUB_ENV"
+          echo "SUPABASE_SERVICE_ROLE_KEY=$key" >> "$GITHUB_ENV"
+
+      # Fails on a new embed/column the replayed schema cannot resolve, on any infrastructure failure, on a stale
+      # baseline entry (docs/postgrest-embeds-baseline.json), and on zero successful probes. Prints the
+      # extracted / probed / passed / baselined / unresolved / failed counts.
+      - name: Probe every literal select against the replayed schema
+        if: steps.decide.outputs.run != 'false'
+        run: node scripts/check-postgrest-embeds.mjs
+
+      # Green half of the tripwire below — see .github/actions/clear-broken-main. `schedule`, matching the tripwire: only
+      # the nightly speaks for main. `run != 'false'`: a nightly that skipped re-verified nothing, so it must not close an
+      # issue a failure opened.
+      - name: Clear the broken-main issue
+        if: success() && github.event_name == 'schedule' && steps.decide.outputs.run != 'false'
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: broken-main:embed-probe
+          token: ${{ github.token }}
+
+  # Nightly tripwire, same pattern as checks.yml: required status checks need GitHub Pro here, so a red nightly cannot block
+  # a merge; make it impossible to miss. `failure()` is false for a run the concurrency group cancelled.
+  tripwire:
+    needs: probe
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: broken-main:embed-probe
+      summary: 'main is red: Embed probe failing'
+      detail: 'The nightly `Embed probe` run against `main` failed: a literal PostgREST select in `app/` or `lib/` does not resolve on the schema the migrations build (or the probe could not run). Open the run log below; it lists each failing `table  select=…` with its PostgREST code and the file:line that wrote it. Anything merged in the previous 26h is a suspect. A missing foreign key usually needs a bootstrap migration like 20261029120000_bootstrap_detachment_fks.sql; a baselined failure that now passes must be deleted from docs/postgrest-embeds-baseline.json. Reproduce with `node scripts/verify.mjs` (the `db-grants` step) or `npm run verify:postgrest-embeds` against a local stack.'

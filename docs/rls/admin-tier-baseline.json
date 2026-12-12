@@ -1,0 +1,496 @@
+{
+  "about": "Legacy admin-gated policies still allowed (identity = schema, table, name, cmd). Batches B1–B5 remove every kind:literal entry; R1 removes the kind:via-function ones (it rewrites the functions). prod_only entries exist only on prod and need a reason. Regenerate: node scripts/audit-rls-admin-tier.mjs --write-baseline --docker=<container>.",
+  "policies": [
+    {
+      "schema": "public",
+      "table": "accessibility_reports",
+      "name": "accessibility_reports: own or admin select",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "accessibility_reports",
+      "name": "accessibility_reports: submitter or admin delete",
+      "cmd": "DELETE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "accessibility_reports",
+      "name": "accessibility_reports: submitter or admin update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "admin_notifications",
+      "name": "admin_notifications_select_admin",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "admin_notifications",
+      "name": "admin_notifications_update_admin",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "app_settings",
+      "name": "app_settings: admin only",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "billing_batches",
+      "name": "billing_batches: admin_delete",
+      "cmd": "DELETE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "billing_batches",
+      "name": "billing_batches: admin_insert",
+      "cmd": "INSERT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "billing_batches",
+      "name": "billing_batches: admin_update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "client_exam_defs",
+      "name": "client_exam_defs: admin write",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "client_exam_defs",
+      "name": "client_exam_defs: staff read",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "client_exam_periods",
+      "name": "client_exam_periods: admin write",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "client_exam_periods",
+      "name": "client_exam_periods: staff read",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "client_exam_scores",
+      "name": "client_exam_scores: staff delete",
+      "cmd": "DELETE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "client_exam_scores",
+      "name": "client_exam_scores: staff insert",
+      "cmd": "INSERT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "client_exam_scores",
+      "name": "client_exam_scores: staff read",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "client_exam_scores",
+      "name": "client_exam_scores: staff update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "inspection_share_tokens",
+      "name": "inspection_share_tokens_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "manhour_documents",
+      "name": "manhour_documents_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "manhour_documents",
+      "name": "manhour_documents_staff_select",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "notification_settings",
+      "name": "Admins can manage notification settings",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "owner_announcements",
+      "name": "owner_announcements_read_admin",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "payroll_batches",
+      "name": "payroll_batches: admin_delete",
+      "cmd": "DELETE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "payroll_batches",
+      "name": "payroll_batches: admin_insert",
+      "cmd": "INSERT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "payroll_batches",
+      "name": "payroll_batches: admin_update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "payroll_periods",
+      "name": "payroll_periods_admin_delete",
+      "cmd": "DELETE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "payroll_periods",
+      "name": "payroll_periods_admin_insert",
+      "cmd": "INSERT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "payroll_periods",
+      "name": "payroll_periods_admin_update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_critical_incidents",
+      "name": "sa_critical_incidents: own or admin update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_inspections_det",
+      "name": "sa_inspections_det: admin update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_inspections_det",
+      "name": "sa_inspections_det: read own or higher",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_inspections_planet_sports_det",
+      "name": "sa_inspections_planet_sports_det: admin update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_inspections_planet_sports_det",
+      "name": "sa_inspections_planet_sports_det: read own or higher",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_inspections_planet_sports_sp",
+      "name": "sa_inspections_planet_sports_sp: admin update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_inspections_planet_sports_sp",
+      "name": "sa_inspections_planet_sports_sp: read own or higher",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_inspections_sp",
+      "name": "sa_inspections_sp: admin update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_inspections_sp",
+      "name": "sa_inspections_sp: read own or higher",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_other_activities",
+      "name": "sa_other: admin delete",
+      "cmd": "DELETE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_other_activities",
+      "name": "sa_other: admin update",
+      "cmd": "UPDATE",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "sa_other_activities",
+      "name": "sa_other: read own or sa+",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "storage_cleanup_log",
+      "name": "storage_cleanup_log: admin/supervisor read",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_acknowledgements",
+      "name": "training_acknowledgements_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_cadence_overrides",
+      "name": "training_cadence_overrides_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_curricula",
+      "name": "training_curricula_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_curriculum_assignments",
+      "name": "training_curriculum_assignments_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_enrollments",
+      "name": "training_enrollments_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_exam_attempts",
+      "name": "training_exam_attempts_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_exam_questions",
+      "name": "training_exam_questions_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_exams",
+      "name": "training_exams_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_invites",
+      "name": "training_invites_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_kiosk_sessions",
+      "name": "training_kiosk_sessions_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_lesson_progress",
+      "name": "training_lesson_progress_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_lessons",
+      "name": "training_lessons_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_module_completions",
+      "name": "training_module_completions_admin_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "public",
+      "table": "training_modules",
+      "name": "training_modules_all",
+      "cmd": "ALL",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "awol_letters_select",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "biometric_csv_delete",
+      "cmd": "DELETE",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "biometric_csv_insert",
+      "cmd": "INSERT",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "biometric_csv_select",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "client_logos_insert",
+      "cmd": "INSERT",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "hr_documents_insert",
+      "cmd": "INSERT",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "hr_documents_select",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "manhour_documents_obj_delete",
+      "cmd": "DELETE",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "manhour_documents_obj_insert",
+      "cmd": "INSERT",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "manhour_documents_obj_select",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "photos: owner or higher read",
+      "cmd": "SELECT",
+      "prod_only": true,
+      "reason": "exists only on prod; see docs/rls/policies.prod-only.json"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "training_content_delete",
+      "cmd": "DELETE",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "training_content_insert",
+      "cmd": "INSERT",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "training_content_select",
+      "cmd": "SELECT",
+      "kind": "literal"
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "videos: owner or higher read",
+      "cmd": "SELECT",
+      "kind": "literal"
+    }
+  ]
+}

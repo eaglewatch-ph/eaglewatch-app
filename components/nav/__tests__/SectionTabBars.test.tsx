@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+
+const nav = vi.hoisted(() => ({ pathname: '/' }))
+vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
+
+import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import McDonaldsTabBar from '../McDonaldsTabBar'
+import PlanetSportsTabBar from '../PlanetSportsTabBar'
+import { INSPECTION_LIST_PATH } from '@/lib/soundoff/soundoff-inspection-routes'
+
+afterEach(() => cleanup())
+
+const SA = '/dashboard/reports/securityassistant'
+
+const BARS = [
+  {
+    name: "McDonald's",
+    Bar: McDonaldsTabBar,
+    navLabel: "McDonald's sections",
+    inspectionHref: INSPECTION_LIST_PATH.mcdo,
+    cases: [
+      { path: `${SA}/mcdonalds/manpower`, label: 'Manpower' },
+      { path: `${SA}/mcdonalds/dashboard`, label: 'Dashboard' },
+      { path: `${SA}/mcdonalds/territories`, label: 'Territories' },
+      { path: `${SA}/mcdonalds/stores`, label: 'ROG Chart' },
+      { path: `${SA}/uir/abc`, label: 'UIR' },
+      { path: `${SA}/mcdonalds/stores/import`, label: 'ROG Chart' },
+      { path: `${SA}/mcdonalds/stores/reconcile`, label: 'ROG Chart' },
+      { path: `${SA}/mcdonalds/dtr/dmc`, label: 'DMC' },
+    ],
+    // Inspection detail/new pages belong to Sound-off & Inspection now (#1292).
+    noTab: [`${SA}/mcdonalds/inspection/new`, `${SA}/mcdonalds/inspection/abc`],
+  },
+  {
+    name: 'Planet Sports',
+    Bar: PlanetSportsTabBar,
+    navLabel: 'Planet Sports sections',
+    inspectionHref: INSPECTION_LIST_PATH.planet_sports,
+    cases: [
+      { path: `${SA}/planet-sports/manpower`, label: 'Manpower' },
+      { path: `${SA}/planet-sports/dashboard`, label: 'Dashboard' },
+      { path: `${SA}/planet-sports/territories`, label: 'Territories' },
+      { path: `${SA}/planet-sports/uir/abc`, label: 'UIR' },
+      { path: `${SA}/planet-sports/uir/approved`, label: 'UIR' },
+      { path: `${SA}/planet-sports/dtr/dmc`, label: 'DMC' },
+    ],
+    noTab: [`${SA}/planet-sports/inspection/abc`, `${SA}/planet-sports/inspection/det/new`, `${SA}/planet-sports/inspection/det/abc`],
+  },
+]
+
+describe.each(BARS)('$name tab bar', ({ Bar, navLabel, inspectionHref, cases, noTab }) => {
+  it('is a labelled nav landmark', () => {
+    nav.pathname = cases[0].path
+    render(<Bar />)
+    expect(screen.getByRole('navigation', { name: navLabel })).toBeTruthy()
+  })
+
+  it.each(cases)('marks exactly one tab current on $path ($label)', ({ path: p, label }) => {
+    nav.pathname = p
+    const { container } = render(<Bar />)
+    const current = container.querySelectorAll('[aria-current="page"]')
+    expect(current).toHaveLength(1)
+    expect(current[0].textContent).toBe(label)
+  })
+
+  it('marks no tab current on a sibling route that only shares a tab href prefix', () => {
+    nav.pathname = `${cases[0].path}-archive`
+    const { container } = render(<Bar />)
+    expect(container.querySelectorAll('[aria-current]')).toHaveLength(0)
+  })
+
+  it.each(noTab)('marks no tab current on %s (no section tab owns it)', (p) => {
+    nav.pathname = p
+    const { container } = render(<Bar />)
+    expect(container.querySelectorAll('[aria-current]')).toHaveLength(0)
+  })
+
+  it('marks no tab current on an unrelated path', () => {
+    nav.pathname = '/dashboard/somewhere-else'
+    const { container } = render(<Bar />)
+    expect(container.querySelectorAll('[aria-current]')).toHaveLength(0)
+  })
+
+  it('gives every tab link the full tap target', () => {
+    nav.pathname = cases[0].path
+    const { container } = render(<Bar />)
+    const links = container.querySelectorAll('a')
+    expect(links.length).toBeGreaterThan(5)
+    for (const a of links) {
+      for (const token of TAP_ALWAYS.split(/\s+/)) expect(a.className).toContain(token)
+      expect(a.className).toContain('inline-flex')
+    }
+  })
+
+  // SAs look for inspections in their client's section bar; #1292 moved the lists
+  // under Sound-off & Inspection and an SA could no longer find them (2026-10-07).
+  it('has an Inspection tab linking to the Sound-off & Inspection list', () => {
+    nav.pathname = cases[0].path
+    render(<Bar />)
+    const tab = screen.getByRole('link', { name: 'Inspection' })
+    expect(tab.getAttribute('href')).toBe(inspectionHref)
+  })
+})
+
+describe('Planet Sports Territories tab', () => {
+  it('sits right after Dashboard and explains itself in its title', () => {
+    nav.pathname = `${SA}/planet-sports/territories`
+    render(<PlanetSportsTabBar />)
+    const names = screen.getAllByRole('link').map((a) => a.textContent)
+    expect(names.indexOf('Territories')).toBe(names.indexOf('Dashboard') + 1)
+    const tab = screen.getByRole('link', { name: 'Territories' })
+    expect(tab.getAttribute('href')).toBe(`${SA}/planet-sports/territories`)
+    expect(tab.getAttribute('title')).toBe("Who covers which Planet Sports stores, with each SA's territory on a map")
+  })
+})
+
+describe("McDonald's Territories tab", () => {
+  it('sits right after Dashboard and explains itself in its title', () => {
+    nav.pathname = `${SA}/mcdonalds/territories`
+    render(<McDonaldsTabBar />)
+    const links = screen.getAllByRole('link')
+    const names = links.map((a) => a.textContent)
+    expect(names.indexOf('Territories')).toBe(names.indexOf('Dashboard') + 1)
+    const tab = screen.getByRole('link', { name: 'Territories' })
+    expect(tab.getAttribute('href')).toBe(`${SA}/mcdonalds/territories`)
+    expect(tab.getAttribute('title')).toBe("Who covers which McDonald's stores, with each SA's territory on a map")
+  })
+})

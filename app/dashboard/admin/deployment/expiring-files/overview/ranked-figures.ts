@@ -1,0 +1,85 @@
+// app/dashboard/admin/deployment/expiring-files/overview/ranked-figures.ts
+//
+// What the by-detachment table can say about ONE row under a document selection.
+//
+//   Expired docs   always exact: the sum of the selected documents' counts (`perType`).
+//   Guards         distinct guards with at least one selected document expired.
+//   Worst overdue  the longest overdue among the selected documents.
+//
+// EXACT for any selection when the RPC (doc201_expired_by_detachment) returned its selection columns:
+//   guards = sum of `guardSets` counts whose set shares a key with the selection (each guard sits in exactly ONE set: the sorted,
+//            comma-joined keys of the documents they have expired, e.g. 'drug_test,lesc'; a guard with two selected documents is
+//            therefore counted once);
+//   worst  = max of `perTypeWorst` over the selected keys.
+//
+// FAIL-SOFT: the app deploys before the migration that adds those two columns reaches production, and an old RPC returns rows
+// without them. Then (no `guardSets` / `perTypeWorst`) the figures are derived from the per-document counts alone, as before:
+//   Guards   exact when (a) nothing is filtered, (b) the selection covers every document this detachment has expired (then it equals
+//            the RPC's all-documents figure) or (c) exactly one selected document has any (a guard holds at most one record per
+//            document - unique (employee, document type) - so that document's count is the number of guards). Otherwise `null`.
+//   Worst    exact only in cases (a) and (b); otherwise `null`.
+// `null` is rendered as "—" with RECOUNT_HINT. Nothing here guesses.
+
+import { DOC201_GRID_KEYS, type Doc201GridKey } from '@/lib/doc201/expiry'
+import type { RankedDetachmentRow } from './queries'
+
+export const RECOUNT_HINT = 'Exact figure needs the full list: open View'
+
+/** Expired documents of this detachment within the selection: the RPC's own total when nothing is filtered, else the selected types' sum. */
+export function expiredIn(r: RankedDetachmentRow, keys: readonly Doc201GridKey[] | null): number {
+  if (!keys) return r.expiredDocs
+  let n = 0
+  for (const k of keys) n += r.perType[k] ?? 0
+  return n
+}
+
+export interface RankedFigures {
+  expired: number
+  /** null = not derivable from the per-document counts. */
+  guards: number | null
+  worst: number | null
+}
+
+export function selectionFigures(r: RankedDetachmentRow, keys: readonly Doc201GridKey[] | null): RankedFigures {
+  const expired = expiredIn(r, keys)
+  if (!keys) return { expired, guards: r.guardsAffected, worst: r.worstDaysOverdue }
+  if (r.guardSets && r.perTypeWorst) {
+    const selected = new Set<string>(keys)
+    let guards = 0
+    for (const [setKey, n] of Object.entries(r.guardSets)) {
+      if (setKey.split(',').some((k) => selected.has(k))) guards += n
+    }
+    let worst: number | null = null
+    for (const k of keys) {
+      const w = r.perTypeWorst[k]
+      if (w != null && (worst == null || w > worst)) worst = w
+    }
+    return { expired, guards, worst }
+  }
+  const present = DOC201_GRID_KEYS.filter((k) => (r.perType[k] ?? 0) > 0)
+  // The selection covers everything this detachment has expired: its all-documents figures ARE the selection's.
+  if (present.every((k) => keys.includes(k))) return { expired, guards: r.guardsAffected, worst: r.worstDaysOverdue }
+  const selectedPresent = present.filter((k) => keys.includes(k))
+  if (selectedPresent.length === 1) return { expired, guards: r.perType[selectedPresent[0]] ?? 0, worst: null }
+  return { expired, guards: null, worst: null }
+}
+
+/**
+ * Figures of an SA group (several stores of one chain client) under a document selection, from its children's own figures.
+ * A guard belongs to exactly ONE detachment, so guards add up and the worst overdue is the max across stores. Exact only if EVERY child's
+ * figure is exact: one dash among the children makes the group's cell a dash ("exact only where..." holds for group cells too). The
+ * children are the rows the selection still shows (a store with nothing expired in it is hidden before grouping), so a hidden store never
+ * turns a group cell into a dash.
+ */
+export function groupFigures(children: readonly RankedDetachmentRow[], keys: readonly Doc201GridKey[] | null): RankedFigures {
+  let expired = 0
+  let guards: number | null = 0
+  let worst: number | null = 0
+  for (const c of children) {
+    const f = selectionFigures(c, keys)
+    expired += f.expired
+    guards = guards == null || f.guards == null ? null : guards + f.guards
+    worst = worst == null || f.worst == null ? null : Math.max(worst, f.worst)
+  }
+  return { expired, guards, worst }
+}

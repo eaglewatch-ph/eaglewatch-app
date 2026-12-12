@@ -1,0 +1,331 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { TerritoryMapProps } from './TerritoryMapView'
+import { PLANET_SPORTS_TERRITORY_CLIENT } from '@/lib/sa-territories/clients'
+import type { ClassifiedStore, StoreAssignee, TerritoryPageData, TerritorySa, TerritoryStore } from '@/lib/sa-territories/types'
+
+// A tiny stand-in for Next's URL sync: replaceState/pushState update the query and re-render useSearchParams users.
+const PATH = '/dashboard/reports/securityassistant/mcdonalds/territories'
+const url = vi.hoisted(() => ({ query: '', listeners: new Set<() => void>() }))
+const push = vi.fn()
+const replace = vi.fn()
+vi.mock('next/navigation', async () => {
+  const React = await import('react')
+  return {
+    useRouter: () => ({ push, replace }),
+    usePathname: () => PATH,
+    useSearchParams: () => {
+      const q = React.useSyncExternalStore(
+        (cb) => { url.listeners.add(cb); return () => url.listeners.delete(cb) },
+        () => url.query,
+        () => url.query,
+      )
+      return new URLSearchParams(q)
+    },
+  }
+})
+function setUrl(query: string) {
+  url.query = query
+  url.listeners.forEach((l) => l())
+}
+// Next patches the History API so useSearchParams follows a shallow write; the stub does the same.
+let currentHref = PATH
+function installHistory() {
+  const sync = (_s: unknown, _t: string, href?: string | URL | null) => {
+    currentHref = String(href ?? PATH)
+    setUrl(new URL(currentHref, 'http://localhost').search.slice(1))
+  }
+  vi.spyOn(window.history, 'replaceState').mockImplementation(sync)
+  vi.spyOn(window.history, 'pushState').mockImplementation(sync)
+}
+
+let mobile = false
+vi.mock('@/lib/use-is-mobile', () => ({ useIsMobile: () => mobile }))
+
+// Leaflet cannot run in jsdom: a light stub renders the same model as list items with data attributes.
+vi.mock('./TerritoryMap.dynamic', () => ({
+  default: ({ model, fitKey, focusKey }: TerritoryMapProps) => (
+    <div data-testid="territory-map" data-fit-key={fitKey} data-focus={focusKey ?? ''}>
+      <ul>
+        {model.pins.map((p) => (
+          <li key={p.id} data-testid="pin" data-sa-key={p.key} data-km={p.km ?? ''} data-faded={String(p.faded)}>
+            {p.name}
+          </li>
+        ))}
+      </ul>
+      <p data-testid="polygons">{model.polygons.length}</p>
+      <p data-testid="lines">{model.lines.length}</p>
+      <p data-testid="homes">{model.homes.map((h) => h.name).join(',')}</p>
+    </div>
+  ),
+}))
+
+import { __resetUrlParamsOptimistic } from '@/lib/use-url-params'
+// The PNG/CSV file save is the boundary: recorded, never a real download.
+const downloads = vi.hoisted(() => ({ download: vi.fn() }))
+vi.mock('@/lib/share-or-download', () => downloads)
+
+import TerritoryClient from './TerritoryClient'
+
+let n = 0
+const cs = (assignee: StoreAssignee, over: Partial<TerritoryStore> = {}): ClassifiedStore => {
+  n += 1
+  return {
+    assignee,
+    store: {
+      detachmentId: `d${n}`, name: `Store ${n}`, storeCode: `C${n}`, status: 'operational',
+      lat: 14 + n / 10, lng: 121 + n / 20, area: 'Luzon', city: null, storeRegion: null,
+      saEmployeeIds: assignee.kind === 'sa' ? [assignee.employeeId] : [],
+      needsReview: assignee.kind === 'needs_review',
+      needsReviewReason: assignee.kind === 'needs_review' ? 'Two SAs hold this store' : null,
+      ...over,
+    },
+  }
+}
+const A: StoreAssignee = { kind: 'sa', employeeId: 'a' }
+const B: StoreAssignee = { kind: 'sa', employeeId: 'b' }
+
+function data(over: Partial<TerritoryPageData> = {}, sas?: TerritorySa[]): TerritoryPageData {
+  return {
+    stores: [
+      cs(A, { area: 'Luzon' }), cs(A, { area: 'Luzon' }), cs(A, { area: 'NCR' }),
+      cs(B, { area: 'NCR' }), cs(B, { area: 'NCR' }),
+      cs({ kind: 'unassigned' }, { area: 'Luzon' }),
+      cs({ kind: 'needs_review' }, { area: 'NCR' }),
+    ],
+    sas: sas ?? [
+      { employeeId: 'a', name: 'Ana Admin-Visible', employeeType: 'sa', home: { lat: 14, lng: 121, approximate: false } },
+      { employeeId: 'b', name: 'Ben Hidden-Home', employeeType: 'sa', home: { lat: 14.2, lng: 121.1, approximate: false } },
+    ],
+    viewer: { isAdmin: true, ownEmployeeId: null, canSeeHomes: true },
+    unmappedCount: 0,
+    otherHomes: {},
+    ...over,
+  }
+}
+
+const statsButton = (name: string) =>
+  within(screen.getByTestId('territory-stats')).getByRole('button', { name: new RegExp(name) })
+const row = (name: string) => statsButton(name).closest('tr') as HTMLElement
+
+beforeEach(() => {
+  push.mockReset()
+  replace.mockReset()
+  mobile = false
+  __resetUrlParamsOptimistic()
+  installHistory()
+  currentHref = PATH
+  setUrl('')
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('TerritoryClient', () => {
+  it('region filter changes the stats and the pins', async () => {
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    expect(within(row('Ana')).getAllByRole('cell')[1].textContent).toBe('3')
+    expect(screen.getAllByTestId('pin')).toHaveLength(7)
+
+    await act(async () => setUrl('region=NCR&group=all'))
+    expect(within(row('Ana')).getAllByRole('cell')[1].textContent).toBe('1')
+    expect(within(row('Ben')).getAllByRole('cell')[1].textContent).toBe('2')
+    expect(screen.getByTestId('total-row').textContent).toContain('4')
+    expect(screen.getAllByTestId('pin')).toHaveLength(4)
+  })
+
+  it('the first render reads ?region= from the URL', () => {
+    setUrl('region=NCR&group=all')
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    expect((screen.getByLabelText('Region') as HTMLSelectElement).value).toBe('NCR')
+    expect(screen.getAllByTestId('pin')).toHaveLength(4)
+  })
+
+  it('region select writes ?region= shallow (no navigation), keeps the group, and re-filters at once', () => {
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'NCR' } })
+    expect(push).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+    expect(currentHref).toBe(`${PATH}?region=NCR&group=all`)
+    expect(screen.getAllByTestId('pin')).toHaveLength(4)
+  })
+
+  it('a region change keeps the legend toggles, Shade and Lines', () => {
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    const legendB = () => screen.getAllByTestId('legend-entry').find((e) => e.getAttribute('data-legend-key') === 'b')!
+    fireEvent.click(legendB())
+    fireEvent.click(screen.getByLabelText('Shade territories'))
+    fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'NCR' } })
+    expect(legendB().getAttribute('aria-pressed')).toBe('false')
+    expect((screen.getByLabelText('Shade territories') as HTMLInputElement).checked).toBe(true)
+    expect(screen.getAllByTestId('pin').filter((p) => p.getAttribute('data-sa-key') === 'b')).toHaveLength(0)
+  })
+
+  it('drops an SA with no stores in the filter from the stats table and the SA count', () => {
+    const d = data()
+    d.sas.push({ employeeId: 'z', name: 'Zed No-Stores', employeeType: 'sa', home: null })
+    render(<TerritoryClient today="2026-11-12" data={d} />)
+    const statsRows = () => within(screen.getByTestId('territory-stats')).queryAllByTestId('stats-row').map((r) => r.getAttribute('data-sa-key'))
+    expect(statsRows()).not.toContain('z')
+    expect(screen.getByTestId('territory-summary').textContent).toContain('2 SAs')
+    // Ana covers Luzon and NCR stores, Ben only NCR: a Luzon filter drops Ben's row and the count.
+    fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'Luzon' } })
+    expect(statsRows()).toContain('a')
+    expect(statsRows()).not.toContain('b')
+    expect(screen.getByTestId('territory-summary').textContent).toContain('1 SAs')
+  })
+
+  it('offers the McDo group select only when stores carry a group', () => {
+    const { rerender } = render(<TerritoryClient today="2026-11-12" data={data()} />)
+    expect(screen.queryByLabelText('McDo group')).toBeNull()
+    const grouped = data()
+    grouped.stores[0].store.storeRegion = 'NORTH'
+    rerender(<TerritoryClient today="2026-11-12" data={grouped} />)
+    fireEvent.change(screen.getByLabelText('McDo group'), { target: { value: 'NORTH' } })
+    expect(currentHref).toContain('group=NORTH')
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('Planet Sports config: no McDo group facet even when a store carries a group, and a stray ?group= is ignored', () => {
+    const grouped = data()
+    grouped.stores[0].store.storeRegion = 'NORTH'
+    setUrl('group=NORTH')
+    render(<TerritoryClient today="2026-11-12" data={grouped} client={PLANET_SPORTS_TERRITORY_CLIENT} />)
+    expect(screen.queryByLabelText('McDo group')).toBeNull()
+    expect(screen.getByTestId('territory-summary').textContent).toContain('2 SAs')
+  })
+
+  it('non-admin viewer: another SA with no visible home shows no km anywhere', () => {
+    const sas: TerritorySa[] = [
+      { employeeId: 'a', name: 'Ana Own', employeeType: 'sa', home: { lat: 14, lng: 121, approximate: false } },
+      { employeeId: 'b', name: 'Ben Other', employeeType: 'sa', home: null },
+    ]
+    render(
+      <TerritoryClient today="2026-11-12"
+        data={data({ viewer: { isAdmin: false, ownEmployeeId: 'a', canSeeHomes: true } }, sas)}
+      />,
+    )
+    const ben = row('Ben')
+    expect(within(ben).getByTestId('avg-km').textContent).toBe('—')
+    expect(within(ben).getByTestId('max-km').textContent).toBe('—')
+    expect(within(row('Ana')).getByTestId('avg-km').textContent).toMatch(/km$/)
+    for (const pin of screen.getAllByTestId('pin').filter((p) => p.getAttribute('data-sa-key') === 'b')) {
+      expect(pin.getAttribute('data-km')).toBe('')
+    }
+    expect(screen.getByTestId('homes').textContent).toBe('Ana Own')
+  })
+
+  it("legend click hides that SA's pins and toggles aria-pressed; Show all restores", () => {
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    const legendA = screen.getAllByTestId('legend-entry').find((e) => e.getAttribute('data-legend-key') === 'a')!
+    expect(legendA.getAttribute('aria-pressed')).toBe('true')
+    expect(legendA.textContent).toContain('(3)')
+    expect(screen.getAllByTestId('pin').filter((p) => p.getAttribute('data-sa-key') === 'a')).toHaveLength(3)
+
+    fireEvent.click(legendA)
+    expect(legendA.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getAllByTestId('pin').filter((p) => p.getAttribute('data-sa-key') === 'a')).toHaveLength(0)
+    expect(screen.getAllByTestId('pin').filter((p) => p.getAttribute('data-sa-key') === 'b')).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(screen.getAllByTestId('pin')).toHaveLength(7)
+  })
+
+  it('stats row click focuses that SA on the map and clicking again clears it', () => {
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    const btn = statsButton('Ana')
+    fireEvent.click(btn)
+    expect(screen.getByTestId('territory-map').getAttribute('data-focus')).toBe('a')
+    expect(screen.getAllByTestId('pin').filter((p) => p.getAttribute('data-faded') === 'true')).toHaveLength(4)
+    fireEvent.click(btn)
+    expect(screen.getByTestId('territory-map').getAttribute('data-focus')).toBe('')
+  })
+
+  it('Shade territories and Show lines are client-only toggles (no navigation)', () => {
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    expect(screen.getByTestId('polygons').textContent).toBe('0')
+    expect(screen.getByTestId('lines').textContent).toBe('0')
+    fireEvent.click(screen.getByLabelText('Shade territories'))
+    fireEvent.click(screen.getByLabelText('Show lines'))
+    expect(screen.getByTestId('polygons').textContent).toBe('1') // only Ana has 3 stores
+    expect(Number(screen.getByTestId('lines').textContent)).toBe(5)
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('lists needs-review stores with their reason and shows the help text', () => {
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    expect(within(screen.getByTestId('needs-review-list')).getByText('Two SAs hold this store')).toBeTruthy()
+    expect(screen.getByText(/Luzon = the owner/)).toBeTruthy()
+    expect(screen.getAllByText(/straight-line from each SA/).length).toBeGreaterThan(0)
+  })
+
+  it('phone: the legend moves into a drawer opened by a Legend button', () => {
+    mobile = true
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    expect(screen.queryByTestId('legend-entry')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Legend' }))
+    expect(screen.getAllByTestId('legend-entry').length).toBeGreaterThan(0)
+  })
+})
+
+describe('Export PNG', () => {
+  const fakeCtx = () => {
+    const calls: string[] = []
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (t, p: string) => (p in t ? t[p] : (...a: unknown[]) => { calls.push(`${p}:${typeof a[0] === 'string' ? a[0] : ''}`) }),
+      set: (t, p: string, v) => { t[p] = v; return true },
+    })
+    return { ctx, calls }
+  }
+
+  it('titles the Planet Sports map as Planet Sports, never McDonald\'s', () => {
+    const { ctx, calls } = fakeCtx()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(new Blob(['png'], { type: 'image/png' })))
+    render(<TerritoryClient today="2026-11-12" data={data()} client={PLANET_SPORTS_TERRITORY_CLIENT} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Export PNG' }))
+    expect(calls).toContain('fillText:Planet Sports territories')
+    expect(calls.some((c) => c.includes("McDonald's"))).toBe(false)
+  })
+
+  it('Planet Sports: no Region 3 sentence, still the straight-line note; its export file names the client and has no group part', () => {
+    const { ctx } = fakeCtx()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(new Blob(['png'], { type: 'image/png' })))
+    downloads.download.mockReset()
+    render(<TerritoryClient today="2026-11-12" data={data()} client={PLANET_SPORTS_TERRITORY_CLIENT} />)
+    expect(screen.queryByText(/Region 3/)).toBeNull()
+    expect(screen.getAllByText(/straight-line from each SA/).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Export PNG' }))
+    expect(downloads.download.mock.calls[0][1]).toBe('planet-sports-territories-region-all-2026-11-12.png')
+  })
+
+  it('draws the shown map onto a plain canvas and downloads <name>-<PHT date>.png', () => {
+    const { ctx, calls } = fakeCtx()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+    const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(new Blob(['png'], { type: 'image/png' })))
+    downloads.download.mockReset()
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    const button = screen.getByRole('button', { name: 'Export PNG' })
+    expect(button.getAttribute('title')).toContain('Map tiles and SA homes are not included')
+    fireEvent.click(button)
+    expect(toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png')
+    expect(downloads.download).toHaveBeenCalledTimes(1)
+    expect(downloads.download.mock.calls[0][1]).toBe('territories-region-all-group-all-2026-11-12.png')
+    // The pins of the shown map were drawn (7 pins in this fixture).
+    expect(calls.filter((c) => c.startsWith('arc')).length).toBeGreaterThanOrEqual(7)
+    // No SA home square (the plot frame is the only strokeRect): the file must not carry home locations.
+    expect(calls.filter((c) => c.startsWith('strokeRect'))).toHaveLength(1)
+  })
+
+  it('names the file with the region filter and shows fixed text when the canvas is unavailable', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    downloads.download.mockReset()
+    setUrl('region=NCR&group=all')
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Export PNG' }))
+    expect(downloads.download).not.toHaveBeenCalled()
+    expect(screen.getByTestId('png-error').textContent).toBe('Could not create the picture. Try again.')
+  })
+})

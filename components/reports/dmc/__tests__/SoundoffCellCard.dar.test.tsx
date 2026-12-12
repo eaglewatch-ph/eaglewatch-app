@@ -1,0 +1,49 @@
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { render, screen, cleanup } from '@testing-library/react'
+
+vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
+vi.mock('@/lib/dtr-actions', () => ({ confirmDtrEntry: vi.fn(), unconfirmDtrEntry: vi.fn(), deleteDtrEntry: vi.fn() }))
+vi.mock('@/app/dashboard/reports/guard/soundoff/actions', () => ({
+  editGuardSoundoffWithReason: vi.fn(), createGuardSoundoffAsSA: vi.fn(), deleteGuardSoundoffSilent: vi.fn(),
+}))
+
+import SoundoffCellCard, { type SoundoffSummary } from '../SoundoffCellCard'
+
+const so = (id: string, type: 'start' | 'end'): SoundoffSummary => ({
+  id, type, shift: 'DS', hoursRendered: type === 'end' ? 12 : null, photoUrl: null, photoSource: null,
+  latitude: null, longitude: null, submittedAt: '2026-10-03T04:00:00Z', updatedAt: null,
+  submittedById: 'u1', submittedByName: 'Guard One', lastEditedById: null, lastEditedByName: null,
+  editReasonCode: null, editReasonDetail: null, prior: null, extensionDetail: null, undertimeDetail: null,
+})
+const BASE = {
+  guardName: 'Maria Santos', workDate: '2026-10-03', detachmentName: 'Branch A', flagType: null,
+  startSoundoff: so('s-start', 'start'), endSoundoff: so('s-end', 'end'), dayOffSoundoff: null,
+  guardId: 'g1', detachmentId: 'd1', entryId: 'e1', confirmed: false, manuallyEdited: true, dtrStatus: 'present',
+}
+const renderIt = (extra: Record<string, unknown> = {}) =>
+  render(<SoundoffCellCard target={{ ...BASE, ...extra }} revalidatePath="/dashboard/reports/dmc" onClose={vi.fn()} />)
+
+afterEach(cleanup)
+
+describe('SoundoffCellCard at a DAR-owned date', () => {
+  it('shows an "Edit in DAR" link when darHref is set', () => {
+    renderIt({ darHref: '/dashboard/supervisors-portal/daily-reports/2026-10-03/dar?det=d1&guard=g1' })
+    expect(screen.getByRole('link', { name: 'Edit in DAR' }))
+      .toHaveAttribute('href', '/dashboard/supervisors-portal/daily-reports/2026-10-03/dar?det=d1&guard=g1')
+  })
+
+  it('has no Edit in DAR link without darHref', () => {
+    renderIt()
+    expect(screen.queryByRole('link', { name: 'Edit in DAR' })).toBeNull()
+  })
+
+  it('darOwned hides "Delete entry" even for a hand-edited cell', () => {
+    renderIt({ darOwned: true })
+    expect(screen.queryByRole('button', { name: 'Delete entry' })).toBeNull()
+  })
+
+  it('a hand-edited cell off the DAR still offers "Delete entry"', () => {
+    renderIt()
+    expect(screen.getByRole('button', { name: 'Delete entry' })).toBeInTheDocument()
+  })
+})

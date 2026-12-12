@@ -1,0 +1,118 @@
+name: Tap-target measure (WebKit)
+
+# The WebKit tap-target measurement itself — ONE job, called from two places:
+#
+#   tap-target-smoke.yml       on demand: the `run-tap-smoke` label, the nightly
+#                              against main, workflow_dispatch
+#   tap-target-smoke-auto.yml  automatically, on a PR whose diff touches a
+#                              tap-target definition or the measurement harness
+#
+# It is a reusable workflow (`workflow_call`) rather than a job copied into
+# both files so the step list — Supabase stack, WebKit install, seed, measure,
+# report, tripwire — exists exactly once. Why there are two callers at all is
+# in tap-target-smoke.yml's header (a workflow gets ONE PR trigger block, and
+# a label trigger and a paths filter cannot share it).
+#
+# `github.event_name` inside a called workflow is the CALLER's event, so the
+# `schedule`-keyed tripwire and clear step below fire only from the nightly,
+# exactly as they did when this job lived in tap-target-smoke.yml. The
+# check name a PR shows is "<caller job name> / Tap-target smoke".
+#
+# Everything it needs is the committed local-demo env (e2e/fixtures/test-env.sh);
+# no secrets, and it can never reach prod.
+
+on:
+  workflow_call:
+
+jobs:
+  tap-smoke:
+    name: Tap-target smoke
+    # Managed runner when vars.CI_RUNNER_BROWSER is set (Ubicloud), else GitHub-hosted
+    # ubuntu-24.04 (pinned: Playwright 1.59 cannot install chromium on ubuntu-latest = 26.04).
+    # See README.md → Runners; switch with `npm run ci:runner`.
+    runs-on: ${{ vars.CI_RUNNER_BROWSER || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    # issues: write is for the "Clear the broken-main issue" step at the end.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          # PINNED in lockstep with e2e.yml and migration-replay.yml — v2.106.0
+          # broke replay-from-zero with missing grants. Bump all three together
+          # and watch one full run. Bumped to v3.1.0 on 2026-11-20 with the config.toml v3
+          # key renames (v2 can't read auth.email.enabled); proof = migration-replay green
+          # + one full labelled run-e2e run.
+          version: 3.1.0
+
+      - name: Start local Supabase + replay migrations from zero
+        run: |
+          # Same service exclusions as e2e.yml — keep them in step.
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+          supabase db reset
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      # WebKit only. Chromium is deliberately NOT installed: this suite is
+      # meaningless under it (every <select> measures 44px there), and skipping
+      # the download keeps the run short.
+      - name: Install WebKit
+        run: npx playwright install --with-deps webkit
+
+      - name: Seed fixtures
+        run: |
+          set -a; . e2e/fixtures/test-env.sh; set +a
+          node e2e/fixtures/seed-db.mjs
+
+      - name: Measure tap targets
+        run: |
+          set -a; . e2e/fixtures/test-env.sh; set +a
+          npx playwright test --project=webkit-phone
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tap-target-smoke-report
+          path: playwright-report/
+          retention-days: 7
+
+      # Green half of the tripwire below — see .github/actions/clear-broken-main.
+      # `schedule`, matching the tripwire: only the nightly speaks for main.
+      - name: Clear the broken-main issue
+        if: success() && github.event_name == 'schedule'
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: broken-main:tap-smoke
+          token: ${{ github.token }}
+
+  # Post-merge tripwire, same as static-guards.yml. On a PR this is advisory and
+  # nothing stops a merge past a red one; if a short target reaches main, make
+  # it impossible to miss rather than leaving it in the Actions tab.
+  tripwire:
+    needs: tap-smoke
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: broken-main:tap-smoke
+      summary: 'main is red: Tap-target smoke failing'
+      detail: 'The nightly measure of main found a control on a phone-first route under 44px (or a field under 16px) in WebKit at iPhone-13 size. Open the run log for the element, its classes, and the constant to apply; anything merged in the previous 26h is a suspect.'

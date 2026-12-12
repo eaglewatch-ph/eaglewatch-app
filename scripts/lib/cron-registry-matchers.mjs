@@ -1,0 +1,346 @@
+// Parsers for the cron-registry guard
+// (`scripts/check-cron-registry.mjs` / `npm run lint:crons`).
+//
+// They live in their own module for the same reason
+// `scripts/lib/tap-target-matchers.mjs` does: **this guard's job is to keep
+// vercel.json and lib/cron-health/registry.ts in lockstep, and every parser
+// here is a grep-grade regex over TS source, not a real parse — so a regex
+// that silently matches nothing (or matches the wrong span) produces the
+// exact same "OK" line as a guard that actually read the file.** When that
+// happens a scheduled job runs unmonitored and nobody finds out until it has
+// been silently broken for weeks. Four traps were confirmed while writing the
+// tests in `scripts/__tests__/cron-registry-matchers.test.ts`; three were
+// SILENT (the exact failure mode this whole exercise exists to eliminate) and
+// have been fixed with real brace/bracket matching instead of a naive regex:
+//
+//   * `LITERAL_HEAD_RE` used to require the hand-written literal's closing
+//     `}` at column 0 (`\n\}`, not `\n\s*\}`). An indented closing brace made
+//     the entry disappear ENTIRELY — no problem reported, just silently
+//     absent from `entries`. FIXED: `parseHandWrittenLiterals` now finds the
+//     opening `{` and brace-matches forward (`matchingBrace`), so indentation
+//     is irrelevant. If the braces are genuinely unbalanced it now reports a
+//     problem instead of vanishing.
+//   * The `MONITORED_CRONS` array capture used to stop at the first literal
+//     `]` anywhere in the array body — including one that appears inside a
+//     `//` comment (e.g. a comment mentioning a TS array type). Everything
+//     after that point was silently dropped from the list, and every real
+//     entry past the cut was then wrongly reported as "defined but NOT in
+//     MONITORED_CRONS" even though it genuinely was. FIXED:
+//     `parseMonitoredMembership` now finds the opening `[` and
+//     bracket-matches forward (`matchingBracket`).
+//   * The membership set stripped `//` line comments but not `/* */` block
+//     comments. A block comment sharing a line with an identifier corrupted
+//     that set entry (`'/* note */\n  c'` instead of `'c'`), so a real member
+//     was wrongly reported as missing. FIXED: `stripArrayComments` strips
+//     both forms before splitting on commas.
+//   * `parseCronCalls`'s body capture used to be LAZY up to the first `}`
+//     immediately followed by `)`. A plain nested config object (`audience: {
+//     admins: true }`) never tripped this — there is always one more `}`
+//     (the call's own close) between any inner `}` and the final `)`. It DID
+//     trip on a nested function-call value (`degradedDrillHref:
+//     buildHref({foo:1})`), because that inner `}` sits directly against a
+//     `)`; if `key`/`schedule` happened to appear before the truncation point
+//     they still parsed, which was the dangerous shape — an entry that looks
+//     fully parsed while everything after the call silently vanished. No
+//     config value in the live registry is shaped like this (verified), so
+//     it was a latent trap rather than a live bug — but latent traps become
+//     live the next time someone edits the file, so FIXED the same way as
+//     the other two: `parseCronCalls` finds the call's opening `{` and
+//     brace-matches forward, then asserts the next non-whitespace character
+//     is the call's closing `)` (reporting a problem, not silence, if not).
+//
+// One trap was left alone because it already fails LOUD, not silently:
+// `KEY_RE`/`SCHEDULE_RE` only accept single-quoted strings — a double-quoted
+// or backtick key/schedule simply fails to parse, which surfaces as an
+// explicit "could not parse key/schedule" problem. Same for
+// `VERCEL_CRON_PATH_RE` rejecting a trailing slash / nested path — it falls
+// through to an explicit "does not match /api/cron/<key>" problem. Nothing
+// to fix there: the guard already can't go silently blind on those inputs.
+//
+// So, as in the tap-target test file, the assertions in the paired test are
+// mostly NEGATIVE — what a parser must NOT silently drop, and what it must
+// still correctly parse despite an indentation/comment/nesting shape that
+// used to defeat it — because a happy-path test alone would have passed
+// against all of the above.
+//
+// File reads, `fs.existsSync`, reporting and `process.exit` stay in the
+// guard script; everything here is pure string-in, data-out. Brace/bracket
+// matching is quote-aware (a `{`/`}`/`[`/`]` inside a string literal doesn't
+// affect nesting depth) but otherwise grep-grade — no TS parser, no new
+// dependency.
+
+/** `export const foo = define(Heartbeat|Pg)Cron({` — only the HEAD; the
+ *  matching `{...}` is found by brace-matching from here, not by regex. */
+export const CALL_HEAD_RE = /export const (\w+) = define(Heartbeat|Pg)Cron\(\{/g
+
+/** `export const foo: HeartbeatCron = {` — only the HEAD; see CALL_HEAD_RE. */
+export const LITERAL_HEAD_RE = /export const (\w+): HeartbeatCron = \{/g
+
+/** `MONITORED_CRONS: MonitoredCron[] = [` — only the HEAD; the matching
+ *  `[...]` is found by bracket-matching from here. */
+export const MONITORED_ARRAY_HEAD_RE = /MONITORED_CRONS:\s*MonitoredCron\[\]\s*=\s*\[/
+
+/** `key: '...'` — single-quoted only. A double-quoted or backtick key is a
+ *  silent miss: this simply fails to match, same as no `key:` at all, and
+ *  the caller reports "could not parse key/schedule". Left as-is: it already
+ *  fails loud (see the header docblock). */
+export const KEY_RE = /key:\s*'([^']+)'/
+
+/** `schedule: '...'` — same single-quote-only shape as `KEY_RE`. */
+export const SCHEDULE_RE = /schedule:\s*'([^']+)'/
+
+/** `/api/cron/<key>` with no trailing slash and no nested path segment. */
+export const VERCEL_CRON_PATH_RE = /^\/api\/cron\/([^/]+)$/
+
+/** Index of the `}` that closes the `{` at `open`, or -1 if unbalanced.
+ *  Quote-aware: a `{`/`}` inside a string literal does not affect depth. */
+export function matchingBrace(src, open) {
+  let depth = 0
+  let quote = null
+  for (let i = open; i < src.length; i++) {
+    const c = src[i]
+    if (quote) {
+      if (c === '\\') { i++; continue }
+      if (c === quote) quote = null
+      continue
+    }
+    if (c === '"' || c === "'" || c === '`') { quote = c; continue }
+    if (c === '{') depth++
+    else if (c === '}' && --depth === 0) return i
+  }
+  return -1
+}
+
+/** Index of the `]` that closes the `[` at `open`, or -1 if unbalanced.
+ *  Same quote-aware shape as `matchingBrace`, for `[`/`]` instead. */
+export function matchingBracket(src, open) {
+  let depth = 0
+  let quote = null
+  for (let i = open; i < src.length; i++) {
+    const c = src[i]
+    if (quote) {
+      if (c === '\\') { i++; continue }
+      if (c === quote) quote = null
+      continue
+    }
+    if (c === '"' || c === "'" || c === '`') { quote = c; continue }
+    if (c === '[') depth++
+    else if (c === ']' && --depth === 0) return i
+  }
+  return -1
+}
+
+/** Strip both `//` line comments and `/* *​/` block comments. The
+ *  MONITORED_CRONS array body is just identifiers, commas and comments — no
+ *  string literals — so a non-quote-aware stripper is grep-grade-safe here. */
+export function stripArrayComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+}
+
+/** True if the first non-whitespace character starting at `i` is `)`. Used
+ *  to confirm a brace-matched config object is really the sole argument of
+ *  its `define*Cron(...)` call, not just some unrelated `{...}` in the file. */
+function nextNonSpaceIsCloseParen(src, i) {
+  return /^\s*\)/.test(src.slice(i))
+}
+
+/** Pull `key` / `schedule` out of a define*Cron(...) call body or a
+ *  hand-written literal body. Shared by both entry parsers below. */
+function parseKeySchedule(body) {
+  return {
+    key: KEY_RE.exec(body)?.[1],
+    schedule: SCHEDULE_RE.exec(body)?.[1],
+  }
+}
+
+/** Parse every `defineHeartbeatCron` / `definePgCron` call in `src`.
+ *  Pure: takes registry.ts source text, returns entries + problems — no
+ *  filesystem, no vercel.json.
+ *
+ *  Finds each call's HEAD by regex, then brace-matches forward from the
+ *  opening `{` to find the true end of the config object — this is what
+ *  makes it correct on a nested object/call value where a naive lazy regex
+ *  would truncate (see the header docblock). */
+export function parseCronCalls(src) {
+  const entries = []
+  const problems = []
+  // Fresh RegExp per call: CALL_HEAD_RE is /g and stateful (lastIndex), and
+  // this module's exports are shared across every caller/test in the process.
+  const re = new RegExp(CALL_HEAD_RE.source, CALL_HEAD_RE.flags)
+  for (let m; (m = re.exec(src)); ) {
+    const [, constName, kind] = m
+    const open = m.index + m[0].length - 1 // index of the `{`
+    const close = matchingBrace(src, open)
+    if (close === -1 || !nextNonSpaceIsCloseParen(src, close + 1)) {
+      problems.push(`registry.ts: could not find a balanced {...}) for const ${constName} — unbalanced braces`)
+      continue
+    }
+    const body = src.slice(open + 1, close)
+    const { key, schedule } = parseKeySchedule(body)
+    if (!key || !schedule) {
+      problems.push(`registry.ts: could not parse key/schedule for const ${constName}`)
+      continue
+    }
+    entries.push({ constName, mode: kind === 'Pg' ? 'pg_cron' : 'heartbeat', key, schedule })
+  }
+  return { entries, problems }
+}
+
+/** Parse every hand-written `: HeartbeatCron = { ... }` literal in `src`.
+ *  Brace-matches forward from the opening `{` (see the header docblock) so
+ *  the closing brace's indentation is irrelevant. */
+export function parseHandWrittenLiterals(src) {
+  const entries = []
+  const problems = []
+  const re = new RegExp(LITERAL_HEAD_RE.source, LITERAL_HEAD_RE.flags)
+  for (let m; (m = re.exec(src)); ) {
+    const [, constName] = m
+    const open = m.index + m[0].length - 1 // index of the `{`
+    const close = matchingBrace(src, open)
+    if (close === -1) {
+      problems.push(`registry.ts: could not find a balanced {...} for hand-written const ${constName} — unbalanced braces`)
+      continue
+    }
+    const body = src.slice(open + 1, close)
+    const { key, schedule } = parseKeySchedule(body)
+    if (!key || !schedule) {
+      problems.push(`registry.ts: could not parse key/schedule for hand-written const ${constName}`)
+      continue
+    }
+    entries.push({ constName, mode: 'heartbeat', key, schedule })
+  }
+  return { entries, problems }
+}
+
+/** Parse the `MONITORED_CRONS` array into a Set of member identifiers.
+ *  `listed` is `null` (with a problem) when the array itself can't be found —
+ *  callers must check for that before trusting an empty Set as "nothing
+ *  listed".
+ *
+ *  Bracket-matches forward from the opening `[` (see the header docblock) so
+ *  a stray `]` inside a comment doesn't truncate the list, and strips both
+ *  comment forms before splitting on commas. */
+export function parseMonitoredMembership(src) {
+  const head = MONITORED_ARRAY_HEAD_RE.exec(src)
+  if (!head) {
+    return { listed: null, problems: ['registry.ts: could not find the MONITORED_CRONS array'] }
+  }
+  const open = head.index + head[0].length - 1 // index of the `[`
+  const close = matchingBracket(src, open)
+  if (close === -1) {
+    return { listed: null, problems: ['registry.ts: MONITORED_CRONS array is not closed — unbalanced brackets'] }
+  }
+  const body = src.slice(open + 1, close)
+  const listed = new Set(
+    stripArrayComments(body)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  )
+  return { listed, problems: [] }
+}
+
+/** Extract the `<key>` from a vercel.json cron `path`, or `null` if it
+ *  doesn't match `/api/cron/<key>` exactly (trailing slash / nested path /
+ *  wrong prefix all reject). */
+export function matchVercelCronPath(cronPath) {
+  return VERCEL_CRON_PATH_RE.exec(cronPath ?? '')?.[1] ?? null
+}
+
+/** Parse lib/cron-health/registry.ts source into `{ entries, problems }`:
+ *  every defineHeartbeatCron/definePgCron call + hand-written literal, the
+ *  ZERO-entries positive control, and the MONITORED_CRONS membership check —
+ *  everything that only needs the registry.ts TEXT, no vercel.json and no
+ *  filesystem. */
+export function analyzeRegistry(registrySrc) {
+  const problems = []
+
+  const { entries: callEntries, problems: callProblems } = parseCronCalls(registrySrc)
+  const { entries: literalEntries, problems: literalProblems } = parseHandWrittenLiterals(registrySrc)
+  const entries = [...callEntries, ...literalEntries]
+  problems.push(...callProblems, ...literalProblems)
+
+  // The one thing standing between this guard and total silence: if every
+  // parser above stops matching (a registry.ts rewrite changes the shape),
+  // `entries` is empty and every downstream check is a silent no-op that
+  // still prints "OK". Fail loudly instead.
+  if (entries.length === 0) {
+    problems.push('registry.ts: parsed ZERO cron entries — the guard regexes no longer match; fix the guard')
+  }
+
+  const { listed, problems: memberProblems } = parseMonitoredMembership(registrySrc)
+  problems.push(...memberProblems)
+  if (listed) {
+    for (const e of entries) {
+      if (!listed.has(e.constName)) {
+        problems.push(
+          `registry.ts: const ${e.constName} ('${e.key}') is defined but NOT in MONITORED_CRONS — it is silently unmonitored`,
+        )
+      }
+    }
+  }
+
+  return { entries, problems }
+}
+
+/** Parse a decoded vercel.json object into `{ vercelByKey, problems }`. Pure:
+ *  takes the already-`JSON.parse`d object, not a file path. */
+export function analyzeVercelCrons(vercelJson) {
+  const problems = []
+  const vercelByKey = new Map()
+  for (const c of vercelJson.crons ?? []) {
+    const key = matchVercelCronPath(c.path)
+    if (key === null) {
+      problems.push(`vercel.json: cron path "${c.path}" does not match /api/cron/<key>`)
+      continue
+    }
+    if (vercelByKey.has(key)) problems.push(`vercel.json: duplicate cron path "${c.path}"`)
+    vercelByKey.set(key, c.schedule)
+  }
+  return { vercelByKey, problems }
+}
+
+/** The hourly watchdog route is scheduled but deliberately NOT
+ *  self-monitored — it can't heartbeat its own health check. */
+export const VERCEL_EXEMPT = new Set(['cron-health'])
+
+/** Cross-check registry entries against vercel.json, in both directions.
+ *  Pure: `routeExists(key)` is injected so this needs no filesystem —
+ *  callers pass `fs.existsSync` in production and a synthetic Set/function
+ *  in tests.
+ *
+ *  1. every heartbeat entry has a same-schedule vercel.json cron + an
+ *     existing route file (pg_cron entries are exempt — no Vercel route);
+ *  2. every vercel.json cron (except VERCEL_EXEMPT) has a heartbeat entry. */
+export function crossCheck(entries, vercelByKey, routeExists) {
+  const problems = []
+  const heartbeats = entries.filter((e) => e.mode === 'heartbeat')
+  const heartbeatKeys = new Set(heartbeats.map((e) => e.key))
+
+  for (const e of heartbeats) {
+    const vSchedule = vercelByKey.get(e.key)
+    if (vSchedule === undefined) {
+      problems.push(
+        `registry '${e.key}': heartbeat cron has NO vercel.json entry — it will never run and will go 'missing' after the grace window`,
+      )
+      continue
+    }
+    if (vSchedule !== e.schedule) {
+      problems.push(`'${e.key}': schedule mismatch — registry '${e.schedule}' vs vercel.json '${vSchedule}' (they must be identical)`)
+    }
+    if (!routeExists(e.key)) {
+      problems.push(`'${e.key}': route file app/api/cron/${e.key}/route.ts does not exist`)
+    }
+  }
+
+  for (const [key] of vercelByKey) {
+    if (VERCEL_EXEMPT.has(key)) continue
+    if (!heartbeatKeys.has(key)) {
+      problems.push(
+        `vercel.json '/api/cron/${key}': scheduled cron has NO MONITORED_CRONS heartbeat entry — it runs unmonitored. Add a defineHeartbeatCron entry (lib/cron-health/registry.ts) and wrap the route with withCronHealth.`,
+      )
+    }
+  }
+
+  return problems
+}

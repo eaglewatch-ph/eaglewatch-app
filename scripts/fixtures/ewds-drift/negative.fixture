@@ -1,0 +1,15 @@
+// Nothing here is drift.
+export function Negative({ ok }: { ok: boolean }) {
+  const a = 'text-xs text-[12px] text-[0.75rem] text-[13px]'          // at or above the 12 px floor
+  const b = 'bg-muted text-muted-foreground border text-foreground border-l-primary ring-offset-background'    // tokens
+  const c = 'bg-blue-500 text-blue-600 bg-blue-60 hover:bg-blue-700'   // not bg-blue-600
+  const d = 'rounded-full bg-green-100 text-red-800'                   // different hues: not a hand-made chip
+  const e = 'rounded-full bg-green-200 text-green-800'                 // bg shade is not 50/100
+  const f = 'rounded-full bg-green-100 text-green-900'                 // text shade is not 700/800
+  const g = 'bg-green-100 text-green-800'                              // no rounded-full
+  const h = 'my-text-gray-500 x-bg-gray-100 text-gray'                 // not a utility token
+  const i = 'text-[var(--x)] text-[length:10px]'                       // other arbitrary values
+  // 'text-gray-500 text-[10px] bg-blue-600'   <- a comment is not a string
+  /* const z = 'rounded-full bg-red-50 text-red-700' */
+  return <p className="text-sm text-foreground">text-gray-500 in JSX text is not a class</p>
+}

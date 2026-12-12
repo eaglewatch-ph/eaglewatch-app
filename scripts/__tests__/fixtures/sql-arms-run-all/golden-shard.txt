@@ -1,0 +1,41 @@
+--- stdout ---
+shard 2/3: 2 of 6 specs: b-two.mjs e-five.mjs
+FAIL Ns b-two.mjs
+      Error: docker run failed (exit 1): fake docker: run refused
+          at docker (file:<loc>)
+          at async file:<loc>
+      Node.js v<ver>
+FAIL Ns e-five.mjs
+      Error: docker run failed (exit 1): fake docker: run refused
+          at docker (file:<loc>)
+          at async file:<loc>
+      Node.js v<ver>
+
+0/2 specs passed in Ns [shard 2/3].
+
+--- stderr ---
+
+========================================================================
+FAILED: b-two.mjs (exit 1)
+========================================================================
+file://<repo>/scripts/verify-sql-arms.mjs:<line>
+  if (r.code !== 0) throw new Error(`docker ${a[0]} failed (exit ${r.code}): ${r.stderr.trim()}`)
+
+Error: docker run failed (exit 1): fake docker: run refused
+    at docker (file:<loc>)
+    at async file:<loc>
+
+Node.js v<ver>
+
+========================================================================
+FAILED: e-five.mjs (exit 1)
+========================================================================
+file://<repo>/scripts/verify-sql-arms.mjs:<line>
+  if (r.code !== 0) throw new Error(`docker ${a[0]} failed (exit ${r.code}): ${r.stderr.trim()}`)
+
+Error: docker run failed (exit 1): fake docker: run refused
+    at docker (file:<loc>)
+    at async file:<loc>
+
+Node.js v<ver>
+

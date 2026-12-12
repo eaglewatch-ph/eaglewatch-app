@@ -1,0 +1,584 @@
+name: Production smoke
+
+# Checks that what the owner's merges put on production actually works, and says so on the PR.
+#
+# WHY: an agent session ends at merge, long before Vercel has finished building and promoting the
+# deployment, so nothing in the session can look at production afterwards. This runs in GitHub
+# Actions instead, where it does not depend on any session still being alive.
+#
+# MODEL: a RECONCILER, not a per-event check. Every run asks the same question — "what is live
+# right now, is it healthy, and which Production deployments have no recorded verdict yet?" — and
+# appends one result comment per new verdict to the merged PR (scripts/prod-smoke-report.mjs; the
+# pure rules are in scripts/lib/prod-smoke.mjs). The event that woke it up NEVER decides an
+# outcome and none of its URLs is fetched: it only says "look now". So a missed, duplicated or
+# out-of-order event cannot produce a wrong verdict, only a late one.
+#
+# TRIGGERS
+#   deployment_status  Vercel reports a Production deployment finished (or failed). Filtered to
+#                      the Production environment, a vercel[bot] author and a terminal state so a
+#                      Preview deployment or an in-progress ping boots no runner. This event has an
+#                      EMPTY ref, so it cannot use the main-only `prod-smoke` environment: its only job
+#                      (`dispatch`) holds no secret and starts this workflow's workflow_dispatch on main,
+#                      passing the deployment id as the `deployment_id` input. That dispatched run does
+#                      the checking, with the secrets (see ENVIRONMENT).
+#   schedule           once a day, 06:23 Manila (22:23 UTC), before the working day — the safety net for
+#                      everything the event misses (see below). It was every 6 hours until pipeline revision
+#                      Phase 5 (2026-11, owner's call): each deploy already gets its own run, and a missed event
+#                      is still reconciled within the 48-hour REPORTS window.
+#   workflow_dispatch  backfill: `gh workflow run prod-smoke.yml -f pr=<n>` reports that merged PR's
+#                      Production deployment(s) whatever their age. Also what `dispatch` starts for a
+#                      deployment (`-f deployment_id=<id>`, digits only; anything else is ignored).
+#
+# WHY THE SCHEDULE IS NOT OPTIONAL: GitHub runs the workflow file from the commit the event is
+# about. A deployment_status for a deploy built from a commit that PREDATES this file therefore
+# never fires it — the first merges after this lands are invisible to the event. The schedule
+# (which always runs main's copy) reconciles them.
+#
+# THIS WORKFLOW NEVER ROLLS BACK. A red result recommends a `vercel rollback` command in the
+# comment and nothing else; the owner decides. It is GET-only and cookie-less (the vendored
+# scripts/pipeline/smoke.mjs), holds no Vercel token, and pushes nothing.
+#
+# RED -> the `flag` job files ONE `prod-smoke-failed` issue through broken-main-issue.yml and the
+# `notify` job sends a push notification (ntfy; skipped when NTFY_TOPIC is not set). GREEN -> the
+# `clear` job closes that issue, but only when the smoke step saw one open (`alert_open`; true
+# whenever it could not find out), so an ordinary green run bills one runner-minute, not two.
+# BACKEND DOWN (outcome `backend-down`: only /api/public/health failed, answering 503 with Supabase
+# db/auth down, on both samples) is not red and is SILENT (owner decision 2026-11-16): `flag` files no
+# issue and `notify` sends no push (a Supabase outage is not ours to fix; Supabase's status page is the
+# alert), and `clear` does not run (clear stays false), so an open alert is neither filed nor closed by
+# it. The result comment on the PR still says BACKEND DOWN. Only the two streak alerts (BLIND, BACKEND-DOWN STREAK
+# below) push on a run whose outcome is backend-down: a single such run stays silent, many in a row do not.
+# Because backend-down is silent, a wrong probe secret (mistyped, stale or paused project URL) would hide a
+# real deployment break, so the first healthy sample of every run also asks the probe (issue 2125, the
+# canary). If it reports Supabase down while production health answered 200 it is confirmed before it is
+# believed: a health re-read that now answers 503 means Supabase really is going down (nothing is latched, a
+# later healthy sample asks again), otherwise one more probe a few seconds later must also say down. Then the
+# probe is misconfigured:
+# it counts as unconfigured for the rest of the run (a later 503 stays `failed`), the summary says so, the
+# step annotates a ::warning::, and the `probe_misconfigured` output makes `notify` push that line even on a
+# green run. Neither the URL nor the key is ever printed.
+# Cost: ~1 runner-minute per run, 1 scheduled run a day plus one per Production deploy.
+#
+# INCONCLUSIVE (neither red nor green): when production answers HTTP 429 (a rate limit, or Vercel's
+# firewall / bot protection blocking the runner's address) the run backs off and retries for up to
+# 5 minutes. If it is still 429 it says "could not check", reports NOTHING about production, exits 0,
+# files no issue by itself, sends no push (`inconclusive` output) and does not close an open alert either
+# (`clear` stays false: an unverified run proves nothing). The run summary shows the
+# x-vercel-mitigated / retry-after values and whether the firewall bypass header went out (see
+# SECURITY). A 429 never marks a deployment failed; neither does an unhealthy site mark a deployment
+# that is not live. Several inconclusive runs in a row ARE alerted: see BLIND.
+#
+# REPORTS: only deployments from the last 48 hours are reported, at most 5 comments per run (event,
+# dispatch and live deployment first, then newest first; the rest wait for the next run). The very
+# first run, with no earlier result comment in that window (the baseline), reports only the newest
+# deployment, so switching this on never floods old PRs.
+#
+# VERDICT: the run is red only for the CURRENT state: a failure no newer deployment has passed since
+# (the newest deployment counts whatever its age). A late event, a dispatched backfill or a newly
+# posted report of a failure that a newer passing deployment resolved is reported, never red.
+#
+# SECURITY: the code that runs is ALWAYS main's (checkout ref: main) — the event commit is data,
+# never code. Event-controlled values reach the script through `env:` only; none appears inside a
+# `run:` block (the test asserts it). Workflow permissions default to none and each job asks for
+# exactly what it uses.
+#
+# ENVIRONMENT (public-repo safety): every job that reads a secret (`smoke`, `notify`) declares
+# `environment: prod-smoke`, a GitHub environment whose deployment branch policy is `main` only, and runs
+# only on schedule / workflow_dispatch. The secrets (SMOKE_BYPASS_KEY, NTFY_TOPIC / NTFY_SERVER / NTFY_TOKEN,
+# NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY) live in that environment, so a run on any other ref
+# (a pull request, a fork, a dispatch from a branch) never receives them. The reusable-workflow callers
+# (`flag*`) cannot take `environment:` and get no prod secret at all. The `deployment_status` job holds none
+# and only `actions: write`. See .github/workflows/README.md, "prod-smoke environment".
+#
+# FIREWALL BYPASS HEADER (issue 1540): Vercel's firewall answers the runner's address with HTTP 429.
+# The owner's side is a Vercel Firewall rule "request header x-smoke-key equals <secret> -> Bypass"
+# plus a GitHub Actions secret SMOKE_BYPASS_KEY holding the same value. The secret reaches the
+# smoke as PIPELINE_SMOKE_BYPASS_KEY through the `report` step's env ONLY (the test asserts that no
+# other job, step or `run:` block mentions it). The header name and the only origins that may
+# receive it are `smoke_bypass_header` / `smoke_bypass_origins` in .claude/pipeline.yml; smoke.mjs
+# sends it to those origins only and never prints it. The run summary says "Firewall bypass header:
+# sent" or "not sent (SMOKE_BYPASS_KEY not set)". It is a firewall hint, not authentication, and the
+# request stays a cookie-less GET. With the secret unset nothing is sent and the run behaves as before.
+#
+# BLIND (issue 1540): a run that could not check production exits 0 and, alone, alerts nobody; that is
+# how the check went dark for two weeks. So the `blind` job runs after every inconclusive SCHEDULED run
+# (deploy and manual runs never run it, so the run counted and the history are the same population): its
+# presence (it ran: success, failure or cancelled, never skipped) is the durable marker of such a run.
+# It counts this run plus the SCHEDULED runs before it (listed
+# with event=schedule, newest first, so the many Preview deployment_status runs whose smoke job is
+# skipped can never crowd the page) that form an unbroken streak of runs whose `blind` job ran: a
+# scheduled run whose smoke job was skipped is ignored, anything else (a conclusive green or red run,
+# a crash, a cancelled smoke) ends the streak (scripts/lib/prod-smoke-blind.mjs; threshold 2 = about two
+# days of the daily schedule). At the 2nd run in a row, and again at the 4th, 6th ... (streak % 2 == 0,
+# about every other day, not every run), `flag-blind` files ONE `prod-smoke-blind` issue through
+# broken-main-issue.yml (it comments on the open one, so a long outage is a reminder every other day) and `notify`
+# pushes the same summary. The count reads one page of 30 earlier runs; once a streak outgrows it (about a
+# month), the alert fires on the first blind run of each Manila (PHT) calendar day instead, so a long
+# outage can never fall silent. A run that DID check
+# production (green or red, but not a crash) closes that issue (`clear-blind`, only when the smoke step
+# saw one open: `blind_open`). If the GitHub API fails while counting, the `blind` job still succeeds
+# (so the streak stays countable) and just does not alert that run. The smoke job's own permissions are
+# unchanged: only `blind` reads actions.
+#
+# BACKEND-DOWN STREAK (issues 2178 / 2180): a single backend-down run is silent, but production that keeps answering
+# backend-down run after run is not a short Supabase outage: a project-scoped one (a paused or billing-restricted
+# project, which Supabase's status page never shows) or a deployment whose Supabase config is broken while a wrong probe
+# secret hides it (the canary never gets a healthy sample). So the `backend-down-streak` job is the BLIND alert for that
+# case, built the same way and counted by the same rule (scripts/lib/prod-smoke-blind.mjs, entry
+# scripts/prod-smoke-backend-down.mjs, marker job 'Production reports Supabase down'). It runs after every
+# SCHEDULED run whose outcome is backend-down; its presence is the durable marker. The streak is this run plus the
+# unbroken earlier SCHEDULED runs whose marker job ran. A run that proves nothing about Supabase recovering neither counts nor
+# ends it (issue 2202): a skipped smoke job, an inconclusive run (its `blind` job ran: nothing was verified), a red run whose
+# sample confirmed Supabase down (the smoke job's 'Supabase confirmed down this run' step ran; the marker job did not) and a red run
+# whose sample was rate limited (HTTP 429 for the whole budget, a build failure made it red: the 'Production was rate limited this run'
+# step ran, `blind` did not; issue 2329; such a run still never closes an outage issue). Only a run
+# that checked production and did not report Supabase down (green or red), a crash or a cancelled smoke ends it. Threshold 2 (about two days of the daily
+# schedule), alert at the 2nd, 4th, 6th ... run in a row, the same Manila-day fallback once a streak outgrows the 30-run page.
+# `flag-backend-down` files ONE `prod-smoke-backend-down` issue through broken-main-issue.yml (it comments on the open one)
+# and `notify` pushes the same summary: Supabase reported down on N scheduled runs in a row, a short outage never
+# alerts, and what to check (Supabase status page, project paused / billing-restricted, the Vercel env and the
+# repository secrets pointing at the right project: the title names NEXT_PUBLIC_SUPABASE_URL, the real secret, not the step env
+# name; it must stay within GitHub's 256 characters, which the blind test pins). A run that DID check production and was not backend-down
+# (green or red; not inconclusive, not a crash) and whose sample carried no unconfirmed Supabase-down claim either (`backendNote`,
+# issue 2207: an unconfigured probe, or one that confirmed only part of what the health check claimed) closes that issue
+# (`clear-backend-down`, only when the smoke step saw one open: `backend_down_open`, true whenever it could not find out, false on a crash). If the GitHub API fails while
+# counting, the job still succeeds and just does not alert that run. Only `backend-down-streak` reads actions.
+
+on:
+  deployment_status:
+  schedule:
+    - cron: '23 22 * * *'
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Merged PR number to backfill (its Production deployment is reported whatever its age)
+        required: false
+        type: number
+      deployment_id:
+        description: Production deployment number to report first (set by the deployment_status dispatcher; digits only, anything else is ignored)
+        required: false
+        type: string
+
+permissions: {}
+
+# Serializes the comment / issue writers. A run replaced while pending loses nothing: the next
+# run reconciles from scratch — provided the replacement is itself a run that reconciles.
+# GitHub keeps only ONE pending run per group, so a deployment_status (Preview, in-progress ping, non-vercel
+# creator, or the Production one the `dispatch` job just forwards) must never queue in `prod-smoke`: it
+# would replace a pending run that does the checking and that run would never happen (seen 10-28 on #1544).
+# deployment_status events therefore get a group of their own (unique per run, so they never wait or replace
+# anything); only the schedule and the dispatched runs, which reconcile, share `prod-smoke`.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'deployment_status' && format('prod-smoke-dispatch-{0}', github.run_id)
+    || 'prod-smoke' }}
+  cancel-in-progress: false
+
+jobs:
+  # The ONLY job a deployment_status event runs. No secret, no checkout, no environment: it just asks GitHub to
+  # start this workflow's workflow_dispatch on main (a run started with GITHUB_TOKEN does start, workflow_dispatch
+  # being the documented exception to the no-recursion rule). The deployment id is GitHub's own number; the
+  # dispatched run validates it again as untrusted input. If the dispatch fails, the daily schedule reconciles.
+  dispatch:
+    name: Hand the Production deployment to a main-only run
+    if: >-
+      github.event_name == 'deployment_status' && github.event.deployment.environment == 'Production'
+      && github.event.deployment_status.creator.login == 'vercel[bot]'
+      && contains(fromJSON('["success","failure","error"]'), github.event.deployment_status.state)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DEPLOYMENT_ID: ${{ github.event.deployment.id }}
+    steps:
+      - name: Start the main-only smoke run
+        run: |
+          case "$DEPLOYMENT_ID" in ''|*[!0-9]*) echo "::error::unexpected deployment id"; exit 1;; esac
+          gh workflow run prod-smoke.yml --ref main -f "deployment_id=$DEPLOYMENT_ID"
+
+  smoke:
+    name: Production smoke
+    # Never on deployment_status (its `dispatch` job forwards it): the secrets come from the main-only environment.
+    if: github.event_name != 'deployment_status'
+    environment: prod-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      deployments: read
+      issues: read
+      pull-requests: write
+    outputs:
+      outcome: ${{ steps.report.outputs.outcome }}
+      clear: ${{ steps.report.outputs.clear }}
+      inconclusive: ${{ steps.report.outputs.inconclusive }}
+      alert_open: ${{ steps.report.outputs.alert_open }}
+      blind_open: ${{ steps.report.outputs.blind_open }}
+      backend_down_open: ${{ steps.report.outputs.backend_down_open }}
+      probe_misconfigured: ${{ steps.report.outputs.probe_misconfigured }}
+      summary: ${{ steps.report.outputs.summary }}
+      detail: ${{ steps.report.outputs.detail }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/pipeline/
+            /scripts/lib/prod-smoke.mjs
+            /scripts/prod-smoke-report.mjs
+            /.claude/pipeline.yml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      # The deployment_id input is an untrusted string: only digits pass, anything else is dropped (the daily
+      # reconcile still finds the deployment). Read through env, never interpolated into the script.
+      - id: inputs
+        name: Validate the dispatch inputs
+        env:
+          INPUT_DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+        run: |
+          case "$INPUT_DEPLOYMENT_ID" in
+            '') ;;
+            *[!0-9]*) echo "::warning::deployment_id ignored: not a deployment number" ;;
+            *) if [ "${#INPUT_DEPLOYMENT_ID}" -le 20 ]; then echo "deployment_id=$INPUT_DEPLOYMENT_ID" >> "$GITHUB_OUTPUT"; else echo "::warning::deployment_id ignored: too long"; fi ;;
+          esac
+      - id: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A dispatched run carrying a validated deployment id is reported exactly like the deployment_status event it stands for.
+          EVENT_NAME: ${{ steps.inputs.outputs.deployment_id != '' && 'deployment_status' || github.event_name }}
+          EVENT_DEPLOYMENT_ID: ${{ steps.inputs.outputs.deployment_id }}
+          DISPATCH_PR: ${{ inputs.pr }}
+          # The firewall bypass header value (see FIREWALL BYPASS HEADER). This step only: never a job-level env.
+          PIPELINE_SMOKE_BYPASS_KEY: ${{ secrets.SMOKE_BYPASS_KEY }}
+          # Direct Supabase probe (#2055): a health 503 is `backend-down` only when Supabase itself also fails from
+          # the runner. The anon key is public; without either secret every 503 stays `failed` (fail closed).
+          SUPABASE_PROBE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_PROBE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: node scripts/prod-smoke-report.mjs
+      # A durable marker for the backend-down streak count (issue 2202): the smoke job's steps are in the jobs API, its outputs are
+      # not. A RED run whose sample confirmed Supabase down (a failed build can replace backend-down) skips the marker job, so this
+      # step is how the count tells it from a run that checked production and found Supabase up. The name is pinned by the test.
+      # The same for a RED run that production rate-limited (issue 2329): a failed build replaces 'inconclusive', so the `blind` job is
+      # skipped too, yet Supabase was not checked. Before the confirmed-down step, which stays the last step. Name pinned by the test.
+      - name: Production was rate limited this run
+        if: always() && steps.report.outputs.rate_limited == 'true'
+        run: echo "Production answered HTTP 429 for this whole run, so Supabase was not checked; the backend-down streak neither counts nor ends on it."
+      - name: Supabase confirmed down this run
+        if: always() && steps.report.outputs.backend_down == 'true'
+        run: echo "This run's sample confirmed Supabase down; the backend-down streak neither counts nor ends on it."
+
+  flag:
+    name: Flag a red production smoke
+    needs: smoke
+    if: >-
+      always() && needs.smoke.result != 'cancelled' && needs.smoke.result != 'skipped'
+      && needs.smoke.outputs.clear != 'true' && needs.smoke.outputs.inconclusive != 'true'
+      && needs.smoke.outputs.outcome != 'backend-down'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      summary: ${{ needs.smoke.outputs.summary || 'Production smoke failed or could not complete' }}
+      detail: |
+        ${{ needs.smoke.outputs.detail }}
+
+        Smoke run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      label: prod-smoke-failed
+
+  clear:
+    name: Clear the production smoke issue
+    needs: smoke
+    if: >-
+      success() && needs.smoke.result == 'success' && needs.smoke.outputs.clear == 'true'
+      && needs.smoke.outputs.alert_open == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+      - uses: ./.github/actions/clear-broken-main
+        with:
+          label: prod-smoke-failed
+          token: ${{ github.token }}
+
+  # The streak alert (see BLIND). `blind` exists to be a durable marker: it runs only after a successful
+  # but inconclusive SCHEDULED smoke, so its having run is what the next scheduled run's count reads. The
+  # count lists scheduled runs only, so the current run must be one too (a deploy or manual run would add
+  # to a streak it cannot see itself in: repeat alerts). A conclusive deploy or manual run still closes the
+  # issue (clear-blind) but does NOT reset the count, which sees scheduled runs only: if the next scheduled
+  # run is blind again the streak goes on and the issue is re-filed at the next multiple of 4. Only a
+  # conclusive scheduled run resets it. A blind job that fails or is cancelled still counts as blind (it only
+  # runs after an inconclusive smoke). It never fails on a lookup error (scripts/prod-smoke-blind.mjs exits 0
+  # and outputs alert=false).
+  blind:
+    name: Production could not be checked
+    needs: smoke
+    if: >-
+      success() && github.event_name == 'schedule' && needs.smoke.result == 'success'
+      && needs.smoke.outputs.inconclusive == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      streak: ${{ steps.count.outputs.streak }}
+      alert: ${{ steps.count.outputs.alert }}
+      since: ${{ steps.count.outputs.since }}
+      summary: ${{ steps.count.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/lib/prod-smoke-blind.mjs
+            /scripts/prod-smoke-blind.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: count
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: node scripts/prod-smoke-blind.mjs
+
+  flag-blind:
+    name: Flag production that could not be checked
+    needs: [smoke, blind]
+    if: >-
+      always() && needs.blind.result == 'success' && needs.blind.outputs.alert == 'true'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      summary: ${{ needs.blind.outputs.summary || 'Production smoke could not check production for several runs in a row' }}
+      detail: |
+        Production has not been verified since ${{ needs.blind.outputs.since }}: every run since then was blocked
+        (HTTP 429) before it could read a single page, so a broken release would not have been noticed.
+
+        Latest run's details (x-vercel-mitigated / retry-after show whether Vercel's firewall blocked the runner):
+
+        ${{ needs.smoke.outputs.detail }}
+
+        Smoke run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+        To fix (issue 1540): add the GitHub Actions secret SMOKE_BYPASS_KEY and a Vercel Firewall rule
+        "request header x-smoke-key equals the same value -> Bypass" for the production domain. This issue
+        closes itself on the first run that can check production.
+      label: prod-smoke-blind
+
+  clear-blind:
+    name: Clear the could-not-check issue
+    needs: smoke
+    # Production WAS checked this run (green or red; an inconclusive run is excluded) and one issue is open. `outcome` is empty
+    # when the smoke step never wrote outputs and 'crashed' leaves blind_open false: neither clears.
+    if: >-
+      always() && needs.smoke.result != 'cancelled' && needs.smoke.result != 'skipped'
+      && needs.smoke.outputs.inconclusive != 'true' && needs.smoke.outputs.outcome != ''
+      && needs.smoke.outputs.blind_open == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+      - uses: ./.github/actions/clear-broken-main
+        with:
+          label: prod-smoke-blind
+          token: ${{ github.token }}
+
+  # The backend-down streak alert (see BACKEND-DOWN STREAK): the same durable-marker design as `blind`. It runs only after a
+  # successful scheduled smoke whose outcome is backend-down (single runs stay silent: it only counts), so its having run is
+  # what the next scheduled run's count reads, and the current run must be scheduled for the same reason as `blind`. A
+  # failed or cancelled marker job still counts. It never fails on a lookup error (scripts/prod-smoke-backend-down.mjs
+  # exits 0 and outputs alert=false).
+  backend-down-streak:
+    name: Production reports Supabase down
+    needs: smoke
+    if: >-
+      success() && github.event_name == 'schedule' && needs.smoke.result == 'success'
+      && needs.smoke.outputs.outcome == 'backend-down'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      streak: ${{ steps.count.outputs.streak }}
+      alert: ${{ steps.count.outputs.alert }}
+      since: ${{ steps.count.outputs.since }}
+      summary: ${{ steps.count.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/lib/prod-smoke-blind.mjs
+            /scripts/prod-smoke-blind.mjs
+            /scripts/prod-smoke-backend-down.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: count
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: node scripts/prod-smoke-backend-down.mjs
+
+  flag-backend-down:
+    name: Flag production reporting Supabase down
+    needs: [smoke, backend-down-streak]
+    if: >-
+      always() && needs.backend-down-streak.result == 'success' && needs.backend-down-streak.outputs.alert == 'true'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      summary: ${{ needs.backend-down-streak.outputs.summary || 'Production has reported Supabase down on several scheduled runs in a row' }}
+      detail: |
+        Production has reported Supabase down (the health route answers 503 with the database or auth down, confirmed on both
+        samples) on every scheduled run since ${{ needs.backend-down-streak.outputs.since }}. A short Supabase outage never
+        alerts (one such run is silent, and Supabase's status page covers a platform-wide one), so this is a lasting
+        problem that status page may not show.
+
+        Latest run's details:
+
+        ${{ needs.smoke.outputs.detail }}
+
+        Smoke run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+        To check (issues 2178 / 2180):
+        - Supabase's status page, and the project's own dashboard: is the project paused or billing-restricted?
+        - The Supabase URL and keys set in the Vercel Production env point at the right project, and so do the
+          repository secrets that this smoke's direct probe reads (the URL secret
+          is named in this issue's title; the anon key sits next to it): a wrong probe secret hides a broken
+          deployment from the canary.
+        This issue closes itself on the first run that checks production and does not report Supabase down (an unconfirmed
+        claim by the health check keeps it open).
+      label: prod-smoke-backend-down
+
+  clear-backend-down:
+    name: Clear the Supabase-down issue
+    needs: smoke
+    # Production WAS checked this run and did NOT report Supabase down (green or red; inconclusive and crashed are excluded:
+    # the smoke step leaves backend_down_open false for those) and one issue is open.
+    if: >-
+      always() && needs.smoke.result != 'cancelled' && needs.smoke.result != 'skipped'
+      && needs.smoke.outputs.inconclusive != 'true' && needs.smoke.outputs.outcome != ''
+      && needs.smoke.outputs.outcome != 'backend-down' && needs.smoke.outputs.backend_down_open == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+      - uses: ./.github/actions/clear-broken-main
+        with:
+          label: prod-smoke-backend-down
+          token: ${{ github.token }}
+
+  # Push notification (ntfy). The tracking issue above is the durable alert; this only makes it
+  # loud. The secret names match the claude-pipeline owner-push-notify setup so one ntfy account
+  # serves both. Skipped entirely when NTFY_TOPIC is not set. Every field is validated and an
+  # invalid one skips the send — it never falls back to a default server, so a typo cannot post
+  # the message somewhere the owner did not choose. Nothing configured is ever printed.
+  notify:
+    name: Notify the owner
+    needs: [smoke, blind, backend-down-streak]
+    # A red run, the blind streak or the backend-down streak reached its threshold, or the canary found the Supabase probe misconfigured
+    # (`probe_misconfigured`, issue 2125: rare and actionable, so loud; the run's summary is that line). A plain green run, an inconclusive run below the
+    # threshold, and a `backend-down` run send nothing: backend-down is SILENT (no issue, no push), an owner decision
+    # (2026-11-16). It means Supabase itself is down, which is not ours to fix, and Supabase's own status page is the
+    # alert for that. Only the red branch excludes it: a streak alert (blind, or backend-down: Supabase down on several scheduled
+    # runs in a row is not a short outage) still sends whatever the run's outcome.
+    if: >-
+      always() && needs.smoke.result != 'cancelled' && needs.smoke.result != 'skipped'
+      && ((needs.smoke.outputs.clear != 'true' && needs.smoke.outputs.inconclusive != 'true'
+      && needs.smoke.outputs.outcome != 'backend-down')
+      || (needs.blind.result == 'success' && needs.blind.outputs.alert == 'true')
+      || (needs.backend-down-streak.result == 'success' && needs.backend-down-streak.outputs.alert == 'true')
+      || needs.smoke.outputs.probe_misconfigured == 'true')
+    environment: prod-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      NTFY_SERVER: ${{ secrets.NTFY_SERVER }}
+      NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+      SUMMARY: ${{ needs.blind.outputs.summary || needs.backend-down-streak.outputs.summary || needs.smoke.outputs.summary || 'Production smoke failed or could not complete' }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Send the push notification
+        if: env.NTFY_TOPIC != ''
+        run: |
+          node - <<'NODE'
+          const { NTFY_TOPIC: topic = '', NTFY_SERVER: serverRaw = '', NTFY_TOKEN: token = '', SUMMARY: summary = '', RUN_URL: runUrl = '' } = process.env;
+          const skip = () => { console.log('ntfy config invalid - notification skipped'); process.exit(0); };
+          if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic)) skip();
+          if (token !== '' && !/^[A-Za-z0-9_.-]{1,256}$/.test(token)) skip();
+          let server = 'https://ntfy.sh';
+          if (serverRaw !== '') {
+            let u;
+            try { u = new URL(serverRaw); } catch { skip(); }
+            if (u.protocol !== 'https:' || u.username !== '' || u.password !== '') skip();
+            server = u.href;
+          }
+          (async () => {
+            try {
+              const res = await fetch(server, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', ...(token !== '' ? { authorization: 'Bearer ' + token } : {}) },
+                body: JSON.stringify({
+                  topic,
+                  title: 'Eaglewatch production smoke',
+                  message: summary.slice(0, 1000),
+                  priority: 4,
+                  tags: ['warning'],
+                  click: runUrl,
+                }),
+                signal: AbortSignal.timeout(5000),
+              });
+              console.log(res.ok ? 'ntfy sent' : 'ntfy send failed: HTTP ' + res.status);
+            } catch (e) {
+              console.log('ntfy send failed: ' + (e && e.name ? e.name : 'error'));
+            }
+          })();
+          NODE

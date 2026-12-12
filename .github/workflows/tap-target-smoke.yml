@@ -1,0 +1,189 @@
+name: Tap-target smoke (WebKit)
+
+# Renders the phone-first guard / SA routes in WEBKIT at iPhone-13 metrics and
+# measures every touchable control. Companion to the `tap-target guard` step in
+# static-guards.yml, which is grep-grade and cannot see either of the two things
+# that actually shipped short targets:
+#
+#   1. A file that is not on the guard's allowlist is not checked at all. Every
+#      finding that produced this workflow was in one — PageSizeSelect shipped a
+#      23px <select>, MobileSortControl (a `md:hidden`, phone-ONLY control) was
+#      sized with a `min-h` WebKit ignores on a select, LocationCapture's "Try
+#      again" was a 16px link and the only way to recover a failed GPS capture.
+#   2. A file that IS allowlisted still passes if what it renders is a
+#      COMPONENT. GuardSoundoffFilters has been on the list since the portal
+#      sweep and imports TAP_MD, and all three of its controls were 40px,
+#      because they are <SearchableSelect> — not a tag any regex matches.
+#
+# And WebKit, not Chromium: a native <select> ignores `min-height` and drops its
+# padding in WebKit only. The same markup measures 44px in Chromium and 23px on
+# an iPhone, so a Chromium run passes vacuously. See lib/ui/tap-target.ts.
+#
+# ADVISORY — deliberately NOT a merge gate, and registered as such in
+# scripts/check-expected-checks.mjs's KNOWN_NON_GATES. Not because a red here
+# says nothing (it says a lot), but because the run costs a full ephemeral
+# Supabase stack + a browser. Measured 2026-08-27 on its first PR run: **6m13s**
+# end to end, of which 2.3m is the 13 tests — so it is a good deal cheaper than
+# e2e.yml (27-29m), which this header used to claim it was "on the same order"
+# as. Still not free: at ~6m a run, attaching it to a path set that matches most
+# PRs (and re-firing on every push to them) is a real slice of a Free-plan
+# allowance that CI already exhausted once, for a check whose cheap static half
+# runs on every PR anyway.
+#
+# ── When it runs on a PR, and why the split (decided 2026-08-27) ─────────────
+#
+# Two triggers, because the cost argument above does not apply evenly. Measured
+# against the last 80 squash commits on main:
+#
+#   this workflow's `push` paths (components/** + the two portal trees)  49/80 = 61%
+#   lib/ui/tap-target.ts + e2e/tap-targets + e2e/fixtures + pw config     5/80 =  6%
+#
+# So a paths-filtered PR trigger on the first set is "run on most PRs" wearing a
+# filter — precisely what the paragraph above refuses, and this repo is on the
+# Free plan (billing exhaustion already blackholed CI once, 2026-08-26). It
+# stays on the `run-tap-smoke` LABEL.
+#
+# The second set gets an automatic run. Those files are rare AND their blast
+# radius is total: `lib/ui/tap-target.ts` re-sizes every swept surface at once,
+# and the spec / fixtures / playwright config decide what the smoke MEASURES —
+# a fixture that stops producing rows turns a route's case into a clean run
+# against an empty page, which is the one failure this suite cannot self-report.
+# 6% of PRs is roughly one run in sixteen; forgetting the label on one of those
+# is the expensive mistake.
+#
+# ── Why TWO workflows instead of `on.pull_request.paths` here (2026-09-15) ──
+#
+# A workflow gets ONE `pull_request` block, and `paths` there applies to every
+# type in it. Adding `paths` next to `types: [labeled]` would mean the label
+# only works on PRs that already touch those paths — i.e. it would REMOVE the
+# opt-in from exactly the broad surfaces it exists for.
+#
+# Until 2026-09-15 the filtering lived in a ~5s `decide` job here that read
+# the PR's file list from the API. Measured 2026-09-08 → 09-15 that job booted
+# a runner — billed as a full minute — 73 times, to answer "no" 60 of them:
+# `npm run merge` marks every PR ready, `ready_for_review` was a trigger, and
+# 94% of PRs touch none of the auto-run paths. So the automatic half moved to
+# tap-target-smoke-auto.yml, where GitHub's own `paths` filter answers "no"
+# for free, and this file keeps the three triggers that need no file list:
+# the label (a job-level `if:` on the label NAME, which boots no runner for
+# any other label), the nightly, and workflow_dispatch. Both callers run the
+# same job from tap-target-measure.yml.
+#
+# ── When a labelled PR re-measures (changed 2026-09-07) ─────────────────────
+#
+# `synchronize` is no longer a trigger. It used to be, so that a labelled PR
+# re-measured on every push — and measured 09-04 → 09-07 that was 26 PR runs
+# in 3 days, most of them on the SAME handful of PRs as their authors pushed
+# fix after fix, each run standing up a Supabase stack + WebKit for a verdict
+# the next push made stale. Now a PR measures on `opened` (non-draft),
+# `ready_for_review`, `reopened`, and each time the `run-tap-smoke` label is
+# ADDED. To re-measure after more pushes: remove and re-add the label, or
+# re-run the workflow from the Actions tab. (`opened` / `ready_for_review` /
+# `reopened` now belong to tap-target-smoke-auto.yml, paths-filtered.)
+#
+# ── main is measured NIGHTLY, not per merge (changed 2026-09-07) ─────────────
+#
+# The push-to-main trigger used to fire on components/** and the two portal
+# trees — 61% of merges — at ~7 min each: 9 runs / 85 runner-minutes in the
+# three days measured. Every run measured main's TIP, so runs on the same day
+# mostly repeated each other. It now runs once a night (02:30 Manila, half an
+# hour after e2e.yml so the two ephemeral Supabase stacks are never paid for
+# in parallel) and only when main moved in the last 26h (wider than a day on
+# purpose — see the `decide` step). The trade is timing,
+# not coverage: a short button reaching main is a next-morning issue instead
+# of a 30-minutes-later one — and it is advisory either way, a tap target
+# under 44px is an annoyance, not an outage. Same-day protection is unchanged
+# where it matters: a PR touching lib/ui/tap-target.ts or the harness still
+# measures automatically before merge, and the grep-grade guard in
+# static-guards.yml runs on every PR.
+#
+# A label on a draft is an explicit ask and is measured; the automatic half
+# skips drafts (see tap-target-smoke-auto.yml).
+#
+# Everything it needs is the committed local-demo env (e2e/fixtures/test-env.sh);
+# no secrets, and it can never reach prod — see tap-target-measure.yml.
+
+on:
+  schedule:
+    # 18:30 UTC = 02:30 Asia/Manila — 30 min after e2e.yml's nightly.
+    - cron: '30 18 * * *'
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+jobs:
+  # ~5s, no checkout. On the nightly, skip the whole measure when main has not
+  # moved since the last one — a quiet day should cost nothing. Same check as
+  # e2e.yml's decide job. Label and dispatch runs never come through here: the
+  # label is judged by the `if:` on the measure job (no runner), and a manual
+  # run is someone asking.
+  decide:
+    name: Decide whether to measure
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    # The default GITHUB_TOKEN on this repo is restricted: without this block
+    # the commits call below answers 403 (#1053's first run).
+    # issues: read is for the open broken-main:tap-smoke lookup below.
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # 26h, NOT 24h, and the two extra hours are load-bearing. This window
+          # is measured from when the job ACTUALLY runs, and GitHub fires this
+          # repo's crons ~2.5h late with an hour-plus of night-to-night variance
+          # (see .github/workflows/README.md). So consecutive nightlies are not
+          # 24h apart: measured over eight gaps in 2026-09, four EXCEEDED 24h —
+          # 24h02m, 24h00m, 24h06m and 25h10m. Every minute of that excess is a
+          # hole no nightly looks at: a commit landing there is after the
+          # previous run and before this run's 24h cut-off, so it gets no
+          # nightly coverage at all AND this job prints "main has not moved",
+          # which is indistinguishable from a healthy skip. (Latent so far — no
+          # commit has landed in one of those holes yet.) The asymmetry decides
+          # the fix: a window too WIDE costs one nightly re-run of a tip that was
+          # already green; a window too NARROW costs silent zero coverage. Widen
+          # this further if the observed lag variance ever exceeds ~2h.
+          LOOKBACK_HOURS=26
+          since="$(date -u -d "$LOOKBACK_HOURS hours ago" +%Y-%m-%dT%H:%M:%SZ)"
+          # A quiet main is not proof of a healthy one: #1551 ("main is red: E2E") sat open
+          # 10-20 -> 10-28 while every nightly printed "main has not moved" and went green. So
+          # the nightly skips ONLY when BOTH lookups succeed AND say "no commit in the window"
+          # AND "no open broken-main:tap-smoke issue" (the tripwire's issue; the green run's
+          # clear-broken-main step closes it, so the re-runs stop by themselves). Any lookup
+          # error runs the suite (fail open): a wasted nightly is cheap, a silently unchecked
+          # main is not.
+          if n="$(gh api "repos/$REPO/commits?sha=main&since=$since&per_page=1" --jq 'length')" \
+            && open="$(gh api "repos/$REPO/issues?state=open&labels=broken-main:tap-smoke&per_page=1" --jq 'length')" \
+            && [ "$n" = "0" ] && [ "$open" = "0" ]; then
+            echo "main has not moved since $since and no broken-main:tap-smoke issue is open — skipping the nightly measure."
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          else
+            echo "main moved since $since, a broken-main:tap-smoke issue is open, or a lookup failed — measuring"
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  measure:
+    name: Tap-target smoke
+    needs: decide
+    # `!cancelled()` because `needs: decide` is skipped on label and dispatch
+    # runs and a skipped need would otherwise skip this job too. The `labeled`
+    # event fires for EVERY label — gate to ours by NAME, not by "is the label
+    # present", so adding an unrelated label to a labelled PR does not re-measure.
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'pull_request' && github.event.label.name == 'run-tap-smoke') ||
+        (github.event_name == 'schedule' && needs.decide.outputs.run == 'true') ||
+        github.event_name == 'workflow_dispatch'
+      ) }}
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/tap-target-measure.yml

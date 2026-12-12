@@ -1,0 +1,47 @@
+// app/dashboard/admin/anomalies/augmentation-lingering/page.tsx
+// Drill-down list: approved temporary augmentations still active more than
+// 30 days after their report_date — candidates to convert to a permanent
+// IDOF line.
+
+import { redirect } from 'next/navigation'
+import { requireAdmin } from '@/lib/auth'
+import { createClient } from '@/lib/supabase/server'
+import { AnomalyListPage } from '@/components/dashboard/anomalies/AnomalyListPage'
+import { augmentationLingeringRule } from '@/lib/dashboard/anomalies/rules/augmentation-lingering'
+import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+
+export const metadata = { title: 'Anomalies — Augmentation Lingering' }
+
+
+export const dynamic = 'force-dynamic'
+
+export default async function Page({
+  searchParams,
+}: {
+  searchParams?: Promise<{ page?: string; per_page?: string }>
+}) {
+  try {
+    await requireAdmin()
+  } catch {
+    redirect('/dashboard/overview')
+  }
+
+  const sp = await searchParams
+  const page = Math.max(1, parseInt(sp?.page ?? '1', 10) || 1)
+  const perPage = Math.max(1, parseInt(sp?.per_page ?? '25', 10) || 25)
+
+  const supabase = await createClient()
+  const today = getRequestTodayPHT()
+  const result = await augmentationLingeringRule.compute({ supabase: supabase as any, today })
+
+  return (
+    <AnomalyListPage
+      title={result.label}
+      subtitle={`${result.count} flagged`}
+      items={result.items}
+      filename={`augmentation-lingering-${today}.csv`}
+      page={page}
+      perPage={perPage}
+    />
+  )
+}

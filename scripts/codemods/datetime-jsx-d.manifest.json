@@ -1,0 +1,106 @@
+{
+ "base": "22f064e2f06a4f2353a359c146932c454720da88",
+ "count": 11,
+ "sites": [
+  {
+   "id": "app/dashboard/admin/clients/idof/(hub)/post-proposals/proposal-queue-config.tsx:161:32",
+   "valueText": "r.submittedAt",
+   "preset": "medium",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/guard-movement/tracker/TrackerSection.tsx:414:45",
+   "valueText": "r.last_nudge.at",
+   "preset": "medium",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/UirViewSheet.tsx:264:47",
+   "valueText": "data.incident_date",
+   "preset": "medium",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/UirViewSheet.tsx:265:45",
+   "valueText": "data.created_at",
+   "preset": "medium",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx:748:21",
+   "valueText": "new Date(r.created_at)",
+   "preset": "medium",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/uir/approved/ApprovedUirDashboard.tsx:751:21",
+   "valueText": "new Date(r.incident_date)",
+   "preset": "medium",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/supervisors-portal/manhour-audits/AuditsClient.tsx:397:31",
+   "valueText": "new Date(audit.reconciledAt)",
+   "preset": "short",
+   "opts": {}
+  },
+  {
+   "id": "components/guard-requests/records/RequestsRecordsTable.tsx:420:15",
+   "valueText": "row.filed_at",
+   "preset": "medium",
+   "opts": {}
+  },
+  {
+   "id": "components/reports/IncidentViewSheet.tsx:440:45",
+   "valueText": "row.incident_date",
+   "preset": "medium",
+   "opts": {}
+  },
+  {
+   "id": "components/reports/IncidentViewSheet.tsx:441:42",
+   "valueText": "row.created_at",
+   "preset": "medium",
+   "opts": {}
+  },
+  {
+   "id": "components/reports/IncidentViewSheet.tsx:511:19",
+   "valueText": "data.last_emailed_at",
+   "preset": "medium",
+   "opts": {}
+  }
+ ],
+ "kept": [
+  {
+   "id": "app/(showcase)/dashboard/admin/showcase/ShowcaseApp.tsx:670:30",
+   "reason": "inline style with sibling content"
+  },
+  {
+   "id": "app/dashboard/admin/clients/idof/(hub)/augmentation/augmentation-queue-config.tsx:140:17",
+   "reason": "flex/grid parent with sibling content"
+  },
+  {
+   "id": "app/dashboard/admin/manhour/biometrics/[batch_id]/crosscheck-pdf.tsx:101:23",
+   "reason": "React-PDF file"
+  },
+  {
+   "id": "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/CriticalIncidentBanner.tsx:36:15",
+   "reason": "parent is already a <time> (no nested <time>)"
+  },
+  {
+   "id": "app/dashboard/admin/notifications/InboxClient.tsx:373:23",
+   "reason": "parent is already a <time> (no nested <time>)"
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/mcdonalds/exam-summary/ExamSummaryClient.tsx:1168:41",
+   "reason": "flex/grid parent with sibling content"
+  },
+  {
+   "id": "components/admin/AdminNotificationBell.tsx:523:23",
+   "reason": "parent is already a <time> (no nested <time>)"
+  },
+  {
+   "id": "lib/ias/render-pdf.tsx:103:30",
+   "reason": "React-PDF file"
+  }
+ ]
+}

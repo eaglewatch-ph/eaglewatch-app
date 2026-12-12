@@ -1,0 +1,142 @@
+[
+  {
+    "file": "app/api/cron/guard-requests-materialize/route.ts",
+    "writer": "cron_materialize_due_requests",
+    "count": 1,
+    "class": "verified-system",
+    "why": "the Vercel cron route (CRON_SECRET, with-cron-health injects the service client): materializes approved requests and returns day-offs to on_duty; no user picks the guard or the status"
+  },
+  {
+    "file": "app/dashboard/admin/anomalies/closed-store-active-guards/actions.ts",
+    "writer": "bulk_apply_guard_movement",
+    "count": 1,
+    "class": "user-client",
+    "why": "the signed-in admin's client (createClient); the RPC's allowlist refuses a day-off"
+  },
+  {
+    "file": "app/dashboard/admin/anomalies/guards-terminated-detachment/actions.ts",
+    "writer": "bulk_apply_guard_movement",
+    "count": 1,
+    "class": "user-client",
+    "why": "the signed-in admin's client (createClient); the RPC's allowlist refuses a day-off"
+  },
+  {
+    "file": "app/dashboard/admin/anomalies/misfiled-guards/actions.ts",
+    "writer": "bulk_apply_guard_movement",
+    "count": 1,
+    "class": "user-client",
+    "why": "the signed-in admin's client (createClient); the RPC's allowlist refuses a day-off"
+  },
+  {
+    "file": "app/dashboard/admin/deployment/awol-notices/actions.ts",
+    "writer": "employees.update",
+    "count": 1,
+    "class": "verified-system",
+    "why": "service-client update of address / coordinate columns passed as a variable: it never carries status or detachment_id (reviewed); no user picks a status"
+  },
+  {
+    "file": "app/dashboard/admin/deployment/awol-notices/addresses/actions.ts",
+    "writer": "employees.update",
+    "count": 1,
+    "class": "verified-system",
+    "why": "service-client update of address / coordinate columns passed as a variable: it never carries status or detachment_id (reviewed); no user picks a status"
+  },
+  {
+    "file": "app/dashboard/admin/deployment/guard-movement/actions.ts",
+    "writer": "gm_cancel_loan_safely",
+    "count": 1,
+    "class": "user-client",
+    "why": "the signed-in admin's client"
+  },
+  {
+    "file": "app/dashboard/admin/deployment/guard-request/actions.ts",
+    "writer": "materialize_one_request",
+    "count": 1,
+    "class": "user-client",
+    "why": "materializeNow: the signed-in admin's client; the posting proof is written only for a Deployment editor"
+  },
+  {
+    "file": "app/dashboard/admin/human-resources/employees/actions.ts",
+    "writer": "employees.update",
+    "count": 2,
+    "class": "user-client",
+    "why": "the signed-in user's client, RLS \"employees: admin_update\"; the stamp is that user"
+  },
+  {
+    "file": "app/dashboard/admin/human-resources/employees/actions.ts",
+    "writer": "hr_apply_employee_posting",
+    "count": 2,
+    "class": "user-client",
+    "why": "the signed-in HR user's client; the RPC gate is the Deployment section"
+  },
+  {
+    "file": "app/dashboard/admin/human-resources/employees/list/bulk-actions.ts",
+    "writer": "bulk_apply_guard_movement",
+    "count": 1,
+    "class": "user-client",
+    "why": "the signed-in admin's client (createClient); the RPC's allowlist refuses a day-off"
+  },
+  {
+    "file": "lib/employees/bulk-undo-rows.ts",
+    "writer": "bulk_undo_guard_movement_rows",
+    "count": 1,
+    "class": "user-client",
+    "why": "createClient actions (the signed-in admin's client)"
+  },
+  {
+    "file": "lib/geo/geocode-employee.ts",
+    "writer": "employees.update",
+    "count": 2,
+    "class": "verified-system",
+    "why": "geocodeEmployees and geocodeEmployeeIfUnchanged (#2827): service-client updates of a locally built patch of geocode_precision / geocoded_at / latitude / longitude only: they never carry status or detachment_id (reviewed); no user picks a status"
+  },
+  {
+    "file": "lib/guard-requests/status-transitions.ts",
+    "writer": "gm_revert_request_bound",
+    "count": 1,
+    "class": "user-client",
+    "why": "the signed-in admin's client (request cancel / undo)"
+  },
+  {
+    "file": "lib/movements/awol-sweep.ts",
+    "writer": "apply_awol_unverified",
+    "count": 1,
+    "class": "verified-system",
+    "why": "the AWOL sweep cron (service client): sets awol_unverified only, on guards the sweep itself finds; no user picks the guard or the status"
+  },
+  {
+    "file": "lib/movements/file-movement.ts",
+    "writer": "gm_file_movement",
+    "count": 1,
+    "class": "user-client",
+    "why": "the signed-in admin's client (submitMovement)"
+  },
+  {
+    "file": "lib/movements/return-borrowed.ts",
+    "writer": "gm_return_borrowed",
+    "count": 1,
+    "class": "user-client",
+    "why": "the signed-in admin's client"
+  },
+  {
+    "file": "lib/movements/status-transitions.ts",
+    "writer": "gm_review_movement",
+    "count": 4,
+    "class": "user-client",
+    "why": "the signed-in admin's client"
+  },
+  {
+    "file": "lib/movements/status-transitions.ts",
+    "writer": "gm_cancel_loan_safely",
+    "count": 2,
+    "class": "user-client",
+    "why": "the signed-in admin's client"
+  },
+  {
+    "file": "lib/movements/status-transitions.ts",
+    "writer": "gm_revert_movement",
+    "count": 7,
+    "class": "user-client",
+    "why": "the signed-in admin's client"
+  }
+]

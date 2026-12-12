@@ -1,0 +1,11 @@
+[
+  { "input": "\tMakati\t", "expected": "Makati" },
+  { "input": " Pasig \n\u00a0 City ", "expected": "Pasig City" },
+  { "input": "\u3000Cebu\u2028City\ufeff", "expected": "Cebu City" },
+  { "input": "\r\nTaytay,\u2029\u205fRizal\u000b", "expected": "Taytay, Rizal" },
+  { "input": "\u1680\u2000\u200aSan\u202fJuan\f", "expected": "San Juan" },
+  { "input": "A\u0085B", "expected": "A\u0085B" },
+  { "input": "A\u200bB", "expected": "A\u200bB" },
+  { "input": "Para\u00f1aque", "expected": "Para\u00f1aque" },
+  { "input": " \t ", "expected": "" }
+]

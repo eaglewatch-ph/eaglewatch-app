@@ -1,0 +1,220 @@
+name: Queue gate workflow
+
+# ONE always-reporting aggregator for the gated checks on a merge-queue commit (2026-11, merge queue trial).
+#
+# WHY: the gated workflows (migration-replay, embed-probe, datetime-webkit, e2e) are path- or label-conditional, and a
+# required check that never reports blocks a queue group forever. So the queue requires ONE name, `Queue gate`, that
+# always reports:
+#   pull_request  reports `success` on every PR event, unless the PR head is the tip of a gh-readonly-queue/* ref (then it
+#                 fails: a green `Queue gate` must never sit on a queue commit; an unreadable ref list fails too, re-run).
+#                 That tip check closes only the no-edit route. It is NOT a boundary: on pull_request GitHub runs THIS YAML
+#                 from the PR's merge commit, so a PR opened from a queue commit into a side base branch whose copy of this
+#                 file was edited (or of checks.yml / static-guards.yml) never runs the check (README Residual 3: detective
+#                 only, the merge audit refuses a required check on Q that is not a merge_group run; closed only if H1 also pins Queue gate, Typecheck + Vitest and Static guards; owner-accepted until H1, status in the README).
+#                 It exists so the PR carries the required context and can be queued at all (a PR without it is never
+#                 queued: auto-merge waits). PR-level obligations and failed checks stay enforced by `npm run merge` and
+#                 the merge audit.
+#   merge_group   `decide` works out which gated workflows the queue commit owes (scripts/queue-gate-decide.mjs), the
+#                 owed ones run as reusable workflows on the queue commit's sha, and `gate` fails unless every owed job
+#                 succeeded on exactly that sha, every not-owed job was skipped, no member PR head has a failed check
+#                 that is not advisory (the rule `npm run merge` applies), and no stop condition appeared while the
+#                 group ran (scripts/queue-gate-verdict.mjs).
+#   workflow_call ONLY queue-gate-acceptance.yml calls it (inputs base / head / members / e2e / force_all). There is NO
+#                 workflow_dispatch here on purpose: a dispatched run's check would carry the required name `Queue gate`
+#                 on whatever ref it ran at while its callees tested another sha. The caller's job is named `Acceptance`,
+#                 so the nested checks read `Acceptance / Queue gate`, never the required name.
+#
+# TRUST. On `merge_group` GitHub runs the workflow files AT the queue commit, so a queued PR could edit this file (a known
+# residual, guarded by the hard-stop rule on .github/workflows/** and the owner's approval). What it must NOT be able to
+# do is rewrite the SCRIPTS that decide: `decide` and `gate` therefore run scripts/queue-gate-*.mjs and everything they
+# import from a sparse checkout of the DEFAULT BRANCH, never from the queue commit. Only `ci-changed-files.mjs --git
+# BASE HEAD` reads the queue commit, and only as data (paths). An acceptance run (never required) takes its scripts from
+# the workflow's own sha instead, so the PR that introduces them can be proven before it merges.
+#
+# TESTED SHA. `sha = inputs.head || merge_group.head_sha`. On merge_group there are no inputs, so the callees always test
+# the queue commit itself, and each reports the sha it actually checked out (`tested_sha`); the gate fails on a mismatch.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+  workflow_call:
+    inputs:
+      base:
+        description: 'The base sha of the diff that decides what is owed'
+        type: string
+        required: true
+      head:
+        description: 'The sha to test'
+        type: string
+        required: true
+      members:
+        description: 'JSON [{ "pr": 123, "head": "<40 hex>" }]; may be empty'
+        type: string
+        default: '[]'
+      e2e:
+        description: 'Run the E2E suite'
+        type: boolean
+        default: false
+      force_all:
+        description: 'Run replay, embed and webkit whatever the diff (acceptance only)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  decide:
+    # Not on a plain pull_request (the gate reports ok there); an acceptance call is a pull_request event WITH inputs.
+    if: ${{ github.event_name != 'pull_request' || inputs.head != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      replay: ${{ steps.decide.outputs.replay }}
+      embed: ${{ steps.decide.outputs.embed }}
+      webkit: ${{ steps.decide.outputs.webkit }}
+      e2e: ${{ steps.decide.outputs.e2e }}
+      members: ${{ steps.decide.outputs.members }}
+    steps:
+      # The commit under test: DATA only (the path list). Nothing from this checkout is executed. It goes FIRST, into the
+      # workspace root: a checkout runs `git clean -ffdx`, which would delete a `.trusted/` clone made before it.
+      - name: Check out the commit under test
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.head || github.event.merge_group.head_sha }}
+          fetch-depth: 1
+      # TRUSTED scripts: the default branch on merge_group; the workflow's own sha for an acceptance run (never required).
+      - name: Check out the decide scripts (default branch)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.head && github.sha || github.event.repository.default_branch }}
+          path: .trusted
+          sparse-checkout: |
+            scripts/queue-gate-decide.mjs
+            scripts/ci-changed-files.mjs
+            scripts/lib/
+            scripts/pipeline/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MODE: ${{ inputs.head && 'acceptance' || github.event_name }}
+          BASE: ${{ inputs.base || github.event.merge_group.base_sha }}
+          HEAD: ${{ inputs.head || github.event.merge_group.head_sha }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          QUEUE_SHA: ${{ github.event.merge_group.head_sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          MEMBERS: ${{ inputs.members }}
+          E2E: ${{ inputs.e2e }}
+          # Honoured only in acceptance mode (the script ignores it on merge_group).
+          FORCE_ALL: ${{ inputs.force_all }}
+        run: |
+          # The diff needs BASE's tree next to HEAD's. A failed fetch is not fatal: ci-changed-files answers __ALL__.
+          git fetch --no-tags --depth=1 origin "$BASE" || echo "::warning::could not fetch $BASE; the changed-file list will answer __ALL__"
+          node .trusted/scripts/queue-gate-decide.mjs
+
+  replay:
+    needs: decide
+    if: ${{ needs.decide.outputs.replay == 'true' }}
+    # Permissions are a ceiling for the called workflow's jobs: migration-replay.yml asks for actions: read (pass lookup)
+    # and issues: write (its broken-main tripwire / clear).
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    uses: ./.github/workflows/migration-replay.yml
+    with:
+      sha: ${{ inputs.head || github.event.merge_group.head_sha }}
+
+  embed:
+    needs: decide
+    if: ${{ needs.decide.outputs.embed == 'true' }}
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/embed-probe.yml
+    with:
+      sha: ${{ inputs.head || github.event.merge_group.head_sha }}
+
+  webkit:
+    needs: decide
+    if: ${{ needs.decide.outputs.webkit == 'true' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/datetime-webkit.yml
+    with:
+      sha: ${{ inputs.head || github.event.merge_group.head_sha }}
+
+  e2e:
+    needs: decide
+    # Label only (owner decision 2026-11-09): decide answers true for a member labelled run-e2e, or unreadable members.
+    if: ${{ needs.decide.outputs.e2e == 'true' }}
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/e2e.yml
+    with:
+      sha: ${{ inputs.head || github.event.merge_group.head_sha }}
+      force: true
+
+  gate:
+    # THE REQUIRED CHECK NAME. `always()`: it must report whatever the jobs above did, so a failed, cancelled or skipped
+    # dependency is a verdict, not a missing check.
+    name: Queue gate
+    needs: [decide, replay, embed, webkit, e2e]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # On a pull_request it reads the gh-readonly-queue/ refs (contents: read). On merge_group it reads the members' check runs
+    # and statuses and the provenance of their guard statuses (same reads as `npm run merge`), their labels and the open
+    # pipeline-pause / pipeline-rollback issues.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      statuses: read
+      issues: read
+      pull-requests: read
+    steps:
+      # TRUSTED scripts (see the header): the default branch on pull_request and merge_group; the workflow's own sha for an
+      # acceptance run. On a plain pull_request the verdict is "ok" unless the PR head is the tip of a gh-readonly-queue/* ref
+      # (a green `Queue gate` there would stand in for the real merge_group verdict): one sparse checkout and one paged ref read.
+      - name: Check out the verdict scripts (default branch)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.head && github.sha || github.event.repository.default_branch }}
+          sparse-checkout: |
+            scripts/queue-gate-verdict.mjs
+            scripts/lib/
+            scripts/pipeline/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+          MODE: ${{ inputs.head && 'acceptance' || github.event_name }}
+          NEEDS: ${{ toJSON(needs) }}
+          HEAD_SHA: ${{ inputs.head || github.event.merge_group.head_sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MEMBERS: ${{ needs.decide.outputs.members }}
+        run: |
+          # Bootstrap only: the PR that introduces the verdict script has no copy on the default branch to run. Never on
+          # merge_group or acceptance, which fail closed on a missing script.
+          if [ "$MODE" = pull_request ] && [ ! -f scripts/queue-gate-verdict.mjs ]; then
+            echo "::warning::scripts/queue-gate-verdict.mjs is not on the default branch yet; the pull_request route cannot check whether this head is a queue commit."
+            exit 0
+          fi
+          node scripts/queue-gate-verdict.mjs

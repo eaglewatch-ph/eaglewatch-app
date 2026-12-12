@@ -1,0 +1,54 @@
+name: Merge audit self-test
+
+# Proves the post-merge audit (merge-audit.yml) can still READ a merged PR with the
+# token it runs on, on every PR that touches the audit or the code it reads through.
+#
+# Why it exists: from at least 2026-09-10 to 2026-10 every merged PR's audit printed
+# "Could not read PR #N; skipping audit." and passed, so no merge-bypass issue was
+# ever filed. The audit itself only runs AFTER a merge, so a change that blinds it
+# could only ever be noticed after it had landed. This runs the same script, with the
+# same permissions and env, against the most recently merged PR and fails when the
+# audit could not read it (--require-read). Whether that PR was a bypass is beside
+# the point here — no issue is filed from this workflow.
+#
+# Not a merge gate (KNOWN_NON_GATES): it runs only when its paths change.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/merge-audit.yml'
+      - '.github/workflows/merge-audit-selftest.yml'
+      - 'scripts/audit-merged-pr.mjs'
+      - 'scripts/lib/merge-audit.mjs'
+      - 'scripts/lib/checks-read.mjs'
+      - 'scripts/lib/expected-checks.mjs'
+      - 'scripts/lib/merge-freshness.mjs'
+      - 'scripts/pipeline/lib/guard-provenance.mjs'
+  workflow_dispatch:
+
+jobs:
+  selftest:
+    name: Merge audit can read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Identical to merge-audit.yml's audit job, so a pass here means the same reads work there.
+    # Without this block the default token cannot read pull requests at all (#1416).
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Audit the most recently merged PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pr="$(gh pr list --state merged --limit 1 --json number --jq '.[0].number')"
+          echo "Self-test against merged PR #$pr"
+          node scripts/audit-merged-pr.mjs "$pr" --require-read

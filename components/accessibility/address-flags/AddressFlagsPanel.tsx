@@ -1,0 +1,108 @@
+'use client'
+
+// The Address flags panel: two views (open flags / needs an HR check), each a Panel holding a ResponsiveTable (phone cards + a table with the actions
+// pinned right), and one review dialog owned here. Shown on the Accessibility page's
+// "Address flags" tab and on /dashboard/admin/address-flags (the same panel; the second route is for admins whose classification hides Deployment).
+import { useState } from 'react'
+import Link from 'next/link'
+import ResponsiveTable from '@/components/cards/responsive-table'
+import { EmptyState } from '@/components/ui/empty-state'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import type { ManagedOption } from '@/lib/option-lists/types'
+import { cn } from '@/lib/utils'
+import RowMenu, { type RowMenuItem } from '@/components/admin/list/RowMenu'
+import SectionPager from '@/components/admin/list/SectionPager'
+import SectionPanel from '@/components/admin/list/SectionPanel'
+import { profileHref } from '@/app/dashboard/admin/deployment/accessibility/accessibility-columns'
+import { TAP_MD } from '@/lib/ui/tap-target'
+import type { HrAddressRow } from '@/lib/accessibility/address-check/types'
+import { addressFlagsColumns } from './address-flags-columns'
+import AddressRulingDialog from './AddressRulingDialog'
+
+type Section = { label: string; definition: string; emptyBody: string }
+const TAXONOMY: Record<'cases' | 'needs-hr', Section> = {
+  cases: {
+    label: 'Open flags',
+    definition: 'A supervisor flagged the address a guard sent. The old address was put back when it still could be. Rule on each one.',
+    emptyBody: 'No supervisor flag is waiting for an HR ruling.',
+  },
+  'needs-hr': {
+    label: 'Needs an HR check',
+    definition: 'Address updates no supervisor confirmed within 7 days, or that no supervisor can check (no detachment or no supervisor assigned).',
+    emptyBody: 'Every address update has a supervisor who can check it.',
+  },
+}
+
+export default function AddressFlagsPanel(props: {
+  view: 'cases' | 'needs-hr'
+  /** The page of rows to show, already cut from the full list. */
+  rows: HrAddressRow[]
+  total: number
+  page: number
+  perPage: number
+  prevHref: string | null
+  nextHref: string | null
+  casesHref: string
+  needsHrHref: string
+  casesCount: number | null
+  needsHrCount: number | null
+  loadFailed: boolean
+  cityOptions: ManagedOption[]
+  cityDegraded: boolean
+  /** The viewer may open HR profiles: adds "Open profile" / "Copy link" to a row's menu (a profile link must not 404 for someone who cannot see it). */
+  canViewEmployees?: boolean
+}) {
+  const { view, rows, total, page, perPage, prevHref, nextHref, loadFailed, cityOptions, cityDegraded } = props
+  // The dialog holds the row's id and reads the row from the CURRENT page, so a re-read after a refused save shows the fresh address and version (and closes when
+  // the row left the list). One instance for the whole list; closing it closes only this dialog.
+  const [targetId, setTargetId] = useState<string | null>(null)
+  const target = targetId === null ? null : rows.find((r) => r.id === targetId) ?? null
+  const onReview = (r: HrAddressRow) => setTargetId(r.id)
+
+  const section = TAXONOMY[view]
+  const menu = (r: HrAddressRow) => {
+    if (!props.canViewEmployees) return null
+    const items: RowMenuItem[] = [
+      { key: 'profile', label: 'Open profile', href: profileHref(r.employeeId) },
+      { key: 'copy', label: 'Copy link', onSelect: () => { void import('@/components/CopyLinkButton').then((m) => m.copyAppLink(profileHref(r.employeeId), 'Profile link')) } },
+    ]
+    return <RowMenu who={r.guardName ?? r.guardCode ?? 'guard'} items={items} />
+  }
+  const tab = (href: string, label: string, count: number | null, active: boolean) => (
+    <Link
+      href={href}
+      aria-current={active ? 'page' : undefined}
+      className={cn(TAP_MD, 'inline-flex items-center rounded px-3 py-1 font-medium', active ? 'bg-primary text-primary-foreground' : 'text-foreground hover:bg-muted')}
+    >
+      {label}{count !== null ? ` (${count})` : ''}
+    </Link>
+  )
+
+  return (
+    <div className="space-y-4">
+      <nav aria-label="Address flags view" className="inline-flex rounded-md border bg-card p-0.5 text-sm">
+        {tab(props.casesHref, 'Open flags', props.casesCount, view === 'cases')}
+        {tab(props.needsHrHref, 'Needs an HR check', props.needsHrCount, view === 'needs-hr')}
+      </nav>
+      {loadFailed && <LoadFailedAlert what="the address list" />}
+      <SectionPanel title={section.label} count={loadFailed ? undefined : total} definition={section.definition}>
+        {/* A failed read shows the alert above and nothing here: an empty table would say "No rows match" about a list we could not read. */}
+        {!loadFailed && (
+          <>
+            <ResponsiveTable
+              columns={addressFlagsColumns({ onReview, menu })}
+              rows={rows}
+              rowKey={(r) => r.id}
+              cardVariant="list"
+              rowPadClass="py-3"
+              tableMinWidth="1000px"
+              emptyState={<EmptyState kind="nothing-yet" message={section.emptyBody} />}
+            />
+            <SectionPager page={page} perPage={perPage} totalRows={total} prevHref={prevHref} nextHref={nextHref} />
+          </>
+        )}
+      </SectionPanel>
+      <AddressRulingDialog row={target} cityOptions={cityOptions} cityDegraded={cityDegraded} onClose={() => setTargetId(null)} />
+    </div>
+  )
+}

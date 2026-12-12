@@ -1,0 +1,62 @@
+'use client'
+import * as nav from 'next/navigation'
+import { useRouter, useRouter as useNextRouter } from 'next/navigation'
+import { useRef } from 'react'
+import type { AppRouterInstance } from 'next/dist/shared/lib/app-router-context.shared-runtime'
+
+export function Positive(props: { router: any }) {
+  const router = useRouter()
+  const { refresh } = useNextRouter()
+  const alias = router
+  const viaNs = nav.useRouter()
+  const routerRef = useRef(router)
+  const bound = router.refresh.bind(router)
+  const fn = router.refresh
+
+  async function save(repaint: boolean) {
+    try {
+      await go()
+    } catch {
+      if (repaint) router.refresh()
+    }
+    useRouter().refresh()
+    alias.refresh()
+    viaNs.refresh()
+    routerRef.current.refresh()
+    refresh()
+    bound()
+    fn()
+    router?.refresh()
+    router['refresh']()
+    router.refresh(
+    )
+    props.router.refresh()
+  }
+  const onClick = router.refresh
+  setTimeout(router.refresh, 100)
+  go().then(router.refresh)
+  return <button onClick={router.refresh}>x</button>
+}
+
+export function FromParam(router: any, typed: AppRouterInstance) {
+  router.refresh()
+  typed.refresh()
+}
+
+export function AliasAsValue() {
+  const { refresh } = useRouter()
+  const again = useRouter().refresh
+  setTimeout(refresh, 0)
+  go().then(refresh)
+  return <button onClick={again}>x</button>
+}
+
+export function Wrapped() {
+  const router = useRouter()
+  setTimeout(router.refresh.bind(router), 100)
+  const a = <button onClick={router.refresh as () => void} />
+  setTimeout(router.refresh!, 0)
+  const c = <button onClick={(router.refresh)} />
+  router.refresh.call(router)
+  return [a, c]
+}

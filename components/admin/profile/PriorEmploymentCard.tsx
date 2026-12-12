@@ -1,0 +1,60 @@
+// components/admin/profile/PriorEmploymentCard.tsx
+// Display-only "Previous Employment (outside Eagle Watch)" card body for the
+// guard profile's Employment tab (spec §4). CRUD lives on the edit form.
+'use client'
+
+import Link from 'next/link'
+import { Pencil } from 'lucide-react'
+import { outsideDaysFromRows, type PriorEmploymentRow } from '@/lib/experience/prior'
+import { DAYS_PER_YEAR, OUTSIDE_YEARS_DISPLAY_MIN } from '@/lib/experience/constants'
+import PriorEmploymentRowView from './PriorEmploymentRowView'
+import { cn } from '@/lib/utils'
+import { TAP_MD } from '@/lib/ui/tap-target'
+
+export default function PriorEmploymentCard({
+  rows, employeeId, canEdit,
+}: {
+  rows: PriorEmploymentRow[]
+  employeeId: string
+  canEdit: boolean
+}) {
+  const outsideYears = outsideDaysFromRows(rows) / DAYS_PER_YEAR
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        {outsideYears >= OUTSIDE_YEARS_DISPLAY_MIN ? (
+          <p className="text-xs text-gray-600">
+            Counted outside experience: <strong className="text-gray-900">+{outsideYears.toFixed(1)} yrs</strong>
+          </p>
+        ) : (
+          <span />
+        )}
+        {canEdit && (
+          <Link
+            href={`/dashboard/admin/human-resources/employees/${employeeId}/edit#prior-employment`}
+            className={cn('inline-flex items-center gap-1 text-xs text-blue-600 hover:underline', TAP_MD)}
+          >
+            <Pencil className="h-3 w-3" aria-hidden="true" />
+            {rows.length > 0 ? 'Edit' : 'Add'}
+          </Link>
+        )}
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="text-sm text-gray-500">No previous employment on file.</p>
+      ) : (
+        <ul className="space-y-2">
+          {rows.map((r) => (
+            <li key={r.id} className="rounded border border-gray-200 p-3 text-sm">
+              <PriorEmploymentRowView row={r} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-[11px] text-gray-400">
+        Overlaps among these rows are merged; overlaps with Eagle Watch service are not clipped.
+      </p>
+    </div>
+  )
+}

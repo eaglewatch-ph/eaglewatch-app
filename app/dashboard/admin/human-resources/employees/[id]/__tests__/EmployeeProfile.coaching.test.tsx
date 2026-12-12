@@ -1,0 +1,111 @@
+import React from 'react'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
+import { render, screen, cleanup } from '@testing-library/react'
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/dashboard/admin/human-resources/employees/e1',
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}))
+vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
+vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({}) }))
+vi.mock('@/components/quick-file/use-quick-file', () => ({ useQuickFile: () => ({ open: vi.fn() }) }))
+// The seam under test is EmployeeProfile's forward of `coachingHref`: capture what the header card is given.
+vi.mock('@/components/admin/profile/ProfileHeaderCard', () => ({
+  default: (p: { coachingHref?: string | null; ciCoachingHref?: string | null }) => <div data-testid="header" data-coaching={p.coachingHref === undefined ? 'undefined' : String(p.coachingHref)} data-ci={p.ciCoachingHref === undefined ? 'undefined' : String(p.ciCoachingHref)} />,
+}))
+vi.mock('../EmployeeSearchBar', () => ({ default: () => null }))
+
+import EmployeeProfile from '../EmployeeProfile'
+import { TooltipProvider } from '@/components/ui/tooltip'
+
+beforeEach(() => {
+  window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false, onchange: null })) as never
+})
+afterEach(cleanup)
+
+const HREF = '/dashboard/reports/securityassistant/uir/guards/e1/history#ai-coaching'
+const emp = (type: string) => ({ id: 'e1', full_name: 'Manorek Reyes', employee_type: type, status: 'on_duty', guard_code: 'G1' }) as never
+const renderIt = (type: string, coachingHref?: string | null) =>
+  render(
+    <TooltipProvider><EmployeeProfile
+      employee={emp(type)} detachmentName="Det 1" dependents={[]} contacts={[]} employmentHistory={[]}
+      lastReport={null as never} today="2026-11-03" nowMs={Date.UTC(2026, 10, 3)}
+      {...(coachingHref === undefined ? {} : { coachingHref })}
+    /></TooltipProvider>,
+  )
+const given = () => screen.getByTestId('header').getAttribute('data-coaching')
+
+// MUTATION: forward `coachingHref` unconditionally (drop the guard-only check) -> the non-guard test goes red;
+//           drop the forward (always null) -> the guard test goes red.
+describe('EmployeeProfile forwards the UIR AI coaching href', () => {
+  it('a guard gets the href the page computed', () => {
+    renderIt('guard', HREF)
+    expect(given()).toBe(HREF)
+  })
+  it.each(['supervisor', 'sa', 'admin'])('a %s never gets it, even if a href is passed', (type) => {
+    renderIt(type, HREF)
+    expect(given()).toBe('null')
+  })
+  it('a guard with no href (page said the viewer is not in the audience) gets null', () => {
+    renderIt('guard', null)
+    expect(given()).toBe('null')
+    cleanup()
+    renderIt('guard')
+    expect(given()).toBe('null')
+  })
+})
+
+const CI_HREF = '/dashboard/reports/securityassistant/critical-incident/stats/sa/e1/coaching'
+const renderCi = (type: string, ciCoachingHref?: string | null) =>
+  render(
+    <TooltipProvider><EmployeeProfile
+      employee={emp(type)} detachmentName="Det 1" dependents={[]} contacts={[]} employmentHistory={[]}
+      lastReport={null as never} today="2026-11-03" nowMs={Date.UTC(2026, 10, 3)}
+      {...(ciCoachingHref === undefined ? {} : { ciCoachingHref })}
+    /></TooltipProvider>,
+  )
+const givenCi = () => screen.getByTestId('header').getAttribute('data-ci')
+
+// MUTATION: forward `ciCoachingHref` unconditionally (drop the SA-only check) -> the non-SA test goes red;
+//           drop the forward (always null) -> the SA test goes red.
+describe('EmployeeProfile forwards the CI AI coaching href (SA only)', () => {
+  it('an SA gets the href the page computed', () => {
+    renderCi('sa', CI_HREF)
+    expect(givenCi()).toBe(CI_HREF)
+  })
+  it.each(['guard', 'supervisor', 'admin'])('a %s never gets it, even if a href is passed', (type) => {
+    renderCi(type, CI_HREF)
+    expect(givenCi()).toBe('null')
+  })
+  it('an SA with no href (viewer not in the audience) gets null', () => {
+    renderCi('sa', null)
+    expect(givenCi()).toBe('null')
+    cleanup()
+    renderCi('sa')
+    expect(givenCi()).toBe('null')
+  })
+})
+
+// Catches: a failed tag read on the profile's Non-Conforming Tags card reading "No non-conforming tags on file", which tells HR the guard is clean.
+// MUTATION: drop the `nonConformingTagsFailed` forward into the card -> the alert test goes red.
+describe('EmployeeProfile Non-Conforming Tags card', () => {
+  const renderTags = (extra: Record<string, unknown>) =>
+    render(
+      <TooltipProvider><EmployeeProfile
+        employee={emp('guard')} detachmentName="Det 1" dependents={[]} contacts={[]} employmentHistory={[]}
+        lastReport={null as never} today="2026-11-03" nowMs={Date.UTC(2026, 10, 3)}
+        {...extra}
+      /></TooltipProvider>,
+    )
+  it('a failed tag read shows the Retry alert, never "No non-conforming tags on file."', () => {
+    renderTags({ nonConformingTagsFailed: true })
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load this guard's non-conforming tags")
+    expect(screen.queryByText(/No non-conforming tags on file/)).toBeNull()
+  })
+  it('a guard with no tags still reads "No non-conforming tags on file."', () => {
+    renderTags({})
+    expect(screen.getByText(/No non-conforming tags on file/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})

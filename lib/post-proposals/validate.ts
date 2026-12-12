@@ -1,0 +1,122 @@
+// lib/post-proposals/validate.ts — client-safe structural validation of a
+// proposal's items, run against the live table before submit/approve.
+import { applyItemsToPosts } from './apply-preview'
+import { WEEKDAYS, type LivePost, type ProposalItem, type ProposalOp, type Weekday } from './types'
+import { validateTemporaryPostFields } from '@/lib/detachment-posts/validate-fields'
+
+export type ValidationIssue = { clientKey: string | null; field: string | null; message: string }
+
+const WEEKDAY_SET = new Set<string>(WEEKDAYS)
+
+/**
+ * Deviation #1 nullability (see types.ts): on an `update` item, `null` on
+ * post_code/post_name/days_active/shift_filter/post_type means "unchanged"
+ * and is legitimate — NOT an error. On a `create` item there is no live post
+ * to fall back to, so `null` there is exactly as invalid as an empty string.
+ * Only an *explicit* blank (non-null, empty/whitespace) string is ever an
+ * error on an update.
+ */
+function isEmptyField(op: ProposalOp, value: string | null): boolean {
+  if (value == null) return op === 'create'
+  return value.trim() === ''
+}
+function isEmptyDays(op: ProposalOp, days: Weekday[] | null): boolean {
+  if (days == null) return op === 'create'
+  return days.length === 0
+}
+
+export function validateProposal(live: LivePost[], items: ProposalItem[]): ValidationIssue[] {
+  const issues: ValidationIssue[] = []
+
+  // --- Per-item rules -------------------------------------------------
+  for (const item of items) {
+    if (item.op === 'create' || item.op === 'update') {
+      if (isEmptyField(item.op, item.post_code)) {
+        issues.push({ clientKey: item.clientKey, field: 'post_code', message: 'Post code is required.' })
+      }
+      if (isEmptyField(item.op, item.post_name)) {
+        issues.push({ clientKey: item.clientKey, field: 'post_name', message: 'Post name is required.' })
+      }
+      if (isEmptyDays(item.op, item.days_active)) {
+        issues.push({ clientKey: item.clientKey, field: 'days_active', message: 'Select at least one day.' })
+      } else if (item.days_active != null && item.days_active.some(d => !WEEKDAY_SET.has(d))) {
+        issues.push({ clientKey: item.clientKey, field: 'days_active', message: 'Days active contains an invalid day.' })
+      }
+    }
+
+    if (item.op === 'update' || item.op === 'deactivate') {
+      if (!item.post_id || !live.some(p => p.id === item.post_id)) {
+        issues.push({ clientKey: item.clientKey, field: 'post_id', message: 'This post no longer exists on the live table.' })
+      }
+    }
+
+    if (item.op === 'deactivate' && (!item.note || item.note.trim() === '')) {
+      issues.push({ clientKey: item.clientKey, field: 'note', message: 'A reason is required to deactivate a post.' })
+    }
+
+    // Half-filled duty-window pairs — both directions, both shifts.
+    if (!!item.ds_start !== !!item.ds_end) {
+      issues.push({ clientKey: item.clientKey, field: 'ds_start', message: 'Day-shift start and end must both be set, or both left blank.' })
+    }
+    if (!!item.ns_start !== !!item.ns_end) {
+      issues.push({ clientKey: item.clientKey, field: 'ns_start', message: 'Night-shift start and end must both be set, or both left blank.' })
+    }
+  }
+
+  // --- Table-level rules, against the after-apply table ---------------
+  // (the after table already includes creates, so this covers "duplicate
+  // across the after-apply table plus creates" in one pass.)
+  const after = applyItemsToPosts(live, items).filter(p => p.is_active)
+
+  const codeSeen = new Set<string>()
+  for (const p of after) {
+    // A create item with a null/blank post_code is already flagged above by
+    // isEmptyField — skip it here rather than crash on it.
+    const key = (p.post_code ?? '').trim().toLowerCase()
+    if (!key) continue
+    if (codeSeen.has(key)) {
+      issues.push({ clientKey: p.fromItem?.clientKey ?? null, field: 'post_code', message: `Duplicate post code "${p.post_code}".` })
+    } else {
+      codeSeen.add(key)
+    }
+  }
+
+  const dcs = after.filter(p => p.command_role === 'dc')
+  const adcs = after.filter(p => p.command_role === 'adc')
+  if (dcs.length > 1) {
+    issues.push({ clientKey: null, field: 'command_role', message: `More than one Detachment Commander post (${dcs.length}).` })
+  }
+  if (adcs.length > 1) {
+    issues.push({ clientKey: null, field: 'command_role', message: `More than one Assistant Detachment Commander post (${adcs.length}).` })
+  }
+
+  for (const p of after) {
+    if (p.command_role === 'dc' && !(p.post_type === 'permanent' && p.shift_filter === 'DS')) {
+      issues.push({ clientKey: p.fromItem?.clientKey ?? null, field: 'command_role', message: 'The Detachment Commander post must be permanent day-shift.' })
+    }
+    if (p.command_role === 'adc' && !(p.post_type === 'permanent' && p.shift_filter === 'NS')) {
+      issues.push({ clientKey: p.fromItem?.clientKey ?? null, field: 'command_role', message: 'The Assistant Detachment Commander post must be permanent night-shift.' })
+    }
+  }
+
+  // A TEMPORARY post must carry every scheduling field explicitly — same
+  // rule the Add-post forms + createDetachmentPost enforce
+  // (lib/detachment-posts/validate-fields.ts). The approve RPC
+  // (apply_post_proposal, supabase/migrations/20260915100100_post_proposal_rpcs.sql)
+  // writes ds_start/ds_end/ns_start/ns_end straight from the item (create) or
+  // unconditionally (update) with no server-side default, so an unvalidated
+  // item creating/updating a post INTO temporary with a missing shift/days/
+  // hours approves straight into the same "both hour fields null" row the
+  // old Add-post form used to produce. Only posts a proposal item actually
+  // TOUCHED are checked (`fromItem` non-null) — an already-live temporary
+  // post nobody proposed changes to is out of scope for this proposal.
+  for (const p of after) {
+    if (!p.fromItem) continue
+    const fieldsCheck = validateTemporaryPostFields(p)
+    if (!fieldsCheck.ok) {
+      issues.push({ clientKey: p.fromItem.clientKey, field: 'post_type', message: fieldsCheck.error })
+    }
+  }
+
+  return issues
+}

@@ -1,0 +1,16 @@
+// Planted drift: every rule fires on a known number of sites. E1 4, E2 12, E3 2, E4 3.
+export function Positive({ ok, kind }: { ok: boolean; kind: string }) {
+  const a = 'text-[10px] font-medium'                                  // E1 (1)
+  const b = 'md:text-[0.6rem] hover:text-[9px]'                        // E1 (2)
+  const c = cn('px-2', ok ? 'text-gray-500' : 'text-[11px]')           // E2 (1) + E1 (1)
+  const d = `border-slate-200 ${kind} bg-zinc-50/80`                   // E2 (2): a template literal
+  const e = 'divide-neutral-100 [&>td]:text-stone-700 ring-gray-300'   // E2 (3)
+  const f = 'placeholder-gray-400'                                     // E2 (1)
+  const f2 = 'border-l-gray-300 md:border-t-zinc-500 ring-offset-slate-200' // E2 (3): side / axis / ring-offset forms
+  const g = 'bg-blue-600 text-white hover:bg-blue-600/90'              // E3 (2)
+  const h = 'rounded-full bg-green-100 px-2 text-xs text-green-800'    // E4 (1)
+  const i = `inline-flex rounded-full bg-red-50 text-red-700 ${kind}`  // E4 (1): template expression
+  const j = cn('rounded-full', ok && 'bg-amber-100 text-amber-800')    // not one string: NOT E4
+  const k = ['rounded-full bg-sky-100 text-sky-700']                   // E4 (1)
+  return <span className="rounded-full bg-gray-100 text-gray-500">x</span> // E2 (2): bg-gray-100, text-gray-500
+}

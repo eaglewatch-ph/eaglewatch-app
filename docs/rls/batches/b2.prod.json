@@ -1,0 +1,4821 @@
+{
+ "taken_at": "2026-10-29T08:31:50.918655+00:00",
+ "server_version": "17.6",
+ "policies": [
+  {
+   "schema": "public",
+   "table": "augmentation_reports",
+   "name": "aug: admin update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "augmentation_reports",
+   "name": "aug: insert own",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (submitted_by = ( SELECT auth.uid() AS uid)) AND (review_status = 'pending'::text) AND (idof_entry_id IS NULL) AND (reviewer_id IS NULL) AND (reviewed_at IS NULL) AND (reviewer_notes IS NULL) AND (completed_at IS NULL) AND (completed_by IS NULL) AND ((( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]) OR ((( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['supervisor'::text]) AND (EXISTS ( SELECT 1\n   FROM (detachment_supervisors ds\n     JOIN employees e ON ((e.id = ds.employee_id)))\n  WHERE ((ds.detachment_id = augmentation_reports.detachment_id) AND ((e.user_id = ( SELECT auth.uid() AS uid)) OR (( SELECT auth.uid() AS uid) = ANY (e.linked_user_ids)))))))))"
+  },
+  {
+   "schema": "public",
+   "table": "augmentation_reports",
+   "name": "aug: read scoped",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND ((submitted_by = ( SELECT auth.uid() AS uid)) OR (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]) OR ((( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['supervisor'::text]) AND (EXISTS ( SELECT 1\n   FROM (detachment_supervisors ds\n     JOIN employees e ON ((e.id = ds.employee_id)))\n  WHERE ((ds.detachment_id = augmentation_reports.detachment_id) AND (e.user_id = ( SELECT auth.uid() AS uid))))))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "branch_guard_slots",
+   "name": "branch_guard_slots_admin_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "branch_guard_slots",
+   "name": "branch_guard_slots_admin_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))"
+  },
+  {
+   "schema": "public",
+   "table": "branch_guard_slots",
+   "name": "branch_guard_slots_admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))"
+  },
+  {
+   "schema": "public",
+   "table": "branch_guard_slots",
+   "name": "branch_guard_slots_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "branch_guard_slots",
+   "name": "branch_guard_slots_sa_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND ((EXISTS ( SELECT 1\n   FROM (((detachment_supervisors ds\n     JOIN employees e ON ((e.id = ds.employee_id)))\n     JOIN detachments asg_d ON ((asg_d.id = ds.detachment_id)))\n     JOIN detachments tgt_d ON ((tgt_d.id = branch_guard_slots.detachment_id)))\n  WHERE ((ds.\"position\" = 'Security Assistant'::text) AND ((e.user_id = ( SELECT auth.uid() AS uid)) OR (( SELECT auth.uid() AS uid) = ANY (e.linked_user_ids))) AND (asg_d.client_id = tgt_d.client_id)))) OR (EXISTS ( SELECT 1\n   FROM detachments hd\n  WHERE ((hd.id = branch_guard_slots.detachment_id) AND (hd.client_id IN ( SELECT sa_head_client_ids() AS sa_head_client_ids)))))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "branch_guard_slots",
+   "name": "branch_guard_slots_sa_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND ((EXISTS ( SELECT 1\n   FROM (((detachment_supervisors ds\n     JOIN employees e ON ((e.id = ds.employee_id)))\n     JOIN detachments asg_d ON ((asg_d.id = ds.detachment_id)))\n     JOIN detachments tgt_d ON ((tgt_d.id = branch_guard_slots.detachment_id)))\n  WHERE ((ds.\"position\" = 'Security Assistant'::text) AND ((e.user_id = ( SELECT auth.uid() AS uid)) OR (( SELECT auth.uid() AS uid) = ANY (e.linked_user_ids))) AND (asg_d.client_id = tgt_d.client_id)))) OR (EXISTS ( SELECT 1\n   FROM detachments hd\n  WHERE ((hd.id = branch_guard_slots.detachment_id) AND (hd.client_id IN ( SELECT sa_head_client_ids() AS sa_head_client_ids)))))))"
+  },
+  {
+   "schema": "public",
+   "table": "branch_guard_slots",
+   "name": "branch_guard_slots_sa_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND ((EXISTS ( SELECT 1\n   FROM (((detachment_supervisors ds\n     JOIN employees e ON ((e.id = ds.employee_id)))\n     JOIN detachments asg_d ON ((asg_d.id = ds.detachment_id)))\n     JOIN detachments tgt_d ON ((tgt_d.id = branch_guard_slots.detachment_id)))\n  WHERE ((ds.\"position\" = 'Security Assistant'::text) AND ((e.user_id = ( SELECT auth.uid() AS uid)) OR (( SELECT auth.uid() AS uid) = ANY (e.linked_user_ids))) AND (asg_d.client_id = tgt_d.client_id)))) OR (EXISTS ( SELECT 1\n   FROM detachments hd\n  WHERE ((hd.id = branch_guard_slots.detachment_id) AND (hd.client_id IN ( SELECT sa_head_client_ids() AS sa_head_client_ids)))))))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND ((EXISTS ( SELECT 1\n   FROM (((detachment_supervisors ds\n     JOIN employees e ON ((e.id = ds.employee_id)))\n     JOIN detachments asg_d ON ((asg_d.id = ds.detachment_id)))\n     JOIN detachments tgt_d ON ((tgt_d.id = branch_guard_slots.detachment_id)))\n  WHERE ((ds.\"position\" = 'Security Assistant'::text) AND ((e.user_id = ( SELECT auth.uid() AS uid)) OR (( SELECT auth.uid() AS uid) = ANY (e.linked_user_ids))) AND (asg_d.client_id = tgt_d.client_id)))) OR (EXISTS ( SELECT 1\n   FROM detachments hd\n  WHERE ((hd.id = branch_guard_slots.detachment_id) AND (hd.client_id IN ( SELECT sa_head_client_ids() AS sa_head_client_ids)))))))"
+  },
+  {
+   "schema": "public",
+   "table": "clients",
+   "name": "clients: admin_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "clients",
+   "name": "clients: admin_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "clients",
+   "name": "clients: admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "clients",
+   "name": "clients: authenticated read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "ddo_bulk_runs",
+   "name": "ddo_bulk_runs_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text]))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "ddo_bulk_runs",
+   "name": "ddo_bulk_runs_write",
+   "cmd": "ALL",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text]))))",
+   "check": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text]))))"
+  },
+  {
+   "schema": "public",
+   "table": "ddo_regen_requests",
+   "name": "ddo_regen_requests_admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text]))))",
+   "check": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text]))))"
+  },
+  {
+   "schema": "public",
+   "table": "ddo_regen_requests",
+   "name": "ddo_regen_requests_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "((requested_by = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles && ARRAY['admin'::text, 'supervisor'::text])))))"
+  },
+  {
+   "schema": "public",
+   "table": "ddo_regen_requests",
+   "name": "ddo_regen_requests_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles && ARRAY['admin'::text, 'supervisor'::text]))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "demand_snapshots",
+   "name": "demand_snapshots: admin/supervisor write",
+   "cmd": "ALL",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) && ARRAY['admin'::text, 'supervisor'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) && ARRAY['admin'::text, 'supervisor'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_dar_hours_history",
+   "name": "detachment_dar_hours_history_admin_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text])))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_ddos",
+   "name": "detachment_ddos_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles && ARRAY['admin'::text, 'supervisor'::text]))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_ddos",
+   "name": "detachment_ddos_write",
+   "cmd": "ALL",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text]))))",
+   "check": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text]))))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_post_proposal_items",
+   "name": "post_proposal_items_admin_all",
+   "cmd": "ALL",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_post_proposal_items",
+   "name": "post_proposal_items_supervisor_select",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM detachment_post_proposals p\n  WHERE ((p.id = detachment_post_proposal_items.proposal_id) AND ((p.detachment_id IS NULL) OR is_inspection_supervisor(p.detachment_id)))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_post_proposal_items",
+   "name": "post_proposal_items_supervisor_write",
+   "cmd": "ALL",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM detachment_post_proposals p\n  WHERE ((p.id = detachment_post_proposal_items.proposal_id) AND (p.status = 'draft'::text) AND (p.detachment_id IS NOT NULL) AND is_inspection_supervisor(p.detachment_id))))",
+   "check": "(EXISTS ( SELECT 1\n   FROM detachment_post_proposals p\n  WHERE ((p.id = detachment_post_proposal_items.proposal_id) AND (p.status = 'draft'::text) AND (p.detachment_id IS NOT NULL) AND is_inspection_supervisor(p.detachment_id))))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_post_proposals",
+   "name": "post_proposals_admin_all",
+   "cmd": "ALL",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_post_proposals",
+   "name": "post_proposals_supervisor_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (detachment_id IS NOT NULL) AND is_inspection_supervisor(detachment_id) AND (proposed_by = ( SELECT auth.uid() AS uid)) AND (status = 'draft'::text))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_post_proposals",
+   "name": "post_proposals_supervisor_select",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND ((detachment_id IS NULL) OR is_inspection_supervisor(detachment_id)))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_post_proposals",
+   "name": "post_proposals_supervisor_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (detachment_id IS NOT NULL) AND is_inspection_supervisor(detachment_id) AND (status = ANY (ARRAY['draft'::text, 'submitted'::text])))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (detachment_id IS NOT NULL) AND is_inspection_supervisor(detachment_id))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_posts",
+   "name": "detachment_posts_admin_all",
+   "cmd": "ALL",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_posts",
+   "name": "detachment_posts_select_scoped",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND ((( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]) OR (EXISTS ( SELECT 1\n   FROM (detachment_supervisors ds\n     JOIN employees e ON ((ds.employee_id = e.id)))\n  WHERE ((ds.detachment_id = detachment_posts.detachment_id) AND ((e.user_id = ( SELECT auth.uid() AS uid)) OR (( SELECT auth.uid() AS uid) = ANY (e.linked_user_ids)))))) OR is_inspection_supervisor(detachment_id)))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_roster_snapshots",
+   "name": "drs_select_auth",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_roster_snapshots",
+   "name": "drs_write_admin",
+   "cmd": "ALL",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_shift_audit",
+   "name": "admin_select",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "public"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles)))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_shift_change_requests",
+   "name": "admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_shift_change_requests",
+   "name": "sa_or_admin_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (requested_by = ( SELECT auth.uid() AS uid)) AND ((EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))) OR (EXISTS ( SELECT 1\n   FROM (((detachment_supervisors ds\n     JOIN employees e ON ((e.id = ds.employee_id)))\n     JOIN detachments asg_d ON ((asg_d.id = ds.detachment_id)))\n     JOIN detachments tgt_d ON ((tgt_d.id = detachment_shift_change_requests.detachment_id)))\n  WHERE ((ds.\"position\" = 'Security Assistant'::text) AND ((e.user_id = ( SELECT auth.uid() AS uid)) OR (( SELECT auth.uid() AS uid) = ANY (e.linked_user_ids))) AND (asg_d.client_id = tgt_d.client_id)))) OR (EXISTS ( SELECT 1\n   FROM detachments hd\n  WHERE ((hd.id = detachment_shift_change_requests.detachment_id) AND (hd.client_id IN ( SELECT sa_head_client_ids() AS sa_head_client_ids)))))))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_shift_change_requests",
+   "name": "sa_or_admin_select",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND ((requested_by = ( SELECT auth.uid() AS uid)) OR (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles)))))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisor_allowance",
+   "name": "dsa: admin write",
+   "cmd": "ALL",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisor_allowance",
+   "name": "dsa: authenticated read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisor_allowance_audit",
+   "name": "dsa_audit: admin read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisors",
+   "name": "detachment_supervisors: admin_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisors",
+   "name": "detachment_supervisors: admin_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisors",
+   "name": "detachment_supervisors: admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisors",
+   "name": "detachment_supervisors: authenticated read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachments",
+   "name": "detachments: admin_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachments",
+   "name": "detachments: admin_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "detachments",
+   "name": "detachments: admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "detachments",
+   "name": "detachments: authenticated read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "detachments",
+   "name": "detachments: sa_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (client_id IN ( SELECT sa_supervised_client_ids() AS sa_supervised_client_ids)))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (client_id IN ( SELECT sa_supervised_client_ids() AS sa_supervised_client_ids)))"
+  },
+  {
+   "schema": "public",
+   "table": "doc201_detachment_targets",
+   "name": "doc201_detachment_targets_admin_all",
+   "cmd": "ALL",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT p.roles\n   FROM profiles p\n  WHERE (p.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT p.roles\n   FROM profiles p\n  WHERE (p.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_audit",
+   "name": "guard_movement_audit: admin select",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_reports",
+   "name": "gmv: admin delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_reports",
+   "name": "gmv: admin update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_reports",
+   "name": "gmv: insert own",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (submitted_by = ( SELECT auth.uid() AS uid)))"
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_reports",
+   "name": "gmv: read scoped",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND ((submitted_by = ( SELECT auth.uid() AS uid)) OR (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]) OR ((( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['supervisor'::text]) AND (EXISTS ( SELECT 1\n   FROM (detachment_supervisors ds\n     JOIN employees e ON ((e.id = ds.employee_id)))\n  WHERE ((ds.detachment_id = guard_movement_reports.detachment_id) AND (e.user_id = ( SELECT auth.uid() AS uid))))))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_transition_audit",
+   "name": "gmta_admin_supervisor_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND ((EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.roles && ARRAY['admin'::text, 'supervisor'::text])))) AND ((actor_id IS NULL) OR (actor_id = ( SELECT auth.uid() AS uid)))))"
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_transition_audit",
+   "name": "gmta_admin_supervisor_select",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.roles && ARRAY['admin'::text, 'supervisor'::text])))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_transition_audit",
+   "name": "gmta_no_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND false)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_transition_audit",
+   "name": "gmta_no_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND false)",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND false)"
+  },
+  {
+   "schema": "public",
+   "table": "guard_request_access_log",
+   "name": "admin_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.roles @> ARRAY['admin'::text])))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "guard_request_access_log",
+   "name": "self_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (viewer_id = ( SELECT auth.uid() AS uid)))"
+  },
+  {
+   "schema": "public",
+   "table": "guard_requests",
+   "name": "admin_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text])))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "guard_requests",
+   "name": "scoped_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (filing_supervisor_id = ( SELECT auth.uid() AS uid)))"
+  },
+  {
+   "schema": "public",
+   "table": "guard_requests",
+   "name": "scoped_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND ((EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.roles @> ARRAY['admin'::text])))) OR (filing_supervisor_id = ( SELECT auth.uid() AS uid)) OR (EXISTS ( SELECT 1\n   FROM (detachment_supervisors ds\n     JOIN employees e ON ((e.id = ds.employee_id)))\n  WHERE ((ds.detachment_id = guard_requests.detachment_id) AND ((e.user_id = ( SELECT auth.uid() AS uid)) OR (e.linked_user_ids @> ARRAY[( SELECT auth.uid() AS uid)]))))) OR (EXISTS ( SELECT 1\n   FROM employees e\n  WHERE ((e.id = guard_requests.subject_guard_id) AND ((e.user_id = ( SELECT auth.uid() AS uid)) OR (e.linked_user_ids @> ARRAY[( SELECT auth.uid() AS uid)])))))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "guard_requests",
+   "name": "scoped_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND ((EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text])))) OR (filing_supervisor_id = ( SELECT auth.uid() AS uid))))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND ((EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND (profiles.roles @> ARRAY['admin'::text])))) OR (filing_supervisor_id = ( SELECT auth.uid() AS uid))))"
+  },
+  {
+   "schema": "public",
+   "table": "guard_slot_history",
+   "name": "Admins can insert guard slot history",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))"
+  },
+  {
+   "schema": "public",
+   "table": "guard_slot_history",
+   "name": "Authenticated users can read guard slot history",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "guard_slot_history",
+   "name": "guard_slot_history_sa_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND ((EXISTS ( SELECT 1\n   FROM (((detachment_supervisors ds\n     JOIN employees e ON ((e.id = ds.employee_id)))\n     JOIN detachments asg_d ON ((asg_d.id = ds.detachment_id)))\n     JOIN detachments tgt_d ON ((tgt_d.id = guard_slot_history.detachment_id)))\n  WHERE ((ds.\"position\" = 'Security Assistant'::text) AND ((e.user_id = ( SELECT auth.uid() AS uid)) OR (( SELECT auth.uid() AS uid) = ANY (e.linked_user_ids))) AND (asg_d.client_id = tgt_d.client_id)))) OR (EXISTS ( SELECT 1\n   FROM detachments hd\n  WHERE ((hd.id = guard_slot_history.detachment_id) AND (hd.client_id IN ( SELECT sa_head_client_ids() AS sa_head_client_ids)))))))"
+  },
+  {
+   "schema": "public",
+   "table": "idof_entries",
+   "name": "idof_admin_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "idof_entries",
+   "name": "idof_admin_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))"
+  },
+  {
+   "schema": "public",
+   "table": "idof_entries",
+   "name": "idof_admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))"
+  },
+  {
+   "schema": "public",
+   "table": "idof_entries",
+   "name": "idof_read_all",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "idof_import_aliases",
+   "name": "idof_import_aliases_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.roles && ARRAY['admin'::text]))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "idof_import_runs",
+   "name": "idof_import_runs_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.roles && ARRAY['admin'::text]))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "mcdo_store_imports",
+   "name": "mcdo_store_imports_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.roles && ARRAY['admin'::text]))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "roster_drafts",
+   "name": "roster_drafts_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.roles && ARRAY['admin'::text])))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "roster_drafts",
+   "name": "roster_drafts_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.roles && ARRAY['admin'::text])))))"
+  },
+  {
+   "schema": "public",
+   "table": "roster_drafts",
+   "name": "roster_drafts_select",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "( SELECT is_active_user() AS is_active_user)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "roster_drafts",
+   "name": "roster_drafts_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND (p.roles && ARRAY['admin'::text])))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "sa_store_assignments",
+   "name": "sa_assignments: admin_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "sa_store_assignments",
+   "name": "sa_assignments: admin_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "sa_store_assignments",
+   "name": "sa_assignments: admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "sa_store_assignments",
+   "name": "sa_assignments: authenticated read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "store_types",
+   "name": "store_types: admin_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "store_types",
+   "name": "store_types: admin_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "store_types",
+   "name": "store_types: admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "store_types",
+   "name": "store_types: authenticated read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "stores",
+   "name": "stores: admin_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "stores",
+   "name": "stores: admin_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "stores",
+   "name": "stores: admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) @> ARRAY['admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "stores",
+   "name": "stores: authenticated read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "temp_out_guards",
+   "name": "temp_out_admin_delete",
+   "cmd": "DELETE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "temp_out_guards",
+   "name": "temp_out_admin_insert",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))"
+  },
+  {
+   "schema": "public",
+   "table": "temp_out_guards",
+   "name": "temp_out_admin_update",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = ( SELECT auth.uid() AS uid)) AND ('admin'::text = ANY (profiles.roles))))))"
+  },
+  {
+   "schema": "public",
+   "table": "temp_out_guards",
+   "name": "temp_out_read",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "unmanned_post_reviews",
+   "name": "unmanned_reviews: read sa+",
+   "cmd": "SELECT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) && ARRAY['sa'::text, 'supervisor'::text, 'admin'::text]))",
+   "check": null
+  },
+  {
+   "schema": "public",
+   "table": "unmanned_post_reviews",
+   "name": "unmanned_reviews: update sa+",
+   "cmd": "UPDATE",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) && ARRAY['sa'::text, 'supervisor'::text, 'admin'::text]))",
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) && ARRAY['sa'::text, 'supervisor'::text, 'admin'::text]))"
+  },
+  {
+   "schema": "public",
+   "table": "unmanned_post_reviews",
+   "name": "unmanned_reviews: upsert sa+",
+   "cmd": "INSERT",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "authenticated"
+   ],
+   "using": null,
+   "check": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = ( SELECT auth.uid() AS uid))) && ARRAY['sa'::text, 'supervisor'::text, 'admin'::text]))"
+  }
+ ],
+ "columns": {
+  "augmentation_reports": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "submitted_by",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "report_date",
+    "type": "date"
+   },
+   {
+    "name": "shift",
+    "type": "text"
+   },
+   {
+    "name": "augmenting_guard_id",
+    "type": "uuid"
+   },
+   {
+    "name": "covered_guard_id",
+    "type": "uuid"
+   },
+   {
+    "name": "reason",
+    "type": "text"
+   },
+   {
+    "name": "hours",
+    "type": "numeric(5,2)"
+   },
+   {
+    "name": "photo_urls",
+    "type": "text[]"
+   },
+   {
+    "name": "review_status",
+    "type": "text"
+   },
+   {
+    "name": "reviewer_id",
+    "type": "uuid"
+   },
+   {
+    "name": "reviewed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reviewer_notes",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "client_submission_id",
+    "type": "uuid"
+   },
+   {
+    "name": "end_date",
+    "type": "date"
+   },
+   {
+    "name": "idof_entry_id",
+    "type": "uuid"
+   },
+   {
+    "name": "report_kind",
+    "type": "text"
+   },
+   {
+    "name": "guards_count",
+    "type": "integer"
+   },
+   {
+    "name": "completed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "completed_by",
+    "type": "uuid"
+   },
+   {
+    "name": "last_nudged_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "tenant_name",
+    "type": "text"
+   },
+   {
+    "name": "jrf_signed_on",
+    "type": "date"
+   }
+  ],
+  "branch_guard_slots": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "slot_number",
+    "type": "integer"
+   },
+   {
+    "name": "guard_name",
+    "type": "text"
+   },
+   {
+    "name": "guard_phone",
+    "type": "text"
+   },
+   {
+    "name": "employee_id",
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "clients": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "name",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "is_dmc_enabled",
+    "type": "boolean"
+   },
+   {
+    "name": "signature_mode",
+    "type": "text"
+   },
+   {
+    "name": "dmc_portal_email",
+    "type": "text"
+   },
+   {
+    "name": "dmc_portal_signatory_name",
+    "type": "text"
+   },
+   {
+    "name": "logo_url",
+    "type": "text"
+   },
+   {
+    "name": "logo_public",
+    "type": "boolean"
+   },
+   {
+    "name": "partner_since",
+    "type": "date"
+   },
+   {
+    "name": "sectors",
+    "type": "text[]"
+   },
+   {
+    "name": "client_email_recipients",
+    "type": "text[]"
+   },
+   {
+    "name": "ddo_email_paused",
+    "type": "boolean"
+   },
+   {
+    "name": "ddo_auto_email_enabled",
+    "type": "boolean"
+   },
+   {
+    "name": "ddo_email_day",
+    "type": "smallint"
+   },
+   {
+    "name": "client_email_cc",
+    "type": "text[]"
+   },
+   {
+    "name": "client_email_bcc",
+    "type": "text[]"
+   },
+   {
+    "name": "gapless_store_groups",
+    "type": "boolean"
+   },
+   {
+    "name": "client_number",
+    "type": "integer"
+   },
+   {
+    "name": "client_group_id",
+    "type": "uuid"
+   }
+  ],
+  "dar_supervisor_coverage": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "covering_employee_id",
+    "type": "uuid"
+   },
+   {
+    "name": "covering_from",
+    "type": "date"
+   },
+   {
+    "name": "covering_until",
+    "type": "date"
+   },
+   {
+    "name": "reason",
+    "type": "text"
+   },
+   {
+    "name": "granted_by_user_id",
+    "type": "uuid"
+   },
+   {
+    "name": "revoked_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "revoked_by_user_id",
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "ddo_bulk_runs": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "actor_id",
+    "type": "uuid"
+   },
+   {
+    "name": "run_type",
+    "type": "text"
+   },
+   {
+    "name": "scope_label",
+    "type": "text"
+   },
+   {
+    "name": "generated_count",
+    "type": "integer"
+   },
+   {
+    "name": "skipped_count",
+    "type": "integer"
+   },
+   {
+    "name": "failed_count",
+    "type": "integer"
+   },
+   {
+    "name": "detachment_ids",
+    "type": "uuid[]"
+   },
+   {
+    "name": "ddo_ids",
+    "type": "uuid[]"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "ddo_regen_requests": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "requested_by",
+    "type": "uuid"
+   },
+   {
+    "name": "reason",
+    "type": "text"
+   },
+   {
+    "name": "status",
+    "type": "text"
+   },
+   {
+    "name": "resolved_by",
+    "type": "uuid"
+   },
+   {
+    "name": "resolved_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "demand_snapshots": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "snapshot_date",
+    "type": "date"
+   },
+   {
+    "name": "actual_gds",
+    "type": "integer"
+   },
+   {
+    "name": "augment_count",
+    "type": "integer"
+   },
+   {
+    "name": "excess_resign",
+    "type": "integer"
+   },
+   {
+    "name": "req_reg_gds",
+    "type": "integer"
+   },
+   {
+    "name": "req_reliever_4_1",
+    "type": "numeric"
+   },
+   {
+    "name": "req_reliever_6_1",
+    "type": "numeric"
+   },
+   {
+    "name": "gd_weekly_reduction",
+    "type": "integer"
+   },
+   {
+    "name": "actual_reliever",
+    "type": "integer"
+   },
+   {
+    "name": "actual_mddbdo",
+    "type": "numeric"
+   },
+   {
+    "name": "top_streak_guard_id",
+    "type": "uuid"
+   },
+   {
+    "name": "top_streak_days",
+    "type": "numeric"
+   },
+   {
+    "name": "status_int",
+    "type": "integer"
+   },
+   {
+    "name": "status_ojt",
+    "type": "integer"
+   },
+   {
+    "name": "status_trg",
+    "type": "integer"
+   },
+   {
+    "name": "status_201",
+    "type": "integer"
+   },
+   {
+    "name": "status_sus_rtb",
+    "type": "integer"
+   },
+   {
+    "name": "status_sl",
+    "type": "integer"
+   },
+   {
+    "name": "status_el",
+    "type": "integer"
+   },
+   {
+    "name": "status_vl",
+    "type": "integer"
+   },
+   {
+    "name": "remarks",
+    "type": "text"
+   },
+   {
+    "name": "computed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "on_duty_count",
+    "type": "integer"
+   },
+   {
+    "name": "status_susp",
+    "type": "integer"
+   },
+   {
+    "name": "status_rtb",
+    "type": "integer"
+   },
+   {
+    "name": "regular_ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "regular_ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "augment_ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "augment_ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "required_relievers_count",
+    "type": "numeric"
+   },
+   {
+    "name": "theoretical_mddbdo",
+    "type": "numeric"
+   },
+   {
+    "name": "status_ptry_mtry",
+    "type": "integer"
+   },
+   {
+    "name": "status_awol",
+    "type": "integer"
+   },
+   {
+    "name": "status_other",
+    "type": "integer"
+   },
+   {
+    "name": "tag_pending_resignation",
+    "type": "integer"
+   },
+   {
+    "name": "tag_transfer_request",
+    "type": "integer"
+   },
+   {
+    "name": "tag_incomplete",
+    "type": "integer"
+   },
+   {
+    "name": "tag_expired_201_nbi",
+    "type": "integer"
+   },
+   {
+    "name": "tag_expired_201_police",
+    "type": "integer"
+   },
+   {
+    "name": "tag_expired_201_brgy",
+    "type": "integer"
+   },
+   {
+    "name": "tag_expired_201_combined",
+    "type": "integer"
+   },
+   {
+    "name": "pool_detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "pool_on_duty",
+    "type": "integer"
+   },
+   {
+    "name": "pool_incoming",
+    "type": "integer"
+   },
+   {
+    "name": "pool_reg_ds",
+    "type": "integer"
+   },
+   {
+    "name": "pool_reg_ns",
+    "type": "integer"
+   },
+   {
+    "name": "pool_aug_ds",
+    "type": "integer"
+   },
+   {
+    "name": "pool_aug_ns",
+    "type": "integer"
+   },
+   {
+    "name": "pool_week_peak_ds",
+    "type": "integer"
+   },
+   {
+    "name": "pool_week_peak_ns",
+    "type": "integer"
+   },
+   {
+    "name": "pool_week_red",
+    "type": "integer"
+   },
+   {
+    "name": "pool_today_red",
+    "type": "integer"
+   },
+   {
+    "name": "pool_k",
+    "type": "numeric"
+   },
+   {
+    "name": "pool_reliever_demand_frac",
+    "type": "numeric"
+   },
+   {
+    "name": "pool_member_count",
+    "type": "integer"
+   }
+  ],
+  "detachment_dar_hours_history": [
+   {
+    "name": "id",
+    "type": "bigint"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "owned_from",
+    "type": "date"
+   },
+   {
+    "name": "owned_until",
+    "type": "date"
+   },
+   {
+    "name": "closed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "closed_by",
+    "type": "uuid"
+   }
+  ],
+  "detachment_ddos": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "ddo_no",
+    "type": "text"
+   },
+   {
+    "name": "issued_date",
+    "type": "date"
+   },
+   {
+    "name": "period_start",
+    "type": "date"
+   },
+   {
+    "name": "period_end",
+    "type": "date"
+   },
+   {
+    "name": "period_label",
+    "type": "text"
+   },
+   {
+    "name": "shift_hours",
+    "type": "integer"
+   },
+   {
+    "name": "guard_count",
+    "type": "integer"
+   },
+   {
+    "name": "snapshot",
+    "type": "jsonb"
+   },
+   {
+    "name": "voided_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "voided_by",
+    "type": "uuid"
+   },
+   {
+    "name": "void_reason",
+    "type": "text"
+   },
+   {
+    "name": "generated_by",
+    "type": "uuid"
+   },
+   {
+    "name": "generated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_emailed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_emailed_to",
+    "type": "text[]"
+   },
+   {
+    "name": "last_email_status",
+    "type": "text"
+   }
+  ],
+  "detachment_post_proposal_items": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "proposal_id",
+    "type": "uuid"
+   },
+   {
+    "name": "op",
+    "type": "text"
+   },
+   {
+    "name": "post_id",
+    "type": "uuid"
+   },
+   {
+    "name": "expected_updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "sort_order",
+    "type": "integer"
+   },
+   {
+    "name": "post_code",
+    "type": "text"
+   },
+   {
+    "name": "post_name",
+    "type": "text"
+   },
+   {
+    "name": "shift_filter",
+    "type": "text"
+   },
+   {
+    "name": "command_role",
+    "type": "text"
+   },
+   {
+    "name": "days_active",
+    "type": "text[]"
+   },
+   {
+    "name": "post_type",
+    "type": "text"
+   },
+   {
+    "name": "area_id",
+    "type": "uuid"
+   },
+   {
+    "name": "area_name",
+    "type": "text"
+   },
+   {
+    "name": "ds_start",
+    "type": "time without time zone"
+   },
+   {
+    "name": "ds_end",
+    "type": "time without time zone"
+   },
+   {
+    "name": "ns_start",
+    "type": "time without time zone"
+   },
+   {
+    "name": "ns_end",
+    "type": "time without time zone"
+   },
+   {
+    "name": "note",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "detachment_post_proposals": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "template_name",
+    "type": "text"
+   },
+   {
+    "name": "status",
+    "type": "text"
+   },
+   {
+    "name": "proposed_by",
+    "type": "uuid"
+   },
+   {
+    "name": "submitted_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reviewed_by",
+    "type": "uuid"
+   },
+   {
+    "name": "reviewed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reject_reason",
+    "type": "text"
+   },
+   {
+    "name": "idof_entry_id",
+    "type": "uuid"
+   },
+   {
+    "name": "applied_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "enable_dar",
+    "type": "boolean"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "detachment_posts": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "post_code",
+    "type": "text"
+   },
+   {
+    "name": "post_name",
+    "type": "text"
+   },
+   {
+    "name": "display_order",
+    "type": "integer"
+   },
+   {
+    "name": "shift_filter",
+    "type": "text"
+   },
+   {
+    "name": "is_active",
+    "type": "boolean"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "command_role",
+    "type": "text"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "days_active",
+    "type": "text[]"
+   },
+   {
+    "name": "post_type",
+    "type": "text"
+   },
+   {
+    "name": "area_id",
+    "type": "uuid"
+   },
+   {
+    "name": "ds_start",
+    "type": "time without time zone"
+   },
+   {
+    "name": "ds_end",
+    "type": "time without time zone"
+   },
+   {
+    "name": "ns_start",
+    "type": "time without time zone"
+   },
+   {
+    "name": "ns_end",
+    "type": "time without time zone"
+   }
+  ],
+  "detachment_roster_snapshots": [
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "snapshot_date",
+    "type": "date"
+   },
+   {
+    "name": "regular_count",
+    "type": "integer"
+   },
+   {
+    "name": "reliever_count",
+    "type": "integer"
+   },
+   {
+    "name": "equitable_n",
+    "type": "integer"
+   },
+   {
+    "name": "computed_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "detachment_shift_audit": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "op",
+    "type": "text"
+   },
+   {
+    "name": "changed_by",
+    "type": "uuid"
+   },
+   {
+    "name": "changed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "old_row",
+    "type": "jsonb"
+   },
+   {
+    "name": "new_row",
+    "type": "jsonb"
+   },
+   {
+    "name": "changed_fields",
+    "type": "text[]"
+   }
+  ],
+  "detachment_shift_change_requests": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "shift",
+    "type": "text"
+   },
+   {
+    "name": "requested_start",
+    "type": "time without time zone"
+   },
+   {
+    "name": "requested_end",
+    "type": "time without time zone"
+   },
+   {
+    "name": "old_start",
+    "type": "time without time zone"
+   },
+   {
+    "name": "old_end",
+    "type": "time without time zone"
+   },
+   {
+    "name": "proof_url",
+    "type": "text"
+   },
+   {
+    "name": "requested_by",
+    "type": "uuid"
+   },
+   {
+    "name": "requested_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "status",
+    "type": "text"
+   },
+   {
+    "name": "reviewed_by",
+    "type": "uuid"
+   },
+   {
+    "name": "reviewed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "review_notes",
+    "type": "text"
+   }
+  ],
+  "detachment_supervisor_allowance": [
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "employee_id",
+    "type": "uuid"
+   },
+   {
+    "name": "client_subsidized",
+    "type": "text"
+   },
+   {
+    "name": "agency_subsidized",
+    "type": "text"
+   },
+   {
+    "name": "count_override",
+    "type": "integer"
+   },
+   {
+    "name": "standard_override",
+    "type": "text"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_by",
+    "type": "uuid"
+   },
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "effective_from",
+    "type": "date"
+   },
+   {
+    "name": "effective_to",
+    "type": "date"
+   }
+  ],
+  "detachment_supervisor_allowance_audit": [
+   {
+    "name": "id",
+    "type": "bigint"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "employee_id",
+    "type": "uuid"
+   },
+   {
+    "name": "op",
+    "type": "text"
+   },
+   {
+    "name": "changed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "changed_by",
+    "type": "uuid"
+   },
+   {
+    "name": "old_row",
+    "type": "jsonb"
+   },
+   {
+    "name": "new_row",
+    "type": "jsonb"
+   },
+   {
+    "name": "changed_fields",
+    "type": "text[]"
+   }
+  ],
+  "detachment_supervisors": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "employee_id",
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "position",
+    "type": "text"
+   },
+   {
+    "name": "promotion_order_label",
+    "type": "text"
+   },
+   {
+    "name": "shift",
+    "type": "text"
+   }
+  ],
+  "detachments": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "name",
+    "type": "text"
+   },
+   {
+    "name": "status",
+    "type": "text"
+   },
+   {
+    "name": "area",
+    "type": "text"
+   },
+   {
+    "name": "city",
+    "type": "text"
+   },
+   {
+    "name": "client_id",
+    "type": "uuid"
+   },
+   {
+    "name": "batch_id",
+    "type": "uuid"
+   },
+   {
+    "name": "ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "out_count",
+    "type": "integer"
+   },
+   {
+    "name": "augment_count",
+    "type": "integer"
+   },
+   {
+    "name": "reliever_ratio",
+    "type": "text"
+   },
+   {
+    "name": "auth_ds_mon",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_tue",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_wed",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_thu",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_fri",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_sat",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_sun",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_mon",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_tue",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_wed",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_thu",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_fri",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_sat",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_sun",
+    "type": "integer"
+   },
+   {
+    "name": "red_ds_mon",
+    "type": "integer"
+   },
+   {
+    "name": "red_ds_tue",
+    "type": "integer"
+   },
+   {
+    "name": "red_ds_wed",
+    "type": "integer"
+   },
+   {
+    "name": "red_ds_thu",
+    "type": "integer"
+   },
+   {
+    "name": "red_ds_fri",
+    "type": "integer"
+   },
+   {
+    "name": "red_ds_sat",
+    "type": "integer"
+   },
+   {
+    "name": "red_ds_sun",
+    "type": "integer"
+   },
+   {
+    "name": "red_ns_mon",
+    "type": "integer"
+   },
+   {
+    "name": "red_ns_tue",
+    "type": "integer"
+   },
+   {
+    "name": "red_ns_wed",
+    "type": "integer"
+   },
+   {
+    "name": "red_ns_thu",
+    "type": "integer"
+   },
+   {
+    "name": "red_ns_fri",
+    "type": "integer"
+   },
+   {
+    "name": "red_ns_sat",
+    "type": "integer"
+   },
+   {
+    "name": "red_ns_sun",
+    "type": "integer"
+   },
+   {
+    "name": "height_req",
+    "type": "text"
+   },
+   {
+    "name": "education_req",
+    "type": "text"
+   },
+   {
+    "name": "uniform_type",
+    "type": "text"
+   },
+   {
+    "name": "iot_required",
+    "type": "boolean"
+   },
+   {
+    "name": "additional_req",
+    "type": "text"
+   },
+   {
+    "name": "primary_contact",
+    "type": "text"
+   },
+   {
+    "name": "ojt_days",
+    "type": "integer"
+   },
+   {
+    "name": "final_interview_done",
+    "type": "boolean"
+   },
+   {
+    "name": "client_email_recipients",
+    "type": "text[]"
+   },
+   {
+    "name": "remarks",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "detachment_id",
+    "type": "text"
+   },
+   {
+    "name": "address_1",
+    "type": "text"
+   },
+   {
+    "name": "address_2",
+    "type": "text"
+   },
+   {
+    "name": "photo_url",
+    "type": "text"
+   },
+   {
+    "name": "contact_number",
+    "type": "text"
+   },
+   {
+    "name": "shift_cutoff_time",
+    "type": "time without time zone"
+   },
+   {
+    "name": "start_date",
+    "type": "date"
+   },
+   {
+    "name": "end_date",
+    "type": "date"
+   },
+   {
+    "name": "map_embed_url",
+    "type": "text"
+   },
+   {
+    "name": "store_type",
+    "type": "text"
+   },
+   {
+    "name": "store_group",
+    "type": "integer"
+   },
+   {
+    "name": "store_code",
+    "type": "text"
+   },
+   {
+    "name": "contact_name",
+    "type": "text"
+   },
+   {
+    "name": "contact_position",
+    "type": "text"
+   },
+   {
+    "name": "has_parking",
+    "type": "boolean"
+   },
+   {
+    "name": "has_cctv",
+    "type": "boolean"
+   },
+   {
+    "name": "has_alarm",
+    "type": "boolean"
+   },
+   {
+    "name": "sa_name_raw",
+    "type": "text"
+   },
+   {
+    "name": "duty_time_ds",
+    "type": "text"
+   },
+   {
+    "name": "duty_time_ns",
+    "type": "text"
+   },
+   {
+    "name": "duty_hrs_override",
+    "type": "numeric(4,1)"
+   },
+   {
+    "name": "duty_ds_start",
+    "type": "time without time zone"
+   },
+   {
+    "name": "duty_ds_end",
+    "type": "time without time zone"
+   },
+   {
+    "name": "duty_ns_start",
+    "type": "time without time zone"
+   },
+   {
+    "name": "duty_ns_end",
+    "type": "time without time zone"
+   },
+   {
+    "name": "franchise_owner",
+    "type": "text"
+   },
+   {
+    "name": "email",
+    "type": "text"
+   },
+   {
+    "name": "allows_consecutive_do",
+    "type": "boolean"
+   },
+   {
+    "name": "timekeeping_mode",
+    "type": "text"
+   },
+   {
+    "name": "md_bdo_pattern",
+    "type": "text"
+   },
+   {
+    "name": "dar_submit_deadline_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "relief_travel_buffer_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "dc_day_off",
+    "type": "text"
+   },
+   {
+    "name": "adc_day_off",
+    "type": "text"
+   },
+   {
+    "name": "supervisor_day_off",
+    "type": "text[]"
+   },
+   {
+    "name": "is_dar_enabled",
+    "type": "boolean"
+   },
+   {
+    "name": "dar_enabled_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "dar_enabled_by_user_id",
+    "type": "uuid"
+   },
+   {
+    "name": "dmc_signatory_name",
+    "type": "text"
+   },
+   {
+    "name": "dmc_signatory_title",
+    "type": "text"
+   },
+   {
+    "name": "dmc_signatory_email",
+    "type": "text"
+   },
+   {
+    "name": "dmc_signatory_phone",
+    "type": "text"
+   },
+   {
+    "name": "is_arrival_soundoff_enabled",
+    "type": "boolean"
+   },
+   {
+    "name": "arrival_grace_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "arrival_reminder_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "arrival_escalation_tier1_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "arrival_escalation_tier2_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "latitude",
+    "type": "double precision"
+   },
+   {
+    "name": "longitude",
+    "type": "double precision"
+   },
+   {
+    "name": "geocode_precision",
+    "type": "text"
+   },
+   {
+    "name": "geocode_source",
+    "type": "text"
+   },
+   {
+    "name": "geocoded_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "geocode_stale",
+    "type": "boolean"
+   },
+   {
+    "name": "geocode_query",
+    "type": "text"
+   },
+   {
+    "name": "drift_reconciled_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "drift_reconciled_by",
+    "type": "uuid"
+   },
+   {
+    "name": "ddo_shift_hours",
+    "type": "integer"
+   },
+   {
+    "name": "ddo_email_paused",
+    "type": "boolean"
+   },
+   {
+    "name": "ddo_auto_email_enabled",
+    "type": "boolean"
+   },
+   {
+    "name": "ddo_email_day",
+    "type": "smallint"
+   },
+   {
+    "name": "promotion_order_date",
+    "type": "date"
+   },
+   {
+    "name": "min_years_experience",
+    "type": "numeric"
+   },
+   {
+    "name": "dtr_filing_start_date",
+    "type": "date"
+   },
+   {
+    "name": "dtr_filing_start_source",
+    "type": "text"
+   },
+   {
+    "name": "dar_owns_hours_from",
+    "type": "date"
+   },
+   {
+    "name": "parent_detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "is_main_office",
+    "type": "boolean"
+   }
+  ],
+  "doc201_detachment_targets": [
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "target_value",
+    "type": "integer"
+   },
+   {
+    "name": "target_month",
+    "type": "text"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_by",
+    "type": "uuid"
+   }
+  ],
+  "employees": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "type": "uuid"
+   },
+   {
+    "name": "employee_type",
+    "type": "text"
+   },
+   {
+    "name": "guard_code",
+    "type": "text"
+   },
+   {
+    "name": "is_non_confirming",
+    "type": "boolean"
+   },
+   {
+    "name": "first_name",
+    "type": "text"
+   },
+   {
+    "name": "middle_name",
+    "type": "text"
+   },
+   {
+    "name": "last_name",
+    "type": "text"
+   },
+   {
+    "name": "suffix",
+    "type": "text"
+   },
+   {
+    "name": "full_name",
+    "type": "text"
+   },
+   {
+    "name": "gender",
+    "type": "text"
+   },
+   {
+    "name": "birth_date",
+    "type": "date"
+   },
+   {
+    "name": "height_feet",
+    "type": "integer"
+   },
+   {
+    "name": "height_inches",
+    "type": "integer"
+   },
+   {
+    "name": "civil_status",
+    "type": "text"
+   },
+   {
+    "name": "religion",
+    "type": "text"
+   },
+   {
+    "name": "educational_attainment",
+    "type": "text"
+   },
+   {
+    "name": "employment_type",
+    "type": "text"
+   },
+   {
+    "name": "photo_url",
+    "type": "text"
+   },
+   {
+    "name": "contact_number",
+    "type": "text"
+   },
+   {
+    "name": "street",
+    "type": "text"
+   },
+   {
+    "name": "barangay",
+    "type": "text"
+   },
+   {
+    "name": "city",
+    "type": "text"
+   },
+   {
+    "name": "province",
+    "type": "text"
+   },
+   {
+    "name": "postal_code",
+    "type": "text"
+   },
+   {
+    "name": "store_id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "position",
+    "type": "text"
+   },
+   {
+    "name": "shift",
+    "type": "text"
+   },
+   {
+    "name": "gss_number",
+    "type": "text"
+   },
+   {
+    "name": "license_task_number",
+    "type": "text"
+   },
+   {
+    "name": "license_expiry_date",
+    "type": "date"
+   },
+   {
+    "name": "training_01b6_batch",
+    "type": "text"
+   },
+   {
+    "name": "training_01b6_win_batch",
+    "type": "text"
+   },
+   {
+    "name": "training_01b6_jgss_batch",
+    "type": "text"
+   },
+   {
+    "name": "training_bsoc_batch",
+    "type": "text"
+   },
+   {
+    "name": "training_cut_batch",
+    "type": "text"
+   },
+   {
+    "name": "date_changed_order",
+    "type": "date"
+   },
+   {
+    "name": "probation_order_date",
+    "type": "date"
+   },
+   {
+    "name": "interview_date",
+    "type": "date"
+   },
+   {
+    "name": "supervisor_training_date",
+    "type": "date"
+   },
+   {
+    "name": "rate",
+    "type": "numeric(10,2)"
+   },
+   {
+    "name": "remarks",
+    "type": "text"
+   },
+   {
+    "name": "area",
+    "type": "text"
+   },
+   {
+    "name": "google_form_name",
+    "type": "text"
+   },
+   {
+    "name": "status",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "address_is_current",
+    "type": "boolean"
+   },
+   {
+    "name": "mode_of_transportation",
+    "type": "text"
+   },
+   {
+    "name": "travel_time",
+    "type": "text"
+   },
+   {
+    "name": "address_is_confirmed",
+    "type": "boolean"
+   },
+   {
+    "name": "build",
+    "type": "text"
+   },
+   {
+    "name": "personality",
+    "type": "text"
+   },
+   {
+    "name": "writing",
+    "type": "text"
+   },
+   {
+    "name": "temporary_residence",
+    "type": "text"
+   },
+   {
+    "name": "frequency_of_seeing_wife",
+    "type": "text"
+   },
+   {
+    "name": "father_name",
+    "type": "text"
+   },
+   {
+    "name": "father_occupation",
+    "type": "text"
+   },
+   {
+    "name": "mother_name",
+    "type": "text"
+   },
+   {
+    "name": "mother_occupation",
+    "type": "text"
+   },
+   {
+    "name": "sss_number",
+    "type": "text"
+   },
+   {
+    "name": "bir_tin",
+    "type": "text"
+   },
+   {
+    "name": "philhealth_prn",
+    "type": "text"
+   },
+   {
+    "name": "hdmf_id",
+    "type": "text"
+   },
+   {
+    "name": "atm_bank_name",
+    "type": "text"
+   },
+   {
+    "name": "atm_number",
+    "type": "text"
+   },
+   {
+    "name": "atm_card_number",
+    "type": "text"
+   },
+   {
+    "name": "start_date",
+    "type": "date"
+   },
+   {
+    "name": "end_date",
+    "type": "date"
+   },
+   {
+    "name": "net_worth",
+    "type": "numeric(12,2)"
+   },
+   {
+    "name": "with_atm",
+    "type": "boolean"
+   },
+   {
+    "name": "latest_uniform_release",
+    "type": "date"
+   },
+   {
+    "name": "latest_vitamins_release",
+    "type": "date"
+   },
+   {
+    "name": "distance_from_home",
+    "type": "text"
+   },
+   {
+    "name": "pre_orientation_score",
+    "type": "text"
+   },
+   {
+    "name": "supervisor_appraisal_score",
+    "type": "text"
+   },
+   {
+    "name": "regularization_date",
+    "type": "date"
+   },
+   {
+    "name": "is_placeholder",
+    "type": "boolean"
+   },
+   {
+    "name": "email",
+    "type": "text"
+   },
+   {
+    "name": "person_group_id",
+    "type": "uuid"
+   },
+   {
+    "name": "emails",
+    "type": "text[]"
+   },
+   {
+    "name": "linked_user_ids",
+    "type": "uuid[]"
+   },
+   {
+    "name": "children_visit_frequency",
+    "type": "text"
+   },
+   {
+    "name": "spouse_visit_frequency",
+    "type": "text"
+   },
+   {
+    "name": "travel_time_to_detachment",
+    "type": "text"
+   },
+   {
+    "name": "travel_time_home",
+    "type": "text"
+   },
+   {
+    "name": "recruitment_benefit_used",
+    "type": "boolean"
+   },
+   {
+    "name": "language",
+    "type": "text"
+   },
+   {
+    "name": "skills",
+    "type": "text"
+   },
+   {
+    "name": "health",
+    "type": "text"
+   },
+   {
+    "name": "previous_guard_codes",
+    "type": "text[]"
+   },
+   {
+    "name": "awol_notice_sequence",
+    "type": "smallint"
+   },
+   {
+    "name": "address_street",
+    "type": "text"
+   },
+   {
+    "name": "address_barangay",
+    "type": "text"
+   },
+   {
+    "name": "address_city",
+    "type": "text"
+   },
+   {
+    "name": "address_postal_code",
+    "type": "text"
+   },
+   {
+    "name": "remarks_updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "latitude",
+    "type": "double precision"
+   },
+   {
+    "name": "longitude",
+    "type": "double precision"
+   },
+   {
+    "name": "geocode_precision",
+    "type": "text"
+   },
+   {
+    "name": "geocoded_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "full_name_unaccent",
+    "type": "text"
+   },
+   {
+    "name": "travel_grade_admin",
+    "type": "text"
+   },
+   {
+    "name": "travel_grade_admin_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "travel_grade_admin_by",
+    "type": "uuid"
+   },
+   {
+    "name": "travel_grade_admin_context",
+    "type": "text"
+   },
+   {
+    "name": "training_enrollment_synced_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "address_fix_dismissed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "address_fix_dismissed_by",
+    "type": "uuid"
+   },
+   {
+    "name": "address_fix_note",
+    "type": "text"
+   },
+   {
+    "name": "placeholder_open_key",
+    "type": "text"
+   },
+   {
+    "name": "placeholder_name_key",
+    "type": "text"
+   }
+  ],
+  "guard_movement_audit": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "movement_id",
+    "type": "uuid"
+   },
+   {
+    "name": "op",
+    "type": "text"
+   },
+   {
+    "name": "changed_by",
+    "type": "uuid"
+   },
+   {
+    "name": "changed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "old_row",
+    "type": "jsonb"
+   },
+   {
+    "name": "new_row",
+    "type": "jsonb"
+   },
+   {
+    "name": "changed_fields",
+    "type": "text[]"
+   }
+  ],
+  "guard_movement_reports": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "submitted_by",
+    "type": "uuid"
+   },
+   {
+    "name": "guard_id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "movement_type",
+    "type": "text"
+   },
+   {
+    "name": "effective_date",
+    "type": "date"
+   },
+   {
+    "name": "expected_return",
+    "type": "date"
+   },
+   {
+    "name": "notes",
+    "type": "text"
+   },
+   {
+    "name": "photo_urls",
+    "type": "text[]"
+   },
+   {
+    "name": "review_status",
+    "type": "text"
+   },
+   {
+    "name": "reviewer_id",
+    "type": "uuid"
+   },
+   {
+    "name": "reviewed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reviewer_notes",
+    "type": "text"
+   },
+   {
+    "name": "applied_to_status",
+    "type": "boolean"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "ao_report_time",
+    "type": "time without time zone"
+   },
+   {
+    "name": "ao_shift",
+    "type": "text"
+   },
+   {
+    "name": "ao_sounded_off",
+    "type": "boolean"
+   },
+   {
+    "name": "ao_sounded_off_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "ao_sic_id",
+    "type": "uuid"
+   },
+   {
+    "name": "ao_control_no",
+    "type": "text"
+   },
+   {
+    "name": "shift",
+    "type": "text"
+   },
+   {
+    "name": "ui_deviation",
+    "type": "text"
+   },
+   {
+    "name": "ui_recommended_return_date",
+    "type": "date"
+   },
+   {
+    "name": "susp_deviation",
+    "type": "text"
+   },
+   {
+    "name": "susp_return_after",
+    "type": "boolean"
+   },
+   {
+    "name": "sl_time_texted_supv",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "sl_time_called_supv",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "sl_called_by",
+    "type": "text"
+   },
+   {
+    "name": "sl_answered_by",
+    "type": "text"
+   },
+   {
+    "name": "sl_called_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "sl_sakit",
+    "type": "text"
+   },
+   {
+    "name": "sl_planned_medicine",
+    "type": "text"
+   },
+   {
+    "name": "sl_used_medicine",
+    "type": "text"
+   },
+   {
+    "name": "sl_count_3mo",
+    "type": "integer"
+   },
+   {
+    "name": "sl_duty_count_before_leave",
+    "type": "text"
+   },
+   {
+    "name": "sl_kailangan",
+    "type": "text"
+   },
+   {
+    "name": "sl_evidence",
+    "type": "text"
+   },
+   {
+    "name": "el_time_texted_supv",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "el_time_called_supv",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "el_called_by",
+    "type": "text"
+   },
+   {
+    "name": "el_answered_by",
+    "type": "text"
+   },
+   {
+    "name": "el_called_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "el_emergency",
+    "type": "text"
+   },
+   {
+    "name": "el_planned_medicine",
+    "type": "text"
+   },
+   {
+    "name": "el_used_medicine",
+    "type": "text"
+   },
+   {
+    "name": "el_count_3mo",
+    "type": "integer"
+   },
+   {
+    "name": "el_duty_count_before_leave",
+    "type": "text"
+   },
+   {
+    "name": "el_kailangan",
+    "type": "text"
+   },
+   {
+    "name": "el_evidence",
+    "type": "text"
+   },
+   {
+    "name": "vl_location_during_leave",
+    "type": "text"
+   },
+   {
+    "name": "vl_proof_ticket_url",
+    "type": "text"
+   },
+   {
+    "name": "tl_course_type",
+    "type": "text"
+   },
+   {
+    "name": "tl_training_school",
+    "type": "text"
+   },
+   {
+    "name": "pl_marriage_cert_url",
+    "type": "text"
+   },
+   {
+    "name": "ml_birth_cert_url",
+    "type": "text"
+   },
+   {
+    "name": "borrowed_to_detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "rbtd_leave_type",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_duty_count_before_leave",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_sl_el_count_30d",
+    "type": "integer"
+   },
+   {
+    "name": "rbtd_leave_start",
+    "type": "date"
+   },
+   {
+    "name": "rbtd_leave_end",
+    "type": "date"
+   },
+   {
+    "name": "rbtd_leave_reason",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_time_texted_supv",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "rbtd_time_called_supv",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "rbtd_third_day_update_count",
+    "type": "integer"
+   },
+   {
+    "name": "rbtd_proof_presented",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_violation",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_recommendation",
+    "type": "text"
+   },
+   {
+    "name": "recalled_guard_data",
+    "type": "jsonb"
+   },
+   {
+    "name": "extended_guard_data",
+    "type": "jsonb"
+   },
+   {
+    "name": "source_leave_application_id",
+    "type": "uuid"
+   },
+   {
+    "name": "duplicate_of",
+    "type": "uuid"
+   },
+   {
+    "name": "tl_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "el_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "sl_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "ui_explanation_url",
+    "type": "text"
+   },
+   {
+    "name": "ui_ias_url",
+    "type": "text"
+   },
+   {
+    "name": "ui_others_url",
+    "type": "text"
+   },
+   {
+    "name": "awol_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "edited_by",
+    "type": "uuid"
+   },
+   {
+    "name": "cancelled_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "cancelled_by",
+    "type": "uuid"
+   },
+   {
+    "name": "cancel_reason",
+    "type": "text"
+   },
+   {
+    "name": "prior_status",
+    "type": "text"
+   },
+   {
+    "name": "prior_detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "rbtd_uniform_ppe_ok",
+    "type": "boolean"
+   },
+   {
+    "name": "rbtd_grooming_ok",
+    "type": "boolean"
+   },
+   {
+    "name": "rbtd_same_type_count_30d",
+    "type": "integer"
+   },
+   {
+    "name": "rbtd_texted_supv",
+    "type": "boolean"
+   },
+   {
+    "name": "rbtd_texted_person_id",
+    "type": "uuid"
+   },
+   {
+    "name": "rbtd_texted_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_called_supv",
+    "type": "boolean"
+   },
+   {
+    "name": "rbtd_called_person_id",
+    "type": "uuid"
+   },
+   {
+    "name": "rbtd_called_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_proof_presented_bool",
+    "type": "boolean"
+   },
+   {
+    "name": "rbtd_proof_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_violation_count",
+    "type": "integer"
+   },
+   {
+    "name": "rbtd_is_discipline_case",
+    "type": "boolean"
+   },
+   {
+    "name": "rbtd_ias_record_id",
+    "type": "uuid"
+   },
+   {
+    "name": "rbtd_guard_explanation_url",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_eligible_hazard_pay",
+    "type": "boolean"
+   },
+   {
+    "name": "rbtd_atd_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_return_to_office_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "withdrawn_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "withdrawn_by",
+    "type": "uuid"
+   },
+   {
+    "name": "withdrawn_reason",
+    "type": "text"
+   },
+   {
+    "name": "resulting_movement_id",
+    "type": "uuid"
+   },
+   {
+    "name": "arrival_overdue_notified_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "arrival_reminder_sent_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "arrival_escalated_notified_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "returned_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "arrival_escalation_supervisor_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "scr_texted_supv",
+    "type": "boolean"
+   },
+   {
+    "name": "scr_texted_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "scr_texted_person",
+    "type": "text"
+   },
+   {
+    "name": "scr_texted_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "scr_called_supv",
+    "type": "boolean"
+   },
+   {
+    "name": "scr_called_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "scr_called_person",
+    "type": "text"
+   },
+   {
+    "name": "scr_called_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "scr_proof_presented",
+    "type": "boolean"
+   },
+   {
+    "name": "scr_proof_attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_texted_person_name",
+    "type": "text"
+   },
+   {
+    "name": "rbtd_called_person_name",
+    "type": "text"
+   },
+   {
+    "name": "ao_firearm_kind",
+    "type": "text"
+   },
+   {
+    "name": "ao_firearm_make_cal",
+    "type": "text"
+   },
+   {
+    "name": "ao_firearm_serial",
+    "type": "text"
+   },
+   {
+    "name": "ao_firearm_lic_validity",
+    "type": "text"
+   },
+   {
+    "name": "training_warning",
+    "type": "jsonb"
+   },
+   {
+    "name": "exit_sub_reason",
+    "type": "text"
+   },
+   {
+    "name": "desirable",
+    "type": "boolean"
+   },
+   {
+    "name": "may_reapply",
+    "type": "boolean"
+   }
+  ],
+  "guard_movement_transition_audit": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "movement_id",
+    "type": "uuid"
+   },
+   {
+    "name": "from_status",
+    "type": "text"
+   },
+   {
+    "name": "to_status",
+    "type": "text"
+   },
+   {
+    "name": "actor_id",
+    "type": "uuid"
+   },
+   {
+    "name": "actor_role",
+    "type": "text"
+   },
+   {
+    "name": "reason",
+    "type": "text"
+   },
+   {
+    "name": "occurred_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "guard_request_access_log": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "request_id",
+    "type": "uuid"
+   },
+   {
+    "name": "viewer_id",
+    "type": "uuid"
+   },
+   {
+    "name": "viewed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "user_agent",
+    "type": "text"
+   }
+  ],
+  "guard_requests": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "request_type",
+    "type": "text"
+   },
+   {
+    "name": "status",
+    "type": "text"
+   },
+   {
+    "name": "subject_guard_id",
+    "type": "uuid"
+   },
+   {
+    "name": "filing_supervisor_id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "start_date",
+    "type": "date"
+   },
+   {
+    "name": "end_date",
+    "type": "date"
+   },
+   {
+    "name": "date_submitted",
+    "type": "date"
+   },
+   {
+    "name": "reason",
+    "type": "text"
+   },
+   {
+    "name": "location_during_leave",
+    "type": "text"
+   },
+   {
+    "name": "request_letter_url",
+    "type": "text"
+   },
+   {
+    "name": "proof_ticket_url",
+    "type": "text"
+   },
+   {
+    "name": "guard_address_changed",
+    "type": "boolean"
+   },
+   {
+    "name": "guard_new_address",
+    "type": "text"
+   },
+   {
+    "name": "guard_performance_rating",
+    "type": "integer"
+   },
+   {
+    "name": "unused_recruit_benefit",
+    "type": "text"
+   },
+   {
+    "name": "supervisor_recommendation",
+    "type": "text"
+   },
+   {
+    "name": "supervisor_reason",
+    "type": "text"
+   },
+   {
+    "name": "supervisor_remarks",
+    "type": "text"
+   },
+   {
+    "name": "admin_note",
+    "type": "text"
+   },
+   {
+    "name": "admin_assigned_detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "materialized_movement_id",
+    "type": "uuid"
+   },
+   {
+    "name": "filed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "approved_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "approved_by",
+    "type": "uuid"
+   },
+   {
+    "name": "flagged_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "flagged_by",
+    "type": "uuid"
+   },
+   {
+    "name": "cancelled_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "cancelled_by",
+    "type": "uuid"
+   },
+   {
+    "name": "cancelled_actor_role",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "guard_slot_history": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "slot_number",
+    "type": "integer"
+   },
+   {
+    "name": "action",
+    "type": "text"
+   },
+   {
+    "name": "old_employee_id",
+    "type": "uuid"
+   },
+   {
+    "name": "old_guard_name",
+    "type": "text"
+   },
+   {
+    "name": "old_guard_phone",
+    "type": "text"
+   },
+   {
+    "name": "new_employee_id",
+    "type": "uuid"
+   },
+   {
+    "name": "new_guard_name",
+    "type": "text"
+   },
+   {
+    "name": "new_guard_phone",
+    "type": "text"
+   },
+   {
+    "name": "changed_by",
+    "type": "uuid"
+   },
+   {
+    "name": "changed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "notes",
+    "type": "text"
+   }
+  ],
+  "idof_entries": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "post_assignment",
+    "type": "text"
+   },
+   {
+    "name": "request_type",
+    "type": "text"
+   },
+   {
+    "name": "shift",
+    "type": "text"
+   },
+   {
+    "name": "post_type",
+    "type": "text"
+   },
+   {
+    "name": "request_date",
+    "type": "date"
+   },
+   {
+    "name": "start_date",
+    "type": "date"
+   },
+   {
+    "name": "end_date",
+    "type": "date"
+   },
+   {
+    "name": "hours_per_day",
+    "type": "numeric(5,2)"
+   },
+   {
+    "name": "idof_number",
+    "type": "text"
+   },
+   {
+    "name": "idof_type",
+    "type": "text"
+   },
+   {
+    "name": "mon_count",
+    "type": "integer"
+   },
+   {
+    "name": "tue_count",
+    "type": "integer"
+   },
+   {
+    "name": "wed_count",
+    "type": "integer"
+   },
+   {
+    "name": "thu_count",
+    "type": "integer"
+   },
+   {
+    "name": "fri_count",
+    "type": "integer"
+   },
+   {
+    "name": "sat_count",
+    "type": "integer"
+   },
+   {
+    "name": "sun_count",
+    "type": "integer"
+   },
+   {
+    "name": "attachment_url",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_by",
+    "type": "uuid"
+   },
+   {
+    "name": "flag_missing_data_reason",
+    "type": "text"
+   },
+   {
+    "name": "mon_ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "tue_ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "wed_ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "thu_ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "fri_ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "sat_ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "sun_ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "mon_ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "tue_ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "wed_ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "thu_ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "fri_ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "sat_ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "sun_ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "remarks",
+    "type": "text"
+   },
+   {
+    "name": "photo_urls",
+    "type": "text[]"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reported_by",
+    "type": "text"
+   },
+   {
+    "name": "reported_by_employee_id",
+    "type": "uuid"
+   },
+   {
+    "name": "reported_date",
+    "type": "date"
+   },
+   {
+    "name": "received_by",
+    "type": "text"
+   },
+   {
+    "name": "received_date",
+    "type": "date"
+   },
+   {
+    "name": "accounting_informed_at",
+    "type": "date"
+   },
+   {
+    "name": "accounting_confirmed_at",
+    "type": "date"
+   },
+   {
+    "name": "import_source",
+    "type": "text"
+   },
+   {
+    "name": "import_row_ref",
+    "type": "text"
+   },
+   {
+    "name": "import_run_id",
+    "type": "uuid"
+   },
+   {
+    "name": "synthetic_end_date",
+    "type": "boolean"
+   },
+   {
+    "name": "augmentation_report_id",
+    "type": "uuid"
+   }
+  ],
+  "idof_import_aliases": [
+   {
+    "name": "site_name_norm",
+    "type": "text"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "created_by",
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "idof_import_runs": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_by",
+    "type": "uuid"
+   },
+   {
+    "name": "file_name",
+    "type": "text"
+   },
+   {
+    "name": "status",
+    "type": "text"
+   },
+   {
+    "name": "parsed_payload",
+    "type": "jsonb"
+   },
+   {
+    "name": "bucket_counts",
+    "type": "jsonb"
+   },
+   {
+    "name": "created_entry_ids",
+    "type": "uuid[]"
+   },
+   {
+    "name": "enriched",
+    "type": "jsonb"
+   },
+   {
+    "name": "error_text",
+    "type": "text"
+   },
+   {
+    "name": "committed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reverted_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reverted_by",
+    "type": "uuid"
+   }
+  ],
+  "mcdo_store_imports": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "imported_by",
+    "type": "uuid"
+   },
+   {
+    "name": "source_quarter",
+    "type": "text"
+   },
+   {
+    "name": "file_path",
+    "type": "text"
+   },
+   {
+    "name": "status",
+    "type": "text"
+   },
+   {
+    "name": "parsed_payload",
+    "type": "jsonb"
+   },
+   {
+    "name": "counts",
+    "type": "jsonb"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "committed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "pre_image",
+    "type": "jsonb"
+   },
+   {
+    "name": "reverted_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reverted_by",
+    "type": "uuid"
+   },
+   {
+    "name": "columns_present",
+    "type": "jsonb"
+   }
+  ],
+  "profiles": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "email",
+    "type": "text"
+   },
+   {
+    "name": "full_name",
+    "type": "text"
+   },
+   {
+    "name": "roles",
+    "type": "text[]"
+   },
+   {
+    "name": "status",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "guard_code_input",
+    "type": "text"
+   },
+   {
+    "name": "first_name",
+    "type": "text"
+   },
+   {
+    "name": "middle_name",
+    "type": "text"
+   },
+   {
+    "name": "last_name",
+    "type": "text"
+   },
+   {
+    "name": "suffix",
+    "type": "text"
+   },
+   {
+    "name": "contact_number",
+    "type": "text"
+   },
+   {
+    "name": "profile_form_submitted_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_accessibility_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "admin_classifications",
+    "type": "text[]"
+   },
+   {
+    "name": "last_seen_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "manager_classifications",
+    "type": "text[]"
+   }
+  ],
+  "roster_drafts": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "name",
+    "type": "text"
+   },
+   {
+    "name": "transfer_mode",
+    "type": "text"
+   },
+   {
+    "name": "target_snapshot",
+    "type": "jsonb"
+   },
+   {
+    "name": "candidates",
+    "type": "jsonb"
+   },
+   {
+    "name": "created_by",
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "sa_client_heads": [
+   {
+    "name": "employee_id",
+    "type": "uuid"
+   },
+   {
+    "name": "client_id",
+    "type": "uuid"
+   },
+   {
+    "name": "created_by",
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "sa_store_assignments": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "sa_id",
+    "type": "uuid"
+   },
+   {
+    "name": "store_id",
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "store_types": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "name",
+    "type": "text"
+   },
+   {
+    "name": "client_id",
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "stores": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "name",
+    "type": "text"
+   },
+   {
+    "name": "area",
+    "type": "text"
+   },
+   {
+    "name": "client_id",
+    "type": "uuid"
+   },
+   {
+    "name": "store_type_id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "batch_id",
+    "type": "uuid"
+   },
+   {
+    "name": "ds_count",
+    "type": "integer"
+   },
+   {
+    "name": "ns_count",
+    "type": "integer"
+   },
+   {
+    "name": "augment_count",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_mon",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_tue",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_wed",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_thu",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_fri",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_sat",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ds_sun",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_mon",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_tue",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_wed",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_thu",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_fri",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_sat",
+    "type": "integer"
+   },
+   {
+    "name": "auth_ns_sun",
+    "type": "integer"
+   },
+   {
+    "name": "status",
+    "type": "text"
+   },
+   {
+    "name": "client_email_recipients",
+    "type": "text[]"
+   },
+   {
+    "name": "remarks",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   }
+  ],
+  "temp_out_guards": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "guard_name",
+    "type": "text"
+   },
+   {
+    "name": "guard_phone",
+    "type": "text"
+   },
+   {
+    "name": "reason",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "start_date",
+    "type": "date"
+   },
+   {
+    "name": "end_date",
+    "type": "date"
+   },
+   {
+    "name": "employee_id",
+    "type": "uuid"
+   }
+  ],
+  "unmanned_post_reviews": [
+   {
+    "name": "id",
+    "type": "uuid"
+   },
+   {
+    "name": "detachment_id",
+    "type": "uuid"
+   },
+   {
+    "name": "work_date",
+    "type": "date"
+   },
+   {
+    "name": "shift",
+    "type": "text"
+   },
+   {
+    "name": "review_status",
+    "type": "text"
+   },
+   {
+    "name": "reviewer_id",
+    "type": "uuid"
+   },
+   {
+    "name": "reviewed_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reviewer_notes",
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "audit_notes",
+    "type": "text"
+   },
+   {
+    "name": "audited_at",
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "audited_by_user_id",
+    "type": "uuid"
+   },
+   {
+    "name": "expected_count",
+    "type": "integer"
+   },
+   {
+    "name": "actual_count",
+    "type": "integer"
+   }
+  ]
+ },
+ "functions": [
+  {
+   "name": "has_admin_tier_role",
+   "def": "CREATE OR REPLACE FUNCTION public.has_admin_tier_role(p_roles text[])\n RETURNS boolean\n LANGUAGE sql\n IMMUTABLE PARALLEL SAFE\n SET search_path TO ''\nAS $function$\n  SELECT coalesce(p_roles && ARRAY['admin', 'super_admin', 'department_manager']::text[], false)\n$function$\n"
+  },
+  {
+   "name": "is_active_user",
+   "def": "CREATE OR REPLACE FUNCTION public.is_active_user()\n RETURNS boolean\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\n  select exists (\n    select 1 from public.profiles\n    where id = (select auth.uid()) and status = 'active'\n  );\n$function$\n"
+  },
+  {
+   "name": "is_admin",
+   "def": "CREATE OR REPLACE FUNCTION public.is_admin()\n RETURNS boolean\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\n  SELECT public.is_admin_tier()\n$function$\n"
+  },
+  {
+   "name": "is_admin_or_supervisor",
+   "def": "CREATE OR REPLACE FUNCTION public.is_admin_or_supervisor()\n RETURNS boolean\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\n  SELECT public.is_admin_tier()\n      OR coalesce(\n           (SELECT p.roles && ARRAY['supervisor']::text[]\n              FROM public.profiles p\n             WHERE p.id = (SELECT auth.uid())),\n           false)\n$function$\n"
+  },
+  {
+   "name": "is_admin_tier",
+   "def": "CREATE OR REPLACE FUNCTION public.is_admin_tier()\n RETURNS boolean\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\n  SELECT coalesce(\n    (SELECT public.has_admin_tier_role(p.roles)\n       FROM public.profiles p\n      WHERE p.id = (SELECT auth.uid())),\n    false)\n$function$\n"
+  },
+  {
+   "name": "is_inspection_supervisor",
+   "def": "CREATE OR REPLACE FUNCTION public.is_inspection_supervisor(p_detachment_id uuid)\n RETURNS boolean\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\n  SELECT EXISTS (\n    SELECT 1\n    FROM public.detachment_supervisors ds\n    JOIN public.employees e ON ds.employee_id = e.id\n    WHERE ds.detachment_id = p_detachment_id\n      AND (e.user_id = (SELECT auth.uid()) OR (SELECT auth.uid()) = ANY (e.linked_user_ids))\n  )\n  OR EXISTS (\n    -- Active coverage window. The second date check keeps the morning tail\n    -- of an NS shift working: at 02:00 PHT the operational day is yesterday,\n    -- so a window that ended yesterday must still pass until noon.\n    SELECT 1\n    FROM public.dar_supervisor_coverage c\n    JOIN public.employees e ON c.covering_employee_id = e.id\n    WHERE c.detachment_id = p_detachment_id\n      AND c.revoked_at IS NULL\n      AND (\n        (now() AT TIME ZONE 'Asia/Manila')::date\n          BETWEEN c.covering_from AND c.covering_until\n        OR ((now() - interval '12 hours') AT TIME ZONE 'Asia/Manila')::date\n          BETWEEN c.covering_from AND c.covering_until\n      )\n      AND (e.user_id = (SELECT auth.uid()) OR (SELECT auth.uid()) = ANY (e.linked_user_ids))\n  );\n$function$\n"
+  },
+  {
+   "name": "sa_head_client_ids",
+   "def": "CREATE OR REPLACE FUNCTION public.sa_head_client_ids()\n RETURNS SETOF uuid\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO 'public', 'pg_temp'\nAS $function$\n  SELECT DISTINCT h.client_id\n  FROM public.sa_client_heads h\n  JOIN public.employees e ON e.id = h.employee_id\n  JOIN public.profiles  p ON p.id = (SELECT auth.uid())\n  WHERE ((SELECT auth.uid()) = e.user_id OR (SELECT auth.uid()) = ANY (e.linked_user_ids))\n    AND e.employee_type = 'sa'\n    AND coalesce(e.status, '') NOT IN ('dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased')\n    AND p.status = 'active'\n    AND 'sa' = ANY (coalesce(p.roles, '{}'::text[]))\n$function$\n"
+  },
+  {
+   "name": "sa_supervised_client_ids",
+   "def": "CREATE OR REPLACE FUNCTION public.sa_supervised_client_ids()\n RETURNS SETOF uuid\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\n  select distinct asg_d.client_id\n  from detachment_supervisors ds\n  join employees e      on e.id = ds.employee_id\n  join detachments asg_d on asg_d.id = ds.detachment_id\n  where ds.position = 'Security Assistant'\n    and ((select auth.uid()) = e.user_id or (select auth.uid()) = any(e.linked_user_ids))\n    and asg_d.client_id is not null\n  union\n  select public.sa_head_client_ids();\n$function$\n"
+  }
+ ],
+ "realtime": [
+  "guard_movement_reports",
+  "guard_requests"
+ ],
+ "tier_without_admin": 0
+}

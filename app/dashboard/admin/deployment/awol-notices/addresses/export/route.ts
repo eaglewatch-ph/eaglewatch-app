@@ -1,0 +1,157 @@
+// app/dashboard/admin/deployment/awol-notices/addresses/export/route.ts
+//
+// CSV export of the address-completeness report. Headers exactly match what
+// the bulk importer accepts (round-trip: export → edit → import, no renames).
+// Mirrors the sibling export routes' gate + shape.
+
+import { NextRequest } from 'next/server'
+import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
+import { createClient } from '@/lib/supabase/server'
+import { loadEmployeePii } from '@/lib/employees/pii-lookup'
+import { fetchKeysetRows, sortByColumnNullsLastThenId } from '@/lib/dashboard/fetch-keyset-rows'
+import { toCsv, csvResponse, type CsvColumn } from '@/lib/csv'
+import { addressTier } from '@/lib/awol/address-complete'
+import { needsFollowUp, latestSentNotice, bounceHint, type QueueNotice } from '@/lib/awol/returned-queue'
+import { todayPHT } from '@/lib/datetime/pht'
+
+export const dynamic = 'force-dynamic'
+
+const MAX_ROWS = 5000
+// Ceiling on cases read before the earliest MAX_ROWS are kept. The helper has no "no cap" mode; open AWOL cases are far below this, and hitting it fails the export loudly.
+const READ_CEILING = 200_000
+
+type ExportRow = {
+  guard_code: string
+  full_name: string
+  address_street: string
+  address_barangay: string
+  address_city: string
+  address_postal_code: string
+  detachment: string
+  case_state: string
+  tier: string
+}
+
+// Raw header keys — MUST stay in sync with lib/awol/address-import.ts aliases.
+const COLUMNS: CsvColumn<ExportRow>[] = [
+  { header: 'guard_code',          accessor: (r) => r.guard_code },
+  { header: 'full_name',           accessor: (r) => r.full_name },
+  { header: 'address_street',      accessor: (r) => r.address_street },
+  { header: 'address_barangay',    accessor: (r) => r.address_barangay },
+  { header: 'address_city',        accessor: (r) => r.address_city },
+  { header: 'address_postal_code', accessor: (r) => r.address_postal_code },
+  { header: 'detachment',          accessor: (r) => r.detachment },
+  { header: 'case_state',          accessor: (r) => r.case_state },
+  { header: 'tier',                accessor: (r) => r.tier },
+]
+
+export async function GET(req: NextRequest) {
+  const access = await getAdminAccess()
+  // canViewSection also admits a profile with admin_classifications but no admin role; the service-role read below needs the admin tier.
+  if (!access || !access.isAdmin || !canViewSection(access, 'deployment')) {
+    return new Response('Forbidden', { status: 403 })
+  }
+
+  const tierParam = req.nextUrl.searchParams.get('tier') ?? 'all'
+  const q = (req.nextUrl.searchParams.get('q') ?? '').trim().toLowerCase()
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = await createClient() as any
+
+  // The API answers at most 1,000 rows per request, so a plain .limit(MAX_ROWS) silently stopped at 1,000 open cases. last_duty_date is NOT a safe cursor: the
+  // AWOL sweep rewrites it on open cases, so a case could repeat or vanish between pages. fetchKeysetRows pages by the immutable id alone (sort: null);
+  // EVERY matching case is read this way, then sorted in memory into the CSV's order (last duty date ascending, no date last, then id) and cut to the earliest MAX_ROWS.
+  let read
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    read = await fetchKeysetRows<Record<string, any>>(
+      () =>
+        supabase
+          .from('awol_cases')
+          // The mailing address used to ride along in this embed. The employees
+          // column grant closes it to every signed-in user, so it is read with the
+          // service-role client below and this query stays on the session client,
+          // where awol_cases' own RLS still applies.
+          .select('id, employee_id, confirmed_at, current_notice_sequence, last_duty_date, employees(full_name, guard_code), detachments!detachment_id(name), awol_notices(id, sequence, date_sent, delivery_status, returned_at, returned_reason, returned_resolution)')
+          .is('closed_at', null),
+      { sort: null, maxRows: READ_CEILING },
+    )
+  } catch (e) {
+    return new Response(`Export failed: ${e instanceof Error ? e.message : 'read failed'}`, { status: 500 })
+  }
+  // Reading hit the ceiling: the earliest cases may be missing, so fail rather than print a wrong file.
+  if (read.truncated) return new Response(`Export failed: more than ${READ_CEILING} open cases`, { status: 500 })
+  const sorted = sortByColumnNullsLastThenId(read.rows, 'last_duty_date')
+  const truncated = sorted.length > MAX_ROWS
+  const cases = truncated ? sorted.slice(0, MAX_ROWS) : sorted
+
+  const piiByGuard = await loadEmployeePii(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (cases ?? []).map((c: any) => c.employee_id as string | null),
+    ['address_street', 'address_barangay', 'address_city', 'address_postal_code'],
+    "getAdminAccess() + canViewSection('deployment') at the top of this route",
+  )
+
+  const seen = new Set<string>()
+  const rows: ExportRow[] = []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const c of (cases ?? []) as any[]) {
+    if (!c.employee_id || seen.has(c.employee_id)) continue
+    seen.add(c.employee_id)
+    // Merge the service-role address back onto the embedded roster fields so
+    // every reader below is unchanged.
+    const e = { ...(c.employees ?? {}), ...(piiByGuard.get(c.employee_id) ?? {}) }
+    const tier = addressTier({
+      address_street: e.address_street ?? null,
+      address_barangay: e.address_barangay ?? null,
+      address_city: e.address_city ?? null,
+      address_postal_code: e.address_postal_code ?? null,
+    })
+    // Bounced is orthogonal to the completeness tier (spec §9) — computed via
+    // the same shared predicates the Addresses tab / page.tsx use, so the
+    // Bounced filter chip exports exactly the rows it shows. Every case here is
+    // open (`closed_at IS NULL`), so caseClosedAt is null.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const rawNotices: any[] = c.awol_notices ?? []
+    const qNotices: QueueNotice[] = rawNotices.map((x) => ({
+      id: x.id,
+      sequence: x.sequence,
+      dateSent: x.date_sent,
+      deliveryStatus: x.delivery_status,
+      returnedResolution: x.returned_resolution ?? null,
+      returnedAt: x.returned_at ?? null,
+    }))
+    const latest = latestSentNotice(qNotices)
+    const bounced = bounceHint({
+      needsFollowUp: needsFollowUp(qNotices, null) !== null,
+      resolution: latest?.returnedResolution ?? null,
+      noticeId: latest?.id ?? null,
+      returnedAt: latest?.returnedAt ?? null,
+      returnedReason: null,
+    }) !== null
+    if (tierParam === 'bounced') {
+      if (!bounced) continue
+    } else if (tierParam !== 'all' && tier !== tierParam) {
+      continue
+    }
+    const name = (e.full_name ?? '') as string
+    const code = (e.guard_code ?? '') as string
+    if (q && !name.toLowerCase().includes(q) && !code.toLowerCase().includes(q)) continue
+    rows.push({
+      guard_code: code,
+      full_name: name,
+      address_street: e.address_street ?? '',
+      address_barangay: e.address_barangay ?? '',
+      address_city: e.address_city ?? '',
+      address_postal_code: e.address_postal_code ?? '',
+      detachment: c.detachments?.name ?? '',
+      case_state: c.confirmed_at ? `active_seq_${c.current_notice_sequence ?? 0}` : 'review',
+      tier,
+    })
+  }
+
+  const csv = toCsv(COLUMNS, rows)
+  const notice = truncated ? `# Export limited to first ${MAX_ROWS} rows — only the earliest ${MAX_ROWS} open cases by last duty date were kept; the later cases are not in this file.\r\n` : ''
+  const today = todayPHT()
+  return csvResponse(`awol-address-report-${today}.csv`, notice + csv)
+}

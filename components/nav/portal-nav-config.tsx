@@ -1,0 +1,265 @@
+import type { LucideIcon } from 'lucide-react'
+import {
+  LayoutDashboard, Users, ClipboardList, Bell, MoreHorizontal,
+  LayoutGrid, TrendingDown, ClipboardCheck, GraduationCap, FileText, ListChecks, ArrowRightLeft,
+  BookOpen, FileWarning, AlertTriangle, ShieldCheck, MapPin,
+} from 'lucide-react'
+
+import { GUARD_GUIDE_PATH, SUPERVISOR_GUIDE_HREF } from '@/lib/guard-guide/paths'
+
+export const PORTAL_BASE = '/dashboard/supervisors-portal'
+const BASE = PORTAL_BASE
+
+// Defined in lib/guard-guide/paths.ts (so lib/nav needs no component import); re-exported for existing importers.
+export { GUARD_GUIDE_PATH, SUPERVISOR_GUIDE_HREF }
+
+export type PortalTab = {
+  label: string
+  /** Desktop top-strip label when it differs from the compact mobile label. */
+  desktopLabel?: string
+  basePath: string
+  /** Where the tab goes when that differs from `basePath` (a #fragment); `basePath` alone drives the highlight and the hide rule. */
+  href?: string
+  icon: LucideIcon
+  /** 'primary' = always-visible bottom-bar slot; 'more' = inside the More sheet. */
+  group: 'primary' | 'more'
+  isRequests?: boolean
+  isNotifications?: boolean
+  /** 201 Files tab — badge shows the scoped expiring-docs guard count. */
+  isDoc201?: boolean
+}
+
+/**
+ * Single source of truth for BOTH the desktop top strip and the mobile
+ * bottom bar. Order here = render order. The Dashboard tab (the portal root)
+ * leads both bars; the bottom bar renders the 5 primary slots and folds the
+ * `more` tabs into the "More" sheet.
+ */
+export const PORTAL_TABS: PortalTab[] = [
+  { label: 'Dashboard',         basePath: BASE,                       icon: LayoutDashboard, group: 'primary' },
+  { label: 'Roster',            desktopLabel: 'Manpower Roster',      basePath: `${BASE}/roster`,           icon: Users,          group: 'primary' },
+  { label: 'Movements',         desktopLabel: 'Movements & Requests', basePath: `${BASE}/movements-requests`, icon: ArrowRightLeft, group: 'more', isRequests: true },
+  { label: 'Daily Reports',     basePath: `${BASE}/daily-reports`,    icon: ClipboardList,  group: 'primary' },
+  { label: 'Inspections',       basePath: `${BASE}/inspections`,      icon: ListChecks,     group: 'more' },
+  { label: 'Notifications',     basePath: `${BASE}/notifications`,    icon: Bell,           group: 'primary', isNotifications: true },
+  { label: 'DMC',               basePath: `${BASE}/dmc`,              icon: LayoutGrid,     group: 'more' },
+  { label: 'Manhour Deviation', basePath: `${BASE}/manhour-deviation`,icon: TrendingDown,   group: 'more' },
+  { label: 'Manhour Audits',    basePath: `${BASE}/manhour-audits`,   icon: ClipboardCheck, group: 'more' },
+  { label: 'Training',          basePath: `${BASE}/training`,         icon: GraduationCap,  group: 'more' },
+  { label: '201 Files',         basePath: `${BASE}/expiring-files`,   icon: FileWarning,    group: 'more', isDoc201: true },
+  { label: 'Addresses',        desktopLabel: 'Addresses to confirm', basePath: `${BASE}/addresses`, icon: MapPin, group: 'more' },
+  // Lives outside the supervisors-portal route tree (it's the same page the
+  // SA portal uses) — RLS + the page's own role gate scope a supervisor to
+  // cases they filed/own plus anything an admin shared at the widest tier
+  // (D15b), never the full org list, hence "My Cases" rather than a bare
+  // "Critical Incidents".
+  { label: 'My Cases',          desktopLabel: 'My Critical Incidents', basePath: '/dashboard/reports/securityassistant/critical-incident', icon: AlertTriangle, group: 'more' },
+  { label: 'DDO',               desktopLabel: 'Duty Detail Order',    basePath: `${BASE}/ddo`,              icon: FileText,       group: 'more' },
+  // Mobile label says "Portal Guide" so it cannot be mistaken for the Supervisor Guide row right below it.
+  { label: 'Portal Guide',      desktopLabel: 'Portal Guide',         basePath: `${BASE}/guide`,            icon: BookOpen,       group: 'more' },
+  // The same guide page, opened at the supervisors' group (the sidebar's Supervisor → Supervisor Guide). Hidden by
+  // guideHiddenPaths. basePath stays the bare path so the active highlight and the hide rule match; href carries the anchor.
+  { label: 'Supervisor Guide',  basePath: GUARD_GUIDE_PATH, href: SUPERVISOR_GUIDE_HREF, icon: ShieldCheck, group: 'more' },
+]
+
+const BY_PATH = new Map(PORTAL_TABS.map((t) => [t.basePath, t]))
+/** Desktop TOP strip — Dashboard leads, then the explicit original order. */
+export const TOP_STRIP_TABS: PortalTab[] = [
+  `${BASE}`,
+  `${BASE}/roster`,
+  `${BASE}/movements-requests`,
+  `${BASE}/dmc`,
+  `${BASE}/daily-reports`,
+  `${BASE}/inspections`,
+  `${BASE}/manhour-deviation`,
+  `${BASE}/manhour-audits`,
+  `${BASE}/training`,
+  `${BASE}/expiring-files`,
+  `${BASE}/addresses`,
+  `${BASE}/ddo`,
+  '/dashboard/reports/securityassistant/critical-incident',
+  // No Portal Guide or Supervisor Guide here: at the end of this scrolling strip they
+  // were usually out of sight. The desktop bar pins the Portal Guide (GUIDE_TAB)
+  // at the right edge, outside the scroller; the Supervisor Guide lives in the
+  // sidebar (Supervisor → Supervisor Guide). Phones keep both in the More sheet, since
+  // their sidebar is a closed drawer.
+  `${BASE}/notifications`,
+].map((p) => BY_PATH.get(p)!)
+
+/** The Guide tab, pinned at the right edge of the desktop strip so it never scrolls away. */
+export const GUIDE_TAB: PortalTab = BY_PATH.get(`${BASE}/guide`)!
+
+/**
+ * Paths to hide for the Guard Guide row. Pure and separate from the layout's
+ * inspection rule on purpose: that rule has fail-visible exits (admin, zero
+ * detachments, query error) that must never decide whether a link to a page the
+ * viewer cannot open is shown. `show` is canShowGuideLink(roles, access).
+ */
+export function guideHiddenPaths(show: boolean): string[] {
+  return show ? [] : [GUARD_GUIDE_PATH]
+}
+
+/** The 5 primary slots for the mobile bottom bar (Home, Roster, Daily Reports, Notifications, then the "More" launcher is appended in the component). */
+export const BOTTOM_PRIMARY_TABS = PORTAL_TABS.filter((t) => t.group === 'primary')
+
+/** The destinations inside the "More" sheet. */
+export const MORE_TABS = PORTAL_TABS.filter((t) => t.group === 'more')
+
+/** Active-state test shared by both bars. Home is exact-match (it's the root); everything else is prefix-match. */
+export function isTabActive(tab: Pick<PortalTab, 'basePath'>, pathname: string): boolean {
+  if (tab.basePath === BASE) return pathname === BASE
+  return pathname.startsWith(tab.basePath)
+}
+
+/** True when the current route is one of the More-sheet destinations. */
+export function isMoreActive(pathname: string): boolean {
+  return MORE_TABS.some((t) => pathname.startsWith(t.basePath))
+}
+
+/**
+ * The portal scope params. `det` is a single detachment, `dets` the
+ * comma-joined multi-detachment selection written by DetachmentBubblePicker;
+ * `sup` / `client` / `view` are the header's other three axes. Kept in one
+ * place because every "carry the scope forward" site must agree on the list —
+ * roster/page.tsx and expiring-files/page.tsx build the same set by hand.
+ */
+export const PORTAL_SCOPE_KEYS = ['det', 'dets', 'sup', 'client', 'view'] as const
+
+/**
+ * The scope querystring carried across tabs so the selected
+ * supervisor/detachment/client persists as you move between sections (e.g.
+ * pick a supervisor → land on the Dashboard → click Roster and still see that
+ * supervisor).
+ *
+ * EVERY tab carries it, including the two global surfaces (Notifications,
+ * Guide). Those pages take no searchParams at all, so the params are inert
+ * there — but the URL is where the portal scope LIVES, so a tab that dropped
+ * them wiped the header's filters and, worse, left every other tab's href
+ * unscoped for the rest of the session. Notifications is a primary slot on
+ * both bars, so that was one tap away at all times.
+ */
+export function portalScopeQuery(params: URLSearchParams): string {
+  const next = new URLSearchParams()
+  for (const key of PORTAL_SCOPE_KEYS) {
+    const v = params.get(key)
+    if (v) next.set(key, v)
+  }
+  const s = next.toString()
+  return s ? `?${s}` : ''
+}
+
+/**
+ * The href for one tab in either bar. Both bars call THIS rather than
+ * concatenating themselves, so there is exactly one place a tab could ever
+ * opt out of the scope again — and one place the regression test can pin.
+ */
+export function portalTabHref(tab: Pick<PortalTab, 'basePath' | 'href'>, params: URLSearchParams): string {
+  // A tab's #fragment (the Supervisor Guide anchor) goes after the query, where the browser reads it.
+  const hash = tab.href?.includes('#') ? `#${tab.href.split('#')[1]}` : ''
+  return `${tab.basePath}${portalScopeQuery(params)}${hash}`
+}
+
+/**
+ * Server-side twin of `portalScopeQuery` for pages that build their own
+ * in-portal hrefs from an awaited `searchParams` object. Returns `''` (not
+ * `'?'`) when nothing is scoped, and takes `extra` for the destination's own
+ * params (`?det=…&post=…`), which win over a same-named scope key.
+ *
+ * Use it for ANY link or redirect that lands on another supervisors-portal
+ * route: the scope lives in the URL, so a hand-built `?det=…` silently drops
+ * the supervisor / client / view-as axes and the header goes blank on arrival.
+ */
+export function portalScopeHref(
+  path: string,
+  params: Record<string, string | undefined>,
+  extra?: Record<string, string | undefined>,
+): string {
+  const next = new URLSearchParams()
+  for (const key of PORTAL_SCOPE_KEYS) {
+    const v = params[key]
+    if (v) next.set(key, v)
+  }
+  for (const [k, v] of Object.entries(extra ?? {})) {
+    if (v) next.set(k, v); else next.delete(k)
+  }
+  const s = next.toString()
+  return s ? `${path}?${s}` : path
+}
+
+/**
+ * A form that POSTs to a server action loses the URL, so the portal scope has
+ * to ride along in the body. These two are the round trip: the form renders
+ * one hidden input per set key, the action reads them back into the shape
+ * `portalScopeHref` takes.
+ *
+ * The prefix keeps them from ever colliding with a form's own field named
+ * `det` / `view`.
+ */
+export const PORTAL_SCOPE_FORM_PREFIX = 'scope_'
+
+/** `{ det: 'abc', view: 'x' }` → `[['scope_det','abc'], ['scope_view','x']]`.
+ *  Unset keys are omitted so an empty scope adds no inputs at all. */
+export function portalScopeFormEntries(
+  params: Record<string, string | undefined>,
+): [string, string][] {
+  const out: [string, string][] = []
+  for (const key of PORTAL_SCOPE_KEYS) {
+    const v = params[key]
+    if (v) out.push([`${PORTAL_SCOPE_FORM_PREFIX}${key}`, v])
+  }
+  return out
+}
+
+/** Inverse of portalScopeFormEntries — reads the scope back off a FormData. */
+export function readPortalScope(formData: FormData): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {}
+  for (const key of PORTAL_SCOPE_KEYS) {
+    const v = formData.get(`${PORTAL_SCOPE_FORM_PREFIX}${key}`)
+    if (typeof v === 'string' && v) out[key] = v
+  }
+  return out
+}
+
+/** Screen-reader wording for the two 201 Files badges — shared so both bars
+ *  say the same thing (counts are GUARDS, not documents). */
+export const DOC201_EXPIRED_BADGE_LABEL = 'guards with an expired 201 document'
+export const DOC201_EXPIRING_BADGE_LABEL = 'guards with a 201 document expiring soon'
+
+/**
+ * Small count pill used on both bars. Returns null when count is 0.
+ *
+ * `tone` mirrors the roster's Doc201PillGroup: rose = already expired (a
+ * debt), amber = expiring inside the window (a deadline). `label` supplies
+ * the screen-reader wording — two adjacent bare numbers on the 201 Files tab
+ * are meaningless without it.
+ */
+export function TabBadge({
+  count,
+  tone = 'rose',
+  label,
+}: {
+  count: number
+  tone?: 'rose' | 'amber'
+  label?: string
+}) {
+  if (count <= 0) return null
+  const shown = count > 99 ? '99+' : String(count)
+  return (
+    // `relative` is load-bearing. The screen-reader copy below is `sr-only`
+    // — position:absolute — and with no positioned ancestor it escaped the
+    // desktop tab strip's own overflow-x scroller. The Notifications tab sits
+    // past the strip's right edge, so whenever a supervisor had unread
+    // notifications that invisible 1px span stretched the WHOLE page sideways
+    // (+558px at 1280px wide; a supervisor with 41 unread, 2026-10-06). Anchoring it
+    // to the badge keeps it inside whatever box the badge is in.
+    <span
+      className={`relative min-w-[18px] h-[18px] px-1 rounded-full text-white text-[10px] font-semibold leading-[18px] text-center ${
+        tone === 'amber' ? 'bg-amber-500' : 'bg-rose-500'
+      }`}
+      title={label}
+    >
+      <span aria-hidden="true">{shown}</span>
+      <span className="sr-only">{label ? `${shown} ${label}` : shown}</span>
+    </span>
+  )
+}

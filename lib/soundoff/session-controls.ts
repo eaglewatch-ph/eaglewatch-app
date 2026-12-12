@@ -1,0 +1,54 @@
+// Which Edit / Delete controls the Sound-off History shows for one duty session, from the per-leg write rights
+// (lib/soundoff/staff-write-access). Pure and client-safe: the page computes rights once, this turns them into plain data the
+// three renderers (table row, day-off row, mobile card) share.
+//
+// A session has one edit target per row, so a session whose Start and End carry DIFFERENT rights — or either is staff-derived
+// (own-site / cover) — shows Edit / Delete PER LEG (labelled Start / End); a session with one actionable leg, or two legs of the
+// same admin / own-report right, keeps today's single control (on the Start, else the End, else the Day-off).
+import type { SoundoffWriteRight } from '@/lib/soundoff/staff-write-access'
+
+export type LegRights = { edit: SoundoffWriteRight; delete: SoundoffWriteRight }
+export type LegKind = 'start' | 'end' | 'day_off'
+export type ControlGroup = {
+  leg: LegKind
+  /** 'Start' / 'End' when the session shows per-leg controls; null for the single control. */
+  label: 'Start' | 'End' | null
+  id: string
+  canEdit: boolean
+  canDelete: boolean
+}
+export type SessionControls = {
+  groups: ControlGroup[]
+  /** The bulk-Trash checkbox: only when EVERY leg is the viewer's to bulk delete (admin / own report / own-site; the bulk action re-judges each row one at a time under the guard's lock). */
+  bulkSelectable: boolean
+}
+
+type SessionLegs = { start: { id: string } | null; end: { id: string } | null; day_off: { id: string } | null }
+
+const BULK_RIGHTS: ReadonlySet<SoundoffWriteRight> = new Set(['admin', 'own-report', 'own-site'])
+const STAFF_RIGHTS: ReadonlySet<SoundoffWriteRight> = new Set(['own-site', 'cover'])
+
+export function sessionControls(session: SessionLegs, rights: ReadonlyMap<string, LegRights>): SessionControls {
+  const legs = (['start', 'end', 'day_off'] as const)
+    .map((leg) => ({ leg, row: session[leg] }))
+    .filter((l): l is { leg: LegKind; row: { id: string } } => !!l.row)
+    .map((l) => ({ ...l, r: rights.get(l.row.id) ?? { edit: null, delete: null } }))
+
+  const bulkSelectable = legs.length > 0 && legs.every((l) => BULK_RIGHTS.has(l.r.delete))
+  const actionable = legs.filter((l) => l.r.edit !== null || l.r.delete !== null)
+  if (actionable.length === 0) return { groups: [], bulkSelectable }
+
+  const perLeg = actionable.length > 1 && (
+    actionable[0].r.edit !== actionable[1].r.edit
+    || actionable[0].r.delete !== actionable[1].r.delete
+    || actionable.some((l) => STAFF_RIGHTS.has(l.r.edit))
+  )
+  const groups = (perLeg ? actionable : actionable.slice(0, 1)).map((l) => ({
+    leg: l.leg,
+    label: perLeg ? (l.leg === 'start' ? 'Start' : l.leg === 'end' ? 'End' : null) : null,
+    id: l.row.id,
+    canEdit: l.r.edit !== null,
+    canDelete: l.r.delete !== null,
+  } satisfies ControlGroup))
+  return { groups, bulkSelectable }
+}

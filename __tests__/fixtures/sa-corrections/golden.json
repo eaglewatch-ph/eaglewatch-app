@@ -1,0 +1,196 @@
+{
+  "periods": [
+    { "start_date": "2026-05-01", "end_date": "2026-05-15" },
+    { "start_date": "2026-05-16", "end_date": "2026-05-31" },
+    { "start_date": "2026-06-01", "end_date": "2026-06-15" }
+  ],
+  "windows": [
+    { "name": "mid-period timestamp hits one window",
+      "timestamps": ["2026-05-08T02:00:00Z"],
+      "expected": [{ "startDate": "2026-05-01", "endDate": "2026-05-15" }] },
+    { "name": "16th 00:30 PHT (15th 16:30Z) sits in BOTH windows",
+      "timestamps": ["2026-05-15T16:30:00Z"],
+      "expected": [{ "startDate": "2026-05-01", "endDate": "2026-05-15" }, { "startDate": "2026-05-16", "endDate": "2026-05-31" }] },
+    { "name": "old + new across a cut-off unions the windows",
+      "timestamps": ["2026-05-10T00:00:00Z", "2026-05-31T23:00:00Z"],
+      "expected": [{ "startDate": "2026-05-01", "endDate": "2026-05-15" }, { "startDate": "2026-05-16", "endDate": "2026-05-31" }, { "startDate": "2026-06-01", "endDate": "2026-06-15" }] },
+    { "name": "14 May 08:00 PHT moved to 16 May 08:00 PHT: old instant is only in 1-15's pad, new instant is in BOTH windows, so the union is both",
+      "timestamps": ["2026-05-14T00:00:00Z", "2026-05-16T00:00:00Z"],
+      "expected": [{ "startDate": "2026-05-01", "endDate": "2026-05-15" }, { "startDate": "2026-05-16", "endDate": "2026-05-31" }] },
+    { "name": "start bound is inclusive: 04-30T00:00:00Z is inside 1-15",
+      "timestamps": ["2026-04-30T00:00:00Z"],
+      "expected": [{ "startDate": "2026-05-01", "endDate": "2026-05-15" }] },
+    { "name": "one second before the start bound is outside every window",
+      "timestamps": ["2026-04-29T23:59:59Z"],
+      "expected": [] },
+    { "name": "end bound is exclusive: 05-17T00:00:00Z left 1-15 and is only in 16-31",
+      "timestamps": ["2026-05-17T00:00:00Z"],
+      "expected": [{ "startDate": "2026-05-16", "endDate": "2026-05-31" }] },
+    { "name": "end pad is two days: the last millisecond before 05-17T00:00:00Z is still inside 1-15 (and in 16-31)",
+      "timestamps": ["2026-05-16T23:59:59.999Z"],
+      "expected": [{ "startDate": "2026-05-01", "endDate": "2026-05-15" }, { "startDate": "2026-05-16", "endDate": "2026-05-31" }] },
+    { "name": "no timestamps touch nothing",
+      "timestamps": [],
+      "expected": [] }
+  ],
+  "fingerprint": [
+    {
+      "name": "empty set is the sha256 of the empty string",
+      "rows": [],
+      "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "one row",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000001","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted_at":null}],
+      "expected": "220ebad7cb80445df643f397218a305ae0d884d0dd48edcc92d1d6c5f65fda2c"
+    },
+    {
+      "name": "two rows given in reverse id order hash in id order",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000002","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T10:00:00.000Z","type":"end","status":"on_duty","shift":"DS","deleted_at":null},{"id":"a0000000-0000-4000-8000-000000000001","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted_at":null}],
+      "expected": "cea8f6e4b240ba01d62ac24fefdec07213e693e23cd71a3e857ea5d5ded940ca"
+    },
+    {
+      "name": "microsecond timestamp floors to epoch ms",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000001","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T00:10:00.123456+00:00","type":"start","status":"on_duty","shift":"DS","deleted_at":null}],
+      "expected": "ead316ff0b7dc414ca4aa6ff167a9c355e933efdccaff40dfabf36dc947d78a0"
+    },
+    {
+      "name": "a soft-deleted row is included, flagged 1",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000001","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted_at":"2026-05-07T00:00:00.000Z"}],
+      "expected": "f99c1f7a08c0f80a52a57700d3a2b050a6384022f6df892cbd44309c699e1c35"
+    },
+    {
+      "name": "a day-off row and a +00:00 offset spelling",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000003","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T15:00:00+00:00","type":"day_off","status":"day_off","shift":null,"deleted_at":null},{"id":"a0000000-0000-4000-8000-000000000001","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted_at":null}],
+      "expected": "fc4923a817957e2401ab1a9491933a4a54246da2ad2514995bef22ee78cee6f5"
+    }
+  ],
+  "apply": [
+    {
+      "name": "correct_time moves the target only",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000001","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted_at":null},{"id":"a0000000-0000-4000-8000-000000000002","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T10:00:00.000Z","type":"end","status":"on_duty","shift":"DS","deleted_at":null}],
+      "proposal": {"saId":"11111111-1111-4111-8111-111111111111","soundoffId":"a0000000-0000-4000-8000-000000000001","kind":"correct_time","proposedAt":"2026-05-06T00:40:00.000Z","reason":"forgot to tap"},
+      "newId": "b0000000-0000-4000-8000-000000000001",
+      "nowIso": "2026-05-20T00:00:00.000Z",
+      "expected": [{"id":"a0000000-0000-4000-8000-000000000001","submitted_at":"2026-05-06T00:40:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted":false},{"id":"a0000000-0000-4000-8000-000000000002","submitted_at":"2026-05-06T10:00:00.000Z","type":"end","status":"on_duty","shift":"DS","deleted":false}]
+    },
+    {
+      "name": "correct_time across the 16th cut-off is still one row",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000001","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-15T15:00:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted_at":null}],
+      "proposal": {"saId":"11111111-1111-4111-8111-111111111111","soundoffId":"a0000000-0000-4000-8000-000000000001","kind":"correct_time","proposedAt":"2026-05-15T17:00:00.000Z","reason":"forgot to tap"},
+      "newId": "b0000000-0000-4000-8000-000000000001",
+      "nowIso": "2026-05-20T00:00:00.000Z",
+      "expected": [{"id":"a0000000-0000-4000-8000-000000000001","submitted_at":"2026-05-15T17:00:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted":false}]
+    },
+    {
+      "name": "add_end appends an on-duty End with the Start's shift and the new id",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000001","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted_at":null}],
+      "proposal": {"saId":"11111111-1111-4111-8111-111111111111","soundoffId":"a0000000-0000-4000-8000-000000000001","kind":"add_end","proposedAt":"2026-05-06T10:00:00.000Z","reason":"forgot to tap"},
+      "newId": "b0000000-0000-4000-8000-000000000001",
+      "nowIso": "2026-05-20T00:00:00.000Z",
+      "expected": [{"id":"a0000000-0000-4000-8000-000000000001","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted":false},{"id":"b0000000-0000-4000-8000-000000000001","submitted_at":"2026-05-06T10:00:00.000Z","type":"end","status":"on_duty","shift":"DS","deleted":false}]
+    },
+    {
+      "name": "add_start appends an on-duty Start with the End's shift and the new id",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000002","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T10:00:00.000Z","type":"end","status":"on_duty","shift":"NS","deleted_at":null}],
+      "proposal": {"saId":"11111111-1111-4111-8111-111111111111","soundoffId":"a0000000-0000-4000-8000-000000000002","kind":"add_start","proposedAt":"2026-05-06T00:10:00.000Z","reason":"forgot to tap"},
+      "newId": "b0000000-0000-4000-8000-000000000001",
+      "nowIso": "2026-05-20T00:00:00.000Z",
+      "expected": [{"id":"a0000000-0000-4000-8000-000000000002","submitted_at":"2026-05-06T10:00:00.000Z","type":"end","status":"on_duty","shift":"NS","deleted":false},{"id":"b0000000-0000-4000-8000-000000000001","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"NS","deleted":false}]
+    },
+    {
+      "name": "mark_day_off turns the Start into a day-off row (shift cleared, same instant)",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000001","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted_at":null},{"id":"a0000000-0000-4000-8000-000000000002","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T10:00:00.000Z","type":"end","status":"on_duty","shift":"DS","deleted_at":null}],
+      "proposal": {"saId":"11111111-1111-4111-8111-111111111111","soundoffId":"a0000000-0000-4000-8000-000000000001","kind":"mark_day_off","proposedAt":null,"reason":"forgot to tap"},
+      "newId": "b0000000-0000-4000-8000-000000000001",
+      "nowIso": "2026-05-20T00:00:00.000Z",
+      "expected": [{"id":"a0000000-0000-4000-8000-000000000001","submitted_at":"2026-05-06T00:10:00.000Z","type":"day_off","status":"day_off","shift":null,"deleted":false},{"id":"a0000000-0000-4000-8000-000000000002","submitted_at":"2026-05-06T10:00:00.000Z","type":"end","status":"on_duty","shift":"DS","deleted":false}]
+    },
+    {
+      "name": "trash keeps the row, flagged deleted",
+      "rows": [{"id":"a0000000-0000-4000-8000-000000000001","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted_at":null},{"id":"a0000000-0000-4000-8000-000000000002","sa_id":"11111111-1111-4111-8111-111111111111","submitted_at":"2026-05-06T10:00:00.000Z","type":"end","status":"on_duty","shift":"DS","deleted_at":null}],
+      "proposal": {"saId":"11111111-1111-4111-8111-111111111111","soundoffId":"a0000000-0000-4000-8000-000000000001","kind":"trash","proposedAt":null,"reason":"forgot to tap"},
+      "newId": "b0000000-0000-4000-8000-000000000001",
+      "nowIso": "2026-05-20T00:00:00.000Z",
+      "expected": [{"id":"a0000000-0000-4000-8000-000000000001","submitted_at":"2026-05-06T00:10:00.000Z","type":"start","status":"on_duty","shift":"DS","deleted":true},{"id":"a0000000-0000-4000-8000-000000000002","submitted_at":"2026-05-06T10:00:00.000Z","type":"end","status":"on_duty","shift":"DS","deleted":false}]
+    }
+  ],
+  "revertFingerprint": [
+    {
+      "name": "cross-window add_end: the target Start (2 Jun 04:00 PHT) sits in the previous window, the created End does not",
+      "rows": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000031",
+          "sa_id": "11111111-1111-4111-8111-111111111111",
+          "submitted_at": "2026-06-01T20:00:00.000Z",
+          "type": "start",
+          "status": "on_duty",
+          "shift": "DS",
+          "deleted_at": null
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000000032",
+          "sa_id": "11111111-1111-4111-8111-111111111111",
+          "submitted_at": "2026-06-02T04:00:00.000Z",
+          "type": "end",
+          "status": "on_duty",
+          "shift": "DS",
+          "deleted_at": null
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000000033",
+          "sa_id": "11111111-1111-4111-8111-111111111111",
+          "submitted_at": "2026-05-20T00:00:00.000Z",
+          "type": "start",
+          "status": "on_duty",
+          "shift": "DS",
+          "deleted_at": null
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000000034",
+          "sa_id": "11111111-1111-4111-8111-111111111111",
+          "submitted_at": "2026-06-10T00:00:00.000Z",
+          "type": "end",
+          "status": "on_duty",
+          "shift": "DS",
+          "deleted_at": null
+        }
+      ],
+      "correction": {
+        "sa_id": "11111111-1111-4111-8111-111111111111",
+        "kind": "add_end",
+        "before": [],
+        "after": [
+          {
+            "id": "a0000000-0000-4000-8000-000000000032",
+            "submitted_at": "2026-06-02T04:00:00.000Z",
+            "type": "end",
+            "status": "on_duty",
+            "shift": "DS",
+            "deleted": false
+          }
+        ],
+        "target_snapshot": {
+          "id": "a0000000-0000-4000-8000-000000000031",
+          "submitted_at": "2026-06-01T20:00:00.000Z",
+          "type": "start",
+          "status": "on_duty",
+          "shift": "DS",
+          "deleted": false
+        }
+      },
+      "expectedWindows": [
+        {
+          "startDate": "2026-05-16",
+          "endDate": "2026-05-31"
+        },
+        {
+          "startDate": "2026-06-01",
+          "endDate": "2026-06-15"
+        }
+      ],
+      "expected": "f327753612f734847dacd1c535c692fd0ad5ca068e1b753afcd718227ae8ac1c",
+      "withoutTargetInstant": "a94c20f973592fa8ae4aa5cf9f67a0e805553fa4ca41735327944d8ba587150f"
+    }
+  ]
+}

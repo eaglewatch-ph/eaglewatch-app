@@ -1,0 +1,372 @@
+# .claude/pipeline.yml — EagleWatch settings for the global review/verify pipeline.
+# Validate with: node ~/.claude/pipeline/bin/pipeline.mjs config
+# Stack recipe: Next.js / Node + Supabase + Vercel (see the pipeline-setup skill).
+version: 1
+project: eaglewatch            # names the dedicated verify Supabase (eaglewatch-pipeline) and its machine lock
+default_branch: main
+enforcement: github            # branch protection must be live before the pipeline merges (live since 2026-10-09, enforce_admins)
+worktree_dir: .worktrees
+worktrees:
+  mode: on                      # nightly `pipeline worktrees prune` removes merged, idle worktrees (was report); owner decision: issue #1851 in the original (private) repo, comment 6813174892
+owner_approval: chat           # owner rule 2026-10-12: no approval labels. Blocking hard-stops and test-integrity violations
+                               # pass CI as owner-merge items; review stops after CI and the owner merges (npm run merge, see merge below).
+
+verify:
+  full: node scripts/verify.mjs
+  quick: node scripts/verify.mjs --quick
+  report: .verify/report.json
+  screenshots: .verify/screenshots
+  # No hook runs verify at the end of a turn (pipeline revision Phase 1 removed the Stop hook from .claude/settings.json to
+  # cut Mac load; run verify.quick yourself, CI does the full proof). Phase 5 re-vendored without stop-verify, so the
+  # Stop hook's queue allowance (stop_queue_wait_minutes) is gone too: verify.quick's heavy steps wait up to
+  # QUEUE_WAIT_QUICK_MS (scripts/lib/heavy-slots.mjs) for a machine-wide heavy-check slot, with no outer clock around them.
+  expected_steps: [install, typecheck, lint, unit, sql-arms, db, db-grants, build, e2e]
+  # sql-arms (30-50 min of throwaway Postgres) skips in a full local run when none of its inputs changed (#1473;
+  # scripts/lib/sql-arms-deps.mjs). CI's migration-replay job still runs it on every PR that touches them.
+  skippable_steps: [sql-arms]
+  # After review fixes (claude-pipeline #82): verify.quick, plus `verify.full --only db,db-grants` when the round's fixes touch
+  # supabase/** (`pipeline verify plan-after-fix --round R` prints both commands). The first full verify and the final gate's
+  # full verify are unchanged, so sql-arms still runs before merge whenever its inputs changed.
+  after_fix: quick
+  after_fix_steps_by_path:
+    "supabase/**": [db, db-grants]
+  after_fix_never: [sql-arms]
+  # max_parallel_full is deliberately NOT set (owner 2026-10-19, measured 10-12..10-19: 3 full verifies at once for 10 min, 2 for
+  # 79). The costly parts already queue machine-wide at finer grain: tsc/eslint/build/vitest in the heavy-check queue
+  # (scripts/lib/heavy-slots.mjs, memory + cores), sql-arms in its own slots (scripts/lib/sql-arms-slots.mjs), db/build under the
+  # db lock. A whole-run slot on top would make an 8-minute run wait behind an hour-long one that is itself queued for sql-arms.
+  # Revisit only if the heavy-check queue logs long waits.
+  # CI proof (owner 2026-10-20): GitHub's `Typecheck + Vitest` check (checks.yml; split since 2026-11-03/04 into three concurrent `unit`
+  # legs, `Typecheck + lints` and Vitest shards 1/2 and 2/2, plus the `Typecheck + Vitest` aggregator) runs the same `tsc --noEmit` and the whole Vitest
+  # suite (no retries, so stricter than the local --retry=2) on every ready PR, so the final verify may pass `--defer typecheck,unit`
+  # and the Mac skips its two heaviest CPU steps (tsc ~1-5 min, vitest 4-35 min under load). The gate accepts the deferral only
+  # for an exact-tree, this-PR, completed-success run of that job (pipeline lib/ci-proof.mjs, fail closed: anything else means the
+  # Mac runs the step). The jobs skip drafts, so the (pre-review-skill) ship route readied the PR right after update-branch. `steps` names the job steps that
+  # must have run and succeeded exactly once (checks.yml step names): a docs-only PR (base-branch classifier,
+  # scripts/ci-docs-only.mjs) passes the jobs with those steps skipped, so its run proves nothing and the Mac runs the step.
+  # The gate's ci-proof accepts exactly ONE job per proof, listed at the RUN's current attempt (`runs/<id>/attempts/<n>/jobs`, and
+  # job.run_attempt must equal it). A partial "Re-run failed jobs" re-runs only the red legs and the aggregator, so a leg that passed
+  # keeps its old attempt and could never carry a proof (#1621). Both proofs therefore hang off the aggregator, which `needs` the
+  # matrix and so always re-runs: `typecheck` is its `Typecheck ran tsc --noEmit` step and `unit` its `Every shard ran its unit
+  # tests` step. Each succeeds only when scripts/ci-unit-shards-ran.mjs saw the work (the `Typecheck + lints` leg's `tsc --noEmit`;
+  # EVERY shard's `Run unit tests`) succeed in the newest attempt it appears in, up to the aggregator's own (skipped otherwise,
+  # fail closed). scripts/__tests__/checks-ci-proof-config.test.ts pins both names, `filter=all` and `--attempt` to checks.yml. The gate
+  # reads ci_proof from the BASE branch, so a PR still on the old checks.yml finds no such step and the Mac runs the step (fail closed).
+  # `.github/**`, this file and scripts/verify* already force a local run; package.json is added because CI reaches tsc and
+  # vitest through its npm scripts (`typecheck`, `test:run`), and the two ci-unit-shards files because they decide the `unit` and `typecheck` proofs themselves.
+  # CI proof for sql-arms (#1528), the final GATE only: when a PR is eligible, the gate accepts GitHub's `SQL arms` job (exact head,
+  # this PR, same tree, green) instead of re-running 30-50 min of throwaway Postgres on the Mac. Step 2.2 drafts still run sql-arms
+  # locally. Measured 10-19..10-20, n=14 pull_request runs: SQL arms took 10.6-15.4 min, so the gate waits up to 20.
+  # Depends on scripts/verify.mjs honouring a deferred step's own skipIf: with --defer a PR that touches no sql-arms input stays
+  # `skipped/local` (accepted as today) instead of becoming a `ci` row that CI's path filter would never run.
+  # A green `SQL arms` whose shards were skipped by the pass lookup counts as proof ONLY because scripts/sql-arms-ci-pass-key.mjs
+  # revokes a pass when any same-digest execution of that shard failed (the CI twin of the local result cache). Specs and fixtures are
+  # not inputs (both sides run the PR's own copy); host-keyed specs are blocked by sql-arms-deps-completeness.test.ts, which must stay
+  # unconditional in the required Typecheck + Vitest check. The gate has no wait on ci-proof-missing (the Mac runs at once), and
+  # a red flaky shard is cured by `gh run rerun --failed`, not a new commit. A new floating postgres:17-alpine between a proof run
+  # and its reuse is caught only by the weekly main run.
+  # ci_proof_inputs: globs beyond the gate's fixed list (.github/**, .claude/pipeline.yml, scripts/verify*) whose change makes
+  # GitHub's run differ from the Mac's: the runner libs and the pass key. scripts/pipeline/lib/locks.mjs is pulled in by
+  # sql-arms-slots.mjs, so a `pipeline vendor` bump PR loses the deferral (accepted). It is ONE list for every deferred step, so such
+  # a PR also loses the others. scripts/__tests__/sql-arms-ci-proof-config.test.ts fails when a runner import falls outside it.
+  # Revocation is read from the BASE branch, so it takes effect on merge: while other steps stay deferrable, remove only the sql-arms
+  # entries (deferrable_steps item, ci_proof entry, these inputs); when sql-arms is the LAST proof, remove all four keys
+  # (ci_proof_inputs / ci_proof_wait_minutes without ci_proof is an invalid config).
+  # #1548 + #1550 together: deferrable_steps, ci_proof and ci_proof_inputs are the union; ci_proof_wait_minutes is the larger (30).
+  deferrable_steps: [typecheck, unit, sql-arms]
+  ci_proof:
+    typecheck: { workflow: .github/workflows/checks.yml, job: "Typecheck + Vitest", event: pull_request, steps: ["Typecheck ran tsc --noEmit"] }
+    unit: { workflow: .github/workflows/checks.yml, job: "Typecheck + Vitest", event: pull_request, steps: ["Every shard ran its unit tests"] }
+    sql-arms: { workflow: .github/workflows/migration-replay.yml, job: "SQL arms", event: pull_request }
+  ci_proof_inputs: ["package.json", scripts/ci-unit-shards-ran.mjs, scripts/lib/ci-unit-shards.mjs, scripts/sql-arms-ci-pass-key.mjs, "scripts/lib/sql-arms-*.mjs", scripts/pipeline/lib/locks.mjs]
+  ci_proof_wait_minutes: 30
+
+ci:
+  # Branch-protection required checks (live since 2026-10-09). `Static guards` and `Typecheck + Vitest` report on every
+  # PR (no paths filter; Typecheck + Vitest skips the work of docs-only PRs at step level and still reports); `Vercel` is the preview deployment status.
+  required_checks: ["Typecheck + Vitest", "Static guards", "Vercel", "Test integrity", "Hard-stop scan", "Queue gate"]
+  # Checks the pipeline must also see green before a merge (cp #540): "Replay from zero" is the migration replay job; a migration PR
+  # (this one adds guard sound-off RPCs) must not merge before it has run on this head.
+  merge_checks: ["Replay from zero"]
+  e2e_label: run-e2e           # e2e.yml runs on a PR only with this label (plus nightly on main)
+  draft_while_iterating: true  # the heavy workflows skip drafts; npm run merge readies the PR itself
+  guard_checks: true
+  # Cross-model review (2026-11-03): pipeline-guards.yml also posts `Cross-model review`, green only when the newest
+  # review-complete comment names this head's content; a push that changes the content needs the review redone.
+  # Mirrored by REVIEW_CHECK in scripts/lib/expected-checks.mjs (a test keeps them in step).
+  review_check: true
+  # Who may approve (approval labels, review-complete comments). Since 2026-11-09 the repo is ORG-owned
+  # (this repo), and an org repo with an empty list trusts nobody, so the owner is listed by login.
+  # Mirrored by CONFIGURED_APPROVERS in scripts/lib/merge-gate.mjs (a test keeps them in step).
+  approvers: [ianjamila]
+
+merge:
+  # The repo's own gate: obliged checks, freshness, squash with --match-head-commit. --no-update: the pipeline updates
+  # the branch itself and re-runs its final gate; --expect-head: refuse any head but the approved one.
+  command: npm run merge -- {pr} --no-update --expect-head {sha}
+  wait_minutes: 20
+  # Owner ruling 2026-11-05 (cp #178): a chat "merge" (`P merge --owner-go`) may land a PR that is behind main when main's new
+  # commits touch none of its files; GitHub's conflict check still applies. Read from main's copy only, so this takes effect
+  # once merged. Built in: .github/**, .claude/pipeline.yml, scripts/verify*, the verify.ci_proof_inputs above, .nvmrc & co.
+  # Stale paths: main changing any of these still forces update + re-verify (dependencies, compiler, lint/test/build config, database, scripts, e2e).
+  behind_base: disjoint
+  behind_base_stale_paths: ["package.json", "package-lock.json", "tsconfig*.json", "supabase/**", "eslint.config.mjs", "eslint-suppressions.json", "vitest.config.ts", "next.config.ts", "playwright.config.ts", "postcss.config.mjs", "scripts/**", "e2e/**"]
+  # The cooperative merge hold (scripts/merge-hold.mjs, #1642): the review skill takes it at the owner hand-off, and
+  # `pipeline merge` / `update-branch` refuse with queued-behind while another PR's hold is ahead (claude-pipeline #180).
+  hold_command: npm run merge-hold -- {pr}
+  hold_release_command: npm run merge-hold -- {pr} --release --reason {reason}
+  hold_check_command: npm run merge-hold -- --status {pr} --json
+
+# Every Vercel preview sits behind Vercel Authentication (an unauthenticated GET answers 302 → vercel.com/sso-api), so
+# a cookie-less smoke can never pass there. Preview evidence = the `Vercel` deployment status + the local e2e smoke.
+preview: null
+
+production:
+  url: https://ewiapp.eaglewatch.ph
+  provider: vercel
+  environment: Production
+  deploy_timeout_minutes: 20
+  smoke: node scripts/pipeline/smoke.mjs --base {url} --production
+  # .github/workflows/prod-smoke.yml smokes production after each deploy and posts the verdict on the merged PR; a
+  # review run ends before the merge (no prod-watch) and nothing is ever auto-rolled back.
+  watch: workflow
+  rollback:
+    command: vercel rollback <known-good-deployment> --yes
+    notes: >-
+      After a rollback Vercel stops auto-assigning production domains until a deployment is promoted
+      (vercel promote <deployment>). Migrations are NOT rolled back by this: a schema change applied by the owner stays.
+
+# Vercel's firewall answers the GitHub runner's address with HTTP 429 (issue 1540). The smoke may send ONE extra header to
+# the origins below as a firewall hint, never as authentication: the value is the GitHub secret SMOKE_BYPASS_KEY (passed as
+# PIPELINE_SMOKE_BYPASS_KEY by .github/workflows/prod-smoke.yml, never written here). The owner's side is the Vercel Firewall
+# rule "header x-smoke-key equals <the same value> -> Bypass". Without the secret nothing is sent.
+smoke_bypass_header: x-smoke-key
+smoke_bypass_origins: ["https://ewiapp.eaglewatch.ph"]
+
+# GET-only, unauthenticated, no cookies. Never smoke:hydration (it writes).
+smoke_checks:
+  - path: /login
+    status: [200]
+    contains: ["Sign In · Eaglewatch"]
+  - path: /
+    status: [307, 308]
+    location_contains: /login
+  # Both stay public in middleware.ts (the service worker precaches /offline; the manifest must read pre-login).
+  - path: /offline
+    status: [200]
+    contains: ["Offline · Eaglewatch"]
+  - path: /manifest.webmanifest
+    status: [200]
+    contains: ['"short_name":"Eaglewatch"']
+  # Sessionless probe (#1478): 503 when Supabase auth or the database is down, which /login cannot see.
+  # Rate limited per IP (30/min); a 429 reads as "could not check", never as unhealthy (#1474).
+  - path: /api/public/health
+    status: [200]
+    contains: ['"ok":true']
+
+risk:
+  # The sensitive set (pipeline revision Phase 1, 2026-10): a PR touching any of these scores high risk. Every entry matches
+  # tracked files (checked with git ls-files). Pay screens are left out on purpose, as in hard_stops.report_only_paths: only
+  # the logic in lib/ and the server actions that write. This is not the whole high-risk set: the pipeline's assessRisk()
+  # also scores high on any hard-stop hit, report-only ones included (hard_stops.report_only_paths, e.g. app/api/cron/**,
+  # app/api/webhooks/**), until claude-pipeline revision Phase 2 makes advisory hits score medium.
+  high_risk_paths:
+    # database and the service-role client
+    - supabase/migrations/**
+    - lib/supabase/**
+    # roles, auth, impersonation
+    - lib/admin-rbac/**
+    - middleware.ts
+    - lib/auth.ts
+    - lib/auth/**
+    - lib/auth-link.ts
+    - lib/dashboard/auth.ts
+    - lib/export-auth.ts
+    - lib/roles.ts
+    - lib/system-actor.ts
+    - types/auth.ts
+    - lib/impersonation/**
+    - app/(auth)/**
+    - app/auth/**
+    - app/dashboard/admin/settings/impersonation-actions.ts
+    # endpoints reachable without a user session
+    - app/api/public/**
+    # payroll, allowance
+    - lib/payroll/**
+    - lib/sa-payroll/**
+    - lib/allowance/**
+    - app/dashboard/reports/securityassistant/payroll/**/*actions.ts
+    - app/dashboard/reports/admin/sa-payroll/**/*actions.ts
+    - app/dashboard/admin/clients/payroll-periods/**/*actions.ts
+    - app/dashboard/admin/clients/batches/payroll-actions.ts
+    - app/dashboard/admin/settings/allowance-tiers/**/*actions.ts
+    - app/dashboard/admin/human-resources/supervisors/allowance/**/*actions.ts
+    # DTR / DMC time records
+    - lib/dtr-actions.ts
+    - lib/dtr-scope.ts
+    - lib/dtr/**
+    - lib/dmc/**
+    - lib/soundoff/pair.ts
+    # biometrics, IAS
+    - lib/biometrics/**
+    - lib/ias/**
+    - lib/manhour/biometrics-links.ts
+    - app/dashboard/admin/manhour/biometrics/**/*actions.ts
+    # whole-app crash risk, not data risk (owner 2026-10-28): one bug here can blank every page (iOS hydration
+    # crashes, root-layout blast radius), so these keep the strict review too
+    - lib/datetime/**
+    - lib/offline/**
+    - app/layout.tsx
+    - app/dashboard/layout.tsx
+    - components/nav/**              # the shell: Sidebar, SidebarShell, ShellTopBar (the old components/shell/** never existed)
+  medium_lines: 150
+  high_lines: 600
+  medium_files: 10
+
+hard_stops:
+  # Project extras on top of the universal list (migrations, auth/RLS/grants, secrets/env, pipeline files, major
+  # dependency upgrades, sensitive personal data identifiers).
+  # Owner rule 2026-10-09: an owner decision (since 2026-10-12: "merge" in chat) is needed ONLY for database changes (migrations, raw SQL, prod-writing
+  # scripts) plus the guard core that enforces it (pipeline settings, guard scripts, CI workflows, merge gate). Everything else is REPORT-ONLY: listed in the PR and the Hard-stop scan
+  # summary, never blocking.
+  paths:
+    # database (prod apply is manual, on the owner's go)
+    - supabase/migrations/**
+    - supabase/config.toml
+    - supabase/seed/**
+    - scripts/sql-arms/**
+    # live-catalog snapshots the SQL-arms specs assert against (test input, not docs)
+    - docs/audits/**/*.json
+    - scripts/sql/**
+    # prod-writing scripts
+    - scripts/reseed_*
+    - scripts/backfill_*
+    - scripts/backfill-*
+    - scripts/fix_*
+    - scripts/dedupe_*
+    - scripts/fold_*
+    - scripts/import-*
+    - scripts/repair-*
+    - scripts/close-stale-leave-returns.mjs
+    - scripts/recompress-photos.mjs
+    - scripts/storage-cleanup/**
+    # merge machinery: the gate that enforces the label; an unattended edit could skip it (same reason as R4)
+    - scripts/merge-pr.mjs
+    - scripts/lib/merge-*.mjs
+    - scripts/lib/expected-checks*.mjs
+    - scripts/audit-merged-pr.mjs
+    # the merge-queue sweeper (it holds a token that can cancel any run) and the queue gate's trusted scripts
+    - scripts/queue-sweep.mjs
+    - scripts/queue-gate-*.mjs
+  report_only_paths:
+    # auth, roles, impersonation, rate limits, service role
+    - middleware.ts
+    - lib/supabase/**
+    - lib/auth.ts
+    - lib/auth/**
+    - lib/auth-link.ts
+    - lib/dashboard/auth.ts
+    - lib/export-auth.ts
+    - lib/turnstile.ts
+    - lib/roles.ts
+    - lib/system-actor.ts
+    - types/auth.ts
+    - lib/admin-rbac/**
+    - lib/impersonation/**
+    - lib/rate-limit/**
+    - app/(auth)/**
+    - app/auth/**
+    - app/dashboard/admin/security/**
+    - app/dashboard/admin/users/**
+    - app/dashboard/admin/settings/impersonation-actions.ts
+    # endpoints reachable without a user session
+    - app/api/public/**
+    - app/api/webhooks/**
+    - app/api/cron/**
+    # payroll, allowance, DTR/DMC (pay-affecting). Screens are not hard stops (owner 2026-10-09): only the logic in lib/
+    # and the server actions that write. A screen folder is listed by its *actions.ts files.
+    - lib/payroll/**
+    - lib/sa-payroll/**
+    - lib/allowance/**
+    - app/dashboard/reports/securityassistant/payroll/**/*actions.ts
+    - app/dashboard/reports/admin/sa-payroll/**/*actions.ts
+    - app/dashboard/admin/clients/payroll-periods/**/*actions.ts
+    - app/dashboard/admin/clients/batches/payroll-actions.ts
+    - app/dashboard/admin/settings/allowance-tiers/**/*actions.ts
+    - app/dashboard/admin/human-resources/supervisors/allowance/**/*actions.ts
+    - lib/dtr-actions.ts
+    - lib/dtr-scope.ts
+    - lib/dtr/**
+    - lib/dmc/**
+    - lib/soundoff/pair.ts
+    # biometrics, IAS, medical
+    - lib/biometrics/**
+    - lib/ias/**
+    - lib/manhour/biometrics-links.ts
+    - app/dashboard/admin/manhour/biometrics/**/*actions.ts
+    - lib/medical/**
+    # deploy config; local git hooks (owner 2026-10-09: report-only)
+    - vercel.json
+    - .githooks/**
+  report_only_rules: [R1-data-write, R2-auth, R2-auth-removed, R3-secrets, R4-config, R5-major-dep, P-pattern]
+  patterns:
+    - name: facial-recognition
+      regex: "\\b(face|facial|liveness|rekognition)\\b"   # compiled case-insensitive
+      paths: ["app/**", "components/**", "lib/**", "supabase/**"]
+  # The built-in sensitive-data rule (R6: payroll, salary, biometric, medical, SSS, PhilHealth, bank, …) matches routine
+  # work in an HR/payroll app — #1410 alone tripped it 186 times. Off for this repo (owner 2026-10-09); the pay, DTR,
+  # biometrics and medical LOGIC paths above are still listed (report-only), and the database / pipeline rules still block.
+  disable_rules: [R6-sensitive]
+  auth_calls:
+    - requireAdminSection
+    - requireAdminSectionEdit
+    - requireSectionView
+    - requireSectionEdit
+    - assertSectionView
+    - canViewSection
+    - canEditSection
+    - requireSuperAdmin
+    - requireSuperAdminAction
+    - requireSettingsEdit
+    - requireSettingsEditAction
+    - requireDisciplineViewer
+    - requireDisciplineEditor
+    - requireDocumentEdit
+    - requireExportAccess
+    - requireAdminExportAccess
+    - getAdminAccess
+    - requireAdmin
+    - requireSaOrAdmin
+    - requireUser
+    - requireUserEditPermission
+    - requireSupervisorOrAdmin
+    - requireSupervisorOrAdminPage
+    - requireSupervisorCoverageOrAdmin
+    - requireArrivalSoundoffAccess
+    - requireSAScope
+    - assertSaStoreAccess
+    - assertSaUirAccess
+    - assertDetachmentAccess
+    - assertCanEditUir
+    - assertCanEditCi
+    - assertActiveAccount
+    - assertCronAuth
+    - getAccessibleDetachmentIds
+    - isPeriodClosed
+
+review:
+  codex_model: gpt-6.2-astra       # owner 2026-11-20: was gpt-6-astra (cp #697 switched first)
+  effort: {low: medium, medium: medium, high: high, followup: medium}
+  max_rounds: 3                 # owner 2026-11-28: back to 3 (still disputed after round 3 → split it into an issue, no round 4); was 4 on 11-27, 2 until 10-30
+  light_lane_max_lines: 50
+  # Rounds 2+ may use the narrow fix-verify Fable brief at medium effort (never on a universal hard-stop hit, a size driver or a flagged fix). Round 1 is always the full brief.
+  # Owner 2026-11-28 usage cut: was 3 (rounds 4+, owner 2026-11-20); 24 h measured 163 full Fable passes (~$3.64 each) vs ~$1.04 for a fix-verify pass.
+  # Project-only hard_stops.paths hits (scripts/sql/**, scripts/sql-arms/**, seeds, prod-writing scripts, merge gate + helpers) do NOT force the full brief in rounds 2+; migrations always do.
+  fix_verify_after_round: 1
+  # Past the limit (from the second round past it), a low-severity SUGGESTION / WORTH CONSIDERING ruled ACCEPT is filed as a follow-up instead of fixed.
+  post_max_suggestions: follow-up
+  # Round trip-wire: from max_rounds + 1 counted rounds on, an extra-round ask first becomes a process-review prompt (split / close / grant);
+  # still the owner's call. Owner 2026-11-28 usage cut: was the default 3 (a PR reached round 8); the smaller of fork-point and trusted config applies.
+  trip_wire_extra_rounds: 1
+
+agent_log: docs/agent-log.md

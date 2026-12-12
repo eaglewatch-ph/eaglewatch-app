@@ -1,0 +1,113 @@
+import Link from 'next/link'
+import { requireSupervisorOrAdminPage } from '@/lib/auth'
+import { createClient } from '@/lib/supabase/server'
+import { resolvePortalScopeIds } from '@/lib/supervisors-portal/scope'
+import { getHomeCards } from '@/lib/supervisors-portal/home-cards'
+import HomeSummaryCard from '@/components/supervisors-portal/HomeSummaryCard'
+import { RoleHomeHeader } from '@/components/dashboard/role-home/RoleHomeHeader'
+import { RoleHomeGrid } from '@/components/dashboard/role-home/RoleHomeGrid'
+import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
+import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+
+export const metadata = { title: 'Supervisors Portal' }
+
+
+export const dynamic = 'force-dynamic'
+
+function Panel({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="mx-auto max-w-md rounded-xl border border-gray-200 bg-white p-6 text-center">
+      <h2 className="text-base font-semibold text-gray-800">{title}</h2>
+      <p className="mt-1 text-sm text-gray-500">{body}</p>
+    </div>
+  )
+}
+
+export default async function SupervisorsPortalHome({
+  searchParams,
+}: {
+  searchParams: Promise<{ det?: string; sup?: string; view?: string }>
+}) {
+  const { det, sup, view } = await searchParams
+  const access = await requireSupervisorOrAdminPage()
+  const { scopeIds, mustPick } = resolvePortalScopeIds({ det, sup, view }, access)
+
+  // Placeholder branches (unchanged behavior): admin hasn't picked, or no scope.
+  if (mustPick) {
+    return (
+      <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
+        <h1 className="text-lg font-bold text-gray-900">At a glance</h1>
+        <Panel
+          title="Pick a detachment or supervisor"
+          body="Use the filters above to see a supervisor's pending requests, DAR coverage, AWOL cases, and manpower deviation at a glance."
+        />
+      </div>
+    )
+  }
+
+  if (scopeIds.length === 0) {
+    return (
+      <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
+        <h1 className="text-lg font-bold text-gray-900">At a glance</h1>
+        <Panel
+          title="No detachments in scope"
+          body="You don't currently have any assigned detachments to summarize."
+        />
+      </div>
+    )
+  }
+
+  // Resolve a friendly first name for the greeting. A supervisor sees their own
+  // name; an admin previewing a specific supervisor sees that supervisor's name;
+  // otherwise we fall back to a neutral greeting.
+  let displayName = 'there'
+  if (sup && access.isAdmin) {
+    const picked = access.supervisors.find((s) => s.id === sup)
+    if (picked?.fullName) displayName = picked.fullName
+  } else if (access.employeeId) {
+    const supabase = await createClient()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data } = await (supabase as any)
+      .from('employees')
+      .select('full_name')
+      .eq('id', access.employeeId)
+      .maybeSingle()
+    if (data?.full_name) displayName = data.full_name
+  }
+
+  const ctx: RoleHomeContext = {
+    role: 'supervisor',
+    viewerUserId: access.userId,
+    detachmentIds: scopeIds,
+    employeeId: access.employeeId,
+  }
+
+  // The Addresses card counts for the signed-in supervisor, or for the supervisor an admin is previewing (an admin with nobody picked gets no card)
+  const asked = sup || view
+  const previewId = access.isAdmin && asked && access.supervisors.some((s) => s.id === asked) ? asked : null
+  const homeCards = await getHomeCards(scopeIds, access.isAdmin && !previewId ? null : { userId: access.userId, previewEmployeeId: previewId, selectedDetId: det || null })
+
+  return (
+    <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
+      <RoleHomeHeader name={displayName} roleLabel="Supervisor" />
+
+      <Link
+        href="/dashboard/supervisors-portal/guide"
+        className={`inline-block rounded-sm text-sm text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 ${TAP_ALWAYS}`}
+      >
+        New here? Read the Portal Guide →
+      </Link>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold text-gray-700">At a glance</h2>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {homeCards.map((card) => (
+            <HomeSummaryCard key={card.key} card={card} />
+          ))}
+        </div>
+      </section>
+
+      <RoleHomeGrid ctx={ctx} />
+    </div>
+  )
+}

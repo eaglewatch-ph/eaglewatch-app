@@ -1,0 +1,21 @@
+'use server'
+export async function a(db: any) {
+  console.error(error.message)
+  if (error) return { error: userFacingDbError(error, 'Save failed — try again.') }
+  if (x) return { error: 'Not found.' }
+  if (y) return { error: error.code }
+  if (gated) return { error: gated.message } // a gate's own sentence, not a database error
+  if (limited) return { error: rateLimitError(limit, 'default_server_action').message } // a call, not a caught binding
+  return { message: error.message }
+  return { detail: error.message, error: 'Save failed' }
+  return { error: `Could not save (${error.code})` } // a template that reads the code, not the message
+  return { error: `Not found: ${id} — ${gated.message}` } // a template over a gate's sentence
+  return { error: res.data.message } // a chain that does not end in an error binding
+  return { error: `Could not save: ${userFacingDbError(error, 'x')}` }
+  return { error: cond ? 'a' : 'b' } // a ternary over constants
+  return { error: cond ? userText : 'x' } // userText is not a database-error binding
+  return { error: cond ? gated.message : `Not found: ${id}` } // a gate's sentence
+  return { error: cond ? userFacingDbError(error, 'x') : 'y' }
+  // return { error: error.message }   <- a comment
+  /* return { error: error.message } */
+}

@@ -1,0 +1,911 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import {
+  authorizedGdsBreakdown,
+  idofCoversStore,
+  countLedgerForStore,
+  staticGdsWithTemp,
+  hasLiveRequirement,
+  expectedShiftWindows,
+  driftForShift,
+  driftTipText,
+  type IdofSourceLine,
+} from '@/app/dashboard/admin/master-lists/stores/duty-utils'
+import type { IdofEntry } from '@/types/master-lists'
+import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
+import { isServedOn, loadClosedPeriods } from '@/lib/detachments/served-on'
+import { pickGuardDutyStates } from '@/lib/soundoff/duty-state'
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { employeeForUser } from '@/lib/employees/employee-for-user'
+import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { loadStoreGroups, emptySnapshot } from '@/lib/store-groups/snapshot'
+import { groupForManpower } from '@/lib/store-groups/grouping'
+import { saLabelFor } from '@/lib/store-groups/sa-label'
+import type { GroupRef, MoveTarget, StoreGroupSnapshot } from '@/lib/store-groups/types'
+import { loadReusedPhotoSoundoffIds } from '@/lib/soundoff/photo-reuse'
+
+export type SoundoffSnapshot = {
+  time: string
+  guardName: string
+  guardId: string
+  id: string
+  type: 'start' | 'end' | 'day_off'
+  shift: 'DS' | 'NS' | null
+  hoursRendered: number | null
+  photoUrl: string | null
+  photoSource: 'camera' | 'picker' | null
+  photoLostAt?: string | null
+  photoLostReason?: string | null
+  /** Set only by the DMC summary path. The sound-off pages leave it unset and stream the ids as `reusedPhotoIds`
+   *  instead, so the grid never waits on the reuse check (the badge shows only inside the opened card). */
+  photoReused?: boolean
+  latitude: number | null
+  longitude: number | null
+  updatedAt: string | null
+  submittedById: string
+  submittedByName: string | null
+  lastEditedById: string | null
+  lastEditedByName: string | null
+  editReasonCode: string | null
+  editReasonDetail: string | null
+  prior: { type: 'start' | 'end' | 'day_off' | null; shift: 'DS' | 'NS' | null; hoursRendered: number | null } | null
+  // Only what the grid and the opened card read: extension_hours / shortage_hours and the scheduled / actual-out ISO
+  // strings are never shown here, so they are not sent to the browser.
+  extensionDetail: { prescribed: number; actual: number; minutesPastEnd?: number | null } | null
+  undertimeDetail: { prescribed: number; actual: number } | null
+} | null
+
+export type ShiftStatus =
+  | 'na' | 'completed' | 'active' | 'missing_start' | 'missing_end'
+  | 'no_soundoff' | 'day_off' | 'pending'
+
+export type RequiredBreakdown = {
+  total: number
+  base: number
+  temp: number
+  actual: number
+  staticCount: number
+  drift: boolean
+  sourceLines: IdofSourceLine[]
+}
+
+export type OnDutyGuard = { name: string; startTime: string; shift: string }
+
+export type DetachmentStatus = {
+  id: string; name: string
+  dsCount: number; nsCount: number
+  dsHrsLabel: string; nsHrsLabel: string
+  // "7AM-7PM" / "7PM-7AM" — start derived from shift_cutoff_time (or 7AM
+  // default per spec); end derived from cutoff + IDOF hours_per_day.
+  dsTimeRange: string; nsTimeRange: string
+  // Raw HH:MM(:SS) values from detachments.duty_*_start/end. Null when
+  // the detachment hasn't had explicit duty hours set yet (display falls
+  // back to derived range above). Used to pre-fill the inline editor.
+  dsStart: string | null; dsEnd: string | null
+  nsStart: string | null; nsEnd: string | null
+  // hours per day from the active IDOF row for that shift; 12 if no IDOF.
+  dsHoursPerDay: number; nsHoursPerDay: number
+  // Duty-window ↔ IDOF drift tooltip per shift; null when the explicit window
+  // agrees with the signed IDOF (or there's nothing comparable). Drives the
+  // passive yellow hint on the Sound-off duty-window chip (matches the Manpower cell).
+  dsDriftTip: string | null
+  nsDriftTip: string | null
+  onDutyGuards: OnDutyGuard[]
+  dayOffGuards: string[]
+  // One entry per guard who filed a sound-off of that (shift, type) today.
+  // Empty array = no submissions yet. Cells render every entry so stores
+  // with multiple guards no longer truncate to the latest submission.
+  dsStartList: NonNullable<SoundoffSnapshot>[]
+  dsEndList:   NonNullable<SoundoffSnapshot>[]
+  nsStartList: NonNullable<SoundoffSnapshot>[]
+  nsEndList:   NonNullable<SoundoffSnapshot>[]
+  dsStatus: ShiftStatus
+  nsStatus: ShiftStatus
+  dsUirCount: number
+  nsUirCount: number
+  dsRequired: RequiredBreakdown
+  nsRequired: RequiredBreakdown
+}
+
+export type GroupSection = { group: GroupRef | null; detachments: DetachmentStatus[] }   // null = Ungrouped
+export type SASection = { saKey: string; saName: string; groups: GroupSection[]; targets: MoveTarget[] }
+
+export type SAGroup = {
+  /** The canonical SA key (SQL `store_group_sa_key`) — the same value the grid's SASection carries. Unique per panel
+   *  group, so it is the React key. */
+  saKey: string
+  saName: string
+  guards: {
+    guardName: string
+    detachmentName: string
+    submittedAt: string
+    lastStart: { time: string; branchName: string } | null
+    lastEnd:   { time: string; branchName: string } | null
+  }[]
+}
+
+export type Stats = { totalStores: number; fullCount: number; partialCount: number; noneCount: number }
+
+// A sound-off that was filed today at a detachment the grid does NOT render.
+// Two reasons a detachment is hidden from the grid: it's `terminated`, or it's
+// active but has no IDOF row encoded (`no_idof`). Either way the sound-off
+// would otherwise vanish silently — these are surfaced in the Unmatched
+// sound-offs alert so the data isn't lost.
+export type UnmatchedReason = 'terminated' | 'no_idof'
+/** An ACTIVE store the grid hides because it carries no live authorized
+ *  headcount: `no_idof` = no guard order and no saved count (typical of a store
+ *  opened from the app before set-up finished), `idof_zero` = rows exist but net
+ *  to zero (a reduction filed as a `decrease` on top of an end-dated row). */
+export type HiddenActiveStore = { id: string; name: string; reason: 'no_idof' | 'idof_zero' }
+export type UnmatchedSoundoff = {
+  id: string
+  guardName: string
+  detachmentName: string
+  type: 'start' | 'end' | 'day_off'
+  shift: 'DS' | 'NS' | null
+  time: string // submitted_at ISO
+  reason: UnmatchedReason
+}
+
+export interface SoundoffPageData {
+  saSections: SASection[]
+  saGroups: SAGroup[]
+  dayOffTotal: number
+  today: string
+  dateValue: string
+  stats: Stats
+  /** The client row's id; null when the client row is missing (bare local DB). */
+  clientId: string | null
+  /** True when load_store_groups failed: everything renders Ungrouped and the page must be read-only. */
+  groupsUnavailable: boolean
+  // Sound-offs filed today at detachments the grid doesn't render (terminated
+  // or missing IDOF). Empty when every sound-off maps to a visible store.
+  unmatchedSoundoffs: UnmatchedSoundoff[]
+  // ACTIVE stores hidden purely because they carry no live authorized IDOF.
+  // Drives the "N active stores not shown" notice, which NAMES each store so a
+  // freshly-opened site can't sit invisible for weeks (McDo Moncada, 2026-09:
+  // guards filed daily for a fortnight while the board showed only a count).
+  hiddenActiveNoIdof: HiddenActiveStore[]
+  /** Sound-off ids whose photo also sits on another sound-off of the same guard ("Reused photo" badge). A PROMISE on
+   *  purpose: the badge renders only inside the opened card, so the page streams it instead of holding the grid for
+   *  it. Never rejects (a failed read resolves to []); always [] when includeGroups is false (stats-only callers). */
+  reusedPhotoIds: Promise<string[]>
+}
+
+export interface BuildSoundoffPageDataArgs {
+  supabase: SupabaseClient
+  clientName: string
+  userId: string
+  /** The ADMIN TIER only (isAdminRole): the sole viewers who read every site's rows. A supervisor is NOT admin here. */
+  isAdmin: boolean
+  isSA: boolean
+  dateStr: string
+  /** Default true. Stats-only callers (the SA home Stores board) pass false: no load_store_groups
+   *  round trip, and saSections comes back empty. */
+  includeGroups?: boolean
+  /** Head SA "My stores" view: intersect the client's detachment list with these ids (the viewer's OWN
+   *  assignments). null/omitted = no restriction; an empty list matches no store. */
+  restrictToDetachmentIds?: string[] | null
+  /** The viewer's head client ids (getHeadClientIds()). When this client's id is among them the ordinary
+   *  SA own-assignment scope is not applied, so the default "All <client>" view lists every store of the
+   *  client (spec §5.3). Head status is decided HERE, from the resolved client id: a head of some OTHER
+   *  client gets no lift. Omitted / [] = unchanged behaviour. */
+  headClientIds?: string[]
+}
+
+// Starts a read now and marks it handled, so a rejection that arrives while an earlier await is still pending is not
+// reported as unhandled; the rejection itself still reaches whoever awaits the returned promise.
+function early<T>(p: Promise<T>): Promise<T> {
+  p.catch(() => {})
+  return p
+}
+
+// Derives the full data payload feeding DutyMonitorClient on the per-client
+// soundoff pages (McDonald's, Planet Sports). The two surfaces only differ in
+// the client name they filter against and the tab bar they render — every
+// other piece of data assembly is identical.
+export async function buildSoundoffPageData(
+  args: BuildSoundoffPageDataArgs,
+): Promise<SoundoffPageData> {
+  const { clientName, userId, isAdmin, isSA, dateStr } = args
+  const includeGroups = args.includeGroups ?? true
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = args.supabase as any
+  // Bound the day in PHT (UTC+8) so sound-offs filed in the early-morning
+  // PHT window (00:00–07:59) — typical day-shift starts — show up on the
+  // expected calendar date instead of the previous one. The rest of the
+  // codebase still uses the older UTC-bound pattern; revisit if those pages
+  // surface the same off-by-eight-hours symptom.
+  const dateStart = `${dateStr}T00:00:00+08:00`
+  const dateEnd   = `${dateStr}T23:59:59+08:00`
+
+  // Resolve the client first: the SA scope below depends on whether the viewer heads THIS client.
+  const { data: clientRow, error: clientErr } = await supabase
+    .from('clients').select('id').eq('name', clientName).single()
+  const clientId = (clientRow as { id: string } | null)?.id
+  const headOfThisClient = !!clientId && (args.headClientIds ?? []).includes(clientId)
+
+  // The store-groups snapshot only needs the client id, so it starts now and overlaps every read below instead of
+  // waiting behind them. A loader failure must not take the page down: log it and fall back to an empty snapshot
+  // (everything Ungrouped) and flag it so the page hides the edit controls.
+  const groupsRead: Promise<{ snapshot: StoreGroupSnapshot; failed: boolean }> | null = clientId && includeGroups
+    ? early(loadStoreGroups(supabase, clientId).then(
+        (snapshot) => ({ snapshot, failed: false }),
+        (e: unknown) => {
+          console.error('[soundoff] load_store_groups failed; showing ungrouped, read-only', e)
+          return { snapshot: emptySnapshot(), failed: true }
+        },
+      ))
+    : null
+
+  // Own-stores scope for everyone who is not in the admin tier and not a head SA of THIS client. Row-scoped RLS
+  // (guard_soundoffs / guard_uirs) returns such a viewer only the rows filed at their own sites, so listing the whole
+  // client would draw every other store with a false "no sound-off". `isAdmin` is therefore the ADMIN TIER only
+  // (the pages must not fold 'supervisor' into it).
+  //   * an SA: their own 'Security Assistant' assignments, matched by user_id OR linked_user_ids (a second login).
+  //   * a supervisor with no SA role: their own detachment_supervisors stores, every position (as resolveDmcScope).
+  // No employee row (or an unreadable lookup) is an EMPTY scope, never an unfiltered one: null means "no restriction".
+  let assignedDetachmentIds: string[] | null = null
+  if (!isAdmin && !headOfThisClient) {
+    assignedDetachmentIds = []
+    // employeeForUser: primary login wins, a lone alias is used, an ambiguous alias is no employee (empty scope).
+    const { row: emp, error: empErr } = await employeeForUser<{ id: string }>(supabase, userId, 'id', isSA ? { types: ['sa'] } : {})
+    if (empErr) console.error('[soundoff] viewer employee lookup failed; showing no stores', { error: empErr })
+    const currentEmployeeId = emp?.id ?? null
+    if (currentEmployeeId) {
+      let assignmentQuery = supabase
+        .from('detachment_supervisors')
+        .select('detachment_id')
+        .eq('employee_id', currentEmployeeId)
+      if (isSA) assignmentQuery = assignmentQuery.eq('position', 'Security Assistant')
+      const { data: assignments, error: assignErr } = await assignmentQuery
+      if (assignErr) console.error('[soundoff] viewer assignments read failed; showing no stores', assignErr)
+      assignedDetachmentIds = assignErr ? [] : ((assignments ?? []) as Array<{ detachment_id: string }>).map((a) => a.detachment_id)
+    }
+  }
+
+  // Pull the client's detachments (intersected with SA scope).
+  // A failed client lookup would silently render everything ungrouped and read-only with no
+  // explanation: flag it so the page shows the "group data unavailable" notice.
+  let groupsUnavailable = false
+  if ((clientErr || !clientId) && includeGroups) {
+    console.error('[soundoff] client lookup failed or found no client; showing nothing, read-only', clientErr ?? clientName)
+    groupsUnavailable = true
+  }
+
+  // This page is always client-scoped. With no client id the detachments query would carry no
+  // client filter and list EVERY client's detachments (and, for an SA, the .in() alone would be the
+  // only scope), so the query is not run: an unresolved client means an empty page plus the
+  // "group data unavailable" notice, never another client's stores.
+  let detachmentsData: unknown[] | null = []
+  if (clientId) {
+    let detQuery = supabase
+      .from('detachments')
+      .select('id, name, city, area, store_group, status, end_date, start_date, ds_count, ns_count, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end, shift_cutoff_time')
+      .order('store_group', { ascending: true, nullsFirst: false })
+      .order('name', { ascending: true })
+      .eq('client_id', clientId)
+    // wide-scope-ok: the SA's own stores (own assignments, <= ~30); empty matches no store
+    if (assignedDetachmentIds) detQuery = detQuery.in('id', assignedDetachmentIds.length ? assignedDetachmentIds : ['00000000-0000-0000-0000-000000000000'])
+    if (args.restrictToDetachmentIds) {
+      // wide-scope-ok: the SA's own stores (own assignments, <= ~30)
+      detQuery = detQuery.in('id', args.restrictToDetachmentIds.length ? args.restrictToDetachmentIds : ['00000000-0000-0000-0000-000000000000'])
+    }
+    detachmentsData = (await detQuery).data
+  }
+
+  type DetRow = {
+    id: string; name: string; city: string; area: string | null; store_group: number | null
+    status: string | null
+    end_date: string | null
+    start_date: string | null
+    ds_count: number; ns_count: number
+    duty_ds_start: string | null; duty_ds_end: string | null
+    duty_ns_start: string | null; duty_ns_end: string | null
+    shift_cutoff_time: string | null
+  }
+  let detachments: DetRow[] = (detachmentsData ?? []) as DetRow[]
+  const allDetachmentIds = detachments.map((d) => d.id)
+
+  // Phase 3 — every fetch that only needs detachment IDs / dateStr / clientId
+  // runs in parallel, and each read that depends on one of them starts the moment
+  // that one resolves (not after the slowest of the batch).
+  //
+  // This loader backs BOTH client sound-off pages, so `allDetachmentIds` is a
+  // whole client's detachment list — 223 for McDonald's, 82 for Planet Sports.
+  // Inlined into one `.in()` that is ~8KB of UUIDs, past the point where Vercel
+  // truncates the query string and PostgREST answers on a partial id list with
+  // no error. `selectAllInChunks` batches the filter at 50 and pages each batch.
+  // (It also replaces the old zero-UUID sentinel: an empty id list short-circuits
+  // to `[]` without a round-trip, which is the same result the sentinel forced.)
+  type SORow = {
+    id: string; guard_id: string; detachment_id: string; type: string; shift: string
+    hours_rendered: number | null
+    photo_url: string | null; photo_source: 'camera' | 'picker' | null; photo_lost_at?: string | null; photo_lost_reason?: string | null; latitude: number | null; longitude: number | null
+    submitted_at: string; updated_at: string | null
+    submitted_by: string
+    last_edited_by: string | null
+    edit_reason_code: string | null; edit_reason_detail: string | null
+    employees: { full_name: string } | null
+  }
+  type AuditRow = { soundoff_id: string; type: string | null; shift: string | null; hours_rendered: number | null; audited_at: string }
+  type ExtRow   = { soundoff_id: string; prescribed_hours: number; actual_hours: number; extension_hours: number }
+  type UndRow   = { soundoff_id: string; prescribed_hours: number; actual_hours: number; shortage_hours: number }
+  type SAAssignment = { detachment_id: string; employee_id: string }
+
+  // Advisory side reads (prior edit, extension, undertime, names) degrade to "nothing found" on failure, as they always
+  // have: the grid still draws. Chunked reads throw on a failed chunk, so the degrade is made explicit here.
+  const advisory = <T>(read: Promise<T[]>): Promise<T[]> =>
+    read.catch((e: unknown) => {
+      console.error('[soundoff] side read failed; continuing without it', e)
+      return [] as T[]
+    })
+
+  // A side read keyed on the sound-offs: starts when they resolve; a failure of the side read alone degrades (see advisory).
+  const afterSoundoffs = <T>(read: (rows: SORow[]) => Promise<T[]>): Promise<T[]> =>
+    early(soundoffsRead.then((rows) => advisory(read(rows))))
+
+  // Only terminated stores whose last day is on or after the date can qualify as served, so only those read their closures.
+  const closuresRead = early(loadClosedPeriods(
+    supabase,
+    detachments.filter((d) => d.status === 'terminated' && d.end_date && d.end_date >= dateStr).map((d) => d.id),
+  ))
+  const idofsRead = early(selectAllInChunks<unknown>(allDetachmentIds, (chunk) =>
+    supabase.from('idof_entries')
+      .select('*')
+      .in('detachment_id', chunk)))
+  const soundoffsRead = early(selectAllInChunks<SORow>(allDetachmentIds, (chunk) =>
+    supabase
+      .from('guard_soundoffs')
+      .select('id, guard_id, detachment_id, type, shift, hours_rendered, photo_url, photo_source, photo_lost_at, photo_lost_reason, latitude, longitude, submitted_at, updated_at, submitted_by, last_edited_by, edit_reason_code, edit_reason_detail, employees!guard_id(full_name)')
+      .in('detachment_id', chunk)
+      .is('deleted_at', null)
+      .gte('submitted_at', dateStart)
+      .lte('submitted_at', dateEnd)
+      .order('submitted_at', { ascending: true })))
+  const uirsRead = early(selectAllInChunks<unknown>(allDetachmentIds, (chunk) =>
+    supabase
+      .from('guard_uirs')
+      .select('id, detachment_id, incident_date')
+      .in('detachment_id', chunk)
+      .gte('incident_date', dateStart)
+      .lte('incident_date', dateEnd)
+      .is('deleted_at', null)))
+  const saAssignmentsRead = early(selectAllInChunks<unknown>(allDetachmentIds, (chunk) =>
+    supabase
+      .from('detachment_supervisors')
+      .select('detachment_id, employee_id')
+      .eq('position', 'Security Assistant')
+      .in('detachment_id', chunk)))
+
+  // Reads keyed on the sound-offs start the moment the sound-off read resolves. Each id list can reach ~270 (editors
+  // ~150), so all of them are chunked at 50 like the detachment reads above; every id-keyed table has an `id` PK, which
+  // is the unique paging tiebreak.
+  const auditRead = afterSoundoffs((rows) =>
+    selectAllInChunks<AuditRow>(rows.map((s) => s.id), (chunk) =>
+      supabase
+        .from('guard_soundoff_audit')
+        .select('soundoff_id, type, shift, hours_rendered, audited_at')
+        .in('soundoff_id', chunk)
+        .order('audited_at', { ascending: false })))
+  const extRead = afterSoundoffs((rows) =>
+    selectAllInChunks<ExtRow>(rows.map((s) => s.id), (chunk) =>
+      supabase
+        .from('duty_extensions')
+        .select('soundoff_id, prescribed_hours, actual_hours, extension_hours')
+        .in('soundoff_id', chunk)))
+  const undRead = afterSoundoffs((rows) =>
+    selectAllInChunks<UndRow>(rows.map((s) => s.id), (chunk) =>
+      supabase
+        .from('undertime_reports')
+        .select('soundoff_id, prescribed_hours, actual_hours, shortage_hours')
+        .in('soundoff_id', chunk)))
+  const editorsRead = afterSoundoffs((rows) => {
+    const editorIds = Array.from(new Set([
+      ...rows.map((s) => s.last_edited_by).filter((x): x is string => !!x),
+      ...rows.map((s) => s.submitted_by).filter((x): x is string => !!x),
+    ]))
+    return selectAllInChunks<{ user_id: string; full_name: string | null }>(editorIds, (chunk) =>
+      supabase
+        .from('employees')
+        .select('user_id, full_name')
+        .in('user_id', chunk))
+  })
+  // SA-name lookup needs only the assigned employee_ids, so it starts when the assignments resolve.
+  const saEmployeesRead = early(saAssignmentsRead.then((rows) => advisory(
+    selectAllInChunks<{ id: string; full_name: string | null }>(
+      [...new Set((rows as SAAssignment[]).map((a) => a.employee_id))],
+      (chunk) => supabase.from('employees').select('id, full_name').in('id', chunk)))))
+  // "Reused photo" badge (see lib/soundoff/photo-reuse.ts): shown only inside the opened card, so it is NOT awaited here;
+  // the page streams it to the card. A failed read resolves to [] and never rejects. Stats-only callers (includeGroups
+  // false) draw no card, so they never start it.
+  const reusedPhotoIds: Promise<string[]> = includeGroups
+    ? early(soundoffsRead
+        .then((rows) => loadReusedPhotoSoundoffIds(supabase, rows))
+        .then((ids) => [...ids])
+        .catch((e: unknown) => {
+          console.error('[soundoff] photo reuse check failed; showing no reused-photo badges', e)
+          return [] as string[]
+        }))
+    : Promise.resolve([])
+
+  const [allIdofsData, soundoffsData, uirsData, saAssignmentsData, closures] = await Promise.all([
+    idofsRead, soundoffsRead, uirsRead, saAssignmentsRead, closuresRead,
+  ])
+
+  const allIdofs: IdofEntry[] = (allIdofsData ?? []) as unknown as IdofEntry[]
+  const idofsByBranch = new Map<string, IdofEntry[]>()
+  for (const e of allIdofs) {
+    if (!idofsByBranch.has(e.detachment_id)) idofsByBranch.set(e.detachment_id, [])
+    idofsByBranch.get(e.detachment_id)!.push(e)
+  }
+
+  // A store has a "live requirement" when its count ledger nets to a positive
+  // headcount on some day of the selected week — NOT merely when an IDOF row
+  // exists. An IDOF reduction is filed as a new `decrease` row (not a delete),
+  // so a fully-reduced store still carries rows but nets to zero; row-existence
+  // would keep it on the grid forever. The count ledger adds the saved-count stand-in for an
+  // active store no permanent IDOF covers (CLAUDE.md invariant #3), so such a store stays on
+  // the grid every week. Mirrors the manpower tab. (a) the IDOF read has no date filter.
+  const detById = new Map(detachments.map((d) => [d.id, d]))
+  const hasLive = (id: string) => {
+    const rows = idofsByBranch.get(id) ?? []
+    const d = detById.get(id)
+    const ledger = d ? countLedgerForStore(rows, { id, ds_count: d.ds_count, ns_count: d.ns_count, status: d.status ?? '', start_date: d.start_date }, idofCoversStore(rows)) : rows
+    return hasLiveRequirement(ledger, dateStr)
+  }
+
+  // Snapshot name + status for EVERY client detachment (incl. terminated /
+  // no-IDOF) before we narrow `detachments` to the rendered grid below —
+  // needed to label unmatched sound-offs filed at hidden stores.
+  const activeStatusSet = new Set<string>(DETACHMENT_ACTIVE_STATUSES)
+  const isActiveStatus = (s: string | null) => !!s && activeStatusSet.has(s)
+  const detMetaById = new Map<string, { name: string; status: string | null }>()
+  for (const d of detachments) detMetaById.set(d.id, { name: d.name, status: d.status })
+
+  // "Served on the viewed date": active stores always; an auto-closed store up to its last day (and outside any closed period of a
+  // reopened store). A past date therefore still draws a store that has since closed. Only terminated stores whose last day is on or
+  // after the date can qualify, so only those read their closures.
+  const servedIds = new Set(
+    detachments.filter((d) => isServedOn({ id: d.id, status: d.status ?? '', end_date: d.end_date }, dateStr, closures)).map((d) => d.id),
+  )
+  const isServedHere = (id: string) => servedIds.has(id)
+
+  // Active stores hidden because they carry no live authorized requirement —
+  // either no IDOF at all, or an IDOF fully reduced to zero. Drives the
+  // "N active stores not shown" notice (named, with the reason).
+  const hiddenActiveNoIdof: HiddenActiveStore[] = detachments
+    .filter((d) => isActiveStatus(d.status) && !hasLive(d.id))
+    .map((d) => ({
+      id: d.id,
+      name: d.name,
+      reason: idofsByBranch.has(d.id) ? ('idof_zero' as const) : ('no_idof' as const),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+  // The grid renders only detachments served on the viewed date with a live (net-positive)
+  // authorized requirement. Stores closed before the date — and stores whose IDOF has been
+  // reduced to zero — are dropped. Sound-offs are still fetched across ALL
+  // client detachments above, so any filed at a now-hidden store are caught by
+  // the Unmatched sound-offs block below.
+  detachments = detachments.filter(
+    (d) => isServedHere(d.id) && hasLive(d.id),
+  )
+
+  const allSoundoffs: SORow[] = soundoffsData ?? []
+
+  // Unmatched sound-offs: filed today at a detachment the grid doesn't render.
+  // `detachments` is now the rendered set (served on the date + has-IDOF), so anything else
+  // is hidden — closed before the date, or served-but-no-IDOF.
+  const renderedDetIds = new Set(detachments.map((d) => d.id))
+  const unmatchedSoundoffs: UnmatchedSoundoff[] = []
+  for (const so of allSoundoffs) {
+    if (renderedDetIds.has(so.detachment_id)) continue
+    const meta = detMetaById.get(so.detachment_id)
+    const reason: UnmatchedReason = meta && isServedHere(so.detachment_id) ? 'no_idof' : 'terminated'
+    unmatchedSoundoffs.push({
+      id: so.id,
+      guardName: so.employees?.full_name ?? 'Unknown',
+      detachmentName: meta?.name ?? so.detachment_id,
+      type: (so.type === 'start' || so.type === 'end' || so.type === 'day_off') ? so.type : 'start',
+      shift: (so.shift === 'DS' || so.shift === 'NS') ? so.shift : null,
+      time: so.submitted_at,
+      reason,
+    })
+  }
+  unmatchedSoundoffs.sort(
+    (a, b) => a.detachmentName.localeCompare(b.detachmentName) || a.time.localeCompare(b.time),
+  )
+
+  // Phase 4 — the lookups keyed on the sound-offs / SA assignments were started above and are already in flight.
+  const priorBySoId = new Map<string, AuditRow>()
+  const extBySoId   = new Map<string, ExtRow>()
+  const undBySoId   = new Map<string, UndRow>()
+  const editorNameById = new Map<string, string>()
+
+  const saAssignments: SAAssignment[] = (saAssignmentsData ?? []) as SAAssignment[]
+
+  const [auditData, extData, undData, empRows, saEmployeesData] = await Promise.all([
+    auditRead, extRead, undRead, editorsRead, saEmployeesRead,
+  ])
+
+  // Latest audit row per sound-off wins. Picked by audited_at here, not by read order, so it does not depend on how the
+  // chunked pages came back.
+  for (const r of auditData) {
+    const cur = priorBySoId.get(r.soundoff_id)
+    if (!cur || Date.parse(r.audited_at) > Date.parse(cur.audited_at)) priorBySoId.set(r.soundoff_id, r)
+  }
+  for (const r of extData) extBySoId.set(r.soundoff_id, r)
+  for (const r of undData) undBySoId.set(r.soundoff_id, r)
+  for (const r of empRows) {
+    if (r.user_id) editorNameById.set(r.user_id, r.full_name ?? '')
+  }
+
+  type UirHit = { detachment_id: string; incident_date: string }
+  const allUirs: UirHit[] = (uirsData ?? []) as UirHit[]
+  function phtHour(iso: string): number {
+    return new Date(new Date(iso).getTime() + 8 * 3600 * 1000).getUTCHours()
+  }
+  function parseHour(t: string | null): number | null {
+    if (!t) return null
+    const m = /^(\d{1,2}):/.exec(t)
+    return m ? parseInt(m[1], 10) : null
+  }
+  function inShift(hour: number, startH: number | null, endH: number | null): boolean {
+    if (startH === null || endH === null) return false
+    if (endH <= startH) return hour >= startH || hour < endH
+    return hour >= startH && hour < endH
+  }
+  const uirCountByDetShift = new Map<string, { ds: number; ns: number }>()
+  for (const det of detachments) uirCountByDetShift.set(det.id, { ds: 0, ns: 0 })
+  for (const u of allUirs) {
+    const det = detachments.find((d) => d.id === u.detachment_id)
+    if (!det) continue
+    const h = phtHour(u.incident_date)
+    const dsStart = parseHour(det.duty_ds_start), dsEnd = parseHour(det.duty_ds_end)
+    const nsStart = parseHour(det.duty_ns_start), nsEnd = parseHour(det.duty_ns_end)
+    const slot = uirCountByDetShift.get(u.detachment_id)!
+    if (inShift(h, dsStart, dsEnd)) slot.ds++
+    else if (inShift(h, nsStart, nsEnd)) slot.ns++
+    else slot.ds++
+  }
+
+  // A worked shift wins over a day_off: a guard who filed a start is on duty,
+  // even if a stray day_off was filed later the same day. Keeps the on-duty
+  // tally in sync with the "Completed" shift pill (and with the DTR rule).
+  const guardLatest = pickGuardDutyStates(allSoundoffs)
+
+  const onDutyByDet = new Map<string, OnDutyGuard[]>()
+  const dayOffByDet = new Map<string, string[]>()
+  for (const [, latest] of guardLatest) {
+    const guardName = latest.employees?.full_name ?? 'Unknown'
+    if (latest.type === 'start') {
+      const list = onDutyByDet.get(latest.detachment_id) ?? []
+      list.push({ name: guardName, startTime: latest.submitted_at, shift: latest.shift })
+      onDutyByDet.set(latest.detachment_id, list)
+    } else if (latest.type === 'day_off') {
+      const list = dayOffByDet.get(latest.detachment_id) ?? []
+      list.push(guardName)
+      dayOffByDet.set(latest.detachment_id, list)
+    }
+  }
+
+  const soundoffsByDet = new Map<string, SORow[]>()
+  const soundoffsByGuard = new Map<string, SORow[]>()
+  for (const so of allSoundoffs) {
+    if (!soundoffsByDet.has(so.detachment_id)) soundoffsByDet.set(so.detachment_id, [])
+    soundoffsByDet.get(so.detachment_id)!.push(so)
+    if (!soundoffsByGuard.has(so.guard_id)) soundoffsByGuard.set(so.guard_id, [])
+    soundoffsByGuard.get(so.guard_id)!.push(so)
+  }
+
+  const todayPht = getRequestTodayPHT()
+  const isViewingToday  = dateStr === todayPht
+  const isViewingPast   = dateStr <  todayPht
+  const nowPhtHour = new Date(getRequestNow() + 8 * 3600 * 1000).getUTCHours()
+
+  function deriveShiftStatus(args: {
+    requiredCount: number
+    hasStart: boolean; hasEnd: boolean; hasDayOff: boolean
+    shiftStartH: number | null; shiftEndH: number | null
+  }): ShiftStatus {
+    const { requiredCount, hasStart, hasEnd, hasDayOff, shiftStartH, shiftEndH } = args
+    if (requiredCount === 0) return 'na'
+    if (hasDayOff && !hasStart && !hasEnd) return 'day_off'
+    if (hasStart && hasEnd) return 'completed'
+    let shiftStarted = true
+    let shiftEnded = true
+    if (isViewingToday && shiftStartH !== null && shiftEndH !== null) {
+      const wraps = shiftEndH <= shiftStartH
+      shiftStarted = wraps ? nowPhtHour >= shiftStartH || nowPhtHour < shiftEndH : nowPhtHour >= shiftStartH
+      shiftEnded   = wraps ? false : nowPhtHour >= shiftEndH
+    } else if (!isViewingPast) {
+      shiftStarted = false
+      shiftEnded = false
+    }
+    if (hasStart && !hasEnd) return shiftEnded ? 'missing_end' : 'active'
+    if (!hasStart && !hasEnd) {
+      if (!shiftStarted) return 'pending'
+      if (shiftEnded) return 'no_soundoff'
+      return 'missing_start'
+    }
+    if (!hasStart && hasEnd) return 'missing_start'
+    return 'na'
+  }
+
+  const detStatusMap = new Map<string, DetachmentStatus>()
+  for (const d of detachments) {
+    const detIdofs = idofsByBranch.get(d.id) ?? []
+    const dsBreak = authorizedGdsBreakdown(detIdofs, dateStr, 'day')
+    const nsBreak = authorizedGdsBreakdown(detIdofs, dateStr, 'night')
+    // Temporary term: the SIGNED change IDOF temporary lines make today
+    // (dsBreak/nsBreak.temporary — augmentation +, temporary reduction −), so
+    // base + temporary is the effective requirement (owner decision
+    // 2026-09-24). Replaced the retired manual per-date augmentation overlay.
+    // Source is decided per STORE, not per shift (CLAUDE.md invariant #3; shared with DAR via `idofCoversStore`): once the
+    // store carries a PERMANENT IDOF row the IDOF ledger is the source for BOTH shifts, so an NS-only IDOF store reads DS 0
+    // (not its stale static ds_count). A store with no permanent IDOF row (none, or only temporary augmentation / reduction
+    // rows) uses the saved ds_count / ns_count with the live temporary delta added on top (staticGdsWithTemp, clamped at 0).
+    // The test is deliberately DATE-AGNOSTIC (any permanent row with a day count in either shift): a store whose IDOF
+    // ended mid-week, or has not started yet, stays on the grid, and on the days it is not live it must read 0 from the ledger,
+    // not resurrect stale static counts (which would demand a guard and show a false "No Sound-off").
+    // The per-shift counts still come from the canonical per-day count columns via authorizedGdsBreakdown, not the legacy
+    // `shift` label: the IDOF form labels a dual-shift line 'day', so an NS requirement carried on it must still count as NS.
+    // The saved counts apply only from the store's start_date (NULL = always; #2386), as in countLedgerForStore.
+    const idofCovers = idofCoversStore(detIdofs)
+    const savedLive = !d.start_date || dateStr >= d.start_date
+    const savedDs = savedLive ? d.ds_count : 0
+    const savedNs = savedLive ? d.ns_count : 0
+    const dsBase = idofCovers ? dsBreak.permanent : (savedDs ?? 0)
+    const nsBase = idofCovers ? nsBreak.permanent : (savedNs ?? 0)
+    const dsCountAuth = idofCovers
+      ? Math.max(0, dsBreak.permanent + dsBreak.temporary)
+      : staticGdsWithTemp(savedDs, detIdofs, dateStr, 'day')
+    const nsCountAuth = idofCovers
+      ? Math.max(0, nsBreak.permanent + nsBreak.temporary)
+      : staticGdsWithTemp(savedNs, detIdofs, dateStr, 'night')
+    // Drift = the legacy `detachments.ds_count` / `ns_count` static columns
+    // disagree with IDOF. We only flag drift when the store has an IDOF requirement AND the
+    // static column is set to a non-zero value that disagrees with IDOF — a static
+    // 0 means the column was never populated (IDOF is the only source), which
+    // isn't drift, it's the canonical case. A static ds_count > 0 on an NS-only
+    // IDOF store (IDOF DS = 0) is drift: the required count stays 0.
+    const dsDrift = idofCovers && (d.ds_count ?? 0) > 0 && d.ds_count !== dsBreak.permanent
+    const nsDrift = idofCovers && (d.ns_count ?? 0) > 0 && d.ns_count !== nsBreak.permanent
+
+    const detSOs = soundoffsByDet.get(d.id) ?? []
+    const dsStartSOs = detSOs.filter((so) => so.type === 'start' && so.shift === 'DS')
+    const dsEndSOs   = detSOs.filter((so) => so.type === 'end'   && so.shift === 'DS')
+    const nsStartSOs = detSOs.filter((so) => so.type === 'start' && so.shift === 'NS')
+    const nsEndSOs   = detSOs.filter((so) => so.type === 'end'   && so.shift === 'NS')
+
+    const snap = (so: SORow | undefined): SoundoffSnapshot => {
+      if (!so) return null
+      const prior = priorBySoId.get(so.id) ?? null
+      const ext = extBySoId.get(so.id) ?? null
+      const und = undBySoId.get(so.id) ?? null
+
+      // P1b: compute minutesPastEnd when the detachment has duty_*_end configured.
+      // Only meaningful for end soundoffs. `so.submitted_at` is the time_out ISO.
+      let minutesPastEnd: number | null = null
+      let scheduledEndIso: string | null = null
+      let actualOutIso: string | null = null
+      if (so.type === 'end' && ext) {
+        const shift = (so.shift === 'DS' || so.shift === 'NS') ? so.shift : null
+        const endTimeStr = shift === 'DS' ? d.duty_ds_end : shift === 'NS' ? d.duty_ns_end : null
+        if (endTimeStr) {
+          // Night-shift end that's earlier than NS start (e.g., 06:00) belongs on the next day.
+          const endHH = parseInt(endTimeStr.split(':')[0] ?? '0', 10)
+          const isNsNextDay = shift === 'NS' && endHH < 12
+          const endBase = isNsNextDay
+            ? new Date(new Date(dateStr + 'T12:00:00Z').getTime() + 86400000).toISOString().split('T')[0]
+            : dateStr
+          const padded = endTimeStr.length === 5 ? endTimeStr + ':00' : endTimeStr
+          scheduledEndIso = `${endBase}T${padded}+08:00`
+          actualOutIso    = so.submitted_at
+          const diffMs = new Date(actualOutIso).getTime() - new Date(scheduledEndIso).getTime()
+          minutesPastEnd = diffMs > 0 ? Math.round(diffMs / 60000) : null
+        }
+      }
+
+      return {
+        time: so.submitted_at,
+        guardName: so.employees?.full_name ?? 'Unknown',
+        guardId: so.guard_id,
+        id: so.id,
+        type: (so.type === 'start' || so.type === 'end' || so.type === 'day_off') ? so.type : 'start',
+        shift: (so.shift === 'DS' || so.shift === 'NS') ? so.shift : null,
+        hoursRendered: so.hours_rendered,
+        photoUrl: so.photo_url,
+        photoSource: so.photo_source ?? null,
+        photoLostAt: so.photo_lost_at ?? null,
+        photoLostReason: so.photo_lost_reason ?? null,
+        latitude: so.latitude,
+        longitude: so.longitude,
+        updatedAt: so.updated_at,
+        submittedById: so.submitted_by,
+        submittedByName: so.submitted_by ? editorNameById.get(so.submitted_by) ?? null : null,
+        lastEditedById: so.last_edited_by,
+        lastEditedByName: so.last_edited_by ? editorNameById.get(so.last_edited_by) ?? null : null,
+        editReasonCode: so.edit_reason_code,
+        editReasonDetail: so.edit_reason_detail,
+        prior: prior ? {
+          type: (prior.type === 'start' || prior.type === 'end' || prior.type === 'day_off') ? prior.type : null,
+          shift: (prior.shift === 'DS' || prior.shift === 'NS') ? prior.shift : null,
+          hoursRendered: prior.hours_rendered,
+        } : null,
+        extensionDetail: ext ? {
+          prescribed: ext.prescribed_hours,
+          actual: ext.actual_hours,
+          minutesPastEnd,
+        } : null,
+        undertimeDetail: und ? { prescribed: und.prescribed_hours, actual: und.actual_hours } : null,
+      }
+    }
+
+    const dsStartList = dsStartSOs.map(snap).filter((s): s is NonNullable<SoundoffSnapshot> => !!s)
+    const dsEndList   = dsEndSOs.map(snap).filter((s): s is NonNullable<SoundoffSnapshot> => !!s)
+    const nsStartList = nsStartSOs.map(snap).filter((s): s is NonNullable<SoundoffSnapshot> => !!s)
+    const nsEndList   = nsEndSOs.map(snap).filter((s): s is NonNullable<SoundoffSnapshot> => !!s)
+
+    const hasDayOffAtDet = (dayOffByDet.get(d.id) ?? []).length > 0
+
+    const dsStartH = parseHour(d.duty_ds_start), dsEndH = parseHour(d.duty_ds_end)
+    const nsStartH = parseHour(d.duty_ns_start), nsEndH = parseHour(d.duty_ns_end)
+
+    const dsStatus = deriveShiftStatus({
+      requiredCount: dsCountAuth, hasStart: dsStartList.length > 0, hasEnd: dsEndList.length > 0,
+      hasDayOff: hasDayOffAtDet, shiftStartH: dsStartH, shiftEndH: dsEndH,
+    })
+    const nsStatus = deriveShiftStatus({
+      requiredCount: nsCountAuth, hasStart: nsStartList.length > 0, hasEnd: nsEndList.length > 0,
+      hasDayOff: hasDayOffAtDet, shiftStartH: nsStartH, shiftEndH: nsEndH,
+    })
+
+    const win = expectedShiftWindows(d, detIdofs)
+    const dsDriftTip = driftForShift(win.ds) ? driftTipText(win.ds.hours, win.ds.idofRates) : null
+    const nsDriftTip = driftForShift(win.ns) ? driftTipText(win.ns.hours, win.ns.idofRates) : null
+
+    // Mobile sub-line label + the RequiredGdsCell time chip both come from the
+    // single shared helper now, so Manpower and Sound-off can't disagree.
+    const dsHrsLabel = win.ds.rangeLabel
+    const nsHrsLabel = win.ns.rangeLabel
+    const dsHoursPerDay = win.ds.hours
+    const nsHoursPerDay = win.ns.hours
+    const dsTimeRange = dsCountAuth > 0 ? win.ds.rangeLabel : '—'
+    const nsTimeRange = nsCountAuth > 0 ? win.ns.rangeLabel : '—'
+
+    const uirCounts = uirCountByDetShift.get(d.id) ?? { ds: 0, ns: 0 }
+    const onDutyHere = onDutyByDet.get(d.id) ?? []
+    const dsActual = onDutyHere.filter((g) => g.shift === 'DS').length
+    const nsActual = onDutyHere.filter((g) => g.shift === 'NS').length
+
+    detStatusMap.set(d.id, {
+      id: d.id, name: d.name,
+      dsCount: dsCountAuth, nsCount: nsCountAuth,
+      dsHrsLabel, nsHrsLabel,
+      dsTimeRange, nsTimeRange,
+      dsStart: d.duty_ds_start ?? null, dsEnd: d.duty_ds_end ?? null,
+      nsStart: d.duty_ns_start ?? null, nsEnd: d.duty_ns_end ?? null,
+      dsHoursPerDay, nsHoursPerDay,
+      dsDriftTip, nsDriftTip,
+      onDutyGuards: onDutyHere,
+      dayOffGuards: dayOffByDet.get(d.id) ?? [],
+      dsStartList, dsEndList, nsStartList, nsEndList,
+      dsStatus, nsStatus,
+      dsUirCount: uirCounts.ds,
+      nsUirCount: uirCounts.ns,
+      // The manual per-date augmentation overlay is retired — IDOF temporary
+      // lines now flow entirely through `temp` (total = base + temp).
+      dsRequired: {
+        total: dsCountAuth, base: dsBase, temp: dsCountAuth - dsBase,
+        actual: dsActual, staticCount: d.ds_count, drift: dsDrift, sourceLines: dsBreak.lines,
+      },
+      nsRequired: {
+        total: nsCountAuth, base: nsBase, temp: nsCountAuth - nsBase,
+        actual: nsActual, staticCount: d.ns_count, drift: nsDrift, sourceLines: nsBreak.lines,
+      },
+    })
+  }
+
+  // saAssignments + saEmployeesData were pre-fetched in Phase 3 / 4.
+  const saNameById = new Map(
+    saEmployeesData.map((e) => [e.id, e.full_name ?? 'Unknown SA'])
+  )
+  const saByDetachment = new Map<string, string>(
+    saAssignments.map((a) => [a.detachment_id, a.employee_id])
+  )
+
+  // Canonical SA key + stored group from ONE snapshot (spec §5.1, §7.1). Sound-off
+  // shows an SA only their own branches, but each GroupRef carries the group's FULL
+  // membership so renames/joins are not refused as stale (plan clarification 1).
+  // The snapshot read was started right after the client resolved (see groupsRead).
+  let groupSnapshot: StoreGroupSnapshot = emptySnapshot()   // no client row: everything renders Ungrouped, nothing throws
+  if (groupsRead) {
+    const g = await groupsRead
+    groupSnapshot = g.snapshot
+    if (g.failed) groupsUnavailable = true
+  }
+  const saSections: SASection[] = !includeGroups ? [] : groupForManpower(
+    [...detStatusMap.values()], groupSnapshot, saNameById, 'No SA Assigned', { includeHidden: false },
+  ).map((sa) => {
+    const drawn = new Set<GroupRef>()
+    for (const bk of sa.buckets) if (bk.kind === 'group') drawn.add(bk.ref)
+    return {
+      saKey: sa.saKey,
+      saName: sa.saLabel,
+      groups: sa.buckets.flatMap((bk) =>
+        bk.kind === 'hidden' ? [] : [{ group: bk.kind === 'group' ? bk.ref : null, detachments: bk.branches }]),
+      // A target that is also a drawn group keeps the SAME object, so the RSC payload writes it once (identity dedupe).
+      // The rest are slimmed: MoveToGroupButton never reads a target's members / relieverId, and only the groups not
+      // drawn here (includeHidden: false) would otherwise ship their full member list through `targets` alone.
+      targets: sa.targets.map((t): MoveTarget => drawn.has(t)
+        ? t
+        : { storeGroup: t.storeGroup, name: t.name, anchorId: t.anchorId, memberIds: t.memberIds }),
+    }
+  })
+
+  const saGroupMap = new Map<string, SAGroup>()
+  for (const detId of [...dayOffByDet.keys()]) {
+    // detStatusMap only holds rendered (active + IDOF) detachments, so a
+    // day-off filed at a terminated / no-IDOF store falls through to the
+    // full-list metadata before the raw UUID.
+    const detName = detStatusMap.get(detId)?.name ?? detMetaById.get(detId)?.name ?? detId
+    // Same SA as the grid beside it: the canonical key from the snapshot (D6), labelled by the same helper. A store the
+    // snapshot does not carry (includeGroups:false, or the loader failed) falls back to the junction map.
+    const legacySaId = saByDetachment.get(detId) ?? null
+    const key     = groupSnapshot.saKeyById.get(detId) ?? legacySaId ?? 'unassigned'
+    const saName  = saLabelFor(key, groupSnapshot.rawLabelBySaKey, saNameById, 'No SA Assigned')
+
+    if (!saGroupMap.has(key)) saGroupMap.set(key, { saKey: key, saName, guards: [] })
+    const detSOs = (soundoffsByDet.get(detId) ?? []).filter((so) => so.type === 'day_off')
+    for (const so of detSOs) {
+      if (guardLatest.get(so.guard_id)?.type === 'day_off') {
+        const guardSOs = soundoffsByGuard.get(so.guard_id) ?? []
+        const startSOs = guardSOs.filter((s) => s.type === 'start')
+        const endSOs   = guardSOs.filter((s) => s.type === 'end')
+        const lastStartSO = startSOs.length ? startSOs[startSOs.length - 1] : null
+        const lastEndSO   = endSOs.length   ? endSOs[endSOs.length - 1]     : null
+        saGroupMap.get(key)!.guards.push({
+          guardName: so.employees?.full_name ?? 'Unknown',
+          detachmentName: detName,
+          submittedAt: so.submitted_at,
+          lastStart: lastStartSO ? {
+            time: lastStartSO.submitted_at,
+            branchName: detStatusMap.get(lastStartSO.detachment_id)?.name ?? detMetaById.get(lastStartSO.detachment_id)?.name ?? detName,
+          } : null,
+          lastEnd: lastEndSO ? {
+            time: lastEndSO.submitted_at,
+            branchName: detStatusMap.get(lastEndSO.detachment_id)?.name ?? detMetaById.get(lastEndSO.detachment_id)?.name ?? detName,
+          } : null,
+        })
+      }
+    }
+  }
+
+  const saGroups = [...saGroupMap.values()].sort((a, b) => a.saName.localeCompare(b.saName))
+  const dayOffTotal = saGroups.reduce((acc, g) => acc + g.guards.length, 0)
+
+  const today = new Date(`${dateStr}T12:00:00+08:00`).toLocaleDateString('en-PH', {
+    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+  })
+
+  const allStatuses = [...detStatusMap.values()]
+  const exp = (s: DetachmentStatus) => s.dsCount + s.nsCount
+  const fullCount    = allStatuses.filter((s) => exp(s) > 0 && s.onDutyGuards.length >= exp(s)).length
+  const partialCount = allStatuses.filter((s) => exp(s) > 0 && s.onDutyGuards.length > 0 && s.onDutyGuards.length < exp(s)).length
+  const noneCount    = allStatuses.filter((s) => exp(s) > 0 && s.onDutyGuards.length === 0).length
+
+  return {
+    saSections,
+    saGroups,
+    dayOffTotal,
+    today,
+    dateValue: dateStr,
+    stats: { totalStores: allStatuses.length, fullCount, partialCount, noneCount },
+    clientId: clientId ?? null,
+    groupsUnavailable,
+    unmatchedSoundoffs,
+    hiddenActiveNoIdof,
+    reusedPhotoIds,
+  }
+}

@@ -1,0 +1,39 @@
+// scripts/guides/capture/dmc.mjs — figures for section "dmc" (needs world/dmc.mjs and world/dar.mjs seeded).
+// dmc-pivot.png     the legend above the grid, with the grid's first rows scrolled to the cells worth looking at.
+// dmc-cell-card.png a cell's detail card (Start tab: photo, submitter, GPS, verified, buttons) over the pivot.
+// Harborview only (?det=): with no ?det= the supervisor's three sites stack in one grid.
+
+import { DETACHMENTS, DMC_DAYS, GUARDS, GUIDE_SUPERVISOR, addDays, cutoffOf, todayPHT } from '../guide-world.mjs'
+
+export async function capture(h) {
+  const { browser, newPage, go, settle, shot, scrollUnderHeader, blur, PHONE, OUT } = h
+  const today = todayPHT()
+  const firstColumn = addDays(today, -DMC_DAYS.first) // three columns: today-5 … today-3 hold the amber/red/sky cells (world/dmc.mjs)
+  const k = Math.round((Date.parse(`${firstColumn}T12:00:00Z`) - Date.parse(`${cutoffOf(today).start}T12:00:00Z`)) / 86_400_000)
+  const page = await newPage(browser, GUIDE_SUPERVISOR.email, PHONE)
+  try {
+    await go(page, `/dashboard/supervisors-portal/dmc?det=${DETACHMENTS.harborview.id}`)
+    const legend = page.getByText('Legend:')
+    await legend.waitFor()
+    // Scroll the grid sideways so the framed columns sit beside the sticky name column.
+    await page.evaluate((col) => {
+      const table = document.querySelector('table')
+      let box = table.parentElement
+      while (box && box.scrollWidth <= box.clientWidth + 1) box = box.parentElement
+      const th = table.querySelectorAll('thead th')[1 + col]
+      if (box && th) box.scrollLeft = th.offsetLeft - 200
+    }, k)
+    await scrollUnderHeader(page, legend.locator('xpath=..'), 70)
+    await blur(page)
+    await shot(page, OUT.portal, 'dmc-pivot')
+
+    const alcaraz = GUARDS.find((g) => g.last === 'Alcaraz')
+    await page.locator('tr', { hasText: alcaraz.fullName }).locator('td').nth(1 + k + 1).click()
+    await page.getByText('Submitted by').first().waitFor()
+    await settle(page, 600)
+    await blur(page)
+    await shot(page, OUT.portal, 'dmc-cell-card')
+  } finally {
+    await page.context().close()
+  }
+}

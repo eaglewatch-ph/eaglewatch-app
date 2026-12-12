@@ -1,0 +1,215 @@
+// app/api/cron/process-notification-emails/route.ts
+//
+// Vercel-Cron worker that fires the email channel for notifications inserted
+// by the SQL cron RPC (which can't make HTTP calls from Postgres). Every 15
+// minutes: SELECT up to 50 unsent notifications of cron-only kinds
+// (request_materialized, request_auto_returned) oldest-first; for each, build
+// the template + send via Resend, then stamp email_sent_at so the next run
+// skips it. Stamp also when the recipient has no email on file — there's
+// nothing to retry. Short-circuit (and stamp everything) when
+// EMAIL_NOTIFICATIONS_ENABLED is off or RESEND_API_KEY is missing, so
+// disabled-email envs don't accumulate a backlog.
+//
+// Idempotent: the partial index + email_sent_at guard mean re-running before
+// the previous batch finished is safe. Bearer auth, admin-client guard,
+// heartbeat, and run-outcome recording live in withCronHealth. Per-email
+// failures (failed > 0) deliberately do NOT throw — the run itself succeeded;
+// they mark the run `degraded` (non-paging amber on Cron Health, drill-through
+// to the Email Activity Log) and are retried next run.
+
+import { withCronHealth } from '@/lib/cron-health/with-cron-health'
+import { processNotificationEmails } from '@/lib/cron-health/registry'
+import { sendEmail } from '@/lib/notifications/email'
+import { outboxOutcome } from '@/lib/notifications/outbox-outcome'
+import { logEmailSend } from '@/lib/notifications/email-log'
+import { emailableKindsForRows } from '@/lib/notifications/emailable-kinds'
+import { buildEmailContent, type EmailTemplateRequest } from '@/lib/notifications/templates'
+import type { NotificationKind, GuardRequestRow } from '@/lib/guard-requests/types'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+
+const BATCH_LIMIT = 50
+
+// Shape of the joined SELECT below. Permissive on guard/detachment joins —
+// they can all be null if the related row was deleted.
+type PendingRow = {
+  id: string
+  recipient_id: string
+  kind: NotificationKind
+  related_request_id: string | null
+  payload: Record<string, unknown> | null
+  created_at: string
+  guard_requests:
+    | (Pick<GuardRequestRow, 'id' | 'request_type' | 'start_date' | 'end_date' | 'status'> & {
+        employees: { full_name: string | null } | null
+        detachments: { name: string | null } | null
+      })
+    | null
+}
+
+export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
+  const { data: pendingData, error: selectError } = await sbAny
+    .from('notifications')
+    .select(
+      'id, recipient_id, kind, related_request_id, payload, created_at,' +
+        ' guard_requests!related_request_id(id, request_type, start_date, end_date, status,' +
+        ' employees!subject_guard_id(full_name),' +
+        ' detachments!detachment_id(name))',
+    )
+    .is('email_sent_at', null)
+    .in('kind', ['request_materialized', 'request_auto_returned'])
+    .order('created_at', { ascending: true })
+    .limit(BATCH_LIMIT)
+
+  // Mid-body error-return converted to a throw (recorded as a failed run) —
+  // returning it would come back {ok:true,...} and record a success.
+  if (selectError) throw new Error(selectError.message)
+
+  const pending: PendingRow[] = (pendingData ?? []) as PendingRow[]
+
+  // Email-disabled short-circuit: stamp everything so the backlog never grows
+  // in a non-emailing env. One UPDATE, not N. Still a successful run.
+  const emailEnabled =
+    process.env.EMAIL_NOTIFICATIONS_ENABLED === 'true' && !!process.env.RESEND_API_KEY
+  if (!emailEnabled) {
+    if (pending.length > 0) {
+      const ids = pending.map((p) => p.id)
+      await sbAny
+        .from('notifications')
+        .update({ email_sent_at: new Date().toISOString() })
+        .in('id', ids)
+      console.log(
+        '[cron/process-notification-emails] email disabled — stamped',
+        ids.length,
+        'rows without sending',
+      )
+    }
+    return {
+      sent: 0,
+      failed: 0,
+      skipped: pending.length,
+      total: pending.length,
+      reason: 'email_disabled',
+    }
+  }
+
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'
+  const inboxUrl = appUrl + '/dashboard/notifications'
+
+  let sent = 0
+  let failed = 0
+  let skipped = 0
+
+  // Per-kind registry check: suppress kinds whose email channel is disabled.
+  // Matches the global-off bulk-stamp path so suppressed rows don't retry forever.
+  const emailable = await emailableKindsForRows(pending.map((r) => r.kind))
+  const suppressed = pending.filter((r) => !emailable.has(r.kind))
+  if (suppressed.length) {
+    await sbAny
+      .from('notifications')
+      .update({ email_sent_at: new Date().toISOString() })
+      .in('id', suppressed.map((r: PendingRow) => r.id))
+    skipped += suppressed.length
+  }
+  const toSend = pending.filter((r) => emailable.has(r.kind))
+
+  // profiles!recipient_id can't be embedded (recipient_id FKs auth.users, not
+  // profiles; PostgREST can't traverse the auth schema), so fetch emails in a
+  // second query. BATCH_LIMIT=50 keeps the id list well under URL limits.
+  const recipientIds = [...new Set(toSend.map((r) => r.recipient_id))]
+  const emailById = new Map<string, string | null>()
+  if (recipientIds.length > 0) {
+    const { data: profileRows, error: profErr } = await sbAny
+      .from('profiles')
+      .select('id, email')
+      .in('id', recipientIds)
+    if (profErr) throw new Error(profErr.message)
+    for (const p of (profileRows ?? []) as { id: string; email: string | null }[]) emailById.set(p.id, p.email)
+  }
+
+  for (const n of toSend) {
+    // No email on file — stamp anyway so we don't keep retrying.
+    const email = emailById.get(n.recipient_id)
+    if (!email) {
+      skipped++
+      await logEmailSend({ to: `(user ${n.recipient_id ?? n.id})`, source: 'personal', kind: n.kind, status: 'suppressed', reason: 'no_address' })
+      await sbAny
+        .from('notifications')
+        .update({ email_sent_at: new Date().toISOString() })
+        .eq('id', n.id)
+      continue
+    }
+    // Related request was hard-deleted between insert and now. Can't build a
+    // meaningful body — stamp to drop from queue.
+    if (!n.guard_requests) {
+      skipped++
+      await sbAny
+        .from('notifications')
+        .update({ email_sent_at: new Date().toISOString() })
+        .eq('id', n.id)
+      continue
+    }
+
+    const templateRequest: EmailTemplateRequest = {
+      id: n.guard_requests.id,
+      request_type: n.guard_requests.request_type,
+      start_date: n.guard_requests.start_date,
+      end_date: n.guard_requests.end_date,
+      status: n.guard_requests.status,
+      guard_full_name: n.guard_requests.employees?.full_name ?? null,
+      detachment_name: n.guard_requests.detachments?.name ?? null,
+      supervisor_full_name: null,
+      admin_note: null,
+    }
+    const { subject, html } = buildEmailContent(
+      n.kind,
+      n.payload ?? {},
+      templateRequest,
+      inboxUrl,
+      n.recipient_id,
+      appUrl,
+    )
+    const result = await sendEmail({
+      to: email,
+      subject,
+      html,
+      log: { source: 'personal', kind: n.kind },
+      throttle: { source: 'personal', kind: n.kind },
+    })
+    const outcome = outboxOutcome(result)
+    if (outcome.bucket === 'sent') sent++
+    else if (outcome.bucket === 'skipped') skipped++
+    else {
+      failed++
+      // Don't stamp on failure — let the next run retry. (If Resend is having
+      // a bad day we'll catch up automatically.)
+      console.error(
+        '[cron/process-notification-emails] send failed',
+        { notificationId: n.id, error: result.ok ? undefined : result.error },
+      )
+    }
+    if (outcome.stamp) {
+      await sbAny
+        .from('notifications')
+        .update({ email_sent_at: new Date().toISOString() })
+        .eq('id', n.id)
+    }
+  }
+
+  // Per-email failures don't throw (the run succeeded; failed sends retry next
+  // run) — but they DO mark the run degraded so the fleet page shows amber
+  // with a drill-through to the failed sends (reserved keys, withCronHealth).
+  return {
+    sent,
+    failed,
+    skipped,
+    total: pending.length,
+    ...(failed > 0
+      ? {
+          degraded: true,
+          degraded_detail: `${failed} of ${sent + failed} email send${sent + failed === 1 ? '' : 's'} failed — retrying next run`,
+        }
+      : {}),
+  }
+})

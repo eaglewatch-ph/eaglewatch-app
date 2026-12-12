@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""
+Chunked runner for the 2026-10-06 guard-roster reseed.
+
+Why this exists: the single 7.6 MB JSON POST to _reseed_employees_run hangs the
+Supabase REST gateway (the RPC itself is fast — 1000 rows ≈ 2.7 s). So we reuse
+the EXACT parsing + dedup + RPC from reseed_employees_from_xls_2026_10_06.py, but
+send the payload in batches and aggregate the per-batch result dicts.
+
+Correctness of chunking: the RPC matches each row independently (by code/name)
+against the live employees table, so batching does not change which employee a
+row matches. The only cross-row logic is the in-payload email-dedup; the global
+"email collides with a DIFFERENT existing employee" sanitize still catches a
+cross-batch duplicate once the first batch commits. Inserts are ~0 this run.
+
+    python3 scripts/reseed_run_chunked_2026_10_06.py --sheet PATH  # DRY RUN
+    python3 scripts/reseed_run_chunked_2026_10_06.py --sheet PATH --apply  # live apply
+
+Idempotent. Re-running a dry run after an apply should show ~0 would-change.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+_HERE_DIR = str(Path(__file__).resolve().parent)
+if _HERE_DIR not in sys.path:
+    sys.path.insert(0, _HERE_DIR)
+from reseed_sheet_args import add_sheet_args, require_sheet  # noqa: E402  (--sheet / $RESEED_SHEET; never in the repo)
+
+ROOT = Path(__file__).resolve().parent.parent
+MOD_PATH = ROOT / "scripts" / "reseed_employees_from_xls_2026_10_06.py"
+
+spec = importlib.util.spec_from_file_location("reseed1006", str(MOD_PATH))
+r = importlib.util.module_from_spec(spec)
+# NOTE: do NOT touch sys.argv here — the imported module only parses args inside its
+# own main() under `if __name__ == "__main__"`, which does not run on import. Resetting
+# sys.argv would silently strip OUR --apply flag (it did, in the first apply attempt).
+spec.loader.exec_module(r)
+
+CHUNK = 1000
+
+
+def run_stale_leave_sweep(url: str, key: str, apply: bool) -> None:
+    """Final post-import step (stale-leave-autoclose, 2026-07-20): close stale
+    leave returns. The reseed writes employees.status but cannot close the
+    movement ledger; guards flipped back to on_duty with a lapsed leave would
+    otherwise show as AWOL (Unverified) on the roster. Dry-run prints what the
+    sweep WOULD close; apply files the closing deployed-AO rows.
+    KEEP THIS STEP when copy-bumping the runner for the next round."""
+    import json as _json
+    import urllib.request
+    import urllib.error
+    body = _json.dumps({"p_dry_run": (not apply)}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{url}/rest/v1/rpc/close_stale_leave_returns",
+        data=body, method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "apikey": key, "Authorization": f"Bearer {key}",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            rep = _json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        err = e.read().decode("utf-8", errors="replace")
+        print(f"\n=== STALE-LEAVE SWEEP FAILED (non-fatal): HTTP {e.code}: {err} ===")
+        print("Run manually: node scripts/close-stale-leave-returns.mjs --apply")
+        return
+    except (urllib.error.URLError, TimeoutError) as e:
+        # Connection-level failure (gateway timeout / refused / DNS) — must stay
+        # non-fatal: the reseed import already committed before this last step.
+        print(f"\n=== STALE-LEAVE SWEEP FAILED (non-fatal): {type(e).__name__}: {e} ===")
+        print("Run manually: node scripts/close-stale-leave-returns.mjs --apply")
+        return
+    mode = "CLOSED" if apply else "WOULD CLOSE (dry-run)"
+    print(f"\n=== STALE-LEAVE SWEEP — {mode}: {rep.get('closed_count', 0)} ===")
+    for c in rep.get("closed", []):
+        types = ", ".join(c.get("leave_types", []))
+        print(f"  {str(c.get('name')):40} {str(c.get('detachment')):28} {types} due back {c.get('due_back')}")
+    skipped = rep.get("skipped_needs_review", [])
+    if skipped:
+        print(f"  needs manual review: {len(skipped)}")
+        for s in skipped:
+            print(f"    {s.get('name')} status={s.get('status')} ({s.get('detachment')})")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    add_sheet_args(ap, report=False)
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--chunk", type=int, default=CHUNK)
+    args = ap.parse_args()
+    r.XLSX_PATH = require_sheet(args.sheet)
+
+    env = r.load_env()
+    url = env.get("NEXT_PUBLIC_SUPABASE_URL", "")
+    key = env.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not url or not key:
+        print("Missing env", file=sys.stderr)
+        return 1
+
+    dets = r.http_get_all(url, key, "detachments?select=id,name,status&order=id")
+    resolver = r.DetachmentResolver(dets)
+    raw_rows = r.load_rows(resolver)
+    rows, skipped_same_code, merged_same_name = r.dedupe(raw_rows)
+
+    # SAFETY GUARD (2026-08-12): a CODELESS row duplicating a person the sheet ALSO
+    # lists under a guard code is an older stint Glide never retired. dedupe() leaves
+    # both rows standing (its same-name merge needs 2+ CODED rows), so the codeless one
+    # name-matches onto the same employee and overwrites the coded row's employment
+    # dates — see drop_codeless_shadow_rows() for the reapplied-guard case. Runs BEFORE
+    # the codeless-unmatched guard below: this drops shadows that DO name-match, that
+    # one drops codeless rows that DON'T.
+    shadow_codeless = r.drop_codeless_shadow_rows(rows)
+
+    # SAFETY GUARD (advisor-flagged): a CODELESS row that does not EXACTLY name-match
+    # an existing employee would be INSERTed by the RPC — but the exact match is only
+    # lower(trim(full_name)), which misses internal double-spaces and suffix-slot
+    # variance (e.g. sheet "Bazupu Jr., Vobadi" vs DB "Bazupu, Vobadi Jr.";
+    # sheet "Valdor, Kemin  B." vs DB "Valdor, Kemin B."). Both proved to be
+    # EXISTING people → inserting them creates duplicates. With no guard_code there is
+    # no identity key to safely insert on, so drop codeless-unmatched rows and report.
+    # Paged through http_get_all: the previous loop ordered by NOTHING, so ties
+    # resolved arbitrarily per page — names could repeat and others vanish while
+    # the page count still looked right. A name missing from this set is not an
+    # error here, it silently DROPS a codeless row as "unmatched", so a short
+    # read costs a real person their update. It also stopped dead at 20,000 rows
+    # with no complaint; http_get_all raises on a short read instead.
+    db_names = {
+        (e["full_name"] or "").strip().lower()
+        for e in r.http_get_all(url, key, "employees?select=full_name&order=id")
+        if e.get("full_name")
+    }
+    skipped_codeless = [x for x in rows
+                        if not x["guard_code"]
+                        and not (x["name"] and x["name"].strip().lower() in db_names)]
+    skip_ids = {id(x) for x in skipped_codeless}
+    rows = [x for x in rows if id(x) not in skip_ids]
+    if skipped_codeless:
+        print(f"SKIPPED {len(skipped_codeless)} codeless row(s) with no exact name match "
+              f"(would insert a duplicate of an existing employee):")
+        for x in skipped_codeless:
+            print(f"   - {x['name']!r} status={x['status']} bdate={x['birth_date']}")
+
+    # OWNER DECISION (2026-07-03): net_worth=0 in the export is ambiguous
+    # ("genuinely zero" vs "no fresh data this export"). To avoid zeroing real
+    # positive declarations (33 rows this round, e.g. P53,757 -> 0), treat a
+    # sheet net_worth of 0 as "no value" -> None, so the RPC's COALESCE keeps the
+    # existing DB value. The reseed thus only ever FILLS/raises net_worth, never
+    # zeroes it. No-op for the ~4,729 guards already at 0. Idempotent.
+    nw_protected = 0
+    for x in rows:
+        if x.get("net_worth") is not None and float(x["net_worth"]) == 0:
+            x["net_worth"] = None
+            nw_protected += 1
+    print(f"net_worth protection: {nw_protected} sheet-zero values treated as no-value "
+          f"(existing DB value preserved; reseed never zeroes net_worth)")
+
+    # SAFETY GUARD (2026-08-12): a guard code that resolves to a COMPLETELY DIFFERENT
+    # person is a mistyped code, not a rename — and since the sheet is master, the row
+    # would overwrite that employee's status / hire date / exit dates with another
+    # guard's data. This is the reseed-side version of the adjacent-code
+    # misfile. Report-and-skip, never raise: one bad row must not kill a chunk. Runs
+    # BEFORE the exit-date guard so it never reasons about a wrongly-resolved employee.
+    # Rule lives in scripts/reseed_name_code_guard.py (CARRY-FORWARD).
+    name_code_conflicts = r.drop_name_code_conflicts_from_db(rows, url, key)
+
+    # A sheet exit date older than the guard's current episode belongs to a prior
+    # stint (guard returned via a movement; Glide still exports the old exit).
+    # Writing it would violate `episodes_dates_sane` and abort the entire chunk —
+    # which is exactly how the 2026-08-05 run died at batch 2 of 11.
+    # SAFETY GUARD (2026-08-13): the misfiled-guards report reassigns a guard's home
+    # in-app via a real Assignment Order; Glide never learns, so the sheet still names
+    # the OLD store and `COALESCE(i.detachment_id, e.detachment_id)` would silently
+    # revert every such reassignment each round. An AO filed AFTER the export wins.
+    app_reassigns = r.suppress_app_reassigned_detachments(rows, url, key)
+
+    stale_exits = r.suppress_stale_exit_dates(rows, url, key)
+
+    payload = [r._row_to_json(x) for x in rows]
+
+    mode = "APPLY (LIVE)" if args.apply else "DRY RUN"
+    print(f"[{mode}] rows={len(payload)} chunk={args.chunk}  "
+          f"detach: exact={resolver.matched_exact} strip={resolver.matched_strip} "
+          f"alias={resolver.matched_alias} redirect={resolver.matched_redirect} "
+          f"none={resolver.none_or_blank} unmatched={sum(resolver.unmatched.values())} "
+          f"| dedup: skipped_same_code={len(skipped_same_code)} merged={len(merged_same_name)}")
+
+    match = defaultdict(int)
+    changes = defaultdict(int)
+    code_supp = 0
+    trans = defaultdict(int)  # (from,to) -> n
+    movements = defaultdict(int)  # 20260812153000: RPC files movement rows on out-status changes
+    post = None
+
+    n = len(payload)
+    for i in range(0, n, args.chunk):
+        batch = payload[i:i + args.chunk]
+        res = r.call_rpc(url, key, batch, args.apply)
+        mb = res.get("match", {})
+        for k in ("direct", "prev_code", "name", "inserted"):
+            match[k] += mb.get(k, 0)
+        for k, v in (res.get("changes") or {}).items():
+            if isinstance(v, int):
+                changes[k] += v
+        code_supp += res.get("name_code_suppressed", 0)
+        for t in res.get("status_transitions", []):
+            trans[(t.get("from"), t.get("to"))] += t.get("n", 0)
+        if res.get("post"):
+            post = res["post"]  # last non-null wins (apply only)
+        for k, v in (res.get("movements") or {}).items():
+            if isinstance(v, int):
+                movements[k] += v
+        # markers = prior-code marker episodes minted for this chunk (prospective
+        # on a dry run, actual on apply). Non-zero is normal and healthy — it is
+        # the reseed keeping previous_guard_codes derivable instead of drifting.
+        # mv = movement rows the root-cause fix files for out-status changes
+        # (would_file on a dry run, filed on apply).
+        # .get() so an older RPC without the key still prints.
+        mv = res.get("movements") or {}
+        print(f"  batch {i//args.chunk + 1:>2} rows {i+1}-{min(i+len(batch),n):<5} "
+              f"direct={mb.get('direct',0)} name={mb.get('name',0)} ins={mb.get('inserted',0)} "
+              f"markers={res.get('prior_code_markers','-')} "
+              f"mv={mv.get('filed' if args.apply else 'would_file', '-')}")
+
+    print("\n=== MATCH CASCADE ===")
+    for k in ("direct", "prev_code", "name", "inserted"):
+        print(f"  {k:10} {match[k]}")
+    print(f"  guard_code rewrites suppressed (invariant #16): {code_supp}")
+    print(f"  stale offboardings suppressed (exit date predates current episode): "
+          f"{len(stale_exits)}")
+    print(f"  name/code conflicts dropped (code belongs to a different person): "
+          f"{len(name_code_conflicts)}")
+    print(f"  app reassignments protected (AO newer than the export): "
+          f"{len(app_reassigns)}")
+
+    print("\n=== WOULD CHANGE (sheet differs from DB, matched rows) ===")
+    order = ["matched", "status", "detachment", "detach_newly_set", "detach_moved",
+             "gender", "civil_status", "religion", "birth_date", "educational_attainment",
+             "contact_number", "email", "sss_number", "bir_tin", "philhealth_prn",
+             "atm_number", "net_worth", "start_date", "height"]
+    for k in order:
+        if k in changes:
+            print(f"  {k:24} {changes[k]}")
+
+    print("\n=== TOP STATUS TRANSITIONS (old -> new) ===")
+    for (frm, to), nn in sorted(trans.items(), key=lambda kv: -kv[1])[:25]:
+        print(f"  {str(frm):22} -> {str(to):20} {nn}")
+    print(f"  (distinct transitions: {len(trans)}; total guards changing status: {sum(trans.values())})")
+
+    # offboard transitions specifically (trigger: episode lifecycle + account revoke)
+    OFFBOARD = {'dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased'}
+    into_off = sum(n for (f, t), n in trans.items() if t in OFFBOARD and f not in OFFBOARD)
+    outof_off = sum(n for (f, t), n in trans.items() if f in OFFBOARD and t not in OFFBOARD)
+    print(f"\n  -> into offboard status:  {into_off}")
+    print(f"  -> out of offboard status: {outof_off}")
+
+    # Movement rows filed by the RPC for guards moving ONTO an out-guard status
+    # (root-cause fix 20260812153000, movement-backfill design §6). would_file
+    # is the dry-run prospective count; filed is the actual apply count.
+    # Non-zero skipped_no_detachment = guards who changed to an out status but
+    # have no detachment anywhere → they stay status-only; file them by hand
+    # via the tracker's ?missing=1 worklist.
+    key_mv = "filed" if args.apply else "would_file"
+    print(f"\n=== MOVEMENT ROWS ({'FILED' if args.apply else 'WOULD FILE (dry-run)'}) ===")
+    print(f"  {key_mv:24} {movements.get(key_mv, 0)}")
+    print(f"  {'skipped_no_detachment':24} {movements.get('skipped_no_detachment', 0)}")
+    print(f"  {'skipped_duplicate':24} {movements.get('skipped_duplicate', 0)}")
+
+    if post:
+        print("\n=== POST-IMPORT DB STATE ===")
+        for k, v in post.items():
+            print(f"  {k:18} {v}")
+
+    # Final step: close stale leave returns for guards this (or any prior)
+    # import flipped back to on_duty. Dry-run on dry-run, apply on apply.
+    run_stale_leave_sweep(url, key, args.apply)
+
+    if not args.apply:
+        print("\nDRY RUN only — no rows modified.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

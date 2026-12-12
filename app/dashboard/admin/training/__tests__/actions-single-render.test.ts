@@ -1,0 +1,195 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
+import { analyzeFile } from '@/__tests__/helpers/action-calls'
+
+// Admin Training writes must not revalidatePath: every caller router.refresh()es
+// on every path where the write may have landed (ModuleEditor, CurriculumAssignmentPanel,
+// CurriculumSelector, settings cards, RetroExemptionsPanel), and a revalidate makes the
+// action response carry a second full render. KEEP: forceRetakeModule (its caller does not
+// refresh on success) and createCurriculum (its caller only pushes, and on Next 16 a
+// push-only caller leaves Back/Forward stale unless the action revalidated).
+
+const FILE = 'app/dashboard/admin/training/actions.ts'
+const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact']
+const KEEP = ['forceRetakeModule', 'createCurriculum']
+const DROP = ['createModule', 'updateModule', 'addLesson', 'deleteLesson', 'setLessonAudio', 'setLessonVideoUrl', 'importExam', 'setModuleStatus',
+  'addCurriculumAssignment', 'removeCurriculumAssignment', 'updateCurriculum',
+  'setTrainingGateMode', 'setRetroEnforcementMode', 'setCurriculumRetroEnforced', 'setRetroGraceDays', 'setRefresherDueSoonDays',
+  'addRetroExemption', 'removeRetroExemption', 'setAssignmentCadence', 'clearAssignmentCadence', 'setModuleCadence',
+  'clearModuleCadence', 'bulkSetCadence', 'setRetroScheduledHardAt']
+
+describe('admin training actions — single render per click', () => {
+  const m = analyzeFile(FILE)
+  it('every export is classified', () => {
+    expect([...m.actions].sort()).toEqual([...DROP, ...KEEP, ...NO_REVALIDATE_EVER].sort())
+  })
+  for (const a of [...DROP, ...NO_REVALIDATE_EVER]) {
+    it(`${a} never reaches revalidatePath`, () => expect(m.reaches(a, 'revalidatePath')).toBe(false))
+  }
+  for (const a of KEEP) {
+    it(`${a} keeps its revalidate`, () => expect(m.reaches(a, 'revalidatePath')).toBe(true))
+  }
+})
+
+// Behavioural: a real action run returns { ok: true } and never calls revalidatePath
+// (the AST guard above proves the shape; this proves the value path end to end).
+const h = vi.hoisted(() => ({
+  revalidatePath: vi.fn(),
+  lessonUpdates: [] as unknown[],
+  lessonFilters: [] as unknown[][],
+  inserts: [] as Record<string, unknown>[],
+  lessonUpdateResult: { data: { id: 'l-1' }, error: null } as { data: { id: string } | null; error: { message: string; code?: string } | null },
+}))
+vi.mock('next/cache', () => ({ revalidatePath: h.revalidatePath }))
+vi.mock('@/lib/admin-rbac/require', () => ({
+  requireSectionEdit: vi.fn(async () => ({ ok: true, access: { isAdmin: true } })),
+  requireAdminSectionEdit: vi.fn(async () => ({ ok: true, access: { isAdmin: true } })),
+}))
+vi.mock('@/lib/rate-limit/wrap', () => ({
+  gate: vi.fn(async () => ({ allowed: true })),
+  rateLimitError: vi.fn(() => ({ message: 'rate limited' })),
+}))
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: vi.fn(async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'u-1' } } }) } })),
+}))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: vi.fn(() => ({
+    from: () => ({
+      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { value: 'soft' } }), order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) }),
+      upsert: async () => ({ error: null }),
+      update: (patch: unknown) => {
+        h.lessonUpdates.push(patch)
+        return {
+          eq: (...a: unknown[]) => {
+            h.lessonFilters.push(a)
+            return { eq: (...b: unknown[]) => { h.lessonFilters.push(b); return { select: () => ({ maybeSingle: async () => h.lessonUpdateResult }) } } }
+          },
+        }
+      },
+      insert: (row: Record<string, unknown>) => { h.inserts.push(row); return { select: () => ({ single: async () => ({ data: { id: 'c-1' }, error: null }) }) } },
+    }),
+  })),
+}))
+vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(async () => undefined) }))
+vi.mock('@/lib/training/reopen', () => ({ reopenModule: vi.fn() }))
+
+describe('admin training actions — behaviour', () => {
+  beforeEach(() => h.revalidatePath.mockClear())
+  it("setTrainingGateMode('hard') returns ok and never revalidates", async () => {
+    const { setTrainingGateMode } = await import('../actions')
+    const res = await setTrainingGateMode('hard')
+    expect(res).toEqual({ ok: true })
+    expect(h.revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('createCurriculum returns the new id and revalidates the training route once', async () => {
+    const { createCurriculum } = await import('../actions')
+    const res = await createCurriculum({ key: 'foot_locker', name: 'Foot Locker', description: null, appliesTo: 'client' })
+    expect(res).toEqual({ ok: true, data: { id: 'c-1' } })
+    expect(h.revalidatePath).toHaveBeenCalledTimes(1)
+    expect(h.revalidatePath).toHaveBeenCalledWith('/dashboard/admin/training')
+  })
+
+  it('a refused createCurriculum (blank name) does not revalidate', async () => {
+    const { createCurriculum } = await import('../actions')
+    const res = await createCurriculum({ key: 'foot_locker', name: '  ', description: null, appliesTo: 'client' })
+    expect(res).toEqual({ ok: false, error: 'Name is required.' })
+    expect(h.revalidatePath).not.toHaveBeenCalled()
+  })
+})
+
+// A lesson's video link was only editable by a database edit. The write goes through the service-role client, so the
+// gate and the link check must hold server-side, whatever the form sent.
+describe('setLessonVideoUrl', () => {
+  beforeEach(() => {
+    h.lessonUpdates.length = 0
+    h.lessonFilters.length = 0
+    h.lessonUpdateResult = { data: { id: 'l-1' }, error: null }
+  })
+
+  it('refuses a caller without training edit as an admin: nothing is written', async () => {
+    vi.mocked(requireAdminSectionEdit).mockResolvedValueOnce({ ok: false, error: 'Only admins can change lesson video links' } as never)
+    const { setLessonVideoUrl } = await import('../actions')
+    const res = await setLessonVideoUrl({ lessonId: 'l-1', videoUrl: 'https://youtu.be/abcdefghijk' })
+    expect(res).toEqual({ ok: false, error: 'Only admins can change lesson video links' })
+    expect(h.lessonUpdates).toEqual([])
+  })
+
+  it('saves the trimmed link for an admin with training edit', async () => {
+    const { setLessonVideoUrl } = await import('../actions')
+    const res = await setLessonVideoUrl({ lessonId: 'l-1', videoUrl: '  https://youtu.be/abcdefghijk  ' })
+    expect(res).toEqual({ ok: true })
+    expect(h.lessonUpdates).toEqual([{ video_url: 'https://youtu.be/abcdefghijk' }])
+    // The write must hit only the submitted lesson, and only if it is a video lesson.
+    expect(h.lessonFilters).toEqual([['id', 'l-1'], ['type', 'video']])
+  })
+
+  it('stores the normalised absolute URL, so a scheme-only form cannot resolve against the app page', async () => {
+    const { setLessonVideoUrl } = await import('../actions')
+    const res = await setLessonVideoUrl({ lessonId: 'l-1', videoUrl: 'https:example.com/video' })
+    expect(res).toEqual({ ok: true })
+    expect(h.lessonUpdates).toEqual([{ video_url: 'https://example.com/video' }])
+  })
+
+  it.each(['', '   ', 'not a link', 'javascript:alert(1)', 'ftp://example.com/v.mp4'])('refuses %j server-side without writing', async (bad) => {
+    const { setLessonVideoUrl } = await import('../actions')
+    const res = await setLessonVideoUrl({ lessonId: 'l-1', videoUrl: bad })
+    expect(res.ok).toBe(false)
+    expect(h.lessonUpdates).toEqual([])
+  })
+
+  it('says so when the lesson is gone or is not a video lesson, and never leaks a database message', async () => {
+    const { setLessonVideoUrl } = await import('../actions')
+    h.lessonUpdateResult = { data: null, error: null }
+    const gone = await setLessonVideoUrl({ lessonId: 'l-1', videoUrl: 'https://youtu.be/abcdefghijk' })
+    expect(gone).toEqual({ ok: false, error: 'That video lesson no longer exists. Refresh the page.' })
+    h.lessonUpdateResult = { data: null, error: { message: 'relation "training_lessons" exploded', code: '57014' } }
+    const failed = await setLessonVideoUrl({ lessonId: 'l-1', videoUrl: 'https://youtu.be/abcdefghijk' })
+    expect(failed).toEqual({ ok: false, error: 'Could not save the video link. Please try again.' })
+  })
+})
+
+// addLesson used to store the typed link verbatim, so a new video lesson could save `vimeo.com/123` or `javascript:...`
+// that setLessonVideoUrl would have refused. The two paths must agree.
+describe('addLesson video link', () => {
+  beforeEach(() => { h.inserts.length = 0 })
+  const base = { moduleId: 'm-1', type: 'video' as const, title: 'Intro' }
+
+  it('stores the normalised absolute URL for a scheme-only link', async () => {
+    const { addLesson } = await import('../actions')
+    const res = await addLesson({ ...base, videoUrl: 'https:example.com/video' })
+    expect(res).toEqual({ ok: true, data: { id: 'c-1' } })
+    expect(h.inserts.map(r => r.video_url)).toEqual(['https://example.com/video'])
+  })
+
+  it.each(['javascript:alert(1)', 'vimeo.com/123'])('refuses %j before any insert', async (bad) => {
+    const { addLesson } = await import('../actions')
+    const res = await addLesson({ ...base, videoUrl: bad })
+    expect(res.ok).toBe(false)
+    expect(h.inserts).toEqual([])
+  })
+
+  it.each([null, undefined, '', '   '])('still allows a blank link (%j) and stores null', async (blank) => {
+    const { addLesson } = await import('../actions')
+    const res = await addLesson({ ...base, videoUrl: blank })
+    expect(res.ok).toBe(true)
+    expect(h.inserts.map(r => r.video_url)).toEqual([null])
+  })
+})
+
+// buildAudioPath puts the ids into the storage key verbatim, and a Storage "Invalid key" error repeats that key: a lesson id carrying a
+// typed note must be refused before any key is built or Storage is called (the mock admin client here has no storage, so reaching it would throw).
+describe('createAudioUploadUrl ids', () => {
+  const uuid = '11111111-1111-4111-8111-111111111111'
+  it.each([
+    ['a non-uuid lesson id', { moduleId: uuid, lessonId: 'note|with-secret' }],
+    ['a non-uuid module id', { moduleId: '../secret', lessonId: uuid }],
+  ])('refuses %s with a fixed sentence and never logs it', async (_n, ids) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { createAudioUploadUrl } = await import('../actions')
+    const res = await createAudioUploadUrl({ ...ids, fileName: 'a.mp3' })
+    expect(res).toEqual({ ok: false, error: 'Could not start the upload. Refresh the page and try again.' })
+    expect(JSON.stringify(spy.mock.calls)).not.toContain('secret')
+    spy.mockRestore()
+  })
+})

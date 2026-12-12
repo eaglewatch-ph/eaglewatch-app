@@ -1,0 +1,403 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { render as rtlRender, screen, fireEvent, waitFor, configure, cleanup } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { RefreshGate, holdNextRefresh } from '@/__tests__/helpers/refresh-gate'
+import { stubPing, resetSafeRefresh, settleProbes } from '@/__tests__/helpers/safe-refresh'
+import { SAFE_REFRESH_TOAST_ID, UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
+
+// Full-suite load can starve a 1s default wait; the awaited states are deterministic.
+configure({ asyncUtilTimeout: 5000 })
+
+// Rule S for the Training settings cards and the retro exemptions panel. None of these
+// actions is on list W, so: success → router.refresh ×1; returned failure → the server's
+// error toast and refresh ×0; a REJECTED call → breadcrumb + the matrix message (never the
+// raw error) via the card's existing error surface (sonner toast) + refresh ×1.
+const h = vi.hoisted(() => ({
+  refresh: vi.fn(), push: vi.fn(), breadcrumb: vi.fn(), toastError: vi.fn(), toastSuccess: vi.fn(), toastDismiss: vi.fn(),
+  setTrainingGateMode: vi.fn(), setRetroEnforcementMode: vi.fn(), setCurriculumRetroEnforced: vi.fn(),
+  setRetroGraceDays: vi.fn(), setRetroScheduledHardAt: vi.fn(), setRefresherDueSoonDays: vi.fn(),
+  addRetroExemption: vi.fn(), removeRetroExemption: vi.fn(),
+}))
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: h.refresh, push: h.push }) }))
+vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: h.breadcrumb }))
+vi.mock('sonner', () => ({ toast: { error: h.toastError, success: h.toastSuccess, dismiss: h.toastDismiss } }))
+vi.mock('../actions', () => ({
+  setTrainingGateMode: h.setTrainingGateMode, setRetroEnforcementMode: h.setRetroEnforcementMode,
+  setCurriculumRetroEnforced: h.setCurriculumRetroEnforced, setRetroGraceDays: h.setRetroGraceDays,
+  setRetroScheduledHardAt: h.setRetroScheduledHardAt, setRefresherDueSoonDays: h.setRefresherDueSoonDays,
+  addRetroExemption: h.addRetroExemption, removeRetroExemption: h.removeRetroExemption,
+}))
+// The real picker queries Supabase; a button that picks detachment d9 is enough here.
+vi.mock('@/components/pickers/DetachmentPicker', () => ({
+  default: ({ onChange }: { onChange?: (d: { id: string; name: string } | null) => void }) => (
+    <button onClick={() => onChange?.({ id: 'd9', name: 'Det Nine' })}>Pick detachment</button>
+  ),
+}))
+vi.mock('../RetroLockPreviewPanel', () => ({ RetroLockPreviewPanel: () => null }))
+
+import { TrainingGateSettingsCard } from '../TrainingGateSettingsCard'
+import { RetroEnforcementSettingsCard } from '../RetroEnforcementSettingsCard'
+import { RefresherReminderSettingsCard } from '../RefresherReminderSettingsCard'
+import { RetroExemptionsPanel } from '../RetroExemptionsPanel'
+
+// Every card renders next to the refresh gate (a suspendable sibling): the gate tests below hold the refreshed rows back through it.
+function render(ui: ReactElement) {
+  const view = rtlRender(<RefreshGate>{ui}</RefreshGate>)
+  return { ...view, rerender: (next: ReactElement) => view.rerender(<RefreshGate>{next}</RefreshGate>) }
+}
+
+const RAW = 'network-drop-xyz'
+const SAVE_MSG = 'Save failed — check your connection and try again. The setting may already be saved.'
+const ADD_MSG = 'Add failed — check your connection and try again. The exemption may already be added.'
+const REMOVE_MSG = 'Remove failed — check your connection and try again. The exemption may already be removed.'
+
+let ping: ReturnType<typeof stubPing>
+beforeEach(() => {
+  vi.clearAllMocks()
+  ping = stubPing() // the recovery refresh probes /api/public/ping first: the server answers unless a test flips it
+})
+afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
+
+const crumb = (label: string) => expect(h.breadcrumb).toHaveBeenCalledWith('action.rejected', `training:${label}`)
+const rawAbsent = () => {
+  for (const call of h.toastError.mock.calls) expect(String(call[0])).not.toContain(RAW)
+  expect(screen.queryByText(new RegExp(RAW))).toBeNull()
+}
+
+interface Cells {
+  action: ReturnType<typeof vi.fn>
+  /** render + click through to the write; resolves once the action has been called */
+  run: () => void
+  called: () => void
+  /** a control that is `disabled={isSaving}` and re-enables when the transition ends */
+  settled: () => Promise<void>
+  label: string
+  message: string
+}
+
+// One describe per handler: cells (a) ok (b) returned failure (c) rejection.
+function cells(name: string, c: Cells) {
+  describe(name, () => {
+    it('ok → refresh ×1', async () => {
+      c.action.mockResolvedValue({ ok: true })
+      c.run(); await waitFor(c.called); await c.settled()
+      expect(h.refresh).toHaveBeenCalledTimes(1)
+      expect(h.toastSuccess).toHaveBeenCalledTimes(1)
+      expect(h.toastError).not.toHaveBeenCalled()
+      expect(h.push).not.toHaveBeenCalled()
+    })
+
+    it('returned failure → server error toast, refresh ×0', async () => {
+      c.action.mockResolvedValue({ ok: false, error: 'Admins only' })
+      c.run(); await waitFor(c.called); await c.settled()
+      expect(h.toastError).toHaveBeenCalledWith('Admins only')
+      expect(h.refresh).not.toHaveBeenCalled()
+      expect(h.toastSuccess).not.toHaveBeenCalled()
+    })
+
+    it('rejects → message, breadcrumb, refresh ×1', async () => {
+      c.action.mockRejectedValue(new Error(RAW))
+      c.run(); await waitFor(c.called); await c.settled()
+      expect(h.toastError).toHaveBeenCalledWith(c.message)
+      rawAbsent(); crumb(c.label)
+      expect(h.refresh).toHaveBeenCalledTimes(1)
+      expect(h.toastSuccess).not.toHaveBeenCalled()
+      expect(h.push).not.toHaveBeenCalled()
+    })
+
+    // A second click while the refreshed rows are in flight would write against the stale settings: the card's controls stay disabled until the
+    // refreshed rows land, which holds only when the refresh runs inside the card's own transition (ok and rejected both repaint).
+    const lockHolds = async () => {
+      const gate = holdNextRefresh(h.refresh)
+      c.run(); await waitFor(c.called); await gate.started()
+      const during = document.querySelectorAll(':disabled').length
+      await gate.release(); await c.settled()
+      expect(during).toBeGreaterThan(document.querySelectorAll(':disabled').length)
+    }
+
+    it('ok → the controls stay locked until the refreshed rows land', async () => {
+      c.action.mockResolvedValue({ ok: true })
+      await lockHolds()
+    })
+
+    it('rejects → the controls stay locked until the recovery refresh lands', async () => {
+      c.action.mockRejectedValue(new Error(RAW))
+      await lockHolds()
+    })
+
+    it('rejects with the server unreachable → no refresh, the connection toast is shown, the failure text stays', async () => {
+      ping.setReachable(false)
+      c.action.mockRejectedValue(new Error(RAW))
+      c.run(); await waitFor(c.called); await c.settled()
+      await waitFor(() => expect(h.toastError).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ id: SAFE_REFRESH_TOAST_ID })))
+      await settleProbes()
+      expect(h.toastError).toHaveBeenCalledWith(c.message)
+      expect(h.refresh).not.toHaveBeenCalled()
+    })
+  })
+}
+
+// ---- TrainingGateSettingsCard.apply ------------------------------------------------------
+const gate = () => render(
+  <TrainingGateSettingsCard mode="off" inProcessIncomplete={4} deployedIncomplete={2} hasPublishedRequired />,
+)
+const gateSettled = () => waitFor(() => expect(screen.getByRole('button', { name: 'Soft' })).toBeEnabled())
+
+cells('TrainingGateSettingsCard.apply (soft)', {
+  action: h.setTrainingGateMode,
+  run: () => { gate(); fireEvent.click(screen.getByRole('button', { name: 'Soft' })) },
+  called: () => expect(h.setTrainingGateMode).toHaveBeenCalledWith('soft'),
+  settled: gateSettled, label: 'gate-mode', message: SAVE_MSG,
+})
+cells('TrainingGateSettingsCard.apply (hard, via the confirm panel)', {
+  action: h.setTrainingGateMode,
+  run: () => {
+    gate()
+    fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
+    expect(h.setTrainingGateMode).not.toHaveBeenCalled() // confirmation first
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on hard gate' }))
+  },
+  called: () => expect(h.setTrainingGateMode).toHaveBeenCalledWith('hard'),
+  settled: gateSettled, label: 'gate-mode', message: SAVE_MSG,
+})
+
+// ---- RetroEnforcementSettingsCard --------------------------------------------------------
+const retro = (over: { scheduledHardAt?: string | null; graceDays?: number } = {}) => render(
+  <RetroEnforcementSettingsCard
+    mode="off" graceDays={over.graceDays ?? 7}
+    curricula={[{ id: 'c1', name: 'Default track', isDefault: true, retroEnforced: false }]}
+    impact={{ locked: 0, withinGrace: 0, compliant: 0, lockedGuards: [] }}
+    exemptions={[]} enforcedCurricula={[]}
+    scheduledHardAt={over.scheduledHardAt ?? null}
+  />,
+)
+const retroSettled = () => waitFor(() => expect(screen.getByRole('button', { name: 'Soft' })).toBeEnabled())
+const SCHEDULED = '2026-11-01T00:00:00.000Z'
+
+cells('RetroEnforcementSettingsCard.applyMode (soft)', {
+  action: h.setRetroEnforcementMode,
+  run: () => { retro(); fireEvent.click(screen.getByRole('button', { name: 'Soft' })) },
+  called: () => expect(h.setRetroEnforcementMode).toHaveBeenCalledWith('soft'),
+  settled: retroSettled, label: 'retro-mode', message: SAVE_MSG,
+})
+cells('RetroEnforcementSettingsCard.applyMode (hard, via the confirm panel)', {
+  action: h.setRetroEnforcementMode,
+  run: () => {
+    retro()
+    fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
+    expect(h.setRetroEnforcementMode).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on hard enforcement' }))
+  },
+  called: () => expect(h.setRetroEnforcementMode).toHaveBeenCalledWith('hard'),
+  settled: retroSettled, label: 'retro-mode', message: SAVE_MSG,
+})
+cells('RetroEnforcementSettingsCard.toggleCurriculum', {
+  action: h.setCurriculumRetroEnforced,
+  run: () => { retro(); fireEvent.click(screen.getByRole('checkbox')) },
+  called: () => expect(h.setCurriculumRetroEnforced).toHaveBeenCalledWith('c1', true),
+  settled: () => waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled()),
+  label: 'retro-curriculum', message: SAVE_MSG,
+})
+cells('RetroEnforcementSettingsCard.saveGrace', {
+  action: h.setRetroGraceDays,
+  run: () => {
+    retro()
+    fireEvent.change(screen.getByLabelText('Grace period (days)'), { target: { value: '14' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0])
+  },
+  called: () => expect(h.setRetroGraceDays).toHaveBeenCalledWith(14),
+  settled: () => waitFor(() => expect(screen.getByLabelText('Grace period (days)')).toBeEnabled()),
+  label: 'retro-grace', message: SAVE_MSG,
+})
+cells('RetroEnforcementSettingsCard.saveSchedule (00:00 UTC ISO preserved)', {
+  action: h.setRetroScheduledHardAt,
+  run: () => {
+    retro()
+    fireEvent.change(screen.getByLabelText(/Auto-switch to hard on/), { target: { value: '2026-11-01' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[1])
+  },
+  called: () => expect(h.setRetroScheduledHardAt).toHaveBeenCalledWith(SCHEDULED),
+  settled: () => waitFor(() => expect(screen.getByLabelText(/Auto-switch to hard on/)).toBeEnabled()),
+  label: 'retro-schedule', message: SAVE_MSG,
+})
+cells('RetroEnforcementSettingsCard.clearSchedule', {
+  action: h.setRetroScheduledHardAt,
+  run: () => { retro({ scheduledHardAt: SCHEDULED }); fireEvent.click(screen.getByRole('button', { name: 'Clear' })) },
+  called: () => expect(h.setRetroScheduledHardAt).toHaveBeenCalledWith(null),
+  settled: () => waitFor(() => expect(screen.getByLabelText(/Auto-switch to hard on/)).toBeEnabled()),
+  label: 'retro-schedule-clear', message: SAVE_MSG,
+})
+
+// ---- RefresherReminderSettingsCard.save --------------------------------------------------
+cells('RefresherReminderSettingsCard.save', {
+  action: h.setRefresherDueSoonDays,
+  run: () => {
+    render(<RefresherReminderSettingsCard dueSoonDays={30} />)
+    fireEvent.change(screen.getByLabelText('Remind this many days ahead'), { target: { value: '14' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  },
+  called: () => expect(h.setRefresherDueSoonDays).toHaveBeenCalledWith(14),
+  settled: () => waitFor(() => expect(screen.getByLabelText('Remind this many days ahead')).toBeEnabled()),
+  label: 'refresher-days', message: SAVE_MSG,
+})
+
+// ---- RetroExemptionsPanel ----------------------------------------------------------------
+const panel = () => render(
+  <RetroExemptionsPanel
+    enforcedCurricula={[{ id: 'c1', name: 'Default track' }]}
+    exemptions={[{ id: 'x1', curriculumId: 'c1', curriculumName: 'Default track', detachmentId: 'd1', detachmentName: 'Det One', reason: null }]}
+  />,
+)
+const panelSettled = () => waitFor(() => expect(screen.getByRole('button', { name: 'Add exemption' })).toBeEnabled())
+
+cells('RetroExemptionsPanel.add', {
+  action: h.addRetroExemption,
+  run: () => {
+    panel()
+    fireEvent.click(screen.getByRole('button', { name: 'Pick detachment' }))
+    fireEvent.change(screen.getByPlaceholderText('Reason (optional)'), { target: { value: 'Client request' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add exemption' }))
+  },
+  called: () => expect(h.addRetroExemption).toHaveBeenCalledWith('c1', 'd9', 'Client request'),
+  settled: panelSettled, label: 'exemption-add', message: ADD_MSG,
+})
+cells('RetroExemptionsPanel.remove', {
+  action: h.removeRetroExemption,
+  run: () => { panel(); fireEvent.click(screen.getByRole('button', { name: 'Remove exemption' })) },
+  called: () => expect(h.removeRetroExemption).toHaveBeenCalledWith('x1'),
+  settled: panelSettled, label: 'exemption-remove', message: REMOVE_MSG,
+})
+
+// ---- Mode toggles follow the server after a rejected-but-landed write --------------------
+// A rejection repaints (router.refresh), which re-renders the page with the server's mode.
+// The card seeds `current` from the prop once, so it must re-sync when the prop changes —
+// otherwise the toggle shows the stale mode and clicking it is a no-op.
+describe('mode toggles follow the refreshed mode prop', () => {
+  it('TrainingGateSettingsCard: reject → new mode prop → toggle follows, confirm panel closes', async () => {
+    h.setTrainingGateMode.mockRejectedValue(new Error(RAW))
+    const props = { inProcessIncomplete: 4, deployedIncomplete: 2, hasPublishedRequired: true }
+    const { rerender } = render(<TrainingGateSettingsCard mode="off" {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on hard gate' }))
+    await waitFor(() => expect(h.setTrainingGateMode).toHaveBeenCalledWith('hard'))
+    await gateSettled()
+    expect(h.refresh).toHaveBeenCalledTimes(1)
+    // the write landed: the refreshed page hands the card mode="hard"
+    expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true')
+    rerender(<TrainingGateSettingsCard mode="hard" {...props} />)
+    expect(screen.getByRole('button', { name: 'Hard' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('button', { name: 'Turn on hard gate' })).toBeNull()
+  })
+
+  it('RetroEnforcementSettingsCard: reject → new mode prop → toggle follows, confirm panel closes', async () => {
+    h.setRetroEnforcementMode.mockRejectedValue(new Error(RAW))
+    const view = (mode: 'off' | 'soft' | 'hard') => (
+      <RetroEnforcementSettingsCard
+        mode={mode} graceDays={7}
+        curricula={[{ id: 'c1', name: 'Default track', isDefault: true, retroEnforced: false }]}
+        impact={{ locked: 0, withinGrace: 0, compliant: 0, lockedGuards: [] }}
+        exemptions={[]} enforcedCurricula={[]} scheduledHardAt={null}
+      />
+    )
+    const { rerender } = render(view('off'))
+    fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on hard enforcement' }))
+    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenCalledWith('hard'))
+    await retroSettled()
+    expect(h.refresh).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true')
+    rerender(view('hard'))
+    expect(screen.getByRole('button', { name: 'Hard' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('button', { name: 'Turn on hard enforcement' })).toBeNull()
+  })
+})
+
+describe('mode toggles show the saved mode right away on success (before the refreshed prop lands)', () => {
+  it('TrainingGateSettingsCard: soft ok → Soft pressed', async () => {
+    h.setTrainingGateMode.mockResolvedValue({ ok: true })
+    gate()
+    fireEvent.click(screen.getByRole('button', { name: 'Soft' }))
+    await waitFor(() => expect(h.setTrainingGateMode).toHaveBeenCalledWith('soft'))
+    await gateSettled()
+    expect(screen.getByRole('button', { name: 'Soft' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('RetroEnforcementSettingsCard: soft ok → Soft pressed', async () => {
+    h.setRetroEnforcementMode.mockResolvedValue({ ok: true })
+    retro()
+    fireEvent.click(screen.getByRole('button', { name: 'Soft' }))
+    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenCalledWith('soft'))
+    await retroSettled()
+    expect(screen.getByRole('button', { name: 'Soft' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'false')
+  })
+})
+
+// ---- A returned error after an unreachable rejection still re-reads --------------------------
+// The earlier rejected write may have landed; none of these actions revalidate, so a returned error must run the owed refresh.
+describe('owed refresh after a returned error', () => {
+  it('TrainingGateSettingsCard: unreachable rejection, then a returned error → one refresh once the server answers', async () => {
+    ping.setReachable(false)
+    h.setTrainingGateMode.mockRejectedValueOnce(new Error(RAW))
+    gate(); fireEvent.click(screen.getByRole('button', { name: 'Soft' }))
+    await waitFor(() => expect(h.setTrainingGateMode).toHaveBeenCalledTimes(1)); await gateSettled()
+    await settleProbes()
+    expect(h.refresh).not.toHaveBeenCalled()
+    ping.setReachable(true)
+    h.setTrainingGateMode.mockResolvedValueOnce({ ok: false, error: 'Admins only' })
+    fireEvent.click(screen.getByRole('button', { name: 'Soft' }))
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith('Admins only'))
+    await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
+  })
+
+  it('RefresherReminderSettingsCard: unreachable rejection keeps the typed days (unsaved-edits toast); a returned error then re-reads', async () => {
+    ping.setReachable(false)
+    h.setRefresherDueSoonDays.mockRejectedValueOnce(new Error(RAW))
+    render(<RefresherReminderSettingsCard dueSoonDays={30} />)
+    fireEvent.change(screen.getByLabelText('Remind this many days ahead'), { target: { value: '14' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith(UNSAVED_EDITS_TOAST_TEXT, expect.objectContaining({ id: SAFE_REFRESH_TOAST_ID })))
+    await waitFor(() => expect(screen.getByLabelText('Remind this many days ahead')).toBeEnabled())
+    expect(screen.getByLabelText('Remind this many days ahead')).toHaveValue(14)
+    expect(h.refresh).not.toHaveBeenCalled()
+    ping.setReachable(true)
+    h.setRefresherDueSoonDays.mockResolvedValueOnce({ ok: false, error: 'Too many days' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith('Too many days'))
+    await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
+  })
+
+  it('RetroExemptionsPanel: unreachable add keeps the typed reason; a returned remove error then re-reads', async () => {
+    ping.setReachable(false)
+    h.addRetroExemption.mockRejectedValueOnce(new Error(RAW))
+    panel()
+    fireEvent.click(screen.getByRole('button', { name: 'Pick detachment' }))
+    fireEvent.change(screen.getByPlaceholderText('Reason (optional)'), { target: { value: 'Client request' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add exemption' }))
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith(UNSAVED_EDITS_TOAST_TEXT, expect.objectContaining({ id: SAFE_REFRESH_TOAST_ID })))
+    await panelSettled()
+    expect(screen.getByPlaceholderText('Reason (optional)')).toHaveValue('Client request')
+    expect(h.refresh).not.toHaveBeenCalled()
+    ping.setReachable(true)
+    h.removeRetroExemption.mockResolvedValueOnce({ ok: false, error: 'Not allowed' })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove exemption' }))
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith('Not allowed'))
+    await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
+  })
+
+  it('RetroEnforcementSettingsCard: an unreachable grace save says the typed value is still here', async () => {
+    ping.setReachable(false)
+    h.setRetroGraceDays.mockRejectedValueOnce(new Error(RAW))
+    retro()
+    fireEvent.change(screen.getByLabelText('Grace period (days)'), { target: { value: '14' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0])
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith(UNSAVED_EDITS_TOAST_TEXT, expect.objectContaining({ id: SAFE_REFRESH_TOAST_ID })))
+    await waitFor(() => expect(screen.getByLabelText('Grace period (days)')).toBeEnabled())
+    expect(screen.getByLabelText('Grace period (days)')).toHaveValue(14)
+    expect(h.refresh).not.toHaveBeenCalled()
+  })
+})

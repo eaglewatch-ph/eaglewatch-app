@@ -1,0 +1,431 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { dialogBtn } from '@/__tests__/helpers/confirm-dialog'
+import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
+import { toast } from '@/__tests__/helpers/sonner-mock'
+import { RefreshGate, holdNextRefresh } from '@/__tests__/helpers/refresh-gate'
+import { OFFLINE_TOAST_TEXT, SAFE_REFRESH_TOAST_ID } from '@/lib/ui/safe-refresh'
+import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
+
+// The awards actions no longer revalidatePath: every attempted run repaints exactly once from
+// AwardsWorklistClient (success, returned failure — an earlier chunk or part of a failed call may
+// already have landed — or a rejected call), never once per chunk. A rejection keeps the
+// "(N of M already completed)" progress that runBatched tracks.
+const { prepared, awarded, skipped, bulkRevert, revert, refresh, breadcrumb } = vi.hoisted(() => ({
+  prepared: vi.fn(),
+  awarded: vi.fn(),
+  skipped: vi.fn(),
+  bulkRevert: vi.fn(),
+  revert: vi.fn(),
+  refresh: vi.fn(),
+  breadcrumb: vi.fn(),
+}))
+
+vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push: vi.fn() }) }))
+vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: breadcrumb }))
+vi.mock('../actions', () => ({
+  markPrepared: prepared,
+  markAwarded: awarded,
+  markSkipped: skipped,
+  revertMilestoneAwards: bulkRevert,
+  revertMilestoneAward: revert,
+}))
+vi.mock('@/components/experience/AwardCertificateLink', () => ({ AwardCertificateLink: () => null }))
+
+import { AwardsWorklistClient } from '../AwardsWorklistClient'
+import { AWARDS_MAX_BATCH } from '@/lib/experience/constants'
+import type { MilestoneAwardRow, MilestoneAwardStatus } from '@/lib/experience/types'
+
+const TODAY = '2026-10-06'
+const TOTAL = AWARDS_MAX_BATCH + 1
+const TAB_LABEL = { pending: 'Pending', prepared: 'Prepared', awarded: 'Awarded', skipped: 'Skipped' } as const
+
+function makeRows(n: number, status: MilestoneAwardStatus): MilestoneAwardRow[] {
+  return Array.from({ length: n }, (_, i) => ({
+    id: `emp-${String(i).padStart(4, '0')}`,
+    name: `Guard ${String(i).padStart(4, '0')}`,
+    code: `G${i}`,
+    detachment: 'Alpha',
+    milestoneYears: 5,
+    anniversaryDate: `2026-10-${String((i % 28) + 1).padStart(2, '0')}`,
+    monthKey: '2026-10',
+    status,
+    awardId: status === 'pending' ? null : `award-${String(i).padStart(4, '0')}`,
+    prepared: null,
+    awarded: null,
+    skipped: null,
+  }))
+}
+
+function renderClient(status: MilestoneAwardStatus, n = TOTAL) {
+  const months = Array.from({ length: 12 }, (_, i) => `2025-${String(i + 11 > 12 ? i - 1 : i + 11).padStart(2, '0')}`)
+  months[11] = '2026-10'
+  render(<RefreshGate><AwardsWorklistClient today={TODAY} months={months} rows={makeRows(n, status)} /></RefreshGate>)
+}
+
+async function openTab(status: MilestoneAwardStatus, n = TOTAL) {
+  if (status !== 'pending') {
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${TAB_LABEL[status]} \\(${n}\\)`) }))
+  }
+  await screen.findByLabelText(`Select all ${n} ${status} awards in this filter`)
+}
+
+async function selectAll(status: MilestoneAwardStatus) {
+  await openTab(status)
+  fireEvent.click(screen.getByLabelText(`Select all ${TOTAL} ${status} awards in this filter`))
+  await screen.findByText(`${TOTAL} selected`)
+}
+
+// The bulk bar: the "N selected" status and the controls beside it. Bulk controls are queried
+// inside it, not across the document — a whole-document getByRole recomputes visibility and the
+// accessible name of every row's buttons, and inside a waitFor it does that on every poll, which
+// is what timed these tests out on a loaded machine.
+const bulkBar = () => screen.getByText(/^\d+ selected$/).parentElement as HTMLElement
+
+const sizes = (fn: ReturnType<typeof vi.fn>, pick: (call: unknown[]) => unknown[] = c => c[0] as unknown[]) =>
+  fn.mock.calls.map(c => pick(c).length)
+
+const UPDATED = 'Some rows may already be updated.'
+const failMsg = (verb: string, partial: string, suffix = '') =>
+  `${verb} failed — check your connection and try again. ${partial}${suffix}`
+const DONE = ` (${AWARDS_MAX_BATCH} of ${TOTAL} already completed)`
+
+let ping: ReturnType<typeof stubPing>
+beforeEach(() => { vi.resetAllMocks(); ping = stubPing() })
+afterEach(() => { resetSafeRefresh(); vi.unstubAllGlobals() })
+
+type BulkCfg = {
+  name: string
+  status: MilestoneAwardStatus
+  action: ReturnType<typeof vi.fn>
+  verb: string
+  partial: string
+  label: string
+  /** Button that fires the handler once the whole selection is chosen. */
+  trigger: () => Promise<void> | void
+  /** Control that must come back enabled when the run settles. */
+  control: () => HTMLElement
+  ok: (count: number) => unknown
+  /** Pull the id/key array out of an action call. */
+  pick: (call: unknown[]) => unknown[]
+}
+
+function bulkSuite(cfg: BulkCfg) {
+  describe(cfg.name, () => {
+    const settled = () => waitFor(() => expect(cfg.control()).toBeEnabled())
+    async function run() {
+      await selectAll(cfg.status)
+      await cfg.trigger()
+    }
+
+    // A second bulk click while the refreshed rows are in flight would send the same rows again: the bulk controls stay locked until the
+    // refreshed rows land, which holds only when the repaint runs inside the worklist's transition. Only the returned-error run is asserted:
+    // a clean run clears the selection, so the bulk bar (and the control watched here) unmounts.
+    it('the control stays locked until the refreshed rows land: returned error', async () => {
+      cfg.action.mockResolvedValueOnce(cfg.ok(AWARDS_MAX_BATCH))
+      cfg.action.mockResolvedValueOnce({ ok: false, error: 'boom' })
+      const gate = holdNextRefresh(refresh)
+      renderClient(cfg.status)
+      await run()
+      await gate.started()
+      expect(cfg.control()).toBeDisabled()
+      await gate.release()
+      await settled()
+    })
+
+    it('(a) chunk 2 returns { ok:false }: two calls [500,1], error with the completed count, refresh x1', async () => {
+      cfg.action.mockResolvedValueOnce(cfg.ok(AWARDS_MAX_BATCH)).mockResolvedValueOnce({ ok: false, error: 'boom' })
+      renderClient(cfg.status)
+      await run()
+      await screen.findByText(`boom${DONE}`)
+      await settled()
+      expect(sizes(cfg.action, cfg.pick)).toEqual([AWARDS_MAX_BATCH, 1])
+      expect(refresh).toHaveBeenCalledTimes(1)
+    })
+
+    it('(b) chunk 2 rejects: PR B text + completed count, no raw text, breadcrumb, refresh x1, selection cleared', async () => {
+      cfg.action.mockResolvedValueOnce(cfg.ok(AWARDS_MAX_BATCH)).mockRejectedValueOnce(new Error('socket hang up'))
+      renderClient(cfg.status)
+      await run()
+      await screen.findByText(failMsg(cfg.verb, cfg.partial, DONE))
+      expect(screen.queryByText(/socket hang up/)).toBeNull()
+      expect(breadcrumb).toHaveBeenCalledTimes(1)
+      expect(breadcrumb).toHaveBeenCalledWith('action.rejected', `awards:${cfg.label}`)
+      // #2244: chunk 1 committed, so the selection is dropped (the bulk bar, and the control `settled()` watches, is gone) and the run ends with the refresh.
+      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+      expect(screen.queryByText(`${TOTAL} selected`)).toBeNull()
+      expect(sizes(cfg.action, cfg.pick)).toEqual([AWARDS_MAX_BATCH, 1])
+      expect(refresh).toHaveBeenCalledTimes(1)
+    })
+
+    it('(b2) chunk 1 rejects (nothing completed): PR B text without a count, refresh x1', async () => {
+      cfg.action.mockRejectedValueOnce(new Error('socket hang up'))
+      renderClient(cfg.status)
+      await run()
+      await screen.findByText(failMsg(cfg.verb, cfg.partial))
+      expect(screen.queryByText(/already completed/)).toBeNull()
+      expect(screen.queryByText(/socket hang up/)).toBeNull()
+      expect(breadcrumb).toHaveBeenCalledWith('action.rejected', `awards:${cfg.label}`)
+      await settled()
+      expect(sizes(cfg.action, cfg.pick)).toEqual([AWARDS_MAX_BATCH])
+      expect(refresh).toHaveBeenCalledTimes(1)
+    })
+
+    // #2066: runBatched must not swallow the signed-out cause into BatchRejected; a signed-out page GET redirects to /login.
+    it('(b3) chunk 1 rejects as signed out: the signed-out note, no refresh, controls re-enabled', async () => {
+      cfg.action.mockRejectedValueOnce(new Error(SIGNED_OUT_BODY))
+      renderClient(cfg.status)
+      await run()
+      await screen.findByText(SIGNED_OUT_NOTE)
+      await settled()
+      await settleProbes()
+      expect(sizes(cfg.action, cfg.pick)).toEqual([AWARDS_MAX_BATCH])
+      expect(refresh).not.toHaveBeenCalled()
+    })
+
+    // A signed-out rejection after chunk 1 committed: keep the completed count, clear the selection, no re-read. The page is NOT re-read, so
+    // the completed rows still show their old status: they can no longer be selected or acted on (a retry would transition them a second time).
+    it('(b4) chunk 2 rejects as signed out: note + completed count, selection cleared, no refresh, completed rows locked', async () => {
+      cfg.action.mockResolvedValueOnce(cfg.ok(AWARDS_MAX_BATCH)).mockRejectedValueOnce(new Error(SIGNED_OUT_BODY))
+      renderClient(cfg.status)
+      await run()
+      await screen.findByText(`${SIGNED_OUT_NOTE}${DONE}`)
+      await settleProbes()
+      expect(sizes(cfg.action, cfg.pick)).toEqual([AWARDS_MAX_BATCH, 1])
+      expect(screen.queryByText(`${TOTAL} selected`)).toBeNull()
+      expect(refresh).not.toHaveBeenCalled()
+
+      // Chunk 1's rows (Guard 0000 is among them) are locked: no checkbox, no row actions.
+      const doneRow = screen.getByLabelText(/^Select Guard 0000 /).closest('tr') as HTMLElement
+      expect(within(doneRow).getByRole('checkbox')).toBeDisabled()
+      expect(within(doneRow).getAllByRole('button').every(b => (b as HTMLButtonElement).disabled)).toBe(true)
+      expect(doneRow.querySelector('[title="Already done"]')).not.toBeNull()
+
+      // Select all now covers only the one row that was never sent.
+      fireEvent.click(await screen.findByLabelText(`Select all 1 ${cfg.status} awards in this filter`))
+      await screen.findByText('1 selected')
+      expect(within(doneRow).getByRole('checkbox')).not.toBeChecked()
+      expect(within(bulkBar()).getAllByRole('button', { name: /\(1\)$/ }).length).toBeGreaterThan(0)
+      expect(sizes(cfg.action, cfg.pick)).toEqual([AWARDS_MAX_BATCH, 1])
+    })
+
+    // #2244: a network drop after chunk 1 committed: the probe may find the server unreachable, so nothing is re-read and the committed rows still show
+    // their old status. They must be deselected and locked like the signed-out case, or a retry resends them (a bulk revert steps each one back again).
+    it('(b5) chunk 2 rejects on a dropped connection: connection text + count, selection cleared, completed rows locked, only the unsent row selectable', async () => {
+      ping.setReachable(false)
+      cfg.action.mockResolvedValueOnce(cfg.ok(AWARDS_MAX_BATCH)).mockRejectedValueOnce(new Error('socket hang up'))
+      renderClient(cfg.status)
+      await run()
+      await screen.findByText(failMsg(cfg.verb, cfg.partial, DONE))
+      await settleProbes()
+      expect(screen.queryByText(/socket hang up/)).toBeNull()
+      expect(refresh).not.toHaveBeenCalled()
+      expect(screen.queryByText(`${TOTAL} selected`)).toBeNull()
+
+      const doneRow = screen.getByLabelText(/^Select Guard 0000 /).closest('tr') as HTMLElement
+      expect(within(doneRow).getByRole('checkbox')).toBeDisabled()
+      expect(within(doneRow).getAllByRole('button').every(b => (b as HTMLButtonElement).disabled)).toBe(true)
+      expect(doneRow.querySelector('[title="Already done"]')).not.toBeNull()
+
+      fireEvent.click(await screen.findByLabelText(`Select all 1 ${cfg.status} awards in this filter`))
+      await screen.findByText('1 selected')
+      expect(sizes(cfg.action, cfg.pick)).toEqual([AWARDS_MAX_BATCH, 1])
+    })
+
+    it('(c) chunk 1 returns { ok:false } (a partial write inside the call): stops, error without a count, refresh x1', async () => {
+      cfg.action.mockResolvedValueOnce({ ok: false, error: 'Only 120 of 500 were updated — refresh and retry the rest' })
+      renderClient(cfg.status)
+      await run()
+      await screen.findByText('Only 120 of 500 were updated — refresh and retry the rest')
+      await settled()
+      expect(sizes(cfg.action, cfg.pick)).toEqual([AWARDS_MAX_BATCH])
+      expect(refresh).toHaveBeenCalledTimes(1)
+    })
+
+    it('(d) all chunks ok: refresh x1 total (not per chunk), selection cleared, no error', async () => {
+      cfg.action.mockResolvedValueOnce(cfg.ok(AWARDS_MAX_BATCH)).mockResolvedValueOnce(cfg.ok(1))
+      renderClient(cfg.status)
+      await run()
+      await waitFor(() => expect(screen.queryByText(`${TOTAL} selected`)).toBeNull())
+      expect(sizes(cfg.action, cfg.pick)).toEqual([AWARDS_MAX_BATCH, 1])
+      expect(refresh).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+  })
+}
+
+describe('AwardsWorklistClient — empty selection is prevented by the UI', () => {
+  it('no bulk controls exist until a row is selected, and none after Clear', async () => {
+    renderClient('prepared')
+    await openTab('prepared')
+    expect(screen.queryByText(/selected$/)).toBeNull()
+    // One pass over the buttons instead of one whole-document query per name.
+    const bulkNames = [/^Mark prepared/, /^Mark awarded/, /^Skip \(/, /^Revert \(/, /^Clear$/]
+    expect(screen.queryAllByRole('button', { name: (n) => bulkNames.some(re => re.test(n)) })).toEqual([])
+    fireEvent.click(screen.getByLabelText(`Select all ${TOTAL} prepared awards in this filter`))
+    await screen.findByText(`${TOTAL} selected`)
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Clear' }))
+    await waitFor(() => expect(screen.queryByText(`${TOTAL} selected`)).toBeNull())
+    expect(screen.queryByRole('button', { name: /^Mark awarded/ })).toBeNull()
+    expect(prepared).not.toHaveBeenCalled()
+    expect(awarded).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+})
+
+describe('AwardsWorklistClient handlePrepare — one render per run', () => {
+  bulkSuite({
+    name: 'bulk Mark prepared',
+    status: 'pending',
+    action: prepared,
+    verb: 'Prepare',
+    partial: UPDATED,
+    label: 'prepare',
+    trigger: () => { fireEvent.click(within(bulkBar()).getByRole('button', { name: `Mark prepared (${TOTAL})` })) },
+    control: () => within(bulkBar()).getByRole('button', { name: `Mark prepared (${TOTAL})` }),
+    ok: n => ({ ok: true, prepared: n }),
+    pick: c => c[0] as unknown[],
+  })
+
+  it('passes the selected keys and the batch note', async () => {
+    prepared.mockResolvedValue({ ok: true, prepared: 1 })
+    renderClient('pending', 1)
+    fireEvent.click(screen.getByLabelText(/^Select Guard 0000/))
+    fireEvent.change(await screen.findByPlaceholderText('Optional note for this batch'), { target: { value: ' hi ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Mark prepared (1)' }))
+    await waitFor(() => expect(prepared).toHaveBeenCalledTimes(1))
+    expect(prepared).toHaveBeenCalledWith(
+      [{ employeeId: 'emp-0000', milestoneYears: 5, anniversaryDate: '2026-10-01' }], 'hi',
+    )
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('AwardsWorklistClient handleAward — one render per run', () => {
+  bulkSuite({
+    name: 'bulk Mark awarded',
+    status: 'prepared',
+    action: awarded,
+    verb: 'Award',
+    partial: UPDATED,
+    label: 'award',
+    trigger: () => { fireEvent.click(within(bulkBar()).getByRole('button', { name: `Mark awarded (${TOTAL})` })) },
+    control: () => within(bulkBar()).getByRole('button', { name: `Mark awarded (${TOTAL})` }),
+    ok: n => ({ ok: true, awarded: n }),
+    pick: c => c[0] as unknown[],
+  })
+
+  it('passes the selected award ids', async () => {
+    awarded.mockResolvedValue({ ok: true, awarded: 1 })
+    renderClient('prepared', 1)
+    await openTab('prepared', 1)
+    fireEvent.click(screen.getByLabelText(/^Select Guard 0000/))
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark awarded (1)' }))
+    await waitFor(() => expect(awarded).toHaveBeenCalledWith(['award-0000'], undefined))
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('AwardsWorklistClient handleSkip — one render per run', () => {
+  bulkSuite({
+    name: 'bulk Skip',
+    status: 'pending',
+    action: skipped,
+    verb: 'Skip',
+    partial: UPDATED,
+    label: 'skip',
+    trigger: () => { fireEvent.click(within(bulkBar()).getByRole('button', { name: `Skip (${TOTAL})` })) },
+    control: () => within(bulkBar()).getByRole('button', { name: `Skip (${TOTAL})` }),
+    ok: n => ({ ok: true, skipped: n }),
+    pick: c => (c[0] as { pending: unknown[] }).pending,
+  })
+
+  it('splits pending keys from prepared award ids', async () => {
+    skipped.mockResolvedValue({ ok: true, skipped: 1 })
+    renderClient('prepared', 1)
+    await openTab('prepared', 1)
+    fireEvent.click(screen.getByLabelText(/^Select Guard 0000/))
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip (1)' }))
+    await waitFor(() => expect(skipped).toHaveBeenCalledWith({ pending: [], preparedIds: ['award-0000'] }, undefined))
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('AwardsWorklistClient handleBulkRevert — one render per run', () => {
+  async function confirmRevert() {
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: `Revert (${TOTAL})` }))
+    fireEvent.click(await dialogBtn(`Revert ${TOTAL}`))
+  }
+  bulkSuite({
+    name: 'bulk Revert',
+    status: 'awarded',
+    action: bulkRevert,
+    verb: 'Revert',
+    partial: 'Some rows may already be reverted.',
+    label: 'bulk-revert',
+    trigger: confirmRevert,
+    control: () => within(bulkBar()).getByRole('button', { name: `Revert (${TOTAL})` }),
+    ok: n => ({ ok: true, reverted: n, toPrepared: n, toPending: 0, unchanged: 0 }),
+    pick: c => c[0] as unknown[],
+  })
+
+  it('cancelled confirm: action not called, refresh x0', async () => {
+    renderClient('awarded')
+    await selectAll('awarded')
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: `Revert (${TOTAL})` }))
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(bulkRevert).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+})
+
+describe('AwardsWorklistClient handleRevert — one render per click', () => {
+  const revertBtn = () => screen.getAllByRole('button', { name: 'Revert' })[0]
+  async function clickRevert() {
+    renderClient('awarded', 3)
+    await openTab('awarded', 3)
+    fireEvent.click(revertBtn())
+    await waitFor(() => expect(revert).toHaveBeenCalledTimes(1))
+    expect(revert).toHaveBeenCalledWith('award-0000')
+  }
+
+  it('success: refresh x1, no error', async () => {
+    revert.mockResolvedValue({ ok: true, status: 'prepared' })
+    await clickRevert()
+    await waitFor(() => expect(revertBtn()).toBeEnabled())
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('returned { ok:false } (stale "row changed"): error shown, refresh x1', async () => {
+    revert.mockResolvedValue({ ok: false, error: 'Could not revert — row changed, refresh and retry' })
+    await clickRevert()
+    await screen.findByText('Could not revert — row changed, refresh and retry')
+    await waitFor(() => expect(revertBtn()).toBeEnabled())
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects with the server unreachable: no refresh, the connection toast shows, the fixed failure text stays', async () => {
+    ping.setReachable(false)
+    revert.mockRejectedValue(new Error('socket hang up'))
+    await clickRevert()
+    await screen.findByText(failMsg('Revert', 'The row may already be reverted.'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(OFFLINE_TOAST_TEXT, expect.objectContaining({ id: SAFE_REFRESH_TOAST_ID })))
+    await waitFor(() => expect(revertBtn()).toBeEnabled())
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(screen.getByText(failMsg('Revert', 'The row may already be reverted.'))).toBeTruthy()
+  })
+
+  it('rejects: PR B text (no raw text), breadcrumb, refresh x1, control re-enabled', async () => {
+    revert.mockRejectedValue(new Error('socket hang up'))
+    await clickRevert()
+    await screen.findByText(failMsg('Revert', 'The row may already be reverted.'))
+    expect(screen.queryByText(/socket hang up/)).toBeNull()
+    expect(breadcrumb).toHaveBeenCalledWith('action.rejected', 'awards:revert')
+    await waitFor(() => expect(revertBtn()).toBeEnabled())
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+})

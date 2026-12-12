@@ -1,0 +1,60 @@
+# Queue sweep — cancels the CI runs of merge-queue groups that were already replaced (#3367).
+#
+# WHY: GitHub deletes a doomed group's gh-readonly-queue/* ref when it rebuilds the entries behind an ejected one, but it does
+# NOT cancel that group's workflow runs: they burn CI minutes to their end (2026-12-09 / 12-10: ~150 Ubicloud min per zombie,
+# ~45% of it after the ejection). Every group starts one sweeper; it cancels the still-running OLDER groups of ITS OWN PR, only
+# on proof that the sweeper's own live group replaced them (scripts/queue-sweep.mjs header: the self-liveness gate and proofs
+# P1-P5). A wrong cancel removes a PR from the queue and spends its one automatic re-queue; it can never merge anything.
+#
+# OFF BY DEFAULT: the job skips (no billed minute) unless the repository variable QUEUE_SWEEP is `dry` or `on`.
+#   QUEUE_SWEEP         dry = read and report only | on = cancel | anything else = off
+#   QUEUE_SWEEP_TARGET  <run_id>:<attempt>, honoured under `dry`: ONLY that run is cancelled (the first live trial)
+#   QUEUE_SWEEP_LIMIT   `on`: at most N older groups (distinct shas) per sweep; unset = 1; at most 10
+# Rollout, checklist and rollback: .github/workflows/README.md, "Queue sweep".
+#
+# ITS OWN FILE, not a job of queue-gate.yml: the acceptance caller grants only `actions: read`, a ceiling for every nested job,
+# so a callee job asking for `actions: write` would fail validation of the caller even when its `if` skips it.
+#
+# TRUST. On `merge_group` GitHub runs this file AT the queue commit, so a queued PR could edit it (the `actions: write` token could
+# then cancel anything): the same residual as queue-gate.yml, covered by the hard-stop rule on .github/workflows/**, the merge
+# audit's watched list and Direction 12d of lint:checks (event, `if:`, permissions and checkouts pinned). The script comes from a
+# sparse checkout of the DEFAULT BRANCH, never from the queue commit. The step is `continue-on-error` and the job is short: a
+# sweeper that breaks or times out must not add a red check to the live group's sha (the merge queue reads every failing check).
+name: Queue sweep
+on: { merge_group: { types: [checks_requested] } }
+permissions: { contents: read }
+jobs:
+  sweep:
+    name: Queue sweep
+    if: github.event_name == 'merge_group' && (vars.QUEUE_SWEEP == 'dry' || vars.QUEUE_SWEEP == 'on')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+      checks: read
+    steps:
+      - name: Check out the sweep script (default branch)
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            scripts/queue-sweep.mjs
+            scripts/pipeline/lib/queue-members.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Sweep
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          OWN_RUN_ID: ${{ github.run_id }}
+          OWN_REF: ${{ github.event.merge_group.head_ref }}
+          OWN_SHA: ${{ github.event.merge_group.head_sha }}
+          QUEUE_SWEEP: ${{ vars.QUEUE_SWEEP }}
+          QUEUE_SWEEP_TARGET: ${{ vars.QUEUE_SWEEP_TARGET }}
+          QUEUE_SWEEP_LIMIT: ${{ vars.QUEUE_SWEEP_LIMIT }}
+        run: node scripts/queue-sweep.mjs

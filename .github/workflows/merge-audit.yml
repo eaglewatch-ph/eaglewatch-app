@@ -1,0 +1,100 @@
+name: Merge audit
+
+# Records when a PR was merged around the gate.
+#
+# `npm run merge` (scripts/merge-pr.mjs) refuses to merge a PR whose guards are
+# red or never reported — but it is a habit, not a lock, and it cannot be a lock:
+# required status checks need GitHub Pro (private repo, Free plan, 403 on both
+# the branch-protection and rulesets APIs), so the web UI merge button is always
+# one click away and answers to nobody.
+#
+# This does not prevent the bypass. It makes the bypass a recorded event rather
+# than a silent one, which is the strongest thing available on this plan. The
+# audit replays the SAME verdict the gate would have reached — same module,
+# scripts/lib/expected-checks.mjs — so the two can never disagree.
+#
+# Strictly wider than the broken-main tripwire: static-guards can pass on main
+# while the PR that landed never ran the migration replay at all. That is exactly
+# the #735 / #751 shape, and only this audit catches it.
+#
+# Cheap by construction: no npm ci, no browsers, no dev server — a checkout, node,
+# and a handful of gh API reads. Runs once per merged PR.
+#
+# Never silent (2026-10): a read that cannot answer used to report the same
+# `bypassed=false` a clean merge does, and EVERY merged PR took that path for weeks
+# ("Could not read PR #N; skipping audit."). Now it is `unaudited=true`, files ONE
+# `merge-audit-blind` issue (not an accusation — commented on, not duplicated) and
+# carries gh's own error. Root cause of that blind spot: the job had no `permissions:`
+# block (see below). merge-audit-selftest.yml proves the read on any PR that
+# touches this audit. Re-audit any merged PR on demand: Actions → Merge audit →
+# Run workflow → PR number (or `gh workflow run merge-audit.yml -f pr=<n>`).
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Merged PR number to (re-)audit
+        required: true
+        type: number
+
+jobs:
+  audit:
+    name: Audit merged PR
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # REQUIRED, not decoration: this repo's default token holds only Contents / Metadata /
+    # Packages read, so with no block here every `gh pr view` failed with "GraphQL: Resource
+    # not accessible by integration (repository.pullRequests)" — the root cause of the weeks
+    # of skipped audits (proved on #1416 by removing it). These are exactly the reads the
+    # audit makes: PR + files, check runs, commit statuses, and the guard run + artifacts
+    # its provenance check reads.
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
+    outputs:
+      bypassed: ${{ steps.audit.outputs.bypassed }}
+      unaudited: ${{ steps.audit.outputs.unaudited }}
+      summary: ${{ steps.audit.outputs.summary }}
+      detail: ${{ steps.audit.outputs.detail }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # gh resolves the repo from this, not from the checkout's git remote.
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr || github.event.pull_request.number }}
+        run: node scripts/audit-merged-pr.mjs "$PR_NUMBER"
+
+  flag:
+    needs: audit
+    if: needs.audit.outputs.bypassed == 'true'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      summary: ${{ needs.audit.outputs.summary }}
+      detail: ${{ needs.audit.outputs.detail }}
+      label: merge-bypass
+
+  flag-unaudited:
+    needs: audit
+    if: needs.audit.outputs.unaudited == 'true'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      summary: ${{ needs.audit.outputs.summary }}
+      detail: ${{ needs.audit.outputs.detail }}
+      label: merge-audit-blind

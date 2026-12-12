@@ -1,0 +1,4 @@
+{
+  "about": "Pre-existing PostgREST select failures on the REPLAYED schema (scripts/check-postgrest-embeds.mjs). Identity = table + select text (whitespace-collapsed). Each needs a reason. A new failure fails the guard; an entry that now passes, or whose select is gone from app/ and lib/, fails as stale and must be removed. Fix the schema (migration) or the query, then delete the entry.",
+  "failures": []
+}

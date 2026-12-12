@@ -1,0 +1,216 @@
+{
+ "base": "2b8ea73289dea354975698fd6a29aaf7a417a691",
+ "count": 27,
+ "callees": [
+  "formatDatePHT",
+  "formatTimestampDatePHT",
+  "formatPhtTimeIso"
+ ],
+ "sites": [
+  {
+   "id": "app/dashboard/admin/audit-log/dtr-confirmations/pending/pending-columns.tsx:40:7",
+   "component": "PhtDate",
+   "inputMode": "ymd",
+   "valueText": "row.oldestWorkDate",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/[id]/idofs/IdofMatchPreview.tsx:49:16",
+   "component": "PhtDate",
+   "inputMode": "ymd",
+   "valueText": "anchor",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/[id]/posts/PendingChangesPanel.tsx:71:9",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "proposal.created_at",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/maintenance/data-completeness/RemediationClient.tsx:407:86",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "r.lastIncidentDate",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/clients/detachments/maintenance/data-completeness/RemediationClient.tsx:415:85",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "r.lastEmailedAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/accessibility/accessibility-columns.tsx:65:11",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "r.lastNudgedAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/accessibility/accessibility-columns.tsx:99:9",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "r.submittedAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/accessibility/accessibility-columns.tsx:99:49",
+   "component": "PhtTime",
+   "inputMode": "value",
+   "valueText": "r.submittedAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/accessibility/accessibility-columns.tsx:152:7",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "r.submittedAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/accessibility/address-fix-columns.tsx:92:49",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "r.geocodedAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/renewals/AdoptionFunnelPanel.tsx:233:42",
+   "component": "PhtDate",
+   "inputMode": "ymd",
+   "valueText": "VISITS_RECORDED_FROM",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/renewals/AdoptionFunnelPanel.tsx:235:49",
+   "component": "PhtDate",
+   "inputMode": "ymd",
+   "valueText": "VISITS_RECORDED_FROM",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/discipline-cases/CaseActionSlot.tsx:66:70",
+   "component": "PhtTime",
+   "inputMode": "value",
+   "valueText": "n.at",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/materials/duty-detail-order/DdoCommandCenter.tsx:356:65",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "r.createdAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/materials/duty-detail-order/DdoCommandCenter.tsx:490:25",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "r.lastEmailedAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/admin/training/RetroLockPreviewPanel.tsx:205:36",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "gd.graceEndsAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/mcdonalds/stores/McdoStoresClient.tsx:236:48",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "lastImport.committedAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/mcdonalds/stores/import/HistoryPanel.tsx:72:59",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "r.committedAt ?? r.createdAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/payroll/stats/IdleGapsDialog.tsx:67:23",
+   "component": "PhtTime",
+   "inputMode": "value",
+   "valueText": "g.startAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/payroll/stats/IdleGapsDialog.tsx:67:55",
+   "component": "PhtTime",
+   "inputMode": "value",
+   "valueText": "g.endAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/payroll/stats/SaDetailView.tsx:88:25",
+   "component": "PhtTime",
+   "inputMode": "value",
+   "valueText": "g.startAt",
+   "opts": {}
+  },
+  {
+   "id": "app/dashboard/reports/securityassistant/payroll/stats/SaDetailView.tsx:88:57",
+   "component": "PhtTime",
+   "inputMode": "value",
+   "valueText": "g.endAt",
+   "opts": {}
+  },
+  {
+   "id": "components/dashboard/ActionInboxCard.tsx:393:27",
+   "component": "PhtTime",
+   "inputMode": "value",
+   "valueText": "it.created_at",
+   "opts": {}
+  },
+  {
+   "id": "components/guard-home/SoundoffHero.tsx:24:110",
+   "component": "PhtTime",
+   "inputMode": "value",
+   "valueText": "state.startedAt",
+   "opts": {}
+  },
+  {
+   "id": "components/post-proposals/ReviewPanel.tsx:262:23",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "proposal.submitted_at ?? proposal.created_at",
+   "opts": {
+    "month": "short"
+   }
+  },
+  {
+   "id": "components/reports/UirsBeforeCard.tsx:31:49",
+   "component": "PhtDate",
+   "inputMode": "instant",
+   "valueText": "u.incidentAt",
+   "opts": {}
+  },
+  {
+   "id": "components/sa-home/cards/DutyTodayCard.tsx:37:29",
+   "component": "PhtTime",
+   "inputMode": "value",
+   "valueText": "state.startedAt",
+   "opts": {}
+  }
+ ],
+ "kept": [
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/renewals/AdoptionFunnelPanel.tsx:49:44",
+   "reason": "flex/grid parent with sibling content"
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/renewals/AdoptionFunnelPanel.tsx:191:48",
+   "reason": "text-only parent <option>"
+  },
+  {
+   "id": "app/dashboard/admin/deployment/expiring-files/renewals/AdoptionFunnelPanel.tsx:191:86",
+   "reason": "text-only parent <option>"
+  }
+ ]
+}

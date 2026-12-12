@@ -1,0 +1,140 @@
+#!/bin/sh
+# Pre-push guard. Two jobs:
+#   1. Refuse a direct push to main.
+#   2. Run the fast static guards before anything leaves the machine.
+#
+# WHY HERE AND NOT ON GITHUB: required status checks are unavailable on this repo
+# (private, personal account, Free plan — both the branch-protection API and the
+# rulesets API answer 403). CI can go red but cannot stop a merge. So the guards
+# get a second home on the developer's side, where they cost ~15 seconds instead of
+# a ~30s runner round-trip, and where they run BEFORE burning any of the 2,000
+# monthly Actions minutes.
+#
+# This is the cheapest of the three layers:
+#   pre-push (here, ~15s) →  npm run merge (gate)  →  merge-audit.yml (record)
+#
+# Installed automatically by the `prepare` npm script, which points
+# core.hooksPath at .githooks/ on every `npm install` (including in a fresh
+# worktree). Agents cannot bypass it: .claude/settings.json denies `--no-verify`
+# and `git [..] -c core.hooksPath` pushes (open residuals: see
+# scripts/__tests__/claude-settings-deny.test.ts, claude-pipeline issue #661).
+# Those `git * -c *hooksPath*` rules also refuse a `git commit -m` whose text
+# mentions `-c core.hooksPath`; use `git commit -F <file>` for such a message.
+
+set -e
+
+# 0. Publication guard, FAIL CLOSED (public-copy prep, plan Task 2 / Task 4). A clone of the public app repository
+# (eaglewatch-ph/eaglewatch-app*) or of its rehearsal / canary repos pushes ONLY through the publication hook that the
+# owner installs once in that clone's git common dir (shared by its worktrees); this tracked hook just hands the push over:
+# same arguments, same stdin (the ref lines), nothing read here first. If the hook is missing the push is refused, never
+# waved through to the checks below. Matches the push URL ($2) or remote.origin.url, https or ssh form, in any letter case (GitHub names are case-insensitive). Any other remote
+# (the private eaglewatch-ph/eaglewatch included) falls through to the checks below, unchanged.
+publication_url="${2:-}"
+origin_url=$(git config --get remote.origin.url 2>/dev/null || true)
+publication_re='(^|[/:])eaglewatch-ph/(eaglewatch-app[A-Za-z0-9_-]*|fork-canary)(\.git)?/?$'
+if printf '%s\n%s\n' "$publication_url" "$origin_url" | grep -Eiq "$publication_re"; then
+  publication_hook="$(git rev-parse --git-common-dir)/hooks/pre-push-publication"
+  if [ ! -x "$publication_hook" ]; then
+    echo ''
+    echo 'pre-push: this clone pushes to the public app repository, and its publication hook is missing or not executable:'
+    echo "  $publication_hook"
+    echo '  Install it as described in plan Task 4 (publication hook), then push again. Refusing to push without it.'
+    echo ''
+    exit 1
+  fi
+  exec "$publication_hook" "$@"
+fi
+
+PROTECTED_BRANCH='main'
+ZERO='0000000000000000000000000000000000000000'
+blocked=0
+
+# A push to main is allowed without a PR when EVERY changed file is
+# documentation: *.md anywhere, or anything under docs/. Docs can't break the
+# build or prod (all workflows are paths:-filtered off them), so the PR
+# ceremony buys nothing there. Unknown remote sha (nothing fetched) falls
+# through to blocked — never guess.
+docs_only_push() {
+  # $1 = remote sha (current tip), $2 = local sha being pushed
+  git rev-parse --verify --quiet "$1^{commit}" >/dev/null 2>&1 || return 1
+  changed=$(git diff --name-only "$1" "$2" 2>/dev/null) || return 1
+  [ -n "$changed" ] || return 1
+  echo "$changed" | grep -qvE '(^docs/|\.md$)' && return 1
+  return 0
+}
+
+# stdin gives one line per ref being pushed:
+#   <local ref> <local sha> <remote ref> <remote sha>
+while read -r _local_ref local_sha remote_ref remote_sha; do
+  # A branch DELETE pushes an all-zero local sha. Deleting a merged feature
+  # branch is routine and must not be treated as a push to that branch.
+  [ "$local_sha" = "$ZERO" ] && continue
+
+  case "$remote_ref" in
+    "refs/heads/$PROTECTED_BRANCH")
+      if docs_only_push "$remote_sha" "$local_sha"; then
+        echo "pre-push: docs-only diff (*.md / docs/**) — direct push to $PROTECTED_BRANCH allowed."
+      else
+        blocked=1
+      fi
+      ;;
+  esac
+done
+
+if [ "$blocked" -eq 1 ]; then
+  echo ''
+  echo "pre-push: refusing to push straight to $PROTECTED_BRANCH."
+  echo ''
+  echo '  Nothing on the server enforces review on this plan, so this hook is the'
+  echo '  only thing standing between a stray `git push` and production. (Diffs'
+  echo '  touching only *.md / docs/** are exempt and push directly.) Open a PR'
+  echo '  and let the gate check it:'
+  echo ''
+  echo '      gh pr create --base main'
+  echo '      npm run merge -- <pr-number>'
+  echo ''
+  echo '  If you really mean it: git push --no-verify'
+  echo ''
+  exit 1
+fi
+
+# check-datetime-join imports the `typescript` package; on a checkout without node_modules it
+# would die with a raw ERR_MODULE_NOT_FOUND stack. Say what to do instead.
+if ! node -e "require.resolve('typescript')" >/dev/null 2>&1; then
+  echo 'pre-push: node_modules is missing the typescript package — run `npm install`, then push again.'
+  exit 1
+fi
+
+# The fast subset of the guards static-guards.yml runs. ~15s for all eleven (check-datetime-join alone ~2-5s: its `new Date` prefilter parses almost every file). check-datetime-join needs the typescript package (installed locally; that is why it is not in static-guards.yml).
+# Kept as an explicit list rather than a loop over scripts/check-*.mjs so that
+# adding a script does not silently change what a push is gated on.
+# Check CLAUDE.md and its full guide even for docs-only pushes; the separate
+# size guard limits what every agent session loads by default.
+echo 'pre-push: running static guards…'
+for guard in \
+  check-timezone-hydration \
+  check-naive-day-bounds \
+  check-date-math \
+  check-clock-render \
+  check-datetime-join \
+  check-csv-injection \
+  check-cron-registry \
+  check-migration-versions \
+  check-migration-replay-guard \
+  check-static-channels \
+  check-claude-md \
+  check-claude-md-size
+do
+  # check-datetime-join runs --strict, as `npm run lint:datetime-join` does in CI: R7 (a bare helper JSX child that
+  # should be <PhtDateTime> / <PhtDate> / <PhtTime>) fails the push too.
+  guard_args=""
+  [ "$guard" = check-datetime-join ] && guard_args="--strict"
+  if ! node "scripts/$guard.mjs" $guard_args; then
+    echo ''
+    echo "pre-push: $guard failed — push aborted."
+    echo '  Fix it, or bypass deliberately with: git push --no-verify'
+    echo ''
+    exit 1
+  fi
+done
+echo 'pre-push: guards green.'

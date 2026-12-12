@@ -1,0 +1,7 @@
+{
+  "note": "planted fixture: every value is invented",
+  "marker": "pii-ok: a json file cannot hold a comment, so this is text",
+  "phone": "0917 000 0142",
+  "sss": "34-0001422-5",
+  "email": "fixture.person@gmail.com"
+}

@@ -1,0 +1,6 @@
+# claude-pipeline: vendored scripts are byte-exact (vendor --check); the POSIX shim must keep LF endings
+scripts/pipeline/** -text
+scripts/verify text eol=lf
+# Rule D approves data files by sha256 of the bytes on disk (public-asset-allowlist.json): no line-ending conversion on checkout
+*.csv -text
+*.tsv -text

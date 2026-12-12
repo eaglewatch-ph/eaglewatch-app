@@ -1,0 +1,57 @@
+--- stdout ---
+FAIL Ns a-one.mjs
+      Error: docker run failed (exit 1): fake docker: run refused
+          at docker (file:<loc>)
+          at async file:<loc>
+      Node.js v<ver>
+FAIL Ns b-two.mjs
+      Error: docker run failed (exit 1): fake docker: run refused
+          at docker (file:<loc>)
+          at async file:<loc>
+      Node.js v<ver>
+FAIL Ns c-three.mjs
+      Error: docker run failed (exit 1): fake docker: run refused
+          at docker (file:<loc>)
+          at async file:<loc>
+      Node.js v<ver>
+
+0/3 specs passed in Ns.
+
+--- stderr ---
+
+========================================================================
+FAILED: a-one.mjs (exit 1)
+========================================================================
+file://<repo>/scripts/verify-sql-arms.mjs:<line>
+  if (r.code !== 0) throw new Error(`docker ${a[0]} failed (exit ${r.code}): ${r.stderr.trim()}`)
+
+Error: docker run failed (exit 1): fake docker: run refused
+    at docker (file:<loc>)
+    at async file:<loc>
+
+Node.js v<ver>
+
+========================================================================
+FAILED: b-two.mjs (exit 1)
+========================================================================
+file://<repo>/scripts/verify-sql-arms.mjs:<line>
+  if (r.code !== 0) throw new Error(`docker ${a[0]} failed (exit ${r.code}): ${r.stderr.trim()}`)
+
+Error: docker run failed (exit 1): fake docker: run refused
+    at docker (file:<loc>)
+    at async file:<loc>
+
+Node.js v<ver>
+
+========================================================================
+FAILED: c-three.mjs (exit 1)
+========================================================================
+file://<repo>/scripts/verify-sql-arms.mjs:<line>
+  if (r.code !== 0) throw new Error(`docker ${a[0]} failed (exit ${r.code}): ${r.stderr.trim()}`)
+
+Error: docker run failed (exit 1): fake docker: run refused
+    at docker (file:<loc>)
+    at async file:<loc>
+
+Node.js v<ver>
+

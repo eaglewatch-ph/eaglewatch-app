@@ -1,0 +1,551 @@
+{
+ "about": "B1 baseline entries as they were before B1 (input to the generator pin and the differential arm)",
+ "policies": [
+  {
+   "schema": "public",
+   "table": "awol_batches",
+   "name": "awol_batches_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "awol_cases",
+   "name": "awol_cases_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "awol_notice_remails",
+   "name": "awol_notice_remails_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "awol_notices",
+   "name": "awol_notices_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "back_to_duty_requests",
+   "name": "back_to_duty: read own or higher",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "back_to_duty_requests",
+   "name": "back_to_duty: sa admin update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "disciplinary_records",
+   "name": "disciplinary_records_admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "disciplinary_records",
+   "name": "disciplinary_records_admin_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "disciplinary_records",
+   "name": "disciplinary_records_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "disciplinary_records",
+   "name": "disciplinary_records_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_addresses",
+   "name": "employee_addresses: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_addresses",
+   "name": "employee_addresses: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_addresses",
+   "name": "employee_addresses: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_appraisals",
+   "name": "employee_appraisals_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_appraisals",
+   "name": "employee_appraisals_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_appraisals",
+   "name": "employee_appraisals_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_appraisals",
+   "name": "employee_appraisals_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_background_investigations",
+   "name": "ebi_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_background_investigations",
+   "name": "ebi_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_background_investigations",
+   "name": "ebi_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_background_investigations",
+   "name": "ebi_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_contacts",
+   "name": "employee_contacts: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_contacts",
+   "name": "employee_contacts: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_contacts",
+   "name": "employee_contacts: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_dependents",
+   "name": "employee_dependents: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_dependents",
+   "name": "employee_dependents: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_dependents",
+   "name": "employee_dependents: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_document_records",
+   "name": "edr_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_employment_episodes",
+   "name": "episodes: admin write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_memorandums",
+   "name": "employee_memorandums_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_memorandums",
+   "name": "employee_memorandums_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_memorandums",
+   "name": "employee_memorandums_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_memorandums",
+   "name": "employee_memorandums_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_offenses",
+   "name": "employee_offenses_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_offenses",
+   "name": "employee_offenses_write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_prior_employment",
+   "name": "employee_prior_employment_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_prior_employment",
+   "name": "employee_prior_employment_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_prior_employment",
+   "name": "employee_prior_employment_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_prior_employment",
+   "name": "employee_prior_employment_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_training_entries",
+   "name": "employee_training_entries: admin write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_work_experience",
+   "name": "employee_work_experience_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_work_experience",
+   "name": "employee_work_experience_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_work_experience",
+   "name": "employee_work_experience_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employee_work_experience",
+   "name": "employee_work_experience_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employees",
+   "name": "employees: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employees",
+   "name": "employees: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employees",
+   "name": "employees: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employees_name_audit",
+   "name": "employees_name_audit: admin select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "employees_status_audit",
+   "name": "employees_status_audit: admin select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "exit_start_backfills",
+   "name": "exit_start_backfills: admin all",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "experience_milestone_awards",
+   "name": "experience_milestone_awards_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "experience_milestone_awards",
+   "name": "experience_milestone_awards_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "experience_milestone_awards",
+   "name": "experience_milestone_awards_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "experience_milestone_awards",
+   "name": "experience_milestone_awards_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "ias_records",
+   "name": "ias_records_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "ias_records",
+   "name": "ias_records_select_admin",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "ias_records",
+   "name": "ias_records_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "ias_records_audit",
+   "name": "ias_records_audit: admin read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "leave_3rd_day_status",
+   "name": "leave_3rd_day: read own or higher",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "leave_3rd_day_status",
+   "name": "leave_3rd_day: sa admin delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "leave_3rd_day_status",
+   "name": "leave_3rd_day: sa admin update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "leave_applications",
+   "name": "leave_applications: read own or higher",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "leave_applications",
+   "name": "leave_applications: supervisor admin update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "placement_matches",
+   "name": "placement_matches_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "placement_matches",
+   "name": "placement_matches_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "placement_matches",
+   "name": "placement_matches_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "prior_stint_backfill_skips",
+   "name": "prior_stint_skips: admin all",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "promotion_order_signatories",
+   "name": "po_signatories: admin write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "screening_criteria",
+   "name": "screening_criteria_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "screening_criteria",
+   "name": "screening_criteria_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "screening_criteria",
+   "name": "screening_criteria_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "supervisor_profile_audit",
+   "name": "supervisor_profile_audit: admin read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "supervisor_profiles",
+   "name": "supervisor_profiles: admin write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "uniform_releases",
+   "name": "uniform_releases_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "uniform_releases",
+   "name": "uniform_releases_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "uniform_releases",
+   "name": "uniform_releases_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "uniform_releases",
+   "name": "uniform_releases_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "website_leads_trash",
+   "name": "website_leads_trash_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  }
+ ]
+}

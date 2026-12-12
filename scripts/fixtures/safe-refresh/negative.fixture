@@ -1,0 +1,38 @@
+'use client'
+import { useRouter } from 'next/navigation'
+import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+
+const refresh = () => load() // a module-level function that only shares the name
+
+export function Negative({ onDone }: { onDone: () => void }) {
+  const router = useRouter()
+  const safeRefresh = useSafeRefresh()
+  const { refresh: reload } = useCache() // not a router
+  const other = makeThing()
+  router.push('/x')
+  router.replace('/y')
+  void safeRefresh()
+  void safeRefresh({ silent: true })
+  other.refresh()           // not a router
+  reload()
+  refresh()                 // resolves to the module-level function, not the router
+  cache.refresh()
+  router.refresh(1)         // not zero-arg: not Next's refresh
+  // router.refresh()       a comment is not code
+  const s = 'router.refresh()'
+  useEffect(() => { go() }, [router, router.refresh])   // a dependency array is not a call
+  function inner() {
+    const router = makeThing() // never refreshed here
+    return router
+  }
+  return <button onClick={() => onDone()}>{s}</button>
+}
+
+export function Shadow() {
+  const { refresh } = useRouter()
+  function nested() {
+    const refresh = () => 1 // shadows the destructured one
+    refresh()
+  }
+  return nested
+}

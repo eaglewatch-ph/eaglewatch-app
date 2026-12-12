@@ -1,0 +1,100 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const h = vi.hoisted(() => ({
+  dispatch: vi.fn(),
+  insertError: null as null | { code: string; message: string },
+  legacyUsers: [] as string[],
+  // supervisor reads served by the (service-role) admin client, and the table whose read should resolve with { error }
+  adminReads: [] as string[],
+  readErrorTable: null as null | string,
+  inserts: [] as { table: string; rows: unknown }[],
+}))
+vi.mock('server-only', () => ({}))
+vi.mock('@/lib/notifications/dispatch', () => ({ resolveDispatch: h.dispatch }))
+vi.mock('../registry', () => ({ getNotificationMeta: async () => ({ mandatory: true, channels: ['in_app'], email_fanout_cap: null }) }))
+vi.mock('../email', () => ({ sendEmail: vi.fn() }))
+vi.mock('../supervisor-email-body', () => ({ renderSupervisorEmailBody: () => '<p/>' }))
+vi.mock('../collect-supervisor-ids', () => ({ collectSupervisorUserIds: () => h.legacyUsers }))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-29' }))
+vi.mock('@/lib/audit-log', () => ({
+  logAuditEvent: vi.fn(async () => {}),
+  AUDIT_ACTIONS: { admin_notification: { create: 'admin_notification.create' } },
+}))
+// The legacy path runs from crons with no user session: a cookie-session client reads as anon and 42501s (#2266). It must never be created.
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => { throw new Error('session client used on the legacy supervisor path') },
+}))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: string) => {
+      if (table === 'detachment_supervisors' || table === 'dar_supervisor_coverage') {
+        h.adminReads.push(table)
+        const q: any = { select: () => q, eq: () => q, is: () => q, lte: () => q, gte: () => q }
+        q.then = (res: any) => res({ data: [], error: h.readErrorTable === table ? { code: '42501' } : null })
+        return q
+      }
+      // every insert resolves (never throws) with the configured error, exactly like supabase-js
+      return { insert: async (rows: unknown) => { h.inserts.push({ table, rows }); return { error: h.insertError } } }
+    },
+  }),
+}))
+
+import { notifySupervisors } from '../supervisor-notify'
+
+const input = { type: 'dar.deadline_missed', priority: 'low' as const, detachmentId: 'd1', title: 't', body: 'b', allFailed: 'caller-retries' as const }
+const ERR = { code: 'XX000', message: 'boom' }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  h.insertError = null
+  h.legacyUsers = []
+  h.adminReads = []
+  h.readErrorTable = null
+  h.inserts = []
+})
+
+describe('notifySupervisors inspects supervisor_notifications / stand-in insert errors (h19)', () => {
+  it.each([
+    ['registry path', () => h.dispatch.mockResolvedValue({ mode: 'registry', recipientIds: ['a'] }), '[notifySupervisors] insert failed'],
+    ['legacy path', () => { h.dispatch.mockResolvedValue({ mode: 'legacy' }); h.legacyUsers = ['a'] }, '[notifySupervisors] insert failed'],
+    ['legacy stand-in (no supervisors)', () => h.dispatch.mockResolvedValue({ mode: 'legacy' }), '[notifySupervisors] stand-in insert failed'],
+  ])('%s: a returned error is logged once with the constant message and does not throw', async (_n, setup, message) => {
+    setup()
+    h.insertError = ERR
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(notifySupervisors(input)).resolves.toEqual({ emailSent: expect.any(Boolean), inAppExpected: true, inAppWritten: false })
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0][0]).toBe(message)
+    spy.mockRestore()
+  })
+  it('a successful insert logs nothing', async () => {
+    h.dispatch.mockResolvedValue({ mode: 'registry', recipientIds: ['a'] })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await notifySupervisors(input)
+    expect(spy).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+})
+
+// #2266: the daily crons have no session; the legacy audience read must use the service-role client and must not read a failed read as "zero supervisors".
+describe('notifySupervisors legacy path: audience read (#2266)', () => {
+  beforeEach(() => { h.dispatch.mockResolvedValue({ mode: 'legacy' }) })
+
+  it('reads detachment_supervisors and dar_supervisor_coverage through the admin client and writes rows for the supervisors it finds', async () => {
+    h.legacyUsers = ['sup1']
+    await expect(notifySupervisors(input)).resolves.toEqual({ emailSent: expect.any(Boolean), inAppExpected: true, inAppWritten: true })
+    expect(h.adminReads.sort()).toEqual(['dar_supervisor_coverage', 'detachment_supervisors'])
+    expect(h.inserts.map((i) => i.table)).toEqual(['supervisor_notifications'])
+  })
+  it.each(['detachment_supervisors', 'dar_supervisor_coverage'])('a failed %s read writes no [no supervisors] stand-in and reports not delivered', async (table) => {
+    h.readErrorTable = table
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // emailFailed (#3196): an email-only caller (restricted away from in-app) must not read this lookup failure as "nobody to notify"
+    await expect(notifySupervisors(input)).resolves.toEqual({ emailSent: false, inAppExpected: true, inAppWritten: false, emailFailed: true })
+    await expect(notifySupervisors({ ...input, restrictChannels: ['email'] })).resolves.toEqual({ emailSent: false, inAppExpected: false, inAppWritten: false, emailFailed: true })
+    await expect(notifySupervisors({ ...input, restrictChannels: ['in_app'] })).resolves.toEqual({ emailSent: false, inAppExpected: true, inAppWritten: false })
+    expect(h.inserts).toEqual([])
+    expect(spy).toHaveBeenCalledWith('[notifySupervisors] supervisor lookup failed; not delivered', expect.anything())
+    spy.mockRestore()
+  })
+})

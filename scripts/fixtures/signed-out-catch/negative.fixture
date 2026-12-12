@@ -1,0 +1,107 @@
+'use client'
+import { useRouter } from 'next/navigation'
+import { failedText as ft, maybeDoneText, loadFailedText, actionFailureText } from '@/lib/ui/failure-text'
+import * as wording from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+
+const REJECTED_TEXT = maybeDoneText('Save', 'saved')
+const SAVE_FAILED = "Couldn't save the row."
+const LOG_KEY = 'ew-save'
+const MESSAGES = { sentinel: 'REJECTED_TEXT in a key is not a use', REJECTED_TEXT: 1 }
+
+export function Negative({ player, table }: any) {
+  const router = useRouter()
+  const safeRefresh = useSafeRefresh()
+  // helpers outside any catch, in the try block, in a result branch
+  async function ok() {
+    try {
+      const res = await save()
+      if (!res.ok) setError(ft('Save'))
+      setNote(maybeDoneText('Save', 'saved'))
+      router.refresh()
+    } catch (e) {
+      setError(actionFailureText(e, ft('Save')))
+    }
+  }
+  // wrapped: any depth of the fallback argument, the other helpers, a namespace import, a module const, a bound-by-name `err`
+  async function wrapped() {
+    try { await save() } catch (err) { setError(actionFailureText(err, loadFailedText('rows'))) }
+    try { await save() } catch (e) { setError(actionFailureText(e, cond ? ft('A') : maybeDoneText('B', 'done'))) }
+    try { await save() } catch (e) { setError(actionFailureText(e, REJECTED_TEXT)) }
+    try { await save() } catch (e) { setError(wording.actionFailureText(e, wording.failedText('Save'))) }
+    try { await save() } catch (e) { setError(actionFailureText(e as unknown, `${ft('Save')} Nothing was lost.`)) }
+    save().catch((e) => setError(actionFailureText(e, ft('Save'))))
+    save().then(() => done(), (e) => setError(actionFailureText(e, ft('Save'))))
+    try { await save() } catch (e) { setTimeout(() => setError(actionFailureText(e, ft('Save'))), 0) }
+  }
+  // re-read guarded by isSignedOutRejection(<caught>) earlier in the same catch
+  async function guarded() {
+    try { await save() } catch (e) { if (!isSignedOutRejection(e)) await safeRefresh() }
+    try { await save() } catch (e) { if (isSignedOutRejection(e)) return; router.refresh() }
+    try { await save() } catch (e) { const signedOut = isSignedOutRejection(e); if (!signedOut) location.reload() }
+    try { await save() } catch (e) { if (isSignedOutRejection(e)) return; setTimeout(() => safeRefresh(), 500) }
+    save().catch((e) => { if (!isSignedOutRejection(e)) void safeRefresh() })
+    try { await save() } catch (e) { isSignedOutRejection(e) || window.location.reload() }
+  }
+  // not a re-read of the page, or not a catch
+  async function other() {
+    try { await save(); router.refresh(); await safeRefresh(); window.location.reload() } catch (e) { table.refresh(); player.reload(); router.push('/x') }
+    router.refresh()
+    try { await save() } catch (e) { setError(MESSAGES.REJECTED_TEXT === 1 ? 'x' : 'y') }
+    // failedText('commented') router.refresh()
+    const s = "catch (e) { failedText('x'); router.refresh() }"
+    ft('outside any catch')
+  }
+  // a name redeclared below the top level is not the import / the module const
+  async function shadow(failedText: (s: string) => string) {
+    function ft(s: string) { return s }
+    try { await save() } catch (e) { setError(ft('Save')); const REJECTED_TEXT = local(); setError(REJECTED_TEXT) }
+  }
+  // each rejection names ITS OWN variable
+  async function nested() {
+    try { await save() } catch (outer) {
+      setError(actionFailureText(outer, ft('Save')))
+      retry().catch((inner) => { setNote(actionFailureText(inner, ft('Retry'))); if (!isSignedOutRejection(inner)) void safeRefresh() })
+    }
+  }
+  // an inline literal: a single word is a state value, a sentence as the actionFailureText fallback is the pattern, a sentence that is not handed to a setter is a log line
+  async function inlineText() {
+    try { await save() } catch (e) { setStage('failed'); setPhase(`idle`); log('Could not save the row.'); setError(actionFailureText(e, 'Could not save the row.')) }
+  }
+  // a string const: wrapped as the fallback, not handed to a setter (log key, breadcrumb, route), outside a catch, shadowed, an object const, empty
+  async function consts(SAVE_FAILED: string) {
+    try { await save() } catch (e) { setError(actionFailureText(e, SAVE_FAILED)) }
+    try { await save() } catch (e) { setError(actionFailureText(e, cond ? SAVE_FAILED : 'x')) }
+    try { await save() } catch (e) { console.error(LOG_KEY); addBreadcrumb('action.rejected', LOG_KEY); router.push(LOG_KEY) }
+    try { await save(); if (!res.ok) setError(SAVE_FAILED) } catch (e) { setError(actionFailureText(e, 'x')) }
+    try { await save() } catch (e) { setError(MESSAGES.sentinel); setError(translate(LOG_KEY)); setPhase(LOG_KEY === 'a' ? 'x' : 'y') }
+    try { await save() } catch (e) { setError(SAVE_FAILED) }
+  }
+  // B2 clean: the catch records isSignedOutRejection(<caught>); the re-read sits behind a signed-out test; the flag does not guard the re-read; the re-read is the other branch
+  async function flags() {
+    let rejected = false
+    let signedOut = false
+    try { await save() } catch (e) { rejected = true; signedOut = isSignedOutRejection(e) }
+    if (signedOut) return
+    if (rejected) await safeRefresh()
+    let failed = false
+    let rejection: unknown = null
+    try { await save() } catch (e) { failed = true; rejection = e }
+    if (failed) { if (!isSignedOutRejection(rejection)) void safeRefresh() }
+    let a = false
+    try { await save() } catch { a = true; setError('x') }
+    router.refresh()
+    if (a) setNote('failed')
+    let b = false
+    try { await save() } catch { b = true }
+    if (b) { setNote('failed') } else { router.refresh() }
+    let c = false
+    try { await save() } catch { c = true }
+    if (c) return
+    router.refresh()
+    let d = false
+    try { router.refresh(); await save() } catch { d = true }
+    if (d) setNote('failed')
+  }
+}

@@ -1,0 +1,144 @@
+-- Proof for migration 20261109150200_doc201_expired_by_detachment_selection_figures.sql: doc201_expired_by_detachment returns
+-- per_type_worst + guard_sets, from which the Overview by-detachment table derives EXACT Guards / Worst-overdue figures for any
+-- Documents selection (guards = sum of guard_sets over the sets that intersect the selection; worst = max per_type_worst).
+-- Run by `supabase test db`; everything rolls back, synthetic fixtures only (.invalid address, fixed UUIDs).
+-- Today = 2026-06-20. Detachment D holds four counted guards (a two-key set twice, a one-key set, a three-key set) and three
+-- guards that must NOT count (resigned, pending renewal, nothing expired); detachment E holds one guard (isolation).
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(21);
+
+insert into auth.users (id, email, aud, role) values
+  ('d0c20a00-0000-4000-b000-000000000001', 'pgtap-sel-admin@pgtap.invalid', 'authenticated', 'authenticated');
+insert into public.clients (id, name) values ('d0c20a00-0000-4000-8000-0000000000d1', 'pgTAP SEL Client');
+insert into public.detachments (id, name, area, city, client_id, start_date) values
+  ('d0c20a00-0000-4000-8000-000000000d01', 'pgTAP SEL D', 'NCR', 'Pgtap City', 'd0c20a00-0000-4000-8000-0000000000d1', '2025-01-01'),
+  ('d0c20a00-0000-4000-8000-000000000d02', 'pgTAP SEL E', 'NCR', 'Pgtap City', 'd0c20a00-0000-4000-8000-0000000000d1', '2025-01-01');
+
+create function pg_temp.en(n int) returns uuid language sql immutable as
+  $$ select ('d0c20a00-0000-4000-9000-' || lpad(to_hex(100 + n), 12, '0'))::uuid $$;
+create function pg_temp.ty(k text) returns uuid language sql stable as $$ select id from public.document_types where key = k $$;
+
+-- Guards: n, detachment, status.  1-4 counted in D; 5 resigned; 6 pending renewal; 7 nothing expired; 8 in E.
+insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name, start_date)
+select pg_temp.en(g.n), 'guard', g.st, g.det::uuid, 'pgtap', 'sel-g' || g.n, '2025-01-01'
+  from (values
+    (1, 'on_duty',  'd0c20a00-0000-4000-8000-000000000d01'),
+    (2, 'on_duty',  'd0c20a00-0000-4000-8000-000000000d01'),
+    (3, 'on_duty',  'd0c20a00-0000-4000-8000-000000000d01'),
+    (4, 'on_duty',  'd0c20a00-0000-4000-8000-000000000d01'),
+    (5, 'resigned', 'd0c20a00-0000-4000-8000-000000000d01'),
+    (6, 'on_duty',  'd0c20a00-0000-4000-8000-000000000d01'),
+    (7, 'on_duty',  'd0c20a00-0000-4000-8000-000000000d01'),
+    (8, 'on_duty',  'd0c20a00-0000-4000-8000-000000000d02')
+  ) g(n, st, det);
+
+-- The expired documents we expect to count, one row each: doc ('lesc' = the licence date on employees), and its expiry date.
+create temp table x_exp (guard int not null, doc text not null, expiry date not null) on commit drop;
+insert into x_exp values
+  (1, 'neuro_psych',      date '2026-06-10'),   -- g1: {drug_test, neuro_psych}; drug_test is 415 days overdue (severe)
+  (1, 'drug_test',        date '2025-05-01'),
+  (2, 'drug_test',        date '2026-06-15'),   -- g2: {drug_test}
+  (3, 'lesc',             date '2026-06-01'),   -- g3: {lesc, nbi_clearance, neuro_psych}; neuro_psych 30 days overdue
+  (3, 'nbi_clearance',    date '2026-06-19'),
+  (3, 'neuro_psych',      date '2026-05-21'),
+  (4, 'drug_test',        date '2026-06-18'),   -- g4: {drug_test, neuro_psych} again -> that set is counted twice
+  (4, 'neuro_psych',      date '2026-06-17'),
+  (8, 'police_clearance', date '2026-06-12');   -- g8 (detachment E)
+
+insert into public.employee_document_records (employee_id, document_type_id, expiry_date)
+select pg_temp.en(x.guard), pg_temp.ty(x.doc), x.expiry from x_exp x where x.doc <> 'lesc';
+update public.employees e set license_expiry_date = x.expiry from x_exp x where x.doc = 'lesc' and e.id = pg_temp.en(x.guard);
+
+-- Must NOT count: g5 resigned (expired nbi), g6 expired nbi but a renewal is pending, g7 an unexpired record.
+insert into public.doc201_renewal_submissions (id, employee_id, document_type_id, proposed_expiry, file_path, submitted_by) values
+  ('d0c20a00-0000-4000-c000-000000000106', pg_temp.en(6), pg_temp.ty('nbi_clearance'), '2032-01-01', 'pgtap-sel/stub-6', 'd0c20a00-0000-4000-b000-000000000001');
+insert into public.employee_document_records (employee_id, document_type_id, expiry_date, pending_renewal_id) values
+  (pg_temp.en(5), pg_temp.ty('nbi_clearance'), '2026-01-01', null),
+  (pg_temp.en(6), pg_temp.ty('nbi_clearance'), '2026-01-01', 'd0c20a00-0000-4000-c000-000000000106'),
+  (pg_temp.en(7), pg_temp.ty('nbi_clearance'), '2030-01-01', null);
+
+-- ---- 1. the existing columns keep their values -----------------------------------------------------------------------------
+select is((select expired_docs from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  8::bigint, '1a. expired_docs: eight documents (resigned, pending-renewal and unexpired records do not count)');
+select is((select guards_affected from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  4::bigint, '1b. guards_affected: four distinct guards');
+select is((select worst_days_overdue from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  415, '1c. worst_days_overdue: 415');
+select is((select severe_docs from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  1::bigint, '1d. severe_docs: one document at 365+ days');
+select is((select per_type from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  '{"drug_test":3,"neuro_psych":3,"nbi_clearance":1,"lesc":1}'::jsonb, '1e. per_type counts documents per key');
+
+-- ---- 2. per_type_worst ----------------------------------------------------------------------------------------------------
+select is((select per_type_worst from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  '{"drug_test":415,"neuro_psych":30,"nbi_clearance":1,"lesc":19}'::jsonb, '2a. per_type_worst: the longest days overdue per document key');
+select is((select max(j.value::int) from public.doc201_expired_by_detachment('2026-06-20') d cross join lateral jsonb_each_text(d.per_type_worst) j
+            where d.detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  (select worst_days_overdue from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  '2b. the largest per_type_worst equals worst_days_overdue');
+select is((select array_agg(k order by k) from public.doc201_expired_by_detachment('2026-06-20') d cross join lateral jsonb_object_keys(d.per_type_worst) k
+            where d.detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  (select array_agg(k order by k) from public.doc201_expired_by_detachment('2026-06-20') d cross join lateral jsonb_object_keys(d.per_type) k
+            where d.detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  '2c. per_type_worst and per_type carry the same keys');
+
+-- ---- 3. guard_sets --------------------------------------------------------------------------------------------------------
+select is((select guard_sets from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  '{"drug_test":1,"drug_test,neuro_psych":2,"lesc,nbi_clearance,neuro_psych":1}'::jsonb,
+  '3a. guard_sets: a guard with two expired documents is counted once, under their sorted comma-joined two-key set; equal sets add up');
+select is((select sum(j.value::int)::bigint from public.doc201_expired_by_detachment('2026-06-20') d cross join lateral jsonb_each_text(d.guard_sets) j
+            where d.detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  (select guards_affected from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  '3b. the set counts sum to guards_affected (every guard sits in exactly one set)');
+select is((select guard_sets from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d02'),
+  '{"police_clearance":1}'::jsonb, '3c. another detachment has its own sets (no bleed between detachments)');
+select is((select per_type_worst from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d02'),
+  '{"police_clearance":8}'::jsonb, '3d. ...and its own per_type_worst');
+
+-- ---- 4. selection equivalence: derived from the new columns = counted directly from the fixture ---------------------------
+create temp table x_sel (n int primary key, sel text[] not null) on commit drop;
+insert into x_sel values
+  (1, '{drug_test}'), (2, '{neuro_psych,drug_test}'), (3, '{nbi_clearance,lesc}'), (4, '{lesc,police_clearance}'),
+  (5, '{neuro_psych,drug_test,nbi_clearance,lesc}'), (6, '{police_clearance}'), (7, '{neuro_psych,nbi_clearance}'),
+  (8, '{drug_test,neuro_psych,nbi_clearance,lesc,police_clearance,medical_cert}');
+
+create function pg_temp.derived_guards(sel text[]) returns bigint language sql stable as $$
+  select coalesce(sum(j.value::bigint), 0)::bigint
+    from public.doc201_expired_by_detachment('2026-06-20') d cross join lateral jsonb_each_text(d.guard_sets) j
+   where d.detachment_id = 'd0c20a00-0000-4000-8000-000000000d01' and string_to_array(j.key, ',') && sel $$;
+create function pg_temp.direct_guards(sel text[]) returns bigint language sql stable as $$
+  select count(distinct x.guard)::bigint from x_exp x where x.guard <= 7 and x.doc = any (sel) $$;
+create function pg_temp.derived_worst(sel text[]) returns int language sql stable as $$
+  select max(j.value::int)
+    from public.doc201_expired_by_detachment('2026-06-20') d cross join lateral jsonb_each_text(d.per_type_worst) j
+   where d.detachment_id = 'd0c20a00-0000-4000-8000-000000000d01' and j.key = any (sel) $$;
+create function pg_temp.direct_worst(sel text[]) returns int language sql stable as $$
+  select max(date '2026-06-20' - x.expiry)::int from x_exp x where x.guard <= 7 and x.doc = any (sel) $$;
+
+select is((select count(*)::int from x_sel s where pg_temp.derived_guards(s.sel) = pg_temp.direct_guards(s.sel)), 8,
+  '4a. guards: the intersecting-set sum equals a direct distinct-guard count for all eight selections');
+select is((select count(*)::int from x_sel s where pg_temp.derived_worst(s.sel) is not distinct from pg_temp.direct_worst(s.sel)), 8,
+  '4b. worst: max per_type_worst equals a direct max for all eight selections');
+select is(pg_temp.derived_guards('{neuro_psych,drug_test}'), 4::bigint, '4c. a two-document mix: four guards (not the 6 a per-document sum would give)');
+select is(pg_temp.derived_guards('{nbi_clearance,lesc}'), 1::bigint, '4d. nbi + lesc: one guard (held by the same guard, counted once)');
+select is(pg_temp.derived_worst('{neuro_psych,nbi_clearance}'), 30, '4e. worst of a partial mix');
+select is(pg_temp.derived_guards('{police_clearance}'), 0::bigint, '4f. a document this detachment has none of: zero guards');
+
+-- ---- 5. privileges and settings are carried over --------------------------------------------------------------------------
+select is(
+  array[has_function_privilege('authenticated', 'public.doc201_expired_by_detachment(date)', 'execute'),
+        has_function_privilege('service_role',   'public.doc201_expired_by_detachment(date)', 'execute'),
+        has_function_privilege('anon',           'public.doc201_expired_by_detachment(date)', 'execute')],
+  array[true, true, false], '5a. EXECUTE: authenticated + service_role yes, anon no');
+select is(
+  (select array[p.prosecdef::text, p.provolatile::text, coalesce(array_to_string(p.proconfig, ','), '')] from pg_proc p
+    where p.oid = 'public.doc201_expired_by_detachment(date)'::regprocedure),
+  array['false', 's', 'search_path=public'], '5b. SECURITY INVOKER, STABLE, search_path pinned to public');
+select is(
+  (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = 'doc201_expired_by_detachment'),
+  1, '5c. exactly one overload (the drop + create left no stale copy)');
+
+select * from finish();
+rollback;

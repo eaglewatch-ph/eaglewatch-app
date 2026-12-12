@@ -1,0 +1,26 @@
+#!/bin/sh
+# Test double for `docker`, used only by scripts/__tests__/verify-sql-arms-ledger.test.ts (put first on PATH).
+# Every call is appended to $FAKE_DOCKER_LOG when set. `ps` and `rm` always succeed (`ps` prints nothing), so the
+# runner's sweep and its container cleanup work. Any other subcommand depends on FAKE_DOCKER_MODE:
+#   fail             exit 1 (default)
+#   hang             `run` writes $FAKE_DOCKER_READY, then sleeps until killed
+#   fail-after-ready `run` writes $FAKE_DOCKER_READY, waits (50 ms polls, max 20 s) for $FAKE_DOCKER_RESUME, exits 1
+[ -n "$FAKE_DOCKER_LOG" ] && echo "$*" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+  ps) exit 0 ;;
+  rm) exit 0 ;;
+esac
+if [ "$1" = run ]; then
+  case "$FAKE_DOCKER_MODE" in
+    hang)
+      [ -n "$FAKE_DOCKER_READY" ] && : > "$FAKE_DOCKER_READY"
+      exec sleep 600 ;;
+    fail-after-ready)
+      [ -n "$FAKE_DOCKER_READY" ] && : > "$FAKE_DOCKER_READY"
+      i=0
+      while [ ! -e "$FAKE_DOCKER_RESUME" ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i+1)); done
+      ;;
+  esac
+fi
+echo "fake docker: $1 refused" >&2
+exit 1

@@ -1,0 +1,66 @@
+name: Tap-target smoke (WebKit) — auto
+
+# The AUTOMATIC half of the WebKit tap-target measure (the on-demand half —
+# label, nightly, dispatch — is tap-target-smoke.yml; the measurement itself is
+# tap-target-measure.yml, shared). Runs on a PR whose diff touches a tap-target
+# DEFINITION or the measurement harness:
+#
+#   lib/ui/tap-target.ts      re-sizes every swept surface at once
+#   e2e/tap-targets/**        the specs — what the smoke MEASURES
+#   e2e/fixtures/**           a fixture that stops producing rows turns a
+#                             route's case into a clean run against an empty
+#                             page, the one failure this suite cannot self-report
+#   playwright.config.ts      the webkit-phone project definition
+#   the three tap-target workflows
+#
+# Measured against 80 squash commits on main (2026-08-27): 5/80 = 6% of PRs.
+# Deliberately NOT components/** or the two portal trees (49/80 = 61%): that
+# would be "run on most PRs" wearing a filter, for a job that stands up a full
+# ephemeral Supabase stack plus a browser — the same bargain as e2e.yml. For
+# any other PR, add the `run-tap-smoke` label.
+#
+# Why a separate workflow: a workflow gets ONE PR trigger block, so this
+# `paths` filter and tap-target-smoke.yml's label trigger cannot share it, and
+# GitHub evaluates `paths` before booting anything — the "decide" job that used
+# to do this by reading the file list cost a billed minute per ready-for-review
+# (73 in the week of 2026-09-08) to say "no" 60 times.
+#
+# Draft PRs are skipped; the first measure happens when the PR is marked ready
+# (`ready_for_review` is not in GitHub's default type list, hence spelled out).
+# `synchronize` is deliberately absent, as it has been since 2026-09-07: to
+# re-measure after more pushes, add the label or re-run from the Actions tab.
+#
+# ADVISORY — not a merge gate, registered as such in KNOWN_NON_GATES
+# (scripts/lib/expected-checks-matchers.mjs) alongside its sibling.
+
+on:
+  pull_request:
+    # `converted_to_draft` (2026-11) starts nothing (the job's draft-skip `if:` swallows it) but shares the PR's concurrency
+    # group below, so converting to draft cancels a running measure (#1681; the F7 sweep, #1658).
+    types: [opened, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - 'lib/ui/tap-target.ts'
+      - 'e2e/tap-targets/**'
+      - 'e2e/fixtures/**'
+      - 'playwright.config.ts'
+      - '.github/workflows/tap-target-smoke.yml'
+      - '.github/workflows/tap-target-smoke-auto.yml'
+      - '.github/workflows/tap-target-measure.yml'
+
+# One measure per PR: a newer PR event (reopened, ready_for_review) replaces a running one, and `converted_to_draft` is a
+# pull_request event in the PR's group, so it cancels a running measure; its own job skips. Only pull_request events start
+# this workflow, so cancel-in-progress is unconditional.
+concurrency:
+  group: tap-target-smoke-auto-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    name: Tap-target smoke
+    # Skip drafts. Written as a disjunction rather than `draft == false`
+    # because GitHub's expression coercion makes `null == false` TRUE.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/tap-target-measure.yml

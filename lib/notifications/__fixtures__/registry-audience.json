@@ -1,0 +1,1294 @@
+[
+ {
+  "source": "admin",
+  "key": "account_link_pending",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "ai_grammar_budget",
+  "targets": [
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "allowance_tier_crossed",
+  "targets": [
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "arrival.escalate_ias",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "augmentation_closeout_due",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "augmentation_closeout_summary",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "augmentation_filed",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "augmentation_stale_pending",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "awol.batch_approved",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "awol.batch_ready",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "awol.batch_reminder",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "awol.candidate_surfaced",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "awol.guard_permanent",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "awol.letter_returned",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "beyond_12_filed",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "beyond_12_finalized",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "beyond_12_initial_overdue",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "beyond_12_reopened",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "beyond_12_updated",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "critical_incident.ops_digest",
+  "targets": [
+   "class_admin",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "cron.health_alert",
+  "targets": [
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "cron.health_digest",
+  "targets": [
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "cron.health_escalation",
+  "targets": [
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "dar.dc_reminder",
+  "targets": []
+ },
+ {
+  "source": "admin",
+  "key": "dar.empty_pool_blocked",
+  "targets": [
+   "class_admin",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "dar.idof_review_requested",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "dar.idof_shortfall",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "dar.not_filed_digest",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "dar.relief_recorded",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "dar.unmanned_post",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "db.rollback_ratio_alert",
+  "targets": [
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "ddo.overdue_digest",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "ddo.regen_request",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "deployment.onduty_missing_guard_code_digest",
+  "targets": [
+   "class_admin",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "deployment_stats.weekly_digest",
+  "targets": [
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "deployment_stats.weekly_digest_department",
+  "targets": [
+   "department_manager_global"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "detachment.data_completeness_digest",
+  "targets": [
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "detachment.geocode_cron_errors",
+  "targets": [
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "detachment.shift_time_changed",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "doc201_import.column_stale",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "doc201_import.columns_dropped",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "doc201_import.stale",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "doc201_renewal.aging",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "doc201_renewal.self_submitted",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "doc201_renewal.submitted",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "doc201.licence_expiring_no_supervisor",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "doc201.licence_expired_no_supervisor",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "doc201.licence_expired_on_duty_no_supervisor",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "document.expiry_digest",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "document.medical_digest",
+  "targets": [
+   "class_admin",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "experience.drain_alert",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "experience.drain_recalibrated",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "experience.milestone_nudge",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "guard.fatigue_alert",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "idof.accounting_notice",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "idof.accounting_waiting",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "idof.paper_trail_nudge",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "manhour.dmc_snapshot_drift",
+  "targets": [
+   "class_admin",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "manhour.idof_hours_drift_digest",
+  "targets": [
+   "class_admin",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "manhour.single_post_escalate_ias",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "master_lists.slot_link_rematch_digest",
+  "targets": [
+   "class_admin",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "mcdo_import.column_dropped",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "mcdo_import.layout_suspect",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "mcdo_import.reminder_due",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "mcdo_store.closed_needs_offboarding",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "movement.ao_training_gap_digest",
+  "targets": [
+   "class_admin",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "post_inspections.serious_finding",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "post_inspections.shift_digest",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "guard_request.transfer_stuck",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "post_proposal_filed",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "report.reassigned",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "sa_payroll.correction_requested",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "sa_payroll.period_digest",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "soundoff.dtr_divergence",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "training.exam_failed_final",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "training.guard_stuck",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "training.invite_sent",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "training.onboarding_completed",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "travel.flagged_digest",
+  "targets": [
+   "class_admin"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "website.leads_digest",
+  "targets": [
+   "department_manager_global",
+   "owner"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "website.new_application",
+  "targets": [
+   "specific_users"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "website.new_inquiry",
+  "targets": [
+   "external_emails",
+   "owner"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "accessibility_overdue_nudge",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "arrival_soundoff_manager_escalation",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "arrival_soundoff_officer_escalation",
+  "targets": [
+   "all_admins"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "arrival_soundoff_overdue",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "arrival_soundoff_reminder",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "augmentation_reviewed",
+  "targets": [
+   "filer"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "awol_unverified_flip",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "critical_incident.assigned",
+  "targets": [
+   "assignee"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "critical_incident.owner_digest",
+  "targets": [
+   "assignee"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "discipline.stalled_case_escalation",
+  "targets": [
+   "class_manager",
+   "department_manager_global"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "discipline.stalled_case_nudge",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "dmc.signed_overdue_admin_count",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "dmc.signed_overdue_sa",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "dmc.signed_scan_by_sa",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "doc201_renewal.expiry_nudge",
+  "targets": []
+ },
+ {
+  "source": "personal",
+  "key": "doc201_renewal.reopened",
+  "targets": []
+ },
+ {
+  "source": "personal",
+  "key": "doc201_renewal.self_decided",
+  "targets": []
+ },
+ {
+  "source": "personal",
+  "key": "doc201.hard_copy_due_soon",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "doc201.hard_copy_due",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "doc201.licence_expiring",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "doc201.licence_expired",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "document.expired",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "document.expiring",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "movement_acknowledged",
+  "targets": [
+   "filer"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "movement_approved_back_to_duty",
+  "targets": [
+   "filer"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "movement_back_to_duty",
+  "targets": [
+   "filer"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "movement_discipline_case_filed",
+  "targets": [
+   "all_admins"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "movement_flagged",
+  "targets": [
+   "filer"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "request_approved",
+  "targets": [
+   "filing_supervisor",
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "request_auto_returned",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "request_cancelled",
+  "targets": [
+   "all_admins",
+   "filing_supervisor",
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "request_flagged",
+  "targets": [
+   "filing_supervisor",
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "request_materialization_blocked",
+  "targets": [
+   "filing_supervisor"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "request_materialized",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "request_new_in_queue",
+  "targets": [
+   "all_admins"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "request_resubmitted",
+  "targets": [
+   "all_admins"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "sa_payroll.correction_decided",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "sa_payroll.open_duty_nudge",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "sa_payroll.unsubmitted_nudge",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "sa_payroll.day_flagged",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "store_shifts.dq_confirm_post",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "training.guard_stuck_personal",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "training.onboarding_completed_personal",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "training.refresher_due_personal",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "training.retro_warning",
+  "targets": [
+   "subject_guard"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "vote_cast",
+  "targets": [
+   "filing_supervisor"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "vote_cast_disagree",
+  "targets": [
+   "all_admins",
+   "filing_supervisor"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "vote_needed",
+  "targets": [
+   "coguards"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "website.lead_assigned",
+  "targets": [
+   "assignee"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "accessibility.overdue_digest",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "awol_confirmed",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "awol_unverified_flip",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "beyond_12_initial_overdue_filer",
+  "targets": [
+   "filer"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "crosscheck.audit_pending",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "dar.dc_reminder",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "dar.late_submission",
+  "targets": [
+   "class_admin",
+   "class_manager",
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "doc201_renewal.decided",
+  "targets": [
+   "filer"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "doc201_renewal.guard_fyi",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "doc201.expired_backlog_digest",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "doc201.hard_copy_due_soon",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "doc201.hard_copy_due",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "doc201.hard_copy_overdue",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "doc201.licence_expiring",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "doc201.licence_expired",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "doc201.licence_expired_on_duty",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "document.clinic_month",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "document.expiry_digest",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "guard.fatigue_digest",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "mcdo_import.contact_changed",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "movement_flagged",
+  "targets": [
+   "filer"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "post_inspections.missed_round",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "post_inspections.shift_digest",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "post_proposal_reviewed",
+  "targets": [
+   "filer"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "training.exam_failed_final",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "training.guard_stuck",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "training.refresher_due",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "admin",
+  "key": "dar.claim_clash",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "dar.claim_clash_decided",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "resignation_last_day_sa",
+  "targets": [
+   "detachment_supervisor"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "resignation_last_day_hr",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "personal",
+  "key": "resignation_movement_filed",
+  "targets": [
+   "class_admin",
+   "class_manager"
+  ]
+ }
+]

@@ -1,0 +1,21 @@
+// timeline-fields.ts
+//
+// Which changed-field names the MovementTimeline (row-diff feed) renders.
+// review_status is suppressed when the dedicated Status History strip has rows
+// (the strip owns status changes) — but movements older than the transition
+// audit table (born 2026-05-20) have NO strip rows, so for those the timeline
+// keeps review_status visible rather than losing the history entirely.
+// updated_at/edited_by/applied_seq are bookkeeping noise, always suppressed (applied_seq is the internal apply-order counter stamped on every acknowledge).
+
+const SUPPRESS_ALWAYS = new Set(['updated_at', 'edited_by', 'applied_seq'])
+
+export function timelineVisibleFields(
+  changedFields: string[] | null | undefined,
+  opts: { includeReviewStatus?: boolean } = {},
+): string[] {
+  return (changedFields ?? []).filter((k) => {
+    if (SUPPRESS_ALWAYS.has(k)) return false
+    if (k === 'review_status') return opts.includeReviewStatus === true
+    return true
+  })
+}

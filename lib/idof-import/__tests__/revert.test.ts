@@ -1,0 +1,94 @@
+// lib/idof-import/__tests__/revert.test.ts
+// revertRun's { error } reaches the import RunsPanel: a raw Postgres message must be replaced by a fixed sentence.
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+vi.mock('server-only', () => ({}))
+
+import { revertRun } from '../revert'
+
+type DbErr = { code?: string; message: string } | null
+let loadResult: { data: unknown; error: DbErr }
+let deleteError: DbErr
+let updateError: DbErr
+// Results handed to successive idof_import_runs status updates (last one repeats).
+let statusResults: { error: DbErr }[]
+let statusCalls: number
+
+const admin = {
+  from: (table: string) => {
+    if (table === 'idof_import_runs') {
+      return {
+        select: () => ({ eq: () => ({ maybeSingle: async () => loadResult }) }),
+        update: () => ({
+          eq: async () => statusResults[Math.min(statusCalls++, statusResults.length - 1)],
+        }),
+      }
+    }
+    return {
+      delete: () => ({ in: async () => ({ error: deleteError }) }),
+      update: () => ({ eq: async () => ({ error: updateError }) }),
+    }
+  },
+} as never
+
+const STATUS_FAILED_MSG =
+  'The imported rows were removed, but this import could not be marked as reverted. Do not revert it again. Refresh the page, and if it still shows as active, report it.'
+
+const RAW = { code: '23503', message: 'update or delete on table "idof_entries" violates foreign key constraint "x_fkey" on table "y"' }
+
+beforeEach(() => {
+  loadResult = { data: { id: 'r1', status: 'committed', created_entry_ids: ['e1'], enriched: { e2: ['guard_count'] } }, error: null }
+  deleteError = null
+  updateError = null
+  statusResults = [{ error: null }]
+  statusCalls = 0
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+
+describe('revertRun — error text', () => {
+  it('a raw load error is replaced by the fixed fallback and logged', async () => {
+    loadResult = { data: null, error: RAW }
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: 'Could not load the import run. Please try again.' })
+    expect(console.error).toHaveBeenCalledWith('[idof-import] revert: run load failed', { runId: 'r1', error: RAW })
+  })
+
+  it('a raw delete error is replaced by the fixed fallback that keeps the "left revertible" hint', async () => {
+    deleteError = RAW
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: 'Could not delete the imported rows — the run was left revertible, try again.' })
+  })
+
+  it('a raw un-enrich error is replaced by the fixed fallback', async () => {
+    updateError = RAW
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: 'Could not undo the import on a row — the run was left revertible, try again.' })
+  })
+
+  it('a P0001 business message still passes through', async () => {
+    deleteError = { code: 'P0001', message: 'Entry is locked by payroll.' }
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: 'Entry is locked by payroll.' })
+  })
+
+  it('success is unchanged', async () => {
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ ok: true, deleted: 1, cleared: 1 })
+  })
+
+  it('the final status update succeeds first time: ok, one update', async () => {
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ ok: true, deleted: 1, cleared: 1 })
+    expect(statusCalls).toBe(1)
+  })
+
+  it('a failed final status update is retried once and ok when the retry lands', async () => {
+    statusResults = [{ error: RAW }, { error: null }]
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ ok: true, deleted: 1, cleared: 1 })
+    expect(statusCalls).toBe(2)
+  })
+
+  it('a final status update that fails twice returns the fixed message with the counts and logs the raw error', async () => {
+    statusResults = [{ error: RAW }]
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({
+      error: STATUS_FAILED_MSG,
+      partial: { deleted: 1, cleared: 1 },
+    })
+    expect(statusCalls).toBe(2)
+    expect(console.error).toHaveBeenCalledWith('[idof-import] revert: status update failed', { runId: 'r1', error: RAW })
+  })
+})

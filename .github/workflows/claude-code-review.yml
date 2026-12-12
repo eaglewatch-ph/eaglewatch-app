@@ -1,0 +1,180 @@
+name: Claude Code Review
+
+# ADVISORY by design — registered in scripts/lib/expected-checks.mjs's
+# ADVISORY_CHECKS, so a red or hung review never blocks `npm run merge`.
+#
+# WHAT A RUN COSTS. The review runs on the Claude subscription (OAuth token
+# below), but "free" is the wrong word twice over. Runner minutes: a real review
+# fans out 4 parallel agents plus per-issue validation subagents — run
+# 35048614886 took 12m53s, not the ~4 min this comment used to claim. Tokens:
+# the run still reports a non-zero `total_cost_usd`; the subscription absorbs it
+# rather than making it zero. Label deliberately, not reflexively.
+#
+# 🚨 THE FIRST LABELLED PR AFTER 2026-09-16 IS THE ONE TO WATCH. Until then this
+# workflow had never posted anything, so `--comment` has no track record here:
+# nobody has seen what this plugin's review comments look like on an eaglewatch
+# diff, at what volume, or whether they land inline in sensible places. It posts
+# one inline comment per surviving issue, straight onto the PR. **Label ONE PR,
+# read what it produces, and only then make this routine** — a reviewer that
+# comments badly at scale is worse than one that says nothing, and it is far
+# easier to hold the label for a day than to unpick comments from six PRs.
+#
+# OPT-IN PER PR via the `run-review` label (changed 2026-09-15). It used to
+# review every PR once, on `opened` (non-draft) or `ready_for_review` —
+# 64 reviews / 245 billed minutes in the week of 2026-09-08, a tenth of the
+# whole Actions bill, most of them on PRs that had already been reviewed by a
+# Claude session before they were opened. Now a review is something someone
+# asks for, the same way e2e.yml's `run-e2e` and tap-target-smoke.yml's
+# `run-tap-smoke` work:
+#
+#   gh pr edit <n> --add-label run-review
+#
+# To review again after more pushes: remove and re-add the label, re-run the
+# workflow from the Actions tab, or comment `@claude review this PR` (that
+# routes through claude.yml).
+#
+# History: `synchronize` was dropped 2026-09-07 (19 runs across 15 PRs in 3
+# days, each push outliving the previous review), and the once-per-PR auto
+# review lasted from then until 2026-09-15.
+on:
+  pull_request:
+    types: [labeled]
+
+# Reviews average ~4 min. The group only matters when the label is removed and
+# re-added while a review is still running — cancel the superseded run; the
+# newest ask still gets a complete review. (This workflow has no push trigger,
+# so no `github.event_name` guard is needed.)
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  claude-review:
+    # The `labeled` event fires for EVERY label — gate to ours. A job-level
+    # `if:` that evaluates false boots no runner, so other labels cost nothing.
+    #
+    # No draft test HERE — but the plugin has one, and it wins. Step 1 of
+    # /code-review:code-review launches a haiku agent that stops the review if
+    # "the pull request is a draft" (also: closed, trivial, or already commented
+    # on by Claude). This repo opens PRs `--draft` and keeps them drafts while
+    # iterating, so labelling the usual PR gets a green ~2-minute run that
+    # reviews nothing. **Mark the PR ready for review BEFORE adding the label.**
+    if: github.event.label.name == 'run-review'
+    # Optional: Filter by PR author
+    # if: |
+    #   github.event.pull_request.user.login == 'external-contributor' ||
+    #   github.event.pull_request.user.login == 'new-developer' ||
+    #   github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR'
+
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # WRITE, not read (2026-09-16). The action's short-lived app token cannot
+      # "perform actions beyond the configured permissions" (its docs/security.md),
+      # and every way this plugin delivers a review is a pull-requests WRITE:
+      # `gh pr comment` for the summary, mcp__github_inline_comment__* for the
+      # per-issue comments. Under `read` both are denied — run 35048614886
+      # finished green with "permission_denials_count": 19 and posted nothing.
+      pull-requests: write
+      issues: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # Works around anthropics/claude-code-action#1290. The action's own
+      # installClaudeCode() runs `curl -fsSL https://claude.ai/install.sh | bash`
+      # and then returns `$HOME/.local/bin/claude` WITHOUT ever checking that the
+      # file exists — its retry loop only re-runs on a non-zero exit code. The
+      # native installer intermittently exits 0 while failing to place the binary,
+      # printing its own contradiction:
+      #
+      #   ⚠ Setup notes:
+      #     ● claude command at /home/runner/.local/bin/claude missing or broken
+      #       (/home/runner/.local/bin does not exist)
+      #   ✔ Claude Code successfully installed!
+      #
+      # Because this job passes `plugin_marketplaces`, the very next thing the
+      # action does is spawn that path, so the run dies ~24s in with:
+      #   Failed to add marketplace '...': ENOENT ... posix_spawn '/home/runner/.local/bin/claude'
+      #
+      # PINNING FIXES NOTHING — and that is the whole reason this step exists
+      # rather than a version pin. The runs that failed at 03:32 and 03:38 UTC on
+      # 2026-08-25 used the SAME action SHA (e5ad3c77) and the SAME CLI version
+      # (2.1.243) as the run that passed 11 minutes earlier at 03:21. It is a
+      # nondeterministic installer flake, not a bad release, and it has recurred
+      # at least three times upstream (#1254 2026-04-25, #1290 2026-05-06, here).
+      #
+      # So: run the identical install command ourselves, and refuse to proceed
+      # until the binary is genuinely executable — the existence check the action
+      # is missing. `path_to_claude_code_executable` then makes the action skip
+      # its own install and use ours (it also puts the dir on $GITHUB_PATH).
+      - name: Install Claude Code (verified)
+        id: claude-cli
+        env:
+          # Must track the version hardcoded in the action's
+          # src/entrypoints/run.ts (`const claudeCodeVersion = "..."`) — the
+          # action warns that an OLDER CLI may break newer action features, so
+          # re-check this when bumping claude-code-action.
+          CLAUDE_CODE_VERSION: '2.1.243'
+        run: |
+          set -euo pipefail
+          BIN="$HOME/.local/bin/claude"
+          for attempt in 1 2 3; do
+            mkdir -p "$HOME/.local/bin"
+            if curl -fsSL https://claude.ai/install.sh | bash -s -- "$CLAUDE_CODE_VERSION"; then
+              if [ -x "$BIN" ]; then
+                echo "Verified claude binary at $BIN on attempt $attempt"
+                break
+              fi
+              echo "::warning::install.sh exited 0 but $BIN is missing or not executable (claude-code-action#1290) — retrying"
+            else
+              echo "::warning::install.sh failed on attempt $attempt — retrying"
+            fi
+            rm -f "$BIN"
+            sleep 5
+          done
+          if [ ! -x "$BIN" ]; then
+            echo "::error::Claude Code CLI never landed at $BIN after 3 attempts (claude-code-action#1290)"
+            exit 1
+          fi
+          "$BIN" --version
+          echo "path=$BIN" >> "$GITHUB_OUTPUT"
+
+      - name: Run Claude Code Review
+        id: claude-review
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          path_to_claude_code_executable: ${{ steps.claude-cli.outputs.path }}
+          plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
+          plugins: 'code-review@claude-code-plugins'
+          # `--comment` is NOT optional polish — without it the plugin's step 7
+          # reads "If `--comment` argument was NOT provided, stop here. Do not
+          # post any GitHub comments." The review is written to the runner's
+          # stdout and thrown away. That is why this workflow had never produced
+          # a single review comment on any PR (#1125, #1140, #1144, #1147-#1152)
+          # while every run went green. Added 2026-09-16.
+          prompt: '/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }} --comment'
+          # OFF. `true` would put Claude's full message stream, tool results included, in the job log, and the action
+          # warns that can echo secrets into a publicly visible log. It was on while this repository was private (the log
+          # was collaborator-only); in the public copy the Actions logs are world-readable, so it stays off. The review
+          # itself is still visible where it matters: the plugin posts its findings as comments on the PR (`--comment`
+          # above). To debug a permission denial or a review that reads nothing, turn it on for ONE run on the private repo
+          # only, and turn it back off before the change reaches a public copy.
+          show_full_output: false
+          # NOT `label_trigger:` — that input only gates ISSUE labels in tag mode;
+          # with a `prompt` the action always triggers (src/github/validation/
+          # trigger.ts), so the job-level `if:` above is the whole label gate.
+          #
+          # Cannot be proven on a PR that edits THIS file: the action refuses to
+          # run unless the workflow file is byte-identical to the default branch's
+          # copy ("Workflow validation failed … will begin working once you merge")
+          # and exits GREEN in ~2s having posted nothing — both of #1145's
+          # labelled runs did exactly that. Prove a trigger change on the first
+          # labelled PR AFTER it merges, not on the PR that makes it.
+          # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
+          # or https://code.claude.com/docs/en/cli-reference for available options

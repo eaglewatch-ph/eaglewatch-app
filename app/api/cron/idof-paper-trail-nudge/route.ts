@@ -1,0 +1,101 @@
+// app/api/cron/idof-paper-trail-nudge/route.ts
+//
+// Vercel-Cron (Mon 03:00 UTC = 11:00 PHT) weekly IDOF paper-trail nudge. Loads
+// app-created idof_entries older than 7 days still missing reported_by /
+// received_by / accounting acknowledged (backfilled/enriched sheet rows are
+// excluded), and fires an admin digest ONLY when the missing-entry set changed
+// since the last run (fingerprint cursor in app_settings). Bearer auth, admin
+// client, heartbeat + run-outcome recording live in withCronHealth.
+import { withCronHealth } from '@/lib/cron-health/with-cron-health'
+import { idofPaperTrailNudge } from '@/lib/cron-health/registry'
+import { notifyAdmins } from '@/lib/notifications/admin-notify'
+import { beginEmailedOccurrence, advanceCursorAndClearMarker, emailedMarkerKey } from '@/lib/notifications/emailed-notice'
+import { addDaysPHT, todayPHT, phtDayBoundsUtc } from '@/lib/datetime/pht'
+import {
+  type NudgeRow,
+  missingPaperTrailFields,
+  decidePaperTrailNudge,
+  buildPaperTrailNudgeMessage,
+} from '@/lib/idof/paper-trail-nudge'
+import { assertAdminNoticeDelivered } from '@/lib/notifications/notice-delivered'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+export const maxDuration = 300
+
+const KIND = 'idof.paper_trail_nudge'
+const FP_KEY = 'idof.paper_trail_nudge.last_fingerprint'
+const SINCE_KEY = 'idof.paper_trail_nudge.since'
+// The paper-trail columns (reported_by / received_by / accounting_confirmed_at)
+// went live 2026-07-06 unbackfilled — every app entry created before then reads
+// as "missing paper trail" (historical debt back to April). Floor the query at
+// the feature-launch date so the nudge only surfaces recently-forgotten entries,
+// not the whole pre-feature backlog. Overridable via the SINCE_KEY app_setting.
+const DEFAULT_PAPER_TRAIL_SINCE = '2026-07-06'
+
+export const GET = withCronHealth(idofPaperTrailNudge, async (sb) => {
+  // Owner kill-switch + Email channel toggle — skip without advancing the cursor.
+  const { data: reg } = await sb
+    .from('notification_registry').select('enabled, channels')
+    .eq('source', 'admin').eq('key', KIND).maybeSingle()
+  if (!reg || reg.enabled !== true) return { skipped: true, reason: 'disabled' }
+  if (!(Array.isArray(reg.channels) && reg.channels.includes('email'))) {
+    return { skipped: true, reason: 'email_channel_off' }
+  }
+
+  const cutoff = addDaysPHT(todayPHT(), -7) // entries created on/before this date
+
+  // Feature-launch floor — exclude the unbackfilled pre-feature backlog.
+  const { data: sinceRow } = await sb
+    .from('app_settings').select('value').eq('key', SINCE_KEY).maybeSingle()
+  const since = ((sinceRow?.value as string | undefined) ?? '').trim() || DEFAULT_PAPER_TRAIL_SINCE
+
+  // Age off created_at; exclude sheet-backfilled/enriched rows (import_source set)
+  // and anything before the paper-trail workflow launch. Oldest-first (most
+  // overdue lead the digest's top-5) + a hard row bound (safety, mirrors the
+  // discipline MAX_PER_RUN pattern).
+  const { data, error } = await sb
+    .from('idof_entries')
+    .select('id, reported_by, reported_by_employee_id, received_by, accounting_confirmed_at, import_source, created_at, detachment:detachments!detachment_id(name)')
+    .is('import_source', null)
+    .gte('created_at', phtDayBoundsUtc(since).gteUtc)
+    .lte('created_at', phtDayBoundsUtc(cutoff).lteUtc)
+    .order('created_at', { ascending: true })
+    .limit(200)
+  if (error) throw new Error(`idof_entries fetch failed: ${error.message}`)
+
+  const rows: NudgeRow[] = []
+  for (const e of (data ?? []) as any[]) {
+    const missing = missingPaperTrailFields(e)
+    if (missing.length === 0) continue
+    rows.push({ entryId: e.id, detachmentName: e.detachment?.name ?? 'Unknown detachment', missing })
+  }
+
+  const { data: fpRow } = await sb
+    .from('app_settings').select('value').eq('key', FP_KEY).maybeSingle()
+  const lastFp = ((fpRow?.value as string | undefined) ?? '').trim()
+
+  const decision = decidePaperTrailNudge(rows, lastFp)
+  if (decision.fire) {
+    const { title, body } = buildPaperTrailNudgeMessage(rows)
+    // Email accepted but the in-app row missing last run? Then this run delivers the inbox copy only (emailed-notice.ts, #2235).
+    // The digest names the whole current set, so the occurrence covers every current entry: a set that only shrank between attempts is
+    // still the same occurrence, a genuinely new entry goes out in full.
+    const occ = await beginEmailedOccurrence(sb, FP_KEY, lastFp, rows.map((r) => r.entryId))
+    const res = await notifyAdmins({
+      allFailed: 'queue',
+      type: KIND, priority: 'low', title, body,
+      payload: { count: decision.count, fingerprint: decision.fingerprint },
+      restrictChannels: occ.restrictChannels,
+      // Stable per PHT day (#1995): a same-day retry reuses each recipient's provider key.
+      idempotencyBase: `${KIND}:${todayPHT()}`,
+    })
+    await occ.record(res)
+    // notifyAdmins swallows a failed admin_notifications insert; don't advance the cursor when the digest was never delivered (#2208).
+    assertAdminNoticeDelivered(res, 'idof_paper_trail_nudge')
+  }
+  // One upsert moves the cursor AND resets the emailed marker, so a marker never outlives its cursor generation.
+  await advanceCursorAndClearMarker(sb, FP_KEY, decision.fingerprint, emailedMarkerKey(FP_KEY))
+
+  return { fired: decision.fire, count: decision.count }
+})

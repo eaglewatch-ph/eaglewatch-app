@@ -1,0 +1,80 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+// The REAL run cadences (createDigestRunCadence + its release rule) run over a stubbed registry/claim; only the I/O edges are mocked.
+vi.mock('server-only', () => ({}))
+vi.mock('@/lib/datetime/pht', async (orig) => ({ ...(await orig<typeof import('@/lib/datetime/pht')>()), todayPHT: () => '2026-10-12' }))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: () => {
+      // detachments name read and the threshold stamp both resolve through this chain.
+      const q: Record<string, unknown> = { then: (res: (v: unknown) => unknown) => res({ data: [{ id: 'd1', name: 'Alpha' }], error: null }) }
+      for (const m of ['select', 'in', 'update', 'eq']) q[m] = () => q
+      return q
+    },
+  }),
+}))
+const fetchAllRows = vi.fn()
+vi.mock('@/lib/dashboard/fetch-all-rows', () => ({ fetchAllRows: (...a: unknown[]) => fetchAllRows(...a) }))
+vi.mock('@/lib/notifications/dispatch', () => ({ isKindDisabled: async () => true, resolveDispatch: vi.fn() }))
+const notifyAdmins = vi.fn()
+vi.mock('@/lib/notifications/admin-notify', () => ({ notifyAdmins: (...a: unknown[]) => notifyAdmins(...a) }))
+const notifySupervisors = vi.fn()
+vi.mock('@/lib/notifications/supervisor-notify', () => ({ notifySupervisors: (...a: unknown[]) => notifySupervisors(...a) }))
+vi.mock('@/lib/notifications/registry', () => ({ getNotificationMeta: async () => ({ email_digest_cadence: 'daily' }) }))
+const claim = vi.fn()
+const release = vi.fn()
+vi.mock('@/lib/notifications/email-throttle', () => ({ claimEmailThrottle: (...a: unknown[]) => claim(...a), releaseEmailThrottle: (...a: unknown[]) => release(...a) }))
+
+import { runDocumentReminderSweep } from '../document-reminder-sweep'
+
+const ADMIN_SLOT = 'cadence:admin:document.expiry_digest'
+const SUP_SLOT = 'cadence:supervisor:document.expiry_digest'
+// An already-expired, never-reminded document of an active guard at detachment d1: it crosses the "expired" tier today.
+const expiredRecord = {
+  id: 'r1', employee_id: 'e1', expiry_date: '2026-10-01', reminded_thresholds: [],
+  document_types: { reminder_days: [60, 30, 7], label: 'NBI clearance', key: 'nbi' },
+  employees: { full_name: 'Guard One', status: 'active', detachment_id: 'd1', user_id: null, linked_user_ids: [] },
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  claim.mockResolvedValue(true)
+  release.mockResolvedValue(undefined)
+  notifyAdmins.mockResolvedValue({ emailSent: true })
+  notifySupervisors.mockResolvedValue({ emailSent: true })
+  fetchAllRows.mockResolvedValue([expiredRecord])
+})
+
+describe('runDocumentReminderSweep: the email cadence slots (#1996) and provider keys (#1995)', () => {
+  it('both digests emailed: each claimed once and neither released', async () => {
+    expect(await runDocumentReminderSweep()).toMatchObject({ scanned: 1, fired: 1, errors: 0 })
+    expect(claim).toHaveBeenCalledTimes(2)
+    expect(release).not.toHaveBeenCalled()
+  })
+  it('each slot is given back at the end of the run only when ITS digest emailed nobody', async () => {
+    notifyAdmins.mockResolvedValue({ emailSent: false })
+    await runDocumentReminderSweep()
+    expect(release.mock.calls).toEqual([[ADMIN_SLOT]])
+    release.mockClear()
+    notifyAdmins.mockResolvedValue({ emailSent: true })
+    notifySupervisors.mockResolvedValue({ emailSent: false })
+    await runDocumentReminderSweep()
+    expect(release.mock.calls).toEqual([[SUP_SLOT]])
+  })
+  it('a digest that threw keeps its slot (an email may already have left) and aborts the run', async () => {
+    notifyAdmins.mockRejectedValue(new Error('boom'))
+    await expect(runDocumentReminderSweep()).rejects.toThrow('boom')
+    expect(release).not.toHaveBeenCalled()
+  })
+  it('nothing due: no slot is claimed, none is released', async () => {
+    fetchAllRows.mockResolvedValue([])
+    await runDocumentReminderSweep()
+    expect(claim).not.toHaveBeenCalled()
+    expect(release).not.toHaveBeenCalled()
+  })
+  it('passes provider key bases per day (admins) and per day and detachment (supervisors)', async () => {
+    await runDocumentReminderSweep()
+    expect(notifyAdmins.mock.calls[0][0].idempotencyBase).toBe('document.expiry_digest:2026-10-12')
+    expect(notifySupervisors.mock.calls[0][0].idempotencyBase).toBe('document.expiry_digest:2026-10-12:d1')
+  })
+})

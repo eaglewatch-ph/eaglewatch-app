@@ -1,0 +1,502 @@
+{
+ "about": "B2 baseline entries as they were before B2 (input to the generator pin and the differential arm)",
+ "policies": [
+  {
+   "schema": "public",
+   "table": "augmentation_reports",
+   "name": "aug: admin update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "augmentation_reports",
+   "name": "aug: insert own",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "augmentation_reports",
+   "name": "aug: read scoped",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "branch_guard_slots",
+   "name": "branch_guard_slots_admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "branch_guard_slots",
+   "name": "branch_guard_slots_admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "branch_guard_slots",
+   "name": "branch_guard_slots_admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "clients",
+   "name": "clients: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "clients",
+   "name": "clients: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "clients",
+   "name": "clients: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "ddo_bulk_runs",
+   "name": "ddo_bulk_runs_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "ddo_bulk_runs",
+   "name": "ddo_bulk_runs_write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "ddo_regen_requests",
+   "name": "ddo_regen_requests_admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "ddo_regen_requests",
+   "name": "ddo_regen_requests_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "ddo_regen_requests",
+   "name": "ddo_regen_requests_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "demand_snapshots",
+   "name": "demand_snapshots: admin/supervisor write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_dar_hours_history",
+   "name": "detachment_dar_hours_history_admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_ddos",
+   "name": "detachment_ddos_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_ddos",
+   "name": "detachment_ddos_write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_post_proposal_items",
+   "name": "post_proposal_items_admin_all",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_post_proposals",
+   "name": "post_proposals_admin_all",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_posts",
+   "name": "detachment_posts_admin_all",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_posts",
+   "name": "detachment_posts_select_scoped",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_roster_snapshots",
+   "name": "drs_write_admin",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_shift_audit",
+   "name": "admin_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_shift_change_requests",
+   "name": "admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_shift_change_requests",
+   "name": "sa_or_admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_shift_change_requests",
+   "name": "sa_or_admin_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisor_allowance",
+   "name": "dsa: admin write",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisor_allowance_audit",
+   "name": "dsa_audit: admin read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisors",
+   "name": "detachment_supervisors: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisors",
+   "name": "detachment_supervisors: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachment_supervisors",
+   "name": "detachment_supervisors: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachments",
+   "name": "detachments: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachments",
+   "name": "detachments: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "detachments",
+   "name": "detachments: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "doc201_detachment_targets",
+   "name": "doc201_detachment_targets_admin_all",
+   "cmd": "ALL",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_audit",
+   "name": "guard_movement_audit: admin select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_reports",
+   "name": "gmv: admin delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_reports",
+   "name": "gmv: admin update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_reports",
+   "name": "gmv: read scoped",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_transition_audit",
+   "name": "gmta_admin_supervisor_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_movement_transition_audit",
+   "name": "gmta_admin_supervisor_select",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_request_access_log",
+   "name": "admin_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_requests",
+   "name": "admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_requests",
+   "name": "scoped_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_requests",
+   "name": "scoped_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "guard_slot_history",
+   "name": "Admins can insert guard slot history",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "idof_entries",
+   "name": "idof_admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "idof_entries",
+   "name": "idof_admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "idof_entries",
+   "name": "idof_admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "idof_import_aliases",
+   "name": "idof_import_aliases_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "idof_import_runs",
+   "name": "idof_import_runs_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "mcdo_store_imports",
+   "name": "mcdo_store_imports_read",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "roster_drafts",
+   "name": "roster_drafts_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "roster_drafts",
+   "name": "roster_drafts_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "roster_drafts",
+   "name": "roster_drafts_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_store_assignments",
+   "name": "sa_assignments: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_store_assignments",
+   "name": "sa_assignments: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "sa_store_assignments",
+   "name": "sa_assignments: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "store_types",
+   "name": "store_types: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "store_types",
+   "name": "store_types: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "store_types",
+   "name": "store_types: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "stores",
+   "name": "stores: admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "stores",
+   "name": "stores: admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "stores",
+   "name": "stores: admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "temp_out_guards",
+   "name": "temp_out_admin_delete",
+   "cmd": "DELETE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "temp_out_guards",
+   "name": "temp_out_admin_insert",
+   "cmd": "INSERT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "temp_out_guards",
+   "name": "temp_out_admin_update",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "unmanned_post_reviews",
+   "name": "unmanned_reviews: read sa+",
+   "cmd": "SELECT",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "unmanned_post_reviews",
+   "name": "unmanned_reviews: update sa+",
+   "cmd": "UPDATE",
+   "kind": "literal"
+  },
+  {
+   "schema": "public",
+   "table": "unmanned_post_reviews",
+   "name": "unmanned_reviews: upsert sa+",
+   "cmd": "INSERT",
+   "kind": "literal"
+  }
+ ]
+}

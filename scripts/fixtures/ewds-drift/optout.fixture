@@ -1,0 +1,20 @@
+// Opt-out: a reasoned `// ewds-ok:` excuses its string; a bare marker, a marker in a string, or a neighbour's marker does not. 5 sites still count.
+export function Optout() {
+  // ewds-ok: legacy print sheet, black on white by design
+  const a = 'text-gray-500'
+  const b = 'text-[10px]' // ewds-ok: same-line reason
+  const c = cn(
+    'bg-blue-600', // ewds-ok: brand colour of a third-party button
+    'px-2',
+  )
+  const d = /* ewds-ok: block-comment form */ 'rounded-full bg-red-50 text-red-700'
+  // ewds-ok:
+  const e = 'text-gray-500' // bare line marker: STILL COUNTS
+  const f = /* ewds-ok: */ 'text-[9px]' // bare block marker: STILL COUNTS
+  const g = 'text-gray-400' // ewds-ok: excuses this statement only
+  const h = 'text-gray-400' // the previous statement's trailing marker must NOT excuse this one: STILL COUNTS
+  const i = 'text-gray-400 // ewds-ok: inside a string literal is not a comment' // STILL COUNTS
+  // ewds-ok: reasoned, but two lines up
+  const j = 1
+  const k = 'bg-blue-600' // STILL COUNTS (the marker above is not directly above this line)
+}

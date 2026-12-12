@@ -1,0 +1,288 @@
+{
+  "formId": "SYNTHETIC-FORM-ID-0001",
+  "title": "SYNTHETIC UIR FORM (TEST COPY)",
+  "ownerTenantId": "11111111-1111-1111-1111-111111111111",
+  "ownerId": "22222222-2222-2222-2222-222222222222",
+  "isAnonymous": true,
+  "requiresUniqueResponse": false,
+  "hasCaptcha": false,
+  "acceptingResponses": true,
+  "startDate": null,
+  "endDate": null,
+  "questions": [
+    {
+      "id": "rSYN01",
+      "title": "DATE REPORTED",
+      "type": "Question.DateTime",
+      "required": false,
+      "order": 1000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN02",
+      "title": "Restaurant Regional Organization",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 2000,
+      "choices": [
+        "North RRO",
+        "South RRO",
+        "VisMin+ RRO"
+      ],
+      "branchInfo": [
+        "rSYN03",
+        "rSYN04",
+        "rSYN05"
+      ]
+    },
+    {
+      "id": "rSYN03",
+      "title": "NORTH RRO PROFIT CENTER",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 3000,
+      "choices": [
+        "PC ALPHA",
+        "PC BRAVO"
+      ],
+      "branchInfo": [
+        "rSYN06",
+        "rSYN06"
+      ]
+    },
+    {
+      "id": "rSYN04",
+      "title": "SOUTH RRO PROFIT CENTER",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 4000,
+      "choices": [
+        "PC CHARLIE",
+        "PC DELTA"
+      ],
+      "branchInfo": [
+        "rSYN06",
+        "rSYN06"
+      ]
+    },
+    {
+      "id": "rSYN05",
+      "title": "VISMIN+ RRO PROFIT CENTER",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 5000,
+      "choices": [
+        "PC ECHO"
+      ],
+      "branchInfo": [
+        "rSYN06"
+      ]
+    },
+    {
+      "id": "rSYN06",
+      "title": "STORE NUMBER",
+      "type": "Question.TextField",
+      "required": true,
+      "order": 6000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN07",
+      "title": "STORE NAME",
+      "type": "Question.TextField",
+      "required": true,
+      "order": 7000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN08",
+      "title": "COLOR CODE OF THE INCIDENT",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 8000,
+      "choices": [
+        "CODE BLUE (HIGHLY CRITICAL)",
+        "CODE RED (HIGH RISK / IMMEDIATE ACTION)",
+        "CODE ORANGE (MEDIUM RISK)",
+        "CODE GREEN (LOW RISK)"
+      ],
+      "branchInfo": [
+        "rSYN09",
+        "rSYN10",
+        "rSYN11",
+        "rSYN12"
+      ]
+    },
+    {
+      "id": "rSYN09",
+      "title": "TYPE OF CODE BLUE SECURITY INCIDENTS (HIGHLY CRITICAL)",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 9000,
+      "choices": [
+        "Bomb Threat",
+        "Death of Employee / Customer"
+      ],
+      "branchInfo": [
+        "rSYN13",
+        "rSYN13"
+      ]
+    },
+    {
+      "id": "rSYN10",
+      "title": "TYPE OF CODE RED SECURITY/SAFETY  INCIDENTS (HIGH RISK)",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 10000,
+      "choices": [
+        "Defective CCTV System",
+        "Lost/damaged Lock and Keys *",
+        "Breakdown of Major Equipment",
+        "Loitering / Overstaying "
+      ],
+      "branchInfo": [
+        "rSYN13",
+        "rSYN13",
+        "rSYN13",
+        "rSYN13"
+      ]
+    },
+    {
+      "id": "rSYN11",
+      "title": "TYPE OF CODE ORANGE SECURITY/ SAFETY INCIDENTS (MEDIUM RISK)",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 11000,
+      "choices": [
+        "Fake Bill Detector ",
+        "Robbery"
+      ],
+      "branchInfo": [
+        "rSYN13",
+        "rSYN13"
+      ]
+    },
+    {
+      "id": "rSYN12",
+      "title": "TYPE OF CODE GREEN UIR (LOW RISK)",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 12000,
+      "choices": [
+        "Lost Item",
+        "Customer Complaint"
+      ],
+      "branchInfo": [
+        "rSYN13",
+        "rSYN13"
+      ]
+    },
+    {
+      "id": "rSYN13",
+      "title": "Who are the persons involved or Sino ang mga kasangkot?",
+      "type": "Question.TextField",
+      "required": true,
+      "order": 13000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN14",
+      "title": "When did it happened or Kailan nangyari ang insidente?",
+      "type": "Question.TextField",
+      "required": true,
+      "order": 14000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN15",
+      "title": "Where did it happen or Saan nangyari ang insidente",
+      "type": "Question.TextField",
+      "required": true,
+      "order": 15000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN16",
+      "title": "Why did it happen or bakit nangyari ang insidente",
+      "type": "Question.TextField",
+      "required": true,
+      "order": 16000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN17",
+      "title": "What happened or bakit nangyari?",
+      "type": "Question.TextField",
+      "required": true,
+      "order": 17000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN18",
+      "title": "How did it happen or paano nangyari?",
+      "type": "Question.TextField",
+      "required": true,
+      "order": 18000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN19",
+      "title": "NAME OF THE RESTAURANT GENERAL MANAGER",
+      "type": "Question.TextField",
+      "required": true,
+      "order": 19000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN20",
+      "title": "NAME OF THE STORE MANAGER OR SECURITY AGENCY REPORTING THIS INCIDENT",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 20000,
+      "choices": [
+        "EAGLEWATCH",
+        "OTHER SYNTHETIC AGENCY"
+      ],
+      "branchInfo": [
+        null,
+        null
+      ]
+    },
+    {
+      "id": "rSYN21",
+      "title": "REPORTED BY: (RANK OR POSITION AND NAME)",
+      "type": "Question.TextField",
+      "required": true,
+      "order": 21000,
+      "choices": [],
+      "branchInfo": []
+    },
+    {
+      "id": "rSYN22",
+      "title": "STATUS OF INCIDENT",
+      "type": "Question.Choice",
+      "required": true,
+      "order": 22000,
+      "choices": [
+        "FOR FOLLOW-UP",
+        "PROGRESS REPORT TO FOLLOW ",
+        "CASE CLOSED"
+      ],
+      "branchInfo": [
+        null,
+        null,
+        null
+      ]
+    }
+  ]
+}

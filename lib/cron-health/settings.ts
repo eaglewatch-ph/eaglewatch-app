@@ -1,0 +1,81 @@
+// Pure threshold parsers for cron-health alerting. No server-only deps so the
+// settings UI + tests can import them freely. Mirrors lib/ddo/settings.ts style.
+
+export const DEFAULT_STALE_HOURS = 30
+export const DEFAULT_FAIL_STREAK = 2
+/** Upper bound for a stale window (hours). Weekly jobs default to 192h (8 days)
+ *  so this must sit well above that; 400 ≈ 16 days of headroom. */
+export const MAX_STALE_HOURS = 400
+
+/** Coerce a raw app_settings value to a stale window in hours (1–400). The
+ *  fallback is the cron's registry default (cadence-aware), not the global. */
+export function parseStaleHours(raw: string | null | undefined, fallback: number = DEFAULT_STALE_HOURS): number {
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  const r = Math.round(n)
+  return r >= 1 && r <= MAX_STALE_HOURS ? r : fallback
+}
+
+/** Coerce a raw app_settings value to a consecutive-failure threshold (1–10). */
+export function parseFailStreak(raw: string | null | undefined, fallback: number = DEFAULT_FAIL_STREAK): number {
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  const r = Math.round(n)
+  return r >= 1 && r <= 10 ? r : fallback
+}
+
+export const DEFAULT_RETENTION_DAYS = 30
+export const MIN_RETENTION_DAYS = 8    // floor: must exceed the longest monitored cadence (weekly = 8d)
+export const MAX_RETENTION_DAYS = 365
+
+/** Coerce a raw app_settings value to the cron-run-history retention window in
+ *  days, clamped to [8, 365]. Mirrors the SQL clamp in prune_cron_run_details(). */
+export function parseRetentionDays(raw: string | null | undefined, fallback: number = DEFAULT_RETENTION_DAYS): number {
+  if (raw == null || raw === '') return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  const r = Math.round(n)
+  if (r < MIN_RETENTION_DAYS) return MIN_RETENTION_DAYS
+  if (r > MAX_RETENTION_DAYS) return MAX_RETENTION_DAYS
+  return r
+}
+
+export const MAX_SNOOZE_HOURS = 168 // one week
+
+/** True when a stored snooze-until ISO timestamp is strictly in the future.
+ *  Blank / absent / unparseable / past ⇒ not snoozed (fail-open to alerting). */
+export function isSnoozedUntil(raw: string | null | undefined, nowMs: number): boolean {
+  if (!raw) return false
+  const t = Date.parse(raw)
+  return Number.isFinite(t) && t > nowMs
+}
+
+/** Clamp a requested snooze duration to 1–168h. 0 / negative / non-finite ⇒
+ *  null, which callers treat as "clear the snooze". */
+export function parseSnoozeHours(n: number): number | null {
+  if (!Number.isFinite(n)) return null
+  const r = Math.round(n)
+  if (r < 1) return null
+  return Math.min(r, MAX_SNOOZE_HOURS)
+}
+
+/** Global (NOT per-cron) escalation window: an unacknowledged cron.health_alert
+ *  inbox row older than this many hours triggers ONE cron.health_escalation.
+ *  Kill switch = the escalation kind's registry `enabled` flag, not this value. */
+export const ESCALATION_HOURS_KEY = 'cron.health.escalation_hours'
+export const DEFAULT_ESCALATION_HOURS = 6
+export const MIN_ESCALATION_HOURS = 1
+export const MAX_ESCALATION_HOURS = 168 // one week
+
+/** Coerce a raw app_settings value to the escalation window in hours,
+ *  clamped to [1, 168]. Blank/absent/garbage ⇒ fallback (mirrors
+ *  parseRetentionDays, its UI sibling field). */
+export function parseEscalationHours(raw: string | null | undefined, fallback: number = DEFAULT_ESCALATION_HOURS): number {
+  if (raw == null || raw === '') return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  const r = Math.round(n)
+  if (r < MIN_ESCALATION_HOURS) return MIN_ESCALATION_HOURS
+  if (r > MAX_ESCALATION_HOURS) return MAX_ESCALATION_HOURS
+  return r
+}

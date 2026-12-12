@@ -1,0 +1,53 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+// geocodeEmployees awaits a lookup and then writes the pin. If the address changed while the lookup was in flight (the
+// address decision NULLs the pin when street/barangay/city change), the write must match zero rows instead of restoring
+// the old pin. The fake table applies the UPDATE's filters to its one row, like Postgres would.
+const mocks = vi.hoisted(() => ({ geocodeQuery: vi.fn() }))
+vi.mock('@/lib/detachments/geocode', () => ({ geocodeQuery: mocks.geocodeQuery }))
+
+import { geocodeEmployees } from './geocode-employee'
+
+type Row = Record<string, unknown>
+function fakeClient(row: Row) {
+  return {
+    from: () => ({
+      update: (patch: Row) => {
+        const filters: Array<[string, unknown]> = []
+        const q: any = {
+          eq: (c: string, v: unknown) => { filters.push([c, v]); return q },
+          is: (c: string, v: unknown) => { filters.push([c, v]); return q },
+          then: (resolve: (r: { error: null }) => unknown) => {
+            if (filters.every(([c, v]) => (v === null ? row[c] == null : row[c] === v))) Object.assign(row, patch)
+            return resolve({ error: null })
+          },
+        }
+        return q
+      },
+    }),
+  }
+}
+
+const geocoded = { id: 'e1', street: '1 Sample St', barangay: 'Brgy Test', city: null as string | null }
+
+beforeEach(() => {
+  mocks.geocodeQuery.mockReset()
+  mocks.geocodeQuery.mockResolvedValue({ precision: 'rooftop', lat: 14.5, lng: 121 })
+})
+
+describe('geocodeEmployees write', () => {
+  it('writes the pin while the geocoded address is still the saved one (null city matches NULL)', async () => {
+    const row: Row = { id: 'e1', street: '1 Sample St', barangay: 'Brgy Test', city: null, latitude: null }
+    const res = await geocodeEmployees(fakeClient(row), [geocoded], 5)
+    expect(res.geocoded).toBe(1)
+    expect(row.latitude).toBe(14.5)
+  })
+
+  it('does not restore the old pin when the address changed during the lookup', async () => {
+    // The decision cleared the pin and saved a new street while the lookup for the old one was in flight.
+    const row: Row = { id: 'e1', street: '9 New St', barangay: 'Brgy Test', city: null, latitude: null, geocode_precision: null }
+    await geocodeEmployees(fakeClient(row), [geocoded], 5)
+    expect(row.latitude).toBeNull()
+    expect(row.geocode_precision).toBeNull()
+  })
+})

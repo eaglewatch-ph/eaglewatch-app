@@ -1,0 +1,62 @@
+'use client'
+import { useState } from 'react'
+
+export function Positive({ ready }: { ready: boolean }) {
+  const [, setError] = useState('')
+  async function run() {
+    try {
+      await go()
+    } catch (e) {
+      // R1 — single line
+      setError(e instanceof Error && e.message ? e.message : 'Failed')
+      // R1 — wrapped over several lines, with a comment inside the condition
+      const wrapped =
+        e instanceof Error &&
+        // the guard that makes it look careful
+        e.message
+          ? e.message
+          : 'Failed'
+      // R1 — an extra conjunct
+      const three = ready && e instanceof Error && e.message ? e.message : 'x'
+      // R1B — no `&&`
+      const bare = e instanceof Error ? e.message : String(e)
+      // R1B — wrapped
+      const bareWrapped = e instanceof Error
+        ? e.message
+        : 'Failed'
+      // R2 — direct
+      toast.error(e.message)
+      // R2 — wrapped, with ?. and a ?? fallback
+      setError(
+        e?.message ??
+          'Failed',
+      )
+      // R2 — an inline block comment between the paren and the argument
+      setMessage(/* the raw text */ e.message)
+      // R2 — a template span
+      toast.error(`Could not save: ${e.message}`)
+      // R2 — toast options
+      toast.error('Could not save', { description: e.message })
+    }
+    // R2 — a promise .catch callback binding
+    go().catch((err) => setError(err.message || 'Failed'))
+  }
+  return null
+}
+
+// R16 (appended after the original fixture so the line numbers above stay put): an instanceof-narrowed sink counts like a catch binding.
+export function PositiveNarrowed() {
+  const [, setError] = useState('')
+  function narrowed(x: unknown) {
+    // R2 — `if (<id> instanceof Error) <sink>(<id>.message)`
+    if (x instanceof Error) setError(x.message)
+    // R2 — block form, wrapped, with a ?? fallback
+    if (x instanceof Error) {
+      toast.error(
+        x.message ??
+          'Failed',
+      )
+    }
+  }
+  return null
+}

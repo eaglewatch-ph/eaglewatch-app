@@ -1,0 +1,44 @@
+{
+  "about": "Explained differences between PRODUCTION and a from-zero replay. kind: prod-only (exists only on prod) | replay-only (only in the replay) | differs (same identity, different text). Every entry needs a reason AND pins the exact accepted definition(s): prod (prod-only, differs) and replay (replay-only, differs), each a full policy object as in policies.snapshot.json. Any later change to a pinned definition fails; a stale entry fails the weekly job.",
+  "entries": [
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "photos: owner or higher read",
+      "kind": "prod-only",
+      "reason": "Hand-created on prod in the Supabase SQL editor (plan docs/superpowers/plans/2026-04-14-eaglewatch-reports-3.md, Task 2 Step 2; no migration ever created it), then wrapped with is_active_user() on prod by the generator in 20260604143000_rls_p4_storage.sql (its pg_policies loop). The replay has no such name: 000_bootstrap_out_of_band.sql recreates the photos bucket for e2e/CI under different policy names (see the replay-only entry photos_public_select).",
+      "prod": {
+        "schema": "storage",
+        "table": "objects",
+        "name": "photos: owner or higher read",
+        "cmd": "SELECT",
+        "permissive": "PERMISSIVE",
+        "roles": [
+          "authenticated"
+        ],
+        "using": "(( SELECT is_active_user() AS is_active_user) AND ((bucket_id = 'photos'::text) AND (((auth.uid())::text = (storage.foldername(name))[1]) OR (( SELECT profiles.roles\n   FROM profiles\n  WHERE (profiles.id = auth.uid())) && ARRAY['admin'::text, 'supervisor'::text, 'sa'::text]))))",
+        "check": null
+      }
+    },
+    {
+      "schema": "storage",
+      "table": "objects",
+      "name": "photos_public_select",
+      "kind": "replay-only",
+      "reason": "Exists only in the replay: 000_bootstrap_out_of_band.sql (added in #186) recreates the public photos bucket for e2e/CI with these names; prod holds the hand-created \"photos: owner or higher read\" instead, and no policy of this name (its hand-made insert policy \"photos: authenticated upload\" is dropped by 20261019122000, which creates photos_authenticated_insert and photos_thumb_insert on prod too, so those two are no longer a difference). Prod bucket photos is public=true, so public reads work there without a SELECT policy.",
+      "replay": {
+        "schema": "storage",
+        "table": "objects",
+        "name": "photos_public_select",
+        "cmd": "SELECT",
+        "permissive": "PERMISSIVE",
+        "roles": [
+          "anon",
+          "authenticated"
+        ],
+        "using": "(bucket_id = 'photos'::text)",
+        "check": null
+      }
+    }
+  ]
+}

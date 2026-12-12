@@ -1,0 +1,509 @@
+name: Migration replay
+
+# Replays EVERY migration from zero onto a throwaway local Supabase, on any PR
+# that touches supabase/migrations/**.
+#
+# Why this exists separately from e2e.yml: the full Playwright suite runs only nightly on
+# main, once per `run-e2e` opt-in on a PR, and in the merge queue for labelled members, so
+# a migration that cannot replay can land green and only fail AFTER the merge — which
+# is exactly how main went down in #735, #751 and once before. Each time the failure was in the replay step, never
+# in a spec. So this job is the replay and nothing else: no `npm ci`, no browsers,
+# no dev server, no seed. ~3-5 runner-minutes instead of the suite's ~15-18, which
+# is what makes it affordable to run automatically on every migration PR.
+#
+# scripts/check-migration-replay-guard.mjs (in static-guards.yml, ~20s) catches
+# the KNOWN shape of that failure statically. This catches the rest — a migration
+# that assumes state an earlier one did not create, a view whose column list moved
+# under it, an out-of-band object that was never captured in a file. Cheap static
+# check first, real replay second.
+
+on:
+  pull_request:
+    # DRAFT PRs ARE SKIPPED (changed 2026-09-15) — the same contract as
+    # checks.yml: a full replay (~3 min) on every push to a draft bought a
+    # verdict nobody was waiting on yet (67 runs / 203 billed minutes in the
+    # week of 2026-09-08, most of them on drafts). `ready_for_review` is NOT in
+    # GitHub's default type list, so it is spelled out: without it a PR opened
+    # as a draft would never get its first replay — the draft-skip `if:`
+    # swallows `opened`, and `synchronize` only fires on a later push.
+    # `npm run merge` marks a draft ready itself and then waits for this job.
+    # `converted_to_draft` (2026-11) starts nothing (the draft-skip `if:`s swallow it) but shares
+    # the PR's concurrency group below, so converting to draft cancels a running replay.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/config.toml'
+      - '.github/workflows/migration-replay.yml'
+      - 'scripts/check-relation-grants.mjs'
+      - 'scripts/lib/relation-grant-invariant.mjs'
+      - 'scripts/check-placeholder-history.mjs'
+      - 'scripts/lib/placeholder-history-invariant.mjs'
+      - 'lib/dmc/placeholder-history-inventory.json'
+      - 'scripts/check-orphan-photo-refs.mjs'
+      - 'scripts/lib/orphan-photo-ref-invariant.mjs'
+      - 'lib/storage/orphan-photo-ref-inventory.json'
+      - 'scripts/check-ai-grammar-read-all.mjs'
+      - 'scripts/lib/ai-grammar-read-all-invariant.mjs'
+      - 'scripts/verify-sql-arms.mjs'
+      - 'scripts/lib/sql-arms-containers.mjs'
+      - 'scripts/lib/sql-arms-attempts.mjs'
+      - 'scripts/lib/sql-arms-exec.mjs'
+      - 'scripts/lib/sql-arms-run-all.mjs'
+      - 'scripts/lib/sql-arms-sentinel.mjs'
+      - 'scripts/lib/sql-arms-shard.mjs'
+      # the machine-wide slot queue `--all` takes first, and the lock library it is built on
+      - 'scripts/lib/sql-arms-slots.mjs'
+      - 'scripts/pipeline/lib/locks.mjs'
+      # the frozen-proof registry and skip rule the runner imports (`--skip-frozen`)
+      - 'scripts/lib/sql-arms-frozen.mjs'
+      # the local result cache (docs/superpowers/specs/2026-10-16-sql-arms-local-cache-design.md): CACHE_SHARED_INPUTS
+      - 'scripts/lib/sql-arms-cache.mjs'
+      - 'scripts/lib/sql-arms-trace-child.mjs'
+      - 'scripts/lib/sql-arms-completeness.mjs'
+      - 'scripts/lib/sql-arms-step.mjs'
+      - 'scripts/verify-sql-arms-cached.mjs'
+      - 'scripts/sql-arms/**'
+      # pgTAP files — the `pgTAP (supabase test db)` step below executes them, so
+      # a PR that only adds or edits one must still run the replay (2026-10-06).
+      - 'supabase/tests/**'
+      # Test INPUT: two SQL arms read docs/audits/…/ci-catalog.json, so a PR that
+      # changes only that file must still run them (2026-10-07).
+      - 'docs/audits/**'
+      # Test INPUTS and RUNNER of the SQL arms job (2026-10-13). Local verify skips its
+      # `sql-arms` step when none of these changed (scripts/lib/sql-arms-deps.mjs), so
+      # CI must run on every one of them — the list here, both lists in
+      # scripts/lib/expected-checks.mjs and SQL_ARMS_DEP_GLOBS must agree
+      # (scripts/__tests__/sql-arms-deps-ci-coverage.test.ts fails when they drift).
+      - 'scripts/lib/sql-arms-deps.mjs'
+      # the CI pass lookup (the shard job below): a change to the skip rule runs the arms for real
+      - 'scripts/sql-arms-ci-pass-key.mjs'
+      - 'scripts/lib/store-groups-sql-fixture.mjs'
+      - 'lib/movements/status-transitions.ts'
+      - 'lib/option-lists/normalisation-cases.json'
+      - 'lib/movements/attachment-ref.fixture.json'
+      - '__tests__/fixtures/sa-corrections/golden.json'
+      # Test input, NOT documentation: an operational rollback script (referenced by
+      # migration 20261006170100 and the owner runbook) that a SQL arm loads. It stays
+      # under docs/superpowers/specs/ because that is where the runbook points.
+      - 'docs/superpowers/specs/2026-10-02-store-group-names-rollback.sql'
+      - 'docs/rls/**'
+      # Executable runbook SQL: a SQL arm runs the PR 1 restore file (2026-10-12).
+      - 'docs/runbooks/*.sql'
+      - 'scripts/snapshot-policies.mjs'
+      - 'scripts/audit-rls-admin-tier.mjs'
+      - 'scripts/lib/catalog-query.mjs'
+      - 'scripts/lib/policy-snapshot.mjs'
+      - 'scripts/lib/admin-tier-matchers.mjs'
+      - 'scripts/lib/admin-tier-contract.mjs'
+      - 'scripts/rls-admin-tier/**'
+      - 'scripts/lib/rls-differential.mjs'
+  # NO PUSH TRIGGER (removed 2026-11-11; it ran on every merge to main touching the paths above since 2026-10-14).
+  # The merge queue (queue-gate.yml, calls this workflow via workflow_call) replays and runs the SQL arms on the
+  # exact tree that lands, so the post-merge push run re-tested a tree already proven — ~3-5 billed minutes plus
+  # the six SQL-arms shards per merge, for a verdict that could not differ. What the push run also caught — a
+  # sibling PR merged first, or the local verify having skipped sql-arms — is exactly what the queue's run on top
+  # of main now covers. The weekly schedule below stays as the backstop for drift no tree check sees.
+  # IF THE MERGE QUEUE IS TURNED OFF, restore `push: branches: [main]` with the path list above (and the
+  # e2e.yml `synchronize` arm): see .github/workflows/README.md → Merge queue → "On, off and rollback".
+  # Weekly backstop on main (2026-10-13): the local verify may skip the arms when a PR
+  # touched none of their inputs, and neither Docker image drift nor a runner/node
+  # change is a repo path — so both jobs re-run once a week against main. Monday 03:45
+  # UTC = 11:45 PHT, a working hour (a failure is seen that morning), and clear of
+  # definer-drift (Mon 02:15 UTC) and the nightlies (17:30-19:17 UTC).
+  schedule:
+    - cron: '45 3 * * 1'
+  workflow_dispatch:
+  # CALLED by queue-gate.yml (merge queue, 2026-11) with the sha to test; never triggered by an event of its own on a queue
+  # commit. A called workflow sees the CALLER's event, so on `merge_group` every `github.event_name != 'pull_request'`
+  # condition below already holds. `sha` is the commit the code under test is built from (execution checkouts take it);
+  # `tested_sha` reports back what the replay actually checked out, so Queue gate can refuse a mismatch.
+  workflow_call:
+    inputs:
+      sha:
+        description: 'The commit to replay and run the SQL arms on'
+        type: string
+        required: true
+    outputs:
+      tested_sha:
+        description: 'The sha the replay job checked out'
+        value: ${{ jobs.replay.outputs.tested_sha }}
+
+# A PR that pushes three times in a row only needs the last replay. Only a pull_request run cancels its
+# predecessor: the weekly backstop and a dispatch on a ref share one group (the ref), and a dispatch must never kill
+# the backstop's verdict (a cancelled run is neither failure nor success, so it would
+# neither file nor close the broken-main issue). `converted_to_draft` (2026-11) is a pull_request event in
+# the PR's group, so it cancels a running replay; its own jobs skip.
+concurrency:
+  # The first segment keeps an ACCEPTANCE run (queue-gate-acceptance.yml, labelled `queue-acceptance`) out of the PR's real
+  # group, so it can neither cancel nor be cancelled by the registered `Replay from zero` run.
+  group: migration-replay-${{ github.event.label.name == 'queue-acceptance' && 'acceptance-' || '' }}${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  replay:
+    name: Replay from zero
+    # Skip drafts. Written as a disjunction rather than `draft == false`
+    # because GitHub's expression coercion makes `null == false` TRUE, which
+    # would skip every workflow_dispatch run.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # Managed runner when vars.CI_RUNNER_DB is set (Ubicloud), else GitHub-hosted.
+    # See README.md → Runners; switch with `npm run ci:runner`.
+    runs-on: ${{ vars.CI_RUNNER_DB || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      tested_sha: ${{ steps.tested.outputs.sha }}
+    steps:
+      # EXECUTION: builds the schema under test. `inputs.sha` is empty outside workflow_call, so every existing trigger
+      # keeps the default checkout (the PR's merge ref) exactly as before.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Record the tested sha
+        id: tested
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          # PINNED, and must stay in lockstep with .github/workflows/e2e.yml:
+          # v2.106.0 (2026-06-11) broke replay-from-zero — `db reset` came up with
+          # missing grants. v2.105.0 was the stable until 2026-10-08, then v2.118.0
+          # (proved by a full e2e replay run). When bumping: change ALL three
+          # workflows (e2e.yml, tap-target-measure.yml) deliberately and watch one run.
+          # Bumped to v3.1.0 on 2026-11-20 with the config.toml v3 key renames (v2 can't
+          # read auth.email.enabled); proof = migration-replay green + one full labelled
+          # run-e2e run.
+          version: 3.1.0
+
+      - name: Start local Supabase + replay migrations from zero
+        run: |
+          # Same service exclusions as the e2e job, so the two agree on what a
+          # clean replay means.
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+          supabase db reset
+
+      # The one place a CATALOG-STATE invariant can be asserted over the WHOLE
+      # history. A DO block inside a migration can only judge the state at its own
+      # position, so migration N+1 can re-open what migration N asserted shut; this
+      # runs after every file has replayed, over the composed result. It self-tests
+      # first (manufactures each violation shape in a rolled-back transaction and
+      # requires the query to catch it), because a catalog query that has gone blind
+      # reports a clean run exactly like a compliant database.
+      - name: Relation-grant invariant
+        id: relation-grants
+        run: node scripts/check-relation-grants.mjs --docker
+
+      - name: Policy snapshot
+        # Fails when the replayed policy catalog (public + storage) differs from
+        # docs/rls/policies.snapshot.json. A PR that changes policies regenerates it:
+        #   npm run snapshot:policies   (docs/rls/README.md)
+        run: node scripts/snapshot-policies.mjs --check --docker
+
+      - name: AI grammar read-all helper vs RLS
+        # public.ai_grammar_viewer_reads_all() (#1650) copies the read-all arm of "guard_uirs: read scoped" and
+        # "sa_critical_incidents: read own or higher". Pins both policies' complete definitions, no other SELECT
+        # policy, no RESTRICTIVE SELECT/ALL policy and the helper body over the composed replay; self-tests first
+        # (tightened policy, changed roles, RESTRICTIVE ALL/SELECT, edited helper). Revisit the helper on any failure.
+        run: node scripts/check-ai-grammar-read-all.mjs --docker
+
+      - name: Admin-tier ratchet and helper contract
+        # Legacy 'admin'-gated policies vs docs/rls/admin-tier-baseline.json (by identity), the
+        # is_admin_tier()/is_admin()/is_admin_or_supervisor() contract, a forced-generic-plan cross-user
+        # probe, and self-tests that prove each check bites. docs/rls/README.md.
+        run: node scripts/audit-rls-admin-tier.mjs --docker
+
+      # When the relation-grant step above is red (its own outcome, not a later step), print every finding
+      # one per line so the fix starts from a list rather than a second round-trip. Purely a diagnostic —
+      # there is no baseline file to paste it into since 20260910100000 closed the last legacy class; a
+      # finding here is a real one and belongs in a REVOKE migration.
+      - name: Relation-grant findings (diagnostic, on failure only)
+        if: ${{ always() && steps.relation-grants.outcome == 'failure' }}
+        run: node scripts/check-relation-grants.mjs --docker --print-findings
+
+      # Every FK into employees must be classified in the DMC placeholder-history inventory: a new
+      # guard-keyed FK left out would let addFreeTextGuardToDmc reuse a placeholder that has history.
+      # Self-tests first (plants a new FK and drops two listed ones in rolled-back transactions).
+      - name: Placeholder-history inventory
+        run: node scripts/check-placeholder-history.mjs --docker
+
+      # Every column that could hold a photos-bucket reference must be read by get_orphan_storage_paths() or
+      # listed in lib/storage/orphan-photo-ref-inventory.json with a reason: the nightly cleanup cron permanently
+      # deletes any photos-bucket object that function does not see referenced (four arrival photos on 2026-10-09).
+      # Self-tests first (plants a new column, a rename, a deleted function arm and a dropped skipped column in
+      # rolled-back transactions).
+      - name: Orphan-photo reference inventory
+        run: node scripts/check-orphan-photo-refs.mjs --docker
+      # pgTAP (added 2026-10-06, autonomous-pipeline onboarding): the database-level
+      # allow/deny tests under supabase/tests/*.test.sql — what each role may and
+      # may NOT do, run as that role against the freshly replayed schema. It sits
+      # HERE, after the full replay and the catalog-state invariant, rather than in
+      # its own job because it needs exactly what this job already paid for: a
+      # running local stack with every migration applied (a second job would boot
+      # and replay the whole history again for ~3 billed minutes to run seconds of
+      # SQL). It stays in this workflow's `paths:`-filtered, draft-skipping,
+      # NOT-branch-protection-required world: a migration is what these tests are
+      # about, and the registry (scripts/lib/expected-checks.mjs) obliges "Replay
+      # from zero" on supabase/tests/** too, so an edit to a test cannot merge
+      # without the replay that runs it. `supabase test db` exits non-zero on a
+      # failed assertion. What it does with an EMPTY suite is CLI-version behaviour
+      # this workflow does not rely on: a deleted test file is the pipeline's Test
+      # integrity status's business, not this step's.
+      - name: pgTAP (supabase test db)
+        run: supabase test db
+
+      - name: Migration ledger
+        run: supabase migration list
+
+  # A SECOND job, deliberately not a step of the replay above.
+  #
+  # WHAT IT IS. scripts/sql-arms/*.mjs run one migration's SQL against a
+  # throwaway Postgres several times, from deliberately different STARTING
+  # states, and assert what each run does — including controls that must FAIL.
+  # Replay-from-zero can express exactly one starting state and cannot say
+  # "and this control still catches the sabotage". The two answer different
+  # questions; neither replaces the other. See scripts/verify-sql-arms.mjs.
+  #
+  # WHY IT RAN NOWHERE UNTIL NOW. `npm run verify:sql-arms` existed in
+  # package.json and was named by no workflow, so eleven specs — every SQL
+  # proof this repo has — only ever ran when an author typed the command. A
+  # proof that is not re-executed proves whatever it proved on the day it was
+  # written; the class of failure it is here to catch is an OLD spec silently
+  # going stale (a renamed migration behind a `payloadFrom`, a fixture that no
+  # longer matches its schema), which by definition nobody is looking at.
+  # That is the same hole as the Vitest gap — see scripts/check-expected-checks.mjs.
+  #
+  # WHY A SEPARATE JOB. It shares this workflow's TRIGGER (a PR that touches
+  # migrations) but none of its setup: no Supabase CLI, no `supabase start`,
+  # no `npm ci` — the specs and the harness import node builtins only. Run as
+  # a step it would queue behind a ~3-minute replay and contend with the
+  # running Supabase stack for the same Docker daemon; as a job it runs in
+  # parallel for ~2 minutes of its own. It is registered in
+  # scripts/lib/expected-checks.mjs under the name below — rename the job and
+  # `npm run lint:checks` reds until the registration follows.
+  #
+  # SHARDED 2026-10-14 (three shards; six since 2026-12-04, #3009): 62 specs were ~26 min serial against the 35-min cap, so `--all` is split into
+  # six parallel jobs (this one, a matrix) and `sql-arms` below is the single aggregate check the
+  # merge gate requires. The split is scripts/lib/sql-arms-shard.mjs: a deterministic greedy partition
+  # by measured spec time (~17.5 min each). Every spec lands in exactly one shard, so a stale weight
+  # unbalances the shards but can never drop a spec.
+  # PASS LOOKUP, part 1 (pull_request only): may a shard skip because it already passed on byte-identical inputs in this PR?
+  # scripts/sql-arms-ci-pass-key.mjs --find asks the GitHub API for an earlier green `SQL arms (shard i/6)` job of this PR that
+  # really ran the arms, whose first logged digest equals this checkout's and whose head carried this workflow, the key
+  # script and the dependency list byte-identical; it prints `digest` and `hit_<i>` per shard. The proof is GitHub's own
+  # run/job/log record, never an Actions-cache entry (any code a PR runs can read the runner's cache token and forge a key,
+  # letting a required check pass unrun). Hosted because the lookup needs `actions: read` and a managed runner may not get
+  # more than the permission ceiling (lint:runner-policy). Any doubt is a miss (exit 0, hit false). schedule,
+  # workflow_dispatch and workflow_call (the merge queue) never run it, so main still re-proves everything. Revocation switch:
+  # vars.SQLARMS_PASS_LOOKUP = 'off'. The branch name reaches the script as the runner's own GITHUB_HEAD_REF.
+  sql-arms-pass:
+    name: SQL arms pass lookup
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && vars.SQLARMS_PASS_LOOKUP != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      digest: ${{ steps.find.outputs.digest }}
+      hit_1: ${{ steps.find.outputs.hit_1 }}
+      hit_2: ${{ steps.find.outputs.hit_2 }}
+      hit_3: ${{ steps.find.outputs.hit_3 }}
+      hit_4: ${{ steps.find.outputs.hit_4 }}
+      hit_5: ${{ steps.find.outputs.hit_5 }}
+      hit_6: ${{ steps.find.outputs.hit_6 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          check-latest: true
+      - name: Find earlier green shards on the same inputs
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHARDS: 6
+          RUNNER: ${{ vars.CI_RUNNER_DB || 'ubuntu-latest' }}
+          # the shards run every spec when SQLARMS_SKIP_FROZEN is off, so then only a full-run proof counts (the switch is outside the digest)
+          FULL_ONLY: ${{ vars.SQLARMS_SKIP_FROZEN == 'off' }}
+        run: node scripts/sql-arms-ci-pass-key.mjs --find >> "$GITHUB_OUTPUT"
+
+  sql-arms-shard:
+    name: SQL arms (shard ${{ matrix.shard }}/6)
+    # fail-fast off: a red shard must not cancel the others — one run then names every failing spec.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    # Same draft-skip disjunction as the replay job, and for the same reason:
+    # `null == false` is TRUE under GitHub's expression coercion, which would
+    # skip every workflow_dispatch run.
+    # `!cancelled()`: the lookup job it needs is skipped on every non-PR event (and with the switch off), and a skipped need
+    # would otherwise skip the shards too; a FAILED lookup means only "no proof", so the shards still run in full.
+    needs: sql-arms-pass
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    # Managed runner when vars.CI_RUNNER_DB is set (Ubicloud), else GitHub-hosted.
+    # See README.md → Runners; switch with `npm run ci:runner`.
+    runs-on: ${{ vars.CI_RUNNER_DB || 'ubuntu-latest' }}
+    # Measured 2026-10-13 (52 specs): ~14 min to reach 20261010100100 (213 s alone),
+    # ~16-17 min for the full set — 15 cut the run mid-spec with every spec green.
+    # 2026-10-14 (#1491, 60 specs): 25 cut the run at ~22 min of specs with the B1 differential
+    # (~3 min) still to go, every spec green — raised to 35.
+    # 2026-10-14: 34m50s measured on #1491 (a full run, 35 was 10 s from the cut) — raised to 45. Then (same day,
+    # 62 specs, ~26 min serial) sharded in three, ~8.5 min of specs each, so 45 is per shard with ~5x headroom; raise
+    # the shard count (matrix + the `/6` below) before a shard's total nears it.
+    # On a PR the frozen-proof registry
+    # (scripts/lib/sql-arms-frozen.mjs) also skips the proofs whose inputs did not change; the split is over EVERY
+    # spec, so a skip only shortens its own shard. The Monday schedule, workflow_dispatch and the merge queue run everything.
+    # 2026-12-04: 173 specs ~104 min serial, the three shards hit 27-44 min (#3009) → six shards of ~17.5 min; keep 45.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      # EXECUTION: the arms run against this tree (`inputs.sha` is empty outside workflow_call: default checkout).
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+          # 2: the PR run checks out GitHub's test-merge commit (refs/pull/N/merge), whose first parent is the base
+          # branch tip it was merged onto. Depth 2 fetches the merge commit and both parents, so `HEAD^1` resolves and
+          # `git diff HEAD^1` is exactly the PR's changes as merged. It does not change the "HEAD is now at <sha>
+          # Merge <head> into <base>" line the merge gate reads (scripts/lib/merge-freshness.mjs).
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          check-latest: true
+      # --all runs EVERY spec, not only the ones this PR touched. Re-running a
+      # spec whose migration nobody edited is the entire point. It refuses to
+      # exit 0 on an empty spec directory, because a glob that matches nothing
+      # is indistinguishable in a log from every spec passing.
+      # Called directly, not through `npm run verify:sql-arms:all` (which stays as an
+      # alias): the runner imports node builtins only, so package.json and the lockfile
+      # are deliberately NOT inputs of this job — see scripts/lib/sql-arms-deps.mjs.
+      #
+      # TWO steps, one per mode, so the step name in the UI says which ran. Frozen proofs (differential specs of a batch
+      # already on prod, whose inputs have not changed) are skipped ONLY on pull_request events, and only while the repo
+      # variable SQLARMS_SKIP_FROZEN is not 'off' (the revocation switch: set it to 'off' and every PR runs everything
+      # again, no code change). The skip is fail-closed in the runner: an unresolvable base, a git error or an empty
+      # change list runs every spec. schedule, workflow_dispatch and workflow_call (merge queue) always run plain --all. Both conditions use
+      # only github.event_name and vars.*, never untrusted input.
+      # PASS LOOKUP, part 2 (part 1 is the `sql-arms-pass` job above): print this job's digest as its FIRST own log line, the
+      # proof a later run's lookup reads, then skip the arms only when the lookup found a proof for this shard AND its digest
+      # equals ours (a Node or checkout difference between the two jobs is a miss; both jobs set check-latest, so a
+      # cached-patch difference between the hosted and Ubicloud images no longer forces one, but a Node release landing
+      # between the two jobs still can: a safe miss). Runs on every event; only a
+      # pull_request lookup can say hit. Values reach the shell through env, never interpolated into the script.
+      - name: SQL arms pass key
+        id: key
+        run: node scripts/sql-arms-ci-pass-key.mjs --print >> "$GITHUB_OUTPUT"
+      - name: SQL arms pass verdict
+        id: pass
+        env:
+          LOOKUP_HIT: ${{ needs.sql-arms-pass.outputs[format('hit_{0}', matrix.shard)] }}
+          LOOKUP_DIGEST: ${{ needs.sql-arms-pass.outputs.digest }}
+          OWN_DIGEST: ${{ steps.key.outputs.digest }}
+        run: |
+          if [ "$LOOKUP_HIT" = true ] && [ -n "$OWN_DIGEST" ] && [ "$LOOKUP_DIGEST" = "$OWN_DIGEST" ]; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Skipped — this shard already passed on identical inputs
+        if: steps.pass.outputs.hit == 'true'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          echo "SQL arms shard $SHARD/6 already passed in this PR on byte-identical inputs (proof in the step above), so it is not re-run."
+          echo "To re-run everything, set the repo variable SQLARMS_PASS_LOOKUP to off."
+      - name: SQL arms (this shard's specs, frozen proofs skipped when unchanged)
+        if: github.event_name == 'pull_request' && vars.SQLARMS_SKIP_FROZEN != 'off' && steps.pass.outputs.hit != 'true'
+        run: node scripts/verify-sql-arms.mjs --all --shard ${{ matrix.shard }}/6 --skip-frozen --base HEAD^1
+      - name: SQL arms (this shard's specs, nothing skipped)
+        if: (github.event_name != 'pull_request' || vars.SQLARMS_SKIP_FROZEN == 'off') && steps.pass.outputs.hit != 'true'
+        run: node scripts/verify-sql-arms.mjs --all --shard ${{ matrix.shard }}/6
+
+  # The one required check. "SQL arms" is the name expected-checks.mjs obliges (and branch protection
+  # names); the six shard jobs above are excused there as covered by this one. `always()` so it still
+  # runs, and fails, when a shard fails or is cancelled (a skipped aggregator would read as "not run");
+  # on a draft PR the shards are skipped, so this is skipped too — the same draft contract as before.
+  sql-arms:
+    name: SQL arms
+    needs: sql-arms-shard
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    # Hosted, not CI_RUNNER_DB/LIGHT: a ~10 s step must not queue for a managed runner (same as `clear`).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # Not for the files: the merge gate's freshness check reads THIS job's checkout line ("HEAD is now at … Merge
+      # <head> into <base>", scripts/lib/merge-freshness.mjs) to learn which main the required "SQL arms" tested. On a
+      # pull_request every job of the run checks out the same github.sha, so it names the merge the shards ran on.
+      # Same pattern as the WebKit reporter job in datetime-webkit.yml.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Every shard passed
+        env:
+          SHARDS: ${{ needs.sql-arms-shard.result }}
+        run: |
+          echo "SQL arms shards: $SHARDS"
+          test "$SHARDS" = success
+
+  # Broken-main tripwire (weekly backstop 2026-10-13; its push-to-main arm was removed 2026-11-11 with the push
+  # trigger). On a PR these two jobs are advisory and the PR shows the red X; the Monday schedule run has no PR
+  # and nobody watching the Actions tab (the schedule exists precisely to catch drift no path filter sees: Docker
+  # image, runner, node) — so a failure there must file an issue or it is never read. A merge that lands red is
+  # stopped earlier, by the merge queue's run of this workflow on the tree that lands.
+  # Same pattern as static-guards.yml: "not a PR, and on main" (the schedule, or a
+  # dispatch ON main), so a dispatch on a branch cannot file or close the issue, a queue run (ref is the
+  # merge-group ref, not main) never reaches it, and a
+  # PR run never reaches it. It never runs on a PR, so it is not a check a PR is
+  # obliged to report (and is deliberately not in scripts/lib/expected-checks.mjs).
+  # Named jobs, not bare failure(): either job failing counts, a skipped (draft) job
+  # does not. Its own label, so this thread never merges with another workflow's.
+  tripwire:
+    needs: [replay, sql-arms]
+    # !cancelled(), not always(): a superseded/cancelled run makes the always() `sql-arms` aggregator fail on its cancelled shards, which would file a false broken-main issue.
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      && (needs.replay.result == 'failure' || needs.sql-arms.result == 'failure')
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: broken-main:migration-replay
+      summary: 'main is red: Migration replay (Replay from zero / SQL arms) failing'
+      detail: 'The weekly backstop run of `migration-replay.yml` failed on `main`. Open the run log below: "Replay from zero" re-applies every migration onto a fresh local Supabase, "SQL arms" re-runs every spec in `scripts/sql-arms/`. With no migration or spec change behind a weekly run, suspect drift in the Docker image, the runner or node first.'
+
+  # Green half of the tripwire, as its own job because there are TWO guard jobs: a
+  # clear step inside one of them would close the issue while the other is still red.
+  # See .github/actions/clear-broken-main/action.yml for why this is normally a step.
+  # Weekly, so the extra runner boot costs a minute a week.
+  clear:
+    needs: [replay, sql-arms]
+    if: >-
+      always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      && needs.replay.result == 'success' && needs.sql-arms.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Clear the broken-main issue
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: broken-main:migration-replay
+          token: ${{ github.token }}

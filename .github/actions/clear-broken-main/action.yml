@@ -1,0 +1,73 @@
+name: Clear the broken-main issue
+description: >-
+  The green half of the broken-main tripwire. When a workflow's guard job
+  passes on main, close the open issue that workflow's tripwire filed (if
+  any), so the NEXT failure opens a fresh issue instead of becoming comment
+  number 64 on a month-old one. Issue #780 sat open from 2026-08-06 with 63
+  tripwire comments — every failure for a month was a comment on it, GitHub
+  never treated any of them as a new event, and nobody saw them.
+
+# A composite action rather than a second reusable workflow on purpose. A
+# reusable workflow is a separate JOB, and a job is a runner boot billed as a
+# rounded-up minute — on every green push to main, in every workflow that
+# has a tripwire. That is 4-5 extra minutes per merge, most of the saving
+# .github/workflows/checks.yml just bought back. A step inside the guard job
+# costs ~3s and no extra runner. The price is that the calling job needs
+# `issues: write`, which the tripwire job used to hold alone.
+#
+# Labels are per workflow (`broken-main:checks`, `broken-main:e2e`, …), not the
+# single `broken-main` they all shared before. With one shared label, Static
+# guards going green would have closed the E2E issue. Each workflow clears
+# only the label its own tripwire files under.
+
+inputs:
+  label:
+    description: The label this workflow's tripwire files under. Only issues carrying it are closed.
+    required: true
+  token:
+    description: GITHUB_TOKEN with issues:write.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        LABEL: ${{ inputs.label }}
+        REPO: ${{ github.repository }}
+        SHA: ${{ github.sha }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+        short="${SHA:0:7}"
+        # `|| true`: a label that has never been created (workflow never failed)
+        # makes `gh issue list` exit non-zero; that is the common, healthy case.
+        open="$(gh issue list --repo "$REPO" --label "$LABEL" --state open --limit 20 \
+          --json number --jq '.[].number' 2>/dev/null || true)"
+        if [ -z "$open" ]; then
+          echo "No open '$LABEL' issue — nothing to clear."
+          exit 0
+        fi
+        # One failure must not abandon the rest. Under `set -e` a single
+        # rate-limited close used to abort the whole step, leaving every later
+        # issue in $open open — and silently re-commented on the next green run.
+        # Each issue is cleared independently now, and whatever could not be
+        # cleared is named rather than lost.
+        stuck=""
+        for n in $open; do
+          # The comment is courtesy; the close is the outcome. A failed comment
+          # must not stop the close, nor count as a failure to clear.
+          gh issue comment "$n" --repo "$REPO" --body \
+            "$(printf '%s\n' "**Green again** at $short — closing." "" "Run log: $RUN_URL")" \
+            || echo "::warning::could not comment on #$n; closing it anyway."
+          if gh issue close "$n" --repo "$REPO" --reason completed; then
+            echo "Closed #$n ('$LABEL')."
+          else
+            echo "::warning::could not close #$n ('$LABEL')."
+            stuck="$stuck #$n"
+          fi
+        done
+        if [ -n "$stuck" ]; then
+          echo "::warning::left open after this run:$stuck"
+        fi

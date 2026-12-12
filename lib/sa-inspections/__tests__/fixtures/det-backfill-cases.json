@@ -1,0 +1,25 @@
+{
+  "_comment": "Shared case table for deriveDetVisitFromFiling (det-visit.test.ts) and public.det_visit_dates_from_filing (supabase/tests/det_inspection_visit_dates.test.sql, hard-coded there). KEEP IN SYNC. submittedAt is UTC; Manila = UTC+8. expected.kind: dated | overnight_proposed | exception.",
+  "cases": [
+    { "name": "same-day clean (filed 16:00 PHT, 14:00-15:30)", "submittedAt": "2026-10-30T08:00:00Z", "time_in": "14:00:00", "time_out": "15:30:00", "expected": { "kind": "dated", "visit_date": "2026-10-30", "end_date": "2026-10-30" } },
+    { "name": "same-day, time_out AFTER the filing clock (filed 16:00, 15:00-17:30) is dated and credited in full", "submittedAt": "2026-10-30T08:00:00Z", "time_in": "15:00:00", "time_out": "17:30:00", "expected": { "kind": "dated", "visit_date": "2026-10-30", "end_date": "2026-10-30" } },
+    { "name": "same-day, time_in after the filing clock (filed 16:00, 17:00-18:00)", "submittedAt": "2026-10-30T08:00:00Z", "time_in": "17:00:00", "time_out": "18:00:00", "expected": { "kind": "dated", "visit_date": "2026-10-30", "end_date": "2026-10-30" } },
+    { "name": "UTC date differs from Manila date (filed 01:30 PHT 10-31, 00:10-00:50)", "submittedAt": "2026-10-30T17:30:00Z", "time_in": "00:10:00", "time_out": "00:50:00", "expected": { "kind": "dated", "visit_date": "2026-10-31", "end_date": "2026-10-31" } },
+    { "name": "exactly 12 h same-day is dated", "submittedAt": "2026-10-30T14:00:00Z", "time_in": "08:00:00", "time_out": "20:00:00", "expected": { "kind": "dated", "visit_date": "2026-10-30", "end_date": "2026-10-30" } },
+    { "name": "equal times", "submittedAt": "2026-10-30T08:00:00Z", "time_in": "10:00:00", "time_out": "10:00:00", "expected": { "kind": "exception", "reason": "zero_span" } },
+    { "name": "same-day 13 h", "submittedAt": "2026-10-30T14:00:00Z", "time_in": "06:00:00", "time_out": "19:00:00", "expected": { "kind": "exception", "reason": "span_over_12h" } },
+    { "name": "overnight 13 h", "submittedAt": "2026-10-30T14:00:00Z", "time_in": "20:00:00", "time_out": "09:00:00", "expected": { "kind": "exception", "reason": "span_over_12h" } },
+    { "name": "time_in missing", "submittedAt": "2026-10-30T08:00:00Z", "time_in": null, "time_out": "10:00:00", "expected": { "kind": "exception", "reason": "missing_times" } },
+    { "name": "time_out missing", "submittedAt": "2026-10-30T08:00:00Z", "time_in": "10:00:00", "time_out": null, "expected": { "kind": "exception", "reason": "missing_times" } },
+    { "name": "both times missing", "submittedAt": "2026-10-30T08:00:00Z", "time_in": null, "time_out": null, "expected": { "kind": "exception", "reason": "missing_times" } },
+    { "name": "overnight, time_out <= filing clock (filed 01:40 PHT 11-02, 23:00-01:00)", "submittedAt": "2026-11-01T17:40:00Z", "time_in": "23:00:00", "time_out": "01:00:00", "expected": { "kind": "overnight_proposed", "visit_date": "2026-11-01", "end_date": "2026-11-02" } },
+    { "name": "overnight, time_out AFTER the filing clock (filed 00:30 PHT 11-02, 23:00-01:00)", "submittedAt": "2026-11-01T16:30:00Z", "time_in": "23:00:00", "time_out": "01:00:00", "expected": { "kind": "overnight_proposed", "visit_date": "2026-11-02", "end_date": "2026-11-03" } },
+    { "name": "exactly 12 h overnight is proposed, never dated", "submittedAt": "2026-10-30T14:00:00Z", "time_in": "20:00:00", "time_out": "08:00:00", "expected": { "kind": "overnight_proposed", "visit_date": "2026-10-29", "end_date": "2026-10-30" } },
+    { "name": "period boundary (i): overnight 23:30-00:30 filed 01:40 PHT 05-16 -> proposed 05-15 (other period), never dated", "submittedAt": "2026-05-15T17:40:00Z", "time_in": "23:30:00", "time_out": "00:30:00", "expected": { "kind": "overnight_proposed", "visit_date": "2026-05-15", "end_date": "2026-05-16" } },
+    { "name": "period boundary (ii): same-day 23:00-23:40 filed 23:50 PHT 05-15", "submittedAt": "2026-05-15T15:50:00Z", "time_in": "23:00:00", "time_out": "23:40:00", "expected": { "kind": "dated", "visit_date": "2026-05-15", "end_date": "2026-05-15" } },
+    { "name": "period boundary (iii): same-day 00:00-00:10 filed 00:20 PHT 05-16", "submittedAt": "2026-05-15T16:20:00Z", "time_in": "00:00:00", "time_out": "00:10:00", "expected": { "kind": "dated", "visit_date": "2026-05-16", "end_date": "2026-05-16" } },
+    { "name": "time_out 24:00 (13:00-24:00, 11 h) is an exception, not dated (the span CHECK refuses 24:00)", "submittedAt": "2026-10-30T14:00:00Z", "time_in": "13:00:00", "time_out": "24:00:00", "expected": { "kind": "exception", "reason": "time_24h" } },
+    { "name": "time_in 24:00 (24:00-01:00) is an exception, not an overnight proposal", "submittedAt": "2026-10-30T14:00:00Z", "time_in": "24:00:00", "time_out": "01:00:00", "expected": { "kind": "exception", "reason": "time_24h" } },
+    { "name": "period boundary (iv): same-day 23:00-23:40 filed 22:00 PHT 05-15", "submittedAt": "2026-05-15T14:00:00Z", "time_in": "23:00:00", "time_out": "23:40:00", "expected": { "kind": "dated", "visit_date": "2026-05-15", "end_date": "2026-05-15" } }
+  ]
+}

@@ -1,0 +1,33 @@
+-- supabase/migrations/20260619193000_drop_promotion_order_label_unique.sql
+--
+-- Drop idx_detachment_supervisors_po_label_unique.
+--
+-- The earlier migration (20260525120100_promotion_order_label_unique.sql)
+-- added this GLOBAL partial-unique index on the false premise that
+-- detachment_supervisors.promotion_order_label holds a unique legal PO
+-- reference number ("PO-2025-0042"), one per supervisor, indexing the
+-- document set.
+--
+-- It does not. promotion_order_label is a free-text DISPLAY-LABEL OVERRIDE
+-- for the printable Promotion Order ("Reiteration of Position-Rank") sheet —
+-- a post / shift designation such as 'T1 - DS', 'Retail - NS', 'ADC',
+-- 'SIC Reliever', 'CCTV'. The supervisors-tab UI even offers these via a
+-- shared COMMON_LABELS autocomplete (SupervisorsTable.tsx / SupervisorSelect.tsx),
+-- and lib/promotion-order/format.ts:getPromotionOrderPosition derives the same
+-- shorthand as the fallback when the field is blank. These labels are
+-- LEGITIMATELY REPEATED — every detachment with two relievers has two
+-- 'SIC Reliever' rows; day/night shift posts repeat across detachments.
+--
+-- The 2026-05-25 "zero duplicates" snapshot only held because the column was
+-- still barely populated. As admins fill labels in, duplicates are normal and
+-- the unique index began REJECTING legitimate saves: e.g. a detachment with
+-- two supervisor relievers both labelled 'Reliever' fails the atomic
+-- delete+reinsert in sync_detachment_supervisors() with
+--   duplicate key value violates unique constraint
+--   "idx_detachment_supervisors_po_label_unique".
+--
+-- There is no real uniqueness invariant on this field, so the index is dropped
+-- outright (no replacement). If the agency ever needs unique PO serial numbers,
+-- that belongs in a dedicated column, not on this display-label field.
+
+DROP INDEX IF EXISTS public.idx_detachment_supervisors_po_label_unique;

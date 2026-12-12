@@ -1,0 +1,927 @@
+name: Typecheck + Unit tests
+
+# ONE workflow (Vitest sharded in two since 2026-11-03, tsc + lints on a third concurrent leg since 2026-11-04 — see SHARDED below) that runs `tsc --noEmit`, the react-hooks lint (`npm run lint:hooks`,
+# added 2026-10-02 — see eslint.config.mjs), the datetime-join lint (`npm run lint:datetime-join`),
+# the native-confirm guard (`npm run lint:native-confirm`: no browser confirm() in
+# app code — use components/ConfirmActionDialog), the use-server exports guard (`npm run lint:use-server-exports`:
+# 'use server' modules export only async functions and re-export no type), the e2e-fixture guard
+# (`npm run lint:e2e-fixture`: every e2e test goes through the dup-window probe fixture) and then the full Vitest suite, on every
+# non-draft PR and NIGHTLY against main (not per merge — see below).
+#
+# HISTORY: these were two workflows — typecheck.yml and unit-tests.yml — split
+# on purpose so that a red type error and a red unit test read as two distinct
+# checks on the PR. The price of that split was a second `npm ci` + runner
+# boot on every single push: measured over 2026-09-04 → 09-07, Typecheck
+# averaged 4.9 runner-minutes and Vitest 8.8, of which roughly 2.5-3 minutes
+# EACH was setup (checkout, setup-node, npm ci) rather than the check itself.
+# On a private repo whose Actions minutes are the binding constraint (the
+# allowance ran out mid-morning on 2026-08-17 and blackholed every workflow),
+# paying that twice per push was the single cheapest thing to stop doing.
+#
+# The signals are preserved: every step ALWAYS runs (`if: !cancelled()` on
+# the lint and Vitest steps), so a type error never hides a failing test or a
+# hooks violation, or vice versa — the step list shows which one is red. What changed is that they share a
+# runner, a checkout and an `npm ci` (per leg since 2026-11-04: tsc + the lints on `Typecheck + lints`, a half of Vitest on each shard).
+#
+# WHY EACH PART EXISTS (tsc + vitest kept from the two headers this file replaced):
+#
+#   tsc — the production build does NOT catch type errors: next.config.ts sets
+#   `typescript.ignoreBuildErrors: true` (a deliberate concession to the stale
+#   generated Supabase `Database` type). So without this step a PR could
+#   introduce any number of type errors and every signal in CI, build
+#   included, would stay green. Baseline when the gate was added: ZERO errors
+#   on main, and it has no allowlist — a `@ts-expect-error` with a reason is
+#   the escape hatch, not a suppression list.
+#
+#   vitest — until #832 `npm test` ran NOWHERE in CI; static-guards.yml,
+#   e2e.yml and migration-replay.yml cover greps, replay and the browser suite,
+#   but nothing ran the unit suite, which is how the rate-limit-enforcement
+#   violation on similar-name-actions.ts hopped unnoticed across #826 → #830 →
+#   #831. The suite is 7,500+ tests across 860+ files; vitest.config.ts splits
+#   `node` and `dom` projects so only DOM tests pay for a jsdom boot (a
+#   2-worker run measured 140s → 67s when that split landed). NOTE: CI did not
+#   actually run 2 workers until 2026-10-06 — Vitest's default on the 2-core
+#   runner is ONE; the `Run unit tests` step now passes --maxWorkers=100%.
+#
+#   react-hooks lint (2026-10-02, clock follow-ups PR 6) — the repo had no
+#   ESLint at all, so a conditional hook or a stale useMemo/useEffect dep
+#   (ApprovedUirDashboard's TrendChart kept a stale `today` that way) passed
+#   every check, and `next build` never lints (Next 16 dropped build-time
+#   ESLint). eslint.config.mjs turns on ONLY the two react-hooks
+#   rules; 26 pre-existing exhaustive-deps hits are bulk-suppressed in
+#   eslint-suppressions.json (a new one fails; a fixed one fails until pruned).
+#
+# Why NOT a step in static-guards.yml: that job is deliberately dependency-free
+# (checkout + setup-node + `node scripts/*.mjs`, ~20s). All three here need a
+# full `npm ci`, which would break its "fast, cheap, always-on" contract. The two raw-error
+# ratchets (lint:raw-error-text, lint:raw-db-error), the safe-refresh ratchet (lint:safe-refresh) and the signed-out-catch ratchet (lint:signed-out-catch) parse the TypeScript AST and run here for the same reason.
+# So does the action-authz guard (lint:authz), which moved here from static-guards.yml with PR #1642 once it
+# began parsing with the TypeScript compiler API. Its original header bullet, kept verbatim:
+#
+#   action-authz guard — blocks a `'use server'` export that reaches no real
+#   AUTHORIZATION check. A server action is its own POST endpoint with a stable
+#   id, so the requireAdminSection() in a layout.tsx gates the page render and
+#   nothing else; auth.getUser() proves authentication, and getAdminAccess()
+#   returns non-null for ANY session, so `if (!access)` is not a gate either.
+#   PR #664 fixed this shape in one section; PR #835 found it SEVEN more times
+#   by hand while auditing the rate-limit allowlist — including an action that
+#   let any account grant ITSELF DAR coverage over any detachment, and a
+#   service-role reader of recipient names behind `if (!access)`. Per-EXPORT,
+#   not per-file: four of those seven sat next to a correctly-gated sibling in
+#   the same file. Since the 87-export backlog was cleared, this also enforces
+#   the classification-only rule — `requireSectionEdit` as an action's ONLY
+#   gate, which authorizes nobody because it returns { ok: true } for every
+#   non-admin. That rule shipped behind a `--strict` flag and the flag is now
+#   gone, so there is no lenient mode to fall back to.
+#   See scripts/check-action-authz.mjs.
+#
+# DRAFT PRs ARE SKIPPED. Every push to a draft used to buy a full run whose
+# verdict nobody was waiting on yet. The job's `if:` below skips drafts, and
+# `ready_for_review` is in the trigger list so the first run happens the moment
+# the PR is marked ready (and on every push after that). Converting a PR back to
+# draft cancels a running run (`converted_to_draft`, 2026-11): it joins the PR's
+# concurrency group below, and its own jobs skip. `npm run merge` marks
+# a draft ready itself, so the normal flow is: open as draft, iterate, merge.
+#
+# SHARDED IN TWO (2026-11-03), TSC + LINTS ON A THIRD LEG (2026-11-04). The suite grew until a
+# contended run took 23-27 min against the 30-min cap (the healthy `Run unit tests` step alone is
+# 940-1,390 s; setup is ~1 min, tsc + the lints ~2.5 min). The owner chose two concurrent Vitest
+# shards over raising the timeout, then (2026-11-04) moved tsc + the lints off shard 1 onto their own
+# concurrent leg so the two shards carry equal work. Three jobs, in this order:
+#   • `unit` — ONE job, a matrix of 3 legs whose names come from `matrix.check`: `Typecheck + lints`
+#     (tsc and the seven lint/guard steps, no Vitest, 20-min cap) and `Vitest (shard 1/2)` /
+#     `(shard 2/2)` (`vitest --shard=N/2`, no tsc or lints, 30-min cap). Every leg does the decide
+#     step, checkout and `npm ci`. fail-fast is off: a red leg must not cancel the others, so one
+#     run names every failure. A single job definition (not a separate typecheck job) keeps
+#     runner-groups.mjs, the runner-policy tests and the one `decide` step covering all three.
+#   • `checks` — the AGGREGATOR, named `Typecheck + Vitest`: THE required check (branch
+#     protection, scripts/lib/expected-checks.mjs, scripts/lib/merge-freshness.mjs). It needs
+#     `unit`, fails unless every leg succeeded and reports even when one is red (the pattern
+#     of `SQL arms` over `SQL arms (shard N/6)` in migration-replay.yml). It also owns the
+#     merge gate's CI proof (both the unit and the typecheck anchor) and the green half of the
+#     tripwire (below).
+#   • `tripwire` — unchanged.
+# Cost: two extra runner boots with their `npm ci` (~1 Ubicloud minute each) plus the aggregator
+# (~1 hosted minute). The shard count appears in FOUR places that must move together —
+# the `Vitest (shard N/2)` names and `shard` values in the matrix, `--shards 2` and
+# `--shard=${{ matrix.shard }}/2`; scripts/__tests__/expected-checks-always-docs-only.test.ts pins that they agree.
+#
+# WHY THE PROOFS HANG OFF THE AGGREGATOR. The merge gate (pipeline lib/ci-proof.mjs) reads
+# `runs/<id>/attempts/<run_attempt>/jobs`, wants exactly one job with the proof's name and requires
+# that job's run_attempt to equal the run's. After a partial "Re-run failed jobs" (#1621) a leg that
+# passed and was NOT re-run keeps its OLD attempt number, so it can never carry a proof. The
+# aggregator `needs` the matrix, so it always re-runs: both anchor steps live there, and the
+# probe (scripts/ci-unit-shards-ran.mjs) accepts a leg's success from an EARLIER attempt, but never
+# over a newer failure.
+#
+# NO PATH FILTER, A STEP-LEVEL DOCS-ONLY SKIP INSTEAD (changed 2026-10-06, 10-07).
+# This file used to carry the union of the two path lists it replaced, mirrored in
+# scripts/lib/expected-checks.mjs and compared by Direction 7 of lint:checks. It
+# does not any more, and the reason is not cosmetic: GitHub branch protection
+# (coming once the repo is on GitHub Pro) will REQUIRE the check `Typecheck +
+# Vitest`, and a required check behind a `paths:` filter never reports on a PR
+# outside the filter. GitHub then waits on "Expected — waiting for status to be
+# reported" forever and that PR can never merge. A required workflow must always
+# report. (The list was also a losing game on its own terms: several tests read
+# repo files rather than importing modules — the rate-limit ratchet globs
+# app/**, lib/** and components/** for 'use server' files, the replay-guard test
+# imports scripts/check-migration-replay-guard.mjs, two tests assert against
+# supabase/migrations/, claude-md-matchers.test.ts reads CLAUDE.md — and every
+# new reader meant widening the list or letting a change slip past it.)
+#
+# What the filter was FOR was cost: a docs-only PR should not boot a runner for an
+# `npm ci` plus a 7,500-test suite. That lever is now the FIRST STEPS OF THE `unit`
+# JOB below, not a separate job (see "ONE JOB, NO `decide` JOB" further down). On a
+# non-draft PR event the `decide` step reads the PR's changed files through the API
+# and answers run=false when the PR is DOCS-ONLY — every changed file (and every
+# rename's old name) under docs/ or ending in .md, EXCEPT CLAUDE.md, which a Vitest
+# test reads and which is therefore code here. Every later step is then skipped and
+# each shard reports SUCCESS in seconds (so the aggregator does too): a skipped STEP,
+# unlike a skipped job, does not report 'skipping'. So a docs-only PR owes (and gets) a green `Typecheck + Vitest`
+# like any other PR, and the registry obliges it on EVERY PR (`when: 'always'`,
+# `skipsDocsOnly: true`).
+#
+# THE RULE LIVES IN ONE PLACE. The decide step does not re-implement "docs-only" in
+# shell: it checks the BASE sha out (sparse, trusted code — never the PR's tree, so
+# a PR cannot rewrite its own skip rule) into `.base-classifier/` and runs
+# scripts/ci-docs-only.mjs from THAT copy, a CLI over isDocsOnly() in
+# scripts/lib/expected-checks.mjs, the one definition of "docs-only". Direction 8 of lint:checks fails if this workflow stops calling it, or stops
+# gating its steps on the decide step's output.
+#
+# FAIL OPEN TO "RUN THE SUITE", every way it can fail: an API error, an empty file
+# list, a list shorter than the PR's own changed_files (the endpoint stops at 3000),
+# an unparseable row, a base sha that has no ci-docs-only.mjs yet (the PR that
+# introduces it), a failed base checkout, or the decide step itself erroring — each
+# means run. Only a positive, complete, all-docs answer skips. That is why the
+# steps test `steps.decide.outputs.run != 'false'` and NOT `== 'true'`: an output
+# that was never written (the step died before writing it) reads as '' and must
+# run the suite, never skip it. The decide step is `continue-on-error` for the same
+# reason — a crash there must not turn into a red job on a docs-only PR, nor into
+# silently skipped steps on a code PR.
+#
+# NO `decide` JOB (changed 2026-10-07; written when this was one job, now every `unit` leg runs it). This used to be a separate ~5s
+# `decide` job feeding `needs:` into the suite job. It was removed because it cost
+# one billed runner minute on every NON-DRAFT PR event (~320 billed min/month,
+# measured) to save a suite run on docs-only PRs — which were 2 of 252 merged PRs
+# between Sep 7 and Oct 6, and 0 of the last 150. The skip saved almost nothing
+# while the extra runner was paid on every PR. A docs-only PR now boots a
+# runner per shard, sparse-checks-out two files, classifies, and stops (~20s, one billed
+# minute); a code PR pays the same seconds before `npm ci`. e2e.yml still has its
+# own separate `decide` job; the nightly "has main moved?" branch of the decide
+# step below is the same check as that job's, kept in step by hand. (Every leg runs the
+# decide step independently and they agree: the PR file list and the commit lookup do not
+# change between them. A rare disagreement is harmless — the aggregator's proof step
+# below demands that EVERY shard really ran its unit tests, else it is skipped.)
+#
+# KNOWN GAP (typecheck): tsconfig also includes `.next/types/**/*.ts` — Next's
+# generated route types, which only exist after a build. CI never builds, so a
+# PageProps/route-shape regression is still only caught by `npm run build`,
+# which CLAUDE.md already requires for RSC-boundary changes.
+#
+# ── main is checked NIGHTLY, not per merge (changed 2026-09-15) ──────────────
+#
+# This used to run on every push to main as the "post-merge net". Measured
+# 2026-09-08 → 09-15 (per job, rounded up the way GitHub bills): 65 post-merge
+# runs, 627 billed minutes — a quarter of the week's 2,575 — and every one of
+# them green. Merges land in bursts (22 on 09-11 alone), 24 of the 65 started
+# while the previous one was still running, and each run tests main's TIP, so
+# most re-verified a tree the previous run had already covered. main moved on
+# only 5 of those 7 days.
+#
+# `npm run merge` already refuses a PR whose own Typecheck + Vitest run is
+# not green, so the only thing a per-merge run added was catching two PRs that
+# were each green alone and red together. The nightly still catches that, one
+# morning later — the same trade e2e.yml and tap-target-smoke.yml made on
+# 2026-09-07 (02:00 / 02:30 Manila). This one runs at 01:30 Manila so the
+# three never overlap, and only when main moved in the last 26h (the window is
+# deliberately wider than a day — see the `decide` step).
+#
+# The tripwire and the aggregator's `clear-broken-main` step key on `schedule`, as in
+# e2e.yml: a manual dispatch is someone's experiment and must neither open nor
+# close the broken-main issue.
+
+on:
+  schedule:
+    # 17:30 UTC = 01:30 Asia/Manila — 30 min before e2e.yml's nightly.
+    - cron: '30 17 * * *'
+  workflow_dispatch:
+  pull_request:
+    # `ready_for_review` is NOT in GitHub's default type list — without it a PR
+    # opened as a draft would never get its first run (the draft-skip below
+    # swallows `opened`, and `synchronize` only fires on a later push).
+    # `converted_to_draft` (2026-11) starts nothing (every job skips a draft) but shares the PR's
+    # concurrency group below, so it cancels the run still going on the head the PR just left.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    # NO `paths:` — see "NO PATH FILTER" in the header. Direction 7 of
+    # check-expected-checks.mjs refuses one on a workflow registered
+    # `when: 'always'` (which is how this one is registered).
+  # The merge queue (2026-11): `Typecheck + Vitest` is a required check, and GitHub asks for it AGAIN on the
+  # queue's temporary commit (the PR's change on top of the PRs ahead of it). A required check that never runs
+  # on `merge_group` leaves every queued PR waiting on "Expected" forever, so `unit` and `checks` run there
+  # under the SAME names (see their `if:`). Never key a cache or artifact by `github.ref` here: on a queue
+  # commit it is the queue ref, which is NOT unique per queue commit — key by sha.
+  merge_group:
+    types: [checks_requested]
+
+# Supersede an in-flight run when the branch is pushed again — these jobs run
+# `npm ci` + the whole suite, so a stale run is worth cancelling. The nightly
+# and a manual dispatch share one group per ref: a dispatch on main while the
+# nightly is running supersedes it rather than doubling up (same as e2e.yml).
+# Every PR event, `converted_to_draft` included, is in the PR's group, so converting to draft
+# cancels a running run (2026-11); that event's own jobs skip.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The concurrent work: three legs of ONE job. `Typecheck + lints` runs tsc and the seven lint/guard steps;
+  # `Vitest (shard N/2)` runs its slice of Vitest. Their check names come from the matrix
+  # (`matrix.check`); the REQUIRED check is the `checks` aggregator below, which excuses them in
+  # scripts/lib/expected-checks.mjs (NON_GATING_JOBS) the way `SQL arms` excuses its shards. A red leg
+  # also blocks on its own (verdictFor blocks any red unregistered check), so nothing is hidden.
+  # One job definition, not two, so runner-groups.mjs, the runner-policy tests and the single `decide`
+  # step below cover all three legs unchanged.
+  unit:
+    name: ${{ matrix.check }}
+    # fail-fast off: a red leg must not cancel the others — one run then names every failure.
+    # The shard count (`/2`) is in FOUR places that must agree: the `Vitest (shard N/2)` names and
+    # `shard` values in this matrix, `--shards 2` in the aggregator's proof step and
+    # `--shard=${{ matrix.shard }}/2` below. `timeout` is per leg (see the cap note further down).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: Typecheck + lints
+            part: lints
+            timeout: 20
+          - check: Vitest (shard 1/2)
+            part: unit
+            shard: 1
+            timeout: 30
+          - check: Vitest (shard 2/2)
+            part: unit
+            shard: 2
+            timeout: 30
+    # Three ways in: the nightly, a manual dispatch, and a non-draft PR event. The
+    # draft test is `!draft` rather than `draft == false` because GitHub's
+    # expression coercion makes `null == false` TRUE. A draft skips the whole job
+    # (every draft push is free; `ready_for_review` starts the first real run).
+    # Everything else about WHETHER to do the work is decided by the `decide` STEP
+    # below, inside this job — see "NO `decide` JOB" in the header.
+    # A merge_group run is the merge queue's re-check of the queue commit: never a draft, always wanted.
+    if: >-
+      ${{ github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    # Managed runner when vars.CI_RUNNER_CHECKS is set (Ubicloud), else GitHub-hosted.
+    # See README.md → Runners; switch with `npm run ci:runner`.
+    runs-on: ${{ vars.CI_RUNNER_CHECKS || 'ubuntu-latest' }}
+    # 20 = the two old timeouts (10 + 15) minus the setup that is no longer
+    # paid twice. Keep it tight rather than generous: a job slow enough to be worth
+    # skipping stops gating.
+    # Raised 20 → 30 on 2026-10-08: the suite reached ~21,800 tests and its Run unit
+    # tests step alone took 941–1,013 s on ubuntu-latest, so the 20-min cap killed
+    # #1383 twice AFTER every test had passed (setup + tsc + lints add ~3–4 min).
+    # SHARDED 2026-11-03 instead of raising it again: the cap is now PER SHARD (30 each),
+    # and a shard holds about half the tests. tsc + the lints moved to their own leg
+    # (2026-11-04, ~4 min of work plus setup, so 20 is generous). Raise the shard
+    # count (the four places above) before a shard's total nears the cap.
+    # The lints leg also runs the two affected-unit SHADOW steps (plan 5 min + upload 2 min at most, step caps below). A job-level cap
+    # is not covered by their `continue-on-error`, so those 7 minutes plus a slow tsc/lints day (~9-10 min with setup) stay well under 20:
+    # raise this cap, or lower a shadow step's, before that sum nears it.
+    timeout-minutes: ${{ matrix.timeout }}
+    # No issues: write here — the green half of the tripwire (the clear step) lives in the
+    # aggregator below. issues: read is for the decide step's open broken-main:checks lookup.
+    # pull-requests: read is for the decide step's GET pulls/{n}/files.
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      # ── Decide whether to do the work (~5s; precedes checkout / setup-node / npm ci) ──
+      #
+      # PRs only, and ONLY the base branch's classifier — never the PR's tree. A
+      # pull_request run's own checkout would be the PR merge ref, i.e. code the
+      # author wrote, deciding whether the author's tests run. The base sha is
+      # trusted (it is already on main), the checkout is sparse (two files, no
+      # history), no credentials are kept, and it lands in its own directory so the
+      # PR checkout below never mixes with it (that checkout also clears it away).
+      # If the base has no scripts/ci-docs-only.mjs yet — the PR that introduces
+      # it — the decide step cannot run it and falls back to run=true.
+      # `continue-on-error`: a failed checkout here must not redden a docs-only PR;
+      # the decide step then finds no classifier and answers run=true.
+      - name: Check out the base branch's docs-only classifier
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .base-classifier
+          sparse-checkout: |
+            scripts/ci-docs-only.mjs
+            scripts/lib/expected-checks.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # MERGE QUEUE (merge_group). The same docs-only question, answered for the queue commit. The classifier
+      # (and scripts/ci-changed-files.mjs, which lists the changed files) come from the DEFAULT BRANCH, never from
+      # the queue commit: a queued PR must not be able to rewrite the rule that decides whether its own suite
+      # runs. The queue commit is checked out into `.queue-src/` as DATA only (a shallow, blob-less checkout;
+      # nothing in it is executed) and `merge_group.base_sha` is fetched explicitly, so `git diff` can compare
+      # the two whatever the checkout's depth. If the default branch has no ci-changed-files.mjs yet (the PR that
+      # introduces it) or the diff cannot be read, the step answers run=true.
+      - name: Check out the default branch's docs-only classifier (merge queue)
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .base-classifier
+          sparse-checkout: |
+            scripts/ci-docs-only.mjs
+            scripts/ci-changed-files.mjs
+            scripts/lib/expected-checks.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Check out the queue commit (data only, for the changed-file list)
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.merge_group.head_sha }}
+          path: .queue-src
+          fetch-depth: 2
+          sparse-checkout: .gitignore
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # persist-credentials is off, so the explicit fetch carries the token itself. A failure here is not
+      # fatal: `ci-changed-files.mjs --git` then cannot read the base, answers __ALL__, and the suite runs.
+      - name: Fetch the merge group's base commit
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -C .queue-src -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA"
+
+      # Two questions, one per way into this workflow (a dispatch always runs):
+      #   • the NIGHTLY: has main moved since the last one? A quiet day costs nothing.
+      #     (Same check as e2e.yml's decide job.)
+      #   • a non-draft PR event: is the PR docs-only? A docs-only PR runs no suite.
+      # Writes `run=true|false` to the step output. Every later step is gated on
+      # `steps.decide.outputs.run != 'false'`, so an output this step never wrote
+      # (it crashed) runs the suite — see "FAIL OPEN" in the header. `continue-on-
+      # error` is what stops such a crash from also failing the job.
+      - id: decide
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # The PR's own file count, from the event payload. The files endpoint stops
+          # at 3000 entries, so a list shorter than this is a TRUNCATED one and the
+          # classifier refuses to call it docs-only (see scripts/ci-docs-only.mjs).
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          # merge_group only (empty otherwise; read only in the merge_group branch below).
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; then
+            # One branch, one classifier call, for both events; only the SOURCE of the file list differs. The
+            # classifier wants JSON rows and the number of files the change really has, so a truncated list
+            # never reads docs-only.
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              SUBJECT="PR #$PR_NUMBER"
+              EXPECTED="$CHANGED_FILES"
+              changed_rows() {
+                gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[] | {filename, previous_filename} | tojson'
+              }
+            else
+              # MERGE QUEUE: the queue commit against its base, via git: a COMPLETE list (no API cap; a rename
+              # lists both paths). `__ALL__` (a git error, an unfetched base sha) or an empty diff is not a list
+              # the classifier may judge, so the rows function fails and the pipeline below answers run=true.
+              # The list is produced by the DEFAULT BRANCH's script, run inside the data-only queue checkout.
+              SUBJECT="Merge group $HEAD_SHA"
+              files="$(cd .queue-src && node ../.base-classifier/scripts/ci-changed-files.mjs --git "$BASE_SHA" "$HEAD_SHA")" || files='__ALL__'
+              EXPECTED="$(printf '%s\n' "$files" | wc -l | tr -d ' ')"
+              changed_rows() {
+                { [ -n "$files" ] && [ "$files" != "__ALL__" ]; } || return 1
+                printf '%s\n' "$files" | jq -R -c '{filename: .}'
+              }
+            fi
+            # Fail OPEN to "run the suite". `if` swallows any non-zero status of the
+            # whole pipeline (pipefail makes a failed `gh api` count, not just node's
+            # own exit), so an API error, a rate limit, a missing script and "this PR
+            # touches code" all land in the else branch — which RUNS the suite. Only
+            # exit 0 from the classifier, i.e. a complete list that is entirely docs,
+            # skips. `| tojson`: one compact object per line whatever gh's TTY mode is.
+            # The classifier runs from the BASE checkout above, never from the PR.
+            if verdict="$(changed_rows \
+                | node .base-classifier/scripts/ci-docs-only.mjs --expect-count "$EXPECTED")"; then
+              echo "$verdict"
+              echo "$SUBJECT is docs-only — skipping typecheck, lint and tests (this job reports success)."
+              echo "$SUBJECT is docs-only — typecheck, lint and tests skipped." >> "$GITHUB_STEP_SUMMARY"
+              echo 'run=false' >> "$GITHUB_OUTPUT"
+            else
+              echo "${verdict:-the classifier did not answer}"
+              echo "$SUBJECT is not (provably) docs-only — running the suite."
+              echo 'run=true' >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" != "schedule" ]; then
+            echo "manual dispatch — running the suite."
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Nightly. 26h, NOT 24h, and the two extra hours are load-bearing. This window
+          # is measured from when the job ACTUALLY runs, and GitHub fires this
+          # repo's crons ~2.5h late with an hour-plus of night-to-night variance
+          # (see .github/workflows/README.md). So consecutive nightlies are not
+          # 24h apart: measured over eight gaps in 2026-09, four EXCEEDED 24h —
+          # 24h02m, 24h00m, 24h06m and 25h10m. Every minute of that excess is a
+          # hole no nightly looks at: a commit landing there is after the
+          # previous run and before this run's 24h cut-off, so it gets no
+          # nightly coverage at all AND this job prints "main has not moved",
+          # which is indistinguishable from a healthy skip. (Latent so far — no
+          # commit has landed in one of those holes yet.) The asymmetry decides
+          # the fix: a window too WIDE costs one nightly re-run of a tip that was
+          # already green; a window too NARROW costs silent zero coverage. Widen
+          # this further if the observed lag variance ever exceeds ~2h.
+          LOOKBACK_HOURS=26
+          since="$(date -u -d "$LOOKBACK_HOURS hours ago" +%Y-%m-%dT%H:%M:%SZ)"
+          # An API error here runs the suite (fail open); it used to skip the
+          # nightly when the separate decide job failed. A wasted nightly is cheap,
+          # a silently unchecked main is not.
+          # A quiet main is not proof of a healthy one: #1551 ("main is red: E2E") sat open
+          # 10-20 -> 10-28 while every nightly printed "main has not moved" and went green. So
+          # the nightly skips ONLY when BOTH lookups succeed AND say "no commit in the window"
+          # AND "no open broken-main:checks issue" (the tripwire's issue; the green run's
+          # clear-broken-main step closes it, so the re-runs stop by themselves). Any lookup
+          # error runs the suite (fail open): a wasted nightly is cheap, a silently unchecked
+          # main is not.
+          if n="$(gh api "repos/$REPO/commits?sha=main&since=$since&per_page=1" --jq 'length')" \
+            && open="$(gh api "repos/$REPO/issues?state=open&labels=broken-main:checks&per_page=1" --jq 'length')" \
+            && [ "$n" = "0" ] && [ "$open" = "0" ]; then
+            echo "main has not moved since $since and no broken-main:checks issue is open — skipping the nightly suite (this job reports success)."
+            echo "main has not moved since $since and no broken-main:checks issue is open — nightly typecheck, lint and tests skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          else
+            echo "main moved since $since, a broken-main:checks issue is open, or a lookup failed — running"
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      # The base classifier is not needed past the decide step, and the PR checkout
+      # below must start from a workspace with nothing of it in it (tsc, eslint and
+      # vitest all glob the repo).
+      - name: Remove the base classifier checkout
+        if: steps.decide.outputs.run != 'false'
+        run: rm -rf .base-classifier .queue-src
+
+      # ── The work. Every step below is skipped when decide said run=false. ──────
+      - uses: actions/checkout@v4
+        if: steps.decide.outputs.run != 'false'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.decide.outputs.run != 'false'
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+        if: steps.decide.outputs.run != 'false'
+
+      # tsc and the lints are not sharded: they run on their own leg, `Typecheck + lints` (the ci_proof
+      # for `typecheck` in .claude/pipeline.yml reads it through the aggregator's anchor step).
+      # `matrix.part == 'lints'` sits next to the decide gate, which every step after decide must still
+      # carry (Direction 8); the Vitest legs skip all seven.
+      - name: tsc --noEmit
+        if: matrix.part == 'lints' && steps.decide.outputs.run != 'false'
+        # Raise the V8 old-space limit. Node sizes the default heap from the
+        # host's memory, so this passes locally (a dev Mac gets a multi-GB
+        # default) and OOMs on the runner, which capped out at ~2GB:
+        #
+        #   FATAL ERROR: Ineffective mark-compacts near heap limit
+        #   Allocation failed - JavaScript heap out of memory   (exit 134)
+        #
+        # It is not a type error and no amount of reading the diff finds it —
+        # one tsc program holding the whole repo (~9,100 files incl. .d.ts) no
+        # longer fits a small heap. The program keeps growing: peak was ~2.7GB
+        # when this was first set to 4096; by 2026-10-05 it had reached the
+        # ceiling and OOMed two PRs in one afternoon (Mark-Compact at 4037MB of
+        # 4096, run 37293914087), passing only on retry. Measured 2026-10-06:
+        # `tsc --extendedDiagnostics` reports ~4.5GB used, raised to 6144. Two
+        # thirds of the program was then found to be ONE import: lib/sheets.ts
+        # pulled the umbrella `googleapis` package, whose .d.ts files declare
+        # every Google API (165MB of the 220MB tsc parsed). Swapping it for the
+        # Sheets-only `@googleapis/sheets` dropped use to ~3.0GB (the whole
+        # Sheets export was deleted 2026-10-06; nothing linked it). Prefer a
+        # per-API package over an umbrella SDK for the same reason.
+        #
+        # So the creep is no longer silent: `--diagnostics` makes tsc print its
+        # "Memory used", and scripts/tsc-memory-report.mjs writes it to the job
+        # summary and raises a ::warning:: past 80% of this limit (an ::error::
+        # explaining an OOM when it happens). The report never changes the
+        # step's verdict — tsc's own exit code is passed through. Reproduce an
+        # OOM locally with `NODE_OPTIONS=--max-old-space-size=2048 npm run typecheck`.
+        #
+        # #2992: since 2026-12 the type-check runs on TypeScript 7 (the native compiler, package alias `typescript7`; ~25-45 s here
+        # against ~150 s for TS 5.9, which had crept to 96% of its heap). `npm run typecheck` picks the compiler
+        # (scripts/lib/typecheck-compiler.mjs, default ts7); the paragraphs above describe the TS 5.9 ROLLBACK
+        # (`TYPECHECK_COMPILER=ts5` in this step's env, or `npm run typecheck:ts5` locally), which is why NODE_OPTIONS stays: it is a
+        # harmless limit for TS 7's node launcher, the 5.9 fallback needs it, and the report reads it. TS 7 is a Go program with no V8
+        # heap, so the report reads what the runner really spent instead: `/usr/bin/time -v` gives the peak RSS and MemAvailable is
+        # read just before the run (scripts/lib/tsc-memory.mjs: warning below 1,500 MB estimated headroom; a killed or silent run is
+        # never "ok"). The step's status is the COMPILER's own (PIPESTATUS), not tee's. Differences to know: TS 7's `dom` lib has
+        # ~186 globals TS 5.9's does not (accepted, documented in this README), and TS 5.9 auto-includes every installed @types
+        # package while TS 7 only the imported ones (the parity check found no code that depends on it).
+        id: tsc7
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          set +e -o pipefail
+          grep MemAvailable /proc/meminfo > "$RUNNER_TEMP/memavail.start"
+          TIMER=()
+          if [ -x /usr/bin/time ]; then TIMER=(/usr/bin/time -v -o "$RUNNER_TEMP/tsc.time"); fi
+          "${TIMER[@]}" npm run typecheck -- --diagnostics 2>&1 | tee "$RUNNER_TEMP/tsc.log"
+          status=${PIPESTATUS[0]}
+          node scripts/tsc-memory-report.mjs "$RUNNER_TEMP/tsc.log" "$status" "$RUNNER_TEMP/tsc.time" "$RUNNER_TEMP/memavail.start"
+          exit "$status"
+
+      # TEMPORARY (#2992), removed in a small follow-up PR once two `TS5-PARITY completed:*` lines exist (or the expiry in
+      # scripts/ts5-parity-sample.mjs reports): the TS 5.9 PARITY SAMPLE. TS 7 is the only type gate, so on the nightly, after it
+      # PASSED on this commit, the TS 5.9 rollback runs on the SAME commit. Nightlies on an unchanged main skip (`decide`), and those are
+      # not samples. A TS 5.9 type error TS 7 missed fails the leg (the existing tripwire opens the issue); an OOM / install problem is
+      # a visible warning, never a mismatch. No blanket continue-on-error: the script's exit status is the verdict.
+      - name: TS 5.9 parity sample (temporary)
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && github.event_name == 'schedule' && steps.tsc7.outcome == 'success' && steps.tsc7.outputs.compiler == 'ts7' && !cancelled() }}
+        timeout-minutes: 8
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          TYPECHECK_COMPILER: ts5
+        run: |
+          set +e -o pipefail
+          # Expired? Decide BEFORE the (~2.5 minute) TS 5.9 compile, not after it.
+          node scripts/ts5-parity-sample.mjs --check-expiry
+          if [ "$?" -eq 3 ]; then exit 0; fi
+          node node_modules/typescript/bin/tsc --version | grep -q '^Version 5\.9\.'
+          version_status=$?
+          # `timeout` (exit 124, the whole process group) ends a slow run BEFORE the step's 8-minute limit does, so the classifier
+          # below still runs and reports it as an incomplete sample instead of the step being cancelled with no marker.
+          timeout 420 npm run typecheck -- --diagnostics 2>&1 | tee "$RUNNER_TEMP/tsc5.log"
+          status=${PIPESTATUS[0]}
+          node scripts/tsc-memory-report.mjs "$RUNNER_TEMP/tsc5.log" "$status"
+          node scripts/ts5-parity-sample.mjs "$RUNNER_TEMP/tsc5.log" "$status" "$version_status"
+
+      - name: react-hooks lint
+        # rules-of-hooks + exhaustive-deps only (eslint.config.mjs). Pre-existing
+        # exhaustive-deps violations are bulk-suppressed in
+        # eslint-suppressions.json; a new one fails here, and fixing a suppressed
+        # one fails until the file is pruned (--prune-suppressions). Runs even
+        # when tsc failed, like the Vitest step, so each verdict stands alone.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:hooks
+
+      - name: datetime-join lint
+        # One Intl call with a date AND a time: Safari joins the halves with " at ", Node
+        # (the server render) with ", " → iOS-only hydration error 418. Needs the
+        # typescript package, so it runs here, not in static-guards.yml. Runs even when an
+        # earlier step failed, so each verdict stands alone. R7 (a bare {formatPhtDateTime(…)} /
+        # {formatDatePHT(…)} / {formatTimestampDatePHT(…)} / {formatPhtTimeIso(…)} JSX child → <PhtDateTime> /
+        # <PhtDate> / <PhtTime>) is printed as ::warning annotations AND fails the step: the npm script
+        # passes --strict since 2026-10-09, when main reached 0 R7 sites.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:datetime-join
+
+      - name: native-confirm guard
+        # No native browser confirm() in app code — use components/ConfirmActionDialog
+        # (F6, docs/superpowers/plans/2026-10-06-f6-confirm-dialogs.md). Parses every
+        # app/components/hooks/lib file with the TypeScript compiler API, so like
+        # datetime-join it needs `npm ci` and lives here, not in the dependency-free
+        # static-guards.yml. Runs even when an earlier step failed, so each verdict
+        # stands alone.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:native-confirm
+
+      - name: bare-act guard
+        # Tests must `await act(…)` (or return it from a helper): a synchronous act nobody awaits drops the rest of its
+        # queue when its flush reads a thenable, so a state update is never rendered (a proven flake source;
+        # docs/agent-guide/hard-rules.md#h34). Parses every tracked test file / __tests__ helper with the TypeScript
+        # compiler API (scripts/check-bare-act.mjs has the rule, the `// bare-act-ok: <reason>` opt-out and the
+        # blind spots), so like native-confirm it needs `npm ci` and lives here, not in static-guards.yml. Runs even
+        # when an earlier step failed.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:bare-act
+
+      - name: use-server exports guard
+        # A 'use server' module may export only async functions and may not re-export a type (export type { X } /
+        # export type * from / export { type X }): a non-async export breaks `next build`, and SWC leaves a runtime binding
+        # for a type re-export so the build logs a ReferenceError yet exits 0 (#1010). A value re-export `export { a } from` is fine.
+        # Parses the directive prologue with the TypeScript compiler API, so like native-confirm it needs `npm ci`
+        # and lives here, not in static-guards.yml. Runs even when an earlier step failed.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:use-server-exports
+
+      - name: e2e fixture guard
+        # Every e2e file imports test/expect from e2e/fixtures/test.ts (the dup-window probe that fails an attempt whose
+        # streamed Suspense boundary rendered twice — #1387), never straight from @playwright/test. Parses the tracked
+        # e2e/ tree with the TypeScript compiler API, so like native-confirm it needs `npm ci` and lives here, not in the
+        # dependency-free static-guards.yml. Runs even when an earlier step failed, so each verdict stands alone.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:e2e-fixture
+
+      - name: raw error text guard (client)
+        # A caught exception's own text ("Failed to fetch", a deploy-invalidated action id, a Postgres message) must
+        # not reach the UI from a 'use client' file. AST-matched (needs the typescript package, so it runs here, not
+        # in static-guards.yml); per-file count ratchet with a shrink-only baseline. Runs even when an earlier step failed.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:raw-error-text
+
+      - name: raw database error guard (server actions)
+        # A 'use server' module must not return a database error's own message as `error:`; deliberate business-rule
+        # raises go through userFacingDbError (lib/supabase/user-facing-error.ts). Same AST ratchet, same reason it runs here.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:raw-db-error
+
+      - name: EWDS drift guard (no growth)
+        # New code uses the EWDS pieces and tokens (docs/agent-guide/design-system.md): text below 12 px, raw gray/slate/zinc/neutral/stone
+        # classes, bg-blue-600 main actions and hand-made status pills may not GROW in any file (per-file count ratchet,
+        # scripts/ewds-drift-baseline.json, shrink-only; `// ewds-ok: <reason>` opts out). TypeScript AST, so it needs `npm ci` and
+        # runs here, not in static-guards.yml. Runs even when an earlier step failed.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:ewds
+
+      - name: safe-refresh guard
+        # No NEW bare router.refresh(): on Next 16.4.3 a refresh whose own request fails hard-reloads the page (offline: /offline, unsaved edits
+        # lost), so refreshes go through useSafeRefresh() (lib/ui/safe-refresh.ts, docs/agent-guide/hard-rules.md#h34). Same AST ratchet as the
+        # raw-error guards (scripts/safe-refresh-baseline.json shrinks per area PR; `// bare-refresh-ok: <reason>` opts out), so it needs `npm ci`
+        # and runs here, not in static-guards.yml. Runs even when an earlier step failed.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:safe-refresh
+
+      - name: signed-out-catch guard
+        # A signed-out server-action call REJECTS (middleware 401): every client catch shows the signed-out note (failedText / maybeDoneText /
+        # loadFailedText only as the fallback of actionFailureText(e, …)) and skips the page re-read (safeRefresh / router.refresh / location.reload)
+        # unless it tested isSignedOutRejection(e) first, because a session-less GET redirects to /login and loses the form (#2066;
+        # scripts/lib/signed-out-catch-matchers.mjs has the rules and the nested-function decision). Same AST ratchet as the raw-error guards
+        # (empty baseline scripts/signed-out-catch-baseline.json; `// signed-out-ok: <reason>` opts out), so it needs `npm ci` and runs here.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:signed-out-catch
+
+      - name: action-authz guard
+        # Every exported 'use server' action and route handler must reach a real AUTHORIZATION check, not merely
+        # an authentication one (scripts/check-action-authz.mjs; the full rationale is in the header above). Parses
+        # with the TypeScript compiler API (since PR #1642), so like native-confirm it needs `npm ci` and lives
+        # here, not in static-guards.yml. Runs even when an earlier step failed.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:authz
+
+      - name: push-revalidate guard
+        # A client handler that awaits a server action and then router.push()es shows PRE-ACTION data on Back (Next 16)
+        # unless the action revalidated (docs/agent-guide/hard-rules.md#h21; scripts/check-push-revalidate.mjs has the
+        # rule, the opt-out and the blind spots). Parses with the TypeScript compiler API, so like native-confirm it needs
+        # `npm ci` and lives here, not in static-guards.yml. Runs even when an earlier step failed.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:push-revalidate
+
+      - name: page-cover-keys guard
+        # A key listener on window in the CAPTURE phase runs even while the account-mismatch cover is up (the cover's
+        # stopImmediatePropagation cannot silence one registered before it), so it must call isPageCovered() from
+        # lib/auth/page-cover (docs/agent-guide/hard-rules.md#h36; scripts/check-page-cover-keys.mjs has the rule, the
+        # opt-out and the blind spots). Parses with the TypeScript compiler API, so like native-confirm it needs
+        # `npm ci` and lives here, not in static-guards.yml. Runs even when an earlier step failed.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:page-cover-keys
+
+      - name: status-write call-sites guard
+        # Every app call site that writes employees.status / detachment_id (a catalog writer RPC, or a .from('employees')
+        # update / upsert naming either column, whatever client) must be listed in scripts/status-write-call-sites.json
+        # with its class (user-client | verified-system): the licence K3 return proof (#2648, migration 20270117100500)
+        # trusts that set. A new, moved or vanished site fails (scripts/check-status-write-call-sites.mjs). Parses with
+        # the TypeScript compiler API, so like native-confirm it needs `npm ci` and lives here, not in static-guards.yml.
+        # Runs even when an earlier step failed.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:status-write-sites
+
+      # ── AFFECTED-UNIT SHADOW (stage 1; design: claude-notes/plans/2026-11-16-ci-bloat/design-affected-unit-2026-11-19.md) ──
+      # Records which Vitest files an affected-only run WOULD pick for this push. It changes nothing that gates: the two full shards below
+      # still run every test and `Every shard ran its unit tests` still proves `unit`. The nightly ci-unit-shadow.yml pairs each plan with
+      # the same attempt's full results (a failed test the plan lacks is a MISS) and reports toward the activation bar.
+      # NO-GATING GUARANTEE, for this step, the plan upload and the two results steps (outcome record + upload, after `Run unit tests`):
+      # each is `continue-on-error: true` (a failure or a timeout leaves the job and the aggregator green), has its own timeout-minutes
+      # (the lints leg's two add up to 7 minutes, which its 20-minute job cap, not covered by continue-on-error, has room for), runs only
+      # on a ready PR push (never merge_group, the nightly or a dispatch), and is named by nothing: not the aggregator, not
+      # ci-unit-shards-ran.mjs, not .claude/pipeline.yml. This one sits AFTER the lints in the lints leg (about 5 min against the shards'
+      # 20+, so never the critical path). A planner that cannot plan writes a `full` plan; the script exits 0 whatever happens.
+      # Base = the merge commit's first parent (the base this very checkout was merged onto), fetched with the job token the way the
+      # merge_group step above does (persist-credentials is off). Head = github.sha, the tested merge commit.
+      - name: Unit plan (shadow)
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && github.event_name == 'pull_request' && !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/unit-plan"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          base="$(git rev-parse "$GITHUB_SHA^1" 2>/dev/null)"
+          node scripts/ci-unit-plan.mjs --base "$base" --head "$GITHUB_SHA" --expected-count "$CHANGED_FILES" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --pr "$PR_NUMBER" --event-base "$EVENT_BASE" --pr-head "$PR_HEAD" \
+            --out "$RUNNER_TEMP/unit-plan/unit-plan.json" --summary "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Upload the unit plan (shadow)
+        # Named per attempt: a re-run attempt uploads next to the first one's artifacts and upload-artifact v4 refuses a duplicate name.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && github.event_name == 'pull_request' && !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-plan-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unit-plan/unit-plan.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Run unit tests
+        id: unit_tests
+        # Its own leg, so a failed tsc/lint never hides a failing test and vice versa — the
+        # independent-signal property the old two-workflow split existed for.
+        #
+        # --maxWorkers=100% = one fork per CPU (2 on this runner). Vitest 4's
+        # own default for `vitest run` is max(cpus - 1, 1), which on the 2-core
+        # private-repo runner is ONE worker: until 2026-10-06 the whole suite
+        # ran serially here while every dev Mac ran it in parallel. The main
+        # process is not idle (it transforms modules for the forks), so the
+        # three share two cores and the gain is well short of 2x. Set here, not
+        # in vitest.config.ts, so
+        # local runs keep Vitest's default. Isolation: the node project runs
+        # on forks with per-file isolation (several files mutate TZ, globals or
+        # env and rely on a fresh fork). The dom project runs on vmForks, which
+        # gives each file a fresh vm context + jsdom window only while
+        # maxWorkers >= 2, so --maxWorkers=100% must stay: a single worker
+        # batches every dom file into one window and trips the check in
+        # vitest.setup.ts.
+        if: ${{ matrix.part == 'unit' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        #
+        # --shard=N/2: Vitest splits the test FILES between the two legs (deterministic,
+        # by file path hash), so every file runs on exactly one shard. The merge gate's CI
+        # proof is the aggregator's `Every shard ran its unit tests` step, which checks that
+        # BOTH shards' `Run unit tests` steps ran and succeeded (scripts/ci-unit-shards-ran.mjs).
+        #
+        # SHADOW (see the `Unit plan (shadow)` step): on a pull_request ONLY, SHADOW_ARGS adds Vitest's JSON reporter next to the two
+        # reporters a CI run already has (`default`, and `github-actions`, which Vitest enables by itself when GITHUB_ACTIONS is set and no
+        # reporter is named, so both are named again here: naming one switches the automatic one off). The JSON file is the per-file result
+        # the nightly comparer pairs with the plan. The reporters only observe: the exit code is still Vitest's own. On the nightly, a
+        # dispatch and merge_group the variable is empty and the command is exactly what it was.
+        env:
+          SHADOW_ARGS: ${{ github.event_name == 'pull_request' && format('--reporter=default --reporter=github-actions --reporter=json --outputFile.json={0}/unit-results/vitest-shard-{1}.json', runner.temp, matrix.shard) || '' }}
+        run: npm run test:run -- --maxWorkers=100% --shard=${{ matrix.shard }}/2 $SHADOW_ARGS
+
+      - name: Record the unit step outcome (shadow)
+        # Vitest's JSON reporter computes its own `success` from failed rows only: an unhandled error or a crashed worker leaves every row
+        # 'passed' while the step is red. This writes the step's real outcome into the shard's JSON (`ciOutcome`) so the comparer can tell a
+        # green shard from a red one with no failed file (that pair is inconclusive and listed, never a clean pair). No JSON file (Vitest
+        # died before writing one) = nothing to annotate = the comparer reads the missing artifact as inconclusive.
+        if: ${{ matrix.part == 'unit' && steps.decide.outputs.run != 'false' && github.event_name == 'pull_request' && !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          UNIT_OUTCOME: ${{ steps.unit_tests.outcome }}
+          RESULTS_FILE: ${{ runner.temp }}/unit-results/vitest-shard-${{ matrix.shard }}.json
+        run: |
+          if [ -f "$RESULTS_FILE" ]; then
+            node -e "const fs=require('node:fs');const f=process.env.RESULTS_FILE;const j=JSON.parse(fs.readFileSync(f,'utf8'));j.ciOutcome=process.env.UNIT_OUTCOME;fs.writeFileSync(f,JSON.stringify(j))"
+          fi
+
+      - name: Upload the unit results (shadow)
+        # `!cancelled()`, not success(): a FAILING shard's results are the evidence a miss is found in. A cancelled or timed-out shard
+        # uploads nothing and the comparer reads the pair as inconclusive.
+        if: ${{ matrix.part == 'unit' && steps.decide.outputs.run != 'false' && github.event_name == 'pull_request' && !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-results-a${{ github.run_attempt }}-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/unit-results/vitest-shard-${{ matrix.shard }}.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The one required check. "Typecheck + Vitest" is the name scripts/lib/expected-checks.mjs obliges
+  # (and branch protection names); the `unit` shards above are excused there as covered by this one.
+  # This name is the GitHub check name, matched EXACTLY — renaming the job without updating that file
+  # turns the gate advisory again. Job key stays `checks` so `tripwire: needs: checks` is unchanged.
+  # `always()` (like `sql-arms`), so the required check ALWAYS reports and goes red for any shard that
+  # is not `success`: failed, timed out (a `timeout-minutes` kill may surface as cancelled) or cancelled.
+  # A skipped aggregator would leave the required check stuck instead of red. A run superseded by the
+  # concurrency group therefore runs this red too, which is harmless for the superseded (old) head; the
+  # tripwire's `!cancelled()` keeps that from filing a false broken-main issue.
+  # On a draft PR the shards are skipped, so this is skipped too (the same draft contract as before).
+  checks:
+    name: Typecheck + Vitest
+    needs: unit
+    # (A merge_group run reports this name too: it is the required check on the queue commit.)
+    if: >-
+      ${{ always() && (github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)) }}
+    # Hosted, not CI_RUNNER_CHECKS: a ~10 s job must not queue for a managed runner (same as `sql-arms`).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # actions: read is for the proof step's jobs lookup; issues: write is for the clear step.
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      # Not for the files: scripts/lib/merge-freshness.mjs reads THIS required check's checkout line
+      # ("HEAD is now at … Merge <head> into <base>") to learn which main the required "Typecheck + Vitest"
+      # tested; on a pull_request every job of the run checks out the same github.sha. The local
+      # clear-broken-main action below also needs the checkout.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Every shard passed
+        env:
+          SHARDS: ${{ needs.unit.result }}
+        run: |
+          echo "Typecheck + Vitest shards: $SHARDS"
+          test "$SHARDS" = success
+      # Positive evidence that every shard REALLY ran its unit tests and the typecheck leg really ran tsc (a
+      # docs-only PR or a quiet nightly makes the legs pass with the steps skipped, and a skipped step proves
+      # nothing). Reads this run's jobs through the API; scripts/ci-unit-shards-ran.mjs writes proven=true|false
+      # (the shards) and typecheck_proven=true|false (the tsc leg) to the step output. Named `proven`, not
+      # `run`: Direction 8 greps `steps.X.outputs.run == 'true'`. continue-on-error: any error here just means
+      # "no proof", never a red job on top of the leg verdict above.
+      # `filter=all` + `--attempt` (#1621): after a partial "Re-run failed jobs" the legs that passed are NOT
+      # re-run and keep their old run_attempt, so `filter=latest` (or a same-attempt match) would never see
+      # them. The probe takes each job's highest attempt up to THIS aggregator's attempt, which re-runs every
+      # time because it `needs` the matrix; a newer failure still overrides an older success.
+      - id: proof
+        name: Did every leg run its work?
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=all" --jq '.jobs[] | tojson' \
+            | node scripts/ci-unit-shards-ran.mjs --shards 2 --attempt "$GITHUB_RUN_ATTEMPT"
+      # The CI-proof anchors for the merge gate (.claude/pipeline.yml verify.ci_proof.unit and .typecheck name
+      # THESE steps, on this aggregator job: it is the one job of the run that always carries the current attempt).
+      # Each SUCCEEDS only on positive evidence and is SKIPPED otherwise (docs-only PR, quiet nightly, API
+      # error) — fail CLOSED, the opposite of the decide step's fail-open: the gate then finds no proof and
+      # the Mac runs the step itself.
+      - name: Every shard ran its unit tests
+        if: steps.proof.outputs.proven == 'true'
+        run: echo "Every Vitest shard ran its unit tests and passed."
+      - name: Typecheck ran tsc --noEmit
+        if: steps.proof.outputs.typecheck_proven == 'true'
+        run: echo "The Typecheck + lints leg ran tsc --noEmit and passed."
+      # Green half of the tripwire below — see .github/actions/clear-broken-main.
+      # `schedule`, matching the tripwire: only the nightly speaks for main.
+      - name: Clear the broken-main issue
+        # `proven` AND `typecheck_proven`: a nightly that skipped because main had not moved re-verified nothing,
+        # so it must not close an issue a failure opened, and neither may a run whose tsc leg proved nothing.
+        # (It replaces the old `steps.decide.outputs.run != 'false'`.)
+        if: success() && github.event_name == 'schedule' && steps.proof.outputs.proven == 'true' && steps.proof.outputs.typecheck_proven == 'true'
+        uses: ./.github/actions/clear-broken-main
+        with:
+          label: broken-main:checks
+          token: ${{ github.token }}
+
+  # Nightly tripwire, same pattern as e2e.yml: required status checks need
+  # GitHub Pro, so a red run cannot block a merge. If a failure reaches main
+  # anyway, make it impossible to miss. `!cancelled()` is false for a run the
+  # concurrency group cancelled, so a superseded nightly never files an issue. A shard killed by
+  # `timeout-minutes` is a job-level event (the workflow itself is not cancelled): the aggregator
+  # fails on it, so this fires.
+  tripwire:
+    needs: checks
+    if: failure() && !cancelled() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/broken-main-issue.yml
+    with:
+      label: broken-main:checks
+      summary: 'main is red: Typecheck, react-hooks lint or Vitest failing'
+      detail: 'The nightly `Typecheck + Vitest` run against `main` failed — anything merged in the previous 26h is a suspect. Open the run log below — the `tsc --noEmit` step lists `file(line,col): error TSxxxx: message` lines; the `react-hooks lint` step lists `file:line  error … react-hooks/<rule>`; the `Run unit tests` step ends with a `Failed Tests` block. Note that `npm run build` will NOT reproduce a type error: next.config.ts sets `typescript.ignoreBuildErrors: true`. Run `npm run typecheck`, `npm run lint:hooks` and `npm run test:run` locally.'

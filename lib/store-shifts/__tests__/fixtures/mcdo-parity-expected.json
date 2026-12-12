@@ -1,0 +1,760 @@
+{
+  "rows": [
+    {
+      "detachmentId": "d01",
+      "store": "McDo Baseline",
+      "city": "Manila",
+      "region": "NCR",
+      "shift": "day",
+      "hours": 12,
+      "window": "06:00-18:00",
+      "basis": "window"
+    },
+    {
+      "detachmentId": "d01",
+      "store": "McDo Baseline",
+      "city": "Manila",
+      "region": "NCR",
+      "shift": "night",
+      "hours": 12,
+      "window": "18:00-06:00",
+      "basis": "window"
+    },
+    {
+      "detachmentId": "d02",
+      "store": "McDo TenHour",
+      "city": null,
+      "region": "NCR",
+      "shift": "day",
+      "hours": 10,
+      "window": "10:00-20:00",
+      "basis": "window"
+    },
+    {
+      "detachmentId": "d03",
+      "store": "McDo NightDrift",
+      "city": null,
+      "region": "Region 3",
+      "shift": "night",
+      "hours": 10,
+      "window": "20:00-06:00",
+      "basis": "window"
+    },
+    {
+      "detachmentId": "d04",
+      "store": "McDo PhantomWindow",
+      "city": null,
+      "region": "NCR",
+      "shift": "day",
+      "hours": 12,
+      "window": "06:00-18:00",
+      "basis": "window"
+    },
+    {
+      "detachmentId": "d08",
+      "store": "McDo DoubleDay",
+      "city": null,
+      "region": "Region 3",
+      "shift": "day",
+      "hours": 12,
+      "window": "06:00-18:00",
+      "basis": "window"
+    },
+    {
+      "detachmentId": "d09",
+      "store": "McDo Decrease",
+      "city": null,
+      "region": "NCR",
+      "shift": "day",
+      "hours": 12,
+      "window": "06:00-18:00",
+      "basis": "window"
+    },
+    {
+      "detachmentId": "d09",
+      "store": "McDo Decrease",
+      "city": null,
+      "region": "NCR",
+      "shift": "night",
+      "hours": 12,
+      "window": "18:00-06:00",
+      "basis": "window"
+    },
+    {
+      "detachmentId": "d10",
+      "store": "McDo MultiRate",
+      "city": null,
+      "region": "Region 3",
+      "shift": "day",
+      "hours": 12,
+      "window": "06:00-18:00",
+      "basis": "window"
+    },
+    {
+      "detachmentId": "d11",
+      "store": "McDo NullArea",
+      "city": null,
+      "region": "NCR",
+      "shift": "night",
+      "hours": 12,
+      "window": "18:00-06:00",
+      "basis": "window"
+    },
+    {
+      "detachmentId": "d12",
+      "store": "McDo BadRatio",
+      "city": null,
+      "region": "NCR",
+      "shift": "day",
+      "hours": 12,
+      "window": "06:00-18:00",
+      "basis": "window"
+    }
+  ],
+  "summary": {
+    "regions": [
+      {
+        "region": "NCR",
+        "byHours": {
+          "__map": [
+            [
+              12,
+              {
+                "day": 4,
+                "night": 3
+              }
+            ],
+            [
+              10,
+              {
+                "day": 1,
+                "night": 0
+              }
+            ]
+          ]
+        },
+        "totalPosts": 8
+      },
+      {
+        "region": "Region 3",
+        "byHours": {
+          "__map": [
+            [
+              10,
+              {
+                "day": 0,
+                "night": 1
+              }
+            ],
+            [
+              12,
+              {
+                "day": 2,
+                "night": 0
+              }
+            ]
+          ]
+        },
+        "totalPosts": 3
+      },
+      {
+        "region": "Combined",
+        "byHours": {
+          "__map": [
+            [
+              12,
+              {
+                "day": 6,
+                "night": 3
+              }
+            ],
+            [
+              10,
+              {
+                "day": 1,
+                "night": 1
+              }
+            ]
+          ]
+        },
+        "totalPosts": 11
+      }
+    ],
+    "hoursPresent": [
+      12,
+      10
+    ],
+    "totalPosts": 11,
+    "distinctStores": 9
+  },
+  "rollup": {
+    "perStore": [
+      {
+        "id": "d01",
+        "name": "McDo Baseline",
+        "city": "Manila",
+        "region": "NCR",
+        "area": "NCR",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "5:1",
+        "brand": null,
+        "basis": "window",
+        "dayHours": 12,
+        "nightHours": 12,
+        "dayWindow": "06:00-18:00",
+        "nightWindow": "18:00-06:00",
+        "windowState": {
+          "day": "complete",
+          "night": "complete"
+        },
+        "hasDayPostIdof": true,
+        "hasNightPostIdof": true,
+        "authDayToday": 1,
+        "authNightToday": 1,
+        "dayDrift": false,
+        "nightDrift": false,
+        "netRelieverDs": 0.2,
+        "netRelieverNs": 0.2,
+        "netRelieverTotal": 0.4,
+        "authManHoursDay": 12,
+        "authManHoursNight": 12,
+        "slotsTotal": 2,
+        "slotsFilled": 2,
+        "vacancies": 0,
+        "guards": [
+          {
+            "name": "Juan Cruz",
+            "phone": "0917"
+          },
+          {
+            "name": "(no name)",
+            "phone": null
+          }
+        ]
+      },
+      {
+        "id": "d02",
+        "name": "McDo TenHour",
+        "city": null,
+        "region": "NCR",
+        "area": "NCR",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "5:1",
+        "brand": null,
+        "basis": "window",
+        "dayHours": 10,
+        "nightHours": null,
+        "dayWindow": "10:00-20:00",
+        "nightWindow": null,
+        "windowState": {
+          "day": "complete",
+          "night": "blank"
+        },
+        "hasDayPostIdof": true,
+        "hasNightPostIdof": false,
+        "authDayToday": 1,
+        "authNightToday": 0,
+        "dayDrift": false,
+        "nightDrift": false,
+        "netRelieverDs": 0.2,
+        "netRelieverNs": 0,
+        "netRelieverTotal": 0.2,
+        "authManHoursDay": 10,
+        "authManHoursNight": 0,
+        "slotsTotal": 1,
+        "slotsFilled": 0,
+        "vacancies": 1,
+        "guards": []
+      },
+      {
+        "id": "d03",
+        "name": "McDo NightDrift",
+        "city": null,
+        "region": "Region 3",
+        "area": "Luzon",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "5:1",
+        "brand": null,
+        "basis": "window",
+        "dayHours": null,
+        "nightHours": 10,
+        "dayWindow": null,
+        "nightWindow": "20:00-06:00",
+        "windowState": {
+          "day": "blank",
+          "night": "complete"
+        },
+        "hasDayPostIdof": false,
+        "hasNightPostIdof": true,
+        "authDayToday": 0,
+        "authNightToday": 1,
+        "dayDrift": false,
+        "nightDrift": true,
+        "netRelieverDs": 0,
+        "netRelieverNs": 0.2,
+        "netRelieverTotal": 0.2,
+        "authManHoursDay": 0,
+        "authManHoursNight": 12,
+        "slotsTotal": 1,
+        "slotsFilled": 0,
+        "vacancies": 1,
+        "guards": []
+      },
+      {
+        "id": "d04",
+        "name": "McDo PhantomWindow",
+        "city": null,
+        "region": "NCR",
+        "area": "NCR",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "5:1",
+        "brand": null,
+        "basis": "window",
+        "dayHours": 12,
+        "nightHours": null,
+        "dayWindow": "06:00-18:00",
+        "nightWindow": null,
+        "windowState": {
+          "day": "complete",
+          "night": "blank"
+        },
+        "hasDayPostIdof": false,
+        "hasNightPostIdof": false,
+        "authDayToday": 0,
+        "authNightToday": 0,
+        "dayDrift": false,
+        "nightDrift": false,
+        "netRelieverDs": 0,
+        "netRelieverNs": 0,
+        "netRelieverTotal": 0,
+        "authManHoursDay": 0,
+        "authManHoursNight": 0,
+        "slotsTotal": 0,
+        "slotsFilled": 0,
+        "vacancies": 0,
+        "guards": []
+      },
+      {
+        "id": "d05",
+        "name": "McDo IdofNoWindow",
+        "city": null,
+        "region": "Region 3",
+        "area": "Luzon",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "5:1",
+        "brand": null,
+        "basis": "none",
+        "dayHours": null,
+        "nightHours": null,
+        "dayWindow": null,
+        "nightWindow": null,
+        "windowState": {
+          "day": "blank",
+          "night": "blank"
+        },
+        "hasDayPostIdof": false,
+        "hasNightPostIdof": true,
+        "authDayToday": 0,
+        "authNightToday": 1,
+        "dayDrift": false,
+        "nightDrift": false,
+        "netRelieverDs": 0,
+        "netRelieverNs": 0.2,
+        "netRelieverTotal": 0.2,
+        "authManHoursDay": 0,
+        "authManHoursNight": 12,
+        "slotsTotal": 1,
+        "slotsFilled": 0,
+        "vacancies": 1,
+        "guards": []
+      },
+      {
+        "id": "d07",
+        "name": "McDo Silent",
+        "city": null,
+        "region": "NCR",
+        "area": "NCR",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "4:1",
+        "brand": null,
+        "basis": "none",
+        "dayHours": null,
+        "nightHours": null,
+        "dayWindow": null,
+        "nightWindow": null,
+        "windowState": {
+          "day": "blank",
+          "night": "blank"
+        },
+        "hasDayPostIdof": false,
+        "hasNightPostIdof": false,
+        "authDayToday": 0,
+        "authNightToday": 0,
+        "dayDrift": false,
+        "nightDrift": false,
+        "netRelieverDs": 0,
+        "netRelieverNs": 0,
+        "netRelieverTotal": 0,
+        "authManHoursDay": 0,
+        "authManHoursNight": 0,
+        "slotsTotal": 0,
+        "slotsFilled": 1,
+        "vacancies": 0,
+        "guards": [
+          {
+            "name": "(no name)",
+            "phone": null
+          }
+        ]
+      },
+      {
+        "id": "d08",
+        "name": "McDo DoubleDay",
+        "city": null,
+        "region": "Region 3",
+        "area": "Luzon",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "4:1",
+        "brand": null,
+        "basis": "window",
+        "dayHours": 12,
+        "nightHours": null,
+        "dayWindow": "06:00-18:00",
+        "nightWindow": null,
+        "windowState": {
+          "day": "complete",
+          "night": "blank"
+        },
+        "hasDayPostIdof": true,
+        "hasNightPostIdof": false,
+        "authDayToday": 2,
+        "authNightToday": 0,
+        "dayDrift": false,
+        "nightDrift": false,
+        "netRelieverDs": 0.5,
+        "netRelieverNs": 0,
+        "netRelieverTotal": 0.5,
+        "authManHoursDay": 24,
+        "authManHoursNight": 0,
+        "slotsTotal": 2,
+        "slotsFilled": 2,
+        "vacancies": 0,
+        "guards": [
+          {
+            "name": "A Guard",
+            "phone": "0918"
+          },
+          {
+            "name": "B Guard",
+            "phone": null
+          }
+        ]
+      },
+      {
+        "id": "d09",
+        "name": "McDo Decrease",
+        "city": null,
+        "region": "NCR",
+        "area": "NCR",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "5:1",
+        "brand": null,
+        "basis": "window",
+        "dayHours": 12,
+        "nightHours": 12,
+        "dayWindow": "06:00-18:00",
+        "nightWindow": "18:00-06:00",
+        "windowState": {
+          "day": "complete",
+          "night": "complete"
+        },
+        "hasDayPostIdof": true,
+        "hasNightPostIdof": true,
+        "authDayToday": 1,
+        "authNightToday": 1,
+        "dayDrift": false,
+        "nightDrift": false,
+        "netRelieverDs": 0.2,
+        "netRelieverNs": 0.2,
+        "netRelieverTotal": 0.4,
+        "authManHoursDay": 12,
+        "authManHoursNight": 12,
+        "slotsTotal": 3,
+        "slotsFilled": 0,
+        "vacancies": 3,
+        "guards": []
+      },
+      {
+        "id": "d10",
+        "name": "McDo MultiRate",
+        "city": null,
+        "region": "Region 3",
+        "area": "Luzon",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "5:1",
+        "brand": null,
+        "basis": "window",
+        "dayHours": 12,
+        "nightHours": null,
+        "dayWindow": "06:00-18:00",
+        "nightWindow": null,
+        "windowState": {
+          "day": "complete",
+          "night": "blank"
+        },
+        "hasDayPostIdof": true,
+        "hasNightPostIdof": false,
+        "authDayToday": 2,
+        "authNightToday": 0,
+        "dayDrift": true,
+        "nightDrift": false,
+        "netRelieverDs": 0.4,
+        "netRelieverNs": 0,
+        "netRelieverTotal": 0.4,
+        "authManHoursDay": 22,
+        "authManHoursNight": 0,
+        "slotsTotal": 2,
+        "slotsFilled": 0,
+        "vacancies": 2,
+        "guards": []
+      },
+      {
+        "id": "d11",
+        "name": "McDo NullArea",
+        "city": null,
+        "region": "NCR",
+        "area": "NCR",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "5:1",
+        "brand": null,
+        "basis": "window",
+        "dayHours": null,
+        "nightHours": 12,
+        "dayWindow": null,
+        "nightWindow": "18:00-06:00",
+        "windowState": {
+          "day": "blank",
+          "night": "complete"
+        },
+        "hasDayPostIdof": false,
+        "hasNightPostIdof": true,
+        "authDayToday": 0,
+        "authNightToday": 1,
+        "dayDrift": false,
+        "nightDrift": false,
+        "netRelieverDs": 0,
+        "netRelieverNs": 0.2,
+        "netRelieverTotal": 0.2,
+        "authManHoursDay": 0,
+        "authManHoursNight": 12,
+        "slotsTotal": 1,
+        "slotsFilled": 0,
+        "vacancies": 1,
+        "guards": []
+      },
+      {
+        "id": "d12",
+        "name": "McDo BadRatio",
+        "city": null,
+        "region": "NCR",
+        "area": "NCR",
+        "saRefs": [],
+        "franchiseOwner": null,
+        "relieverRatio": "abc",
+        "brand": null,
+        "basis": "window",
+        "dayHours": 12,
+        "nightHours": null,
+        "dayWindow": "06:00-18:00",
+        "nightWindow": null,
+        "windowState": {
+          "day": "complete",
+          "night": "blank"
+        },
+        "hasDayPostIdof": true,
+        "hasNightPostIdof": false,
+        "authDayToday": 1,
+        "authNightToday": 0,
+        "dayDrift": false,
+        "nightDrift": false,
+        "netRelieverDs": 0,
+        "netRelieverNs": 0,
+        "netRelieverTotal": 0,
+        "authManHoursDay": 12,
+        "authManHoursNight": 0,
+        "slotsTotal": 1,
+        "slotsFilled": 0,
+        "vacancies": 1,
+        "guards": []
+      }
+    ],
+    "dq": [
+      {
+        "detId": "d03",
+        "store": "McDo NightDrift",
+        "region": "Region 3",
+        "shift": "night",
+        "kind": "hours_drift",
+        "detail": "Night window 10h ≠ authorized IDOF 12h",
+        "saRefs": []
+      },
+      {
+        "detId": "d04",
+        "store": "McDo PhantomWindow",
+        "region": "NCR",
+        "shift": "day",
+        "kind": "window_no_idof",
+        "detail": "Day window 12h scheduled but no authorized IDOF day post",
+        "saRefs": []
+      },
+      {
+        "detId": "d05",
+        "store": "McDo IdofNoWindow",
+        "region": "Region 3",
+        "shift": "night",
+        "kind": "idof_no_window",
+        "detail": "Authorized IDOF night post but no scheduled night window",
+        "saRefs": []
+      },
+      {
+        "detId": "d10",
+        "store": "McDo MultiRate",
+        "region": "Region 3",
+        "shift": "day",
+        "kind": "hours_drift",
+        "detail": "Day window 12h ≠ authorized IDOF 10h, 12h",
+        "saRefs": []
+      }
+    ],
+    "agg": {
+      "manHours": [
+        {
+          "region": "NCR",
+          "cell": {
+            "day": 58,
+            "night": 36,
+            "total": 94
+          }
+        },
+        {
+          "region": "Region 3",
+          "cell": {
+            "day": 24,
+            "night": 10,
+            "total": 34
+          }
+        },
+        {
+          "region": "Combined",
+          "cell": {
+            "day": 82,
+            "night": 46,
+            "total": 128
+          }
+        }
+      ],
+      "manHoursTotal": 128,
+      "authManHours": [
+        {
+          "region": "NCR",
+          "cell": {
+            "day": 46,
+            "night": 36,
+            "total": 82
+          }
+        },
+        {
+          "region": "Region 3",
+          "cell": {
+            "day": 46,
+            "night": 24,
+            "total": 70
+          }
+        },
+        {
+          "region": "Combined",
+          "cell": {
+            "day": 92,
+            "night": 60,
+            "total": 152
+          }
+        }
+      ],
+      "authManHoursTotal": 152,
+      "relievers": [
+        {
+          "region": "NCR",
+          "cell": {
+            "ds": 0.6,
+            "ns": 0.6,
+            "total": 1.2
+          }
+        },
+        {
+          "region": "Region 3",
+          "cell": {
+            "ds": 0.9,
+            "ns": 0.4,
+            "total": 1.3
+          }
+        },
+        {
+          "region": "Combined",
+          "cell": {
+            "ds": 1.5,
+            "ns": 1,
+            "total": 2.5
+          }
+        }
+      ],
+      "relieverTotal": 2.5,
+      "relieverByRatio": [
+        {
+          "ratio": "4:1",
+          "stores": 2,
+          "reliever": 0.5
+        },
+        {
+          "ratio": "5:1",
+          "stores": 8,
+          "reliever": 2
+        },
+        {
+          "ratio": "abc",
+          "stores": 1,
+          "reliever": 0
+        }
+      ],
+      "slotsTotal": 14,
+      "slotsFilled": 5,
+      "vacancies": 10,
+      "idofPosts": [
+        {
+          "region": "NCR",
+          "day": 4,
+          "night": 3
+        },
+        {
+          "region": "Region 3",
+          "day": 2,
+          "night": 2
+        },
+        {
+          "region": "Combined",
+          "day": 6,
+          "night": 5
+        }
+      ]
+    }
+  }
+}

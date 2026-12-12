@@ -1,0 +1,1790 @@
+{
+  "_readme": "Shared fixture for the recert KPI totals: scripts/sql-arms/20261220120000-training-recert-kpis.mjs seeds it into Postgres and compares public.training_recert_kpis to expected; lib/training/recert-kpis-parity.test.ts feeds the same rows through the JS classifier (and loadRecertAnalytics) and compares to the same expected. expected = [totalGuards, compliant, dueSoon, overdue, rate, modulesTracked] as RecertAnalytics[kpis] keys. GENERATED, never hand-derived: expected came from the pre-switch JS loader loadRecertKpis at origin/main 43a5679f4 (fetch-all-rows + real buildCadenceContext mocked over these rows). completedAt strings are PostgREST-shaped (microsecond fraction, +00:00). Names in detachments/employees/modules/overrides are short ids the consumers map to uuids. timezone (optional) is the Postgres session TimeZone for the SQL leg only.",
+  "scenarios": [
+    {
+      "name": "month-overflow-jan31-plus-1",
+      "catches": "Postgres-style month clamping: Jan 31 + 1 month must be due Mar 3 (JS overflow), not Feb 28",
+      "now": "2027-03-01T00:00:00.000Z",
+      "dueSoonDays": 1,
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 1,
+          "unit": "months"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2027-01-31T10:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "month-overflow-mar31-plus-1",
+      "catches": "Postgres-style month clamping: Mar 31 + 1 month must be due May 1, not Apr 30",
+      "now": "2026-04-30T00:00:00.000Z",
+      "dueSoonDays": 1,
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 1,
+          "unit": "months"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-03-31T10:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "month-overflow-aug31-plus-6",
+      "catches": "Postgres-style month clamping: Aug 31 + 6 months must be due Mar 3, not Feb 28",
+      "now": "2027-03-01T00:00:00.000Z",
+      "dueSoonDays": 1,
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-08-31T10:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "month-overflow-leap-feb29-plus-12",
+      "catches": "Postgres-style month clamping: leap Feb 29 + 12 months must be due Mar 1, not Feb 28",
+      "now": "2029-02-28T12:00:00.000Z",
+      "dueSoonDays": 1,
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 12,
+          "unit": "months"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2028-02-29T10:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 0,
+          "dueSoon": 1,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "month-plain-jan15-plus-6",
+      "catches": "a plain month add (no overflow) drifting",
+      "now": "2026-07-14T00:00:00.000Z",
+      "dueSoonDays": 1,
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-01-15T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 0,
+          "dueSoon": 1,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "month-math-session-timezone-manila",
+      "catches": "month math done in the session TimeZone: 2027-01-31T16:30Z is Feb 1 in Asia/Manila but the UTC day-of-month (31) must drive the overflow",
+      "now": "2027-03-01T00:00:00.000Z",
+      "dueSoonDays": 1,
+      "timezone": "Asia/Manila",
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 1,
+          "unit": "months"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2027-01-31T16:30:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "days-dst-new-york",
+      "catches": "days following the session TimeZone DST: 30 days from 2026-03-01T12:00Z across the US spring-forward must be exactly 720 h",
+      "now": "2026-03-31T11:30:00.000Z",
+      "dueSoonDays": 1,
+      "timezone": "America/New_York",
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 30,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-03-01T12:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 0,
+          "dueSoon": 1,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "precedence-det-module-wins-all",
+      "catches": "precedence ignored: detachment+module (200 d) must beat det+track, client+module and client+track (30 d, inserted first)",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d1"
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        },
+        {
+          "id": "m2",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k1",
+          "module": null,
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        },
+        {
+          "curriculum": "k1",
+          "module": "m1",
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        },
+        {
+          "curriculum": "k1",
+          "module": null,
+          "detachment": "d1",
+          "client": null,
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        },
+        {
+          "curriculum": "k1",
+          "module": "m1",
+          "detachment": "d1",
+          "client": null,
+          "mode": "interval",
+          "value": 200,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "precedence-det-track-beats-client-module",
+      "catches": "rank bits swapped: detachment+track (200 d) must beat client+module and client+track (30 d)",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d1"
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        },
+        {
+          "id": "m2",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k1",
+          "module": null,
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        },
+        {
+          "curriculum": "k1",
+          "module": "m1",
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        },
+        {
+          "curriculum": "k1",
+          "module": null,
+          "detachment": "d1",
+          "client": null,
+          "mode": "interval",
+          "value": 200,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "precedence-client-module-beats-client-track",
+      "catches": "module-scope bit reversed: client+module (200 d) must beat client+track (30 d)",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d1"
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        },
+        {
+          "id": "m2",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k1",
+          "module": null,
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        },
+        {
+          "curriculum": "k1",
+          "module": "m1",
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 200,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "precedence-override-beats-module-default",
+      "catches": "an applicable override ignored: client+track 30 d must beat the 6-month module default",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d1"
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        },
+        {
+          "id": "m2",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k1",
+          "module": null,
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 1,
+          "rate": 0,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "never-winner-suppresses-lower-interval",
+      "catches": "a never winner falling back to a lower-precedence interval or the module default: det+module never beats client+module 30 d",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d1"
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        },
+        {
+          "id": "m2",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k1",
+          "module": "m1",
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        },
+        {
+          "curriculum": "k1",
+          "module": "m1",
+          "detachment": "d1",
+          "client": null,
+          "mode": "never",
+          "value": null,
+          "unit": null
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "never-override-with-stray-value-still-never",
+      "catches": "a never override that carries a value (impossible under the table check, but the JS ignores it) being read as an interval",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d1"
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        },
+        {
+          "id": "m2",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k1",
+          "module": "m1",
+          "detachment": "d1",
+          "client": null,
+          "mode": "never",
+          "value": 200,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "interval-beats-lower-never",
+      "catches": "a lower-precedence never beating a higher-precedence interval: det+track 200 d must beat client+module never",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d1"
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        },
+        {
+          "id": "m2",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k1",
+          "module": "m1",
+          "detachment": null,
+          "client": "c1",
+          "mode": "never",
+          "value": null,
+          "unit": null
+        },
+        {
+          "curriculum": "k1",
+          "module": null,
+          "detachment": "d1",
+          "client": null,
+          "mode": "interval",
+          "value": 200,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "override-for-another-module-ignored",
+      "catches": "a module-scoped override for ANOTHER module applied to this module",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d1"
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        },
+        {
+          "id": "m2",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k1",
+          "module": "m2",
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "override-for-another-curriculum-ignored",
+      "catches": "an override on another curriculum applied here",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d1"
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        },
+        {
+          "id": "m2",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k2",
+          "module": null,
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "override-for-another-target-ignored",
+      "catches": "an override for a detachment/client the guard is not in applied (g1 in d2/c2 with d1 and c1 overrides; g2 with NO detachment gets the module default even with a client override)",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d2"
+        },
+        {
+          "id": "g2",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k1",
+          "module": null,
+          "detachment": "d1",
+          "client": null,
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        },
+        {
+          "curriculum": "k1",
+          "module": null,
+          "detachment": null,
+          "client": "c1",
+          "mode": "interval",
+          "value": 30,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        },
+        {
+          "employee": "g2",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 2,
+          "compliant": 2,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 2
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "interval-override-with-null-value-drops-row",
+      "catches": "a winning interval override with a NULL value falling back to the module default (6 months would count) instead of dropping the row",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "detachments": [
+        {
+          "id": "d1",
+          "client": "c1"
+        },
+        {
+          "id": "d2",
+          "client": "c2"
+        }
+      ],
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": "d1"
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "overrides": [
+        {
+          "curriculum": "k1",
+          "module": null,
+          "detachment": "d1",
+          "client": null,
+          "mode": "interval",
+          "value": null,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "module-defaults-without-a-usable-interval-drop-rows",
+      "catches": "a row with value 0, value without unit or unit without value counted (JS drops it); only the 6-month module counts",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m0",
+          "curriculum": "k1",
+          "value": 0,
+          "unit": "days"
+        },
+        {
+          "id": "m5",
+          "curriculum": "k1",
+          "value": 5,
+          "unit": null
+        },
+        {
+          "id": "m6",
+          "curriculum": "k1",
+          "value": null,
+          "unit": "days"
+        },
+        {
+          "id": "m7",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m0",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        },
+        {
+          "employee": "g1",
+          "module": "m5",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        },
+        {
+          "employee": "g1",
+          "module": "m6",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        },
+        {
+          "employee": "g1",
+          "module": "m7",
+          "cycle": 1,
+          "completedAt": "2026-04-01T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "cohort-status-and-audience",
+      "catches": "terminal statuses counted, a NULL status dropped or sent to office, office_staff counted among guards",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "employees": [
+        {
+          "id": "on",
+          "status": "on_duty",
+          "detachment": null
+        },
+        {
+          "id": "rsv",
+          "status": "reserve",
+          "detachment": null
+        },
+        {
+          "id": "nul",
+          "status": null,
+          "detachment": null
+        },
+        {
+          "id": "dis",
+          "status": "dismissed",
+          "detachment": null
+        },
+        {
+          "id": "bo",
+          "status": "backout",
+          "detachment": null
+        },
+        {
+          "id": "res",
+          "status": "resigned",
+          "detachment": null
+        },
+        {
+          "id": "awol",
+          "status": "awol_permanent",
+          "detachment": null
+        },
+        {
+          "id": "dec",
+          "status": "deceased",
+          "detachment": null
+        },
+        {
+          "id": "off1",
+          "status": "office_staff",
+          "detachment": null
+        },
+        {
+          "id": "off2",
+          "status": "office_staff",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "on",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-09-13T00:00:00+00:00"
+        },
+        {
+          "employee": "rsv",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-09-13T00:00:00+00:00"
+        },
+        {
+          "employee": "nul",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-09-13T00:00:00+00:00"
+        },
+        {
+          "employee": "dis",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-09-13T00:00:00+00:00"
+        },
+        {
+          "employee": "bo",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-09-13T00:00:00+00:00"
+        },
+        {
+          "employee": "res",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-09-13T00:00:00+00:00"
+        },
+        {
+          "employee": "awol",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-09-13T00:00:00+00:00"
+        },
+        {
+          "employee": "dec",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-09-13T00:00:00+00:00"
+        },
+        {
+          "employee": "off1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-09-13T00:00:00+00:00"
+        },
+        {
+          "employee": "off2",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-06-30T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 3,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 3,
+          "rate": 0,
+          "modulesTracked": 3
+        },
+        "office": {
+          "totalGuards": 2,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 1,
+          "rate": 50,
+          "modulesTracked": 2
+        }
+      }
+    },
+    {
+      "name": "cycles-superseded-and-incomplete-not-counted",
+      "catches": "a superseded cycle, a never-completed cycle or a superseded-only guard counted",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        },
+        {
+          "id": "g2",
+          "status": "on_duty",
+          "detachment": null
+        },
+        {
+          "id": "g3",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-06-05T00:00:00+00:00",
+          "superseded": true
+        },
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 2,
+          "completedAt": "2026-06-30T00:00:00+00:00"
+        },
+        {
+          "employee": "g2",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": null
+        },
+        {
+          "employee": "g3",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-06-05T00:00:00+00:00",
+          "superseded": true
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 1,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 100,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "boundaries-overdue-due-soon-up-to-date",
+      "catches": "off-by-one at the state edges: due == now is not overdue; due - now == 14 d is due_soon; 14 d + 1 ms is up_to_date; due 1 ms past is overdue",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "employees": [
+        {
+          "id": "b1",
+          "status": "on_duty",
+          "detachment": null
+        },
+        {
+          "id": "b2",
+          "status": "on_duty",
+          "detachment": null
+        },
+        {
+          "id": "b3",
+          "status": "on_duty",
+          "detachment": null
+        },
+        {
+          "id": "b4",
+          "status": "on_duty",
+          "detachment": null
+        },
+        {
+          "id": "b5",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 30,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "b1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-06-10T00:00:00+00:00"
+        },
+        {
+          "employee": "b2",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-06-24T00:00:00+00:00"
+        },
+        {
+          "employee": "b3",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-06-24T00:00:00.001+00:00"
+        },
+        {
+          "employee": "b4",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-06-09T00:00:00+00:00"
+        },
+        {
+          "employee": "b5",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-06-09T23:59:59.999+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 5,
+          "compliant": 1,
+          "dueSoon": 2,
+          "overdue": 2,
+          "rate": 20,
+          "modulesTracked": 5
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "boundary-microsecond-tail-truncated-to-ms",
+      "catches": "a microsecond-tail completed_at (…00.999999) flipping a boundary row: JS truncates to ms, so due - now is exactly 14 d (due_soon)",
+      "now": "2026-07-17T00:00:00.999Z",
+      "dueSoonDays": 14,
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 30,
+          "unit": "days"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-07-01T00:00:00.999999+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 1,
+          "compliant": 0,
+          "dueSoon": 1,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 1
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "worst-state-per-guard",
+      "catches": "a guard with one overdue and one up_to_date module counted twice or as up_to_date instead of once as overdue; modulesTracked must count rows",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        },
+        {
+          "id": "g2",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        },
+        {
+          "id": "m2",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "completions": [
+        {
+          "employee": "g1",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2025-09-13T00:00:00+00:00"
+        },
+        {
+          "employee": "g1",
+          "module": "m2",
+          "cycle": 1,
+          "completedAt": "2026-06-30T00:00:00+00:00"
+        },
+        {
+          "employee": "g2",
+          "module": "m1",
+          "cycle": 1,
+          "completedAt": "2026-06-30T00:00:00+00:00"
+        },
+        {
+          "employee": "g2",
+          "module": "m2",
+          "cycle": 1,
+          "completedAt": "2026-01-21T00:00:00+00:00"
+        }
+      ],
+      "expected": {
+        "guards": {
+          "totalGuards": 2,
+          "compliant": 0,
+          "dueSoon": 1,
+          "overdue": 1,
+          "rate": 0,
+          "modulesTracked": 4
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    },
+    {
+      "name": "empty-cohort",
+      "catches": "an empty cohort returning no row or NULLs instead of one all-zero row (the app reads data[0])",
+      "now": "2026-07-10T00:00:00.000Z",
+      "dueSoonDays": 14,
+      "employees": [
+        {
+          "id": "g1",
+          "status": "on_duty",
+          "detachment": null
+        }
+      ],
+      "modules": [
+        {
+          "id": "m1",
+          "curriculum": "k1",
+          "value": 6,
+          "unit": "months"
+        }
+      ],
+      "completions": [],
+      "expected": {
+        "guards": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        },
+        "office": {
+          "totalGuards": 0,
+          "compliant": 0,
+          "dueSoon": 0,
+          "overdue": 0,
+          "rate": 0,
+          "modulesTracked": 0
+        }
+      }
+    }
+  ]
+}

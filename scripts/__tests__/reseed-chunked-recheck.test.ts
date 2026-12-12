@@ -1,0 +1,588 @@
+// Issue #1828, layer 2: between applied chunks the newest chunked runner re-reads the employees (guard_code,
+// full_name) and re-runs the wrong-person guard on the NEXT chunk's rows, so a holder another writer (or an
+// effect the simulation got wrong) put in place after the pre-run pass is caught before the chunk is sent.
+// Drives the runner's `apply_chunks` with `http_get` and `call_rpc` stubbed in memory: Python stdlib only,
+// openpyxl stubbed, no network, no Supabase. Names are synthetic ("Tavolo"/"Morvel" are the issue's).
+import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const SCRIPTS = join(__dirname, '..')
+const PYTHON = existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3'
+
+const runner = readdirSync(SCRIPTS)
+  .filter((f) => /^reseed_run_chunked_\d{4}_\d{2}_\d{2}\.py$/.test(f))
+  .sort()
+  .pop() as string
+
+// Runs the runner's real main() with every other step stubbed: the sheet parse, the DB-reading guards that are not
+// under test, the import-run wrapper and the stale-leave sweep. Only `http_get` (the employees read, in pages) and
+// `call_rpc` (the chunk) are observed; the pre-run guard and the chunk loop are the real code.
+const DRIVER = [
+  'import contextlib, importlib.util, io, json, sys, types',
+  'from pathlib import Path',
+  'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+  'sys.path.insert(0, sys.argv[2])',
+  'spec = importlib.util.spec_from_file_location("runner_under_test", sys.argv[1])',
+  'm = importlib.util.module_from_spec(spec)',
+  'spec.loader.exec_module(m)',
+  'case = json.loads(sys.argv[3])',
+  'reads = case["db_reads"]',
+  'calls = {"get": 0, "rpc": [], "det": [], "det_reads": 0, "touch": 0, "sweep": [], "probe": 0}',
+  'chunk_results = case.get("chunk_results") or []',
+  'def http_get(url, key, path):',
+  '    if "offset=0" not in path:',
+  '        return []',
+  '    i = min(calls["get"], len(reads) - 1)',
+  '    calls["get"] += 1',
+  '    return reads[i]',
+  'def call_rpc(url, key, batch, apply, export_day=None, import_run_id=None):',
+  '    # the read-only question an apply asks before its first write is counted apart: calls["rpc"] stays the chunks the run itself sends',
+  '    if case["apply"] and not apply:',
+  '        calls["probe"] += 1',
+  '    else:',
+  '        calls["rpc"].append([b["guard_code"] for b in batch])',
+  '        calls["det"].append([b.get("detachment_id") for b in batch])',
+  '    res = {"match": {"direct": len(batch)}}',
+  '    if not case.get("old_rpc"):',
+  '        res["app_status_kept"] = {"guards": 0}',
+  '    if len(calls["rpc"]) <= len(chunk_results) and not (case["apply"] and not apply):',
+  '        extra = chunk_results[len(calls["rpc"]) - 1]',
+  '        res["licence_blocked_on_duty"] = extra.get("licence", [])',
+  '        res["licence_blocked_total"] = len(extra.get("licence", []))',
+  '        res["samples"] = {"app_status_kept": extra.get("kept", [])}',
+  '    return res',
+  'def touch(url, key, run_id):',
+  '    calls["touch"] += 1',
+  '@contextlib.contextmanager',
+  'def tracked(url, key, apply, export_day=None):',
+  '    yield 7',
+  'r = m.r',
+  'r.http_get = http_get',
+  'r.call_rpc = call_rpc',
+  'r.load_env = lambda: {"NEXT_PUBLIC_SUPABASE_URL": "http://stub", "SUPABASE_SERVICE_ROLE_KEY": "stub"}',
+  'def http_get_all(url, key, path, **kw):',
+  '    if path.startswith("detachments"):',
+  '        # the stores read: the first is the pre-run one, each later one is a per-chunk re-read (the last list repeats)',
+  '        dr = case.get("det_reads") or [[]]',
+  '        calls["det_reads"] += 1',
+  '        return dr[min(calls["det_reads"] - 1, len(dr) - 1)]',
+  '    # the name preflight read: the rows carry the placeholder flag and the guard code, so the runner (not the stub) decides which employees count',
+  '    return [{"full_name": e["full_name"], "is_placeholder": e.get("is_placeholder", False), "guard_code": e.get("guard_code")} for e in case.get("employees", [])]',
+  'r.http_get_all = http_get_all',
+  'r.DetachmentResolver = lambda dets: types.SimpleNamespace(matched_exact=0, matched_strip=0, matched_alias=0,',
+  '    matched_redirect=0, none_or_blank=0, unmatched={})',
+  'r.load_rows = lambda resolver: case["rows"]',
+  'r.dedupe = lambda rows: (rows, [], [])',
+  'r.drop_codeless_shadow_rows = lambda rows: []',
+  'r.suppress_app_reassigned_detachments = lambda rows, url, key: case.get("app_reassigns", [])',
+  'r.suppress_stale_exit_dates = lambda rows, url, key: []',
+  'r.list_unconfirmed_alias_moves = lambda rows, dets, url, key: []',
+  'm.require_sheet = lambda arg: Path(arg)',
+  'm.import_run.tracked_import_run = tracked',
+  'm.import_run.touch_roster_import_run = touch',
+  'm.run_stale_leave_sweep = lambda url, key, apply: calls["sweep"].append([url, key, apply])',
+  'sys.argv = ["runner", "--sheet", case["sheet"], "--chunk", str(case["chunk"])] + (["--apply"] if case["apply"] else [])',
+  'buf = io.StringIO()',
+  'with contextlib.redirect_stdout(buf):',
+  '    code = m.main()',
+  'print(json.dumps({"code": code, "calls": calls, "out": buf.getvalue()}))',
+].join('\n')
+
+type Out = {
+  code: number
+  calls: { get: number; rpc: string[][]; det: Array<Array<string | null>>; det_reads: number; touch: number; sweep: Array<[string, string, boolean]>; probe: number }
+  out: string
+}
+
+const EXPORT_DAY = runner.replace(/^reseed_run_chunked_/, '').replace(/\.py$/, '').replace(/_/g, '-')
+const summaryCount = (out: string) =>
+  Number(/name\/code conflicts dropped \(code belongs to a different person\): (\d+)/.exec(out)![1])
+const dropped = (out: string) => out.split('\n').filter((l) => /^\s+\d+ sheet=/.test(l))
+
+const TAVOLO = 'Tavolo, Quenti V.'
+const SHEET = 'Morvel, Brisa P.'
+const emp = (guard_code: string, full_name: string) => ({ guard_code, full_name })
+const row = (guard_code: string, name: string, prev_codes: string[] = []) => ({
+  guard_code,
+  name,
+  status: 'on_duty',
+  prev_codes,
+})
+const A = () => row('10000', 'Alpha, One')
+const Q = () => row('20001', SHEET, ['14600'])
+const R = () => row('30000', 'Gamma, Three')
+
+function run(
+  rows: Array<Record<string, unknown>>,
+  dbReads: Array<Array<Record<string, string>>>,
+  apply: boolean,
+  chunk = 1,
+  employees: Array<{ full_name: string; is_placeholder?: boolean; guard_code?: string }> = [],
+  appReassigns: Array<Record<string, string>> = [],
+  oldRpc = false,
+  expectCode = 0,
+  chunkResults: Array<{ licence?: Array<Record<string, string | null>>; kept?: Array<Record<string, string | null>> }> = [],
+  detReads: Array<Array<{ id: string }>> = [],
+): Out {
+  const sheet = join('/nonexistent', `${EXPORT_DAY}-guards.xlsx`)
+  const out = execFileSync(
+    PYTHON,
+    ['-c', DRIVER, join(SCRIPTS, runner), SCRIPTS, JSON.stringify({ rows, db_reads: dbReads, apply, chunk, sheet, employees, app_reassigns: appReassigns, old_rpc: oldRpc, chunk_results: chunkResults, det_reads: detReads })],
+    { encoding: 'utf8' },
+  )
+  const parsed = JSON.parse(out.trim().split('\n').pop() as string)
+  expect(parsed.code).toBe(expectCode)
+  return parsed
+}
+
+describe('the chunked runner re-checks each later chunk against a fresh DB read (apply only)', () => {
+  it('a NEW holder of Q\'s previous code written by another writer after chunk 1: Q is removed from chunk 2 and listed', () => {
+    const r = run([A(), Q()], [[], [emp('10000', 'Alpha, One'), emp('14600', TAVOLO)]], true)
+    expect(r.calls.rpc).toEqual([['10000']]) // chunk 2 emptied by the drop: no RPC call for it
+    expect(r.calls.get).toBe(2) // the pre-run read + ONE re-read (before chunk 2, never before chunk 1)
+    expect(dropped(r.out)).toHaveLength(1) // listed, and printed in the run log
+    expect(dropped(r.out)[0]).toContain('previous code 14600 belongs to Tavolo')
+    expect(r.out).toContain('before chunk 2')
+    expect(summaryCount(r.out)).toBe(1) // counted in the summary
+    expect(r.out).toContain('batch  2 rows 2-2     skipped')
+    expect(r.calls.touch).toBe(1)
+  })
+
+  it('a model gap is printed as a constant warning line naming only the code', () => {
+    const r = run([A(), Q()], [[], [emp('10000', 'Alpha, One'), emp('14600', TAVOLO)]], true)
+    const warn = r.out.split('\n').filter((l) => l.includes('WARNING') && l.includes('simulat'))
+    expect(warn).toHaveLength(1)
+    expect(warn[0]).toContain('14600')
+    expect(warn[0]).not.toContain('Tavolo')
+  })
+
+  it('no warning when the re-read agrees with the simulation, and the row is sent', () => {
+    const r = run([A(), Q()], [[], [emp('10000', 'Alpha, One')]], true)
+    expect(r.calls.rpc).toEqual([['10000'], ['20001']])
+    expect(dropped(r.out)).toEqual([])
+    expect(summaryCount(r.out)).toBe(0)
+    expect(r.out).not.toContain('WARNING')
+  })
+
+  it('a dry run never re-reads: http_get is called once, both chunks go to the RPC', () => {
+    const r = run([A(), Q()], [[], [emp('14600', TAVOLO)]], false)
+    expect(r.calls.get).toBe(1)
+    expect(r.calls.rpc).toEqual([['10000'], ['20001']])
+    expect(r.calls.touch).toBe(0)
+    expect(dropped(r.out)).toEqual([])
+  })
+
+  it('three chunks: one re-read before each later chunk (3 reads in all), the first chunk never', () => {
+    const r = run([A(), row('20002', 'Beta, Two'), R()], [[], [emp('10000', 'Alpha, One')], []], true)
+    expect(r.calls.get).toBe(3)
+    expect(r.calls.rpc).toEqual([['10000'], ['20002'], ['30000']])
+  })
+
+  it('a middle chunk emptied by a drop is skipped; the next chunk is still sent', () => {
+    const r = run(
+      [A(), Q(), R()],
+      [[], [emp('10000', 'Alpha, One'), emp('14600', TAVOLO)], [emp('10000', 'Alpha, One'), emp('14600', TAVOLO)]],
+      true,
+    )
+    expect(r.calls.rpc).toEqual([['10000'], ['30000']])
+    expect(r.calls.touch).toBe(2)
+    expect(dropped(r.out)).toHaveLength(1)
+  })
+
+  it('only the offending row leaves a later chunk: its clean neighbour in the same chunk is still sent', () => {
+    const r = run([A(), R(), Q(), row('40000', 'Delta, Four')], [[], [emp('14600', TAVOLO)]], true, 2)
+    expect(r.calls.rpc).toEqual([['10000', '30000'], ['40000']])
+    expect(r.calls.get).toBe(2)
+    expect(dropped(r.out)).toHaveLength(1)
+  })
+})
+
+describe('the pre-run pass is chunk-aware, in a dry run too (layer 1 through the runner)', () => {
+  const P = () => row('14600', TAVOLO)
+
+  it('lists the sheet-internal holder drop in a DRY run and never sends the row', () => {
+    const r = run([P(), Q()], [[]], false)
+    expect(r.calls.rpc).toEqual([['14600']])
+    expect(dropped(r.out)).toHaveLength(1)
+    expect(dropped(r.out)[0]).toContain('will belong to Tavolo')
+    expect(summaryCount(r.out)).toBe(1)
+    expect(r.calls.get).toBe(1)
+  })
+
+  it('the same two rows in one chunk (--chunk 2) both go: the RPC matches the chunk against the pre-chunk state', () => {
+    const r = run([P(), Q()], [[]], false, 2)
+    expect(r.calls.rpc).toEqual([['14600', '20001']])
+    expect(summaryCount(r.out)).toBe(0)
+  })
+
+  it('on --apply the sheet-internal drop is found once, by the pre-run pass, and the later re-read sees nothing new', () => {
+    const r = run([P(), Q()], [[], [emp('14600', TAVOLO)]], true)
+    expect(r.calls.rpc).toEqual([['14600']])
+    expect(summaryCount(r.out)).toBe(1)
+    expect(r.out).not.toContain('WARNING') // the simulation predicted 14600 = Tavolo exactly
+    expect(r.calls.get).toBe(1) // the dropped row leaves only chunk 1, which is never re-checked: just the pre-run read
+  })
+})
+
+describe('a codeless row is admitted only by a NON-placeholder employee of that name (review round 2: the RPC never name-matches a DMC placeholder)', () => {
+  const codeless = () => ({ guard_code: null, name: 'Placeholder, Open', status: 'on_duty', birth_date: null, prev_codes: [] as string[] })
+  // failure caught: the name preflight read every employee, so a row whose only namesake is a placeholder was sent; the RPC then inserted a new person
+  // (correct) but the run log never listed the row as an unknown codeless row for HR
+  it('skips and reports a codeless row whose name only a placeholder holds, like any other unknown codeless row', () => {
+    const r = run([codeless()], [[]], false, 1, [{ full_name: 'Placeholder, Open', is_placeholder: true }])
+    expect(r.calls.rpc).toEqual([])
+    expect(r.out).toContain('SKIPPED 1 codeless row(s) with no exact name match')
+    expect(r.out).toContain("'Placeholder, Open'")
+  })
+
+  it('still admits it when a real employee holds the name (control)', () => {
+    const r = run([codeless()], [[]], false, 1, [{ full_name: 'Placeholder, Open', is_placeholder: true }, { full_name: 'placeholder, open ' }])
+    expect(r.calls.rpc).toEqual([['']])
+    expect(r.out).not.toContain('SKIPPED')
+  })
+
+  // failure caught: a placeholder promoted by assigning a guard code (flag still true) is a real guard; the runner skipped its codeless sheet row as unmatched while the RPC would match it
+  it('admits it when the namesake is a placeholder that holds a guard code (a real guard)', () => {
+    const r = run([codeless()], [[]], false, 1, [{ full_name: 'Placeholder, Open', is_placeholder: true, guard_code: 'G-77' }])
+    expect(r.calls.rpc).toEqual([['']])
+    expect(r.out).not.toContain('SKIPPED')
+  })
+})
+
+// Review round 1 of #2602 (R1-B2, R1-B3): refusals that must happen before anything is read, opened or written.
+describe('the 2026-11-24 runner and report generator refuse bad input up front', () => {
+  const fails = (args: string[], code: string) => {
+    try {
+      execFileSync(PYTHON, ['-c', code, ...args], { encoding: 'utf8', stdio: 'pipe' })
+    } catch (e) {
+      const err = e as { status: number; stderr: string }
+      return { status: err.status, stderr: err.stderr }
+    }
+    throw new Error('expected a non-zero exit')
+  }
+
+  // failure caught: `--apply --chunk -1` ran zero batches, yet opened and closed the tracked import run OK (stale-leave sweep
+  // included) and exited 0, recording the export day as imported with nothing sent
+  it('rejects a non-positive --chunk with a usage error before the import run opens', () => {
+    const code = [
+      'import importlib.util, sys, types',
+      'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+      'sys.path.insert(0, sys.argv[2])',
+      'spec = importlib.util.spec_from_file_location("r", sys.argv[1])',
+      'm = importlib.util.module_from_spec(spec)',
+      'spec.loader.exec_module(m)',
+      'm.import_run.tracked_import_run = lambda *a, **k: (_ for _ in ()).throw(AssertionError("import run opened"))',
+      'sys.argv = ["runner", "--sheet", "/nonexistent/x.xlsx", "--apply", "--chunk", "-1"]',
+      'sys.exit(m.main())',
+    ].join('\n')
+    const r = fails([join(SCRIPTS, runner), SCRIPTS], code)
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('--chunk must be a positive integer')
+  })
+
+  // failure caught: a stale $RESEED_SHEET pointing at another round's export made the generator write the canonical
+  // 2026-11-24 "APPLIED (LIVE)" report from that sheet's names plus this round's hard-coded figures
+  it('the generator refuses a sheet that is not dated 2026-11-24, before reading it or writing a report', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-gen-'))
+    try {
+      const sheet = join(dir, '2026-11-13-guards.xlsx')
+      writeFileSync(sheet, 'not a real workbook')
+      const code = [
+        'import runpy, sys, types',
+        'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+        'gen, scripts, sheet = sys.argv[1:4]',
+        'sys.path.insert(0, scripts)',
+        'sys.argv = ["gen", "--sheet", sheet]',
+        'runpy.run_path(gen, run_name="__main__")',
+      ].join('\n')
+      const r = fails([join(SCRIPTS, 'gen_ship_report_1124.py'), SCRIPTS, sheet], code)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('REFUSED')
+      expect(r.stderr).toContain('2026-11-13')
+      expect(readdirSync(dir)).toEqual(['2026-11-13-guards.xlsx']) // no report written next to it
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+// #2945 R3-B1 / R4-S1. Failure caught: the report loop over the Assignment-Order fallback list reusing `key` as its loop variable, so the stale-leave sweep after it
+// is called with a guard's code instead of the service-role key (it then fails to authenticate and stale leave returns stay open). Needs one fallback entry: an
+// empty list never enters the loop.
+describe('the stale-leave sweep after the report gets the service-role key', () => {
+  it('with one Assignment-Order fallback entry, the sweep still receives the configured key (apply)', () => {
+    const ao = { emp_guard_code: '10000', emp_name: 'Alpha, One', sheet_detachment: 'det-old', kept_detachment: 'det-new' }
+    const r = run([A()], [[]], true, 1, [], [ao])
+    expect(r.out).toContain('Assignment Order after the export')
+    expect(r.calls.sweep).toEqual([['http://stub', 'stub', true]])
+  })
+})
+
+// #2987 R6-B1. Failure caught: an apply against a database that still runs the old import function (its result has no app_status_kept) writing the first chunk
+// before the runner notices, so a status changed in the app after the export day is overwritten and the run still exits 0. The runner asks first, read-only,
+// and sends no apply call.
+describe('an apply is refused when the database lacks the status protection', () => {
+  it('with the old RPC result nothing is applied, no run is touched or swept, and the exit code is 1', () => {
+    const r = run([A()], [[]], true, 1, [], [], true, 1)
+    expect(r.calls.probe).toBe(1)
+    expect(r.calls.rpc).toEqual([])
+    expect(r.calls.touch).toBe(0)
+    expect(r.calls.sweep).toEqual([])
+    expect(r.out).toContain('STATUS PROTECTION UNAVAILABLE')
+    expect(r.out).toContain('NOTHING WAS APPLIED')
+  })
+})
+
+// #2956. Failure caught: an apply's licence list and kept-status list printing (and counting) the same guard twice when one chunk matched
+// them by previous code (reported under the OLD code, before the rename) and a later chunk matched them by name (reported under the NEW code); and
+// the opposite, hiding a different person from the HR list because their code is linked to another guard's by a previous-code claim.
+// The first block calls the two key helpers; the last drives the runner's two aggregation loops through the stubbed RPC.
+const KEY_DRIVER = [
+  'import importlib.util, json, sys, types',
+  'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+  'sys.path.insert(0, sys.argv[2])',
+  'spec = importlib.util.spec_from_file_location("runner_under_test", sys.argv[1])',
+  'm = importlib.util.module_from_spec(spec)',
+  'spec.loader.exec_module(m)',
+  'case = json.loads(sys.argv[3])',
+  'comp = m.build_code_components(case["rows"])',
+  'print(json.dumps({"keys": [m.canonical_guard_key(e, comp) for e in case["entries"]]}))',
+].join('\n')
+
+function keys(rows: Array<Record<string, unknown>>, entries: Array<Record<string, unknown>>): { keys: unknown[] } {
+  const out = execFileSync(PYTHON, ['-c', KEY_DRIVER, join(SCRIPTS, runner), SCRIPTS, JSON.stringify({ rows, entries })], { encoding: 'utf8' })
+  return JSON.parse(out.trim().split('\n').pop() as string)
+}
+const same = (r: { keys: unknown[] }) => JSON.stringify(r.keys[0]) === JSON.stringify(r.keys[1])
+
+describe('the kept / licence lists are deduped by the guard, not by the code a chunk happened to report', () => {
+  it('a guard reported under its old code in one chunk and its new code in a later chunk is listed once', () => {
+    const r = keys([row('20001', SHEET, ['14600'])], [{ guard_code: '14600', name: SHEET }, { guard_code: '20001', name: SHEET }])
+    expect(same(r)).toBe(true)
+  })
+
+  it('a chain of renames 10001 -> 20001 -> 30001 for one guard is one key', () => {
+    const r = keys(
+      [row('20001', SHEET, ['10001']), row('30001', SHEET, ['20001'])],
+      [{ guard_code: '10001', name: SHEET }, { guard_code: '30001', name: SHEET }],
+    )
+    expect(same(r)).toBe(true)
+  })
+
+  it('two different people whose codes the sheet links (one row\'s own code is another row\'s previous code) stay two keys', () => {
+    const r = keys(
+      [row('10001', 'Alpha, One'), row('20001', 'Beta, Two', ['10001'])],
+      [{ guard_code: '10001', name: 'Alpha, One' }, { guard_code: '20001', name: 'Beta, Two' }],
+    )
+    expect(same(r)).toBe(false)
+  })
+
+  it('an old code two sheet rows claim does not stop one guard reported under it and under a new code from being one key', () => {
+    const r = keys(
+      [row('20001', SHEET, ['14600']), row('20002', 'Other, Two', ['14600'])],
+      [{ guard_code: '14600', name: SHEET }, { guard_code: '20001', name: SHEET }],
+    )
+    expect(same(r)).toBe(true)
+  })
+
+  it('an old code two sheet rows claim does not merge two guards with different names', () => {
+    const r = keys(
+      [row('20001', SHEET, ['14600']), row('20002', 'Other, Two', ['14600'])],
+      [{ guard_code: '20001', name: SHEET }, { guard_code: '20002', name: 'Other, Two' }],
+    )
+    expect(same(r)).toBe(false)
+  })
+
+  it('an entry without a guard code falls back to its name', () => {
+    const r = keys([row('20001', SHEET, ['14600'])], [{ name: 'No Code, Pat' }, { guard_code: '', name: 'No Code, Pat' }])
+    expect(r.keys).toEqual(['No Code, Pat', 'No Code, Pat'])
+  })
+
+  it('the printed report lists and counts a guard once in both lists when two chunks report it under its old and its new code', () => {
+    const lic = (guard_code: string) => ({ guard_code, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
+    const kept = (guard_code: string) => ({ guard_code, name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' })
+    const r = run(
+      [A(), Q()],
+      [[]],
+      true,
+      1,
+      [],
+      [],
+      false,
+      0,
+      [
+        { licence: [lic('14600')], kept: [kept('14600')] },
+        { licence: [lic('20001')], kept: [kept('20001')] },
+      ],
+    )
+    expect(r.out).toContain('1 person(s) expired / no licence date')
+    expect(r.out).toContain('1 guard(s) keep the app')
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(1)
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('changed 2026-12-01'))).toHaveLength(1)
+  })
+
+  it.each([
+    ['14600 before 20001', ['14600', '20001']],
+    ['20001 before 14600', ['20001', '14600']],
+  ])('an earlier chunk listing 20001 and a later one returning both namesakes (%s) prints 14600 and 20001, not 20001 twice', (_label, order) => {
+    const lic = (guard_code: string) => ({ guard_code, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
+    const kept = (guard_code: string) => ({ guard_code, name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' })
+    const r = run(
+      [A(), Q()],
+      [[]],
+      true,
+      1,
+      [],
+      [],
+      false,
+      0,
+      [
+        { licence: [lic('20001')], kept: [kept('20001')] },
+        { licence: order.map(lic), kept: order.map(kept) },
+      ],
+    )
+    expect(r.out).toContain('2 person(s) expired / no licence date')
+    expect(r.out).toContain('2 guard(s) keep the app')
+    for (const marker of ['2026-01-01', 'changed 2026-12-01']) {
+      const lines = r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes(marker))
+      expect(lines).toHaveLength(2)
+      expect(lines.filter((l) => l.trimStart().startsWith('20001'))).toHaveLength(1)
+      expect(lines.filter((l) => l.trimStart().startsWith('14600'))).toHaveLength(1)
+    }
+  })
+
+  it('a dry run lists two different codes as two people even when the sheet links them (nothing is renamed)', () => {
+    const lic = (guard_code: string) => ({ guard_code, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
+    const kept = (guard_code: string) => ({ guard_code, name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' })
+    const r = run([A(), Q()], [[]], false, 1, [], [], false, 0, [
+      { licence: [lic('14600')], kept: [kept('14600')] },
+      { licence: [lic('20001')], kept: [kept('20001')] },
+    ])
+    expect(r.out).toContain('2 person(s) expired / no licence date')
+    expect(r.out).toContain('2 guard(s) keep the app')
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('changed 2026-12-01'))).toHaveLength(2)
+  })
+
+  // Failure caught: an id-keyed entry is a singleton in every chunk, so "the chunk with more entries wins" never replaced it and the report kept the pre-rename code (R1-B4).
+  it('an apply where chunk 1 lists A under 10001 and chunk 2 lists A under 20001 plus a namesake B under 30001 shows 20001 and 30001, not 10001 twice', () => {
+    const ids: Record<string, string> = { '10001': 'emp-A', '20001': 'emp-A', '30001': 'emp-B' }
+    const lic = (guard_code: string) => ({ guard_code, employee_id: ids[guard_code], name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
+    const kept = (guard_code: string) => ({ guard_code, employee_id: ids[guard_code], name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' })
+    const r = run([row('20001', SHEET, ['10001']), row('30001', SHEET, ['20001'])], [[]], true, 1, [], [], false, 0, [
+      { licence: [lic('10001')], kept: [kept('10001')] },
+      { licence: [lic('20001'), lic('30001')], kept: [kept('20001'), kept('30001')] },
+    ])
+    expect(r.out).toContain('2 person(s) expired / no licence date')
+    expect(r.out).toContain('2 guard(s) keep the app')
+    for (const marker of ['2026-01-01', 'changed 2026-12-01']) {
+      const lines = r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes(marker))
+      expect(lines.map((l) => l.trimStart().slice(0, 5)).sort()).toEqual(['20001', '30001'])
+    }
+  })
+
+  // Failure caught: a guard the sheet files at a store that an earlier-chunk-to-later-chunk merge deleted wrote the dead store id and aborted the chunk on its foreign key (R1-B1).
+  it('a store merged away between two chunks is sent as no store in the later chunk, like a fresh run would resolve it', () => {
+    const at = (code: string, det: string) => ({ ...row(code, `Name ${code}`), detachment_id: det })
+    const r = run([at('10000', 'det-A'), at('30000', 'det-A'), at('40000', 'det-B')], [[]], true, 1, [], [], false, 0, [], [
+      [{ id: 'det-A' }, { id: 'det-B' }], // pre-run read: both stores exist
+      [{ id: 'det-B' }], // before chunk 2: det-A was merged into det-B and deleted
+    ])
+    expect(r.calls.det).toEqual([['det-A'], [''], ['det-B']])
+  })
+
+  // Failure caught: a guard code that changes hands between two chunks (A inserted under 30000, recoded; B then takes 30000) deleted A's licence warning because the later
+  // entry had the same code (R2-B3). The RPC now lists an inserted guard with its id, so both are kept; the same id reported twice is still one person.
+  it('an apply where chunk 1 inserts guard A under 30000 and chunk 2 reports a different employee B under 30000 lists both; the same employee twice is one', () => {
+    const lic = (employee_id: string) => ({ guard_code: '30000', employee_id, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '' })
+    const two = run([A(), R()], [[]], true, 1, [], [], false, 0, [{ licence: [lic('emp-A')] }, { licence: [lic('emp-B')] }])
+    expect(two.out).toContain('2 person(s) expired / no licence date')
+    expect(two.out.split('\n').filter((l) => l.includes(SHEET) && l.trimStart().startsWith('30000'))).toHaveLength(2)
+    const one = run([A(), R()], [[]], true, 1, [], [], false, 0, [{ licence: [lic('emp-9')] }, { licence: [lic('emp-9')] }])
+    expect(one.out).toContain('1 person(s) expired / no licence date')
+  })
+
+  it('a guard whose entry a later chunk replaced is not printed again as one the RPC did not list (Assignment Order)', () => {
+    const lic = (guard_code: string) => ({ guard_code, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
+    const kept = (guard_code: string) => ({ guard_code, name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' })
+    const ao = { emp_guard_code: '10001', emp_name: SHEET, sheet_detachment: 'det-old', kept_detachment: 'det-new' }
+    const r = run([row('20001', SHEET, ['10001']), row('30001', SHEET, ['20001'])], [[]], true, 1, [], [ao], false, 0, [
+      { licence: [lic('10001')], kept: [kept('10001')] },
+      { licence: [lic('20001'), lic('30001')], kept: [kept('20001'), kept('30001')] },
+    ])
+    expect(r.out).not.toContain('the RPC did not list this guard')
+    // the Assignment Order's sheet and app stores are still shown, once, with wording that matches what happened
+    // (the stub's detachment list is empty, so both stores print as '-')
+    const storeLines = r.out.split('\n').filter((l) => l.trimStart().startsWith('10001') && l.includes('app at preflight'))
+    expect(storeLines).toHaveLength(1)
+    expect(storeLines[0]).toContain('listed above under another code')
+  })
+
+  it('a namesake listed by an earlier chunk does not hide the two a later chunk proves', () => {
+    const lic = (guard_code: string) => ({ guard_code, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
+    const kept = (guard_code: string) => ({ guard_code, name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' })
+    const r = run(
+      [A(), Q()],
+      [[]],
+      true,
+      1,
+      [],
+      [],
+      false,
+      0,
+      [
+        { licence: [lic('14600')], kept: [kept('14600')] },
+        { licence: [lic('14600'), lic('20001')], kept: [kept('14600'), kept('20001')] },
+      ],
+    )
+    expect(r.out).toContain('2 person(s) expired / no licence date')
+    expect(r.out).toContain('2 guard(s) keep the app')
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('changed 2026-12-01'))).toHaveLength(2)
+  })
+
+  // #3166. Failure caught: two different employees with the same name and sheet-linked codes, each proven by a DIFFERENT chunk of an apply, printed (and counted) as one
+  // person in the HR licence list and the kept report: the HR list then misses a guard whose licence is expired.
+  it('two same-name employees with sheet-linked codes reported by two different chunks, each with its own employee_id, are both listed and counted', () => {
+    const lic = (guard_code: string, employee_id: string) => ({ guard_code, employee_id, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
+    const kept = (guard_code: string, employee_id: string) => ({ guard_code, employee_id, name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' })
+    const r = run([A(), Q()], [[]], true, 1, [], [], false, 0, [
+      { licence: [lic('14600', 'emp-1')], kept: [kept('14600', 'emp-1')] },
+      { licence: [lic('20001', 'emp-2')], kept: [kept('20001', 'emp-2')] },
+    ])
+    expect(r.out).toContain('2 person(s) expired / no licence date')
+    expect(r.out).toContain('2 guard(s) keep the app')
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('changed 2026-12-01'))).toHaveLength(2)
+  })
+
+  // Failure caught: keying by the id breaking the rename dedupe: the SAME employee (same id) reported under its old code, then under its new one, printed twice.
+  it('one employee_id reported under its old code by one chunk and its new code by the next is listed once', () => {
+    const lic = (guard_code: string) => ({ guard_code, employee_id: 'emp-1', name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
+    const r = run([A(), Q()], [[]], true, 1, [], [], false, 0, [{ licence: [lic('14600')], kept: [] }, { licence: [lic('20001')], kept: [] }])
+    expect(r.out).toContain('1 person(s) expired / no licence date')
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(1)
+  })
+
+  // Failure caught: an entry with a null employee_id (a sheet row that matched nobody, or an older RPC without the key) no longer deduping as #2956 / #3159 do.
+  it('an entry whose employee_id is null or absent is keyed by its code and name exactly as before', () => {
+    const r = keys([row('20001', SHEET, ['14600'])], [
+      { guard_code: '14600', name: SHEET, employee_id: null },
+      { guard_code: '20001', name: SHEET },
+    ])
+    expect(same(r)).toBe(true)
+  })
+
+  it('two employees with the same name and sheet-linked codes returned by ONE chunk are both listed and counted', () => {
+    const lic = (guard_code: string) => ({ guard_code, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
+    const kept = (guard_code: string) => ({ guard_code, name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' })
+    const r = run([Q()], [[]], true, 1, [], [], false, 0, [{ licence: [lic('14600'), lic('20001')], kept: [kept('14600'), kept('20001')] }])
+    expect(r.out).toContain('2 person(s) expired / no licence date')
+    expect(r.out).toContain('2 guard(s) keep the app')
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('changed 2026-12-01'))).toHaveLength(2)
+  })
+})

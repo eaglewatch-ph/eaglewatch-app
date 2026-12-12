@@ -1,0 +1,108 @@
+// lib/duty-history/per-day.ts
+//
+// Builds the Duty History heatmap's per-day list. Split out of the tab's
+// queries.ts so the leave overlay is testable without a Supabase client.
+//
+// WHY THIS EXISTS
+// The Duty History tab has always rendered a `leave` legend swatch that no
+// calendar cell could ever match: its mapper read `dtr_entries` alone, and
+// leave does not live there. On prod, `dtr_entries.status` has ZERO `leave`
+// rows — real leave is 822 `guard_movement_reports` rows (705 acknowledged,
+// 2,985 guard-days, 515 guards), and **97.4% of those guard-days have no DTR
+// row at all**. Leave shows up as a GAP in the DTR table.
+//
+// That last number is the reason this module walks the calendar instead of
+// just tagging the rows it fetched: tagging leave only where a DTR row already
+// exists would have lit up ~2.6% of leave days and left the swatch effectively
+// dead. The overlay has to MANUFACTURE days for the gaps.
+//
+// The window rule itself is NOT reimplemented here — it lives in
+// lib/movements/leave-window.ts (the TS mirror of the SQL in
+// 20260907160000_streak_leave_window_ends_on_return.sql). This module only
+// decides which dates to ask about. See that file's header for why a fourth
+// hand-written copy of the rule would be a bug waiting to happen.
+
+import { isDateOnLeave, type LeaveMovement } from '@/lib/movements/leave-window'
+import type { DtrPerDay } from './period-summary'
+import { addDaysPHT } from '@/lib/datetime/pht'
+
+/** The three dtr_entries columns the heatmap status is derived from. */
+export type DtrDayRow = {
+  work_date: string
+  status: string | null
+  is_undertime: boolean | null
+}
+
+const addUtcDay = (iso: string): string => addDaysPHT(iso, 1)
+
+/**
+ * Per-day heatmap statuses for one guard over one year.
+ *
+ * Precedence, matching `v_dtr_consecutive_streaks`:
+ *   1. inside an acknowledged leave window -> `leave`
+ *   2. a `day_off` DTR row                 -> `day_off`
+ *   3. an `absent` DTR row                 -> `absent`
+ *   4. a DTR row flagged is_undertime      -> `undertime`
+ *   5. any other DTR row                   -> `on_time`
+ *
+ * Leave outranks a DTR row because the matview does the same thing: a
+ * `day_off` row falling inside a leave window is excluded from off-streaks,
+ * i.e. it reads as leave, not as a day off. A `present` row can never be
+ * inside a window — filing duty is itself what closes the window
+ * (`leaveWindowEnd` takes the first duty day on/after the leave started), so
+ * rule 1 can never swallow a day the guard actually worked.
+ *
+ * Rules 2 and 3 are mutually exclusive (a row has one status), so their order
+ * relative to each other is cosmetic. `absent` sits below leave for the same
+ * reason `day_off` does: an absence filed inside an acknowledged leave window
+ * is a filing artefact, and an `absent` row does NOT close the window — only
+ * a `present` one does. Without rule 3, an absent row fell through to
+ * `on_time` and painted the cell green; the status is written today by the
+ * DMC edit modal and by `upsert_dtr_from_dar` for AWOL / SUSP / UI / RTB.
+ *
+ * @param dutyDates every `present` work_date for this guard, ASCENDING and
+ *   NOT clipped to the year — the duty day that ends a leave is routinely
+ *   outside the year being viewed.
+ * @param throughIso last date to manufacture a leave day for. Callers pass
+ *   min(end of year, today): an open-ended leave has a null window end, and
+ *   without this bound it would paint the rest of the calendar year blue.
+ */
+export function buildPerDay(args: {
+  dtrRows: readonly DtrDayRow[]
+  leaveMovements: readonly LeaveMovement[]
+  dutyDates: readonly string[]
+  firstIso: string
+  throughIso: string
+}): DtrPerDay[] {
+  const { dtrRows, leaveMovements, dutyDates, firstIso, throughIso } = args
+
+  const onLeave = (date: string) => isDateOnLeave(date, leaveMovements, dutyDates)
+
+  const perDay: DtrPerDay[] = []
+  const seen = new Set<string>()
+
+  for (const r of dtrRows) {
+    seen.add(r.work_date)
+    perDay.push({
+      date: r.work_date,
+      status: onLeave(r.work_date)
+        ? 'leave'
+        : r.status === 'day_off'
+          ? 'day_off'
+          : r.status === 'absent'
+            ? 'absent'
+            : r.is_undertime
+              ? 'undertime'
+              : 'on_time',
+    })
+  }
+
+  // The gaps: leave-covered days with no DTR row of their own.
+  for (let iso = firstIso; iso <= throughIso; iso = addUtcDay(iso)) {
+    if (seen.has(iso)) continue
+    if (onLeave(iso)) perDay.push({ date: iso, status: 'leave' })
+  }
+
+  perDay.sort((a, b) => a.date.localeCompare(b.date))
+  return perDay
+}

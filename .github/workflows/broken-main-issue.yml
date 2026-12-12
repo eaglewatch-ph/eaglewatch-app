@@ -1,0 +1,136 @@
+name: Broken main tripwire
+
+# Opens (or updates) a single tracking issue when something slips past CI.
+#
+# WHY: required status checks are unavailable here — this repo is private under a
+# personal account on the Free plan, and both the branch-protection API and the
+# rulesets API answer 403 "Upgrade to GitHub Pro or make this repository public".
+# So every guard in this directory is ADVISORY: it can go red, but it cannot stop
+# a merge. main has gone down three times through that gap (#735, #751, and once
+# before), each time a migration that could not replay from zero.
+#
+# scripts/merge-pr.mjs (`npm run merge`) is the prevention half. This is the
+# detection half, for whatever gets merged around it. The failure modes that
+# reach main are not usually "I ignored a red X"; they are "it landed green and
+# surfaced days later", and for that shape a loud notice is worth nearly as much
+# as a block.
+#
+# Deliberately ONE issue per label, commented on rather than reopened, so a
+# recurring problem is a single thread instead of a stream of notifications.
+# Callers pass distinct labels for distinct concerns — a guard failing on main
+# and a PR that bypassed the gate are different problems and must not share a
+# thread.
+#
+# Callers: static-guards.yml (nightly, label broken-main:static-guards), checks.yml,
+# e2e.yml and the other nightlies (their own labels), migration-replay.yml (weekly
+# backstop only — its push-to-main arm was removed 2026-11-11, the merge queue replays the tree that lands;
+# label broken-main:migration-replay) and merge-audit.yml (label
+# merge-bypass, on the merged PR). Add future post-merge guards the same way — a
+# `needs:` job with `if: failure()` plus the event that speaks for main:
+# `github.event_name == 'schedule'` for a nightly (static-guards.yml also accepts
+# a dispatch on main: `!= 'pull_request' && github.ref == 'refs/heads/main'`).
+
+on:
+  workflow_call:
+    inputs:
+      summary:
+        description: Headline for the issue, e.g. "Static guards failing on main".
+        required: true
+        type: string
+      detail:
+        description: Optional extra markdown appended to the issue body.
+        required: false
+        default: ''
+        type: string
+      label:
+        description: Label used both to tag and to de-duplicate the issue.
+        required: false
+        default: broken-main
+        type: string
+
+jobs:
+  flag:
+    name: Flag on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SUMMARY: ${{ inputs.summary }}
+          DETAIL: ${{ inputs.detail }}
+          LABEL: ${{ inputs.label }}
+          # The repo owner: @-mentioned in every body and assigned the issue.
+          # Either makes GitHub email them under "Participating", which is on
+          # by default and independent of whether they Watch the repo. A bare
+          # new issue only notifies watchers, and a comment on an old issue
+          # notifies nobody who has not already replied to it — which is how
+          # #780 collected 63 tripwire comments over a month, unread.
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          short="${SHA:0:7}"
+
+          # The label may not exist yet; creating it is best-effort so a label
+          # race can never be the reason a breakage went unreported.
+          gh label create "$LABEL" --repo "$REPO" --color 'B60205' \
+            --description 'CI caught something that reached main' >/dev/null 2>&1 || true
+
+          existing="$(gh issue list --repo "$REPO" --label "$LABEL" --state open \
+            --limit 1 --json number --jq '.[0].number // empty')"
+
+          if [ -n "$existing" ]; then
+            # Still one issue per ONGOING breakage — but the mention turns each
+            # repeat into a notification rather than a silent append. The issue
+            # is closed by .github/actions/clear-broken-main the next time this
+            # workflow is green on main, so a NEW breakage opens a NEW issue.
+            gh issue comment "$existing" --repo "$REPO" --body \
+              "$(printf '%s\n' "@$OWNER **$SUMMARY** (again, at $short)." "" "$DETAIL" "" "Run log: $RUN_URL")"
+            echo "Commented on existing issue #$existing."
+            exit 0
+          fi
+
+          # No backticks / heredoc on purpose — the body interpolates workflow
+          # inputs, and printf keeps them inert.
+          body="$(printf '%s\n' \
+            "@$OWNER **$SUMMARY**" \
+            "" \
+            "$DETAIL" \
+            "" \
+            "---" \
+            "" \
+            "Required status checks are unavailable on this repo (private, Free plan)," \
+            "so CI cannot block a merge — it can only report. This issue is that report." \
+            "It closes itself the next time this workflow is green on main; further" \
+            "failures before then are added here as comments." \
+            "" \
+            "- Commit: $SHA" \
+            "- Run log: $RUN_URL" \
+            "" \
+            "To avoid this next time, merge with \`npm run merge -- <pr-number>\`" \
+            "(scripts/merge-pr.mjs) — it refuses to merge a PR whose guards are red" \
+            "or never reported.")"
+
+          # --assignee is best-effort: it fails if the owner is somehow not a
+          # collaborator, and a failed assignment must not lose the issue.
+          #
+          # But a failed `gh issue create` does NOT mean no issue was created: the
+          # POST can land and gh still exit non-zero afterwards. Retrying blind on
+          # that path files a SECOND issue for one breakage. So ask GitHub what
+          # exists now — the dedup read above found nothing, so anything present
+          # is the create we just "failed" — and only retry when it really did not
+          # land. Same rule as scripts/lib/merge-outcome.mjs: an exit code is not
+          # a fact about the remote resource.
+          if ! gh issue create --repo "$REPO" --label "$LABEL" --title "$SUMMARY" \
+                 --body "$body" --assignee "$OWNER"; then
+            landed="$(gh issue list --repo "$REPO" --label "$LABEL" --state open \
+              --limit 1 --json number --jq '.[0].number // empty' 2>/dev/null || true)"
+            if [ -n "$landed" ]; then
+              echo "Create reported failure but issue #$landed exists — not filing a duplicate."
+            else
+              gh issue create --repo "$REPO" --label "$LABEL" --title "$SUMMARY" --body "$body"
+            fi
+          fi

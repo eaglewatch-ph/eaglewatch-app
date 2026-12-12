@@ -1,0 +1,27 @@
+// lib/profiles/profile-names.ts
+//
+// Resolve auth-user ids to `profiles.full_name`. Replaces the `profiles!<col>(full_name)` embed on tables whose
+// user columns reference auth.users and NOT public.profiles (guard_request_comments.author_id,
+// non_conforming_tags.tagged_by / resolved_by): PostgREST finds no relationship for such an embed (PGRST200), so the
+// whole select failed. profiles.id IS the auth user id (001_foundation.sql), so a by-id lookup is the same join.
+//
+// Names are decorative: a failed read is logged and yields an empty map (callers render "unknown") instead of
+// throwing the page down. Chunked per the URL-length rule (never 100+ ids in one .in()).
+
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function loadProfileNames(supabase: any, userIds: (string | null | undefined)[]): Promise<Map<string, string | null>> {
+  const names = new Map<string, string | null>()
+  const ids = [...new Set(userIds.filter((v): v is string => !!v))]
+  if (ids.length === 0) return names
+  try {
+    const rows = await selectAllInChunks<{ id: string; full_name: string | null }>(ids, (chunk) =>
+      supabase.from('profiles').select('id, full_name').in('id', chunk),
+    )
+    for (const r of rows) names.set(r.id, r.full_name ?? null)
+  } catch (e) {
+    console.error('[profile-names] profiles read failed', e)
+  }
+  return names
+}

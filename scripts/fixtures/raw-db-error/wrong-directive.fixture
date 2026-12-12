@@ -1,0 +1,20 @@
+'use client'
+export async function a(db: any, other: boolean, third: boolean) {
+  const { error } = await db.from('t').insert({})
+  if (error) return { error: error.message } // 1 plain
+  if (other) return { ok: false, error: insertError?.message ?? 'Failed' } // 2 ?. and ??
+  if (third) {
+    return {
+      ok: false,
+      error:
+        // 3 wrapped over lines, a comment between the key and the value
+        err.message ||
+        'Failed',
+    }
+  }
+  const { error: rpcErr } = await db.rpc('r')
+  if (rpcErr) return { error: /* 4 inline block comment */ rpcErr.message }
+  return { 'error': (e as Error).message } // 5 quoted key + cast
+  return { error: `Could not save: ${e.message}` } // 6 template literal (R15)
+  return { error: insertRes.error?.message ?? 'Failed' } // 7 <a>.error.message chain (R15)
+}

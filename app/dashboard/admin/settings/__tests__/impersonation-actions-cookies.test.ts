@@ -1,0 +1,165 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const h = vi.hoisted(() => {
+  const jar = new Map<string, string>()
+  const sets: { name: string; value: string }[] = []
+  return { filterCalls: [] as unknown[][], profileFilters: [] as unknown[][], profileSelects: [] as unknown[][], profileRows: [] as Array<Record<string, unknown>>, jar, sets, callerId: 'admin-1', callerStatus: 'active', adminTouched: 0, claims: { sub: 'admin-1', session_id: 'sess-1' } as Record<string, unknown> | null }
+})
+
+vi.mock('server-only', () => ({}))
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    getAll: () => [...h.jar].map(([name, value]) => ({ name, value })),
+    get: (n: string) => (h.jar.has(n) ? { name: n, value: h.jar.get(n) } : undefined),
+    has: (n: string) => h.jar.has(n),
+    set: (name: string, value: string) => { h.sets.push({ name, value }); h.jar.set(name, value) },
+    delete: (n: string) => { h.jar.delete(n) },
+  }),
+}))
+vi.mock('next/navigation', () => ({
+  redirect: (to: string) => { throw new Error(`REDIRECT:${to}`) },
+}))
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => ({
+    auth: {
+      getUser: async () => ({ data: { user: { id: h.callerId, email: 'a@x.ph' } } }),
+      getClaims: async () => ({ data: h.claims ? { claims: h.claims } : null, error: null }),
+      // Stand-in for @supabase/ssr rewriting the session cookie.
+      setSession: async () => { h.jar.set('sb-abcdefghij-auth-token', 'forged'); return { error: null } },
+    },
+    from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: { roles: ['super_admin'], status: h.callerStatus } }) }) }) }),
+  }),
+}))
+vi.mock('@/lib/supabase/admin', () => {
+  const chain: Record<string, unknown> = {}
+  for (const k of ['order', 'limit', 'update']) chain[k] = () => chain
+  // Filters are recorded so a test can see which ones the candidate query applied.
+  for (const k of ['eq', 'neq', 'is', 'in', 'not', 'or', 'filter', 'match', 'contains']) chain[k] = (...a: unknown[]) => { h.filterCalls.push([k, ...a]); return chain }
+  chain.select = (...a: unknown[]) => { h.profileSelects.push(a); return chain }
+  chain.maybeSingle = async () => ({ data: null })
+  chain.insert = async () => ({})
+  return {
+    hasAdminClient: () => true,
+    createAdminClient: () => (h.adminTouched++, {
+      auth: { admin: { getUserById: async () => ({ data: { user: { id: 'target-1', email: 't@x.ph' } }, error: null }) } },
+      from: () => chain,
+    }),
+  }
+})
+// The paged profile read and the chunked employee read are plain loaders; stand them in so the candidate list's shape is what is tested.
+vi.mock('@/lib/dashboard/fetch-all-rows', () => ({
+  fetchAllRows: async (build: () => unknown) => { h.filterCalls.length = 0; build(); h.profileFilters = h.filterCalls.slice(); return h.profileRows },
+}))
+vi.mock('@/lib/supabase/chunked-in', () => ({ selectAllInChunks: async () => [] }))
+vi.mock('@/lib/impersonation/jwt', () => ({ signSupabaseJwt: async () => ({ accessToken: 'a', expiresAt: 1 }) }))
+vi.mock('@/lib/audit-log', async (orig) => ({ ...(await orig<object>()), logAuditEvent: async () => undefined }))
+
+import { startImpersonation, stopImpersonation, loadImpersonatableUsers } from '../impersonation-actions'
+
+const b64 = (n: number) => 'eyJhbGciOiJIUzI1NiJ9'.repeat(Math.ceil(n / 20)).slice(0, n)
+
+beforeEach(() => {
+  process.env.SUPABASE_JWT_SECRET = 's'
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://abcdefghij.supabase.co'
+  h.jar.clear(); h.sets.length = 0; h.profileSelects.length = 0; h.filterCalls.length = 0; h.profileFilters = []; h.profileRows = []; h.callerId = 'admin-1'; h.callerStatus = 'active'; h.adminTouched = 0; h.claims = { sub: 'admin-1', session_id: 'sess-1' }
+  h.jar.set('sb-abcdefghij-auth-token.0', b64(3180))
+  h.jar.set('sb-abcdefghij-auth-token.1', b64(1185))
+})
+
+describe('impersonation on staging', () => {
+  it('startImpersonation refuses under staging before touching the session, the admin client or any cookie', async () => {
+    // Catches: a super admin on the staging copy minting a session as another real person (a stranger's live account data) in one click.
+    vi.stubEnv('APP_ENV', 'staging')
+    vi.stubEnv('VERCEL_TARGET_ENV', 'staging')
+    try {
+      await expect(startImpersonation('target-1')).resolves.toEqual({ ok: false, error: 'Impersonation is off on staging' })
+      expect(h.adminTouched).toBe(0)
+      expect(h.sets).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})
+
+describe('view-as backup cookie', () => {
+  it('startImpersonation stores the backup in chunks that each fit a browser cookie; stopImpersonation clears them all', async () => {
+    await expect(startImpersonation('target-1')).rejects.toThrow('REDIRECT:/dashboard')
+    const backup = h.sets.filter((s) => s.name.startsWith('eaglewatch_imp_backup'))
+    expect(backup.length).toBeGreaterThanOrEqual(2)
+    for (const c of backup) {
+      expect(c.name.length + encodeURIComponent(c.value).length).toBeLessThan(4096)
+    }
+
+    // The restore side: simulate the target's session, then stop.
+    h.jar.set('sb-abcdefghij-auth-token', 'forged')
+    h.callerId = 'target-1'
+    await expect(stopImpersonation()).rejects.toThrow('REDIRECT:/dashboard/admin/settings?tab=super-admin')
+    expect([...h.jar.keys()].filter((n) => n.startsWith('eaglewatch_imp_backup'))).toEqual([])
+    // The admin's own chunked auth cookie came back.
+    expect(h.jar.get('sb-abcdefghij-auth-token.0')).toBe(b64(3180))
+    expect(h.jar.get('sb-abcdefghij-auth-token.1')).toBe(b64(1185))
+  })
+
+  it('startImpersonation clears a stale earlier backup chunk before writing the new one', async () => {
+    h.jar.set('eaglewatch_imp_backup.7', 'stale')
+    await expect(startImpersonation('target-1')).rejects.toThrow('REDIRECT:/dashboard')
+    expect(h.jar.has('eaglewatch_imp_backup.7')).toBe(false)
+  })
+})
+
+describe('no nested impersonation', () => {
+  // Super admin A viewing as super admin B must not start viewing as C: the new token would name B as the impersonator and drop A from
+  // the employee edit history (#2746); the backup cookies would also be overwritten with B's forged session, so A could never restore.
+  it('startImpersonation is refused while the session already carries an ew_impersonator claim, before any cookie is touched', async () => {
+    h.claims = { sub: 'admin-1', session_id: 'sess-1', ew_impersonator: 'a-0' }
+    h.jar.set('eaglewatch_imp_backup.0', 'original-backup')
+    expect(await startImpersonation('target-1')).toEqual({ ok: false, error: 'Stop the current view-as session before starting another.' })
+    expect(h.jar.get('eaglewatch_imp_backup.0')).toBe('original-backup')
+    expect(h.sets).toEqual([])
+    expect(h.adminTouched).toBe(0)
+  })
+
+  // A view-as token signed before #2746 has no ew_impersonator claim and stays valid for an hour; forged view-as tokens never carry a
+  // session_id (lib/impersonation/jwt.ts), so a real session is positively identified by it. Without it, a nested start would overwrite
+  // the backup cookies and name the first target as the operator.
+  it('startImpersonation is refused for a claim set with no session_id (an older view-as token), before any cookie is touched', async () => {
+    h.claims = { sub: 'admin-1' }
+    h.jar.set('eaglewatch_imp_backup.0', 'original-backup')
+    expect(await startImpersonation('target-1')).toEqual({ ok: false, error: 'Stop the current view-as session before starting another.' })
+    expect(h.jar.get('eaglewatch_imp_backup.0')).toBe('original-backup')
+    expect(h.sets).toEqual([])
+    expect(h.adminTouched).toBe(0)
+  })
+})
+
+describe('a non-active super admin passes no impersonation gate', () => {
+  it.each(['inactive', 'pending', 'rejected'])('%s: startImpersonation is refused, no service-role client, no cookie written', async (status) => {
+    h.callerStatus = status
+    expect(await startImpersonation('target-1')).toEqual({ ok: false, error: 'Forbidden — Super Admin only.' })
+    expect(h.adminTouched).toBe(0)
+    expect(h.sets).toEqual([])
+  })
+
+  it.each(['inactive', 'pending', 'rejected'])('%s: loadImpersonatableUsers returns nothing and never reads the user list', async (status) => {
+    h.callerStatus = status
+    expect(await loadImpersonatableUsers()).toEqual([])
+    expect(h.adminTouched).toBe(0)
+  })
+})
+
+describe('the candidate list keeps non-active accounts and says which they are', () => {
+  // #2230: the picker lists every account on purpose (owner decision 2026-12-11); without `status` a deactivated guard looks like a live one.
+  it('selects status and returns it per row, including Pending / Deactivated / Rejected', async () => {
+    h.profileRows = [
+      { id: 'u1', email: 'a@x.ph', roles: ['guard'], status: 'active' },
+      { id: 'u2', email: 'b@x.ph', roles: ['guard'], status: 'inactive' },
+      { id: 'u3', email: 'c@x.ph', roles: ['sa'], status: 'pending' },
+      { id: 'u4', email: 'd@x.ph', roles: ['sa'], status: 'rejected' },
+    ]
+    const list = await loadImpersonatableUsers()
+    // Any filter on the candidate query would hide accounts; an `.eq('status', 'active')` here would drop the non-active ones this list keeps.
+    expect(h.profileFilters).toEqual([])
+    expect(h.profileSelects.some((a) => /\bstatus\b/.test(String(a[0])))).toBe(true)
+    expect(list.map((u) => [u.userId, u.status])).toEqual([['u1', 'active'], ['u2', 'inactive'], ['u3', 'pending'], ['u4', 'rejected']])
+  })
+})

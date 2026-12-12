@@ -1,0 +1,23 @@
+-- Drop the residual `anon` EXECUTE grant on public.handle_new_user().
+--
+-- handle_new_user() is a SECURITY DEFINER trigger function (owner postgres,
+-- search_path pinned to public) fired only by `on_auth_user_created` on
+-- auth.users, when the auth service inserts a new user. The anon grant is dead
+-- residue from the pre-lockdown default ACL era:
+--
+--   * anon holds NO privileges at all on auth.users, so anon can never cause
+--     the trigger to fire;
+--   * Postgres checks EXECUTE on a trigger function at CREATE TRIGGER time,
+--     not on each fire, so the trigger path does not consult this grant;
+--   * no other database function calls handle_new_user() (the two functions
+--     whose bodies mention it -- link_profile_via_guard_code and
+--     ci_viewer_detachment_ids -- only reference it in comments);
+--   * no application code calls it as a PostgREST RPC.
+--
+-- Deliberately a bare REVOKE. DROP + CREATE of a function resets its ACL to the
+-- schema default and would re-grant anon, which is the trap this migration
+-- exists to undo.
+--
+-- Signup path is unaffected: it runs as the auth service, not as anon.
+
+REVOKE EXECUTE ON FUNCTION public.handle_new_user() FROM anon;

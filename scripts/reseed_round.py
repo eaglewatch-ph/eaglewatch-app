@@ -1,0 +1,756 @@
+#!/usr/bin/env python3
+"""
+One command for the OWNER to run a guard-roster reseed round's production writes.
+
+Agents may not run production-writing scripts (CLAUDE.md, Agent pipeline), so every
+round the owner pasted three separate commands, and a plain `a && b` chain stopped
+early because the name backfill exits 3 whenever it skips a row by design. This
+wrapper runs the three steps in order, stops on a real failure, keeps a log of each
+step next to the sheet (never in the repo), and ends with one summary.
+
+Before it runs, the agent has already: recomputed the export to .xlsx (named
+YYYY-MM-DD-guards-profiling-recomputed.xlsx), copy-bumped the dated parser + runner,
+dry-run them, and taken the backup `backups.employees_backup_YYYYMMDD`.
+
+    /usr/bin/python3 scripts/reseed_round.py --sheet PATH --backup employees_backup_YYYYMMDD
+
+Steps:
+  1. APPLY         reseed_run_chunked_<date>.py --sheet PATH --apply   (the only apply path)
+  2. CONFIRM       the same runner without --apply: a settled round reads 0 everywhere
+  3. NAME BACKFILL backfill_name_parts_0923.mjs --confirm
+
+Refuses to start when the sheet's date does not match the newest dated runner (the
+copy-bump was not done), when --backup does not name that date's backup, or when the newest
+runner no longer records the import run (see below).
+
+The runner records the import run: on --apply it opens a run (begin_roster_import_run) before the
+first chunk and closes it (finish_roster_import_run) after the stale-leave sweep, printing
+`import run #N opened` / `closed`, so the statistics know exactly when the run started and ended.
+When copy-bumping the runner for the next round, do NOT remove that with-block (the helper is
+scripts/reseed_import_run.py); this command refuses a runner without it, and refuses one whose
+tracked_import_run(...) call has no `export_day=` (the day the sheet was exported, which the statistics
+window of the run ends on; the runner reads it from its own file name and cross-checks the sheet name), and one
+whose chunk call `call_rpc(...)` does not carry `export_day=` and `import_run_id=` (an apply without them is refused by the
+RPC: it keeps the contact number / civil status a guard confirmed in ewiapp and saves the old site's values per run). The summary
+shows the runner's `protected by guard confirmation: contact N · civil status M · guard-rows G` line as a `protected` row.
+
+After a successful close the runner refreshes the statistics (the 120-day cron horizon, one day per call, never
+fatal) and prints `stats refreshed N days (a … b)` or `STATS REFRESH INCOMPLETE: N of M days failed (…)`; the
+summary shows it as a `stats refresh` row (✗ when any day failed; the exit code is unchanged, the import stands).
+
+    /usr/bin/python3 scripts/reseed_round.py --sheet PATH --backup employees_backup_YYYYMMDD --dry-run
+
+--dry-run runs the pre-flight checks and prints the plan, naming the export day the run would record. It
+applies, confirms and backfills nothing.
+Afterwards the agent writes the round report (read-only) from the logs.
+
+    /usr/bin/python3 scripts/reseed_round.py --self-test
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Callable
+
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+from reseed_sheet_args import add_sheet_args, report_path, require_sheet  # noqa: E402  (--sheet / --report-dir; never in the repo)
+
+ROOT = _HERE.parent
+SCRIPTS = ROOT / "scripts"
+BACKFILL = SCRIPTS / "backfill_name_parts_0923.mjs"
+IMPORT_RUN_HELPER = SCRIPTS / "reseed_import_run.py"
+RUNNER_RE = re.compile(r"^reseed_run_chunked_(\d{4})_(\d{2})_(\d{2})\.py$")
+
+# A step runner: (label, command, log path) -> (exit code, combined output).
+RunStep = Callable[[str, "list[str]", Path], "tuple[int, str]"]
+
+
+def newest_runner(names: list[str]) -> tuple[str, str] | None:
+    """(file name, YYYY-MM-DD) of the newest dated chunked runner, or None."""
+    hits = sorted((m.group(1, 2, 3), n) for n in names if (m := RUNNER_RE.match(n)))
+    if not hits:
+        return None
+    (y, mo, d), name = hits[-1]
+    return name, f"{y}-{mo}-{d}"
+
+
+def sheet_date(sheet: Path) -> str | None:
+    m = re.match(r"(\d{4}-\d{2}-\d{2})", sheet.name)
+    return m.group(1) if m else None
+
+
+def preflight_errors(sheet: Path, runner: tuple[str, str] | None, backup: str) -> list[str]:
+    errs: list[str] = []
+    if runner is None:
+        return ["no scripts/reseed_run_chunked_YYYY_MM_DD.py found"]
+    rdate = runner[1]
+    sdate = sheet_date(sheet)
+    if sdate is None:
+        errs.append(f"sheet name must start with its export date (YYYY-MM-DD-…): {sheet.name}")
+    elif sdate != rdate:
+        errs.append(f"sheet is dated {sdate} but the newest runner is {runner[0]} ({rdate}) — "
+                    "copy-bump the parser + runner for this round first")
+    want = "employees_backup_" + rdate.replace("-", "")
+    if backup.removeprefix("backups.") != want:
+        errs.append(f"--backup must name this round's backup table ({want}); got {backup!r}")
+    return errs
+
+
+_TRACKED_RUN_RE = re.compile(r"^[ \t]*with\s+(?:\w+\.)?tracked_import_run\(.*\)\s+as\s+run_id\s*:", re.M)
+_TOUCH_CALL_RE = re.compile(r"^[ \t]*(?:\w+\.)?touch_roster_import_run\(", re.M)
+_EXPORT_DAY_ARG_RE = re.compile(
+    r"^[ \t]*with\s+(?:\w+\.)?tracked_import_run\([^#\n]*\bexport_day\s*=\s*(?!None\b)[^\s,)].*\)\s+as\s+run_id\s*:", re.M)
+# the chunk call must carry both the export day and the run id (neither None), in any order, on one line
+_CALL_RPC_RE = re.compile(
+    r"^[ \t]*(?:\w+\s*=\s*)?(?:\w+\.)?call_rpc\((?=[^#\n]*\bexport_day\s*=\s*(?!None\b)[^\s,)])"
+    r"(?=[^#\n]*\bimport_run_id\s*=\s*(?!None\b)[^\s,)])[^#\n]*\)", re.M)
+_REFRESH_OVERRIDE_RE = re.compile(r"^[ \t]*with\s+(?:\w+\.)?tracked_import_run\([^#\n]*\brefresh_stats\s*=", re.M)
+_IMPORT_RUN_RPCS = ("begin_roster_import_run", "finish_roster_import_run", "touch_roster_import_run")
+
+
+def runner_tracking_errors(runner_name: str, runner_src: str, helper_src: str) -> list[str]:
+    """Refusals when the runner would apply without recording the import run.
+
+    The runner must run its chunks inside `with import_run.tracked_import_run(...) as run_id:` and
+    call `touch_roster_import_run(url, key, run_id)` after each committed chunk (Deployment
+    Statistics PR 3: the touch is the run's completion evidence), and the helper behind it must
+    still call all three database functions. A copy-bump that drops any of them silently loses the
+    exact run start/end the statistics rely on.
+    """
+    errs: list[str] = []
+    if not _TRACKED_RUN_RE.search(runner_src):
+        errs.append(f"{runner_name} does not run its chunks inside `with import_run.tracked_import_run(...) as run_id:` "
+                    f"— it must record the import run ({' + '.join(_IMPORT_RUN_RPCS)}); copy-bump from the "
+                    "previous runner and keep that block")
+    elif not _EXPORT_DAY_ARG_RE.search(runner_src):
+        errs.append(f"{runner_name} calls tracked_import_run(...) without `export_day=` — it must record the day the "
+                    "sheet was exported (the statistics window of the run ends on it); copy-bump from the previous "
+                    "runner and keep `export_day=EXPORT_DAY`")
+    elif not _CALL_RPC_RE.search(runner_src):
+        errs.append(f"{runner_name} has no `call_rpc(..., export_day=EXPORT_DAY, import_run_id=run_id)` call — an apply without the "
+                    "export day and the run id is refused by the RPC (it dates the old-site values it saves and keeps what guards "
+                    "confirmed); copy-bump from the previous runner and keep both arguments")
+    if _REFRESH_OVERRIDE_RE.search(runner_src):
+        errs.append(f"{runner_name} passes `refresh_stats=` to tracked_import_run(...) — the statistics refresh after the "
+                    "import may not be switched off or changed; remove the argument (the default refreshes)")
+    if not _TOUCH_CALL_RE.search(runner_src):
+        errs.append(f"{runner_name} never calls import_run.touch_roster_import_run(url, key, run_id) after a "
+                    "committed chunk; copy-bump from the previous runner and keep the touch")
+    for rpc in _IMPORT_RUN_RPCS:
+        if f'"{rpc}"' not in helper_src:
+            errs.append(f"{IMPORT_RUN_HELPER.name} is missing or no longer calls {rpc}")
+    return errs
+
+
+_RUN_OPENED = re.compile(r"^import run #(\d+) opened\s*$", re.M)
+
+
+def import_run_line(text: str, apply_ok: bool = True) -> str:
+    """The summary line about the import run, read from the APPLY output. Informational: it never
+    changes the exit code (the chunk results stand either way), but a run left open is loud.
+
+    A run the runner could not close names its hand fix with the runner's OWN statement (R2-F2): a
+    run that failed must be closed with `, false`, or the owner would record it as a success. Only when
+    the runner's line is missing is it derived, from the apply's outcome (apply_ok)."""
+    m = _RUN_OPENED.search(text)
+    if m:
+        n = m.group(1)
+        if re.search(rf"^import run #{n} closed\s*$", text, re.M):
+            return f"#{n} opened and closed"
+        if re.search(rf"^import run #{n} closed as FAILED\b", text, re.M):
+            # R1-B1: the runner recorded that the run raised; the statistics ignore it as a window boundary
+            return (f"⚠ #{n} closed as FAILED — the statistics ignore it as a boundary; what it already filed is "
+                    "counted by the next successful run")
+        fix = re.search(rf"^Close it by hand in the SQL editor: (select public\.finish_roster_import_run\({n}(?:, false)?\);)\s*$",
+                        text, re.M)
+        stmt = fix.group(1) if fix else (f"select public.finish_roster_import_run({n});" if apply_ok else
+                                         f"select public.finish_roster_import_run({n}, false);")
+        return f"⚠ #{n} was NOT closed — close it by hand in the SQL editor: {stmt}"
+    if "import-run tracking not available yet" in text:
+        return "– not recorded (tracking is not on the database yet; the statistics infer this run from its movements)"
+    return "⚠ no 'import run #N opened' line in the apply log — was the tracking removed from the runner?"
+
+
+_EXPORT_DAY_RECORDED = re.compile(r"^export day (\S+) recorded for import run #(\d+)\s*$", re.M)
+# the runner's loud line ends in "(export day YYYY-MM-DD)" (reseed_import_run.export_day_missing_warning); an older line has no day
+_EXPORT_DAY_LOST = re.compile(r"export day NOT recorded[^\n]*\(export day (\d{4}-\d{2}-\d{2})\)")
+
+
+def export_day_line(text: str) -> str:
+    """The summary line about the sheet's export day, read from the APPLY output (R1-F1). Informational: it never
+    changes the exit code, but a run whose export day was NOT recorded is loud (⚠): the setter refuses a run that
+    finished ok, so the only repair is by hand, and a lagged sheet's window would otherwise end on the run day."""
+    opened = _RUN_OPENED.search(text)
+    if not opened:
+        return "– n/a (no import run opened, so there is no window to record the export day against)"
+    n = opened.group(1)
+    for m in _EXPORT_DAY_RECORDED.finditer(text):
+        if m.group(2) == n:
+            return f"✓ {m.group(1)} recorded for import run #{n}"
+    if "export day NOT recorded" in text:
+        # R2-F1: the usual cause is that migration 20261111100100 is not on the database yet, and that migration also adds
+        # roster_import_runs.covered_through, so the statement can only be run once it is applied
+        lost = _EXPORT_DAY_LOST.search(text)
+        day = lost.group(1) if lost else "<export day, YYYY-MM-DD>"
+        return (f"⚠ NOT recorded for import run #{n} — its window ends on the run day, wrong for a sheet exported earlier; "
+                f"once migration 20261111100100 is on the database, run in the SQL editor: "
+                f"update public.roster_import_runs set covered_through = '{day}' where run_id = {n}; "
+                "then recompute the days")
+    return (f"⚠ no 'export day … recorded for import run #{n}' line in the apply log — was the export day removed from "
+            "the runner? the window of this import may end on the run day")
+
+
+_PROTECTED = re.compile(r"^\s*protected by guard confirmation: (contact \d+ · civil status \d+ · guard-rows \d+)", re.M)
+
+
+def protected_line(text: str) -> str:
+    """The summary line about what the guard-confirmation protection kept, read from the APPLY output. Informational: it
+    never changes the exit code, but a run with no export day (nothing protected) or no protection line is loud (⚠)."""
+    if "EXPORT DAY MISSING" in text:
+        return "⚠ EXPORT DAY MISSING - nothing was protected: guards' confirmed numbers were overwritten like before"
+    m = _PROTECTED.search(text)
+    if m:
+        return m.group(1)
+    return "⚠ no 'protected by guard confirmation' line in the apply log — was the protection block removed from the runner?"
+
+
+_STATS_REFRESHED = re.compile(r"^stats refreshed (\d+) days \((\S+) … (\S+)\)\s*$", re.M)
+_STATS_INCOMPLETE = re.compile(r"STATS REFRESH INCOMPLETE: (\d+) of (\d+) days failed \(([^)]*)\)")
+
+
+def stats_refresh_line(text: str) -> str:
+    """The summary line about the post-import statistics refresh, read from the APPLY output. Informational: it
+    never changes the exit code (the import stands; the 00:45 PHT job is the backstop), but a day that failed is
+    loud (✗)."""
+    m = _STATS_INCOMPLETE.search(text)
+    if m:
+        return (f"✗ {m.group(1)} of {m.group(2)} days failed ({m.group(3)}) — the 00:45 PHT job redoes them; "
+                "the import itself stands")
+    m = _STATS_REFRESHED.search(text)
+    if m:
+        return f"✓ refreshed {m.group(1)} days ({m.group(2)} … {m.group(3)})"
+    if "stats refresh NOT run" in text:
+        return "– not run (compute_deployment_stats is not on the database yet; the 00:45 PHT job recomputes the days)"
+    if re.search(r"^import run #\d+ closed\s*$", text, re.M):
+        return "⚠ no 'stats refreshed' line in the apply log — was the refresh removed from the runner?"
+    return "– not run (no import run closed ok)"
+
+
+def dry_run_plan(rname: str, rdate: str, sheet: Path, backup: str) -> list[str]:
+    """What a real run would do, for --dry-run: nothing is applied. Names the export day the run would record."""
+    return [
+        f"DRY RUN — nothing is applied, confirmed or backfilled. Pre-flight passed for {rname} (backup {backup}).",
+        f"  sheet        {sheet.name}",
+        f"  export day   {rdate} — set_roster_import_export_day would record it right after the run opens, "
+        f"so the statistics window of this import ends on {rdate}",
+        "  1/3 APPLY    " + rname + " --apply (one recorded import run; afterwards the statistics are refreshed over "
+        "the last 120 days, one day per call, never fatal)",
+        "  2/3 CONFIRM  the same runner without --apply",
+        "  3/3 BACKFILL " + BACKFILL.name + " --confirm",
+    ]
+
+
+_ZERO_WHEN_SETTLED_CASCADE = ("prev_code", "inserted")
+_IGNORED_CHANGE_ROWS = ("matched",)
+# Every marker a complete dry run prints, in order. A run missing any of them crashed or
+# was cut short, and must never read as settled.
+_DRY_RUN_MARKERS = ("=== MATCH CASCADE ===", "=== WOULD CHANGE", "=== MOVEMENT ROWS",
+                    "=== STALE-LEAVE SWEEP — WOULD CLOSE (dry-run):", "DRY RUN only — no rows modified.")
+
+
+def post_apply_residue(text: str) -> dict[str, int]:
+    """Figures in a post-apply dry run that a settled round reads as 0 (non-zero ones only).
+
+    Raises ValueError when the output is incomplete. A stale-leave sweep that failed
+    (the runner reports it as non-fatal and still exits 0) is residue: the leave
+    reconciliation was never checked.
+    """
+    missing = [mk for mk in _DRY_RUN_MARKERS if mk not in text]
+    if missing:
+        raise ValueError("dry-run output is incomplete, missing: " + "; ".join(missing))
+    residue: dict[str, int] = {}
+    if "STALE-LEAVE SWEEP FAILED" in text:
+        residue["stale_leave_sweep_failed"] = 1
+    section = None
+    for line in text.splitlines():
+        if line.startswith("==="):
+            section = line
+            m = re.search(r"STALE-LEAVE SWEEP — WOULD CLOSE \(dry-run\): (\d+)", line)
+            if m and int(m.group(1)):
+                residue["stale_leave_sweep"] = int(m.group(1))
+            continue
+        m = re.match(r"^\s{2}([a-z_]+)\s+(\d+)\s*$", line)
+        if not m or section is None:
+            continue
+        key, n = m.group(1), int(m.group(2))
+        if "MATCH CASCADE" in section and key in _ZERO_WHEN_SETTLED_CASCADE and n:
+            residue[key] = n
+        elif "WOULD CHANGE" in section and key not in _IGNORED_CHANGE_ROWS and n:
+            residue[key] = n
+        elif "MOVEMENT ROWS" in section and key == "would_file" and n:
+            residue["movements_would_file"] = n
+        # Not residue, on purpose: the runner's `returns filed N (no detachment M)` / `returns would file N (no
+        # detachment M)` line (PR 3, X3), and skipped_no_detachment. A return to duty is not leftover work, and
+        # the line does not match the `name  number` shape above anyway; the self-test pins both lines.
+    return residue
+
+
+_BACKFILL_SUMMARY = re.compile(
+    r"^patched (\d+)/(\d+) \| PATCH failures (\d+) \| trigger disagreed with prediction (\d+)\s*$", re.M)
+
+
+def backfill_problems(code: int, text: str) -> list[str]:
+    """Why a `--confirm` name backfill did NOT fully succeed ([] = it did).
+
+    Its exit 3 covers rows skipped by design AND failed / zero-row PATCHes AND trigger
+    mismatches, so the exit code alone cannot tell success from failure: read its summary.
+    """
+    if code not in (0, 3):
+        return [f"exit {code}"]
+    m = _BACKFILL_SUMMARY.search(text)
+    if not m:
+        return ["no 'patched N/M | PATCH failures …' summary line (did it crash?)"]
+    patched, planned, failed, mismatched = map(int, m.groups())
+    probs: list[str] = []
+    if failed:
+        probs.append(f"{failed} PATCH failure(s)")
+    if mismatched:
+        probs.append(f"{mismatched} trigger mismatch(es)")
+    if patched != planned:
+        probs.append(f"patched {patched} of {planned}")
+    return probs
+
+
+def run_logged(label: str, cmd: list[str], log: Path) -> tuple[int, str]:
+    """Run cmd from the repo root, streaming output to the terminal and to log."""
+    print(f"\n━━━ {label} ━━━\n$ {' '.join(cmd)}\n  log → {log}", flush=True)
+    out: list[str] = []
+    with log.open("w", encoding="utf-8") as fh:
+        proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, bufsize=1)
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            fh.write(line)
+            out.append(line)
+        code = proc.wait()
+    return code, "".join(out)
+
+
+def run_round(run: RunStep, runner_cmd: list[str], backfill_cmd: list[str],
+              logs: dict[str, Path]) -> tuple[int, list[str]]:
+    """Apply → confirm → backfill. -> (exit code, summary lines). Stops after a failed apply."""
+    code, apply_text = run("1/3 APPLY (live)", runner_cmd + ["--apply"], logs["apply"])
+    if code != 0:
+        lines = [f"apply        ✗ exit {code} — nothing else was run. Re-running is safe "
+                 "(per-row upsert); do NOT roll back. Hand the log to Claude."]
+        if _RUN_OPENED.search(apply_text):
+            # a chunk raised after the run was opened: say how it ended (R2-F2), the hand fix must not close it as a success
+            lines.append("import run   " + import_run_line(apply_text, apply_ok=False))
+        return 1, lines
+    lines = ["apply        ✓", "import run   " + import_run_line(apply_text),
+             "export day   " + export_day_line(apply_text),
+             "protected    " + protected_line(apply_text),
+             "stats refresh " + stats_refresh_line(apply_text)]
+
+    code, text = run("2/3 CONFIRM (dry run)", runner_cmd, logs["confirm"])
+    try:
+        residue = post_apply_residue(text) if code == 0 else {"dry_run_exit": code}
+    except ValueError as e:
+        residue = {"unreadable_output": 1}
+        lines.append(f"  ! {e}")
+    if residue:
+        lines.append("confirm      ✗ NOT SETTLED — the re-run still finds: "
+                     + ", ".join(f"{k}={v}" for k, v in residue.items()))
+    else:
+        lines.append("confirm      ✓ settled (0 on every field)")
+
+    code_bf, text_bf = run("3/3 NAME BACKFILL", backfill_cmd, logs["backfill"])
+    probs = backfill_problems(code_bf, text_bf)
+    lines.append("backfill     " + ("✗ " + "; ".join(probs) if probs else
+                                    "✓" + (" (some rows skipped by design)" if code_bf == 3 else "")))
+    return (0 if not residue and not probs else 1), lines
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip())
+    add_sheet_args(ap)
+    ap.add_argument("--backup", metavar="TABLE",
+                    help="the pre-apply backup taken for this round: employees_backup_YYYYMMDD")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="run the pre-flight checks and print the plan (naming the export day it would record); "
+                         "applies nothing")
+    ap.add_argument("--self-test", action="store_true", help="run the built-in checks and exit")
+    args = ap.parse_args()
+    if args.self_test:
+        return self_test()
+    if not args.backup:
+        ap.error("--backup is required: take backups.employees_backup_YYYYMMDD before applying")
+
+    sheet = require_sheet(args.sheet)
+    runner = newest_runner([p.name for p in SCRIPTS.iterdir()])
+    errs = preflight_errors(sheet, runner, args.backup)
+    if runner is not None:
+        errs += runner_tracking_errors(
+            runner[0], (SCRIPTS / runner[0]).read_text(encoding="utf-8"),
+            IMPORT_RUN_HELPER.read_text(encoding="utf-8") if IMPORT_RUN_HELPER.exists() else "")
+    if errs:
+        for e in errs:
+            print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
+    assert runner is not None
+    rname, rdate = runner
+    if args.dry_run:
+        for line in dry_run_plan(rname, rdate, sheet, args.backup):
+            print(line)
+        return 0
+    # Every log goes through the shared check (outside the repo, never through a symlink)
+    # BEFORE anything is applied.
+    logs = {step: report_path(args.report_dir, sheet, f"{rdate}-{suffix}.log")
+            for step, suffix in (("apply", "apply"), ("confirm", "dryrun-post"),
+                                 ("backfill", "backfill"))}
+    runner_cmd = [sys.executable, "-u", str(SCRIPTS / rname), "--sheet", str(sheet)]
+    code, lines = run_round(run_logged, runner_cmd, ["node", str(BACKFILL), "--confirm"], logs)
+
+    print(f"\n━━━ SUMMARY ({rname}, backup {args.backup}) ━━━")
+    for line in lines:
+        print("  " + line)
+    print(f"  logs         {logs['apply'].parent}")
+    if code == 0:
+        print("  next         tell Claude it ran — it writes the round report from these logs")
+    return code
+
+
+SETTLED = """\
+=== MATCH CASCADE ===
+  direct     11142
+  prev_code  0
+  name       94
+  inserted   0
+  guard_code rewrites suppressed (invariant #16): 1
+
+=== WOULD CHANGE (sheet differs from DB, matched rows) ===
+  matched                  11236
+  status                   0
+  net_worth                0
+
+=== MOVEMENT ROWS (WOULD FILE (dry-run)) ===
+  would_file               0
+  skipped_no_detachment    1
+  would_awol_date          0
+  returns would file 0 (no detachment 0)
+
+=== STALE-LEAVE SWEEP — WOULD CLOSE (dry-run): 0 ===
+
+DRY RUN only — no rows modified.
+"""
+
+BACKFILL_OK = "pre-flight: …\npatched 23/23 | PATCH failures 0 | trigger disagreed with prediction 0\nskipped 2\n"
+
+
+def self_test() -> int:
+    fails: list[str] = []
+
+    def check(name: str, cond: bool) -> None:
+        if not cond:
+            fails.append(name)
+
+    def raises(text: str) -> bool:
+        try:
+            post_apply_residue(text)
+        except ValueError:
+            return True
+        return False
+
+    # --- reading the confirming dry run
+    check("settled run has no residue", post_apply_residue(SETTLED) == {})
+    unsettled = (SETTLED.replace("  inserted   0", "  inserted   2")
+                 .replace("  status                   0", "  status                   3")
+                 .replace("  would_file               0", "  would_file               5")
+                 .replace("WOULD CLOSE (dry-run): 0", "WOULD CLOSE (dry-run): 1"))
+    check("unsettled run reports every residue", post_apply_residue(unsettled) == {
+        "inserted": 2, "status": 3, "movements_would_file": 5, "stale_leave_sweep": 1})
+    check("skipped_no_detachment is not residue",
+          "skipped_no_detachment" not in post_apply_residue(unsettled))
+    # PR 3 (X3): the runner prints the returns the import files; a return is not leftover work.
+    returns_dry = SETTLED.replace("  returns would file 0 (no detachment 0)", "  returns would file 7 (no detachment 2)")
+    returns_apply = SETTLED.replace("  returns would file 0 (no detachment 0)", "  returns filed 7 (no detachment 2)")
+    check("the dry-run returns line is in the sample", "  returns would file 7 (no detachment 2)" in returns_dry)
+    check("'returns would file N (no detachment M)' is not residue (dry run)",
+          post_apply_residue(returns_dry) == {})
+    check("'returns filed N (no detachment M)' is not residue (apply)",
+          post_apply_residue(returns_apply) == {})
+    check("'no detachment M' alone is not residue either",
+          post_apply_residue(SETTLED.replace("(no detachment 0)", "(no detachment 5)")) == {})
+    check("returns lines do not hide real residue next to them", post_apply_residue(
+        unsettled.replace("  returns would file 0 (no detachment 0)", "  returns would file 7 (no detachment 2)")) == {
+        "inserted": 2, "status": 3, "movements_would_file": 5, "stale_leave_sweep": 1})
+    check("the awol-dated counter is not residue", post_apply_residue(
+        SETTLED.replace("  would_awol_date          0", "  would_awol_date          4")) == {})
+    check("crash output raises", raises("Traceback (most recent call last):\n  boom\n"))
+    check("run cut off after WOULD CHANGE raises", raises(SETTLED.split("=== MOVEMENT ROWS")[0]))
+    check("run missing its completion line raises",
+          raises(SETTLED.replace("DRY RUN only — no rows modified.", "")))
+    sweep_failed = SETTLED.replace(
+        "=== STALE-LEAVE SWEEP — WOULD CLOSE (dry-run): 0 ===",
+        "=== STALE-LEAVE SWEEP FAILED (non-fatal): TimeoutError: timed out ===\n"
+        "=== STALE-LEAVE SWEEP — WOULD CLOSE (dry-run): 0 ===")
+    check("failed sweep is residue", post_apply_residue(sweep_failed) == {"stale_leave_sweep_failed": 1})
+    # The runner's real failure shape: the FAILED line REPLACES the WOULD CLOSE line.
+    check("real failed-sweep output is never settled", raises(SETTLED.replace(
+        "=== STALE-LEAVE SWEEP — WOULD CLOSE (dry-run): 0 ===",
+        "=== STALE-LEAVE SWEEP FAILED (non-fatal): HTTP 504: gateway ===")))
+
+    # --- reading the backfill
+    check("clean backfill passes", backfill_problems(0, BACKFILL_OK) == [])
+    check("skip-only exit 3 passes", backfill_problems(3, BACKFILL_OK) == [])
+    check("PATCH failure under exit 3 fails", backfill_problems(3, BACKFILL_OK.replace(
+        "23/23 | PATCH failures 0", "22/23 | PATCH failures 1")) == ["1 PATCH failure(s)", "patched 22 of 23"])
+    check("trigger mismatch fails", backfill_problems(3, BACKFILL_OK.replace(
+        "prediction 0", "prediction 1")) == ["1 trigger mismatch(es)"])
+    check("crashed backfill fails", backfill_problems(1, BACKFILL_OK) == ["exit 1"])
+    check("missing summary fails", len(backfill_problems(3, "pre-flight: …\n")) == 1)
+
+    # --- the run order, with fake steps
+    logs = {k: Path(f"/tmp/{k}.log") for k in ("apply", "confirm", "backfill")}
+
+    def fake(results: list[tuple[int, str]]):
+        calls: list[str] = []
+
+        def run(label: str, cmd: list[str], log: Path) -> tuple[int, str]:
+            calls.append(label.split()[0] + (" --apply" if "--apply" in cmd else ""))
+            i = len(calls) - 1
+            return results[i] if i < len(results) else (0, "")  # an unexpected extra step
+        return run, calls
+
+    run, calls = fake([(1, "boom")])
+    code, _ = run_round(run, ["runner"], ["backfill"], logs)
+    check("failed apply stops everything", code == 1 and calls == ["1/3 --apply"])
+    run, calls = fake([(0, ""), (0, SETTLED), (3, BACKFILL_OK)])
+    code, _ = run_round(run, ["runner"], ["backfill"], logs)
+    check("happy path runs 3 steps, exit 0", code == 0 and calls == ["1/3 --apply", "2/3", "3/3"])
+    run, _ = fake([(0, ""), (0, sweep_failed), (0, BACKFILL_OK)])
+    check("failed sweep → exit 1", run_round(run, ["runner"], ["backfill"], logs)[0] == 1)
+    run, _ = fake([(0, ""), (0, SETTLED), (3, BACKFILL_OK.replace("PATCH failures 0", "PATCH failures 1"))])
+    check("backfill failure → exit 1", run_round(run, ["runner"], ["backfill"], logs)[0] == 1)
+
+    # --- pre-flight refusals
+    names = ["reseed_run_chunked_2026_09_30.py", "reseed_run_chunked_2026_10_14.py",
+             "reseed_run_chunked_2026_10_06.py", "reseed_round.py"]
+    check("newest runner picked", newest_runner(names) == ("reseed_run_chunked_2026_10_14.py", "2026-10-14"))
+    check("no runner → None", newest_runner(["x.py"]) is None)
+    runner = ("reseed_run_chunked_2026_10_14.py", "2026-10-14")
+    ok = Path("/tmp/x/2026-10-14-guards-profiling-recomputed.xlsx")
+    check("matching sheet + backup passes", preflight_errors(ok, runner, "employees_backup_20261014") == [])
+    check("schema-qualified backup passes",
+          preflight_errors(ok, runner, "backups.employees_backup_20261014") == [])
+    check("stale runner refused", "copy-bump" in " ".join(preflight_errors(
+        Path("/tmp/x/2026-10-21-guards-profiling-recomputed.xlsx"), runner,
+        "employees_backup_20261014")))
+    check("wrong backup refused", len(preflight_errors(ok, runner, "employees_backup_20261006")) == 1)
+    check("undated sheet refused", len(preflight_errors(
+        Path("/tmp/x/guards-profiling-20261014.xlsx"), runner, "employees_backup_20261014")) == 1)
+
+    # --- the import run must be recorded by the runner (round 21's copy-bump cannot drop it)
+    good_runner = ("def main():\n    with import_run.tracked_import_run(url, key, args.apply, export_day=EXPORT_DAY) as run_id:\n"
+                   "        res = r.call_rpc(url, key, batch, args.apply, export_day=EXPORT_DAY, import_run_id=run_id)\n"
+                   "        run_chunks()\n        import_run.touch_roster_import_run(url, key, run_id)\n")
+    good_helper = ('BEGIN_RPC = "begin_roster_import_run"\nFINISH_RPC = "finish_roster_import_run"\n'
+                   'TOUCH_RPC = "touch_roster_import_run"\n')
+    rn = "reseed_run_chunked_2026_11_11.py"
+    check("tracked runner passes", runner_tracking_errors(rn, good_runner, good_helper) == [])
+    check("module-qualified or bare wrapper both pass", runner_tracking_errors(
+        rn, good_runner.replace("import_run.", ""), good_helper) == [])
+    check("runner without the wrapper is refused", len(runner_tracking_errors(
+        rn, "def main():\n    import_run.touch_roster_import_run(url, key, run_id)\n", good_helper)) == 1)
+    check("a wrapper that does not bind the run id is refused", len(runner_tracking_errors(
+        rn, good_runner.replace(" as run_id", ""), good_helper)) == 1)
+    check("a runner that never touches the run is refused", runner_tracking_errors(
+        rn, good_runner.replace("        import_run.touch_roster_import_run(url, key, run_id)\n", ""), good_helper) ==
+        [f"{rn} never calls import_run.touch_roster_import_run(url, key, run_id) after a committed chunk; "
+         "copy-bump from the previous runner and keep the touch"])
+    check("a commented-out touch does not count", len(runner_tracking_errors(
+        rn, good_runner.replace("        import_run.touch", "        # import_run.touch"), good_helper)) == 1)
+    check("helper missing touch is refused", runner_tracking_errors(
+        rn, good_runner, good_helper.replace("touch_roster_import_run", "x")) ==
+        ["reseed_import_run.py is missing or no longer calls touch_roster_import_run"])
+    check("a runner whose tracked_import_run has no export_day= is refused", runner_tracking_errors(
+        rn, good_runner.replace(", export_day=EXPORT_DAY", ""), good_helper) == [
+        f"{rn} calls tracked_import_run(...) without `export_day=` — it must record the day the sheet was exported "
+        "(the statistics window of the run ends on it); copy-bump from the previous runner and keep "
+        "`export_day=EXPORT_DAY`"])
+    check("export_day=None is refused too", len(runner_tracking_errors(
+        rn, good_runner.replace("export_day=EXPORT_DAY", "export_day=None"), good_helper)) == 1)
+    check("a commented-out export_day does not count", len(runner_tracking_errors(
+        rn, good_runner.replace(", export_day=EXPORT_DAY", "  # export_day=EXPORT_DAY"), good_helper)) == 1)
+    check("any export_day expression passes", runner_tracking_errors(
+        rn, good_runner.replace("EXPORT_DAY", "run_day_of(path)"), good_helper) == [])
+    refused = runner_tracking_errors(rn, good_runner.replace("export_day=EXPORT_DAY", "export_day=EXPORT_DAY, refresh_stats=False"), good_helper)
+    check("a runner that passes refresh_stats=False is refused", len(refused) == 1 and "refresh_stats" in refused[0])
+    check("a runner that passes any refresh_stats= (even True) is refused", len(runner_tracking_errors(
+        rn, good_runner.replace("export_day=EXPORT_DAY", "refresh_stats=True, export_day=EXPORT_DAY"), good_helper)) == 1)
+    check("a commented-out refresh_stats does not count", runner_tracking_errors(
+        rn, good_runner + "    # tracked_import_run(refresh_stats=False)\n", good_helper) == [])
+    # the chunk call must carry the export day and the run id (the RPC refuses an apply without them)
+    call_refused = runner_tracking_errors(rn, good_runner.replace(", export_day=EXPORT_DAY, import_run_id=run_id)", ")"), good_helper)
+    check("a runner whose call_rpc carries neither argument is refused", len(call_refused) == 1 and "call_rpc" in call_refused[0])
+    check("a runner whose call_rpc lacks import_run_id= is refused", len(runner_tracking_errors(
+        rn, good_runner.replace(", import_run_id=run_id", ""), good_helper)) == 1)
+    check("a runner whose call_rpc lacks export_day= is refused", len(runner_tracking_errors(
+        rn, good_runner.replace("export_day=EXPORT_DAY, import_run_id", "import_run_id"), good_helper)) == 1)
+    check("import_run_id=None is refused", len(runner_tracking_errors(
+        rn, good_runner.replace("import_run_id=run_id", "import_run_id=None"), good_helper)) == 1)
+    check("a commented-out call_rpc does not count", len(runner_tracking_errors(
+        rn, good_runner.replace("        res = r.call_rpc", "        # res = r.call_rpc"), good_helper)) == 1)
+    check("the arguments in the other order pass", runner_tracking_errors(
+        rn, good_runner.replace("export_day=EXPORT_DAY, import_run_id=run_id", "import_run_id=run_id, export_day=EXPORT_DAY"), good_helper) == [])
+    check("the real newest runner and helper pass", runner_tracking_errors(
+        "reseed_run_chunked_2026_11_13.py",
+        (Path(__file__).resolve().parent / "reseed_run_chunked_2026_11_13.py").read_text(),
+        IMPORT_RUN_HELPER.read_text()) == [])
+    check("a commented-out or documented wrapper does not count", len(runner_tracking_errors(
+        rn, '"""uses with import_run.tracked_import_run(...) as run_id:"""\n'
+            "# with import_run.tracked_import_run(url) as run_id:\n"
+            "def main():\n    run_chunks()\n    import_run.touch_roster_import_run(url, key, run_id)\n", good_helper)) == 1)
+    check("refusal names the runner and all three functions", all(w in runner_tracking_errors(
+        rn, "x = 1\n", good_helper)[0] for w in (rn, "begin_roster_import_run", "finish_roster_import_run",
+                                                  "touch_roster_import_run")))
+    check("helper missing begin is refused", runner_tracking_errors(
+        rn, good_runner, good_helper.replace("begin_roster_import_run", "x")) ==
+        ["reseed_import_run.py is missing or no longer calls begin_roster_import_run"])
+    check("helper missing finish is refused", len(runner_tracking_errors(
+        rn, good_runner, good_helper.replace("finish_roster_import_run", "x"))) == 1)
+    check("absent helper is refused three times", len(runner_tracking_errors(rn, good_runner, "")) == 3)
+    check("every problem is listed together", len(runner_tracking_errors(rn, "x = 1\n", "")) == 5)
+
+    # --- the import-run summary line (informational: it never changes the exit code)
+    check("opened + closed reads clean",
+          import_run_line("a\nimport run #12 opened\nb\nimport run #12 closed\n") == "#12 opened and closed")
+    check("an unclosed run is loud and names the fix", "NOT closed" in import_run_line("import run #12 opened\n")
+          and "finish_roster_import_run(12)" in import_run_line("import run #12 opened\n"))
+    check("a run closed as FAILED is reported as failed, not as unclosed",
+          import_run_line("import run #12 opened\nimport run #12 closed as FAILED (the statistics ignore it)\n").startswith("⚠ #12 closed as FAILED")
+          and "NOT closed" not in import_run_line("import run #12 opened\nimport run #12 closed as FAILED (x)\n"))
+    check("another run's close does not count", "NOT closed" in import_run_line(
+        "import run #12 opened\nimport run #13 closed\n"))
+    check("tracking not deployed yet is a plain note", import_run_line(
+        "WARNING: import-run tracking not available yet — the statistics will infer this run from its movements\n"
+    ).startswith("– not recorded"))
+    check("no import-run line at all is flagged", import_run_line("").startswith("⚠ no 'import run #N opened'"))
+    # R2-F2: the hand fix echoes the runner's own line, so a FAILED run is never closed as a success
+    runner_fix_ok = ("import run #12 opened\n\n=== IMPORT RUN #12 NOT CLOSED (non-fatal; the chunk results above stand): HTTP 500: x ===\n"
+                     "Close it by hand in the SQL editor: select public.finish_roster_import_run(12);\n")
+    runner_fix_failed = runner_fix_ok.replace("(12);", "(12, false);")
+    check("a failed run's hand fix keeps the runner's ', false'",
+          "select public.finish_roster_import_run(12, false);" in import_run_line(runner_fix_failed)
+          and "finish_roster_import_run(12);" not in import_run_line(runner_fix_failed))
+    check("a successful run's hand fix stays the plain call",
+          "select public.finish_roster_import_run(12);" in import_run_line(runner_fix_ok)
+          and "false" not in import_run_line(runner_fix_ok))
+    check("another run's hand-fix line is not borrowed", "finish_roster_import_run(12);" in import_run_line(
+        "import run #12 opened\nClose it by hand in the SQL editor: select public.finish_roster_import_run(13, false);\n"))
+    check("no hand-fix line after a failed apply: the fallback records the failure too",
+          "finish_roster_import_run(12, false);" in import_run_line("import run #12 opened\n", apply_ok=False))
+    run, _ = fake([(1, runner_fix_failed)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("a failed apply still shows the import run, with the runner's hand fix",
+          code == 1 and any(l.startswith("import run   ") and "finish_roster_import_run(12, false);" in l for l in summary))
+    run, _ = fake([(1, "ABORTED before any chunk was applied — nothing was written: begin failed\n")])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("a failed apply that never opened a run adds no import-run line",
+          code == 1 and not any(l.startswith("import run") for l in summary))
+    run, _ = fake([(0, "import run #5 opened\nimport run #5 closed\n"), (0, SETTLED), (3, BACKFILL_OK)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("summary cites the run id and the exit code is unchanged",
+          code == 0 and "import run   #5 opened and closed" in summary)
+    run, _ = fake([(0, "import run #5 opened\n"), (0, SETTLED), (3, BACKFILL_OK)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("an unclosed run shows in the summary without failing the round",
+          code == 0 and any(l.startswith("import run   ⚠ #5 was NOT closed") for l in summary))
+
+    # --- stats refresh row in the summary (D5)
+    refreshed = "stats refreshed 120 days (2026-07-13 … 2026-11-09)\n"
+    incomplete = ("\n=== STATS REFRESH INCOMPLETE: 2 of 120 days failed (2026-09-01, 2026-09-02); "
+                  "the 00:45 PHT job redoes them ===\nfirst failure: 2026-09-01: HTTP 500: x\n")
+    opened_closed = "import run #5 opened\nimport run #5 closed\n"
+    check("stats refresh line: refreshed", stats_refresh_line(opened_closed + refreshed) ==
+          "✓ refreshed 120 days (2026-07-13 … 2026-11-09)")
+    check("stats refresh line: failed days are ✗ and named", stats_refresh_line(opened_closed + incomplete).startswith(
+        "✗ 2 of 120 days failed (2026-09-01, 2026-09-02)") and "00:45 PHT" in stats_refresh_line(opened_closed + incomplete))
+    check("stats refresh line: missing function is a plain note", stats_refresh_line(
+        opened_closed + "WARNING: stats refresh NOT run — compute_deployment_stats is not available; the 00:45 PHT job "
+        "recomputes the days\n").startswith("– not run"))
+    check("stats refresh line: a closed run with no line is flagged", stats_refresh_line(opened_closed).startswith("⚠ no 'stats refreshed'"))
+    check("stats refresh line: no closed run, no refresh expected", stats_refresh_line("import run #5 opened\n").startswith("– not run"))
+    run, _ = fake([(0, opened_closed + refreshed), (0, SETTLED), (3, BACKFILL_OK)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("summary has a stats refresh row (✓)", code == 0 and "stats refresh ✓ refreshed 120 days (2026-07-13 … 2026-11-09)" in summary)
+    run, _ = fake([(0, opened_closed + incomplete), (0, SETTLED), (3, BACKFILL_OK)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("summary has a stats refresh row (✗ when a day failed) and the exit code is unchanged",
+          code == 0 and any(l.startswith("stats refresh ✗ 2 of 120 days failed") for l in summary))
+    run, _ = fake([(1, "import run #5 opened\n")])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("a failed apply has no stats refresh row", code == 1 and not any(l.startswith("stats refresh") for l in summary))
+
+    # --- export day row in the summary (R1-F1)
+    recorded = "export day 2026-11-05 recorded for import run #5\n"
+    check("export day line: recorded is ✓ and names the day and the run",
+          export_day_line("import run #5 opened\n" + recorded) == "✓ 2026-11-05 recorded for import run #5")
+    lost = "WARNING: export day NOT recorded — the window ends on the run day (export day 2026-11-05)\n"
+    lost_row = export_day_line("import run #5 opened\n" + lost)
+    check("export day line: NOT recorded is ⚠ and names the hand fix", lost_row.startswith("⚠ NOT recorded"))
+    check("export day line: NOT recorded carries the day into the exact statement",
+          "update public.roster_import_runs set covered_through = '2026-11-05' where run_id = 5;" in lost_row)
+    check("export day line: NOT recorded names the migration precondition and the recompute step",
+          "once migration 20261111100100 is on the database" in lost_row and lost_row.endswith("then recompute the days"))
+    old_row = export_day_line("import run #5 opened\nWARNING: export day NOT recorded — the window ends on the run day\n")
+    check("export day line: an old-format warning (no day) does not crash and prints a placeholder statement",
+          old_row.startswith("⚠ NOT recorded") and "once migration 20261111100100 is on the database" in old_row
+          and "set covered_through = '<export day, YYYY-MM-DD>' where run_id = 5;" in old_row)
+    check("export day line: a run opened with neither line is flagged",
+          export_day_line("import run #5 opened\n").startswith("⚠ no 'export day … recorded for import run #5' line"))
+    check("export day line: another run's recorded line does not count",
+          export_day_line("import run #5 opened\nexport day 2026-11-05 recorded for import run #4\n").startswith("⚠ no 'export day"))
+    check("export day line: no run opened, nothing to record",
+          export_day_line("WARNING: import-run tracking not available yet\n").startswith("– n/a"))
+    run, _ = fake([(0, opened_closed + recorded + refreshed), (0, SETTLED), (3, BACKFILL_OK)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("summary has an export day row (✓)", code == 0 and "export day   ✓ 2026-11-05 recorded for import run #5" in summary)
+    run, _ = fake([(0, opened_closed + lost + refreshed), (0, SETTLED), (3, BACKFILL_OK)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("summary has an export day row (⚠ when not recorded) and the exit code is unchanged",
+          code == 0 and any(l.startswith("export day   ⚠ NOT recorded") for l in summary))
+    run, _ = fake([(0, opened_closed + refreshed), (0, SETTLED), (3, BACKFILL_OK)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("summary flags an opened run with no export day line",
+          code == 0 and any(l.startswith("export day   ⚠ no 'export day") for l in summary))
+
+    # --- the protected row in the summary
+    prot_ok = "  protected by guard confirmation: contact 3 · civil status 1 · guard-rows 4 (a guard repeated across chunks counts once per chunk)\n"
+    check("protected line: read from the runner's line", protected_line(prot_ok) == "contact 3 · civil status 1 · guard-rows 4")
+    check("protected line: a missing export day is loud", protected_line("!!! EXPORT DAY MISSING - nothing protected\n" + prot_ok).startswith("⚠ EXPORT DAY MISSING"))
+    check("protected line: no line at all is loud", protected_line("nothing\n").startswith("⚠ no 'protected by guard confirmation' line"))
+    run, _ = fake([(0, opened_closed + recorded + refreshed + prot_ok), (0, SETTLED), (3, BACKFILL_OK)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("summary has a protected row and the exit code is unchanged", code == 0 and "protected    contact 3 · civil status 1 · guard-rows 4" in summary)
+
+    # --- --dry-run names the export day it would record
+    plan = "\n".join(dry_run_plan("reseed_run_chunked_2026_11_05.py", "2026-11-05",
+                                  Path("/tmp/x/2026-11-05-guards-profiling-recomputed.xlsx"), "employees_backup_20261105"))
+    check("dry-run plan names the export day and applies nothing",
+          "export day   2026-11-05" in plan and "set_roster_import_export_day" in plan and "nothing is applied" in plan)
+
+    for f in fails:
+        print(f"FAIL: {f}")
+    print("self-test " + ("FAILED" if fails else "OK"))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

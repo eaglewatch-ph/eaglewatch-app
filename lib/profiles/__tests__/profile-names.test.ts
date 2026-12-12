@@ -1,0 +1,52 @@
+import { describe, expect, it, vi } from 'vitest'
+import { loadProfileNames } from '../profile-names'
+
+// A minimal thenable stand-in for the PostgREST builder: select().in().order().range() -> { data, error }.
+function fakeSupabase(rowsFor: (chunk: string[]) => unknown[], error: unknown = null) {
+  const inCalls: string[][] = []
+  const from = vi.fn(() => {
+    let chunk: string[] = []
+    const b: Record<string, unknown> = {}
+    b.select = () => b
+    b.in = (_col: string, ids: string[]) => { chunk = ids; inCalls.push(ids); return b }
+    b.order = () => b
+    b.range = () => b
+    b.then = (res: (v: unknown) => unknown) => res({ data: error ? null : rowsFor(chunk), error })
+    return b
+  })
+  return { client: { from }, from, inCalls }
+}
+
+describe('loadProfileNames', () => {
+  it('maps ids to full_name, dedupes ids and ignores null/undefined', async () => {
+    const { client, inCalls } = fakeSupabase((c) => c.map((id) => ({ id, full_name: id === 'u2' ? null : `Name ${id}` })))
+    const map = await loadProfileNames(client, ['u1', 'u2', 'u1', null, undefined])
+    expect(map.get('u1')).toBe('Name u1')
+    expect(map.get('u2')).toBeNull()
+    expect(map.has('u3')).toBe(false)
+    expect(inCalls).toEqual([['u1', 'u2']])
+  })
+
+  it('does not query for an empty id list', async () => {
+    const { client, from } = fakeSupabase(() => [])
+    expect((await loadProfileNames(client, [null])).size).toBe(0)
+    expect(from).not.toHaveBeenCalled()
+  })
+
+  it('chunks 120 ids so no request carries 100+ of them', async () => {
+    const ids = Array.from({ length: 120 }, (_, i) => `u${i}`)
+    const { client, inCalls } = fakeSupabase((c) => c.map((id) => ({ id, full_name: id })))
+    const map = await loadProfileNames(client, ids)
+    expect(map.size).toBe(120)
+    expect(Math.max(...inCalls.map((c) => c.length))).toBeLessThan(100)
+  })
+
+  it('logs and returns an empty map when the read fails', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { client } = fakeSupabase(() => [], { message: 'boom', code: 'X' })
+    const map = await loadProfileNames(client, ['u1'])
+    expect(map.size).toBe(0)
+    expect(spy).toHaveBeenCalledTimes(1)
+    spy.mockRestore()
+  })
+})

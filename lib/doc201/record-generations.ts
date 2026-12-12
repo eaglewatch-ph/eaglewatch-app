@@ -1,0 +1,18 @@
+// lib/doc201/record-generations.ts
+// The version token (generation) of a page of document records, for the surfaces that list records from a VIEW that does not carry it
+// (the Expiring Files "All records" table). The edit dialog sends it back as the compare-and-swap key, so it must be the value the
+// page was rendered with: read in the same request as the rows, never lazily on click.
+
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+
+/** record id -> generation. A record that vanished or an unreadable row maps to nothing (the dialog then writes unchecked). */
+export async function loadRecordGenerations(supabase: any, recordIds: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(recordIds)]
+  const rows = await selectAllInChunks<{ id: string; generation: string | null }>(
+    ids,
+    (chunk) => supabase.from('employee_document_records').select('id, generation').in('id', chunk),
+  )
+  const out = new Map<string, string>()
+  for (const r of rows) if (r.generation) out.set(r.id, r.generation)
+  return out
+}

@@ -1,0 +1,19 @@
+'use client'
+import { useRouter } from 'next/navigation'
+
+export function Optout() {
+  const router = useRouter()
+  // bare-refresh-ok: the page was just reloaded, nothing to protect
+  router.refresh()
+  router.refresh() // bare-refresh-ok: same-line reason
+  router.refresh( // bare-refresh-ok: trailing comment on a line the call spans
+  )
+  /* bare-refresh-ok: block-comment form */
+  router.refresh()
+  // bare-refresh-ok:
+  router.refresh() // bare marker: STILL COUNTS
+  router.refresh() // the previous statement's trailing marker must NOT excuse the next: STILL COUNTS
+  router.refresh() // bare-refresh-ok: excuses this statement only
+  router.refresh() // STILL COUNTS
+  const s = '// bare-refresh-ok: inside a string literal is not a comment'; router.refresh()
+}

@@ -1,0 +1,112 @@
+{
+  "_doc": "Golden timelines shared by the SQL helper sa_engine_open_start_at(sa, at) (scripts/sql-arms/20261020100001-sa-soundoff-guards.mjs) and the TS duty engine buildDutyLedger (__tests__/lib/sa-payroll/open-start-parity.test.ts). A query asks: an End filed at `at` pairs with WHICH Start of the timeline (rows strictly before `at`, live only), or none (null)? Engine rules (lib/sa-payroll/duty-ledger.ts): an End clears the open Start; a Start with none open opens; a Start MORE than 24h after the open one replaces it; a Start within 24h of it is a stray (the first stays open); an End pairs only with an open Start up to and INCLUDING 24h old. Event types: start, end, day_off (a day-off never opens or clears anything). `deleted: true` = a trashed row (not read). All instants distinct per timeline (ties are ordered by id in SQL, by input order in TS).",
+  "timelines": [
+    {
+      "name": "one Start: open until 24h old, the boundary INCLUDED, none after, none before it",
+      "events": [{ "id": "s1", "type": "start", "at": "2026-05-10T00:00:00Z" }],
+      "queries": [
+        { "at": "2026-05-09T23:00:00Z", "expect": null },
+        { "at": "2026-05-10T01:00:00Z", "expect": "s1" },
+        { "at": "2026-05-11T00:00:00Z", "expect": "s1" },
+        { "at": "2026-05-11T00:00:01Z", "expect": null }
+      ]
+    },
+    {
+      "name": "an End clears the open Start; the next Start opens again",
+      "events": [
+        { "id": "s1", "type": "start", "at": "2026-05-10T00:00:00Z" },
+        { "id": "e1", "type": "end", "at": "2026-05-10T08:00:00Z" },
+        { "id": "s2", "type": "start", "at": "2026-05-10T12:00:00Z" }
+      ],
+      "queries": [
+        { "at": "2026-05-10T09:00:00Z", "expect": null },
+        { "at": "2026-05-10T13:00:00Z", "expect": "s2" }
+      ]
+    },
+    {
+      "name": "stray Start within 24h: the FIRST stays open (until it is 24h old)",
+      "events": [
+        { "id": "s1", "type": "start", "at": "2026-05-15T15:00:00Z" },
+        { "id": "s2", "type": "start", "at": "2026-05-15T16:00:00Z" }
+      ],
+      "queries": [
+        { "at": "2026-05-15T17:00:00Z", "expect": "s1" },
+        { "at": "2026-05-16T15:00:00Z", "expect": "s1" },
+        { "at": "2026-05-16T15:30:00Z", "expect": null }
+      ]
+    },
+    {
+      "name": "a Start MORE than 24h after the open one replaces it (each replacement is judged against the CURRENT open Start)",
+      "events": [
+        { "id": "s1", "type": "start", "at": "2026-05-10T00:00:00Z" },
+        { "id": "s2", "type": "start", "at": "2026-05-11T00:00:01Z" },
+        { "id": "s3", "type": "start", "at": "2026-05-12T00:00:02Z" }
+      ],
+      "queries": [
+        { "at": "2026-05-11T00:00:00Z", "expect": "s1" },
+        { "at": "2026-05-11T00:00:30Z", "expect": "s2" },
+        { "at": "2026-05-11T20:00:00Z", "expect": "s2" },
+        { "at": "2026-05-12T00:00:01Z", "expect": "s2" },
+        { "at": "2026-05-12T02:00:00Z", "expect": "s3" }
+      ]
+    },
+    {
+      "name": "a Start exactly 24h after the open one is a stray, not a replacement",
+      "events": [
+        { "id": "s1", "type": "start", "at": "2026-05-10T00:00:00Z" },
+        { "id": "s2", "type": "start", "at": "2026-05-11T00:00:00Z" }
+      ],
+      "queries": [
+        { "at": "2026-05-11T00:00:00Z", "expect": "s1" },
+        { "at": "2026-05-11T00:00:30Z", "expect": null }
+      ]
+    },
+    {
+      "name": "a forgotten End on May 8, then a May 20 duty: the End on May 20 pairs with the May 20 Start only",
+      "events": [
+        { "id": "s1", "type": "start", "at": "2026-05-08T00:00:00Z" },
+        { "id": "s2", "type": "start", "at": "2026-05-20T00:00:00Z" }
+      ],
+      "queries": [
+        { "at": "2026-05-19T00:00:00Z", "expect": null },
+        { "at": "2026-05-20T04:00:00Z", "expect": "s2" }
+      ]
+    },
+    {
+      "name": "a stray Start then an End then a new Start: only the rows after the last End matter",
+      "events": [
+        { "id": "s1", "type": "start", "at": "2026-05-10T00:00:00Z" },
+        { "id": "s2", "type": "start", "at": "2026-05-10T01:00:00Z" },
+        { "id": "e1", "type": "end", "at": "2026-05-10T02:00:00Z" },
+        { "id": "s3", "type": "start", "at": "2026-05-10T03:00:00Z" },
+        { "id": "s4", "type": "start", "at": "2026-05-10T04:00:00Z" }
+      ],
+      "queries": [
+        { "at": "2026-05-10T02:30:00Z", "expect": null },
+        { "at": "2026-05-10T05:00:00Z", "expect": "s3" }
+      ]
+    },
+    {
+      "name": "an End more than 24h after the open Start orphans it: the next End pairs with nothing",
+      "events": [
+        { "id": "s1", "type": "start", "at": "2026-05-10T00:00:00Z" },
+        { "id": "e1", "type": "end", "at": "2026-05-12T00:00:00Z" }
+      ],
+      "queries": [
+        { "at": "2026-05-12T01:00:00Z", "expect": null }
+      ]
+    },
+    {
+      "name": "day-off rows and trashed rows are invisible to the pairing",
+      "events": [
+        { "id": "s1", "type": "start", "at": "2026-05-10T00:00:00Z" },
+        { "id": "d1", "type": "day_off", "at": "2026-05-10T01:00:00Z" },
+        { "id": "e1", "type": "end", "at": "2026-05-10T02:00:00Z", "deleted": true },
+        { "id": "s2", "type": "start", "at": "2026-05-10T03:00:00Z", "deleted": true }
+      ],
+      "queries": [
+        { "at": "2026-05-10T04:00:00Z", "expect": "s1" }
+      ]
+    }
+  ]
+}

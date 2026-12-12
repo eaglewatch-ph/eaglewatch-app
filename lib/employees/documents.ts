@@ -715,6 +715,9 @@ export async function attachDocumentFile(input: {
     file_name: input.fileName,
     file_size: input.fileSize,
     mime_type: input.mimeType,
+    // The trigger keeps an unchanged licence stamp when file_path changes, so a replaced Security License scan would keep the old
+    // scan's "verified for this licence" stamp. Only uploadLicenseScan (the licence-token writer) may stamp it.
+    file_license_generation: null,
     updated_at: new Date().toISOString(),
     updated_by: userId,
   }

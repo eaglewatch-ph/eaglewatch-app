@@ -105,7 +105,9 @@ describe('attachDocumentFile — generation CAS', () => {
     const u = h.updates.find((x) => x.table === 'employee_document_records')!
     expect(u.eqs).toEqual([['id', 'rec-1'], ['generation', GEN]])
     expect(u.patch).toMatchObject({ file_path: 'emp-1/new.pdf', file_generation: GEN })
-    expect(Object.keys(u.patch).sort()).toEqual(['file_generation', 'file_name', 'file_path', 'file_size', 'mime_type', 'updated_at', 'updated_by'])
+    // a replaced Security License scan must not keep the old scan's licence stamp (only the licence-token writer may stamp it)
+    expect(u.patch).toHaveProperty('file_license_generation', null)
+    expect(Object.keys(u.patch).sort()).toEqual(['file_generation', 'file_license_generation', 'file_name', 'file_path', 'file_size', 'mime_type', 'updated_at', 'updated_by'])
   })
 
   it('a moved generation (no row matched) is stale: definite, never uncertain, nothing removed server-side', async () => {
@@ -126,6 +128,7 @@ describe('attachDocumentFile — generation CAS', () => {
     const u = h.updates.find((x) => x.table === 'employee_document_records')!
     expect(u.eqs).toEqual([['id', 'rec-1']])
     expect(u.patch).toHaveProperty('file_generation', null)
+    expect(u.patch).toHaveProperty('file_license_generation', null)
   })
 
   describe('resignation letter (R2-B2, R3-B4, #2733, #2734, #2738)', () => {

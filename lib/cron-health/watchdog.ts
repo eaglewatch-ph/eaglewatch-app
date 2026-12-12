@@ -2,6 +2,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readCronHealth } from './read'
 import { decideAlertAction } from './dedup'
+import { isMissingObjectCode } from './db-error'
 import type { AlertState } from './types'
 import { notifyAdmins } from '@/lib/notifications/admin-notify'
 import { parseChannels, audienceTargetsForPreset } from './audiences'
@@ -18,7 +19,7 @@ const ESCALATION_KIND = 'cron.health_escalation'
 /** The database (42883) or PostgREST (PGRST202, schema cache) says the function is not there: the migration has not been applied yet. */
 function isMissingFunction(error: { code?: string; message?: string }): boolean {
   const message = error.message ?? ''
-  return error.code === '42883' || error.code === 'PGRST202' || (/stamp_cron_escalations/.test(message) && /could not find|does not exist/i.test(message))
+  return isMissingObjectCode(error) || (/stamp_cron_escalations/.test(message) && /could not find|does not exist/i.test(message))
 }
 
 /** A fire/clear alert whose in-app copy was not written is retried ONCE (#2246c), in-app only after an accepted email, else on the job's current channel override: the episode is still consumed (no hourly spam),
@@ -99,7 +100,9 @@ export async function runCronHealthWatchdog(
       // open episode (the cron DID run) and can never fire or be persisted
       // as alert_state (AlertState stays 4-value).
       const alertVerdict = r.verdict === 'degraded' ? 'ok' : r.verdict
-      const { action, newState } = decideAlertAction(prev, alertVerdict)
+      // A reading that proves the failure but could not be read this pass (backlog / run result) is UNKNOWN, not healthy: it holds an open episode
+      // (no "recovered", state untouched, so the escalation pass still sees it as open) instead of clearing it.
+      const { action, newState } = decideAlertAction(prev, alertVerdict, { unreadable: r.causeUnreadable === true })
       const retry = parseAlertRetry(kv.get(retryKey))
       const retryMarkerPresent = (kv.get(retryKey) ?? '') !== ''
       if (action === 'none') {

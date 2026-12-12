@@ -19,13 +19,17 @@ set -euo pipefail
 if [ "$(uname -s)" = "Linux" ]; then
   # Best-effort: never fail the job for this. Keep any range the runner already
   # reserves: the sysctl REPLACES the whole list, so write the union.
+  # A failed read is not an empty list: skip the write rather than drop what is there.
   reserved="55320-55329"
-  current="$(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null || true)"
-  if [ -n "$current" ]; then
-    reserved="$current,$reserved"
-  fi
-  if ! sudo -n sysctl -w "net.ipv4.ip_local_reserved_ports=$reserved" >/dev/null 2>&1; then
-    echo "::warning::could not reserve ports 55320-55329 (sysctl); relying on the retry"
+  if current="$(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null)"; then
+    if [ -n "$current" ]; then
+      reserved="$current,$reserved"
+    fi
+    if ! sudo -n sysctl -w "net.ipv4.ip_local_reserved_ports=$reserved" >/dev/null 2>&1; then
+      echo "::warning::could not reserve ports 55320-55329 (sysctl); relying on the retry"
+    fi
+  else
+    echo "::warning::could not read the reserved ports (sysctl); not reserving, relying on the retry"
   fi
 fi
 

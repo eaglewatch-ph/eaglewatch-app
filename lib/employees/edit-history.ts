@@ -240,8 +240,12 @@ export async function readEmployeeEditHistory(
 /** The metadata grouping needs of a history row (no `changes`: the context reads below never carry payloads). */
 type MetaRow = Omit<HistoryRow, 'changes'>
 const META_COLUMNS = 'id, employee_id, op, changed_at, actor_id, impersonator_id'
-/** How many NEWER rows of the employee one cluster may read to find where its save starts (see saveIdsOf). */
+/** The first read of NEWER rows of the employee one cluster makes to find where its save starts (see saveIdsOf); most saves end inside it. */
 const NEWER_LIMIT = 101
+/** Size of each further newer-rows read when the first one holds no definite group start (PostgREST's max-rows). */
+const NEWER_BATCH = 1000
+/** The most newer rows one cluster reads in total; past it the newest row read is taken as a start (see saveIdsOf). */
+const NEWER_CAP = 5000
 /** Context reads in flight at once. */
 const CONTEXT_PARALLEL = 8
 
@@ -255,9 +259,12 @@ const CONTEXT_PARALLEL = 8
  * lone row is its own save and only a cluster reads context, metadata columns only: that employee's rows (any editor, NOT bookkeeping)
  * across the cluster's span, plus the NEWER rows needed to anchor it as the employee history does. A group's start is only known
  * from the rows newer than it, so the newer read goes up (oldest first) until a row that cannot join the group above it (another
- * editor, a delete, more than 60 s apart, or no newer row at all) — a definite group start — and grouping runs from there. Degenerate
- * case: NEWER_LIMIT newer rows without a definite start (more than 100 rows by one editor chained within 60 s, a bulk import) -> the
- * newest row read is taken as a start and that save is cut there.
+ * editor, a delete, more than 60 s apart, or no newer row at all) — a definite group start — and grouping runs from there. The first
+ * read holds NEWER_LIMIT rows; while it (and each following read of NEWER_BATCH rows, keyset-continued after the last row read) comes
+ * back full without a definite start, the scan goes on, joins across the batch boundary included. It stops at a definite start, when
+ * a read comes back short (the top of the history: the newest row read is a real start), or at NEWER_CAP newer rows in total.
+ * Degenerate case: more than NEWER_CAP rows chained within 60 s by one editor on one employee (a bulk import). The newest row read is
+ * then taken as a start although it may not be one, so every pair below it can shift by one against the employee history's grouping.
  */
 async function saveIdsOf(admin: ReturnType<typeof createAdminClient>, rows: HistoryRow[]): Promise<Map<number, number>> {
   const saveOf = new Map<number, number>()
@@ -285,8 +292,37 @@ async function saveIdsOf(admin: ReturnType<typeof createAdminClient>, rows: Hist
   const readCluster = async (cluster: HistoryRow[]) => {
     const newest = cluster[0]
     const oldest = cluster[cluster.length - 1]
+    const readNewer = async (after: MetaRow, limit: number) =>
+      rowsOf<MetaRow>(
+        await (admin as any)
+          .from('employee_edit_history')
+          .select(META_COLUMNS)
+          .eq('employee_id', newest.employee_id)
+          .eq('bookkeeping', false)
+          .or(`changed_at.gt."${after.changed_at}",and(changed_at.eq."${after.changed_at}",id.gt.${after.id})`)
+          .order('changed_at', { ascending: true })
+          .order('id', { ascending: true })
+          .limit(limit),
+      )
+    // Newer rows, oldest first, starting at the cluster's newest row: find the nearest definite group start.
+    const scanNewer = async (): Promise<MetaRow[]> => {
+      const upward: MetaRow[] = [newest]
+      let limit = NEWER_LIMIT
+      for (;;) {
+        const batch = await readNewer(upward[upward.length - 1], limit)
+        const from = upward.length - 1
+        upward.push(...batch)
+        for (let i = from; i < upward.length - 1; i++) {
+          // (the last row read is itself a start when nothing newer exists)
+          if (!joinsGroup(upward[i + 1], upward[i])) return upward.slice(0, i + 1)
+        }
+        // A short read = the top of the history. At the cap the newest row read is taken as a start (the documented degenerate case).
+        if (batch.length < limit || upward.length - 1 >= NEWER_CAP) return upward
+        limit = Math.min(NEWER_BATCH, NEWER_CAP - (upward.length - 1))
+      }
+    }
     // pii-read: service-role — same gate as readPagedRows (the public reader ran requireEditHistoryAudience() first); metadata columns only
-    const [within, newerAsc] = await Promise.all([
+    const [within, upward] = await Promise.all([
       fetchAllRows<MetaRow>(
         () =>
           (admin as any)
@@ -301,26 +337,9 @@ async function saveIdsOf(admin: ReturnType<typeof createAdminClient>, rows: Hist
         1000,
         { tiebreak: null },
       ),
-      (async () =>
-        rowsOf<MetaRow>(
-          await (admin as any)
-            .from('employee_edit_history')
-            .select(META_COLUMNS)
-            .eq('employee_id', newest.employee_id)
-            .eq('bookkeeping', false)
-            .or(`changed_at.gt."${newest.changed_at}",and(changed_at.eq."${newest.changed_at}",id.gt.${newest.id})`)
-            .order('changed_at', { ascending: true })
-            .order('id', { ascending: true })
-            .limit(NEWER_LIMIT),
-        ))(),
+      scanNewer(),
     ])
-    // Newer rows, oldest first, starting at the cluster's newest row: find the nearest definite group start.
-    const upward: MetaRow[] = [newest, ...newerAsc]
-    let start = upward.length - 1
-    for (let i = 0; i < upward.length - 1; i++) {
-      if (!joinsGroup(upward[i + 1], upward[i])) { start = i; break }
-    }
-    // (the last row read is itself a start when nothing newer exists; with the cap hit it is the documented degenerate cut)
+    const start = upward.length - 1
     const list: MetaRow[] = []
     for (let i = start; i >= 1; i--) list.push(upward[i])
     // `within` ends at the cluster's newest changed_at: rows tied with it that are newer in the order are already in `upward`.

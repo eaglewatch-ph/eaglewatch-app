@@ -675,4 +675,19 @@ describe('readAccountEditHistory', () => {
     expect(await loadAccountEditHistory("x'", null)).toHaveProperty('error')
     expect(await loadAccountEditHistory(ED_A, { changedAt: 'x"),id.gt.0', id: 1 })).toHaveProperty('error')
   })
+
+  // Failure: a long chain by one editor (more rows than the first newer-rows read holds) shifts the pairing, so the account list splits
+  // a save the employee history shows as ONE entry; 1,104 rows also need the read after the first 1,000-row continuation (a scan that
+  // stops there misses the chain's newest row and splits the final pair).
+  it.each([104, 1104])('a %i-row chain still pairs rows the way the employee history does', async (total) => {
+    // updates 40 s apart, newest first (position 1 = newest): the employee history pairs (1,2) (3,4) ... (total-1,total).
+    const base = Date.parse('2026-12-07T12:00:00.000Z')
+    const chain = Array.from({ length: total }, (_, i) => row(2000 - i, new Date(base - i * 40_000).toISOString().replace('Z', '+00:00')))
+    m.history = chain
+    // cursor on position total-2: the page is the final pair only (positions total-1 and total), which is ONE entry
+    const cursorRow = chain[total - 3]
+    const page = await readAccountEditHistory(ED_A, { limit: 100, cursor: { changedAt: cursorRow.changed_at, id: cursorRow.id } })
+    if (!page.ok) throw new Error('read failed')
+    expect(page.entries.map((e) => e.id)).toEqual([chain[total - 2].id])
+  })
 })

@@ -12,11 +12,20 @@ const SCRIPT = resolve(__dirname, '../ci/supabase-start.sh')
 const dirs: string[] = []
 
 // startOutcomes: one entry per `supabase start` call, in order: null = succeeds, string = prints it and exits 1.
-function run(startOutcomes: (string | null)[]) {
+// linuxReserved: when set, the run pretends to be Linux whose `sysctl -n` reports that reserved-ports value;
+// the sudo fake records what it is asked to write to sudo.log.
+function run(startOutcomes: (string | null)[], linuxReserved?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'supabase-start-'))
   dirs.push(dir)
   const calls = join(dir, 'calls.log')
-  writeFileSync(join(dir, 'sudo'), '#!/bin/sh\nexit 0\n')
+  const sudoLog = join(dir, 'sudo.log')
+  writeFileSync(join(dir, 'sudo'), `#!/bin/sh\necho "$*" >> "${sudoLog}"\nexit 0\n`)
+  if (linuxReserved !== undefined) {
+    writeFileSync(join(dir, 'uname'), '#!/bin/sh\necho Linux\n')
+    writeFileSync(join(dir, 'sysctl'), `#!/bin/sh\necho "${linuxReserved}"\n`)
+    chmodSync(join(dir, 'uname'), 0o755)
+    chmodSync(join(dir, 'sysctl'), 0o755)
+  }
   const fake = [
     '#!/bin/sh',
     `echo "$*" >> "${calls}"`,
@@ -38,7 +47,13 @@ function run(startOutcomes: (string | null)[]) {
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SUPABASE_START_RETRY_DELAY: '0' },
     encoding: 'utf8',
   })
-  return { res, calls: readFileSync(calls, 'utf8').trim().split('\n') }
+  let sudoCalls = ''
+  try {
+    sudoCalls = readFileSync(sudoLog, 'utf8').trim()
+  } catch {
+    // sudo was never called (not Linux)
+  }
+  return { res, calls: readFileSync(calls, 'utf8').trim().split('\n'), sudoCalls }
 }
 
 afterEach(() => {
@@ -59,5 +74,11 @@ describe('supabase-start.sh', () => {
     const { res, calls } = run(['error: migration failed'])
     expect(res.status).not.toBe(0)
     expect(calls).toEqual(['start -x studio'])
+  })
+
+  it('keeps the runner\'s existing reserved ports when it adds the stack range', () => {
+    // A bare overwrite would drop 8080 and 9000-9010 and let the kernel hand them to clients again.
+    const { sudoCalls } = run([null], '8080,9000-9010')
+    expect(sudoCalls).toBe('-n sysctl -w net.ipv4.ip_local_reserved_ports=8080,9000-9010,55320-55329')
   })
 })

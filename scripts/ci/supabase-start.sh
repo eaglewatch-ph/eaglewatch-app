@@ -17,8 +17,14 @@
 set -euo pipefail
 
 if [ "$(uname -s)" = "Linux" ]; then
-  # Best-effort: never fail the job for this.
-  if ! sudo -n sysctl -w net.ipv4.ip_local_reserved_ports=55320-55329 >/dev/null 2>&1; then
+  # Best-effort: never fail the job for this. Keep any range the runner already
+  # reserves: the sysctl REPLACES the whole list, so write the union.
+  reserved="55320-55329"
+  current="$(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null || true)"
+  if [ -n "$current" ]; then
+    reserved="$current,$reserved"
+  fi
+  if ! sudo -n sysctl -w "net.ipv4.ip_local_reserved_ports=$reserved" >/dev/null 2>&1; then
     echo "::warning::could not reserve ports 55320-55329 (sysctl); relying on the retry"
   fi
 fi
@@ -41,4 +47,4 @@ fi
 echo "::warning::supabase start hit 'address already in use'; stopping the stack and retrying once"
 supabase stop --no-backup || true
 sleep "${SUPABASE_START_RETRY_DELAY:-5}"
-exec supabase start "$@"
+supabase start "$@"

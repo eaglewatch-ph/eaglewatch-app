@@ -213,6 +213,7 @@ export default function EditCellModal({
           <div className="px-6 py-3 border-t border-border flex justify-end bg-muted rounded-b-xl">
             <button
               type="button"
+              autoFocus
               onClick={() => onClose(false)}
               className={`${TAP_MD} text-sm px-4 py-1.5 rounded-lg border border-border bg-white hover:bg-muted text-foreground`}
             >

@@ -308,7 +308,7 @@ export default async function GuardRequestPage({
     cancelled: !!cancelledRes.error,
   }
   for (const status of ALL_STATUSES) {
-    if (failedByStatus[status]) console.error(`[guard-request-queue] ${status} read failed`, resByStatus[status].error)
+    if (failedByStatus[status]) console.error('[guard-request-queue] section read failed', { status, error: resByStatus[status].error })
   }
   if (approvedWeekRes.error) console.error('[guard-request-queue] approved-this-week count failed', approvedWeekRes.error)
 

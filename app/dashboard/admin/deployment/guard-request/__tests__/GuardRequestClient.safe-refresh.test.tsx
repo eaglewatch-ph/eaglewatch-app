@@ -51,7 +51,7 @@ const ROW = {
   id: 'r1', status: 'pending', request_type: 'vacation_leave', guard_id: 'g1', guard_full_name: 'Juan Dela Cruz', guard_code: 'G-1', guard_position: 'SG',
   guard_photo_url: null, detachment_id: 'd1', detachment_name: 'Det One', start_date: '2030-01-01', end_date: '2030-01-03', filed_at: '2029-12-01T00:00:00Z',
   updated_at: null, reason: 'Family matter', admin_note: null, attachment_count: 0, submitted_by_name: 'Sup One', submitted_by_admin: false,
-  edited_by_name: null, edited_by_is_admin: false, approval_snapshot: { start_date: '2030-01-01', end_date: null, reason: null },
+  approval_snapshot: { start_date: '2030-01-01', end_date: null, reason: null },
 }
 
 const SECTION_OF = { pending: 0, flagged: 1, approved: 2 } as const

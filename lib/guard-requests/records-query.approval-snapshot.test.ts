@@ -43,3 +43,16 @@ describe('loadRequestRecords approval_snapshot', () => {
     expect(byId['r-null'].approval_snapshot).toEqual({ start_date: '2026-10-10', end_date: null, reason: null })
   })
 })
+
+// Issue #55: the supervisor portal has no edit time. `created_at` differs from `filed_at` on a back-dated filing, and showing it under
+// an "Edited" label (table cell and the shared expanded panel) told supervisors the request had been edited when it had not.
+describe('loadRequestRecords updated_at', () => {
+  it('never reports an edit time, even when created_at differs from filed_at', async () => {
+    db = createFakeProfilesDb(
+      [{ id: 'u-sup', roles: ['supervisor'] }],
+      { v_guard_request_queue: [raw('r-backdated', { filed_at: '2026-10-06T00:00:00Z', created_at: '2026-10-08T03:00:00Z' })] },
+    )
+    const { rows } = await loadRequestRecords({ params, scopeIds: ['d-1'] })
+    expect(rows[0].updated_at).toBeNull()
+  })
+})

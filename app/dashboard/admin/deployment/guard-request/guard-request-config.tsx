@@ -67,8 +67,6 @@ export type GuardRequestQueueRow = {
   attachment_count: number            // request_letter_url + proof_ticket_url
   submitted_by_name: string
   submitted_by_admin: boolean         // filing supervisor is also an admin
-  edited_by_name: string | null
-  edited_by_is_admin: boolean
   /** The RAW start_date / end_date / reason columns (not the display-normalised fields above: '' stays '', a null end_date stays null).
    *  Approve sends it back so the server refuses an approval of dates / a reason that changed after the admin opened the row. */
   approval_snapshot: ApprovalSnapshot

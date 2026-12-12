@@ -1161,7 +1161,7 @@
   "components/guard-requests/records/GuardRequestsRowActions.tsx": 2,
   "components/guard-requests/records/RequestsFilterBar.tsx": 19,
   "components/guard-requests/records/RequestsRecordsRowActions.tsx": 6,
-  "components/guard-requests/records/RequestsRecordsTable.tsx": 38,
+  "components/guard-requests/records/RequestsRecordsTable.tsx": 33,
   "components/guides/GuidePrintButton.tsx": 2,
   "components/guides/primitives.tsx": 7,
   "components/ias/IasHistoryPopover.tsx": 3,

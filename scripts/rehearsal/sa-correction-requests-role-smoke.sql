@@ -27,10 +27,13 @@
 --                   settled, no clean slot, no login), the SA rows report ONE GAP naming it and the catalog rows still run.
 --   v_admin         an active admin-tier login ('admin' role + admin-tier role) NOT linked to v_sa      -> the "unrelated admin"; approves through the RPC
 --   v_donor         a SECOND such login; linked to v_sa INSIDE the transaction                           -> own_record (GAP if the database has only one)
---   v_other/v_oth_emp  another active 'sa' login and its employee; v_other is linked to v_sa INSIDE the transaction (the "linked login", row 5) and
---                   v_oth_emp is "another SA" for rows 2 / 11c2 / 11c3 / 12 and has no open Start; prefers an SA with no live Start at all
---                   (GAP if the database has no second SA login)
--- The ONLY writes are inside this transaction: the owner links v_donor / v_other to v_sa (employees.linked_user_ids), seeds Start rows (14 + 4 of v_sa, 1 of
+--   v_other/v_oth_emp  another active 'sa' login and its employee: v_other stays the PRIMARY login of v_oth_emp, which is "another SA" for rows 2 / 11c2 /
+--                   11c3 / 12 and has no open Start; prefers an SA with no live Start at all (GAP if the database has no second SA login)
+--   v_linked        a THIRD active 'sa' login (no admin-tier role, not v_sa_user / v_other); linked to v_sa INSIDE the transaction (the "linked login", rows 5 / 8d / 12c).
+--                   A login that no employee holds is preferred (the replay's f107); GAP if there is none to take
+-- One login may sit in at most ONE employee (trg_employees_one_holder_per_account, account_already_linked), so v_donor and v_linked are first taken out of any employee
+-- that holds them (production: every admin and every SA has one; never v_sa or v_oth_emp), in a sub-block that turns a busy lock into a GAP; v_other is never linked.
+-- The ONLY writes are inside this transaction: the owner links v_donor / v_linked to v_sa (employees.linked_user_ids), seeds Start rows (14 + 4 of v_sa, 1 of
 -- v_oth_emp) and, before row 11-pre / 11c2, trashes every live sound-off of v_sa and every live Start of v_oth_emp under the txid-bound
 -- eaglewatch.sa_settled_override (their real history included: the trigger reads beyond the fixture slot); every request / End row is then
 -- written by the real role under test. All of it is rolled back. Both SAs' per-SA advisory locks (taken first, ascending by id, each in a sub-block that turns a busy lock into a GAP) and the trashed
@@ -135,7 +138,7 @@ DECLARE
   v_tier   text[]    := ARRAY['admin', 'super_admin', 'department_manager'];
   v_adm    uuid[];
   v_admin  uuid;  v_donor uuid;
-  v_sa     uuid;  v_sa_user uuid;  v_other uuid;  v_oth_emp uuid;
+  v_sa     uuid;  v_sa_user uuid;  v_other uuid;  v_oth_emp uuid;  v_linked uuid;
   v_busy_sa uuid;  v_n_sa int;  v_n_busy int;  v_have_sa boolean;  v_now_open boolean;  v_gap_why text;  v_lock_why text;  v_oth_why text;
   v_start  date;  v_end date;  v_seed timestamptz;  v_t11 timestamptz;
   v_s uuid;  v_o1 uuid;  v_st3 uuid;  v_st4 uuid;  v_st5 uuid;
@@ -176,8 +179,13 @@ BEGIN
            WHERE p.status = 'active' AND 'admin' = ANY (p.roles) AND p.roles && v_tier
              AND NOT EXISTS (SELECT 1 FROM public.employees e
                               WHERE e.id = v_sa AND (e.user_id = p.id OR p.id = ANY (e.linked_user_ids)))
-           ORDER BY p.id LIMIT 2) q;
-  v_admin := v_adm[1];  v_donor := v_adm[2];
+           ORDER BY p.id LIMIT 1) q;
+  v_admin := v_adm[1];
+  -- the donor: a SECOND admin-tier login (not v_admin, not linked to v_sa); one that no employee holds is preferred (nothing to take out of an employee first)
+  SELECT p.id INTO v_donor FROM public.profiles p
+   WHERE p.status = 'active' AND 'admin' = ANY (p.roles) AND p.roles && v_tier AND p.id IS DISTINCT FROM v_admin
+     AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.id = v_sa AND (e.user_id = p.id OR p.id = ANY (e.linked_user_ids)))
+   ORDER BY EXISTS (SELECT 1 FROM public.employees h WHERE h.user_id = p.id OR p.id = ANY (h.linked_user_ids)), p.id LIMIT 1;
 
   IF v_sa IS NOT NULL THEN
     SELECT e.id, e.user_id INTO v_oth_emp, v_other
@@ -196,6 +204,11 @@ BEGIN
        -- #3224: the own-login rows file at now(), not at v_seed, so the instant they file at must not be settled for this SA either (sa_settled_window)
        AND public.sa_manila_period_settled(e.id, now()) IS NULL
      ORDER BY EXISTS (SELECT 1 FROM public.sa_soundoffs s WHERE s.sa_id = e.id AND s.type = 'start' AND s.deleted_at IS NULL), e.id LIMIT 1;
+    -- the "linked login": a third 'sa' login, never one of the target's or the other SA's own records; one no employee holds is preferred
+    SELECT p.id INTO v_linked FROM public.profiles p
+     WHERE p.status = 'active' AND 'sa' = ANY (p.roles) AND NOT (p.roles && v_tier) AND p.id <> v_sa_user AND p.id IS DISTINCT FROM v_other
+       AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.id IN (v_sa, v_oth_emp) AND (e.user_id = p.id OR p.id = ANY (e.linked_user_ids)))
+     ORDER BY EXISTS (SELECT 1 FROM public.employees h WHERE h.user_id = p.id OR p.id = ANY (h.linked_user_ids)), p.id LIMIT 1;
   END IF;
 
   -- #3224: region B files as the SA's own login at now() (an own filing takes the server's time). The pick tested v_seed's window, which says nothing about the
@@ -255,8 +268,8 @@ BEGIN
   END IF;
 
   -- ============ 0: fixture preconditions (asserted, not assumed) ===========================================
-  v_names := v_names || ('0 fixture record: ' || format('admin=%s donor=%s sa=%s sa_user=%s other=%s other_employee=%s window=%s..%s seed=%s gap=%s',
-      v_admin, v_donor, v_sa, v_sa_user, v_other, v_oth_emp, v_start, v_end, v_seed, v_gap_why));
+  v_names := v_names || ('0 fixture record: ' || format('admin=%s donor=%s sa=%s sa_user=%s other=%s other_employee=%s linked=%s window=%s..%s seed=%s gap=%s',
+      v_admin, v_donor, v_sa, v_sa_user, v_other, v_oth_emp, v_linked, v_start, v_end, v_seed, v_gap_why));
   v_oks := v_oks || true;
   v_ok := coalesce(v_admin IS NOT NULL AND EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = v_admin AND p.status = 'active' AND p.roles && v_tier), false);
   v_names := v_names || '0a fixture precondition: an active admin-tier login not linked to the target SA'::text;  v_oks := v_oks || v_ok;
@@ -288,14 +301,32 @@ BEGIN
   -- (both SAs' per-SA advisory locks are already held, taken above before the fixture record)
   IF v_have_sa THEN
   IF v_donor IS NOT NULL THEN
-    UPDATE public.employees SET linked_user_ids = array_append(coalesce(linked_user_ids, ARRAY[]::uuid[]), v_donor) WHERE id = v_sa;   -- fixture, rolled back
-  ELSE
-    v_gaps := v_gaps + 1;  v_gapl := v_gapl || 'GAP: 8b - no second unrelated admin-tier login to link to the SA -> the own_record row did not run'::text;
+    BEGIN
+      -- one login, one employee (trg_employees_one_holder_per_account): take the donor out of any employee that holds it (rolled back; a no-op when none does)
+      UPDATE public.employees SET user_id = CASE WHEN user_id = v_donor THEN NULL ELSE user_id END, linked_user_ids = array_remove(linked_user_ids, v_donor)
+       WHERE user_id = v_donor OR v_donor = ANY (linked_user_ids);
+      UPDATE public.employees SET linked_user_ids = array_append(coalesce(linked_user_ids, ARRAY[]::uuid[]), v_donor) WHERE id = v_sa;   -- fixture, rolled back
+    EXCEPTION WHEN lock_not_available THEN
+      v_donor := NULL;   -- the employee holding the donor is locked by another transaction: no donor, the GAP below says so
+    END;
   END IF;
-  IF v_other IS NOT NULL THEN
-    UPDATE public.employees SET linked_user_ids = array_append(coalesce(linked_user_ids, ARRAY[]::uuid[]), v_other) WHERE id = v_sa;   -- the linked login, rolled back
-  ELSE
-    v_gaps := v_gaps + 1;  v_gapl := v_gapl || format('GAP: 2a/2b/5/8b/8c/8d/11c2/11c3/12a-12c/12f - %s -> another-SA refusals, the linked-login rows, the three apply-actor rows (8b own_record, 8c/8d forbidden) and the other-record trigger scope did not run',
+  IF v_donor IS NULL THEN
+    v_gaps := v_gaps + 1;  v_gapl := v_gapl || 'GAP: 8b - no second unrelated admin-tier login to link to the SA (or the employee holding it is locked by another transaction) -> the own_record row did not run'::text;
+  END IF;
+  IF v_linked IS NOT NULL THEN
+    BEGIN
+      UPDATE public.employees SET user_id = CASE WHEN user_id = v_linked THEN NULL ELSE user_id END, linked_user_ids = array_remove(linked_user_ids, v_linked)
+       WHERE user_id = v_linked OR v_linked = ANY (linked_user_ids);   -- one login, one employee (as the donor above)
+      UPDATE public.employees SET linked_user_ids = array_append(coalesce(linked_user_ids, ARRAY[]::uuid[]), v_linked) WHERE id = v_sa;   -- the linked login, rolled back
+    EXCEPTION WHEN lock_not_available THEN
+      v_linked := NULL;
+    END;
+  END IF;
+  IF v_linked IS NULL THEN
+    v_gaps := v_gaps + 1;  v_gapl := v_gapl || 'GAP: 5/8b/8c/8d/12c - no third SA login to link to the target SA (a login no employee holds, or one of a third SA whose employee row is not locked by another transaction) -> the linked-login rows and the three apply-actor rows (8b own_record, 8c/8d forbidden) did not run'::text;
+  END IF;
+  IF v_other IS NULL THEN
+    v_gaps := v_gaps + 1;  v_gapl := v_gapl || format('GAP: 2a/2b/11c2/11c3/12a/12b/12f - %s -> another-SA refusals and the other-record trigger scope did not run',
       coalesce(v_oth_why, 'no second SA login, or every other SA login is on duty right now (an open Start) or has no clean payroll slot'));
   END IF;
 
@@ -368,12 +399,12 @@ BEGIN
   END LOOP;
 
   -- ============ 5: a linked login (linked_user_ids, built inside the transaction) files and reads the row back =
-  IF v_other IS NOT NULL THEN
-    SELECT * INTO v_st, v_msg, v_n FROM pg_temp.try_as('authenticated', v_other::text,
-      pg_temp.req_ins(v_c5, v_sa, v_g[1], v_other, v_seed - interval '1 day' + interval '2 hours', v_gsnap[1]));
+  IF v_linked IS NOT NULL THEN
+    SELECT * INTO v_st, v_msg, v_n FROM pg_temp.try_as('authenticated', v_linked::text,
+      pg_temp.req_ins(v_c5, v_sa, v_g[1], v_linked, v_seed - interval '1 day' + interval '2 hours', v_gsnap[1]));
     v_names := v_names || ('5a authenticated linked login (not the primary user_id) INSERTs a requested row for the linked SA -> admitted' || CASE WHEN v_st IS NOT NULL THEN format(' [%s %s]', v_st, v_msg) ELSE '' END);
     v_oks := v_oks || (v_st IS NULL AND v_n = 1);
-    SELECT * INTO v_st, v_msg, v_n FROM pg_temp.try_as('authenticated', v_other::text,
+    SELECT * INTO v_st, v_msg, v_n FROM pg_temp.try_as('authenticated', v_linked::text,
       format('SELECT 1 FROM public.sa_soundoff_corrections WHERE id = %L', v_c5));
     v_names := v_names || format('5b the linked login reads the row back [rows %s]', v_n);  v_oks := v_oks || (v_st IS NULL AND v_n = 1);
     SELECT * INTO v_st, v_msg, v_n FROM pg_temp.try_as('authenticated', v_sa_user::text,
@@ -398,13 +429,13 @@ BEGIN
       AND EXISTS (SELECT 1 FROM public.sa_soundoffs s WHERE s.id = (v_r ->> 'created_soundoff_id')::uuid AND s.type = 'end' AND s.created_by_correction_id = v_c1 AND s.deleted_at IS NULL)
       AND EXISTS (SELECT 1 FROM public.sa_soundoff_corrections c WHERE c.id = v_c1 AND c.status = 'applied' AND c.requested_by = v_sa_user));
 
-  IF v_other IS NOT NULL THEN    -- v_c5 exists only then
+  IF v_linked IS NOT NULL THEN    -- v_c5 exists only then
     v_fp := public.sa_soundoff_fingerprint(v_sa, ARRAY[v_seed - interval '1 day', v_seed - interval '1 day' + interval '2 hours']);
     FOR rec IN
       SELECT * FROM (VALUES
         ('8b service_role: p_actor = an admin-tier login LINKED to the SA -> own_record (nothing written)', v_donor,   'own_record', v_donor IS NOT NULL),
         ('8c service_role: p_actor = the SA''s own non-admin login -> forbidden',                           v_sa_user, 'forbidden',  true),
-        ('8d service_role: p_actor = the linked non-admin login that filed it -> forbidden',                v_other,   'forbidden',  true)
+        ('8d service_role: p_actor = the linked non-admin login that filed it -> forbidden',                v_linked,  'forbidden',  true)
       ) AS t(nm, actor, want, runs)
     LOOP
       IF rec.runs THEN
@@ -607,9 +638,11 @@ BEGIN
              v_oth_emp, v_other, (now() - interval '55 seconds' + interval '48 seconds')));
     v_names := v_names || ('12b authenticated SA inserts a Start into its OWN record (primary login of v_oth_emp) -> admitted' || CASE WHEN v_st IS NOT NULL THEN format(' [%s %s]', v_st, v_msg) ELSE '' END);
     v_oks := v_oks || (v_st IS NULL AND v_n = 1);
-    SELECT * INTO v_st, v_msg, v_n FROM pg_temp.try_as('authenticated', v_other::text,
+  END IF;   -- v_oth_emp
+  IF v_linked IS NOT NULL THEN
+    SELECT * INTO v_st, v_msg, v_n FROM pg_temp.try_as('authenticated', v_linked::text,
       format('INSERT INTO public.sa_soundoffs (sa_id, submitted_by, status, shift, type, submitted_at) VALUES (%L, %L, ''on_duty'', ''DS'', ''start'', %L)',
-             v_sa, v_other, (now() - interval '55 seconds' + interval '54 seconds')));
+             v_sa, v_linked, (now() - interval '55 seconds' + interval '54 seconds')));
     v_names := v_names || ('12c authenticated LINKED login (linked to the SA inside the transaction) inserts a Start into the linked SA''s record -> admitted' || CASE WHEN v_st IS NOT NULL THEN format(' [%s %s]', v_st, v_msg) ELSE '' END);
     v_oks := v_oks || (v_st IS NULL AND v_n = 1);
   END IF;

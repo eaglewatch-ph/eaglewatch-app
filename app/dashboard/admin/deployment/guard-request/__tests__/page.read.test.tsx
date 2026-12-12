@@ -116,6 +116,22 @@ describe('guard request list page reads', () => {
     expect(String((err as Error).message)).not.toContain('approved_page')
   })
 
+  it('a later section page that came back empty with no error (offset equals the count) goes back to its first page', async () => {
+    // The only row on page 2 left the section: the refresh reads offset 10 of 10, which PostgREST answers with an empty 200, not a 416.
+    db.sections = { ...db.sections, approved: ok([], 10) }
+    const err = await render({ approved_page: '2', q: 'juan' }).catch((e: Error) => e)
+    expect(String((err as Error).message)).toMatch(/^REDIRECT .*q=juan/)
+    expect(String((err as Error).message)).not.toContain('approved_page')
+    // First page empty is just an empty section, no redirect.
+    db.sections = { ...db.sections, approved: ok([], 0) }
+    expect(await render()).toContain('section approved: 0')
+  })
+
+  it('a week count response with no count (no error) shows the tile as unavailable, not 0', async () => {
+    db.week = { data: null, count: null, error: null }
+    expect(await render()).toContain('tile Approved this week: UNAVAILABLE')
+  })
+
   it('the Queue tab says approved and cancelled show the last 30 days; All requests does not', async () => {
     expect(await render()).toContain('Approved and cancelled: last 30 days')
     expect(await render({ tab: 'all' })).not.toContain('last 30 days')

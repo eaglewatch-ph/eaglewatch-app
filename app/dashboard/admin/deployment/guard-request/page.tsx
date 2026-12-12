@@ -293,7 +293,11 @@ export default async function GuardRequestPage({
   // A page number beyond the last row answers 416 (PGRST103): not a failed read, and Retry could never fix it. Go back to
   // the first page of that section, keeping every other filter.
   for (const status of ALL_STATUSES) {
-    if (resByStatus[status].error?.code === 'PGRST103' && pageByStatus[status] > 1) {
+    const res = resByStatus[status]
+    // 416 only answers when the offset is beyond the count; an offset equal to the count (the last row of the page left
+    // the section) is an empty success, so that case recovers the same way.
+    const pastEnd = res.error?.code === 'PGRST103' || (!res.error && (res.data ?? []).length === 0)
+    if (pastEnd && pageByStatus[status] > 1) {
       const back = new URLSearchParams()
       for (const [k, v] of Object.entries(sp)) if (v && k !== `${status}_page`) back.set(k, v)
       redirect(`/dashboard/admin/deployment/guard-request?${back.toString()}`)
@@ -431,7 +435,7 @@ export default async function GuardRequestPage({
   const metrics = buildGuardRequestMetrics({
     pendingCount:      queueMetrics ? queueMetrics.open_count : null,
     oldestPendingDays: queueMetrics ? queueMetrics.oldest_pending_days : null,
-    approvedThisWeek:  approvedWeekRes.error ? null : approvedWeekRes.count ?? 0,
+    approvedThisWeek:  approvedWeekRes.error || approvedWeekRes.count == null ? null : approvedWeekRes.count,
   })
 
   return frame(
@@ -443,6 +447,7 @@ export default async function GuardRequestPage({
         <LoadFailedAlert key={status} what={SECTION_WHAT[status]} />
       ))}
       <GuardRequestClient
+        key={tab}
         sections={sections}
         metrics={metrics}
         initialQ={searchTerm}

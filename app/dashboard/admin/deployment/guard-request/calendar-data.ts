@@ -103,6 +103,8 @@ export async function getCalendarData(
     // transfer would otherwise match forever. PostgREST's `.or()` expresses the disjunction server-side.
     .or(`and(request_type.neq.transfer,end_date.gte.${todayIso}),and(request_type.eq.transfer,start_date.gte.${todayIso})`)
     .order('start_date', { ascending: true })
+    // Unique tiebreak: rows sharing a date at the cap boundary must come back as the same subset on every read.
+    .order('id', { ascending: true })
     // One more than the cap: the extra row is how we know the read was cut short.
     .limit(CALENDAR_CAP + 1)
 

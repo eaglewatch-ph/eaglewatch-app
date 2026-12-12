@@ -1254,7 +1254,6 @@
   "components/quick-file/QuickFileGuardPicker.tsx": 9,
   "components/quick-file/QuickFileKindToggle.tsx": 4,
   "components/quick-file/QuickFileModal.tsx": 2,
-  "components/quick-file/QuickFileNewButton.tsx": 1,
   "components/quick-file/RequestPanel.tsx": 8,
   "components/reports/AddGuardToDmcModal.tsx": 36,
   "components/reports/AssignOwnerDialog.tsx": 8,

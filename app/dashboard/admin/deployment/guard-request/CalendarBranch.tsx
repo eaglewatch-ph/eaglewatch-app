@@ -154,6 +154,7 @@ export default async function CalendarBranch({ detachmentId, daysAhead, type = n
             Horizon
           </Label>
           <select
+            key={daysAhead}
             id="calendar-horizon"
             name="days"
             defaultValue={String(daysAhead)}

@@ -57,6 +57,11 @@ describe('calendar reader window', () => {
     expect((await getCalendarData(null, 30)).truncated).toBe(false)
   })
 
+  it('orders by start date then id, so the first rows at the cap are the same on every read', async () => {
+    await getCalendarData(null, 30)
+    expect(called('order').map(([, col]) => col)).toEqual(['start_date', 'id'])
+  })
+
   it('a failed read throws instead of drawing an empty calendar', async () => {
     rec.result = { data: null as never, error: { message: 'boom' } }
     await expect(getCalendarData(null, 30)).rejects.toThrow()

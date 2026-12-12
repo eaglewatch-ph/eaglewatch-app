@@ -546,5 +546,15 @@ select is(pg_temp.rv(2, pg_temp.pl(308, 'pending', 'cancelled', jsonb_build_obje
 reset role;
 select is((select r.review_status || '|' || coalesce(r.prior_status, '-') from public.guard_movement_reports r where r.id = pg_temp.m(309)), 'approved_back_to_duty|on_vacation_leave', 'B whitespace: a blank leave type falls back to the guard''s current status, not whitespace');
 
+-- B whitespace (tab / line break): btrim with no character list strips spaces only; the app's blank rule (and gm_revert_movement) also counts tab, CR, LF, FF and VT. Catches a tab-and-newline-only leave type kept as prior_status.
+insert into public.employees (id, employee_type, status, detachment_id) values (pg_temp.g(310), 'guard', 'on_vacation_leave', pg_temp.d(1));
+select pg_temp.mk(310, 310, 'assignment_order', 'acknowledged', jsonb_build_object('detachment_id', pg_temp.d(1), 'applied_to_status', true, 'prior_status', 'on_duty', 'prior_detachment_id', pg_temp.d(1)));
+select pg_temp.mk(311, 310, 'request_back_to_duty', 'back_to_duty', jsonb_build_object('resulting_movement_id', pg_temp.m(310), 'rbtd_leave_type', E' \t\n\r\f\x0B'));
+update public.guard_movement_reports set review_status = 'pending', applied_to_status = false, prior_status = null, prior_detachment_id = null where id = pg_temp.m(310);
+set local role authenticated;
+select is(pg_temp.rv(2, pg_temp.pl(310, 'pending', 'cancelled', jsonb_build_object('reason', 'wrong order'))), '{"linked": "updated", "status": "committed"}', 'B whitespace (tab / line break): the cancel commits and walks the request back');
+reset role;
+select is((select r.review_status || '|' || coalesce(r.prior_status, '-') from public.guard_movement_reports r where r.id = pg_temp.m(311)), 'approved_back_to_duty|on_vacation_leave', 'B whitespace (tab / line break): a blank leave type falls back to the guard''s current status, not the control characters');
+
 select * from finish();
 rollback;

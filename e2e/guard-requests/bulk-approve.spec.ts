@@ -3,10 +3,11 @@
 // Critical path 5: Admin enters bulk-select mode in the queue, selects N
 // pending requests, bulk-approves, and all transition to approved.
 //
-// Bulk mode is entered via the "Select" toggle in the header (mirrors Guard
-// Movement / Detachments / Employees). Row checkboxes only render in bulk
-// mode and carry an aria-label of `Select row <id>`. In ids-mode the bulk
-// "Approve" applies immediately (no confirm dialog).
+// Bulk mode is entered via the "Select" toggle above the lists. Row checkboxes
+// only render in bulk mode; the seeded rows share one guard, so each is found by
+// its own "View" link (href ends in the request id) inside its table row. The bulk
+// "Approve" applies immediately (no confirm dialog); Send back for changes, Cancel
+// and Return to Pending ask for a reason first in the page's own dialog.
 
 import { test, expect } from '../fixtures/test'
 import { seedGuardRequest, cleanup, getRequestStatus } from '../fixtures/seed'
@@ -38,9 +39,9 @@ test.describe('Bulk approve', () => {
     // Enter bulk-select mode — row checkboxes only render once it's on.
     await page.getByRole('button', { name: /^select$/i }).click()
 
-    // Select the 3 seeded rows by their id-bearing checkboxes.
+    // Select the 3 seeded rows: the table row holding each id's detail link.
     for (const id of ids) {
-      await page.getByRole('checkbox', { name: `Select row ${id}` }).check()
+      await page.locator('tr').filter({ has: page.locator(`a[href$="/guard-request/${id}"]`) }).getByRole('checkbox').check()
     }
 
     // The floating BulkActionBar shows once selection is non-empty.

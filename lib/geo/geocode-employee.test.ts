@@ -14,12 +14,15 @@ function fakeClient(row: Row) {
     from: () => ({
       update: (patch: Row) => {
         const filters: Array<[string, unknown]> = []
+        let returning = false
         const q: any = {
+          select: () => { returning = true; return q },
           eq: (c: string, v: unknown) => { filters.push([c, v]); return q },
           is: (c: string, v: unknown) => { filters.push([c, v]); return q },
-          then: (resolve: (r: { error: null }) => unknown) => {
-            if (filters.every(([c, v]) => (v === null ? row[c] == null : row[c] === v))) Object.assign(row, patch)
-            return resolve({ error: null })
+          then: (resolve: (r: { data: Row[] | null; error: null }) => unknown) => {
+            const matched = filters.every(([c, v]) => (v === null ? row[c] == null : row[c] === v))
+            if (matched) Object.assign(row, patch)
+            return resolve({ data: returning ? (matched ? [{ id: row.id }] : []) : null, error: null })
           },
         }
         return q
@@ -46,8 +49,11 @@ describe('geocodeEmployees write', () => {
   it('does not restore the old pin when the address changed during the lookup', async () => {
     // The decision cleared the pin and saved a new street while the lookup for the old one was in flight.
     const row: Row = { id: 'e1', street: '9 New St', barangay: 'Brgy Test', city: null, latitude: null, geocode_precision: null }
-    await geocodeEmployees(fakeClient(row), [geocoded], 5)
+    const res = await geocodeEmployees(fakeClient(row), [geocoded], 5)
     expect(row.latitude).toBeNull()
     expect(row.geocode_precision).toBeNull()
+    // The pin was not stored, so it must not be reported as geocoded (the Travel Grades toast reads this count).
+    expect(res.geocoded).toBe(0)
+    expect(res.failed).toBe(1)
   })
 })

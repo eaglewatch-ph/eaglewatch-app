@@ -942,7 +942,8 @@ export async function bulkPromoteToAdmin(userIds: string[]): Promise<BulkResult>
         skipped++
         continue
       }
-      const res = await setUserAdminRoles(id, { superAdmin: false, departmentManager: true, classifications: [] })
+      // The bulk dialog (BulkActionBar) tells the owner these accounts get activated: that is the confirmation.
+      const res = await setUserAdminRoles(id, { superAdmin: false, departmentManager: true, classifications: [], confirmActivation: true })
       if (res.ok) ok++
       else errors.push(res.error)
     } catch (e) {

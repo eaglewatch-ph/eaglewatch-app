@@ -73,7 +73,7 @@ describe('setUserAdminRoles: the last ACTIVE Super Admin', () => {
 
   it.each(['inactive', 'pending'])('allows demoting a Super Admin that is already %s (it was not holding the floor up)', async (status) => {
     mocks.before = { roles: ['admin', 'super_admin'], admin_classifications: [], status }
-    const res = await setUserAdminRoles('u1', demote)
+    const res = await setUserAdminRoles('u1', { ...demote, confirmActivation: true })
     expect(res.ok).toBe(true)
   })
 
@@ -86,7 +86,7 @@ describe('setUserAdminRoles: the last ACTIVE Super Admin', () => {
 // Catches (#3351 R1-B1): the grant activating a PENDING login a stranger may hold the password of (the case the account link refuses as self_signup),
 // because an office-staff claim never goes through the link.
 describe('setUserAdminRoles: activating a pending login', () => {
-  const grant = { admin: true, superAdmin: false, departmentManager: false, classifications: OPS }
+  const grant = { admin: true, superAdmin: false, departmentManager: false, classifications: OPS, confirmActivation: true }
   beforeEach(() => { mocks.before = { roles: [], admin_classifications: [], status: 'pending' } })
 
   it('refuses a pending login that carries the self sign-up marker, and writes nothing', async () => {
@@ -169,5 +169,43 @@ describe('setUserAdminRoles: activating a pending login', () => {
     mocks.before = { roles: [], admin_classifications: [], status: 'active' }
     mocks.selfSignup = { data: true, error: null }
     expect((await setUserAdminRoles('u1', grant)).ok).toBe(true)
+  })
+})
+
+// Catches (#3528): a department edit on a Deactivated / Pending / Rejected admin silently turned the account's access back on. A role save
+// that would activate an account needs the caller's explicit opt-in; without it nothing is written (roles included).
+describe('setUserAdminRoles: a role save never turns access on silently', () => {
+  const edit = { admin: true, superAdmin: false, departmentManager: false, classifications: OPS }
+
+  it.each(['inactive', 'pending', 'rejected'])('refuses a %s admin edit without the opt-in, and writes nothing', async (status) => {
+    mocks.before = { roles: ['admin'], admin_classifications: [], status }
+    const res = await setUserAdminRoles('u1', edit)
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error).toMatch(/turn this account's access back on/)
+    if (!res.ok) expect(res).toHaveProperty('needsConfirmation', true)
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.markerCalls).toEqual([])
+  })
+
+  it.each(['inactive', 'pending', 'rejected'])('with the opt-in a %s admin edit saves and activates (the owner-confirmed path)', async (status) => {
+    mocks.before = { roles: ['admin'], admin_classifications: [], status }
+    const res = await setUserAdminRoles('u1', { ...edit, confirmActivation: true })
+    expect(res.ok).toBe(true)
+    expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ roles: ['admin'], status: 'active' }))
+  })
+
+  it('saves an active admin edit without the opt-in, still active (no status written)', async () => {
+    mocks.before = { roles: ['admin'], admin_classifications: [], status: 'active' }
+    const res = await setUserAdminRoles('u1', edit)
+    expect(res.ok).toBe(true)
+    expect(mocks.update).toHaveBeenCalledTimes(1)
+    expect(mocks.update.mock.calls[0][0]).not.toHaveProperty('status')
+  })
+
+  it('needs no opt-in when the save does not change status (an inactive account losing its last admin role)', async () => {
+    mocks.before = { roles: ['admin'], admin_classifications: ['operations'], status: 'inactive' }
+    const res = await setUserAdminRoles('u1', { admin: false, superAdmin: false, departmentManager: false, classifications: [] })
+    expect(res.ok).toBe(true)
+    expect(mocks.update.mock.calls[0][0]).not.toHaveProperty('status')
   })
 })

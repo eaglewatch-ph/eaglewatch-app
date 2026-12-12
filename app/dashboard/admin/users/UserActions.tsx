@@ -21,6 +21,7 @@ import { ASSIGNABLE_DEPARTMENTS, classificationLabel, type AdminClassification }
 import { useFocusTrap } from '@/lib/use-focus-trap'
 import UserAuditPeek from './UserAuditPeek'
 import LinkAccountConfirmDialog from './LinkAccountConfirmDialog'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import type { Profile, UserRole } from '@/types/auth'
 import { ROLES, getRoleLabel, hasSuperAdminRole, isPrivilegedProfile } from '@/lib/roles'
 import {
@@ -535,6 +536,7 @@ export function AdminAccessSection({ profile }: { profile: Profile }) {
   const [pending, startTransition] = useTransition()
   const [err, setErr] = useState<string | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const [confirmActivate, setConfirmActivate] = useState(false)
 
   // admin-literal-ok: edits/displays the admin role bit itself (owner ruling 2026-10-08, group F)
   const initAdmin = profile.roles.includes('admin')
@@ -556,6 +558,7 @@ export function AdminAccessSection({ profile }: { profile: Profile }) {
     setDepartmentManager(initDept)
     setClassifications(initClass)
     setConfirmRemove(false)
+    setConfirmActivate(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initAdmin, initSuper, initDept, initClass.join(',')])
 
@@ -595,7 +598,7 @@ export function AdminAccessSection({ profile }: { profile: Profile }) {
     superAdmin: boolean
     departmentManager: boolean
     classifications: AdminClassification[]
-  }) {
+  }, confirmActivation = false) {
     startTransition(async () => {
       setErr(null)
       // setUserAdminRoles writes admin_classifications AND keeps
@@ -607,9 +610,14 @@ export function AdminAccessSection({ profile }: { profile: Profile }) {
           superAdmin: next.superAdmin,
           departmentManager: next.departmentManager,
           classifications: next.classifications,
+          // Set only after the admin confirmed that this save turns a non-active account's access on (#3528).
+          ...(confirmActivation ? { confirmActivation: true } : {}),
         })
         // The server answered. An ok revalidates; a returned error revalidated nothing, so an owed recovery refresh runs now.
         const owed = noteServerReached()
+        // The server knows the real status: it asks for the confirmation when this editor's copy of the profile did not.
+        // The owed recovery refresh runs first: a cancelled dialog must not lose it.
+        if (!res.ok && res.needsConfirmation && !confirmActivation) { if (owed) await safeRefresh(); setConfirmActivate(true); return }
         if (!res.ok) { setErr(res.error); if (owed) await safeRefresh(); return }
       } catch (e) {
         if (isNextRedirect(e)) return
@@ -621,8 +629,18 @@ export function AdminAccessSection({ profile }: { profile: Profile }) {
     })
   }
 
+  // A save that keeps an admin role on a pending / deactivated account turns its access on: confirm first (the server refuses it otherwise,
+  // and then asks through needsConfirmation, which opens the same dialog).
+  const reactivates = profile.status !== 'active' && willBeAdmin
+
   function handleSave() {
+    if (reactivates) { setConfirmActivate(true); return }
     persist({ admin, superAdmin, departmentManager, classifications })
+  }
+
+  function handleConfirmActivate() {
+    setConfirmActivate(false)
+    persist({ admin, superAdmin, departmentManager, classifications }, true)
   }
 
   function handleRemove() {
@@ -744,6 +762,16 @@ export function AdminAccessSection({ profile }: { profile: Profile }) {
 
         {err && <p className="text-xs text-red-700">{err}</p>}
       </div>
+      <ConfirmActionDialog
+        open={confirmActivate}
+        onOpenChange={setConfirmActivate}
+        title="Turn this account's access on?"
+        description={`${profile.full_name ?? 'This user'}'s account is not active. Saving these roles will activate it, and they will be able to sign in as an admin.`}
+        confirmLabel="Save and turn on"
+        pendingLabel="Saving…"
+        pending={pending}
+        onConfirm={handleConfirmActivate}
+      />
     </section>
   )
 }

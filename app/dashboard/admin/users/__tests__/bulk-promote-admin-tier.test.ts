@@ -64,4 +64,11 @@ describe('bulkPromoteToAdmin — admin tier without the legacy admin role', () =
     expect(mocks.setUserAdminRoles).toHaveBeenCalledTimes(1)
     expect(mocks.setUserAdminRoles).toHaveBeenCalledWith('u-sup', expect.anything())
   })
+
+  // Catches (#3528 R1-B1): the bulk dialog tells the owner the accounts get activated, but without the opt-in setUserAdminRoles refused every
+  // pending / deactivated account in the selection.
+  it('passes the activation opt-in for each promoted account', async () => {
+    await bulkPromoteToAdmin(['u-sup'])
+    expect(mocks.setUserAdminRoles).toHaveBeenCalledWith('u-sup', expect.objectContaining({ confirmActivation: true }))
+  })
 })

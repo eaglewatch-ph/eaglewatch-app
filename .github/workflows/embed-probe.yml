@@ -36,6 +36,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/embed-probe.yml'
+      - 'scripts/ci/supabase-start.sh'
   schedule:
     # 18:45 UTC = 02:45 PHT, after the 17:30 checks and 18:00 e2e nightlies. Like them, it skips when main has not moved
     # AND no broken-main:embed-probe issue is open (decide step below).

@@ -34,6 +34,7 @@ on:
       - 'supabase/migrations/**'
       - 'supabase/config.toml'
       - '.github/workflows/migration-replay.yml'
+      - 'scripts/ci/supabase-start.sh'
       - 'scripts/check-relation-grants.mjs'
       - 'scripts/lib/relation-grant-invariant.mjs'
       - 'scripts/check-placeholder-history.mjs'

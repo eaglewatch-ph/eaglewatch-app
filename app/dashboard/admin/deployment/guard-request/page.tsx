@@ -1,8 +1,8 @@
 // app/dashboard/admin/deployment/guard-request/page.tsx
 //
 // Server component. Reads URL params, fetches per-status pages in parallel,
-// computes SLA metrics, and hands a typed config + sections payload to
-// QueuePageShell via the GuardRequestClient wrapper. All filtering / sorting
+// computes SLA metrics, and hands the sections payload to the GuardRequestClient
+// list (one Panel per status, like the Accessibility lists). All filtering / sorting
 // state lives in the URL so navigation is shareable.
 //
 // Server component. Three URL-driven tabs share this route:
@@ -16,7 +16,7 @@
 // (*_page) resets on tab change.
 //
 // A failed section / metric read is never shown as zero: a section whose
-// read failed gets a LoadFailedAlert (and loadFailed on its shell section),
+// read failed gets a LoadFailedAlert (and loadFailed on its list section),
 // a failed metric tile is "unavailable".
 //
 // Search strategy: when `q` is present we swap the employees embed to
@@ -27,7 +27,6 @@
 
 import type { ReactNode } from 'react'
 import { redirect } from 'next/navigation'
-import { resolvePageDefaultRedirect } from '@/lib/queue-views/page-defaults'
 import { headers } from 'next/headers'
 import { requireAdmin } from '@/lib/auth'
 import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
@@ -140,8 +139,6 @@ export default async function GuardRequestPage({
   const canEdit = canEditSection(await getAdminAccess(), 'deployment')
 
   const sp = await searchParams
-  const __defaultQuery = await resolvePageDefaultRedirect('guard-request', sp as Record<string, string | string[] | undefined>)
-  if (__defaultQuery) redirect(`/dashboard/admin/deployment/guard-request?${__defaultQuery}`)
 
   // Tab routing — three views on the same route, differentiated by ?tab=.
   // Invalid values clamp to 'queue' (the default).

@@ -5,8 +5,8 @@
 // Inline-expansion panel for a Guard Request row. Renders only the fields
 // that are NOT already visible in the row above (mobile card or desktop
 // table row) — so Request type, Guard, Detachment, and Dates are
-// intentionally omitted. Drops straight in via the QueuePageShell
-// `expandedContent` hook.
+// intentionally omitted. Drops straight in as the Guard Requests list's
+// expanded row (and the supervisor portal's).
 //
 // Deeper interactions (decision-support, comment thread, materialised
 // movement preview, attachments inline) live on the full detail page at
@@ -85,7 +85,6 @@ export default function GuardRequestExpandedPanel({
   canEdit = false,
 }: Props) {
   const detailHref = `/dashboard/admin/deployment/guard-request/${row.id}`
-  const wasEdited = !!(row.updated_at && row.updated_at !== row.filed_at)
 
   return (
     <div className="grid md:grid-cols-3 gap-4 p-4 bg-gray-50 border-t border-gray-200">
@@ -101,9 +100,9 @@ export default function GuardRequestExpandedPanel({
           </dd>
         </div>
 
-        {/* Admin remarks (reviewer's note) */}
+        {/* Remarks (the admin reviewer's note) */}
         <div>
-          <dt className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Admin remarks</dt>
+          <dt className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Remarks</dt>
           <dd className="mt-1">
             {row.admin_note && row.admin_note.trim()
               ? <p className="whitespace-pre-wrap break-words text-gray-900">{row.admin_note}</p>
@@ -122,22 +121,6 @@ export default function GuardRequestExpandedPanel({
             </div>
           </dd>
         </div>
-
-        {/* Edited (only if distinct from filed_at) */}
-        {wasEdited && (
-          <div>
-            <dt className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Edited</dt>
-            <dd className="mt-1">
-              <div className="text-gray-900"><PhtDateTime value={row.updated_at!} preset="medium" /></div>
-              {row.edited_by_name && (
-                <div className="flex items-center gap-1.5 mt-0.5 text-xs text-gray-600">
-                  <span>{row.edited_by_name}</span>
-                  <RolePill name={row.edited_by_name} isAdmin={!!row.edited_by_is_admin} />
-                </div>
-              )}
-            </dd>
-          </div>
-        )}
       </dl>
 
       {/* ── Right: CTAs (attachments + open detail page) ───────────────────── */}
@@ -177,7 +160,7 @@ export default function GuardRequestExpandedPanel({
 
         {viewerIsAdmin && (
           <p className="text-xs text-gray-500 leading-relaxed pt-1">
-            Decision-support, comment thread, and the materialised movement preview
+            Decision-support, comment thread, and the started movement preview
             live on the full detail page.
           </p>
         )}

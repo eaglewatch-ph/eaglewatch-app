@@ -1,37 +1,41 @@
 // app/dashboard/admin/deployment/guard-request/guard-request-config.tsx
 //
-// Per-page configuration consumed by QueuePageShell. This file is server-
-// safe (no 'use client') so the page.tsx can pass it down. Action wiring
-// (the `onTransition` field) is supplied by the page, not here, so this
-// file stays tree-shakeable for testing.
+// Per-page configuration of the Guard Requests list: status sections, the row shape, the list columns and the metric tiles. The columns
+// are ResponsiveTable columns (the list left the shared queue shell in EWDS batch 18c). Action wiring (every call and dialog) lives in
+// GuardRequestClient, not here.
 
-import type { ColumnDef, MobileFieldsConfig, FilterBarConfig, StatusTaxonomyEntry, MetricCardSpec } from '@/components/admin/queue-page/types'
-import StatusPill from '@/components/admin/queue-page/StatusPill'
-import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import Link from 'next/link'
-import { ReasonCell } from '@/components/movements/ReasonCell'
+import type { RTColumn } from '@/components/cards/responsive-table'
+import type { MobileSortOption } from '@/components/tables/MobileSortSelect'
+import type { StatusTaxonomyEntry, MetricCardSpec } from '@/components/admin/queue-page/types'
+import GuardThumbnail from '@/components/admin/queue-page/GuardThumbnail'
+import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
+import { Button } from '@/components/ui/button'
+import { StatusChip, type StatusTone } from '@/components/ui/status-chip'
 import { RolePill } from '@/components/movements/RolePill'
 import { fmtDateRangeParts } from '@/lib/movements/format'
-import GuardThumbnail from '@/components/admin/queue-page/GuardThumbnail'
 import { REQUEST_TYPE_LABEL } from '@/lib/guard-requests/types'
 import type { ApprovalSnapshot } from '@/lib/guard-requests/approval-snapshot'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
+import { RowTick } from '@/components/admin/list/bulk'
+import { sortHead, type SortOpts } from '../accessibility/accessibility-columns'
+import { RequestMainAction, RequestMenu, type RequestActionsApi } from './GuardRequestRowActions'
 
 // Derive the status union from an explicit const array so TS can prove
 // GuardRequestStatus ⊆ StatusTone, eliminating the need for `as StatusTone`.
 const REQUEST_STATUSES = ['pending', 'approved', 'flagged', 'cancelled'] as const
 export type GuardRequestStatus = typeof REQUEST_STATUSES[number]
 
-// Order: Pending → Flagged → Approved → Cancelled (only Cancelled
-// default-collapsed). Flagged sits above Approved so the admin's
+// Order: Pending → Flagged → Approved → Cancelled. Flagged sits above Approved so the admin's
 // remaining work-to-do clusters at the top of the page.
 export const REQUEST_STATUS_TAXONOMY: StatusTaxonomyEntry[] = [
-  { id: 'pending',   label: 'Pending',   tone: 'pending' },
-  { id: 'flagged',   label: 'Flagged',   tone: 'flagged' },
-  { id: 'approved',  label: 'Approved',  tone: 'approved' },
-  { id: 'cancelled', label: 'Cancelled', tone: 'cancelled', defaultCollapsed: true },
+  { id: 'pending',   label: 'Pending',   tone: 'pending',   definition: 'Waiting for an admin to approve, send back or cancel.', emptyBody: 'Nothing is waiting for review.' },
+  { id: 'flagged',   label: 'Flagged',   tone: 'flagged',   definition: 'Sent back to the supervisor for changes. They resubmit it, or an admin returns it to Pending.', emptyBody: 'Nothing is waiting on a supervisor.' },
+  { id: 'approved',  label: 'Approved',  tone: 'approved',  definition: 'Approved. The overnight job starts it on the start date.', emptyBody: 'No approved requests.' },
+  // A cancelled request cannot be acted on any more, so it carries no bulk tick.
+  { id: 'cancelled', label: 'Cancelled', tone: 'cancelled', definition: 'Cancelled by the supervisor or an admin.', emptyBody: 'No cancelled requests.', selectable: false },
 ]
 
 // The Queue tab's rolling 30-day created_at window. Work still waiting on an admin (pending, flagged) always
@@ -86,267 +90,180 @@ export const REQUEST_TRANSITIONS_WITH_OPTIONAL_REASON = new Set<string>(['cancel
 // Request-type pill colours live in the shared status-pill map
 // (lib/status-pill-colors.ts), rendered by EmployeeStatusPill.
 
-// Columns patterned on the Guard Movement queue (which mirrors the Out Guards
-// tracker). Same column set; only the type chip + attachment count differs
-// because the underlying source data differs.
-export const guardRequestColumns: ColumnDef<GuardRequestQueueRow>[] = [
-  // Row number — page-relative
-  {
-    id: '#',
-    label: '#',
-    width: '32px',
-    className: 'w-8 text-xs text-gray-400 tabular-nums',
-    thClassName: 'w-8',
-    render: (_r, i) => i + 1,
-  },
-  // Type — Vacation Leave / Swap / Consec / Transfer chip + "View →"
-  {
-    id: 'type',
-    label: 'Type',
-    width: '150px',
-    sortable: { key: 'type' },
-    render: (r) => (
-      <div>
-        <EmployeeStatusPill status={r.request_type} label={REQUEST_TYPE_LABEL[r.request_type]} />
-        <div className="mt-1">
-          <Link
-            href={`/dashboard/admin/deployment/guard-request/${r.id}`}
-            className={cn(TAP_MD, 'inline-flex items-center md:inline text-[10px] text-blue-600 hover:underline')}
-          >
-            View →
-          </Link>
+// ---------------------------------------------------------------- list columns
+// The Queue / All tabs show every column below as ResponsiveTable columns (no picker, no Cards / Table switch): the table shows them all with
+// Status + the main action + the "Action ···" menu pinned right; the phone card takes name / code / chips / fact / main action / menu from the
+// tagged ones and puts the rest in Details. Imported only by GuardRequestClient, so the render functions never cross an RSC boundary.
+
+/** What the columns need from the page: who may edit, the select mode, the open Details and the row actions (the page owns every call and dialog). */
+export type GuardRequestColumnOpts = SortOpts & {
+  canEdit: boolean
+  /** Select mode: a tick column on the table, a tick in front of the name on the phone (rows of a selectable status only). */
+  bulk: boolean
+  /** Desktop only: which rows show their Details under them, and the toggle. */
+  expanded: ReadonlySet<string>
+  onToggle: (id: string) => void
+  /** The per-row action state and the one call the row's buttons make. */
+  actions: RequestActionsApi
+}
+
+export const detailsId = (id: string) => `guard-request-details-${id}`
+
+/** Status → chip. Colour never stands alone: every tone carries its icon and the word. */
+const STATUS_CHIP: Record<GuardRequestStatus, { tone: StatusTone; icon?: 'attention'; label: string }> = {
+  pending: { tone: 'warning', label: 'Pending' },
+  flagged: { tone: 'warning', icon: 'attention', label: 'Flagged' },
+  approved: { tone: 'success', label: 'Approved' },
+  cancelled: { tone: 'neutral', label: 'Cancelled' },
+}
+export function RequestStatusChip({ status }: { status: GuardRequestStatus }) {
+  const c = STATUS_CHIP[status]
+  return <StatusChip tone={c.tone} icon={c.icon}>{c.label}</StatusChip>
+}
+
+/** A cancelled request can no longer be acted on in bulk, so it carries no tick. */
+export const requestTicks = (r: GuardRequestQueueRow) => r.status !== 'cancelled'
+export const requestTickLabel = (r: GuardRequestQueueRow) => `${r.guard_full_name}’s ${REQUEST_TYPE_LABEL[r.request_type]} request`
+export const requestHref = (id: string) => `/dashboard/admin/deployment/guard-request/${id}`
+
+/** The phone's Sort list: the same columns the table headers sort (the cards have no headers). Keys are the `?sort=` keys the headers write. */
+export const GUARD_REQUEST_SORT_OPTIONS: MobileSortOption[] = [
+  { key: 'type', label: 'Type', kind: 'text' }, { key: 'guard', label: 'Guard', kind: 'text' },
+  { key: 'detachment', label: 'Detachment', kind: 'text' }, { key: 'date', label: 'Date', kind: 'date' },
+]
+
+const wrap = 'whitespace-pre-wrap break-words'
+
+export function guardRequestColumnsFor(o: GuardRequestColumnOpts): RTColumn<GuardRequestQueueRow>[] {
+  const a = o.actions
+  return [
+    ...(o.bulk ? [{
+      id: 'select', label: '', cardLabel: '', thClassName: 'w-10',
+      render: (r: GuardRequestQueueRow) => (requestTicks(r) ? <RowTick id={r.id} kind={r.request_type} label={requestTickLabel(r)} /> : null),
+    }] : []),
+    { id: 'number', label: '#', cardLabel: '', thClassName: 'w-8', tdClassName: 'text-xs text-muted-foreground tabular-nums', render: (_r, i) => i + 1 },
+    {
+      id: 'type', card: 'chip', ...sortHead('Type', 'type', o),
+      render: (r) => (
+        <div>
+          <EmployeeStatusPill status={r.request_type} label={REQUEST_TYPE_LABEL[r.request_type]} />
+          <div className="mt-1">
+            <Link href={requestHref(r.id)} className={cn(TAP_MD, 'inline-flex items-center md:inline text-xs text-link hover:underline')}>View →</Link>
+          </div>
         </div>
-      </div>
-    ),
-  },
-  // Guard — code + position + name link
-  {
-    id: 'guard',
-    label: 'Guard',
-    width: '210px',
-    sortable: { key: 'guard' },
-    render: (r) => (
-      <div className="flex items-start gap-2 min-w-[180px] max-w-[230px]">
-        <GuardThumbnail
-          id={r.guard_id}
-          fullName={r.guard_full_name}
-          photoUrl={r.guard_photo_url}
-          size={32}
-          className="mt-0.5 flex-shrink-0"
-        />
-        <div className="min-w-0 flex-1">
-          {(r.guard_code || r.guard_position) && (
-            <div className="text-[10px] text-gray-500 line-clamp-1">
-              {r.guard_code && <span className="font-mono text-gray-400">{r.guard_code}</span>}
-              {r.guard_code && r.guard_position && <span className="mx-1 text-gray-300">·</span>}
-              {r.guard_position && <span>{r.guard_position}</span>}
-            </div>
-          )}
-          <Link
-            href={`/dashboard/admin/human-resources/employees/${r.guard_id}`}
-            className={cn(TAP_MD, 'block text-sm font-medium text-blue-700 hover:text-blue-900 hover:underline line-clamp-2 leading-tight')}
-          >
-            {r.guard_full_name}
-          </Link>
-        </div>
-      </div>
-    ),
-  },
-  // Detachment
-  {
-    id: 'detachment',
-    label: 'Detachment',
-    width: '168px',
-    className: 'text-sm text-gray-700 w-[180px]',
-    sortable: { key: 'detachment' },
-    render: (r) => (
-      <div className="line-clamp-2 leading-tight break-words">{r.detachment_name ?? '—'}</div>
-    ),
-  },
-  // Date range — two-line layout: date on line 1, "(N days)" on line 2.
-  // Structured via fmtDateRangeParts so the day count never wraps inline.
-  {
-    id: 'date',
-    label: 'Date',
-    width: '160px',
-    className: 'text-sm text-gray-900 w-[170px]',
-    sortable: { key: 'date', kind: 'date' },
-    render: (r) => {
-      const { dateRange, dayLabel } = fmtDateRangeParts(r.start_date, r.end_date)
-      return (
-        <div className="leading-tight">
-          <div className="whitespace-nowrap">{dateRange}</div>
-          {dayLabel && <div className="text-xs text-gray-500 mt-0.5 whitespace-nowrap">({dayLabel})</div>}
-        </div>
-      )
+      ),
+      cardRender: (r) => <EmployeeStatusPill status={r.request_type} label={REQUEST_TYPE_LABEL[r.request_type]} />,
     },
-  },
-  // Attachments — request letter + proof of ticket
-  {
-    id: 'attachments',
-    label: '📎',
-    width: '40px',
-    className: 'w-8 text-center',
-    thClassName: 'w-8 text-center',
-    render: (r) =>
-      r.attachment_count > 0 ? (
-        <Link
-          href={`/dashboard/admin/deployment/guard-request/${r.id}`}
-          className={cn(TAP_MD, 'inline-flex items-center gap-0.5 text-xs text-blue-600 hover:text-blue-800 hover:underline')}
-          title={`${r.attachment_count} attachment${r.attachment_count === 1 ? '' : 's'}`}
-        >
+    {
+      id: 'guard', card: 'name', ...sortHead('Guard', 'guard', o),
+      render: (r) => (
+        <div className="flex min-w-[11rem] items-start gap-2">
+          <GuardThumbnail id={r.guard_id} fullName={r.guard_full_name} photoUrl={r.guard_photo_url} size={32} className="mt-0.5 flex-shrink-0" />
+          <div className="min-w-0 flex-1">
+            {(r.guard_code || r.guard_position) && (
+              <div className="break-words text-xs text-muted-foreground">
+                {r.guard_code && <span className="font-mono">{r.guard_code}</span>}
+                {r.guard_code && r.guard_position && <span className="mx-1">·</span>}
+                {r.guard_position && <span>{r.guard_position}</span>}
+              </div>
+            )}
+            <Link href={`/dashboard/admin/human-resources/employees/${r.guard_id}`} className={cn(TAP_MD, 'block break-words text-sm font-medium text-link hover:underline')}>
+              {r.guard_full_name}
+            </Link>
+          </div>
+        </div>
+      ),
+      cardRender: (r) => (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          {o.bulk && requestTicks(r) && <RowTick id={r.id} kind={r.request_type} label={requestTickLabel(r)} />}
+          <Link href={`/dashboard/admin/human-resources/employees/${r.guard_id}`} className={cn(TAP_MD, 'inline-flex items-center md:inline text-link hover:underline')}>{r.guard_full_name}</Link>
+        </span>
+      ),
+    },
+    // Card-only: the table's Guard cell already shows the code and position.
+    {
+      id: 'guard_code', label: 'Guard code', card: 'code', tableHidden: true,
+      render: (r) => [r.guard_code, r.guard_position].filter(Boolean).join(' · ') || null,
+    },
+    {
+      id: 'detachment', card: 'fact', ...sortHead('Detachment', 'detachment', o),
+      render: (r) => <span className="break-words text-sm">{r.detachment_name ?? '—'}</span>,
+      cardRender: (r) => {
+        const { dateRange, dayLabel } = fmtDateRangeParts(r.start_date, r.end_date)
+        return `${r.detachment_name ?? 'No detachment'} · ${dateRange}${dayLabel ? ` (${dayLabel})` : ''}`
+      },
+    },
+    {
+      id: 'date', cardLabel: '', ...sortHead('Date', 'date', o), // on the phone it sits in the fact line
+      render: (r) => {
+        const { dateRange, dayLabel } = fmtDateRangeParts(r.start_date, r.end_date)
+        return (
+          <div className="leading-tight">
+            <div className="whitespace-nowrap text-sm">{dateRange}</div>
+            {dayLabel && <div className="mt-0.5 whitespace-nowrap text-xs text-muted-foreground">({dayLabel})</div>}
+          </div>
+        )
+      },
+    },
+    {
+      id: 'attachments', label: '📎', cardLabel: 'Attachments', thTitle: 'Attachments', thClassName: 'text-center', tdClassName: 'text-center',
+      render: (r) => (r.attachment_count > 0 ? (
+        <Link href={requestHref(r.id)} className={cn(TAP_MD, 'inline-flex items-center gap-0.5 text-xs text-link hover:underline')} title={`${r.attachment_count} attachment${r.attachment_count === 1 ? '' : 's'}`}>
           📎 {r.attachment_count}
         </Link>
-      ) : (
-        <span className="text-xs text-gray-300">—</span>
-      ),
-  },
-  // Reason — supervisor's filing reason (request.reason). Intentionally NO
-  // `width` — the flexible column that absorbs the table's slack under the
-  // shared fixed layout (fixedTableLayout in GuardRequestClient).
-  {
-    id: 'reason',
-    label: 'Reason',
-    className: 'max-w-[360px]',
-    render: (r) => <ReasonCell text={r.reason} />,
-  },
-  // Remarks — admin reviewer's note (read-only here; full edit lives on detail)
-  {
-    id: 'remarks',
-    label: 'Remarks',
-    width: '186px',
-    render: (r) =>
-      r.admin_note
-        ? <ReasonCell text={r.admin_note} />
-        : <span className="text-xs text-gray-400">—</span>,
-  },
-  // Submitted / Edited by
-  {
-    id: 'submitter',
-    label: 'Submitted / Edited by',
-    width: '190px',
-    className: 'w-[240px]',
-    render: (r) => (
-      <div className="text-xs text-gray-700 space-y-1.5">
-        <div>
-          <div className="leading-tight whitespace-nowrap"><PhtDateTime value={r.filed_at} preset="medium" /></div>
-          <div className="flex items-center gap-1.5 mt-0.5">
-            <span className="text-[11px] text-gray-600 line-clamp-1">{r.submitted_by_name}</span>
+      ) : <span className="text-xs text-muted-foreground">—</span>),
+      cardRender: (r) => (r.attachment_count > 0 ? `${r.attachment_count} attachment${r.attachment_count === 1 ? '' : 's'}` : null),
+    },
+    { id: 'reason', label: 'Reason', tdClassName: 'min-w-[14rem] max-w-[24rem]', render: (r) => (r.reason?.trim() ? <p className={cn('text-sm', wrap)}>{r.reason}</p> : <span className="text-xs text-muted-foreground">—</span>), cardRender: (r) => r.reason },
+    { id: 'remarks', label: 'Remarks', tdClassName: 'min-w-[10rem] max-w-[18rem]', render: (r) => (r.admin_note?.trim() ? <p className={cn('text-sm', wrap)}>{r.admin_note}</p> : <span className="text-xs text-muted-foreground">—</span>), cardRender: (r) => r.admin_note },
+    {
+      id: 'submitter', label: 'Submitted by', tdClassName: 'min-w-[11rem]',
+      render: (r) => (
+        <div className="text-xs">
+          <div className="whitespace-nowrap"><PhtDateTime value={r.filed_at} preset="medium" /></div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+            <span className="break-words text-muted-foreground">{r.submitted_by_name}</span>
             <RolePill name={r.submitted_by_name} isAdmin={!!r.submitted_by_admin} />
           </div>
         </div>
-        {r.updated_at && r.updated_at !== r.filed_at && (
-          <div className="pt-1.5 border-t border-gray-100">
-            <div className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Edited</div>
-            <div className="leading-tight whitespace-nowrap"><PhtDateTime value={r.updated_at} preset="medium" /></div>
-            {r.edited_by_name && (
-              <div className="flex items-center gap-1.5 mt-0.5">
-                <span className="text-[11px] text-gray-600 line-clamp-1">{r.edited_by_name}</span>
-                <RolePill name={r.edited_by_name} isAdmin={!!r.edited_by_is_admin} />
-              </div>
-            )}
+      ),
+      cardRender: (r) => (
+        <span>
+          <PhtDateTime value={r.filed_at} preset="medium" />{' · '}{r.submitted_by_name}{' '}
+          <RolePill name={r.submitted_by_name} isAdmin={!!r.submitted_by_admin} large />
+        </span>
+      ),
+    },
+    // Card-only: on the table the status chip sits in the pinned Actions cell.
+    { id: 'status_chip', label: 'Status', card: 'chip', tableHidden: true, render: (r) => <RequestStatusChip status={r.status} /> },
+    // Desktop: a toggle under the row (Details opens in a row of its own). The phone's Details button shows the columns above instead.
+    {
+      id: 'details', label: 'Details', cardLabel: '',
+      render: (r) => {
+        const open = o.expanded.has(r.id)
+        return (
+          <Button type="button" variant="ghost" className={TAP_MD} aria-expanded={open} aria-controls={open ? detailsId(r.id) : undefined}
+            aria-label={`${open ? 'Hide' : 'Show'} details for ${r.guard_full_name}`} onClick={() => o.onToggle(r.id)}>
+            {open ? 'Hide' : 'Show'}
+          </Button>
+        )
+      },
+    },
+    {
+      id: 'actions', label: 'Status and actions', card: 'mainAction', pinEnd: '18.5rem', align: 'right', thClassName: 'px-2', tdClassName: 'px-2',
+      render: (r) => (
+        <div className="flex flex-col items-end gap-1.5">
+          <RequestStatusChip status={r.status} />
+          <div className="flex items-center justify-end gap-2">
+            <RequestMainAction row={r} canEdit={o.canEdit} api={a} />
+            <RequestMenu row={r} canEdit={o.canEdit} api={a} />
           </div>
-        )}
-      </div>
-    ),
-  },
-  // Status — shell injects interactive StatusInlineSelect via renderStatus.
-  // `block` makes the static-fallback pill uniform-width too.
-  {
-    id: 'status',
-    label: 'Status',
-    width: '128px',
-    className: 'w-32',
-    render: (r) => <StatusPill tone={r.status} block />,
-  },
-]
-
-/** SubmitterPill — Admin / Supervisor label on the mobile-card pills row.
- *  Always renders one or the other (never absent), based on whether the
- *  submitter is an admin user. */
-function SubmitterPill({ isAdmin }: { isAdmin: boolean }) {
-  const cls = isAdmin
-    ? 'bg-purple-100 text-purple-800'
-    : 'bg-sky-100 text-sky-800'
-  return (
-    <span className={`inline-block rounded-full ${cls} px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide`}>
-      {isAdmin ? 'Admin' : 'Supervisor'}
-    </span>
-  )
-}
-
-/** Mobile card — four stacked rows replacing the older primary/body/footer
- *  layout. Row 1 carries the scanning anchors (type + status + submitter
- *  role) so the user can sweep the queue by request kind, status, or who
- *  filed it. Rows 2-4 give the context the user needs to decide whether to
- *  tap in: who the guard is, where they're deployed, when. The `secondary`
- *  slot is intentionally null — we own the entire visible card surface
- *  through `primary`. */
-export const guardRequestMobileFields: MobileFieldsConfig<GuardRequestQueueRow> = {
-  // Guard thumbnail rendered to the left of the card body — adopted from
-  // the sprint-a profile-polish work so all queue cards carry the same
-  // visual anchor.
-  avatar: (r) => (
-    <GuardThumbnail
-      id={r.guard_id}
-      fullName={r.guard_full_name}
-      photoUrl={r.guard_photo_url}
-      size={40}
-    />
-  ),
-  primary: (r, ctx) => {
-    const { dateRange, dayLabel } = fmtDateRangeParts(r.start_date, r.end_date)
-    return (
-      <div className="space-y-1.5">
-        {/* Row 1 — Status (interactive) + Type + Submitter pills.
-            Status sits first so users can tap it to change the row state.
-            Falls back to the static StatusPill on pages without renderStatus. */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* renderStatus output is a `block w-full` button by default —
-              wrap in an inline-block so it sizes to its content and the
-              other pills stay on the same row. */}
-          {ctx?.renderStatus
-            ? <span className="inline-block">{ctx.renderStatus(r)}</span>
-            : <StatusPill tone={r.status} />}
-          <EmployeeStatusPill status={r.request_type} label={REQUEST_TYPE_LABEL[r.request_type]} />
-          <SubmitterPill isAdmin={!!r.submitted_by_admin} />
         </div>
-        {/* Row 2 — code · guard name. Avatar already shows the photo on
-            the left; the name stays here so screen-reader / text-only
-            search continues to find it. */}
-        <div className="text-sm font-normal text-gray-900 leading-snug">
-          {r.guard_code && <span className="font-mono text-gray-500">{r.guard_code} · </span>}
-          <span className="font-medium">{r.guard_full_name}</span>
-        </div>
-        {/* Row 3 — detachment on its own line for long names */}
-        <div className="text-sm font-normal text-gray-700 leading-snug">
-          {r.detachment_name ?? '—'}
-        </div>
-        {/* Row 4 — dates + day count */}
-        <div className="text-sm font-normal text-gray-600 tabular-nums">
-          {dateRange}
-          {dayLabel && <span className="text-xs text-gray-500 ml-1.5">({dayLabel})</span>}
-        </div>
-      </div>
-    )
-  },
-  // Intentionally null — primary owns the full card body. The shell renders
-  // the secondary slot's outer div either way; an empty value collapses to
-  // nothing visible.
-  secondary: () => null,
-}
-
-export const guardRequestFilterConfig: FilterBarConfig = {
-  typePills: [
-    { id: 'vacation_leave',      label: REQUEST_TYPE_LABEL.vacation_leave },
-    { id: 'swap_day_off',        label: REQUEST_TYPE_LABEL.swap_day_off },
-    { id: 'consecutive_day_off', label: REQUEST_TYPE_LABEL.consecutive_day_off },
-    { id: 'transfer',            label: REQUEST_TYPE_LABEL.transfer },
-  ],
-  search: { placeholder: 'Search guard name or code…', defaultValue: '' },
-  detachmentPicker: { detLabel: 'Detachment', detSubLabel: 'Filter by detachment', clearable: true },
-  // Stack Detachment + Search on their own row above the type pills.
-  controlsOnTop: true,
+      ),
+      cardRender: (r) => <RequestMainAction row={r} canEdit={o.canEdit} api={a} />,
+    },
+    { id: 'menu', label: 'Action menu', card: 'menu', tableHidden: true, render: (r) => <RequestMenu row={r} canEdit={o.canEdit} api={a} /> },
+  ]
 }
 
 const COULD_NOT_LOAD = 'Couldn\u2019t load'

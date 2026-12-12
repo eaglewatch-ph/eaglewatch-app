@@ -8,7 +8,8 @@ import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
-export type RowActionResult = { ok: boolean; error?: string; message?: string }
+/** `quiet`: a prompt (or another dialog) already took over and will tell the user, so the runner shows no toast of its own for this result. */
+export type RowActionResult = { ok: boolean; error?: string; message?: string; quiet?: boolean }
 
 /**
  * Per-ROW busy state: which action is in flight, keyed by guard id (value = the action), plus 'bulk' for the header button. A row's own buttons lock
@@ -39,7 +40,7 @@ export function useRowRunner(breadcrumb: string) {
     try {
       const r = await fn()
       noteServerReached() // the repaint below covers any refresh an earlier failure still owed
-      if (!r.ok) toast.error(r.error ?? 'Something went wrong.')
+      if (r.quiet) { /* shown elsewhere */ } else if (!r.ok) toast.error(r.error ?? 'Something went wrong.')
       else toast.success(r.message ?? 'Done.')
     } catch (e) {
       signedOut = isSignedOutRejection(e)

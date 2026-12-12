@@ -17,6 +17,10 @@ import {
 import { getKioskModules, type KioskModule } from './loader-actions'
 import type { ExamDrawResult, ExamSubmitResult } from '@/types/training'
 import { openPendingTab } from '@/lib/ui/new-tab-fallback'
+import { actionFailureText } from '@/lib/ui/failure-text'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+
+const PLAY_FAILED = 'Could not open the lesson. Try again.'
 
 // EmployeePicker.onChange passes EmployeeSearchResult | null
 // EmployeeSearchResult has: id, full_name, guard_code, photo_url, status, detachment_id, detachment_name, position
@@ -110,6 +114,8 @@ function KioskSessionBody({ sessionId }: { sessionId: string }) {
   const [exam, setExam] = useState<ExamDrawResult | null>(null)
   const [examResult, setExamResult] = useState<ExamSubmitResult | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
+  // The kiosk route mounts no Toaster, so a lesson the browser would not open (or could not be signed) is shown inline, next to its row.
+  const [lessonNote, setLessonNote] = useState<{ lessonId: string; url?: string; error?: string } | null>(null)
   const [pending, start] = useTransition()
 
   const reload = useCallback(() => {
@@ -127,10 +133,16 @@ function KioskSessionBody({ sessionId }: { sessionId: string }) {
   useEffect(() => { reload() }, [reload])
 
   async function play(lessonId: string) {
+    setLessonNote(null)
     const tab = openPendingTab() // inside the tap, before the signing call (a late window.open is dropped by the pop-up blocker)
     try {
       const r = await kioskLessonMediaUrl(sessionId, lessonId)
-      if (r.ok && r.data) tab.show(r.data.url, 'Could not open the lesson. Try again.', 'file')
+      if (!r.ok || !r.data) return setLessonNote({ lessonId, error: PLAY_FAILED })
+      // A tab the browser still refuses falls back to an inline link: a fresh tap on it opens the lesson.
+      if (!tab.show(r.data.url, PLAY_FAILED, 'file')) setLessonNote({ lessonId, url: r.data.url })
+    } catch (e) {
+      addBreadcrumbLazy('action.rejected', 'kiosk:lesson-media-url')
+      setLessonNote({ lessonId, error: actionFailureText(e, PLAY_FAILED) })
     } finally { tab.cancel() }
   }
 
@@ -202,7 +214,7 @@ function KioskSessionBody({ sessionId }: { sessionId: string }) {
           </h2>
           <ul className="mt-3 flex flex-col gap-2">
             {m.lessons.map((l) => (
-              <li key={l.id} className="flex items-center justify-between gap-2">
+              <li key={l.id} className="flex flex-wrap items-center justify-between gap-2">
                 <span className={`text-sm ${l.done ? 'text-slate-400 line-through' : 'text-slate-700'}`}>
                   {l.title}
                   {l.type === 'acknowledgement' && (
@@ -229,6 +241,12 @@ function KioskSessionBody({ sessionId }: { sessionId: string }) {
                     <span className="text-xs text-green-600 font-medium px-2">Done ✓</span>
                   )}
                 </span>
+                {lessonNote?.lessonId === l.id && lessonNote.url && (
+                  <a className="w-full text-right text-sm underline" href={lessonNote.url} target="_blank" rel="noopener">Open lesson</a>
+                )}
+                {lessonNote?.lessonId === l.id && lessonNote.error && (
+                  <p role="alert" className="w-full text-right text-sm text-red-600">{lessonNote.error}</p>
+                )}
               </li>
             ))}
           </ul>

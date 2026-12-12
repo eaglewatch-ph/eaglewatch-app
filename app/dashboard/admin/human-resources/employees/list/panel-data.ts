@@ -2,7 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
-import { sortRecentActivity } from './panel-data-helpers'
+import { sortRecentActivity, movementActivityLabel, requestActivityLabel } from './panel-data-helpers'
 
 export type EmployeePanelData = {
   pendingMovements: number
@@ -10,6 +10,7 @@ export type EmployeePanelData = {
   pendingRequests: number
   recentActivity: Array<{
     id: string
+    /** Plain name ("Request Back to Duty"), already mapped from the raw movement / request key. */
     type: string
     status: 'pending' | 'flagged' | 'needs_review' | 'acknowledged' | 'approved' | 'cancelled' | 'withdrawn' | 'approved_back_to_duty' | 'back_to_duty'
     date: string
@@ -65,13 +66,13 @@ export async function getEmployeePanelData(
 
   const movItems = (recentMovRes.data ?? []).map((m: any) => ({
     id: `mov-${m.id}`,
-    type: m.movement_type ?? '—',
+    type: movementActivityLabel(m.movement_type),
     status: m.review_status as EmployeePanelData['recentActivity'][0]['status'],
     date: m.created_at as string,
   }))
   const reqItems = (recentReqRes.data ?? []).map((r: any) => ({
     id: `req-${r.id}`,
-    type: r.request_type ?? '—',
+    type: requestActivityLabel(r.request_type),
     status: r.status as EmployeePanelData['recentActivity'][0]['status'],
     date: r.created_at as string,
   }))

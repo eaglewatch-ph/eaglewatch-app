@@ -517,6 +517,25 @@ select is(pg_temp.emp(300), 'on_vacation_leave|' || pg_temp.d(1)::text, 'B: the 
 select pg_temp.mk(302, 301, 'assignment_order', 'pending', jsonb_build_object('detachment_id', pg_temp.d(2)));
 select is(pg_temp.rv(2, pg_temp.pl(302, 'pending', 'cancelled', jsonb_build_object('reason', 'wrong order'))), '{"linked": null, "status": "committed"}', 'B control: an order no request points at cancels with no walk-back');
 reset role;
+-- B refusal: the request the order closed is held for a super-admin check. Catches a held request being reopened by the cancel (its link and prior_status rewritten) instead of the cancel refusing with nothing written.
+insert into public.employees (id, employee_type, status, detachment_id) select pg_temp.g(n), 'guard', 'on_vacation_leave', pg_temp.d(1) from generate_series(303, 304) n;
+select pg_temp.mk(303, 303, 'assignment_order', 'acknowledged', jsonb_build_object('detachment_id', pg_temp.d(1), 'applied_to_status', true, 'prior_status', 'on_duty', 'prior_detachment_id', pg_temp.d(1)));
+select pg_temp.mk(304, 303, 'request_back_to_duty', 'back_to_duty', jsonb_build_object('resulting_movement_id', pg_temp.m(303), 'rbtd_leave_type', 'on_vacation_leave'));
+update public.guard_movement_reports set review_status = 'pending', applied_to_status = false, prior_status = null, prior_detachment_id = null where id = pg_temp.m(303);
+insert into public.gm_untrusted_movements (movement_id, reason) values (pg_temp.m(304), 'pgTAP held for a super-admin check');
+set local role authenticated;
+select is(pg_temp.rv(2, pg_temp.pl(303, 'pending', 'cancelled', jsonb_build_object('reason', 'wrong order'))), '22023|provenance_unverified', 'B DENY: the order whose request is held for a super-admin check is refused: provenance_unverified');
+reset role;
+select is((select o.review_status || '|' || r.review_status || '|' || coalesce(r.resulting_movement_id::text, '-') from public.guard_movement_reports o, public.guard_movement_reports r where o.id = pg_temp.m(303) and r.id = pg_temp.m(304)), 'pending|back_to_duty|' || pg_temp.m(303)::text, 'B DENY: nothing was written: the order is still pending, the request still back_to_duty and linked');
+-- B retry: the guard has another open back-to-duty request, so the one-open-request index refuses the walk-back; the cancel still commits without it
+select pg_temp.mk(305, 304, 'assignment_order', 'acknowledged', jsonb_build_object('detachment_id', pg_temp.d(1), 'applied_to_status', true, 'prior_status', 'on_duty', 'prior_detachment_id', pg_temp.d(1)));
+select pg_temp.mk(306, 304, 'request_back_to_duty', 'back_to_duty', jsonb_build_object('resulting_movement_id', pg_temp.m(305), 'rbtd_leave_type', 'on_vacation_leave'));
+select pg_temp.mk(307, 304, 'request_back_to_duty', 'pending');
+update public.guard_movement_reports set review_status = 'pending', applied_to_status = false, prior_status = null, prior_detachment_id = null where id = pg_temp.m(305);
+set local role authenticated;
+select is(pg_temp.rv(2, pg_temp.pl(305, 'pending', 'cancelled', jsonb_build_object('reason', 'wrong order'))), '{"linked": "skipped", "status": "committed"}', 'B ALLOW: with another open back-to-duty request for the guard the cancel still commits and reports the walk-back skipped');
+reset role;
+select is((select o.review_status || '|' || r.review_status || '|' || coalesce(r.resulting_movement_id::text, '-') from public.guard_movement_reports o, public.guard_movement_reports r where o.id = pg_temp.m(305) and r.id = pg_temp.m(306)), 'cancelled|back_to_duty|' || pg_temp.m(305)::text, 'B: the order is cancelled and the request stays back_to_duty, untouched');
 
 select * from finish();
 rollback;

@@ -13,7 +13,9 @@
 --    same one-open-request retry answering linked = 'skipped'). A refusal was the other option; it would strand a cancel the reviewer is entitled to make and the page already plans this walk-back.
 -- C. guard_requests_filer_write_guard: the restricted-admin cancel arm checked cancelled_at / cancelled_by but not cancelled_actor_role. Owner decision 2026-12-13: a restricted admin's cancel is ALWAYS stamped 'admin', whether
 --    or not they filed the request. The filer / supervisor branch and the Deployment editor's early return are unchanged; the app (lib/guard-requests/actions.ts cancelRequest) now sends 'admin' for every admin.
--- BACKOUT (owner script, one transaction): in each body remove the inserted text and restore the replaced anchor (the three DO blocks below hold both strings); CREATE OR REPLACE keeps the grants.
+-- D. gm_revert_request_bound: the materialized-request cancel stamped cancelled_actor_role and its audit row from _gm_actor_role(request), which answers 'supervisor' for the request's own filer, so a Deployment editor cancelling a
+--    request they filed disagreed with the app (which now sends 'admin' for every admin). The function is admin-only (_gm_require('deployment_edit')), so the role is 'admin' for the stamp and the audit row alike.
+-- BACKOUT (owner script, one transaction): in each body remove the inserted text and restore the replaced anchor (the four DO blocks below hold both strings); CREATE OR REPLACE keeps the grants.
 SET LOCAL lock_timeout = '5s';
 
 -- replay-ok: edits the body of a function this repo's own migrations define by anchored replacement; it names no production row and holds on a from-zero replay.
@@ -140,6 +142,35 @@ $replace_filer_guard_status_rules$;
 REVOKE ALL ON FUNCTION public.guard_requests_filer_write_guard() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.guard_requests_filer_write_guard() TO service_role;
 
+-- replay-ok: edits the body of a function this repo's own migrations define by anchored replacement; it names no production row and holds on a from-zero replay.
+DO $replace_revert_bound_status_rules$
+DECLARE
+  v_oid    oid := to_regprocedure('public.gm_revert_request_bound(uuid,text,jsonb,jsonb,boolean,text,uuid,uuid)');
+  v_src    text;
+  v_new    text;
+  v_anchor constant text := 'v_arole := public._gm_actor_role(p_request_id);';
+  v_ins    constant text := 'v_arole := ''admin'';';
+BEGIN
+  IF v_oid IS NULL THEN RAISE EXCEPTION 'guard_request_status_rules: gm_revert_request_bound is missing (nothing changed)'; END IF;
+  SELECT p.prosrc INTO v_src FROM pg_proc p WHERE p.oid = v_oid;
+  IF position(v_ins IN v_src) > 0 THEN
+    RAISE NOTICE 'guard_request_status_rules: gm_revert_request_bound already stamps the admin role, skipping';
+    RETURN;
+  END IF;
+  IF (length(v_src) - length(replace(v_src, v_anchor, ''))) <> length(v_anchor) THEN
+    RAISE EXCEPTION 'guard_request_status_rules: the gm_revert_request_bound anchor is absent or appears more than once (the body was edited since this file was written), nothing was touched';
+  END IF;
+  v_new := replace(v_src, v_anchor, v_ins);
+  IF length(v_new) - length(v_src) <> length(v_ins) - length(v_anchor) THEN
+    RAISE EXCEPTION 'guard_request_status_rules: the gm_revert_request_bound byte delta is not the edit';
+  END IF;
+  EXECUTE format('CREATE OR REPLACE FUNCTION public.gm_revert_request_bound(%s) RETURNS %s LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '''' SET lock_timeout TO ''5s'' AS %L',
+                 pg_get_function_arguments(v_oid), pg_get_function_result(v_oid), v_new);
+END
+$replace_revert_bound_status_rules$;
+REVOKE ALL ON FUNCTION public.gm_revert_request_bound(uuid, text, jsonb, jsonb, boolean, text, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.gm_revert_request_bound(uuid, text, jsonb, jsonb, boolean, text, uuid, uuid) TO authenticated;
+
 -- Postconditions: accumulate (typed appends), raise ONCE with the whole worklist.
 DO $post_guard_request_status_rules$
 DECLARE
@@ -153,10 +184,13 @@ BEGIN
   IF position('''linked'', v_linked' IN v_src) = 0 OR position('v_to = ''cancelled'' AND v_m.movement_type = ''assignment_order''' IN v_src) = 0 THEN problems := problems || format('gm_review_movement does not walk the linked request back'); END IF;
   SELECT prosrc INTO v_src FROM pg_proc WHERE oid = to_regprocedure('public.guard_requests_filer_write_guard()');
   IF position('NEW.cancelled_actor_role IS NOT DISTINCT FROM ''admin''' IN v_src) = 0 THEN problems := problems || format('guard_requests_filer_write_guard does not judge the cancel stamp'); END IF;
+  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = to_regprocedure('public.gm_revert_request_bound(uuid,text,jsonb,jsonb,boolean,text,uuid,uuid)');
+  IF position('v_arole := ''admin'';' IN v_src) = 0 THEN problems := problems || format('gm_revert_request_bound does not stamp the admin role'); END IF;
   FOR r IN SELECT * FROM (VALUES
       ('public.revert_awol_unverified(uuid)', true, ARRAY['search_path=public'], false, true),
       ('public.gm_review_movement(jsonb)', true, ARRAY['search_path=public, pg_temp', 'lock_timeout=5s'], true, false),
-      ('public.guard_requests_filer_write_guard()', false, ARRAY['search_path=""'], false, true)) AS t(fn, definer, cfg, authed, svc) LOOP
+      ('public.guard_requests_filer_write_guard()', false, ARRAY['search_path=""'], false, true),
+      ('public.gm_revert_request_bound(uuid,text,jsonb,jsonb,boolean,text,uuid,uuid)', true, ARRAY['search_path=""', 'lock_timeout=5s'], true, false)) AS t(fn, definer, cfg, authed, svc) LOOP
     IF (SELECT p.prosecdef FROM pg_proc p WHERE p.oid = to_regprocedure(r.fn)) IS DISTINCT FROM r.definer THEN problems := problems || format('%s: wrong security mode', r.fn); END IF;
     IF (SELECT p.proconfig FROM pg_proc p WHERE p.oid = to_regprocedure(r.fn)) IS DISTINCT FROM r.cfg THEN problems := problems || format('%s: SET list changed', r.fn); END IF;
     IF has_function_privilege('anon', to_regprocedure(r.fn), 'EXECUTE') OR has_function_privilege('public', to_regprocedure(r.fn), 'EXECUTE') THEN problems := problems || format('%s: anon / PUBLIC can execute', r.fn); END IF;

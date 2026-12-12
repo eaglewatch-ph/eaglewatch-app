@@ -14,7 +14,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(92);
+select plan(94);
 
 insert into auth.users (id, email, aud, role) values
   ('c6c6c6c6-0000-4000-8000-0000000000a1', 'pgtap-tr-admin@pgtap.invalid',  'authenticated', 'authenticated'),
@@ -117,8 +117,11 @@ select pg_temp.mk(43, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(44,
 select pg_temp.mk(46, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(47, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(48, 'vacation_leave', 'pending', 'fil');
 select pg_temp.mk(70, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(71, 'vacation_leave', 'pending', 'fil'); select pg_temp.mk(72, 'vacation_leave', 'pending', 'rst'); select pg_temp.mk(73, 'vacation_leave', 'pending', 'rst');
 select pg_temp.mk(49, 'vacation_leave', 'pending', 'fil');
+-- 74: filed BY the Deployment editor (adm), then materialized: the editor's own cancel of it goes through the restore RPC
+select pg_temp.mk(74, 'vacation_leave', 'approved', 'adm', -10);
 -- 25..29, 32 and 34 materialize through the DEFINER function: they carry a movement link
 select public.materialize_one_request(pg_temp.q(n)) from unnest(array[25, 26, 27, 28, 29, 32, 34]) n;
+select public.materialize_one_request(pg_temp.q(74));
 -- 29 and 34 are the guard_out leftover: a PENDING request that still carries its movement link (an undo-approval that kept the movement)
 update public.guard_requests set status = 'pending', approved_by = null, approved_at = null where id in (pg_temp.q(29), pg_temp.q(34));
 select is((select count(*)::int from public.guard_requests where materialized_movement_id is not null and id = any (array[pg_temp.q(25), pg_temp.q(26), pg_temp.q(27), pg_temp.q(28), pg_temp.q(29), pg_temp.q(32), pg_temp.q(34)])),
@@ -252,6 +255,13 @@ select is((select (public.gm_revert_request_bound(pg_temp.q(26), 'approved',
             jsonb_build_object('reason', 'x'), false, null, p_expected_movement_id => (select r.materialized_movement_id from public.guard_requests r where r.id = pg_temp.q(26)), p_expected_restore_det => (select case when r2.request_type = 'transfer' then r2.detachment_id end from public.guard_requests r2 where r2.id = pg_temp.q(26))))->>'status'), 'restored',
           'F2 ALLOW twin: the admin''s cancel through gm_revert_request_bound restores the guard');
 select is(pg_temp.st(26), 'cancelled|-10|-|2|0', 'F2 ALLOW: ... and the request is cancelled with its audit row');
+-- owner decision 2026-12-13: an admin's cancel is ALWAYS stamped 'admin', also on the restore path when the editor filed the request. Catches the stamp and the audit row saying 'supervisor' for the filer (the app routes its notices as admin).
+select is((select (public.gm_revert_request_bound(pg_temp.q(74), 'approved',
+            jsonb_build_object('status', 'cancelled', 'cancelled_at', now()),
+            jsonb_build_object('reason', 'x'), false, null, p_expected_movement_id => (select r.materialized_movement_id from public.guard_requests r where r.id = pg_temp.q(74)), p_expected_restore_det => null))->>'status'), 'restored',
+          'ROLE ALLOW: the Deployment editor cancels a materialized request they filed themselves through the restore RPC');
+select is((select r.cancelled_actor_role from public.guard_requests r where r.id = pg_temp.q(74)) || '|' || (select a.actor_role from public.guard_request_audit a where a.request_id = pg_temp.q(74) and a.to_status = 'cancelled'),
+          'admin|admin', 'ROLE: the request stamp and the audit row both say admin for the editor-filer, not supervisor');
 -- F6 (#3151): an admin who is ALSO the filer but cannot edit Deployment (adf is an unclassified admin) is refused by the restore RPC's Deployment-edit gate: it used to restore (supervisor audit row)
 select pg_temp.as_user(pg_temp.u('adf'));
 select throws_ok(format($q$ select public.gm_revert_request_bound(%L, 'approved',

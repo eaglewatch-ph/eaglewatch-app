@@ -1,5 +1,5 @@
 'use client'
-import { useState, useTransition, useEffect, useCallback } from 'react'
+import { useState, useTransition, useEffect, useCallback, useRef } from 'react'
 import EmployeePicker from '@/components/pickers/EmployeePicker'
 import { Button } from '@/components/ui/button'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
@@ -116,6 +116,7 @@ function KioskSessionBody({ sessionId }: { sessionId: string }) {
   const [loadErr, setLoadErr] = useState<string | null>(null)
   // The kiosk route mounts no Toaster, so a lesson the browser would not open (or could not be signed) is shown inline, next to its row.
   const [lessonNote, setLessonNote] = useState<{ lessonId: string; url?: string; error?: string } | null>(null)
+  const playSeq = useRef(0) // the newest Open tap: an older, slower request must not put its link or error back after a newer tap cleared it
   const [pending, start] = useTransition()
 
   const reload = useCallback(() => {
@@ -133,16 +134,18 @@ function KioskSessionBody({ sessionId }: { sessionId: string }) {
   useEffect(() => { reload() }, [reload])
 
   async function play(lessonId: string) {
+    const mine = ++playSeq.current
+    const note = (n: { lessonId: string; url?: string; error?: string }) => { if (mine === playSeq.current) setLessonNote(n) }
     setLessonNote(null)
     const tab = openPendingTab() // inside the tap, before the signing call (a late window.open is dropped by the pop-up blocker)
     try {
       const r = await kioskLessonMediaUrl(sessionId, lessonId)
-      if (!r.ok || !r.data) return setLessonNote({ lessonId, error: PLAY_FAILED })
+      if (!r.ok || !r.data) return note({ lessonId, error: PLAY_FAILED })
       // A tab the browser still refuses falls back to an inline link: a fresh tap on it opens the lesson.
-      if (!tab.show(r.data.url, PLAY_FAILED, 'file')) setLessonNote({ lessonId, url: r.data.url })
+      if (!tab.show(r.data.url, PLAY_FAILED, 'file')) note({ lessonId, url: r.data.url })
     } catch (e) {
       addBreadcrumbLazy('action.rejected', 'kiosk:lesson-media-url')
-      setLessonNote({ lessonId, error: actionFailureText(e, PLAY_FAILED) })
+      note({ lessonId, error: actionFailureText(e, PLAY_FAILED) })
     } finally { tab.cancel() }
   }
 

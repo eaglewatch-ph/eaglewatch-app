@@ -61,4 +61,31 @@ describe('KioskStation lesson open fallback', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open' }))
     await waitFor(() => expect(screen.queryByText('Could not open the lesson. Try again.')).toBeNull())
   })
+
+  // Failure caught: a rejected signing call (network drop, deploy) showed nothing, leaked the raw error text, or left the pending blank tab open.
+  it('a rejected signing call shows the fixed error without the raw text and closes the pending tab', async () => {
+    const close = vi.fn()
+    vi.stubGlobal('open', vi.fn(() => ({ closed: false, close, location: {} })))
+    h.media.mockRejectedValueOnce(new Error('raw network text'))
+    await openLessonList()
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+    expect(await screen.findByText('Could not open the lesson. Try again.')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('raw network text')
+    expect(close).toHaveBeenCalled()
+  })
+
+  // Failure caught: a slow first tap that fails after a second tap succeeded put its error (or a stale link) back on the row.
+  it('an older slow request that resolves after a newer tap does not show its error', async () => {
+    vi.stubGlobal('open', vi.fn(() => ({ closed: false, close: vi.fn(), location: {} })))
+    let rejectFirst!: (e: unknown) => void
+    h.media.mockReturnValueOnce(new Promise((_, rej) => { rejectFirst = rej }))
+    h.media.mockResolvedValueOnce({ ok: true, data: { kind: 'video', url: 'https://files.example/lesson.mp4' } })
+    await openLessonList()
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+    await waitFor(() => expect(h.media).toHaveBeenCalledTimes(2))
+    rejectFirst(new Error('late failure'))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText('Could not open the lesson. Try again.')).toBeNull()
+  })
 })

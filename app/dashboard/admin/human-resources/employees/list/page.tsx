@@ -17,6 +17,7 @@ import { EMPLOYEE_TIERS, statusesForTier, aggregateTierCounts, type EmployeeTier
 import { EMPLOYEE_INACTIVE_STATUSES, PERMANENT_OUT_STATUS_IN_LIST, EMPLOYEE_TRAINING_ONLY_STATUSES } from '@/lib/employee-statuses'
 import { buildEmployeeActiveFilters, type EmployeeListFilter, applyCohortFilter, parseCohort } from '@/lib/employees/list-filter'
 import EmployeesListClient from './EmployeesListClient'
+import { sectionFromReads, failAllSections, type ListSection } from './section-result'
 import { EmployeesNewItemsBanner } from './EmployeesNewItemsBanner'
 import { exportColumns, exportFilename } from '../export-loader'
 import type { EmployeeRow } from './employee-config'
@@ -192,6 +193,8 @@ export default async function EmployeesListPage({
   let rankFallback = false
   // The facet path's ranked array (built once in buildFacetRows when rankedMode).
   let facetRanked: RankedRow<RawRow>[] | null = null
+  // A cohort facet is on but one of its loaders failed: the sections are marked failed instead of empty.
+  let facetFailed = false
 
   function markedRow(p: RankedPageRow<RawRow>): EmployeeRow {
     const r = toRow(p.row)
@@ -254,7 +257,7 @@ export default async function EmployeesListPage({
     statusIn: readonly string[] | null,
     pageParam: string | undefined,
     facetRows: RawRow[] | null,
-  ) {
+  ): Promise<ListSection> {
     if (facetRows !== null) {
       if (facetRanked) {
         // Ranked facet (q set, no explicit sort): same ranker as the ordinary
@@ -287,11 +290,14 @@ export default async function EmployeesListPage({
     if (statusIn) { dq = dq.in('status', statusIn as string[]); cq = cq.in('status', statusIn as string[]) }
     // Rows + total in parallel (was a single count:'exact' query that scanned
     // all 11k wide rows). Identical result, ~400 ms cheaper per load.
-    const [{ data }, { count }] = await Promise.all([dq, cq])
-    return { sectionId, rows: ((data ?? []) as unknown as RawRow[]).map(toRow), totalRows: count ?? 0, page }
+    const [rowsRead, countRead] = await Promise.all([dq, cq])
+    if (rowsRead.error || countRead.error) {
+      console.error('[employees-list] section read failed', { sectionId, code: (rowsRead.error ?? countRead.error).code })
+    }
+    return sectionFromReads<RawRow>(sectionId, page, rowsRead, countRead, toRow)
   }
 
-  type SectionResult = { sections: { sectionId: string; rows: EmployeeRow[]; totalRows: number; page: number }[]; totalMatching: number }
+  type SectionResult = { sections: ListSection[]; totalMatching: number }
 
   async function fetchSections(facetRows: RawRow[] | null): Promise<SectionResult> {
     if (facetRows === null && rankedMode) {
@@ -315,7 +321,8 @@ export default async function EmployeesListPage({
   // the eligible-status logic in bulk-actions.ts:resolveEmployeeBulkRows.
   // Depends only on the filter, so on the ordinary path it rides in the same
   // wave as the rows rather than waiting for them.
-  async function fetchBulkEligible(facetRows: RawRow[] | null): Promise<number> {
+  // Null = the count read failed: the page hides the "Select all N matching" offer rather than show 0.
+  async function fetchBulkEligible(facetRows: RawRow[] | null): Promise<number | null> {
     // Bulk movement needs Deployment edit (canFileMovement), like File Movement.
     // Bulk actions are guard operations (movements, status changes, detachment
     // reassignment) — none of them mean anything for a head-office record, and
@@ -339,7 +346,11 @@ export default async function EmployeesListPage({
     let cq: any = applyFilters((supabase as any).from('v_employees_with_effective_detachment').select('id', { count: 'exact', head: true }))
     if (eligible) cq = cq.in('status', eligible.length ? eligible : ['__none__'])
     else cq = cq.not('status', 'in', `(${TERMINAL.join(',')})`)
-    const { count: bec } = await cq
+    const { count: bec, error: becError } = await cq
+    if (becError) {
+      console.error('[employees-list] bulk-eligible count read failed', { code: becError.code })
+      return null
+    }
     return bec ?? 0
   }
 
@@ -357,7 +368,8 @@ export default async function EmployeesListPage({
   // empty rather than silently widening the result.
   async function buildFacetRows(sets: (Set<string> | null)[]): Promise<RawRow[]> {
     let facetIds: string[] = []
-    if (!sets.some((s) => s === null)) {
+    facetFailed = sets.some((s) => s === null)
+    if (!facetFailed) {
       const present = sets as Set<string>[]
       // Intersect starting from the smallest set — fewest membership probes.
       const [seed, ...rest] = [...present].sort((a, b) => a.size - b.size)
@@ -408,7 +420,7 @@ export default async function EmployeesListPage({
   // can't take the other's badge down with it.
   const cohortFacetOn = Boolean(filter.rehiredAwol || filter.medicalExpired)
 
-  const [{ data: detOptions }, { data: statusCounts }, [awolRes, medRes], prefetched] = await Promise.all([
+  const [{ data: detOptions, error: detError }, { data: statusCounts, error: countsError }, [awolRes, medRes], prefetched] = await Promise.all([
     supabase.from('detachments').select('id, name').neq('status', 'terminated').order('name'),
     // Service-role client — see the note in ../page.tsx: definer RPC, org-wide
     // totals, no `authenticated` grant; requireAdmin() above authorizes.
@@ -423,6 +435,11 @@ export default async function EmployeesListPage({
       : Promise.all([fetchSections(null), fetchBulkEligible(null)]),
   ])
 
+  // A failed read is shown as a failure: an empty detachment picker, or tier chips and a total of 0, would read as "none".
+  if (detError) console.error('[employees-list] detachments read failed', { code: detError.code })
+  if (countsError) console.error('[employees-list] status counts read failed', { code: countsError.code })
+  const detachmentsFailed = Boolean(detError)
+  const countsFailed = Boolean(countsError)
   const detachments = (detOptions ?? []) as { id: string; name: string }[]
   const detNames: Record<string, string> = {}
   for (const d of detachments) detNames[d.id] = d.name
@@ -435,7 +452,7 @@ export default async function EmployeesListPage({
 
   // ── Wave 2 (cohort facet only): the facet rows, then the sections over them ─
   let sectionResult: SectionResult
-  let bulkEligibleMatching: number
+  let bulkEligibleMatching: number | null
   if (prefetched) {
     ;[sectionResult, bulkEligibleMatching] = prefetched
   } else {
@@ -447,6 +464,10 @@ export default async function EmployeesListPage({
       fetchSections(facetRows),
       fetchBulkEligible(facetRows),
     ])
+    if (facetFailed) {
+      sectionResult = { sections: failAllSections(sectionResult.sections), totalMatching: 0 }
+      bulkEligibleMatching = null
+    }
   }
   const { sections, totalMatching } = sectionResult
 
@@ -520,6 +541,8 @@ export default async function EmployeesListPage({
         exportFilename={`${exportFilename}-${getRequestTodayPHT()}.csv`}
         exportColumns={exportColumns}
         bulkEligibleMatching={bulkEligibleMatching}
+        countsFailed={countsFailed}
+        detachmentsFailed={detachmentsFailed}
         sortRaw={params.sort ?? null}
         cohort={cohort}
         rankFallbackHint={rankFallback ? RANK_FALLBACK_HINT : null}

@@ -4,6 +4,7 @@
 // components because the quick-file modal and the CSV export are, and the page that mounts them is a server component.
 import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import { useQuickFile } from '@/components/quick-file/use-quick-file'
 import { ListExportMenu } from '@/components/dashboard/ListExportMenu'
 import { exportColumns, exportFilename } from './export-columns'
@@ -13,7 +14,7 @@ import { exportGuardRequestRows } from './export-actions'
 export function GuardRequestNewButton({ canEdit = false }: { canEdit?: boolean }) {
   const quickFile = useQuickFile()
   return (
-    <Button type="button" onClick={() => quickFile.open({ kind: 'request', lockKind: !canEdit, audience: 'admin', scope: { mode: 'admin' } })}>
+    <Button type="button" className={TAP_MD} onClick={() => quickFile.open({ kind: 'request', lockKind: !canEdit, audience: 'admin', scope: { mode: 'admin' } })}>
       <Plus aria-hidden="true" />New Request
     </Button>
   )

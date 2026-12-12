@@ -80,7 +80,7 @@ export default async function CalendarBranch({ detachmentId, daysAhead, type = n
       // Transfer rows have null end_date — render as single-day point bar.
       endIso: b.end_date ?? b.start_date,
       label: `${TYPE_LABEL[b.request_type] ?? b.request_type}${b.reason ? ` — ${b.reason}` : ''}`,
-      toneClass: TYPE_TONE[b.request_type] ?? 'bg-gray-400',
+      toneClass: TYPE_TONE[b.request_type] ?? 'bg-muted-foreground',
       kind: b.request_type,
       priority: b.request_type === 'transfer' ? 1 : 0, // transfer wins overlap
     })),
@@ -125,10 +125,12 @@ export default async function CalendarBranch({ detachmentId, daysAhead, type = n
       </p>
 
       {type && (
-        <p className="text-sm text-muted-foreground">
-          Showing {TYPE_LABEL[type] ?? type} only.{' '}
-          <Link href={`?${allTypesParams.toString()}`} className="text-link underline-offset-2 hover:underline">Show all types</Link>
-        </p>
+        <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <span>Showing {TYPE_LABEL[type] ?? type} only.</span>
+          <Button variant="outline" asChild className={TAP_MD}>
+            <Link href={`?${allTypesParams.toString()}`} className={TAP_MD}>Show all types</Link>
+          </Button>
+        </div>
       )}
 
       {/* Calendar-only scoping form. Native GET so the URL stays shareable.
@@ -166,7 +168,7 @@ export default async function CalendarBranch({ detachmentId, daysAhead, type = n
         <Button type="submit" className={TAP_MD}>Apply</Button>
         {(detachmentId || daysAhead !== 30) && (
           <Button variant="outline" asChild className={TAP_MD}>
-            <Link href={`/dashboard/admin/deployment/guard-request?${scopeParams.toString()}`}>Clear</Link>
+            <Link href={`/dashboard/admin/deployment/guard-request?${scopeParams.toString()}`} className={TAP_MD}>Clear</Link>
           </Button>
         )}
       </form>

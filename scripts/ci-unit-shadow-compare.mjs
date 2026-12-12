@@ -29,7 +29,7 @@ export const RESULTS_ARTIFACT = /^unit-results-a(\d+)-shard-(\d+)$/
  * pair); an artifact that is simply absent on a finished attempt is final (nothing will appear later).
  * @param {{ id: number, html_url?: string, created_at?: string, run_attempt?: number }[]} runs
  */
-export async function collectPairs(runs, { listArtifacts, fetchJson }) {
+export async function collectPairs(runs, { listArtifacts, fetchJson, shardCount = SHARDS }) {
   const pairs = []
   for (const run of runs) {
     let arts
@@ -58,7 +58,7 @@ export async function collectPairs(runs, { listArtifacts, fetchJson }) {
     const laterShards = async (attempt) => {
       if (!laterCache.has(attempt)) {
         const shards = {}
-        for (let s = 1; s <= SHARDS; s++) {
+        for (let s = 1; s <= shardCount; s++) {
           const artifact = attempts.get(attempt)?.shards[s]
           shards[s] = null
           if (!artifact) continue
@@ -88,15 +88,15 @@ export async function collectPairs(runs, { listArtifacts, fetchJson }) {
       }
       const plan = await get(entry.plan)
       const shards = {}
-      for (let s = 1; s <= SHARDS; s++) shards[s] = await get(entry.shards[s])
-      let compared = comparePair({ plan, shards, runId: run.id, attempt })
+      for (let s = 1; s <= shardCount; s++) shards[s] = await get(entry.shards[s])
+      let compared = comparePair({ plan, shards, runId: run.id, attempt, shardCount })
       if (compared.misses.length > 0) {
         const later = []
         for (const n of [...attempts.keys()].filter((k) => k > attempt).sort((a, b) => a - b)) {
           const l = await laterShards(n)
           later.push({ attempt: n, shards: l.shards })
         }
-        if (later.length) compared = comparePair({ plan, shards, runId: run.id, attempt, later })
+        if (later.length) compared = comparePair({ plan, shards, runId: run.id, attempt, later, shardCount })
       }
       pairs.push({
         key: `${run.id}:${attempt}`,

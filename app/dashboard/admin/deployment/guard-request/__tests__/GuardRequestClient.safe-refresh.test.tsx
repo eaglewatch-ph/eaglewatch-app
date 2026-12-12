@@ -74,7 +74,7 @@ function mount() {
   return render(
     <GuardRequestClient
       sections={[{ taxonomy: REQUEST_STATUS_TAXONOMY[0], rows: [ROW as never], totalRows: 1, page: 1, perPage: 10 }]}
-      metrics={[]} initialQ="" initialType={null} initialDetachment={null} perPage={10} exportParams={{}} sortRaw={null} canEdit
+      metrics={[]} initialQ="" initialType={null} initialDetachment={null} perPage={10} sortRaw={null} canEdit
     />,
   )
 }

@@ -8,12 +8,12 @@ import type { ReactNode } from 'react'
 
 export default function RecruitBenefitBlock({ children }: { children: ReactNode }) {
   return (
-    <div className="px-3 py-2 bg-purple-50 border border-purple-200 rounded-md">
-      <div className="text-[10px] uppercase tracking-wide font-bold text-purple-700">
-        Unused Recruit Benefit <span className="text-rose-500">*</span>
+    <div className="px-3 py-2 bg-info-bg border rounded-md">
+      <div className="text-xs uppercase tracking-wide font-bold text-info-fg">
+        Unused Recruit Benefit <span className="text-danger-fg">*</span>
       </div>
       <div className="mt-1">{children}</div>
-      <div className="text-[10px] text-purple-700 italic mt-1">Manual input — admin will audit</div>
+      <div className="text-xs text-muted-foreground italic mt-1">Manual input — admin will audit</div>
     </div>
   )
 }

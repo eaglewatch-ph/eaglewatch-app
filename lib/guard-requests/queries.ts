@@ -200,21 +200,16 @@ export type QueueMetrics = {
   oldest_pending_days: number | null
 }
 
-export async function getQueueMetrics(): Promise<QueueMetrics> {
+/** `null` = the RPC could not be read. Callers show the tiles as unavailable: zeros would read as "nothing pending". */
+export async function getQueueMetrics(): Promise<QueueMetrics | null> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase as any).rpc('get_queue_metrics')
   if (error) {
-    // Failing fast here would make the whole admin queue page error out.
-    // Degrade to neutral metrics so the queue tables still render and the
-    // admin can act on the data they came here for. The error surfaces
-    // in the server log via console.error.
+    // Failing fast here would make the whole admin queue page error out, so the queue tables still render; the
+    // caller marks the metric tiles unavailable. The error surfaces in the server log.
     console.error('[guard-requests] get_queue_metrics RPC failed:', error)
-    return {
-      median_decision_hours: null,
-      open_count: 0,
-      oldest_pending_days: null,
-    }
+    return null
   }
   // The RPC returns a TABLE with one row. supabase-js maps it to an
   // array; pluck row 0.

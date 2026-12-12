@@ -18,8 +18,8 @@ export default function SupervisorRecommendationPanel(p: Props) {
   return (
     <div className="space-y-3 text-sm">
       <div>
-        <label className="text-[10px] uppercase tracking-wide font-bold text-slate-500">
-          Recommend approval? <span className="text-rose-500">*</span>
+        <label className="text-xs uppercase tracking-wide font-bold text-muted-foreground">
+          Recommend approval? <span className="text-danger-fg">*</span>
         </label>
         <div className="mt-1 grid grid-cols-3 gap-2">
           <Pill active={p.recommendation === 'yes'}          onClick={() => p.onRecommendationChange('yes')}          colorClass="green">✓ Yes</Pill>
@@ -29,19 +29,19 @@ export default function SupervisorRecommendationPanel(p: Props) {
       </div>
 
       {needsReason && (
-        <div className="rounded-md bg-amber-50/60 border-l-2 border-amber-400 px-3 py-2">
-          <label className="text-[10px] uppercase tracking-wide font-bold text-amber-700">
-            Reason <span className="text-rose-500">*</span> (required for No / For Revision)
+        <div className="rounded-md bg-warning-surface border-l-2 border-warning-icon px-3 py-2">
+          <label className="text-xs uppercase tracking-wide font-bold text-warning-fg-strong">
+            Reason <span className="text-danger-fg">*</span> (required for No / For Revision)
           </label>
           <textarea rows={2} value={p.reason} onChange={(e) => p.onReasonChange(e.target.value)}
-                    className={`mt-1 w-full rounded-md border border-slate-300 px-2 py-1 text-base md:text-sm ${TAP_MD}`} />
+                    className={`mt-1 w-full rounded-md border border-input px-2 py-1 text-base md:text-sm ${TAP_MD}`} />
         </div>
       )}
 
       <div>
-        <label className="text-[10px] uppercase tracking-wide font-bold text-slate-500">Remarks</label>
+        <label className="text-xs uppercase tracking-wide font-bold text-muted-foreground">Remarks</label>
         <textarea rows={2} value={p.remarks} onChange={(e) => p.onRemarksChange(e.target.value)}
-                  className={`mt-1 w-full rounded-md border border-slate-300 px-2 py-1 text-base md:text-sm ${TAP_MD}`} />
+                  className={`mt-1 w-full rounded-md border border-input px-2 py-1 text-base md:text-sm ${TAP_MD}`} />
       </div>
     </div>
   )
@@ -49,9 +49,9 @@ export default function SupervisorRecommendationPanel(p: Props) {
 
 function Pill({ active, onClick, colorClass, children }: { active: boolean; onClick: () => void; colorClass: 'green' | 'rose' | 'amber'; children: ReactNode }) {
   const map = {
-    green: active ? 'bg-emerald-100 text-emerald-700 border-emerald-400' : 'bg-white text-slate-500 border-slate-300',
-    rose:  active ? 'bg-rose-100 text-rose-700 border-rose-400'         : 'bg-white text-slate-500 border-slate-300',
-    amber: active ? 'bg-amber-100 text-amber-700 border-amber-400'      : 'bg-white text-slate-500 border-slate-300',
+    green: active ? 'bg-success-bg text-success-fg border-success-fg' : 'bg-card text-muted-foreground border-input',
+    rose:  active ? 'bg-danger-bg text-danger-fg border-danger-fg'         : 'bg-card text-muted-foreground border-input',
+    amber: active ? 'bg-warning-bg text-warning-fg border-warning-fg'      : 'bg-card text-muted-foreground border-input',
   } as const
   return (
     <button type="button" onClick={onClick}

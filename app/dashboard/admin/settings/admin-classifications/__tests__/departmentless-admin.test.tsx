@@ -132,6 +132,40 @@ describe('UsersTab (Settings > Access control)', () => {
     expect(setUserAdminRoles).toHaveBeenCalledTimes(1)
   })
 
+  // Catches (#9): one open/closed state is shared by every row; a slow SUCCESS reply for account A closed the sheet the admin had meanwhile
+  // opened for account B (B's unsaved edits vanished). The normal case, saving while still on A, must still close the sheet.
+  describe('closing after a successful save', () => {
+    const two = () => render(<UsersTab canEdit callerIsSuperAdmin users={[row([]), { ...row([]), id: 'u2', fullName: 'Velun' }]} />)
+    const edit = (name: string) => fireEvent.click(within(screen.getByText(name).closest('tr')!).getByRole('button', { name: 'Edit', hidden: true }))
+    const saveDeptMgr = () => {
+      fireEvent.click(screen.getByRole('switch', { name: /department manager/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+    }
+
+    it("a late success for one account does not close the sheet opened for another", async () => {
+      const late = deferred<unknown>()
+      setUserAdminRoles.mockReturnValueOnce(late.promise)
+      two()
+      edit('Tavun Pelio')
+      saveDeptMgr()
+      await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(1))
+      edit('Velun')
+      expect(screen.getByText(/Velun · /)).toBeInTheDocument()
+      await act(async () => { late.resolve({ ok: true }) })
+      await settleProbes()
+      expect(screen.getByText(/Velun · /)).toBeInTheDocument()
+      expect(screen.getByRole('switch', { name: /department manager/i })).toBeInTheDocument()
+    })
+
+    it('a success while still on the same account closes the sheet', async () => {
+      two()
+      edit('Tavun Pelio')
+      saveDeptMgr()
+      await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(screen.queryByRole('switch', { name: /department manager/i })).toBeNull())
+    })
+  })
+
   it('flags a departmentless plain Admin, not an elevated one', () => {
     render(
       <UsersTab

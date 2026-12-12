@@ -101,7 +101,7 @@ on:
   # NO PUSH TRIGGER (removed 2026-11-11; it ran on every merge to main touching the paths above since 2026-10-14).
   # The merge queue (queue-gate.yml, calls this workflow via workflow_call) replays and runs the SQL arms on the
   # exact tree that lands, so the post-merge push run re-tested a tree already proven — ~3-5 billed minutes plus
-  # the six SQL-arms shards per merge, for a verdict that could not differ. What the push run also caught — a
+  # the eight SQL-arms shards per merge, for a verdict that could not differ. What the push run also caught — a
   # sibling PR merged first, or the local verify having skipped sql-arms — is exactly what the queue's run on top
   # of main now covers. The weekly schedule below stays as the backstop for drift no tree check sees.
   # IF THE MERGE QUEUE IS TURNED OFF, restore `push: branches: [main]` with the path list above (and the
@@ -286,13 +286,13 @@ jobs:
   # scripts/lib/expected-checks.mjs under the name below — rename the job and
   # `npm run lint:checks` reds until the registration follows.
   #
-  # SHARDED 2026-10-14 (three shards; six since 2026-12-04, #3009): 62 specs were ~26 min serial against the 35-min cap, so `--all` is split into
-  # six parallel jobs (this one, a matrix) and `sql-arms` below is the single aggregate check the
+  # SHARDED 2026-10-14 (three shards; six since 2026-12-04, #3009; eight since 2026-12-12): 62 specs were ~26 min serial against the 35-min cap, so `--all` is split into
+  # eight parallel jobs (this one, a matrix) and `sql-arms` below is the single aggregate check the
   # merge gate requires. The split is scripts/lib/sql-arms-shard.mjs: a deterministic greedy partition
-  # by measured spec time (~17.5 min each). Every spec lands in exactly one shard, so a stale weight
+  # by measured spec time (~13 min each; the floor is the rls-b2-differential proof, ~12 min alone). Every spec lands in exactly one shard, so a stale weight
   # unbalances the shards but can never drop a spec.
   # PASS LOOKUP, part 1 (pull_request only): may a shard skip because it already passed on byte-identical inputs in this PR?
-  # scripts/sql-arms-ci-pass-key.mjs --find asks the GitHub API for an earlier green `SQL arms (shard i/6)` job of this PR that
+  # scripts/sql-arms-ci-pass-key.mjs --find asks the GitHub API for an earlier green `SQL arms (shard i/8)` job of this PR that
   # really ran the arms, whose first logged digest equals this checkout's and whose head carried this workflow, the key
   # script and the dependency list byte-identical; it prints `digest` and `hit_<i>` per shard. The proof is GitHub's own
   # run/job/log record, never an Actions-cache entry (any code a PR runs can read the runner's cache token and forge a key,
@@ -316,6 +316,8 @@ jobs:
       hit_4: ${{ steps.find.outputs.hit_4 }}
       hit_5: ${{ steps.find.outputs.hit_5 }}
       hit_6: ${{ steps.find.outputs.hit_6 }}
+      hit_7: ${{ steps.find.outputs.hit_7 }}
+      hit_8: ${{ steps.find.outputs.hit_8 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -329,19 +331,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          SHARDS: 6
+          SHARDS: 8
           RUNNER: ${{ vars.CI_RUNNER_DB || 'ubuntu-latest' }}
           # the shards run every spec when SQLARMS_SKIP_FROZEN is off, so then only a full-run proof counts (the switch is outside the digest)
           FULL_ONLY: ${{ vars.SQLARMS_SKIP_FROZEN == 'off' }}
         run: node scripts/sql-arms-ci-pass-key.mjs --find >> "$GITHUB_OUTPUT"
 
   sql-arms-shard:
-    name: SQL arms (shard ${{ matrix.shard }}/6)
+    name: SQL arms (shard ${{ matrix.shard }}/8)
     # fail-fast off: a red shard must not cancel the others — one run then names every failing spec.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     # Same draft-skip disjunction as the replay job, and for the same reason:
     # `null == false` is TRUE under GitHub's expression coercion, which would
     # skip every workflow_dispatch run.
@@ -358,11 +360,11 @@ jobs:
     # (~3 min) still to go, every spec green — raised to 35.
     # 2026-10-14: 34m50s measured on #1491 (a full run, 35 was 10 s from the cut) — raised to 45. Then (same day,
     # 62 specs, ~26 min serial) sharded in three, ~8.5 min of specs each, so 45 is per shard with ~5x headroom; raise
-    # the shard count (matrix + the `/6` below) before a shard's total nears it.
+    # the shard count (matrix + the `/8` below) before a shard's total nears it.
     # On a PR the frozen-proof registry
     # (scripts/lib/sql-arms-frozen.mjs) also skips the proofs whose inputs did not change; the split is over EVERY
     # spec, so a skip only shortens its own shard. The Monday schedule, workflow_dispatch and the merge queue run everything.
-    # 2026-12-04: 173 specs ~104 min serial, the three shards hit 27-44 min (#3009) → six shards of ~17.5 min; keep 45.
+    # 2026-12-04: 173 specs ~104 min serial, the three shards hit 27-44 min (#3009) → six shards of ~17.5 min (the slowest hit 21 min on 2026-12-12) → eight shards of ~13 min (continues eaglewatch-ph/eaglewatch#3087); keep 45.
     timeout-minutes: 45
     permissions:
       contents: read
@@ -421,17 +423,17 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          echo "SQL arms shard $SHARD/6 already passed in this PR on byte-identical inputs (proof in the step above), so it is not re-run."
+          echo "SQL arms shard $SHARD/8 already passed in this PR on byte-identical inputs (proof in the step above), so it is not re-run."
           echo "To re-run everything, set the repo variable SQLARMS_PASS_LOOKUP to off."
       - name: SQL arms (this shard's specs, frozen proofs skipped when unchanged)
         if: github.event_name == 'pull_request' && vars.SQLARMS_SKIP_FROZEN != 'off' && steps.pass.outputs.hit != 'true'
-        run: node scripts/verify-sql-arms.mjs --all --shard ${{ matrix.shard }}/6 --skip-frozen --base HEAD^1
+        run: node scripts/verify-sql-arms.mjs --all --shard ${{ matrix.shard }}/8 --skip-frozen --base HEAD^1
       - name: SQL arms (this shard's specs, nothing skipped)
         if: (github.event_name != 'pull_request' || vars.SQLARMS_SKIP_FROZEN == 'off') && steps.pass.outputs.hit != 'true'
-        run: node scripts/verify-sql-arms.mjs --all --shard ${{ matrix.shard }}/6
+        run: node scripts/verify-sql-arms.mjs --all --shard ${{ matrix.shard }}/8
 
   # The one required check. "SQL arms" is the name expected-checks.mjs obliges (and branch protection
-  # names); the six shard jobs above are excused there as covered by this one. `always()` so it still
+  # names); the eight shard jobs above are excused there as covered by this one. `always()` so it still
   # runs, and fails, when a shard fails or is cancelled (a skipped aggregator would read as "not run");
   # on a draft PR the shards are skipped, so this is skipped too — the same draft contract as before.
   sql-arms:

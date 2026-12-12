@@ -14,8 +14,15 @@ vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     from: (table: keyof typeof reads) => {
       const q: Record<string, unknown> = {}
+      let window: [number, number] = [0, 999] // PostgREST's 1,000-row cap when no range is asked
       for (const m of ['select', 'in', 'order']) q[m] = () => q
-      q.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(reads[table]).then(res, rej)
+      // A read returns only its window of the rows.
+      q.range = (from: number, to: number) => { window = [from, to]; return q }
+      q.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
+        const r = reads[table]
+        const out = Array.isArray(r.data) ? { ...r, data: r.data.slice(window[0], window[1] + 1) } : r
+        return Promise.resolve(out).then(res, rej)
+      }
       return q
     },
   }),
@@ -95,6 +102,16 @@ describe('AWOL Backfill page reads', () => {
     expect(html).toContain('data-dates="2026-09-30,-"')
     expect(html).toContain('data-dtr-failed="-,x"')
     expect(html).toContain('data-failed="last duty dates from attendance"')
+  })
+
+  it('a guard past row 1,000 is still listed when the first 1,000 all have cases (no false all-clear)', async () => {
+    // PostgREST caps one read at 1,000 rows: an unpaged read dropped guard #1,001 and the client then said every guard has a case.
+    const many = Array.from({ length: 1001 }, (_, i) => ({ ...guard, id: `e${i + 1}`, full_name: `Guard ${i + 1}`, guard_code: `G${i + 1}` }))
+    reads.employees = { data: many, error: null, status: 200 }
+    reads.awol_cases = { data: many.slice(0, 1000).map((g) => ({ employee_id: g.id, closed_at: null })), error: null }
+    const html = await render()
+    expect(html).toContain('data-rows="1001"')
+    expect(html).toContain('data-has-case="1000"')
   })
 
   it('with every read healthy no check is named', async () => {

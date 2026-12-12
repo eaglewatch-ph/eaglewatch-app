@@ -12,7 +12,6 @@ import BulkSelectToggle from '@/components/admin/queue-page/BulkSelectToggle'
 import QueuePageShell from '@/components/admin/queue-page/QueuePageShell'
 import GuardRequestExpandedPanel from './GuardRequestExpandedPanel'
 import GuardRequestRowActions from './GuardRequestRowActions'
-import QuickFileNewButton from '@/components/quick-file/QuickFileNewButton'
 import StatusInlineSelect from '@/components/admin/queue-page/StatusInlineSelect'
 import FlagWithReasonDialog from '@/components/admin/queue-page/FlagWithReasonDialog'
 import type { StatusTone } from '@/components/admin/queue-page/tokens'
@@ -45,12 +44,8 @@ import {
   announceConfirmedRestore,
   useStoreClosedPrompt,
 } from '@/components/movements/StoreClosedRevertDialog'
-import { ListExportMenu } from '@/components/dashboard/ListExportMenu'
-import { exportColumns, exportFilename } from './export-columns'
 import { requestSwipeActions } from './request-swipe-actions'
 import { BackToTop } from '@/components/ui/BackToTop'
-import { exportGuardRequestRows } from './export-actions'
-import { todayPHT } from '@/lib/datetime/pht'
 
 // Shared dialog-state shape used by GuardRequestClient and RequestStatusPill.
 type DialogState = {
@@ -155,8 +150,6 @@ type Props = {
   initialType: string | null
   initialDetachment: string | null
   perPage: number
-  /** Filter params for the on-demand CSV export server action (fetched on click). */
-  exportParams: Record<string, string | undefined>
   sortRaw: string | null
   /** Whether the viewer can edit the deployment section (classification axis).
    *  Computed once in page.tsx via canEditSection — never re-derived here.
@@ -528,29 +521,18 @@ export default function GuardRequestClient(props: Props) {
   }
 
   const config: QueuePageConfig<GuardRequestQueueRow> = {
-    title: 'Guard Requests',
-    headerAction: (
-      <div className="flex items-center gap-2">
-        <QuickFileNewButton kind="request" audience="admin" label="New Request" lockKind={!canEdit} />
-        {/* Bulk-select entry point — hidden when the viewer can't edit, since
-            the BulkActionBar it reveals has no actions to offer them. */}
-        {canEdit && (
-          <BulkSelectToggle
-            bulkMode={bulkMode}
-            onBulkModeChange={setBulkMode}
-            variant="compact"
-          />
-        )}
-        <ListExportMenu
-          label="Guard Requests"
-          csv={{
-            filename: `${exportFilename}-${todayPHT()}.csv`,
-            columns: exportColumns,
-            fetchRows: () => exportGuardRequestRows(props.exportParams),
-          }}
-        />
-      </div>
-    ),
+    // The page's one h1 is the PageHeading above; the shell's title is a section heading.
+    title: 'Requests',
+    titleAs: 'h2',
+    // New Request and Export live in the page heading (page.tsx); the shell's own row keeps only the bulk-select entry point,
+    // hidden when the viewer can't edit, since the BulkActionBar it reveals has no actions to offer them.
+    headerAction: canEdit ? (
+      <BulkSelectToggle
+        bulkMode={bulkMode}
+        onBulkModeChange={setBulkMode}
+        variant="compact"
+      />
+    ) : undefined,
     // Min-width so the table scrolls horizontally on narrow viewports; the
     // first 3 columns (#, Type, Guard) are frozen so they stay visible.
     tableMinWidth: '1460px',

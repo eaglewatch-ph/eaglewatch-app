@@ -34,7 +34,7 @@ create function pg_temp.core_ct(p jsonb) returns jsonb language sql security def
 create function pg_temp.core_cr(p jsonb) returns jsonb language sql security definer as $shim$ select public.gm_commit_revert_checked(p) $shim$;
 create function pg_temp.core_au(a uuid, b text, c jsonb) returns integer language sql security definer as $shim$ select public.gm_apply_update(a, b, c) $shim$;
 create extension if not exists pgtap with schema extensions;
-select plan(680);
+select plan(687);
 
 insert into auth.users (id, email, aud, role) values
   ('a8a8a8a8-0000-4000-8000-0000000000a1', 'pgtap-lgr-editor@pgtap.invalid',     'authenticated', 'authenticated'),
@@ -2148,6 +2148,67 @@ update public.licence_dayoff_released_lenders set lender_start_date = (select v 
 select is((select v from t_x where k = 'd10a_nulldate') || ':' || pg_temp.cpn(3906, 9002), 'NULL:ok', '#21 D10a (a borrow evidence row captured before this apply has no start date): the proof is refused, and the same row with its date restored is ok (the date is what the calendar check reads)');
 select is((select v from t_x where k = 'd10a_date') || ':' || pg_temp.cpn(3902, 9001) || '|' || (select v from t_x where k = 'd10a_guard') || '|' || (select v from t_x where k = 'd10a_b3') || ':' || pg_temp.cpn(3906, 9002),
   '1:NULL:ok|NULL:1|NULL:ok', '#21 D10a: the middle-release evidence is not used for a middle request dated before the older day-off, for another guard, or for a swap posted after the release (each control: the one fact set right turns the call ok)');
+
+-- D10b (#39, the fourth evidence shape). C consecutive, B swap onto C's row, B2 swap onto B's row; BOTH older requests C and B are released while B2 runs. The borrow row (B released: the ledger owner) and the chain row
+-- (C released: the predecessor) are both keyed by B2, and neither alone proves the return (the third shape needs C's live posting, the second needs B's). Used to be held (EWL01: hold + notice) in either release order.
+-- Order C then B: C's capture still sees B's posting. Order B then C: B's posting is gone when C is released, so the capture must keep the chain row on the strength of the borrow row alone.
+select pg_temp.mk(9010, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3910, 9010, -3, -2); select pg_temp.mkdo(3911, 9010, 'swap_day_off', -1); select pg_temp.mkdo(3912, 9010, 'swap_day_off', 0); select pg_temp.expire(9010);
+select pg_temp.rvq_on(3910, 9010, 'cancelled'); insert into t_x select 'd10b_rv1', v from rvq; select pg_temp.rvq_off();
+select pg_temp.rvq_on(3911, 9010, 'cancelled'); insert into t_x select 'd10b_rv2', v from rvq; select pg_temp.rvq_off();
+select is(pg_temp.cpn(3912, 9010) || ':' || pg_temp.dg(3912, 9010), 'defer:defer', '#39 D10b (written in this transaction): the combined shape answers defer through the chain proof and the dispatcher (the ledger row belongs to this transaction: held)');
+update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id = pg_temp.g(9010);
+select is(pg_temp.evn(3912, 'chain') || ':' || pg_temp.evn(3912, 'borrow') || ':' || pg_temp.cpn(3912, 9010) || ':' || coalesce(pg_temp.cp(3912, 9010, true), 'NULL') || ':' || pg_temp.dg(3912, 9010), '1:1:ok:ok:ok',
+  '#39 D10b (C released, then B): the return of the last swap is proven when both older requests were released (the chain row of C and the borrow row of B together stand in for both gone postings)');
+
+select pg_temp.mk(9011, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3913, 9011, -3, -2); select pg_temp.mkdo(3914, 9011, 'swap_day_off', -1); select pg_temp.mkdo(3915, 9011, 'swap_day_off', 0); select pg_temp.expire(9011);
+select pg_temp.rvq_on(3914, 9011, 'cancelled'); insert into t_x select 'd10b_rv3', v from rvq; select pg_temp.rvq_off();
+select pg_temp.rvq_on(3913, 9011, 'cancelled'); insert into t_x select 'd10b_rv4', v from rvq; select pg_temp.rvq_off();
+update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id = pg_temp.g(9011);
+select is(pg_temp.evn(3915, 'chain') || ':' || pg_temp.evn(3915, 'borrow') || ':' || pg_temp.cpn(3915, 9011) || ':' || coalesce(pg_temp.cp(3915, 9011, true), 'NULL') || ':' || pg_temp.dg(3915, 9011), '1:1:ok:ok:ok',
+  '#39 D10b (B released, then C): the same proof when the ledger owner went first (C''s capture kept the chain row although B''s posting was already deleted)');
+
+-- D10c (#39, the combined shape is bound). (link) a chain row whose predecessor request is not the one the superseded ledger row names (an unrelated lender) is refused, the same fixture with the row as captured is ok.
+-- (capture) with no borrow row for the survivor, releasing C after B leaves no chain row at all (nothing stands in for the deleted owner posting), where the control fixture, with its borrow row, keeps one.
+select pg_temp.mk(9012, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3916, 9012, -3, -2); select pg_temp.mkdo(3917, 9012, 'swap_day_off', -1); select pg_temp.mkdo(3918, 9012, 'swap_day_off', 0); select pg_temp.expire(9012);
+select pg_temp.rvq_on(3916, 9012, 'cancelled'); insert into t_x select 'd10c_rv1', v from rvq; select pg_temp.rvq_off();
+select pg_temp.rvq_on(3917, 9012, 'cancelled'); insert into t_x select 'd10c_rv2', v from rvq; select pg_temp.rvq_off();
+update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id = pg_temp.g(9012);
+insert into t_x values ('d10c_ctl', pg_temp.cpn(3918, 9012));
+update public.licence_dayoff_released_lenders set lender_request_id = pg_temp.q(3917) where shape = 'chain' and survivor_request_id = pg_temp.q(3918);
+select is((select v from t_x where k = 'd10c_ctl') || ':' || pg_temp.cpn(3918, 9012), 'ok:NULL', '#39 D10c (link): a chain row naming another request than the superseded ledger row''s is refused (control with the row as captured: ok)');
+select pg_temp.mk(9013, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3919, 9013, -3, -2); select pg_temp.mkdo(3920, 9013, 'swap_day_off', -1); select pg_temp.mkdo(3921, 9013, 'swap_day_off', 0); select pg_temp.expire(9013);
+select pg_temp.rvq_on(3920, 9013, 'cancelled'); insert into t_x select 'd10c_rv3', v from rvq; select pg_temp.rvq_off();
+delete from public.licence_dayoff_released_lenders where shape = 'borrow' and survivor_request_id = pg_temp.q(3921);
+select pg_temp.rvq_on(3919, 9013, 'cancelled'); insert into t_x select 'd10c_rv4', v from rvq; select pg_temp.rvq_off();
+update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id = pg_temp.g(9013);
+select is(pg_temp.evn(3921, 'chain') || ':' || pg_temp.evn(3921, 'borrow') || ':' || pg_temp.cpn(3921, 9013) || ':' || pg_temp.dg(3921, 9013), '0:0:NULL:unproven',
+  '#39 D10c (capture): C released after B with no borrow row for the survivor leaves no chain row and the return stays held (the capture does not invent evidence for a deleted owner posting)');
+
+-- D10d (#39, R3-B1 for the combined shape: a capture that commits after the revoke). Both older requests are released by a status-only update (their movements stay), so the evidence names two movements that can
+-- still change. Simulated as D13 does: the retained movement is cancelled (the revoke deletes the evidence naming it and records the id), the saved evidence is put back, and the movement flips back to live.
+-- (middle) B's movement: the borrow row names it. (predecessor) C's movement: the chain row names it. Each fixture reads 'ok' first; afterwards only the durable revoke record can refuse the return.
+select pg_temp.mk(9014, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3925, 9014, -3, -2); select pg_temp.mkdo(3926, 9014, 'swap_day_off', -1); select pg_temp.mkdo(3927, 9014, 'swap_day_off', 0); select pg_temp.expire(9014);
+insert into t_x values ('d10d_mv1', pg_temp.mvof(3926)::text), ('d10d_rs1', (select review_status from public.guard_movement_reports where id = pg_temp.mvof(3926)));
+select pg_temp.rel(3925); select pg_temp.rel(3926);
+update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id = pg_temp.g(9014);
+create temp table d10d_ev1 as select * from public.licence_dayoff_released_lenders where employee_id = pg_temp.g(9014);
+insert into t_x values ('d10d_ctl1', pg_temp.evn(3927, 'chain') || ':' || pg_temp.evn(3927, 'borrow') || ':' || pg_temp.cpn(3927, 9014) || ':' || pg_temp.dg(3927, 9014));
+update public.guard_movement_reports set review_status = 'cancelled' where id = (select v::uuid from t_x where k = 'd10d_mv1');
+insert into public.licence_dayoff_released_lenders select * from d10d_ev1 on conflict do nothing;
+update public.guard_movement_reports set review_status = (select v from t_x where k = 'd10d_rs1') where id = (select v::uuid from t_x where k = 'd10d_mv1');
+select is((select v from t_x where k = 'd10d_ctl1') || '|' || pg_temp.evn(3927, 'chain') || ':' || pg_temp.evn(3927, 'borrow') || ':' || pg_temp.cpn(3927, 9014) || ':' || pg_temp.dg(3927, 9014), '1:1:ok:ok|1:1:NULL:unproven',
+  '#39 D10d (middle): the borrow evidence committed after the cancel of the released owner''s movement revoked it, then the movement flipped back: both rows are present and the return is refused at use time (control before: ok)');
+select pg_temp.mk(9015, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3928, 9015, -3, -2); select pg_temp.mkdo(3929, 9015, 'swap_day_off', -1); select pg_temp.mkdo(3930, 9015, 'swap_day_off', 0); select pg_temp.expire(9015);
+insert into t_x values ('d10d_mv2', pg_temp.mvof(3928)::text), ('d10d_rs2', (select review_status from public.guard_movement_reports where id = pg_temp.mvof(3928)));
+select pg_temp.rel(3928); select pg_temp.rel(3929);
+update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id = pg_temp.g(9015);
+create temp table d10d_ev2 as select * from public.licence_dayoff_released_lenders where employee_id = pg_temp.g(9015);
+insert into t_x values ('d10d_ctl2', pg_temp.evn(3930, 'chain') || ':' || pg_temp.evn(3930, 'borrow') || ':' || pg_temp.cpn(3930, 9015) || ':' || pg_temp.dg(3930, 9015));
+update public.guard_movement_reports set review_status = 'cancelled' where id = (select v::uuid from t_x where k = 'd10d_mv2');
+insert into public.licence_dayoff_released_lenders select * from d10d_ev2 on conflict do nothing;
+update public.guard_movement_reports set review_status = (select v from t_x where k = 'd10d_rs2') where id = (select v::uuid from t_x where k = 'd10d_mv2');
+select is((select v from t_x where k = 'd10d_ctl2') || '|' || pg_temp.evn(3930, 'chain') || ':' || pg_temp.evn(3930, 'borrow') || ':' || pg_temp.cpn(3930, 9015) || ':' || pg_temp.dg(3930, 9015), '1:1:ok:ok|1:1:NULL:unproven',
+  '#39 D10d (predecessor): the chain evidence committed after the cancel of the released predecessor''s movement revoked it, then the movement flipped back: both rows are present and the return is refused at use time (control before: ok)');
 
 -- D11 (R1-B1: the retained lender / predecessor movement is read at use time). A status-only release (the owner UPDATE; the restricted admin's undo of E3) keeps the lender's movement, so the evidence names a movement
 -- that can still change. Allow (control before each step): E3 and D9 above are the 'ok' side (a retained live movement). Deny: a Deployment editor then cancels, un-applies or re-assigns the retained movement while the

@@ -10,7 +10,7 @@ const rate = vi.fn()
 const writeResult = vi.fn()
 const ops: Array<[string, ...unknown[]]> = []
 let currentLabel: string | null = 'Old name'
-let preReadError: { message: string } | null = null
+let preReadError: { code: string; message: string } | null = null
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
@@ -135,7 +135,7 @@ describe('label actions: new database rules', () => {
   })
 
   // ── T-9: raw database text never reaches the user ──
-  it('an unmapped database error on create/update/delete shows generic copy and logs the raw error', async () => {
+  it('an unmapped database error on create/update/delete shows generic copy and logs only the error code', async () => {
     const raw = { code: '57014', message: 'canceling statement due to statement timeout' }
     writeResult.mockReturnValue({ error: raw })
     spy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -143,26 +143,26 @@ describe('label actions: new database rules', () => {
     expect(await createLabel({ label: 'Late' })).toEqual(generic)
     expect(await updateLabel({ id: 'l1', label: 'Other' })).toEqual(generic)
     expect(await deleteLabel('l1')).toEqual(generic)
-    expect(spy).toHaveBeenCalledWith(expect.any(String), raw)
+    expect(spy).toHaveBeenCalledWith(expect.any(String), { code: '57014' })
   })
 
   // ── T-29: a failed pre-read is neither "no change" nor a null label ──
   it('updateLabel: if the current label cannot be read, the rename still saves but logs NO audit row, and the error is logged', async () => {
-    preReadError = { message: 'connection reset' }
+    preReadError = { code: '08006', message: 'connection reset' }
     spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(await updateLabel({ id: 'l1', label: 'New name' })).toEqual({ ok: true })
     expect(ops).toEqual([['update', { label: 'New name' }, 'l1']])
     expect(audit).not.toHaveBeenCalled()
-    expect(spy).toHaveBeenCalledWith(expect.any(String), preReadError)
+    expect(spy).toHaveBeenCalledWith(expect.any(String), { code: '08006' })
   })
 
   it('deleteLabel: if the current label cannot be read, the delete still runs but logs NO { label: null } audit row', async () => {
-    preReadError = { message: 'connection reset' }
+    preReadError = { code: '08006', message: 'connection reset' }
     spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(await deleteLabel('l1')).toEqual({ ok: true })
     expect(ops).toEqual([['delete', 'l1']])
     expect(audit).not.toHaveBeenCalled()
-    expect(spy).toHaveBeenCalledWith(expect.any(String), preReadError)
+    expect(spy).toHaveBeenCalledWith(expect.any(String), { code: '08006' })
   })
 
   // ── T-30 / T-34: deleting a label that is already gone ──

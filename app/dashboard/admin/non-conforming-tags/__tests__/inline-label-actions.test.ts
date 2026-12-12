@@ -150,14 +150,14 @@ describe('createLabelInline', () => {
     candidates.mockReturnValue({ data: [], error: null })
     writeResult.mockReturnValue({ error: raw })
     expect(await createLabelInline('Late')).toEqual({ ok: false, error: GENERIC })
-    expect(errSpy).toHaveBeenCalledWith(expect.any(String), raw)
+    expect(errSpy).toHaveBeenCalledWith(expect.any(String), { code: '57014' })
   })
 
   it('a failed candidate read is generic copy + logged, and nothing is inserted', async () => {
-    const raw = { message: 'connection reset' }
+    const raw = { code: '08006', message: 'connection reset' }
     candidates.mockReturnValue({ data: null, error: raw })
     expect(await createLabelInline('Late')).toEqual({ ok: false, error: GENERIC })
-    expect(errSpy).toHaveBeenCalledWith(expect.any(String), raw)
+    expect(errSpy).toHaveBeenCalledWith(expect.any(String), { code: '08006' })
     expect(ops).toEqual([])
   })
 })
@@ -256,10 +256,10 @@ describe('renameLabelInline', () => {
   })
 
   it('a failed tag count does not fail the rename: affected falls back to 0 and the error is logged', async () => {
-    const raw = { message: 'boom' }
+    const raw = { code: '57014', message: 'boom' }
     tagCount.mockReturnValue({ count: null, error: raw })
     expect(await renameLabelInline('a', 'Very late')).toMatchObject({ ok: true, affected: 0 })
-    expect(errSpy).toHaveBeenCalledWith(expect.any(String), raw)
+    expect(errSpy).toHaveBeenCalledWith(expect.any(String), { code: '57014' })
   })
 
   // ── rev2-B / amendment A: every merge-RPC error is mapped, none writes an audit row ──
@@ -282,7 +282,7 @@ describe('renameLabelInline', () => {
     const raw = { code: 'XX000', message: 'internal: relation foo' }
     rpc.mockReturnValue({ data: null, error: raw })
     expect(await renameLabelInline('a', 'Tardy')).toEqual({ ok: false, error: GENERIC })
-    expect(errSpy).toHaveBeenCalledWith(expect.any(String), raw)
+    expect(errSpy).toHaveBeenCalledWith(expect.any(String), { code: 'XX000' })
     expect(audit).not.toHaveBeenCalled()
   })
 })
@@ -325,7 +325,7 @@ describe('deleteLabelInline', () => {
     const raw = { code: '57014', message: 'timeout' }
     writeResult.mockReturnValue({ error: raw })
     expect(await deleteLabelInline('a')).toEqual({ ok: false, error: GENERIC })
-    expect(errSpy).toHaveBeenCalledWith(expect.any(String), raw)
+    expect(errSpy).toHaveBeenCalledWith(expect.any(String), { code: '57014' })
   })
 
   it('an unreadable pre-read still deletes but logs NO audit row', async () => {

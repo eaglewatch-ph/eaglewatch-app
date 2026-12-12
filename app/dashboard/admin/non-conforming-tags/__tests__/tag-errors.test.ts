@@ -26,13 +26,13 @@ describe('tagWriteError', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
-  it('an unmapped error (and an unrecognised 23503) returns the generic copy and logs the raw error', () => {
+  it('an unmapped error (and an unrecognised 23503) returns the generic copy and logs only the error code, never the database text', () => {
     const raw = { code: '57014', message: 'canceling statement due to statement timeout' }
     expect(tagWriteError(raw)).toBe(TAG_SAVE_FAILED)
-    expect(spy).toHaveBeenCalledWith(expect.any(String), raw)
+    expect(spy).toHaveBeenCalledWith(expect.any(String), { code: '57014' })
     const other = { code: '23503', message: 'violates foreign key constraint "non_conforming_tags_tagged_by_fkey"' }
     expect(tagWriteError(other)).toBe(TAG_SAVE_FAILED)
-    expect(spy).toHaveBeenCalledWith(expect.any(String), other)
+    expect(spy).toHaveBeenCalledWith(expect.any(String), { code: '23503' })
   })
 })
 

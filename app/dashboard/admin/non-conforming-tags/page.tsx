@@ -13,6 +13,7 @@ import { getRequestNow } from '@/lib/datetime/request-now'
 import { loadProfileNames } from '@/lib/profiles/profile-names'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { errorCode } from '@/lib/deployment-stats/schema-errors'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 
@@ -77,7 +78,7 @@ export default async function NonConformingTagsListPage({
     )
   } catch (embedErr) {
     // Fallback to simpler query without embeds and look up references manually.
-    console.error('[non-conforming-tags] embedded read failed; falling back to lookups', embedErr)
+    console.error('[non-conforming-tags] embedded read failed; falling back to lookups', { code: errorCode(embedErr) })
     try {
       rowsRaw = await fetchAllRows<any>(() => applyFilters((supabase as any).from('non_conforming_tags').select('*')))
       const labelIds = [...new Set(rowsRaw.map((r) => r.label_id).filter(Boolean))] as string[]
@@ -97,7 +98,7 @@ export default async function NonConformingTagsListPage({
       }))
     } catch (e) {
       // A failed read is a failure, never an empty "no tags" list.
-      console.error('[non-conforming-tags] plain read failed', e)
+      console.error('[non-conforming-tags] plain read failed', { code: errorCode(e) })
       return (
         <div className={cn(WIDE_PAGE, 'space-y-4 py-6')}>
           <PageHeading title="Non-Conforming Tags" />
@@ -119,7 +120,7 @@ export default async function NonConformingTagsListPage({
     .eq('active', true)
     .order('sort_order', { ascending: true })
     .order('label', { ascending: true })
-  if (labelsErr) console.error('[non-conforming-tags] label filter read failed', labelsErr)
+  if (labelsErr) console.error('[non-conforming-tags] label filter read failed', { code: labelsErr.code })
 
   // The `employee` param is a deep link from the guard's profile card. It's not
   // in FilterBar, so without a visible chip the list silently shows one guard's
@@ -134,7 +135,7 @@ export default async function NonConformingTagsListPage({
       .eq('id', employeeId)
       .maybeSingle()
     if (error) {
-      console.error('[non-conforming-tags] scoped guard read failed', error)
+      console.error('[non-conforming-tags] scoped guard read failed', { code: error.code })
       scopedErr = true
     }
     scopedEmployee = data ?? null

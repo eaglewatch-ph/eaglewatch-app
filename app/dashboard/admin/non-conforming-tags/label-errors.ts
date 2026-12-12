@@ -19,7 +19,7 @@ export function labelWriteError(error: { code?: string; message?: string }): str
   if (error.code === '23505') return 'A label with that name already exists.'
   if (error.code === '23503') return 'Cannot delete: tags reference this label. Disable it instead.'
   // Unmapped: never show the database's own text. Log it, say something a person can act on.
-  console.error('[nct-labels] write failed', error)
+  console.error('[nct-labels] write failed', { code: error.code })
   return 'Couldn’t save the label — try again.'
 }
 

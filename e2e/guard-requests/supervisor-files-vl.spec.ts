@@ -114,7 +114,8 @@ test.describe('Supervisor files VL', () => {
     // blow the default goto budget (see fixtures/nav.ts).
     await gotoResilient(page, '/dashboard/admin/deployment/guard-request')
     await expect(page.getByRole('heading', { name: /guard request/i })).toBeVisible()
-    await expect(page.getByText(guardName).first()).toBeVisible({ timeout: 8_000 })
+    // The list renders each request twice (table at md+, cards on phones; one is hidden by CSS).
+    await expect(page.getByText(guardName).filter({ visible: true }).first()).toBeVisible({ timeout: 8_000 })
     // And the admin can open the supervisor-filed request directly.
     await gotoResilient(page, `/dashboard/admin/deployment/guard-request/${createdRequestId}`)
     await expect(page.getByText(/pending/i).first()).toBeVisible({ timeout: 8_000 })

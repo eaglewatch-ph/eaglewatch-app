@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { StatusChip } from '@/components/ui/status-chip'
 import { loadDmcGuardPool, type DmcPoolGuard } from '@/lib/dmc/guard-pool'
 import { dtrEntryHours } from '@/lib/dtr/hours'
+import { viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
@@ -427,6 +428,8 @@ async function DmcContent({
     userId: viewerUserId,
     isAdmin,
     saDetachmentIds: viewerSaDetachmentIds,
+    // The viewer's own employee ids: their own DTR cells get no write buttons (the server refuses them, #3259).
+    ownEmployeeIds: await viewerOwnEmployeeIds(viewerUserId, isAdmin),
   }
 
   // F5: DMC signed badge — read-only status for the primary detachment + period.

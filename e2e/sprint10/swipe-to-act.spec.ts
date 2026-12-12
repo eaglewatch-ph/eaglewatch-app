@@ -4,11 +4,11 @@
 //
 // Validates that the three admin queue pages that received SwipeActionsRow
 // render their mobile cards correctly, and that a left-swipe gesture on the
-// seeded Guard Movement and Guard Requests rows reveals their trailing action
-// buttons. Guard Movement is NOT populated by the seed: this spec files its own
-// pending movement (beforeAll) and removes it (afterAll). Guard Requests uses the
-// persistent pending row of seed-db.mjs section 5c. Neither queue skips when its
-// card is missing: a missing seeded card fails.
+// seeded Guard Movement row reveals its trailing action buttons. Guard Movement
+// is NOT populated by the seed: this spec files its own pending movement
+// (beforeAll) and removes it (afterAll). The queue does not skip when its card is
+// missing: a missing seeded card fails. (Guard Requests left the swipe shell in
+// EWDS batch 18c: its list has no swipe actions, so it has no case here.)
 //
 // Manpower Deviation is asserted against a seeded unmanned-post fixture
 // (e2e/fixtures/seed-db.mjs section 11), so its card case never skips: it
@@ -31,10 +31,7 @@ import { createClient } from '@supabase/supabase-js'
 import { isLocalSupabaseUrl } from '../fixtures/local-url.mjs'
 import { cleanupKbdFixtures, seedKbdGuard, seedMovement } from '../fixtures/seed-movements'
 
-// seed-db.mjs section 5c: the persistent pending guard request the Guard Requests cases assert and swipe.
-const SWIPE_FIXTURE_REQUEST_ID = 'e2e0a402-0000-4000-8000-0000000000f1'
 const GUARD_MOVEMENT = '/dashboard/admin/deployment/guard-movement'
-const GUARD_REQUEST = '/dashboard/admin/deployment/guard-request'
 
 // seed-db.mjs section 11: UNMANNED_DET_NAME and UNMANNED_IDOF_ID. The detachment is a McDonalds branch with an open-ended IDOF line
 // authorizing a day-shift guard every day and no DTR rows, so each day of the page's 7-day window is an unmanned-post gap.
@@ -60,10 +57,6 @@ test.describe('Sprint 10 PR1 — swipe-to-act (mobile 390×844)', () => {
   // by its parallelIndex (stable among concurrent workers, as queue-keyboard.spec.ts isolates its guards).
   let MOVEMENT_GUARD = { id: '', name: '', code: '' }
   let movementId = ''
-  // Guard Requests: the persistent pending row from seed-db.mjs section 5c, searched by its subject guard's name so the card sits
-  // on the first page whatever other rows the shared database holds.
-  let requestGuardName = ''
-
   test.beforeAll(async () => {
     const worker = test.info().parallelIndex + 1
     MOVEMENT_GUARD = {
@@ -78,19 +71,6 @@ test.describe('Sprint 10 PR1 — swipe-to-act (mobile 390×844)', () => {
       createdAt: new Date().toISOString(),
       notes: 'e2e swipe-to-act fixture',
     })
-
-    const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '', process.env.SUPABASE_SERVICE_ROLE_KEY ?? '', {
-      auth: { persistSession: false, autoRefreshToken: false },
-    })
-    const { data, error } = await sb
-      .from('guard_requests')
-      .select('status, employees!subject_guard_id(full_name)')
-      .eq('id', SWIPE_FIXTURE_REQUEST_ID)
-      .single()
-    expect(error, 'seed-db.mjs section 5c must have created the swipe-gate guard request').toBeNull()
-    expect((data as unknown as { status: string }).status).toBe('pending')
-    requestGuardName = (data as unknown as { employees: { full_name: string } }).employees.full_name
-    expect(requestGuardName).toBeTruthy()
   })
 
   test.afterAll(async () => { await cleanupKbdFixtures([MOVEMENT_GUARD.id]) })
@@ -120,11 +100,6 @@ test.describe('Sprint 10 PR1 — swipe-to-act (mobile 390×844)', () => {
   test('Guard Movement queue renders its seeded mobile card', async ({ page }) => {
     await openQueue(page, `${GUARD_MOVEMENT}?q=${encodeURIComponent(MOVEMENT_GUARD.name)}`, 'Guard Movement · Queue')
     await expect(page.locator(`[data-card-id="${movementId}"]`).first()).toBeVisible({ timeout: 15_000 })
-  })
-
-  test('Guard Requests queue renders its seeded mobile card', async ({ page }) => {
-    await openQueue(page, `${GUARD_REQUEST}?q=${encodeURIComponent(requestGuardName)}`, 'Guard Requests')
-    await expect(page.locator(`[data-card-id="${SWIPE_FIXTURE_REQUEST_ID}"]`).first()).toBeVisible({ timeout: 15_000 })
   })
 
   // ── Manpower Deviation ──────────────────────────────────────────────────
@@ -246,11 +221,6 @@ test.describe('Sprint 10 PR1 — swipe-to-act (mobile 390×844)', () => {
   test('swipe-left reveals the Acknowledge action on the seeded Guard Movement row', async ({ page }) => {
     await openQueue(page, `${GUARD_MOVEMENT}?q=${encodeURIComponent(MOVEMENT_GUARD.name)}`, 'Guard Movement · Queue')
     await swipeLeftOpensRow(page, movementId, /^Acknowledge/)
-  })
-
-  test('swipe-left reveals the Approve action on the seeded Guard Requests row', async ({ page }) => {
-    await openQueue(page, `${GUARD_REQUEST}?q=${encodeURIComponent(requestGuardName)}`, 'Guard Requests')
-    await swipeLeftOpensRow(page, SWIPE_FIXTURE_REQUEST_ID, /^Approve/)
   })
 })
 

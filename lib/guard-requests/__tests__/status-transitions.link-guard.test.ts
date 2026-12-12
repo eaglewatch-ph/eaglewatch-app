@@ -19,6 +19,8 @@ const m = vi.hoisted(() => ({
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+// The Deployment edit gate (cancel / undo-approval, admin path) is covered in actions.atomic-writes.test.ts; here the admin is an editor.
+vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: vi.fn(async () => ({ ok: true })) }))
 vi.mock('@/lib/auth', () => ({
   requireSupervisorOrAdmin: vi.fn(async () => ({ isAdmin: m.isAdmin })),
   assertDetachmentAccess: vi.fn(async () => true),

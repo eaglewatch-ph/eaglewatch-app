@@ -7,7 +7,7 @@
 // disk, what would be uploaded and what would be deleted.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createRequire } from 'node:module'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { glob } from 'glob'
@@ -93,5 +93,38 @@ describe('getSentryBuildOptions -> plugin sourcemap options (turbopack)', () => 
   it('normalises a Windows-style dist dir to posix separators', () => {
     const opts = getSentryBuildOptions('C:\\app\\.next')
     expect(opts.sourcemaps?.assets).toEqual(['C:/app/.next/server', 'C:/app/.next/static'])
+  })
+})
+
+// Issue #49: package.json forces @sentry/bundler-plugins onto the root's glob
+// via an npm override, written while bundler-plugins declared glob ^13.0.6.
+// Failure caught: a later @sentry/nextjs bump ships a bundler-plugins that
+// declares a different glob range, and npm silently keeps forcing the root's
+// glob (a different major) onto it. Delete this block together with the override.
+describe('npm override for @sentry/bundler-plugins glob (issue #49)', () => {
+  const OVERRIDE_WRITTEN_FOR = '^13.0.6'
+
+  it('bundler-plugins still declares the glob range the override was written for', () => {
+    const rootPkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
+      overrides?: Record<string, { glob?: string } | string>
+    }
+    const override = rootPkg.overrides?.['@sentry/bundler-plugins']
+    if (typeof override !== 'object' || override?.glob === undefined) {
+      throw new Error('override removed: delete this check too')
+    }
+
+    // Resolve from @sentry/nextjs, as the app does; no fallback, so a resolution error fails the test.
+    const pluginsPkgPath = createRequire(join(nextjsDir, 'package.json')).resolve(
+      '@sentry/bundler-plugins/package.json',
+    )
+    const pluginsPkg = JSON.parse(readFileSync(pluginsPkgPath, 'utf8')) as {
+      dependencies?: Record<string, string>
+    }
+    const declared = pluginsPkg.dependencies?.glob
+    if (declared !== OVERRIDE_WRITTEN_FOR) {
+      throw new Error(
+        `Sentry's bundler-plugins now declares glob ${declared}; re-check the glob override in package.json (overrides['@sentry/bundler-plugins'].glob): drop it if Sentry's range accepts the root glob, otherwise update this pin`,
+      )
+    }
   })
 })

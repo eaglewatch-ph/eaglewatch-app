@@ -1959,7 +1959,6 @@ const KNOWN_PHONE_REACHABLE_QUEUE_FILES = [
   'app/dashboard/admin/clients/detachments/DetachmentsClient.tsx',
   'app/dashboard/admin/clients/idof/(hub)/augmentation/AugmentationQueueClient.tsx',
   'app/dashboard/admin/deployment/guard-movement/GuardMovementClient.tsx',
-  'app/dashboard/admin/deployment/guard-request/GuardRequestClient.tsx',
   'app/dashboard/admin/human-resources/employees/list/EmployeesListClient.tsx',
   'app/dashboard/admin/website-leads/configs.tsx',
   'app/dashboard/reports/admin/sa-payroll/SaPayrollClient.tsx',
@@ -1968,7 +1967,6 @@ const KNOWN_PHONE_REACHABLE_QUEUE_FILES = [
   'app/dashboard/admin/clients/idof/(hub)/augmentation/augmentation-queue-config.tsx',
   'app/dashboard/admin/clients/detachments/detachment-config.tsx',
   'app/dashboard/admin/deployment/guard-movement/guard-movement-config.tsx',
-  'app/dashboard/admin/deployment/guard-request/guard-request-config.tsx',
   'app/dashboard/admin/human-resources/employees/list/employee-config.tsx',
   'app/dashboard/reports/admin/sa-payroll/queue-config.tsx',
 ]

@@ -43,6 +43,8 @@ function client() {
 }
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => client()) }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => client()) }))
+// The own-employee lookup (the viewer's own DTR cells) is irrelevant here and would read through the mocked service-role client.
+vi.mock('@/lib/dtr/own-record', () => ({ viewerOwnEmployeeIds: async () => [] }))
 
 vi.mock('@/components/reports/dmc/DtrPivotTable', () => ({ default: function DtrPivotTable() { return null } }))
 import DtrPivotTable from '@/components/reports/dmc/DtrPivotTable'

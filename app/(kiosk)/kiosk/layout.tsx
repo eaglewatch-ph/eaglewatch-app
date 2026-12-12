@@ -9,7 +9,7 @@ export default async function KioskLayout({ children }: { children: React.ReactN
   return (
     <div className="min-h-dvh bg-slate-50 text-slate-900">
       {children}
-      {/* The kiosk sits outside the dashboard layout (the only other Toaster): without this the blocked-tab "Open lesson" fallback queued by openPendingTab().show() never shows. */}
+      {/* The kiosk sits outside the dashboard layout (the only other Toaster): without this the blocked-tab "Open file" fallback queued by openPendingTab().show() never shows. */}
       <Toaster richColors position="top-center" />
     </div>
   )

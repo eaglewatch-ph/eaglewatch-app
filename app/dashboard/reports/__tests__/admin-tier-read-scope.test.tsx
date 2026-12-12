@@ -63,6 +63,8 @@ function client() {
 }
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => client()) }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => client()) }))
+// The own-employee lookup (the viewer's own DTR cells) is irrelevant here and would read through the mocked service-role client.
+vi.mock('@/lib/dtr/own-record', () => ({ viewerOwnEmployeeIds: async () => [] }))
 
 // Everything past the scope decision is irrelevant here — keep the imports cheap.
 vi.mock('@/app/dashboard/admin/reports-trash/actions', () => ({ softDeleteInspectionsDet: vi.fn() }))

@@ -1781,7 +1781,7 @@ for (const file of new Set(COVERED_FILES)) {
 
   // An <a>/<Link> given a min-height while still an inline box, where the
   // min-height does not apply at all.
-  for (const am of src.matchAll(/<(a|Link)\b/g)) {
+  for (const am of src.matchAll(/<(a|Link|MenuLink)\b/g)) {
     const full = expandTag(readOpeningTag(src, am.index), consts)
     if (!INLINE_INEFFECTIVE_SIZE.test(full)) continue
     if (HAS_BOX.test(full)) continue

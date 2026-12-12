@@ -103,7 +103,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.128.0",
     "@react-pdf/renderer": "^4.5.1",
-    "@sentry/nextjs": "^10.52.0",
+    "@sentry/nextjs": "^10.78.0",
     "@serwist/next": "9.5.11",
     "@supabase/ssr": "^0.10.2",
     "@supabase/supabase-js": "^2.103.0",
@@ -168,7 +168,7 @@
     "fake-indexeddb": "^6.2.5",
     "glob": "^13.0.6",
     "jsdom": "^29.0.2",
-    "lighthouse": "^13.3.0",
+    "lighthouse": "^13.8.0",
     "sharp": "^0.34.5",
     "tailwindcss": "^4",
     "typescript": "^5",

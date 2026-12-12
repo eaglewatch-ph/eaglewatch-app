@@ -29,3 +29,4 @@ full record.
 - 2026-12-12 · #64 · Supervisor portal: no false Edited mark on guard requests · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1171 runs (391 high)
 - 2026-12-12 · #61 · Hide write buttons on a supervisor's own time-record cells · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1175 runs (391 high)
 - 2026-12-12 · #62 · Map pins: a guard's home pin counts as saved only when it was really written · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1177 runs (392 high)
+- 2026-12-12 · #63 · Tests: the reclassify race proofs run against the live database function · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1178 runs (392 high)

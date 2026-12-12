@@ -7,8 +7,11 @@ vi.mock('../actions', () => ({ getImportFileUrl: vi.fn(), revertImport: vi.fn(),
 const safeRefresh = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => safeRefresh }))
 
+const tabs = vi.hoisted(() => ({ openPendingTab: vi.fn(() => ({ show: vi.fn(), cancel: vi.fn() })), downloadSignedUrl: vi.fn(() => true) }))
+vi.mock('@/lib/ui/new-tab-fallback', () => tabs)
+
 import HistoryPanel from '../HistoryPanel'
-import { revertImport, discardImport } from '../actions'
+import { getImportFileUrl, revertImport, discardImport } from '../actions'
 import type { ImportHistoryRow } from '@/lib/mcdo-stores/import/history'
 
 afterEach(cleanup)
@@ -21,6 +24,15 @@ const row = (o: Partial<ImportHistoryRow>): ImportHistoryRow => ({
 })
 
 describe('HistoryPanel', () => {
+  // Failure caught: the archived import is a spreadsheet the browser downloads, so a blank tab opened before signing stayed open beside the download.
+  it('Download of the saved import file opens no tab: it downloads in this page', async () => {
+    vi.mocked(getImportFileUrl).mockResolvedValueOnce({ ok: true, url: 'https://files.example/import.xlsx' })
+    render(<HistoryPanel rows={[row({ hasFile: true })]} />)
+    fireEvent.click(screen.getByText('Download'))
+    await waitFor(() => expect(tabs.downloadSignedUrl).toHaveBeenCalledWith('https://files.example/import.xlsx', 'Could not open the file. Try again.'))
+    expect(tabs.openPendingTab).not.toHaveBeenCalled()
+  })
+
   it('labels a superseded row and never offers Undo on it', () => {
     render(<HistoryPanel canEdit rows={[
       row({ id: 'i2', status: 'superseded', committedAt: null, foldedIntoQuarter: 'Sep 2026', revertable: false }),

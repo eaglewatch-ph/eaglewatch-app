@@ -20,6 +20,21 @@ export function openSignedUrl(url: string | null | undefined, missingText: strin
   return false
 }
 
+/**
+ * Start a download of a signed URL for a file the browser SAVES rather than shows (a spreadsheet). Opening a tab for it left an empty tab
+ * behind next to the download, so this opens none: the page navigates to the download response and stays where it is (the response replaces
+ * no document). Needs no user-activation, so it is safe after an await. A missing URL (the read came back empty) shows `missingText`.
+ * Returns true when the download was started. For files the browser displays (PDF, images) use `openPendingTab`.
+ */
+export function downloadSignedUrl(url: string | null | undefined, missingText: string): boolean {
+  if (!url) {
+    toast.error(missingText)
+    return false
+  }
+  window.location.assign(url)
+  return true
+}
+
 /** A blank tab opened inside the click, waiting for a signed URL that is still being minted. */
 export type PendingTab = {
   /**

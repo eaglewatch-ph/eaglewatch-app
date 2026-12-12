@@ -15,6 +15,8 @@ const { voidDoc, signed, refresh, push, toast } = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push }), usePathname: () => '/dashboard/admin/manhour/archive' }))
 vi.mock('sonner', () => ({ toast }))
 vi.mock('../actions', () => ({ voidDocument: voidDoc, getArchiveSignedUrl: signed }))
+const tabs = vi.hoisted(() => ({ openPendingTab: vi.fn(() => ({ show: vi.fn(), cancel: vi.fn() })), downloadSignedUrl: vi.fn(() => true) }))
+vi.mock('@/lib/ui/new-tab-fallback', () => tabs)
 vi.mock('../UploadButton', () => ({ default: () => null }))
 vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: vi.fn() }) }))
 vi.mock('@/components/settings/DisplayPrefsProvider', () => ({ useDisplayPrefs: () => ({ tableDensity: 'comfortable' }) }))
@@ -112,5 +114,16 @@ describe('ArchiveTable.performVoid refresh', () => {
     signed.mockResolvedValueOnce(result)
     fireEvent.click(screen.getAllByRole('button', { name: /view/i, hidden: true })[0])
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('ArchiveTable.onView spreadsheet rows', () => {
+  // Failure caught: a spreadsheet is downloaded by the browser, not shown, so the blank tab opened before signing stayed open beside the download.
+  it('View on an XLSX row downloads in this page and opens no tab', async () => {
+    signed.mockResolvedValue({ ok: true, data: { url: 'https://files.example/sheet.xlsx' } })
+    render(<ArchiveTable rows={[{ ...row, displayName: 'sheet.xlsx', fileKind: 'xlsx' }]} source="all" det="" type="" q="" page={1} pageSize={25} totalPages={1} total={1} canEdit />)
+    fireEvent.click(screen.getAllByRole('button', { name: /^View$/ })[0])
+    await waitFor(() => expect(tabs.downloadSignedUrl).toHaveBeenCalledWith('https://files.example/sheet.xlsx', 'Could not generate a link for this file.'))
+    expect(tabs.openPendingTab).not.toHaveBeenCalled()
   })
 })

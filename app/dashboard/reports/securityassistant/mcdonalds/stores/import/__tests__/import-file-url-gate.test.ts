@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const h = vi.hoisted(() => ({
   access: null as unknown,
   roles: ['admin'] as string[],
-  signed: vi.fn(async () => ({ data: { signedUrl: 'https://signed/x' }, error: null })),
+  signed: vi.fn(async (..._args: unknown[]) => ({ data: { signedUrl: 'https://signed/x' }, error: null })),
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -53,6 +53,8 @@ describe('getImportFileUrl view gate', () => {
     h.access = barredAdmin(['admin', 'sa'])
     expect(await getImportFileUrl('imp1')).toEqual({ ok: true, url: 'https://signed/x' })
     expect(h.signed).toHaveBeenCalledTimes(1)
+    // The page navigates to this URL in place: it must be an attachment, or a .csv the browser renders would replace the app page.
+    expect(h.signed.mock.calls[0][2]).toEqual({ download: true })
   })
 
   it('a plain admin whose classification cannot view reports-sa is refused, no URL minted', async () => {

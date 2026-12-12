@@ -17,7 +17,11 @@ vi.mock('@/components/reports/dmc/SoundoffCellCard', () => ({
     <div data-testid="soundoff-card" data-entry={target.entryId} data-owned={String(!!target.darOwned)} data-href={target.darHref ?? ''} />
   ),
 }))
-vi.mock('@/components/reports/dmc/EditCellModal', () => ({ default: () => <div data-testid="edit-modal" /> }))
+vi.mock('@/components/reports/dmc/EditCellModal', () => ({
+  default: ({ target, ownRecord }: { target: { mode: string }; ownRecord?: boolean }) => (
+    <div data-testid="edit-modal" data-mode={target.mode} data-own={String(!!ownRecord)} />
+  ),
+}))
 vi.mock('@/components/reports/dmc/DarConflictPanel', () => ({
   default: ({ target }: { target: { view: { guardId: string; blocked: string | null }; canResolve: boolean; darHref: string | null } }) => (
     <div data-testid="conflict-panel" data-resolve={String(target.canResolve)} data-href={target.darHref ?? ''}>
@@ -301,6 +305,44 @@ describe('DtrPivotTable at a DAR-owned site', () => {
       expect(b.className).toMatch(/max-w-\[calc\(100vw-4rem\)\]/)
       // never a fixed viewport width: that widened the auto-layout table on desktop (ledger #55)
       expect(b.className).not.toMatch(/(^|\s)w-\[calc/)
+    }
+  })
+})
+
+// #3259 / #61: the grid decides which cell is the viewer's own record and tells the edit modal; the modal tests pass the flag directly.
+describe('DtrPivotTable own-record cells', () => {
+  const OWN = 'abcdef01-0000-4000-8000-00000000000a'
+  const OTHER = 'abcdef01-0000-4000-8000-00000000000b'
+  const ownProps = () => makeProps({}, {
+    isAdmin: false,
+    viewer: { userId: 'u2', isAdmin: false, saDetachmentIds: ['det-1'], ownEmployeeIds: [OWN] },
+    detachmentBlocks: [{
+      detachmentId: 'det-1', detachmentName: 'Branch A',
+      guards: [
+        { guardId: OWN, guardName: 'Own Guard', days: { [D1]: cell({ entryId: 'e-own' }) }, totalHours: 8 },
+        { guardId: OTHER, guardName: 'Colleague Guard', days: { [D1]: cell({ entryId: 'e-col' }) }, totalHours: 8 },
+      ],
+      totalHours: 16, authByDate: {}, primarySa: null, clientGuardPool: [{ id: 'p' }],
+    }],
+  })
+  const openModal = (name: string, col: number) => {
+    cleanup()
+    render(<DtrPivotTable {...(ownProps() as unknown as ComponentProps<typeof DtrPivotTable>)} />)
+    fireEvent.click(tdFor(name, col))
+    return screen.getByTestId('edit-modal')
+  }
+
+  // FAILS IF the grid stops passing ownRecord (the modal defaults to false and shows the forbidden forms on the SA's own cell).
+  it('flags the modal for the viewer\'s own manual entry and empty cell, and not for a colleague\'s', () => {
+    for (const [name, col, mode] of [['Own Guard', 1, 'edit'], ['Own Guard', 2, 'create']] as const) {
+      const m = openModal(name, col)
+      expect(m.dataset.mode).toBe(mode)
+      expect(m.dataset.own).toBe('true')
+    }
+    for (const [name, col, mode] of [['Colleague Guard', 1, 'edit'], ['Colleague Guard', 2, 'create']] as const) {
+      const m = openModal(name, col)
+      expect(m.dataset.mode).toBe(mode)
+      expect(m.dataset.own).toBe('false')
     }
   })
 })

@@ -75,6 +75,12 @@ describe('SoundoffCellCard on the viewer\'s own record', () => {
     cleanup()
     renderOwn(viewer(false, [OWN]), { ...own, confirmed: true })
     expect(screen.queryByRole('button', { name: 'Unconfirm' })).toBeNull()
+    // FAILS IF the pending End tab still offers a backfill the server refuses on the SA's own record (createGuardSoundoffAsSA).
+    cleanup()
+    renderOwn(viewer(false, [OWN]), { ...own, endSoundoff: null as never })
+    fireEvent.click(screen.getByRole('button', { name: /End of Duty/ }))
+    expect(screen.getByText(/End of Duty not yet submitted/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Create End of Duty/ })).toBeNull()
   })
 
   // FAILS IF the hiding is applied to everyone (an admin, or an SA on a colleague's cell, loses Confirm / Delete entry).
@@ -87,6 +93,10 @@ describe('SoundoffCellCard on the viewer\'s own record', () => {
     renderOwn(viewer(false, ['abcdef01-0000-4000-8000-00000000000b']))
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeInTheDocument()
     expect(screen.queryByText(/your own time record/)).toBeNull()
+    cleanup()
+    renderOwn(viewer(false, [OWN]), { ...own, guardId: 'abcdef01-0000-4000-8000-00000000000b', endSoundoff: null as never })
+    fireEvent.click(screen.getByRole('button', { name: /End of Duty/ }))
+    expect(screen.getByRole('button', { name: /Create End of Duty/ })).toBeInTheDocument()
   })
 })
 

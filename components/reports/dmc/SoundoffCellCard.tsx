@@ -275,9 +275,9 @@ export default function SoundoffCellCard({
   // decide which buttons render. When `viewer` isn't passed (legacy callers)
   // we permit the actions and let the server reject if needed.
   const isSAForThisDetachment = !!viewer && viewer.saDetachmentIds.includes(target.detachmentId)
-  const canCreate = !viewer || viewer.isAdmin || isSAForThisDetachment
   // #3259: the server refuses add / edit / confirm / unconfirm / delete on a DTR cell of the viewer's own employee record (a non-admin), so those buttons are not shown.
   const ownRecord = isOwnDtrCell(viewer, target.guardId)
+  const canCreate = (!viewer || viewer.isAdmin || isSAForThisDetachment) && !ownRecord
   function canMutate(s: SoundoffSummary): boolean {
     if (!viewer) return true
     if (viewer.isAdmin) return true

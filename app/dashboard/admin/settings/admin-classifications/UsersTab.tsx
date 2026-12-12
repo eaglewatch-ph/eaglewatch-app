@@ -142,7 +142,8 @@ export default function UsersTab({ users, canEdit, callerIsSuperAdmin, onMutated
         key={editing?.id ?? 'none'}
         user={editing}
         open={editing !== null}
-        onOpenChange={(o) => { if (!o) setEditing(null) }}
+        // Close only the account this sheet was rendered for: a late save success for A must not close the sheet now open for B (#9).
+        onOpenChange={(o) => { if (!o) { const shownId = editing?.id; setEditing((cur) => (cur?.id === shownId ? null : cur)) } }}
         canEdit={canEdit}
         callerIsSuperAdmin={callerIsSuperAdmin}
         onSaved={onMutated}

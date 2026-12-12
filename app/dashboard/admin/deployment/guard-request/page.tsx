@@ -416,8 +416,6 @@ export default async function GuardRequestPage({
         attachment_count:   attachments,
         submitted_by_name:  submitterName,
         submitted_by_admin: submitterAdmin,
-        edited_by_name:     null,
-        edited_by_is_admin: false,
         approval_snapshot:  approvalSnapshotOf(r),
       } satisfies GuardRequestQueueRow
     })

@@ -198,8 +198,6 @@ export async function loadRequestRecords(opts: {
       attachment_count:   attachments,
       submitted_by_name:  submitterId ? (userIdToName.get(submitterId) ?? '—') : '—',
       submitted_by_admin: submitterId ? adminUserIds.has(submitterId) : false,
-      edited_by_name:     null,
-      edited_by_is_admin: false,
       approval_snapshot:  approvalSnapshotOf(r),   // RAW columns ('' stays '', a null end_date stays null), unlike reason / end_date above
       // Portal-only fields (owner check + revise-payload pre-fill).
       filing_supervisor_id:      submitterId,

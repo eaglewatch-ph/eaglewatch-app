@@ -1003,12 +1003,16 @@ with `main` is resolved by its own session first; the queue changes nothing
 there.
 
 **`.claude/merge-queue-aware`** names the first `main` commit whose merge script
-knows the queue (84e3121d0, #1767). A branch made before it still runs the old
-`npm run merge`, which reads the queue's "queued" as "merged" and deletes the
-branch, so GitHub closes the PR (#1735, 2026-11-10). claude-pipeline (from
-ianjamila/claude-pipeline#242) reads the file from `main` through GitHub and
+knows the queue (4a82f1180, this repository's imported first commit; the sha
+lives in the file itself). In the original repository an older `npm run
+merge` read the queue's "queued" as "merged" and deleted the branch, so GitHub
+closed the PR (2026-11-10). Here a branch made from this repository's
+`main` already contains that commit, so that cannot happen. claude-pipeline
+(from ianjamila/claude-pipeline#242) reads the file from `main` through GitHub and
 refuses a queue-mode `P merge` whose branch does not contain that commit
-(`queue-branch-predates-switch`); a missing or unreadable file refuses too. The
+(`queue-branch-predates-switch`), which here means the branch lacks the imported
+first commit (for example, it was made from another history); a missing or
+unreadable file refuses too. The
 remedy is the catch-up above (`P update-branch` does it in queue mode). The file
 had to reach `main` before that pipeline version was installed.
 

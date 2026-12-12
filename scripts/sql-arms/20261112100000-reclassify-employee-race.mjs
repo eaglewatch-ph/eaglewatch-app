@@ -1,8 +1,8 @@
 // scripts/sql-arms/20261112100000-reclassify-employee-race.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
-// reclassify_employee (20261112100000): the CROSS-SESSION proofs. The functional proof (every transition, title rules, slots, history,
-// login roles, rollbacks, grants) is supabase/tests/reclassify_employee_atomic.test.sql; this spec holds what one session cannot show:
+// reclassify_employee, LIVE definition 20270124130000 (login profiles locked after the advisory lock, before the employee row; same 9-arg signature
+// as 20261112100000): the CROSS-SESSION proofs. The functional proof (every transition, title rules, slots, history, login roles, rollbacks, grants) is supabase/tests/reclassify_employee_atomic.test.sql; this spec holds what one session cannot show:
 // the ORDER of locks and the outcome of overlapping transactions on one employee, with store groups ENABLED (a client with
 // gapless_store_groups), because only then does the store-group advisory lock exist.
 //
@@ -12,7 +12,10 @@
 // The world is a minimal fixture with the REAL triggers that matter: the SA-uniqueness trigger (20260504120000),
 // store_groups_lock_first and its three bindings (20261005120000: detachments are not modelled, employees.employee_type and
 // detachment_supervisors are), the real history table (20260604140000), and the offboarding trigger body as on prod. The function under
-// test is the REAL migration text.
+// test is the REAL migration text: the ORIGINAL migration (20261112100000: operational_roles_for_employee_type and the direction CHECK widening it
+// creates besides the function) followed by the LIVE definition (20270124130000), which replaces the function. Every control mutates the LIVE text
+// only. A sql-arms spec may only readFileSync (scripts/lib/sql-arms-completeness.mjs fails closed on readdirSync), so the live file is named here:
+// when a later migration redefines the 9-arg reclassify_employee, re-point MIG_LIVE_FILE (the smoke arm fails if the loaded body lacks the #3153 profile lock).
 //
 //   1  LOCK ORDER. holder: holds the store-group advisory lock (a store-group operation), uncommitted; arm: the RPC, seen waiting on
 //      the ADVISORY lock; a third session proves the arm holds NO employee row lock (FOR UPDATE NOWAIT succeeds); commit -> the RPC
@@ -35,7 +38,15 @@
 //      CONTROL: with store groups off the same schedule has no cycle and nothing dies.
 import fs from 'node:fs'
 
-const MIG = fs.readFileSync('supabase/migrations/20261112100000_reclassify_employee_atomic.sql', 'utf8')
+const MIG_ORIG = fs.readFileSync('supabase/migrations/20261112100000_reclassify_employee_atomic.sql', 'utf8')
+const MIG_LIVE_FILE = 'supabase/migrations/20270124130000_reclassify_employee_profiles_lock_first.sql'
+const MIG_LIVE = fs.readFileSync(MIG_LIVE_FILE, 'utf8')
+if (!MIG_LIVE.includes('CREATE OR REPLACE FUNCTION public.reclassify_employee(\n  p_employee_id              uuid,') || !MIG_LIVE.includes('p_context_detachment_id    uuid   DEFAULT NULL\n)')) {
+  throw new Error(`${MIG_LIVE_FILE}: is not the 9-argument reclassify_employee definition`)
+}
+// the payload for the real arms and, with a mutated live text, for each control
+const payloadOf = (live) => `${MIG_ORIG}\n${live}`
+const MIG = payloadOf(MIG_LIVE)
 const HIST_MIG = fs.readFileSync('supabase/migrations/20260604140000_employee_classification_changes.sql', 'utf8')
 const SA_MIG = 'supabase/migrations/20260504120000_demand_section.sql'
 const SG_MIG = 'supabase/migrations/20261005120000_store_group_names_schema.sql'
@@ -59,20 +70,20 @@ function mutate(sql, re, to, what) {
   return sql.replace(re, () => to)
 }
 const LOCK_BLOCK = /  IF EXISTS \(SELECT 1 FROM public\.clients WHERE gapless_store_groups\) THEN\n    PERFORM pg_advisory_xact_lock\(hashtext\('store_group_renumber'\)\);\n  END IF;\n/
-const lockText = MIG.match(LOCK_BLOCK)?.[0]
+const lockText = MIG_LIVE.match(LOCK_BLOCK)?.[0]
 if (!lockText) throw new Error('the advisory lock block of the migration was not found')
 const BARRIER_KEY = 7112100001
 // control 1: the employee row first, the advisory lock after it (the order the repo contract forbids)
-const MIG_ROW_FIRST = mutate(mutate(MIG, LOCK_BLOCK, '', 'the early lock block'),
-  /  -- 2\. Expected-type compare-and-set/, `${lockText}\n  -- 2. Expected-type compare-and-set`, 'the compare-and-set anchor')
+const MIG_ROW_FIRST = payloadOf(mutate(mutate(MIG_LIVE, LOCK_BLOCK, '', 'the early lock block'),
+  /  -- 2\. Expected-type compare-and-set/, `${lockText}\n  -- 2. Expected-type compare-and-set`, 'the compare-and-set anchor'))
 // control 2: no stale check (the one-row UPDATE assertion is the only guard left)
-const MIG_NO_STALE = mutate(MIG, /IF v_emp\.employee_type IS DISTINCT FROM p_expected_type THEN/, 'IF false THEN', 'the stale check')
+const MIG_NO_STALE = payloadOf(mutate(MIG_LIVE, /IF v_emp\.employee_type IS DISTINCT FROM p_expected_type THEN/, 'IF false THEN', 'the stale check'))
 // control 4: the detachment locked FOR SHARE (self-compatible), as before R1-B1
-const MIG_DET_SHARE = mutate(MIG, /FROM public\.detachments d WHERE d\.id = p_detachment_id FOR NO KEY UPDATE;/, 'FROM public.detachments d WHERE d.id = p_detachment_id FOR SHARE;', 'the detachment row lock')
+const MIG_DET_SHARE = payloadOf(mutate(MIG_LIVE, /FROM public\.detachments d WHERE d\.id = p_detachment_id FOR NO KEY UPDATE;/, 'FROM public.detachments d WHERE d.id = p_detachment_id FOR SHARE;', 'the detachment row lock'))
 // control 3: no early advisory lock, and a barrier right after the row lock so the schedule can park the RPC there; the slot DML then
 // takes the lock late through store_groups_lock_sup, exactly like a writer that never took it first
-const MIG_LATE_LOCK = mutate(mutate(MIG, LOCK_BLOCK, '', 'the early lock block'),
-  /  -- 2\. Expected-type compare-and-set/, `  PERFORM pg_advisory_xact_lock(${BARRIER_KEY});\n  -- 2. Expected-type compare-and-set`, 'the barrier anchor')
+const MIG_LATE_LOCK = payloadOf(mutate(mutate(MIG_LIVE, LOCK_BLOCK, '', 'the early lock block'),
+  /  -- 2\. Expected-type compare-and-set/, `  PERFORM pg_advisory_xact_lock(${BARRIER_KEY});\n  -- 2. Expected-type compare-and-set`, 'the barrier anchor'))
 
 const CLIENT = 'c9c9c9c9-0000-4000-8000-000000000001'
 const D1 = 'd9d9d9d9-0000-4000-8000-000000000001'
@@ -320,6 +331,7 @@ export default {
     { name: 'SMOKE: the payload loads, the function exists with its grants, the direction CHECK allows lateral',
       check: `
 ${assert(`to_regprocedure('public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)') IS NOT NULL`, 'smoke: the function must exist')}
+${assert(`(SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)')) LIKE '%#3153%'`, 'smoke: the loaded body must be the live (profiles-first) definition')}
 ${assert(`NOT has_function_privilege('authenticated', 'public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)', 'EXECUTE') AND has_function_privilege('service_role', 'public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)', 'EXECUTE')`, 'smoke: service_role only')}
 INSERT INTO public.employees (id, employee_type) VALUES (fx.e(900), 'sa');
 INSERT INTO public.employee_classification_changes (employee_id, from_type, to_type, direction) VALUES (fx.e(900), 'sa', 'supervisor', 'lateral');`,

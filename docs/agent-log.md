@@ -19,3 +19,4 @@ full record.
 - 2026-12-12 · #37 · Day-off return proven after the middle request of a mixed chain is cancelled · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1105 runs (373 high)
 - 2026-12-12 · #47 · Access control: a slow save no longer closes the next account's sheet; steady import-preview test · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1105 runs (373 high)
 - 2026-12-12 · #43 · CI: run database, browser and unit tests on more machines at once · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1109 runs (374 high)
+- 2026-12-12 · #50 · AWOL resolved download: search and outcome apply before the 5,000-row cut · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1111 runs (374 high)

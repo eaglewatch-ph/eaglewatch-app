@@ -13,8 +13,8 @@ const dirs: string[] = []
 
 // startOutcomes: one entry per `supabase start` call, in order: null = succeeds, string = prints it and exits 1.
 // linuxReserved: when set, the run pretends to be Linux whose `sysctl -n` reports that reserved-ports value;
-// the sudo fake records what it is asked to write to sudo.log.
-function run(startOutcomes: (string | null)[], linuxReserved?: string) {
+// null = the `sysctl` read fails. The sudo fake records what it is asked to write to sudo.log.
+function run(startOutcomes: (string | null)[], linuxReserved?: string | null) {
   const dir = mkdtempSync(join(tmpdir(), 'supabase-start-'))
   dirs.push(dir)
   const calls = join(dir, 'calls.log')
@@ -22,7 +22,10 @@ function run(startOutcomes: (string | null)[], linuxReserved?: string) {
   writeFileSync(join(dir, 'sudo'), `#!/bin/sh\necho "$*" >> "${sudoLog}"\nexit 0\n`)
   if (linuxReserved !== undefined) {
     writeFileSync(join(dir, 'uname'), '#!/bin/sh\necho Linux\n')
-    writeFileSync(join(dir, 'sysctl'), `#!/bin/sh\necho "${linuxReserved}"\n`)
+    writeFileSync(
+      join(dir, 'sysctl'),
+      linuxReserved === null ? '#!/bin/sh\nexit 1\n' : `#!/bin/sh\necho "${linuxReserved}"\n`,
+    )
     chmodSync(join(dir, 'uname'), 0o755)
     chmodSync(join(dir, 'sysctl'), 0o755)
   }
@@ -80,5 +83,13 @@ describe('supabase-start.sh', () => {
     // A bare overwrite would drop 8080 and 9000-9010 and let the kernel hand them to clients again.
     const { sudoCalls } = run([null], '8080,9000-9010')
     expect(sudoCalls).toBe('-n sysctl -w net.ipv4.ip_local_reserved_ports=8080,9000-9010,55320-55329')
+  })
+
+  it('skips the reservation when the current list cannot be read, and still starts', () => {
+    // Treating a failed read as an empty list would overwrite every range the runner already reserves.
+    const { res, calls, sudoCalls } = run([null], null)
+    expect(sudoCalls).toBe('')
+    expect(res.status).toBe(0)
+    expect(calls).toEqual(['start -x studio'])
   })
 })

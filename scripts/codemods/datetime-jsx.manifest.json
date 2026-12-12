@@ -1,6 +1,6 @@
 {
   "base": "f6ce2e6afab17f7003c566946acb11556ffd94b5",
-  "count": 144,
+  "count": 142,
   "sites": [
     {
       "id": "app/(showcase)/dashboard/admin/showcase/preview/PublicPreviewPane.tsx:51:115",
@@ -237,20 +237,8 @@
       "opts": {}
     },
     {
-      "id": "app/dashboard/admin/deployment/guard-request/GuardRequestExpandedPanel.tsx:130:46",
-      "valueText": "row.updated_at!",
-      "preset": "medium",
-      "opts": {}
-    },
-    {
       "id": "app/dashboard/admin/deployment/guard-request/guard-request-config.tsx:221:60",
       "valueText": "r.filed_at",
-      "preset": "medium",
-      "opts": {}
-    },
-    {
-      "id": "app/dashboard/admin/deployment/guard-request/guard-request-config.tsx:230:62",
-      "valueText": "r.updated_at",
       "preset": "medium",
       "opts": {}
     },

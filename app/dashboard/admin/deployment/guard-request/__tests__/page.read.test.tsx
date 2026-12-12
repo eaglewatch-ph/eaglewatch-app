@@ -32,7 +32,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn() }),
 }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => ({}) }))
-vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canEditSection: () => true }))
+vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canEditSection: () => true, canViewSection: () => false }))
 vi.mock('@/lib/queue-views/page-defaults', () => ({ resolvePageDefaultRedirect: async () => null }))
 vi.mock('../CalendarBranch', () => ({ default: () => <div>calendar</div> }))
 vi.mock('../GuardRequestHeadingActions', () => ({ GuardRequestNewButton: () => <button>New Request</button>, GuardRequestExportButton: () => <button>Export</button> }))

@@ -6,7 +6,7 @@ import { toast } from '@/__tests__/helpers/sonner-mock'
 
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 
-import { RequestMenu } from '../GuardRequestRowActions'
+import { RequestMainAction, RequestMenu } from '../GuardRequestRowActions'
 
 const API = { busyAction: () => undefined, locked: () => false, onAct: vi.fn() }
 
@@ -27,5 +27,18 @@ describe('RequestMenu copy', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: /copy details/i }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Copy failed. Your browser may not allow clipboard access.'))
     expect(alertSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('a pending transfer row', () => {
+  // Failure caught: the main button read Approve, but approveRequest refuses a transfer without a destination, so the click could never succeed.
+  it('offers Open request as its main action and no Approve anywhere (the menu included)', async () => {
+    const transfer = { ...ROW, request_type: 'transfer' }
+    render(<><RequestMainAction row={transfer as never} canEdit api={API} /><RequestMenu row={transfer as never} canEdit api={API} /></>)
+    expect(screen.getByRole('link', { name: 'Open request of Juan Dela Cruz' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Action ··· for Juan Dela Cruz' }), { key: 'Enter' })
+    await screen.findByRole('menuitem', { name: 'Cancel' })
+    expect(screen.queryByRole('menuitem', { name: 'Approve' })).toBeNull()
   })
 })

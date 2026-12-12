@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   refresh: vi.fn(),
   approve: vi.fn(),
   cancel: vi.fn(),
+  unapprove: vi.fn(),
   reassign: vi.fn(),
   bulk: vi.fn(),
 }))
@@ -34,7 +35,7 @@ vi.mock('../actions', () => ({
   flagRequest: vi.fn(), unflagRequest: vi.fn(),
   bulkTransitionRequests: (...a: unknown[]) => h.bulk(...a),
 }))
-vi.mock('@/lib/guard-requests/actions', () => ({ cancelRequest: (...a: unknown[]) => h.cancel(...a), unapproveRequest: vi.fn() }))
+vi.mock('@/lib/guard-requests/actions', () => ({ cancelRequest: (...a: unknown[]) => h.cancel(...a), unapproveRequest: (...a: unknown[]) => h.unapprove(...a) }))
 vi.mock('@/lib/guard-requests/revert-reassign-actions', () => ({ revertRequestAndReassign: (...a: unknown[]) => h.reassign(...a) }))
 // The real pickers load detachments; this one just reports a pick ("Reassign to an open store" / the filter).
 vi.mock('@/components/pickers/DetachmentPicker', () => ({
@@ -53,11 +54,12 @@ const ROW = {
   edited_by_name: null, edited_by_is_admin: false, approval_snapshot: { start_date: '2030-01-01', end_date: null, reason: null },
 }
 
-function mount(n = 1) {
-  const rows = Array.from({ length: n }, (_, i) => ({ ...ROW, id: `r${i + 1}` }))
+const SECTION_OF = { pending: 0, flagged: 1, approved: 2 } as const
+function mount(n = 1, status: keyof typeof SECTION_OF = 'pending') {
+  const rows = Array.from({ length: n }, (_, i) => ({ ...ROW, id: `r${i + 1}`, status }))
   return render(
     <GuardRequestClient
-      sections={[{ taxonomy: REQUEST_STATUS_TAXONOMY[0], rows: rows as never[], totalRows: n, page: 1, perPage: 10 }]}
+      sections={[{ taxonomy: REQUEST_STATUS_TAXONOMY[SECTION_OF[status]], rows: rows as never[], totalRows: n, page: 1, perPage: 10 }]}
       metrics={[]} initialQ="" initialType={null} initialDetachment={null} perPage={10} sortRaw={null} canEdit
     />,
   )
@@ -65,7 +67,7 @@ function mount(n = 1) {
 
 let ping: ReturnType<typeof stubPing>
 beforeEach(() => {
-  h.refresh.mockReset(); h.approve.mockReset(); h.bulk.mockReset(); h.cancel.mockReset(); h.reassign.mockReset(); vi.clearAllMocks()
+  h.refresh.mockReset(); h.approve.mockReset(); h.bulk.mockReset(); h.cancel.mockReset(); h.unapprove.mockReset(); h.reassign.mockReset(); vi.clearAllMocks()
   ping = stubPing()
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
@@ -197,6 +199,26 @@ describe('GuardRequestClient "Action ···" menu', () => {
   })
 })
 
+describe('GuardRequestClient approved row: Return to Pending', () => {
+  // Failure caught: without the question, one click on an approved row rolled back a started movement with no warning.
+  it('asks first with the rollback warning, then calls unapproveRequest once; dismissing calls nothing', async () => {
+    h.unapprove.mockResolvedValue({ ok: true, data: { id: 'r1', rolledBack: true } })
+    mount(1, 'approved')
+    await pickFromMenu('Return to Pending')
+    const dlg = await dialog()
+    expect(dlg.textContent).toContain('started the movement') // the rollback warning of the approved case
+    expect(h.unapprove).not.toHaveBeenCalled()
+    fireEvent.click(await dialogBtn('Cancel'))
+    expect(h.unapprove).not.toHaveBeenCalled()
+    await pickFromMenu('Return to Pending')
+    await dialog()
+    fireEvent.click(await dialogBtn('Return to Pending'))
+    await waitFor(() => expect(h.unapprove).toHaveBeenCalledTimes(1))
+    expect(h.unapprove).toHaveBeenCalledWith(expect.objectContaining({ request_id: 'r1', reason: null }))
+    await expectRefreshed(h.refresh, 1)
+  })
+})
+
 describe('GuardRequestClient bulk actions', () => {
   // The four bar buttons: Approve runs at once; the others ask first in the page's own dialog (Send back needs a reason).
   // [bar label, dialog confirm button (null = no question), failure verb, breadcrumb name]
@@ -221,7 +243,7 @@ describe('GuardRequestClient bulk actions', () => {
     else fireEvent.click(screen.getByRole('checkbox', { name: `Select all ${n} on this page in Pending` }))
     fireEvent.click(await screen.findByRole('button', { name: label }))
     const confirm = BULK.find((b) => b[0] === label)![1]
-    if (confirm) await answer(confirm)
+    if (confirm) await answer(confirm === 'Cancel request' && n > 1 ? 'Cancel requests' : confirm)
   }
 
   it.each(LABELS)('%s ok: refreshes once through the probe', async (label) => {
@@ -251,6 +273,35 @@ describe('GuardRequestClient bulk actions', () => {
     await answer(confirm!)
     await waitFor(() => expect(h.bulk).toHaveBeenCalledTimes(1))
     expect(h.bulk).toHaveBeenCalledWith(expect.objectContaining({ reason: 'because' }))
+  })
+
+  // Failure caught: a ticked request approved on its own stayed in the selection, so the next bulk run carried it (and, once cancelled on its own,
+  // turned every later bulk run into a partial failure).
+  it('a ticked row whose own action is running leaves the selection: the next bulk run does not carry it', async () => {
+    h.approve.mockReturnValue(new Promise(() => {})) // its write stays in flight
+    h.bulk.mockResolvedValue({ ok: true, results: [{ ok: true }] })
+    mount(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all 2 on this page in Pending' }))
+    fireEvent.click(approveBtn())
+    await waitFor(() => expect(h.approve).toHaveBeenCalledTimes(1))
+    const own = h.approve.mock.calls[0][0].request_id as string
+    fireEvent.click(await screen.findByRole('button', { name: 'Send back for changes' }))
+    await answer('Send back for changes')
+    await waitFor(() => expect(h.bulk).toHaveBeenCalledTimes(1))
+    expect(h.bulk.mock.calls[0][0].ids).toEqual([own === 'r1' ? 'r2' : 'r1'])
+  })
+
+  // Failure caught: the bulk Cancel dialog never mentioned the rollback of an approved request and spoke of "this request" while acting on several.
+  it('a bulk cancel with an approved row carries the rollback wording; several rows word it in the plural', async () => {
+    mount(3, 'approved')
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all 3 on this page in Approved' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    const dlg = await dialog()
+    expect(dlg.textContent).toContain('Cancel 3 requests')
+    expect(dlg.textContent).toContain('undo the approval')
+    expect(within(dlg).getByRole('button', { name: 'Cancel requests' })).toBeTruthy()
   })
 
   it('dismissing the question runs nothing and refreshes nothing', async () => {

@@ -33,6 +33,7 @@ import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { requireSupervisorOrAdmin, assertDetachmentAccess } from '@/lib/auth'
+import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { fanOutNotifications } from './notifications'
 import {
   transitionStatus, reviseInPlace, requestWriteFailureMessage, voteWriteFailure, ALREADY_MOVED_MESSAGE, REQUEST_CHANGED_MESSAGE, REQUEST_BUSY_MESSAGE, VOTE_READ_FAILED_MESSAGE,
@@ -322,6 +323,12 @@ export async function cancelRequest(input: {
   // Role gate first: throws on forbidden, redirects on no user. Gives us
   // the caller's roles so we can do the owner-or-admin check below.
   const access = await requireSupervisorOrAdmin()
+  // Admin path only: the role gate above proves the role, the classification axis narrows an admin to Deployment editors (a read-only admin is
+  // refused before any read or write). The filing supervisor's own cancel (non-admin) skips it.
+  if (access.isAdmin) {
+    const sectionGate = await requireSectionEdit('deployment')
+    if (!sectionGate.ok) return { ok: false, error: sectionGate.error }
+  }
   if (input.expectedMovementId != null && !isUuid(input.expectedMovementId)) return { ok: false, error: INVALID_EXPECTED_MOVEMENT_MESSAGE }
   if (input.expectedRestoreDetachmentId != null && !isUuid(input.expectedRestoreDetachmentId)) return { ok: false, error: INVALID_EXPECTED_MOVEMENT_MESSAGE }   // R2-B3: a runtime argument, never trusted to be a string
   if (isConfirmationRetry(input) && input.expectedMovementId == null) return { ok: false, error: REQUEST_CHANGED_MESSAGE }   // R5-B1
@@ -697,6 +704,9 @@ export async function unapproveRequest(input: {
   if (!access.isAdmin) {
     return { ok: false, error: 'Only an admin can undo an approval' }
   }
+  // The classification axis on top of the role: an admin whose classification is read-only for Deployment cannot undo an approval.
+  const sectionGate = await requireSectionEdit('deployment')
+  if (!sectionGate.ok) return { ok: false, error: sectionGate.error }
   if (input.expectedMovementId != null && !isUuid(input.expectedMovementId)) return { ok: false, error: INVALID_EXPECTED_MOVEMENT_MESSAGE }
   if (input.expectedRestoreDetachmentId != null && !isUuid(input.expectedRestoreDetachmentId)) return { ok: false, error: INVALID_EXPECTED_MOVEMENT_MESSAGE }   // R2-B3: a runtime argument, never trusted to be a string
   if (isConfirmationRetry(input) && input.expectedMovementId == null) return { ok: false, error: REQUEST_CHANGED_MESSAGE }   // R5-B1

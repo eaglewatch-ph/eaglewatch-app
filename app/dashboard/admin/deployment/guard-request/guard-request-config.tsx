@@ -20,7 +20,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { RowTick } from '@/components/admin/list/bulk'
-import { sortHead, type SortOpts } from '../accessibility/accessibility-columns'
+import { GuardName, sortHead, type NameLinkOpts, type SortOpts } from '../accessibility/accessibility-columns'
 import { RequestMainAction, RequestMenu, type RequestActionsApi } from './GuardRequestRowActions'
 
 // Derive the status union from an explicit const array so TS can prove
@@ -96,7 +96,7 @@ export const REQUEST_TRANSITIONS_WITH_OPTIONAL_REASON = new Set<string>(['cancel
 // tagged ones and puts the rest in Details. Imported only by GuardRequestClient, so the render functions never cross an RSC boundary.
 
 /** What the columns need from the page: who may edit, the select mode, the open Details and the row actions (the page owns every call and dialog). */
-export type GuardRequestColumnOpts = SortOpts & {
+export type GuardRequestColumnOpts = SortOpts & NameLinkOpts & {
   canEdit: boolean
   /** Select mode: a tick column on the table, a tick in front of the name on the phone (rows of a selectable status only). */
   bulk: boolean
@@ -167,16 +167,14 @@ export function guardRequestColumnsFor(o: GuardRequestColumnOpts): RTColumn<Guar
                 {r.guard_position && <span>{r.guard_position}</span>}
               </div>
             )}
-            <Link href={`/dashboard/admin/human-resources/employees/${r.guard_id}`} className={cn(TAP_MD, 'block break-words text-sm font-medium text-link hover:underline')}>
-              {r.guard_full_name}
-            </Link>
+            <GuardName name={r.guard_full_name} employeeId={r.guard_id} canView={o.canViewEmployees} className="block break-words text-sm font-medium" />
           </div>
         </div>
       ),
       cardRender: (r) => (
         <span className="inline-flex flex-wrap items-center gap-2">
           {o.bulk && requestTicks(r) && <RowTick id={r.id} kind={r.request_type} label={requestTickLabel(r)} />}
-          <Link href={`/dashboard/admin/human-resources/employees/${r.guard_id}`} className={cn(TAP_MD, 'inline-flex items-center md:inline text-link hover:underline')}>{r.guard_full_name}</Link>
+          <GuardName name={r.guard_full_name} employeeId={r.guard_id} canView={o.canViewEmployees} />
         </span>
       ),
     },

@@ -29,7 +29,7 @@ import type { ReactNode } from 'react'
 import { redirect } from 'next/navigation'
 import { headers } from 'next/headers'
 import { requireAdmin } from '@/lib/auth'
-import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import { createClient } from '@/lib/supabase/server'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { tokenizeEmployeeSearch } from '@/lib/employee-search-tokens'
@@ -136,7 +136,10 @@ export default async function GuardRequestPage({
   // means every viewer here is an admin, so canEditSection is the right
   // narrowing (no non-admin pass-through case to preserve). Mirrors
   // guard-movement/tracker/page.tsx.
-  const canEdit = canEditSection(await getAdminAccess(), 'deployment')
+  const access = await getAdminAccess()
+  const canEdit = canEditSection(access, 'deployment')
+  // The guard's name links to the HR profile only for a viewer who can open it (a deployment-only admin would just bounce).
+  const canViewEmployees = canViewSection(access, 'human-resources')
 
   const sp = await searchParams
 
@@ -453,6 +456,7 @@ export default async function GuardRequestPage({
         perPage={perPage}
         sortRaw={sp.sort ?? null}
         canEdit={canEdit}
+        canViewEmployees={canViewEmployees}
       />
     </div>,
   )

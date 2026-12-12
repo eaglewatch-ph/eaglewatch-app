@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import BulkSelectToggle from '@/components/admin/queue-page/BulkSelectToggle'
-import { BulkSelectionProvider } from '@/components/admin/queue-page/BulkSelectionContext'
+import { BulkSelectionProvider, useBulkSelection } from '@/components/admin/queue-page/BulkSelectionContext'
 import PaginationFooter from '@/components/admin/queue-page/PaginationFooter'
 import SLAMetricStrip from '@/components/admin/queue-page/SLAMetricStrip'
 import { bulkSelectionIds, type BulkResult, type BulkSelection } from '@/components/admin/queue-page/bulk-selection'
@@ -86,31 +86,51 @@ type Props = {
   /** Whether the viewer can edit the deployment section (classification axis). Computed once in page.tsx via canEditSection — never re-derived here.
    *  Optional + defaulted false so a missing prop fails closed. */
   canEdit?: boolean
+  /** Whether the viewer can open the HR profile (the guard's name links there only then). Optional + defaulted false: a missing prop shows plain names. */
+  canViewEmployees?: boolean
 }
 
-/** The words of the reason question per transition: title, what it does, the confirm button, and whether the reason is required. */
-function askCopy(to: Target, from: string): { title: string; description: string; confirm: string; required: boolean; destructive: boolean; noun: string } {
+/** The words of the reason question per transition: title, what it does, the confirm button, and whether the reason is required.
+ *  `from` is the status the request(s) leave (a bulk cancel passes 'approved' when any ticked row is approved); `count` > 1 words it for several;
+ *  `bulk` = asked from the bulk bar, whose Return to Pending reaches flagged requests only. */
+function askCopy(to: Target, from: string, count = 1, bulk = false): { title: string; description: string; confirm: string; required: boolean; destructive: boolean; noun: string } {
+  const many = count > 1
+  const titled = (base: string) => (many ? `${base}: ${count} requests` : base)
   if (to === 'flagged') {
-    return { title: 'Send back for changes', description: 'The supervisor who filed it sees your reason and can fix the request and send it again.', confirm: 'Send back for changes', required: true, destructive: false, noun: 'Reason (the supervisor sees this)' }
+    return { title: titled('Send back for changes'), description: 'The supervisor who filed it sees your reason and can fix the request and send it again.', confirm: 'Send back for changes', required: true, destructive: false, noun: 'Reason (the supervisor sees this)' }
   }
   if (to === 'cancelled') {
+    const undo = 'the guard goes back on duty, or keeps a status or store set after this request (a still-approved day-off or vacation that covers today, a newer transfer, or a later Movements-page entry). If the start date has passed, the started movement record will be deleted.'
     return {
-      title: 'Cancel this request', required: false, destructive: true, noun: 'Reason (optional)', confirm: 'Cancel request',
+      title: many ? `Cancel ${count} requests` : 'Cancel this request', required: false, destructive: true, noun: 'Reason (optional)', confirm: many ? 'Cancel requests' : 'Cancel request',
       description: from === 'approved'
-        ? 'This will undo the approval; the guard goes back on duty, or keeps a status or store set after this request (a still-approved day-off or vacation that covers today, a newer transfer, or a later Movements-page entry). If the start date has passed, the started movement record will be deleted.'
-        : 'The request is closed and cannot be reopened.',
+        ? (many ? `This will undo the approval of every approved request selected; for each, ${undo} The others are closed and cannot be reopened.` : `This will undo the approval; ${undo}`)
+        : (many ? 'The requests are closed and cannot be reopened.' : 'The request is closed and cannot be reopened.'),
     }
   }
   return {
-    title: 'Return to Pending', required: false, destructive: false, noun: 'Reason (optional)', confirm: 'Return to Pending',
+    title: titled('Return to Pending'), required: false, destructive: false, noun: 'Reason (optional)', confirm: 'Return to Pending',
     description: from === 'approved'
       ? "This will undo your approval and put the request back in the queue for review. If the overnight job has started the movement, it'll be deleted and the guard goes back on duty, or keeps a status or store set after this request (a still-approved day-off or vacation that covers today, a newer transfer, or a later Movements-page entry). Use this if you approved by mistake."
-      : 'Puts the request back in the queue for review without waiting for the supervisor to send it again.',
+      : bulk
+        ? 'Puts the flagged requests back in the queue for review without waiting for the supervisor to send them again. Flagged requests only: any other selected request will show as failed.'
+        : 'Puts the request back in the queue for review without waiting for the supervisor to send it again.',
   }
 }
 
 /** One open reason question: a row's, or the bulk bar's. `done` tells a close after Confirm from a dismissal. */
-type Ask = { to: Target; from: string; count: number; done: { v: boolean }; go: (reason?: string) => void; dismiss: () => void }
+type Ask = { to: Target; from: string; count: number; bulk: boolean; done: { v: boolean }; go: (reason?: string) => void; dismiss: () => void }
+
+/** A row whose own write is running leaves the bulk selection, and a tick put on it meanwhile is dropped again: a stale tick would ride along in a
+ *  later bulk run (a request already cancelled on its own turns the whole run into a partial failure). Lives inside the selection provider. */
+function DropBusyFromSelection({ busy }: { busy: Record<string, string> }) {
+  const { selected, setMany } = useBulkSelection()
+  useEffect(() => {
+    const stale = Object.keys(busy).filter((id) => Object.hasOwn(selected, id))
+    if (stale.length > 0) setMany(stale.map((id) => ({ id, kind: '' })), false)
+  }, [busy, selected, setMany])
+  return null
+}
 
 export default function GuardRequestClient(props: Props) {
   const canEdit = props.canEdit ?? false
@@ -149,6 +169,8 @@ export default function GuardRequestClient(props: Props) {
     for (const s of sections) for (const r of s.rows) m.set(r.id, r.approval_snapshot)
     return m
   }, [sections])
+  // Each row's status, to word a bulk cancel (an approved row carries the rollback warning).
+  const statusById = useMemo(() => new Map(sections.flatMap((s) => s.rows.map((r) => [r.id, r.status] as const))), [sections])
   const approvalSnapshotsRef = useRef(approvalSnapshots)
   useEffect(() => { approvalSnapshotsRef.current = approvalSnapshots }, [approvalSnapshots])
 
@@ -239,7 +261,7 @@ export default function GuardRequestClient(props: Props) {
       const go = (reason?: string) => { void run(row.id, to, () => transition(row.id, from, to, reason)) }
       if (to === 'flagged' || to === 'cancelled' || (to === 'pending' && from === 'approved')) {
         setReasonText('')
-        setAsk({ to, from, count: 1, done: { v: false }, go, dismiss: () => {} })
+        setAsk({ to, from, count: 1, bulk: false, done: { v: false }, go, dismiss: () => {} })
         return
       }
       go()
@@ -280,14 +302,15 @@ export default function GuardRequestClient(props: Props) {
   /** The bar waits here until the staff member answers the page's own reason dialog; dismissing it runs nothing and keeps the selection. */
   const askThenBulk = useCallback((name: string, verb: string, done: string, to: Target) => (selection: BulkSelection) =>
     new Promise<BulkResult>((resolve) => {
-      const count = (bulkSelectionIds(selection) ?? []).length
+      const ids = bulkSelectionIds(selection) ?? []
+      const anyApproved = ids.some((id) => statusById.get(id) === 'approved')
       setReasonText('')
       setAsk({
-        to, from: to === 'pending' ? 'flagged' : 'pending', count, done: { v: false },
+        to, from: to === 'pending' ? 'flagged' : anyApproved ? 'approved' : 'pending', count: ids.length, bulk: true, done: { v: false },
         go: (reason) => { void bulkRun(name, verb, done, to, selection, reason).then(resolve) },
         dismiss: () => resolve({ ok: true, applied: 0, cancelled: true }),
       })
-    }), [bulkRun])
+    }), [bulkRun, statusById])
 
   const bulkActions = canEdit ? [
     {
@@ -300,9 +323,9 @@ export default function GuardRequestClient(props: Props) {
     { label: requestTransitionLabel('pending'), tone: 'neutral' as const, customConfirm: true, onBulk: askThenBulk('unflag', 'Bulk return to Pending', 'returned to Pending', 'pending') },
   ] : []
 
-  const columns = guardRequestColumnsFor({ sort, onSort, canEdit, bulk: bulkMode && canEdit, expanded, onToggle, actions })
+  const columns = guardRequestColumnsFor({ sort, onSort, canEdit, canViewEmployees: props.canViewEmployees ?? false, bulk: bulkMode && canEdit, expanded, onToggle, actions })
   const filtersActive = Boolean(props.initialQ || props.initialType || props.initialDetachment)
-  const copy = ask ? askCopy(ask.to, ask.from) : null
+  const copy = ask ? askCopy(ask.to, ask.from, ask.count, ask.bulk) : null
   const closeAsk = () => { if (ask && !ask.done.v) ask.dismiss(); setAsk(null) }
 
   return (
@@ -371,11 +394,12 @@ export default function GuardRequestClient(props: Props) {
           </SectionPanel>
         ))}
       </div>
+      <DropBusyFromSelection busy={busy} />
       <BulkBar actions={bulkActions} />
       <ConfirmActionDialog
         open={ask !== null}
         onOpenChange={(open) => { if (!open) closeAsk() }}
-        title={copy ? (ask!.count > 1 ? `${copy.title}: ${ask!.count} requests` : copy.title) : ''}
+        title={copy?.title ?? ''}
         description={copy?.description ?? ''}
         confirmLabel={copy?.confirm ?? 'Confirm'}
         confirmVariant={copy?.destructive ? 'destructive' : 'default'}

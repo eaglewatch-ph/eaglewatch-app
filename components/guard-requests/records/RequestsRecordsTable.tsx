@@ -254,18 +254,6 @@ export default function RequestsRecordsTable({
                                   <RolePill name={r.submitted_by_name} isAdmin={!!r.submitted_by_admin} />
                                 </div>
                               </div>
-                              {r.updated_at && r.updated_at !== r.filed_at && (
-                                <div className="pt-1.5 border-t border-gray-100">
-                                  <div className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Edited</div>
-                                  <div className="leading-tight whitespace-nowrap"><PhtDateTime value={r.updated_at} preset="medium" /></div>
-                                  {r.edited_by_name && (
-                                    <div className="flex items-center gap-1.5 mt-0.5">
-                                      <span className="text-[11px] text-gray-600 line-clamp-1">{r.edited_by_name}</span>
-                                      <RolePill name={r.edited_by_name} isAdmin={!!r.edited_by_is_admin} />
-                                    </div>
-                                  )}
-                                </div>
-                              )}
                             </div>
                           </td>
 

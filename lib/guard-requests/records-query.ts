@@ -192,7 +192,7 @@ export async function loadRequestRecords(opts: {
       start_date:         String(r.start_date),
       end_date:           r.end_date ? String(r.end_date) : null,
       filed_at:           String(r.filed_at),
-      updated_at:         r.created_at && r.created_at !== r.filed_at ? String(r.created_at) : null,
+      updated_at:         null,   // no edit time here: created_at is the insert time, not an edit (issue #55)
       reason:             r.reason ? String(r.reason) : null,
       admin_note:         r.admin_note ? String(r.admin_note) : null,
       attachment_count:   attachments,

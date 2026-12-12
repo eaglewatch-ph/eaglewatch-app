@@ -55,7 +55,7 @@ function repoRoot(names, plan) {
 
 /**
  * One shard's Vitest JSON (`--reporter=json`) -> per-file outcomes, or a reason string when it is not usable.
- * @returns {{ files: { name: string, failed: boolean, collectionFailure: boolean, executedPass: boolean }[], ciOutcome: string | null } | string} ciOutcome: the shard's own
+ * @returns {{ files: { name: string, failed: boolean, collectionFailure: boolean, executedPass: boolean, failedIds: string[], passedIds: string[] }[], ciOutcome: string | null } | string} ciOutcome: the shard's own
  *   `Run unit tests` step outcome as the workflow recorded it ('success' | 'failure'), null when absent
  */
 export function parseVitestJson(input) {
@@ -75,7 +75,12 @@ export function parseVitestJson(input) {
     const failedTest = asserts.some((a) => a?.status === 'failed')
     const failed = r.status === 'failed' || failedTest
     const executedPass = r.status === 'passed' && !failed && asserts.some((a) => a?.status === 'passed')
-    files.push({ name: r.name, failed, collectionFailure: r.status === 'failed' && asserts.length === 0, executedPass })
+    // a test's identity inside its file: the full title, else ancestors + title
+    const id = (a) => (typeof a?.fullName === 'string' ? a.fullName : [...(Array.isArray(a?.ancestorTitles) ? a.ancestorTitles : []), a?.title ?? ''].join(' '))
+    files.push({
+      name: r.name, failed, collectionFailure: r.status === 'failed' && asserts.length === 0, executedPass,
+      failedIds: asserts.filter((a) => a?.status === 'failed').map(id), passedIds: asserts.filter((a) => a?.status === 'passed').map(id),
+    })
   }
   return { files, ciOutcome: typeof json.ciOutcome === 'string' ? json.ciOutcome : null }
 }
@@ -161,6 +166,10 @@ export function comparePair({ plan, shards, runId, attempt, later = [], shardCou
   // Any later attempt that READABLY and genuinely passed a file makes its failure a flake (order-independent: a later failure does not undo it, so the
   // same artifacts give the same verdict read in one night or across two, and mergePairs can stay one-way). A pass needs a shard whose own step outcome
   // is recorded and consistent (a red shard with no failed row proves nothing), and a row that is 'passed' with at least one passed assertion and none failed.
+  // A file is flaky only if EVERY test that failed in the original run passed on the rerun: a rerun that skipped or dropped the failed test and passed a
+  // sibling proves nothing about it, so the file stays a miss. (A failed file with no failed test row, e.g. an afterAll error, falls back to the file-level pass.)
+  const failedIdsOf = new Map()
+  for (const f of files) if (f.failed) failedIdsOf.set(rel(f.name), new Set([...(failedIdsOf.get(rel(f.name)) ?? []), ...f.failedIds]))
   const laterPassed = new Set()
   for (const l of later) {
     for (let s = 1; s <= shardCount; s++) {
@@ -168,7 +177,9 @@ export function comparePair({ plan, shards, runId, attempt, later = [], shardCou
       const parsed = parseVitestJson(l.shards[s])
       if (typeof parsed === 'string') continue
       if (parsed.ciOutcome !== 'success' && !(parsed.ciOutcome === 'failure' && parsed.files.some((f) => f.failed))) continue
-      for (const f of parsed.files) if (f.executedPass) laterPassed.add(rel(f.name))
+      for (const f of parsed.files) {
+        if (f.executedPass && [...(failedIdsOf.get(rel(f.name)) ?? [])].every((id) => f.passedIds.includes(id))) laterPassed.add(rel(f.name))
+      }
     }
   }
   const flaky = failedUnplanned.filter((t) => laterPassed.has(t))

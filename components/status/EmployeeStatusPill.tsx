@@ -1,13 +1,15 @@
 import type { ReactNode } from 'react'
 import { STATUS_LABELS } from '@/lib/employees'
-import { statusPillColors, statusPillDefinition } from '@/lib/status-pill-colors'
+import { statusPillDefinition } from '@/lib/status-pill-colors'
+import { employeeStatusTone } from '@/lib/employee-status-tone'
+import { STATUS_TONE_CLASS, toneIcon } from '@/components/ui/status-chip'
+import { cn } from '@/lib/utils'
 
-// The one soft status pill used everywhere an employee status or movement type
-// is shown as a badge: a light tinted background, an 8px colour dot, muted text.
-// Replaces the old MovementChip (loud uppercase), roster StatusBadge (full-width
-// saturated block), the masterlist StatusPill, and statusPillClass.
+// The one status badge used everywhere an employee status or movement type is
+// shown: the StatusChip look (one of five tones + an icon, so it never rests on
+// colour alone) with the pill's own sizes, block / button / flag / wrap options.
 //
-// Colours come from `lib/status-pill-colors.ts` — never pass a colour in.
+// Tones come from `lib/employee-status-tone.ts` — never pass a colour in.
 // Labels default to STATUS_LABELS; callers that need a movement-specific or
 // compound label (e.g. "AWOL Unverified – From Sick Leave") pass `label`.
 
@@ -49,7 +51,8 @@ export default function EmployeeStatusPill({
   noticeSequence,
   children,
 }: EmployeeStatusPillProps) {
-  const colors = statusPillColors(status)
+  const tone = employeeStatusTone(status)
+  const Icon = toneIcon(tone, undefined)
   const ORDINAL = ['', '1st', '2nd', '3rd', '4th'] as const
   const baseText = label ?? defaultLabel(status)
   const text = (status === 'awol_notice_sent' && noticeSequence && noticeSequence >= 1 && noticeSequence <= 4)
@@ -68,10 +71,10 @@ export default function EmployeeStatusPill({
 
   const pill = (
     <span
-      className={`${layout} items-center gap-1.5 rounded-full font-medium ${wrapCls} ${sizeCls} ${colors.bg} ${colors.text}`}
+      className={cn(layout, 'items-center gap-1 rounded-full font-medium', wrapCls, sizeCls, STATUS_TONE_CLASS[tone])}
       title={tooltip}
     >
-      <span className={`w-2 h-2 rounded-full flex-shrink-0 ${colors.dot}`} aria-hidden="true" />
+      {Icon && <Icon className={size === 'md' ? 'size-3.5 shrink-0' : 'size-3 shrink-0'} aria-hidden="true" />}
       {text}
       {children}
     </span>

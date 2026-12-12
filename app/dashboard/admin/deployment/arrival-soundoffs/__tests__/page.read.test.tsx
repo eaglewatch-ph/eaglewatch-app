@@ -12,10 +12,11 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/dashboard/admin/deployment/arrival-soundoffs',
 }))
 vi.mock('@/lib/deployment-soundoff/enabled', () => ({ isArrivalSoundoffGloballyEnabled: () => true }))
-vi.mock('@/lib/deployment-soundoff/read', () => ({
-  getArrivalObligations: async () => {
+vi.mock('@/lib/deployment-soundoff/read', async (importActual) => ({
+  ...(await importActual<typeof import('@/lib/deployment-soundoff/read')>()),
+  loadArrivalObligations: async () => {
     if (m.fail) throw new Error('Arrival obligations read failed (settings)')
-    return { rows: [], total: 0 }
+    return []
   },
 }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canEditSection: () => true }))

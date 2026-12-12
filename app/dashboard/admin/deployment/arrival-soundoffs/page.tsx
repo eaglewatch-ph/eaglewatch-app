@@ -7,7 +7,7 @@
 //   - View-gated by requireAdminSection('deployment') in layout.tsx (and the
 //     parent deployment layout).
 //   - URL-driven filters (status / detachment / from / to / page).
-//   - getArrivalObligations({ detachmentIds: null }) = all enabled detachments.
+//   - loadArrivalObligations({ detachmentIds: null }) = all enabled detachments, derived once for tiles + list.
 //
 // Implementation choice: a DEDICATED server-rendered table + a thin client
 // action island (ArrivalSoundoffsClient) rather than QueuePageShell. The shell
@@ -30,7 +30,7 @@ import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { Button } from '@/components/ui/button'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import Link from 'next/link'
-import { getArrivalObligations, type ArrivalObligationRow } from '@/lib/deployment-soundoff/read'
+import { loadArrivalObligations, countArrivalStates, selectArrivalObligations, type ArrivalObligationRow } from '@/lib/deployment-soundoff/read'
 import { isArrivalSoundoffGloballyEnabled } from '@/lib/deployment-soundoff/enabled'
 import { resolveArrivalStatusFilter, resolveArrivalSort } from '@/lib/deployment-soundoff/dashboard-filters'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -156,23 +156,19 @@ export default async function ArrivalSoundoffsPage({
       .order('name'),
   )
 
-  // 3. Two reads in parallel:
+  // 3. ONE derivation feeds both views (it re-reads the assignment orders and every proof source, so never twice):
   //    (a) metrics — same date/detachment scope but NO status filter, NO
-  //        pagination → derive the four state counts from every obligation.
-  //    (b) display — full filter incl. status + pagination.
+  //        pagination → the four state counts over every obligation.
+  //    (b) display — the same set, filtered by status, sorted and paged.
   let detachments: { id: string; name: string }[]
-  let metricsRes: Awaited<ReturnType<typeof getArrivalObligations>>
-  let displayRes: Awaited<ReturnType<typeof getArrivalObligations>>
+  let counts: ReturnType<typeof countArrivalStates>
+  let displayRes: ReturnType<typeof selectArrivalObligations>
   try {
-    const [detRows, metrics, display] = await Promise.all([
-      detPromise,
-      getArrivalObligations({ detachmentIds, dateFrom, dateTo }),
-      getArrivalObligations({ detachmentIds, status, dateFrom, dateTo, page, pageSize, sort }),
-    ])
+    const [detRows, all] = await Promise.all([detPromise, loadArrivalObligations({ detachmentIds, dateFrom, dateTo })])
     // A failed dropdown read throws (fetchAllRows): an empty list would read as "no detachment is enabled".
     detachments = detRows.map((d) => ({ id: d.id, name: d.name }))
-    metricsRes = metrics
-    displayRes = display
+    counts = countArrivalStates(all)
+    displayRes = selectArrivalObligations(all, { status, page, pageSize, sort })
   } catch (e) {
     // A failed read must never show as "nothing due" or as 0 tiles: say so, with a Retry (h19).
     console.error('[arrival-soundoffs] read failed', e)
@@ -182,16 +178,6 @@ export default async function ArrivalSoundoffsPage({
         <LoadFailedAlert what="the arrival sound-offs" />
       </div>
     )
-  }
-
-  const counts = { pending: 0, overdue: 0, confirmed: 0, late: 0 }
-  for (const r of metricsRes.rows) {
-    if (r.status.state === 'pending') counts.pending++
-    else if (r.status.state === 'overdue') counts.overdue++
-    else if (r.status.state === 'confirmed') {
-      counts.confirmed++
-      if (r.status.late) counts.late++
-    }
   }
 
   // On-duty licence chips for the visible rows (licence_posting_flags, the caller's RLS applies). Fail-soft: a failed read shows no chips.

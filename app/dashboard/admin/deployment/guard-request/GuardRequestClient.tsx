@@ -303,7 +303,8 @@ export default function GuardRequestClient(props: Props) {
   const askThenBulk = useCallback((name: string, verb: string, done: string, to: Target) => (selection: BulkSelection) =>
     new Promise<BulkResult>((resolve) => {
       const ids = bulkSelectionIds(selection) ?? []
-      const anyApproved = ids.some((id) => statusById.get(id) === 'approved')
+      // A ticked id the page no longer holds (the selection survives paging) has an unknown status: word it as possibly approved, never as safe.
+      const anyApproved = ids.some((id) => { const st = statusById.get(id); return st === undefined || st === 'approved' })
       setReasonText('')
       setAsk({
         to, from: to === 'pending' ? 'flagged' : anyApproved ? 'approved' : 'pending', count: ids.length, bulk: true, done: { v: false },

@@ -304,6 +304,22 @@ describe('GuardRequestClient bulk actions', () => {
     expect(within(dlg).getByRole('button', { name: 'Cancel requests' })).toBeTruthy()
   })
 
+  // Failure caught: a request ticked on another page (the selection survives paging) was treated as not approved, so a bulk cancel hid the rollback warning.
+  it('a bulk cancel with a ticked id that is not among the loaded rows carries the rollback wording', async () => {
+    const { rerender } = mount(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all 2 on this page in Pending' }))
+    const rows = [{ ...ROW, id: 'r1' }] // r2 is now on another page
+    rerender(
+      <GuardRequestClient
+        sections={[{ taxonomy: REQUEST_STATUS_TAXONOMY[0], rows: rows as never[], totalRows: 2, page: 2, perPage: 1 }]}
+        metrics={[]} initialQ="" initialType={null} initialDetachment={null} perPage={1} sortRaw={null} canEdit
+      />,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect((await dialog()).textContent).toContain('undo the approval')
+  })
+
   it('dismissing the question runs nothing and refreshes nothing', async () => {
     mount()
     fireEvent.click(screen.getByRole('button', { name: 'Select' }))

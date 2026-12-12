@@ -94,6 +94,8 @@ const resolvedFilters = vi.hoisted(() => ({
   queries: [] as { select: string; eq: [string, unknown][]; in: [string, string[]][] }[],
   // When set, the search index read reports it was cut at its ceiling.
   ceilingHit: false,
+  // Synthetic address fields by employee id; the stand-in address read answers only the ids it is asked for (empty = no guard has an address).
+  pii: new Map<string, Record<string, string>>(),
 }))
 
 function builder(select: string) {
@@ -121,7 +123,14 @@ function resolve(rec: { eq: [string, unknown][]; in: [string, string[]][] }): Ca
 
 vi.mock('@/lib/employees/pii-lookup', async (importActual) => {
   const actual = await importActual<Record<string, unknown>>()
-  return { ...actual, loadEmployeePii: (...a: unknown[]) => (resolvedFilters.pastGate ? new Map() : (actual.loadEmployeePii as (...x: unknown[]) => unknown)(...a)) }
+  return {
+    ...actual,
+    loadEmployeePii: (...a: unknown[]) => {
+      if (!resolvedFilters.pastGate) return (actual.loadEmployeePii as (...x: unknown[]) => unknown)(...a)
+      const ids = a[0] as (string | null)[]
+      return new Map(ids.filter((id): id is string => !!id && resolvedFilters.pii.has(id)).map((id) => [id, resolvedFilters.pii.get(id)!]))
+    },
+  }
 })
 vi.mock('@/lib/dashboard/fetch-keyset-rows', async (importActual) => {
   const actual = await importActual<Record<string, unknown>>()
@@ -247,7 +256,7 @@ describe('resolved export: search and outcome narrow the cases before the 5,000-
 // ---- Addresses export: the 5,000-row cap counts exported rows, not open cases ----
 // The cap used to cut the open CASES (earliest last duty date first) before the guard dedup, the tier / Bounced filter and the name search ran, so it counted
 // cases, not exported rows: a lone bounced guard whose case was the 5,001st by last duty date was dropped from the Bounced export, with an "Export limited"
-// notice on a file that had nothing else to hold. Same in-memory stand-ins as above (the address read returns no addresses, which these filters do not need).
+// notice on a file that had nothing else to hold. Same in-memory stand-ins as above; the address read returns no addresses unless a test sets `pii`.
 const callAddresses = (qs: string) => addresses(new NextRequest(`http://localhost/export${qs}`))
 
 // n open cases, one per guard; case i has last duty date i days after 2026-01-01 (case 0 is the earliest). Only those in `bounced` have a returned letter.
@@ -274,12 +283,24 @@ describe('addresses export: the 5,000-row cap counts exported rows, not open cas
     resolvedFilters.pastGate = true
     resolvedFilters.queries = []
     resolvedFilters.ceilingHit = false
+    resolvedFilters.pii = new Map()
     h.getAdminAccess.mockResolvedValue({ isAdmin: true })
     h.canViewSection.mockReturnValue(true)
   })
 
   afterEach(() => {
     resolvedFilters.pastGate = false
+  })
+
+  it('a complete-address guard whose case is past the first lookup block and past the 5,000th is exported under tier=complete, with no notice', async () => {
+    seedOpenCases(5001)
+    resolvedFilters.pii.set('emp-5000', { address_street: '1 Test St', address_barangay: 'Brgy Test', address_city: 'Testville', address_postal_code: '1000' })
+    const csv = await (await callAddresses('?tier=complete')).text()
+    expect(csv).not.toContain('# Export limited')
+    const lines = dataLines(csv)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('G-05000')
+    expect(lines[0]).toContain('1 Test St')
   })
 
   it('a lone bounced guard whose case is past the 5,000th by last duty date is exported, with no truncation notice', async () => {

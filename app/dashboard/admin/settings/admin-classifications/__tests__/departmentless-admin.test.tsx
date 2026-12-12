@@ -164,6 +164,27 @@ describe('UsersTab (Settings > Access control)', () => {
       await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(1))
       await waitFor(() => expect(screen.queryByRole('switch', { name: /department manager/i })).toBeNull())
     })
+
+    // Catches (#48): the admin saves account A, dismisses the sheet and reopens A before the reply lands; A's old close matched by account id
+    // and shut the reopened sheet, throwing away the edit just made in it.
+    it("A's late save success does not close a reopened sheet of A", async () => {
+      const late = deferred<unknown>()
+      setUserAdminRoles.mockReturnValueOnce(late.promise)
+      render(<UsersTab canEdit callerIsSuperAdmin users={[row([])]} />)
+      const edit = () => fireEvent.click(within(screen.getByText('Tavun Pelio').closest('tr')!).getByRole('button', { name: 'Edit', hidden: true }))
+      edit()
+      fireEvent.click(screen.getByRole('switch', { name: /department manager/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+      await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(1))
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByText(/^Tavun Pelio · /)).toBeNull())
+      edit()
+      fireEvent.click(screen.getByRole('switch', { name: /department manager/i }))
+      await act(async () => { late.resolve({ ok: true }) })
+      await settleProbes()
+      expect(screen.getByText(/^Tavun Pelio · /)).toBeInTheDocument()
+      expect(screen.getByRole('switch', { name: /department manager/i })).toBeChecked()
+    })
   })
 
   it('flags a departmentless plain Admin, not an elevated one', () => {

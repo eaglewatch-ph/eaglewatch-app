@@ -803,6 +803,18 @@ describe('runMergeAudit — a merge-queue merge is judged on its own queue commi
     expect(calls.some((c) => c.includes('graphql'))).toBe(false)
   })
 
+  // The CLI passes `queue` for every merged PR, so one transient failure of the queue-events read used to file a blind-audit issue with no second try.
+  it('the queue-events read failing once is retried once after a pause: the audit proceeds', () => {
+    const w = goodWorld()
+    const rows = w.events[77]
+    let reads = 0
+    Object.defineProperty(w.events, 77, { get: () => (reads++ === 0 ? fail('HTTP 502: Bad Gateway') : rows) })
+    const sleeps: number[] = []
+    const r = auditQueue(w, { sleepSync: (ms) => sleeps.push(ms) })
+    expect(r.outcome).toBe('clean')
+    expect(sleeps).toEqual([5_000])
+  })
+
   it('unreadable queue records are unaudited, never clean or bypassed', () => {
     const events = goodWorld()
     events.events[77] = fail('HTTP 502: Bad Gateway')

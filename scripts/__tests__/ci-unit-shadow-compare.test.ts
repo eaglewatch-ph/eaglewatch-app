@@ -403,6 +403,26 @@ describe('collectPairs: a plan is paired with the SAME run attempt only', () => 
     expect((pairs[0] as { retry?: boolean }).retry).toBeUndefined()
   })
 
+  // A failed unplanned file that a rerun cleared (flaky) vanished from every report list once the extra shard made the pair inconclusive.
+  it('a rerun-cleared unplanned file stays listed for triage when a shard beyond the expected count makes the pair inconclusive', async () => {
+    const files: Record<string, unknown> = {
+      1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 4 } }),
+      2: shard(file('lib/a.test.ts')),
+      3: shard(file('app/x.test.ts', 'failed')),
+      4: shard(file('lib/z.test.ts')),
+      5: shard(file('lib/w.test.ts')),
+      6: shard(file('lib/y.test.ts')),
+      7: shard(file('app/x.test.ts')),
+    }
+    const names = ['unit-plan-a1', 'unit-results-a1-shard-1', 'unit-results-a1-shard-2', 'unit-results-a1-shard-3', 'unit-results-a1-shard-4', 'unit-results-a1-shard-5', 'unit-results-a2-shard-1']
+    const pairs = await collectPairsN([run], {
+      shardCount: 4,
+      listArtifacts: async () => names.map((n, i) => art(i + 1, n)),
+      fetchJson: async (_id: number, a: { id: number }) => files[a.id] ?? null,
+    })
+    expect(pairs.find((p) => p.key === '77:1')).toMatchObject({ verdict: 'inconclusive', kind: null, misses: [], flaky: [], failedOutsidePlan: ['app/x.test.ts'] })
+  })
+
   it('a run with no artifacts is one not-applicable pair', async () => {
     const pairs = await collectPairs([run], { listArtifacts: async () => [], fetchJson: async () => null })
     expect(pairs.map((p) => [p.key, p.verdict])).toEqual([['77:2', 'not-applicable']])

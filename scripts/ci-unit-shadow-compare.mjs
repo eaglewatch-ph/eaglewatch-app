@@ -109,7 +109,8 @@ export async function collectPairs(runs, { listArtifacts, fetchJson, shardCount 
           kind: null,
           reason: `results of shard ${outOfRange.join(', ')} exist, outside the expected ${shardCount} shards (the workflow has more shards than this comparer reads)`,
           misses: [],
-          failedOutsidePlan: [...new Set([...compared.failedOutsidePlan, ...compared.misses])].sort(),
+          flaky: [],
+          failedOutsidePlan: [...new Set([...compared.failedOutsidePlan, ...compared.misses, ...compared.flaky])].sort(),
         }
       }
       pairs.push({

@@ -346,7 +346,16 @@ export function runMergeAudit({ prNumber, gh, sleepSync = () => {}, io = console
   const queueMergeOid = String(pr.mergeCommit?.oid ?? '')
   if (queue && SHA_RE.test(queueMergeOid)) {
     try {
-      if (isQueueMerge(gh, prNumber, queueMergeOid) === 'queue') return auditQueueMerge({ gh, queue, pr, prNumber, mergeOid: queueMergeOid, io, unaudited, sleepSync })
+      // the detection read is retried once like the queue reads below (auditQueueMerge retries its own): one transient failure must not file a blind-audit issue
+      let detected
+      try {
+        detected = isQueueMerge(gh, prNumber, queueMergeOid)
+      } catch (e) {
+        if (!(e instanceof QueueBlind)) throw e
+        sleepSync(5_000)
+        detected = isQueueMerge(gh, prNumber, queueMergeOid)
+      }
+      if (detected === 'queue') return auditQueueMerge({ gh, queue, pr, prNumber, mergeOid: queueMergeOid, io, unaudited, sleepSync })
     } catch (e) {
       if (e instanceof QueueBlind) return unaudited(`${e.message}\nAn unreadable queue record is not evidence of a bypass.`)
       throw e

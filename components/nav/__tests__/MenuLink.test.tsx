@@ -120,6 +120,16 @@ describe('MenuLink', () => {
     vi.advanceTimersByTime(100)
     expect(router.prefetch.mock.calls).toEqual([['/dashboard/a'], ['/dashboard/b']])
   })
+  it('prefetches the new href when it changes while the hover timer is pending', () => {
+    // Failure caught: using the timer closure's href instead of latestHref would prefetch the old destination after a mid-hover href change.
+    vi.useFakeTimers()
+    const { rerender } = render(<MenuLink href="/dashboard/a">A</MenuLink>)
+    fireEvent.pointerEnter(screen.getByRole('link'), { pointerType: 'mouse' })
+    vi.advanceTimersByTime(50)
+    rerender(<MenuLink href="/dashboard/b">A</MenuLink>)
+    vi.advanceTimersByTime(50)
+    expect(router.prefetch.mock.calls).toEqual([['/dashboard/b']])
+  })
   it.each(['touch', 'pen'])('does not prefetch on %s pointers', (pointerType) => {
     vi.useFakeTimers()
     render(<MenuLink href="/dashboard/a">A</MenuLink>)

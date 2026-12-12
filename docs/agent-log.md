@@ -11,3 +11,4 @@ full record.
 - 2026-12-12 · #8 · Account edit history pairs long edit runs like the employee history · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1061 runs (354 high)
 - 2026-12-12 · #20 · Guard Requests: honest reads, shared heading and tabs, calendar shows only its dates (EWDS 18b) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1074 runs (362 high)
 - 2026-12-12 · #25 · Review with Codex Astra 6.3 · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1074 runs (362 high)
+- 2026-12-12 · #23 · Security: batched dependency upgrades (no major jumps) + grouped Dependabot security PRs · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1075 runs (362 high)

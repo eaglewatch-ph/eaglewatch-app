@@ -6,7 +6,7 @@
 
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { classificationLabel } from '@/lib/admin-rbac/sections'
@@ -56,7 +56,10 @@ function tierBadge(roles: string[]): { label: string; variant: 'default' | 'seco
 }
 
 export default function UsersTab({ users, canEdit, callerIsSuperAdmin, onMutated }: Props) {
-  const [editing, setEditing] = useState<AdminUserRow | null>(null)
+  // Every opening of the sheet gets its own token, so a late reply from an earlier opening of the SAME account is told apart from the current one.
+  const [editing, setEditing] = useState<{ row: AdminUserRow; opening: number } | null>(null)
+  const openings = useRef(0)
+  const openSheet = (row: AdminUserRow) => setEditing({ row, opening: ++openings.current })
   // Plain Admins with no department can open and edit no classified section.
   // New ones can't be saved any more; these are the ones that predate the rule.
   // A non-active account passes no gate, so it is no admin head count (#2230); it stays listed and tagged below.
@@ -73,7 +76,7 @@ export default function UsersTab({ users, canEdit, callerIsSuperAdmin, onMutated
       )}
       {canEdit && (
         <div className="flex justify-end">
-          <AddAdminDialog onPick={(u) => setEditing(stubRow(u))} />
+          <AddAdminDialog onPick={(u) => openSheet(stubRow(u))} />
         </div>
       )}
       <div className="rounded-lg border border-gray-200 bg-white overflow-x-auto">
@@ -125,7 +128,7 @@ export default function UsersTab({ users, canEdit, callerIsSuperAdmin, onMutated
                   variant="outline"
                   size="sm"
                   disabled={!canEdit}
-                  onClick={() => setEditing(u)}
+                  onClick={() => openSheet(u)}
                   className={TAP_MD}
                 >
                   Edit
@@ -137,13 +140,14 @@ export default function UsersTab({ users, canEdit, callerIsSuperAdmin, onMutated
       </table>
       </div>
 
-      {/* Keyed by account: a late save reply (its confirmation request) can only land in the sheet of the account it was sent for. */}
+      {/* Keyed by opening: a late save reply (its confirmation request) can only land in the sheet it was sent from, not one opened since. */}
       <UserEditSheet
-        key={editing?.id ?? 'none'}
-        user={editing}
+        key={editing?.opening ?? 'none'}
+        user={editing?.row ?? null}
         open={editing !== null}
-        // Close only the account this sheet was rendered for: a late save success for A must not close the sheet now open for B (#9).
-        onOpenChange={(o) => { if (!o) { const shownId = editing?.id; setEditing((cur) => (cur?.id === shownId ? null : cur)) } }}
+        // Close only the opening this sheet was rendered for: a late save success must not close the sheet now open for another account (#9)
+        // or for the same account reopened after a dismissal (#48).
+        onOpenChange={(o) => { if (!o) { const shown = editing?.opening; setEditing((cur) => (cur?.opening === shown ? null : cur)) } }}
         canEdit={canEdit}
         callerIsSuperAdmin={callerIsSuperAdmin}
         onSaved={onMutated}

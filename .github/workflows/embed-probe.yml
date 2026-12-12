@@ -148,7 +148,7 @@ jobs:
         run: |
           # migration-replay.yml's exclusions, plus the services this job never talks to (mail, the metadata API and the
           # pooler). auth, storage and realtime stay: migrations create objects in their schemas and reference auth.users.
-          supabase start -x studio,imgproxy,edge-runtime,logflare,vector,mailpit,postgres-meta,supavisor
+          bash scripts/ci/supabase-start.sh -x studio,imgproxy,edge-runtime,logflare,vector,mailpit,postgres-meta,supavisor
           supabase db reset
 
       - name: Read the stack URL and service key

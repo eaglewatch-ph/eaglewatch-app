@@ -275,7 +275,7 @@ jobs:
       - name: Start local Supabase + replay migrations from zero
         run: |
           # Skip services the suite doesn't need (faster, lighter runner).
-          supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+          bash scripts/ci/supabase-start.sh -x studio,imgproxy,edge-runtime,logflare,vector
           # Authoritative clean replay of every migration onto a fresh DB.
           supabase db reset
 

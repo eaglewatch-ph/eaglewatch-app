@@ -59,6 +59,37 @@ describe('SoundoffCellCard Confirm', () => {
   })
 })
 
+// #3259 / #60: the server refuses Confirm, Unconfirm and Delete entry on a cell of the viewer's own employee record, so a non-admin must not be shown them
+describe('SoundoffCellCard on the viewer\'s own record', () => {
+  const OWN = 'abcdef01-0000-4000-8000-00000000000a'
+  const own = { ...TARGET, guardId: OWN }
+  const viewer = (isAdmin: boolean, ownEmployeeIds: string[]) => ({ userId: 'u2', isAdmin, saDetachmentIds: ['d1'], ownEmployeeIds })
+  const renderOwn = (v: ReturnType<typeof viewer>, target = own) => render(<SoundoffCellCard target={target} revalidatePath={PATH} onClose={onClose} viewer={v} />)
+
+  // FAILS IF an SA still sees buttons on their own cell that only end in the server's refusal.
+  it('a non-admin sees no Confirm / Unconfirm / Delete entry, and the reason instead (an uppercase own id too)', () => {
+    renderOwn(viewer(false, [OWN]), { ...own, guardId: OWN.toUpperCase() })
+    expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete entry' })).toBeNull()
+    expect(screen.getByText(/your own time record/)).toBeInTheDocument()
+    cleanup()
+    renderOwn(viewer(false, [OWN]), { ...own, confirmed: true })
+    expect(screen.queryByRole('button', { name: 'Unconfirm' })).toBeNull()
+  })
+
+  // FAILS IF the hiding is applied to everyone (an admin, or an SA on a colleague's cell, loses Confirm / Delete entry).
+  it('an admin, and a non-admin on another guard\'s cell, keep the buttons and see no reason', () => {
+    renderOwn(viewer(true, []))
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete entry' })).toBeInTheDocument()
+    expect(screen.queryByText(/your own time record/)).toBeNull()
+    cleanup()
+    renderOwn(viewer(false, ['abcdef01-0000-4000-8000-00000000000b']))
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeInTheDocument()
+    expect(screen.queryByText(/your own time record/)).toBeNull()
+  })
+})
+
 // R1-B2: a refused Confirm (the duty changed) must be visible in the normal viewing state, where the inline error is not rendered
 describe('SoundoffCellCard refused Confirm', () => {
   it('toasts the refusal and keeps the card open', async () => {

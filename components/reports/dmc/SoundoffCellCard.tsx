@@ -28,6 +28,7 @@ import ReusedPhotoBadge from './ReusedPhotoBadge'
 import type { SoundoffSummary, DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
 import type { DtrCellSoundoffsInput } from '@/lib/dmc/soundoff-summary-action'
 import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
+import { OWN_DTR_RECORD_NOTICE, isOwnDtrCell } from '@/lib/dtr/own-record-text'
 export type { SoundoffSummary }
 
 /** Which page's server gate loadDtrCellSoundoffs applies (see lib/dmc/soundoff-summary-action.ts). */
@@ -40,6 +41,8 @@ export type ViewerContext = {
   userId: string
   isAdmin: boolean
   saDetachmentIds: string[]
+  /** The viewer's own employee ids (canonical uuids; [] for an admin or when the lookup failed): the DTR cell of such a guard gets no write buttons (#3259). */
+  ownEmployeeIds?: string[]
 }
 
 // Card target shape, in one of two modes:
@@ -273,6 +276,8 @@ export default function SoundoffCellCard({
   // we permit the actions and let the server reject if needed.
   const isSAForThisDetachment = !!viewer && viewer.saDetachmentIds.includes(target.detachmentId)
   const canCreate = !viewer || viewer.isAdmin || isSAForThisDetachment
+  // #3259: the server refuses add / edit / confirm / unconfirm / delete on a DTR cell of the viewer's own employee record (a non-admin), so those buttons are not shown.
+  const ownRecord = isOwnDtrCell(viewer, target.guardId)
   function canMutate(s: SoundoffSummary): boolean {
     if (!viewer) return true
     if (viewer.isAdmin) return true
@@ -573,7 +578,10 @@ export default function SoundoffCellCard({
                 Edit in DAR
               </Link>
             )}
-            {!hideDtrFooter && target.entryId && !target.confirmed && (
+            {!hideDtrFooter && target.entryId && ownRecord && (
+              <p className="text-xs text-gray-500 self-center">{OWN_DTR_RECORD_NOTICE}</p>
+            )}
+            {!hideDtrFooter && target.entryId && !ownRecord && !target.confirmed && (
               <button
                 type="button"
                 disabled={isPending}
@@ -592,7 +600,7 @@ export default function SoundoffCellCard({
                 Confirm
               </button>
             )}
-            {!hideDtrFooter && target.entryId && target.confirmed && (
+            {!hideDtrFooter && target.entryId && !ownRecord && target.confirmed && (
               <button
                 type="button"
                 disabled={isPending}
@@ -611,7 +619,7 @@ export default function SoundoffCellCard({
                 Unconfirm
               </button>
             )}
-            {!hideDtrFooter && target.entryId && target.manuallyEdited && !target.darOwned && (
+            {!hideDtrFooter && target.entryId && !ownRecord && target.manuallyEdited && !target.darOwned && (
               <button
                 type="button"
                 disabled={isPending}

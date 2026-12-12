@@ -14,10 +14,13 @@ import { latestSentNotice } from '@/lib/awol/returned-queue'
 import { todayPHT } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { fetchKeysetRows } from '@/lib/dashboard/fetch-keyset-rows'
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 
 export const dynamic = 'force-dynamic'
 
 const MAX_ROWS = 5000
+// Ceiling on closed cases read by a search before the newest MAX_ROWS matches are kept. The helper has no "no cap" mode; hitting it fails the export loudly.
+const READ_CEILING = 200_000
 
 const ORDINAL_LABELS: Record<number, string> = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th' }
 
@@ -83,34 +86,65 @@ export async function GET(req: NextRequest) {
 
   const supabase = await createClient()
 
+  // contact_number used to ride along in this embed. The employees column
+  // grant closes it to every signed-in user, so it is read with the
+  // service-role client below while these queries stay on the session
+  // client, where awol_cases' own RLS still applies.
+  const FULL_SELECT =
+    'id, employee_id, closed_at, outcome, confirmed_at, last_duty_date, current_notice_sequence, employees(full_name, guard_code), detachments!detachment_id(name), guard_movement_reports!closing_movement_id(movement_type, effective_date), awol_notices(sequence, date_sent, delivery_status, returned_reason, returned_resolution)'
+  // Closed cases narrowed by the outcome filter IN THE DATABASE, so the row cap below counts only matching cases (a filter applied after the cap would
+  // miss a matching case older than the cap). Outcome values are lowercase; same filter as the on-screen Resolved page.
+  const closedCases = (select: string) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let query = (supabase as any).from('awol_cases').select(select).not('closed_at', 'is', null)
+    if (outcomeParam) query = query.eq('outcome', outcomeParam)
+    return query
+  }
+
   // The API answers at most 1,000 rows per request (supabase max_rows), so a plain .limit(MAX_ROWS) silently stops at 1,000. fetchKeysetRows pages the
   // newest-first window by KEYSET on the total order (closed_at desc, id desc) and reads one row past it, which tells "exactly the cap" from "older cases exist".
   // An OFFSET page would shift by one for every case that commits mid-export (approveBatch stamps many cases with one closed_at taken before commit, so no
   // upper bound on closed_at can fence them out); a keyset page never repeats a case and never skips one that was already closed.
-  let read
+  const newestFirst = { column: 'closed_at', ascending: false }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let cases: Record<string, any>[]
+  let truncated: boolean
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    read = await fetchKeysetRows<Record<string, any>>(
-      () =>
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (supabase as any)
-          .from('awol_cases')
-          .select(
-            // contact_number used to ride along in this embed. The employees column
-            // grant closes it to every signed-in user, so it is read with the
-            // service-role client below while this query stays on the session
-            // client, where awol_cases' own RLS still applies.
-            'id, employee_id, closed_at, outcome, confirmed_at, last_duty_date, current_notice_sequence, employees(full_name, guard_code), detachments!detachment_id(name), guard_movement_reports!closing_movement_id(movement_type, effective_date), awol_notices(sequence, date_sent, delivery_status, returned_reason, returned_resolution)',
-          )
-          .not('closed_at', 'is', null),
-      { sort: { column: 'closed_at', ascending: false }, maxRows: MAX_ROWS },
-    )
+    if (q) {
+      // A search must narrow the cases BEFORE the cap (the on-screen page does the same): read a light index of every closed case, filter it in memory
+      // (same name/code/detachment substring semantics as the page), keep the newest MAX_ROWS matches, then load the full rows for just those ids.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const index = await fetchKeysetRows<Record<string, any>>(
+        () => closedCases('id, closed_at, employees(full_name, guard_code), detachments!detachment_id(name)'),
+        { sort: newestFirst, maxRows: READ_CEILING },
+      )
+      // Reading hit the ceiling: the newest cases may be missing from the search, so fail rather than print a wrong file.
+      if (index.truncated) return new Response(`Export failed: more than ${READ_CEILING} closed cases`, { status: 500 })
+      const matches = index.rows.filter(
+        (c) =>
+          (c.employees?.full_name ?? '').toLowerCase().includes(q) ||
+          (c.employees?.guard_code ?? '').toLowerCase().includes(q) ||
+          (c.detachments?.name ?? '').toLowerCase().includes(q),
+      )
+      truncated = matches.length > MAX_ROWS
+      const ids = matches.slice(0, MAX_ROWS).map((c) => c.id as string)
+      // Ids go in chunks (never 100+ UUIDs in one .in); any chunk error throws rather than dropping ids.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const full = await selectAllInChunks<Record<string, any>>(ids, (chunk) => closedCases(FULL_SELECT).in('id', chunk))
+      // The chunked read answers in no particular order: restore the index's newest-first order.
+      const byId = new Map(full.map((c) => [c.id as string, c]))
+      cases = ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
+    } else {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const read = await fetchKeysetRows<Record<string, any>>(() => closedCases(FULL_SELECT), { sort: newestFirst, maxRows: MAX_ROWS })
+      cases = read.rows
+      truncated = read.truncated
+    }
   } catch (e) {
     // A failed page read must never become a short CSV that looks complete.
     const message = e instanceof Error ? e.message : 'read failed'
     return new Response(`Export failed: ${message}`, { status: 500 })
   }
-  const { rows: cases, truncated } = read
 
   const piiByGuard = await loadEmployeePii(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -120,7 +154,7 @@ export async function GET(req: NextRequest) {
   )
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let rows: ExportRow[] = cases.map((c: any) => {
+  const rows: ExportRow[] = cases.map((c: any) => {
     const cm = c.guard_movement_reports
     const cmLabel = cm ? (MOVEMENT_LABEL[cm.movement_type as keyof typeof MOVEMENT_LABEL] ?? cm.movement_type) : ''
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -149,21 +183,12 @@ export async function GET(req: NextRequest) {
     }
   })
 
-  if (q) {
-    rows = rows.filter(
-      (r) =>
-        r.guard_name.toLowerCase().includes(q) ||
-        r.guard_code.toLowerCase().includes(q) ||
-        r.detachment.toLowerCase().includes(q),
-    )
-  }
-
-  if (outcomeParam) {
-    rows = rows.filter((r) => r.outcome.toLowerCase() === outcomeParam)
-  }
-
   const csv = toCsv(COLUMNS, rows)
-  const notice = truncated ? `# Export limited to first ${MAX_ROWS} rows — only the ${MAX_ROWS} most recently closed cases were read; older cases are not in this file.\r\n` : ''
+  const notice = truncated
+    ? q
+      ? `# Export limited to first ${MAX_ROWS} rows — only the ${MAX_ROWS} most recently closed matching cases are in this file; older matches are not.\r\n`
+      : `# Export limited to first ${MAX_ROWS} rows — only the ${MAX_ROWS} most recently closed cases were read; older cases are not in this file.\r\n`
+    : ''
   const today = todayPHT()
   return csvResponse(`awol-resolved-notices-${today}.csv`, notice + csv)
 }

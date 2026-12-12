@@ -5,6 +5,7 @@ import DtrPivotTable from '@/components/reports/dmc/DtrPivotTable'
 import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import { loadDmcGuardPool, type DmcPoolGuard } from '@/lib/dmc/guard-pool'
 import { dtrEntryHours } from '@/lib/dtr/hours'
+import { viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
 import { loadDmcScope, dmcPeriodBatchIds, dmcTermFloor, narrowLoadedDmcScope, withCoverageRead } from '@/lib/dtr/dmc-scope'
 import { loadViewerRoles } from '@/lib/export/scope-read'
 import { selectAllInChunks, selectInChunks } from '@/lib/supabase/chunked-in'
@@ -136,6 +137,8 @@ export default async function DtrPage({
     isAdmin: isAdminTier,
     // From dmc-scope: a scoped SA's own stores, or the whole client for a head SA (the buttons the server will accept).
     saDetachmentIds,
+    // The viewer's own employee ids: their own DTR cells get no write buttons (the server refuses them, #3259).
+    ownEmployeeIds: await viewerOwnEmployeeIds(user.id, isAdminTier),
   }
 
   const emptyStats = { totalGuards: 0, totalConfirmed: 0, totalExtensions: 0, unconfirmedCount: 0, needsAttentionCount: 0, editedCount: 0 }

@@ -10,6 +10,7 @@ import { maybeDoneText, actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { editDtrEntry, createDtrEntry, confirmDtrEntry, unconfirmDtrEntry, deleteDtrEntry } from '@/lib/dtr-actions'
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
+import { OWN_DTR_RECORD_NOTICE } from '@/lib/dtr/own-record-text'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 
 export type ReasonCode =
@@ -60,10 +61,13 @@ export default function EditCellModal({
   target,
   revalidatePath,
   onClose,
+  ownRecord = false,
 }: {
   target: EditTarget
   revalidatePath: string
   onClose: (refresh: boolean) => void
+  /** The cell is on the viewer's own employee record (a non-admin): the server refuses every write here (#3259), so the form and its buttons are not shown. */
+  ownRecord?: boolean
 }) {
   const safeRefresh = useSafeRefresh()
   const [hours, setHours] = useState<string>(
@@ -166,6 +170,33 @@ export default function EditCellModal({
         onClose(true)
       }
     })
+  }
+
+  if (ownRecord) {
+    return (
+      <div
+        // tap-ok: full-screen backdrop — click-anywhere-to-close, not a discrete tap target
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        onClick={() => onClose(false)}
+      >
+        <div className="bg-white rounded-xl shadow-xl w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+          <div className="px-6 py-4 border-b border-border">
+            <h2 className="text-lg font-semibold text-foreground">{target.mode === 'create' ? 'Add missing DTR entry' : 'DTR entry'}</h2>
+            <p className="text-sm text-muted-foreground mt-1">{target.guardName} · {target.workDate}</p>
+          </div>
+          <p className="px-6 py-4 text-sm text-muted-foreground">{OWN_DTR_RECORD_NOTICE}</p>
+          <div className="px-6 py-3 border-t border-border flex justify-end bg-muted rounded-b-xl">
+            <button
+              type="button"
+              onClick={() => onClose(false)}
+              className={`${TAP_MD} text-sm px-4 py-1.5 rounded-lg border border-border bg-white hover:bg-muted text-foreground`}
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   return (

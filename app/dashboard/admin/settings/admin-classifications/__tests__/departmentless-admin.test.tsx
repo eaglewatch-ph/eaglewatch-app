@@ -132,6 +132,30 @@ describe('UsersTab (Settings > Access control)', () => {
     expect(setUserAdminRoles).toHaveBeenCalledTimes(1)
   })
 
+  // Catches (#9): the admin saves account A, opens account B before A's reply lands; A's success closed the shared sheet, so B's sheet vanished.
+  it("A's late save success does not close B's sheet", async () => {
+    const late = deferred<unknown>()
+    setUserAdminRoles.mockReturnValueOnce(late.promise)
+    render(<UsersTab canEdit callerIsSuperAdmin users={[row([]), { ...row([]), id: 'u2', fullName: 'Velun' }]} />)
+    const edit = (name: string) => fireEvent.click(within(screen.getByText(name).closest('tr')!).getByRole('button', { name: 'Edit', hidden: true }))
+    edit('Tavun Pelio')
+    fireEvent.click(screen.getByRole('switch', { name: /department manager/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+    await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(1))
+    edit('Velun')
+    await act(async () => { late.resolve({ ok: true }) })
+    await settleProbes()
+    expect(screen.getByText(/^Velun · /)).toBeInTheDocument()
+  })
+
+  it("closing the sheet after its own account's save still works", async () => {
+    render(<UsersTab canEdit callerIsSuperAdmin users={[row([])]} />)
+    fireEvent.click(within(screen.getByText('Tavun Pelio').closest('tr')!).getByRole('button', { name: 'Edit', hidden: true }))
+    fireEvent.click(screen.getByRole('switch', { name: /department manager/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+    await waitFor(() => expect(screen.queryByText(/^Tavun Pelio · /)).toBeNull())
+  })
+
   it('flags a departmentless plain Admin, not an elevated one', () => {
     render(
       <UsersTab

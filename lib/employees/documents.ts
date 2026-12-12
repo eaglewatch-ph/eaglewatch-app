@@ -728,7 +728,9 @@ export async function attachDocumentFile(input: {
     if (error) return attachLetterRefusal(error, status) ?? { ok: false, ...writeFailure(error, status, attachFailure) }
     if (!Array.isArray(written) || written.length === 0) return { ok: false, error: STALE_DOCUMENT_ERROR, stale: true }
   } else {
-    const { error, status } = await (admin as any).from('employee_document_records').update(fileColumns).eq('id', input.id)
+    // file_generation: null is explicit: the trigger keeps an unchanged stamp when file_path changes, so without it a replaced scan would keep
+    // the previous scan's "verified" stamp. A null stamp is judged by the trigger as "unverified".
+    const { error, status } = await (admin as any).from('employee_document_records').update({ ...fileColumns, file_generation: null }).eq('id', input.id)
     if (error) return attachLetterRefusal(error, status) ?? { ok: false, ...writeFailure(error, status, attachFailure) }
   }
 

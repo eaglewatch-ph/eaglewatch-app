@@ -1,4 +1,4 @@
-# Anti-blindness fixture for scripts/check-runner-policy.mjs — exactly 4 findings.
+# Anti-blindness fixture for scripts/check-runner-policy.mjs — exactly 5 findings.
 on:
   pull_request_target: {}
 jobs:
@@ -10,7 +10,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER_CHECKS }}
     steps:
       - run: echo
-  routed-under-prt:            # 3 + 4: routed under pull_request_target + persisted checkout
+  routed-under-prt:            # 3-5: routed under pull_request_target, persisted checkout, not in RUNNER_GROUPS
     runs-on: ${{ vars.CI_RUNNER_LIGHT || 'ubuntu-latest' }}
     permissions:
       contents: read

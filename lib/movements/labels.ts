@@ -122,9 +122,9 @@ export const EXIT_SUB_REASON_GROUPS: ReadonlyArray<{ label: string; keys: readon
   { label: 'Other', keys: ['other'] },
 ]
 
-// Movement-type / employee-status pill colours now live in the shared soft-pill
-// map `lib/status-pill-colors.ts` (rendered by EmployeeStatusPill). The old
-// saturated MOVEMENT_COLOR map was removed in the status-pill unification.
+// Movement-type / employee-status colours (badge, dots, swatches) all come from
+// the tone map `lib/employee-status-tone.ts`. The old saturated MOVEMENT_COLOR
+// map was removed in the status-pill unification.
 
 /**
  * Status filter options for the guard movement queue status dropdown.

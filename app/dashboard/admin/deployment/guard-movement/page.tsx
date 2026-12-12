@@ -72,7 +72,8 @@ import {
   typeChipWindowStart,
   type TypeChipWindow,
 } from '@/lib/movements/type-chip-window'
-import { statusPillColors } from '@/lib/status-pill-colors'
+import { employeeStatusDotClass, employeeStatusTone } from '@/lib/employee-status-tone'
+import { STATUS_TONE_CLASS } from '@/components/ui/status-chip'
 import { TAXONOMY_BY_SECTION, type GuardMovementRow } from './guard-movement-config'
 import { buildQueueTiles } from './queue-tiles'
 import { EMPLOYEE_ON_DUTY_COUNTED_STATUSES } from '@/lib/employee-statuses'
@@ -921,7 +922,7 @@ export default async function GuardMovementPage({
           const pending = pendingByType.get(value) ?? 0
           const active  = type === value
           const isZero  = total === 0 && pending === 0
-          const colors  = statusPillColors(value)
+          const toneCls = STATUS_TONE_CLASS[employeeStatusTone(value)]
           return (
             <a
               key={value}
@@ -929,14 +930,13 @@ export default async function GuardMovementPage({
               className={cn(
                 TAP_MD,
                 'flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-shadow hover:shadow-sm',
-                colors.bg,
-                colors.text,
+                toneCls,
                 active ? 'border-blue-500 ring-2 ring-blue-300' : 'border-transparent',
                 isZero ? 'opacity-50' : ''
               )}
             >
               <span className="flex items-center gap-1.5 truncate">
-                <span className={`w-2 h-2 rounded-full flex-shrink-0 ${colors.dot}`} aria-hidden="true" />
+                <span className={`w-2 h-2 rounded-full flex-shrink-0 ${employeeStatusDotClass(value)}`} aria-hidden="true" />
                 {label}
               </span>
               <span className="flex items-center gap-1.5 shrink-0">

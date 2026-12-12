@@ -36,3 +36,4 @@ full record.
 - 2026-12-12 · #73 · CI checks: one GitHub read per SQL lookup, attempt-count timeout test, skipped reruns keep a failure · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 3) · awaiting-owner-merge · Codex 7d: 1204 runs (399 high)
 - 2026-12-12 · #75 · DMC conflict resolve re-checks the person's authority inside the save · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1205 runs (400 high)
 - 2026-12-12 · #64 · Supervisor portal: no false Edited mark on guard requests · risk low · rounds 3 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1205 runs (400 high)
+- 2026-12-12 · #77 · Employees: standard status badges, profile boxes and delete confirm (EWDS E1) · risk medium · rounds 3 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1205 runs (400 high)

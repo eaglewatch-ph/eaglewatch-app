@@ -7,6 +7,8 @@
 import 'server-only'
 import { logAuditEvent } from '@/lib/audit-log'
 import { gate as rateGate } from '@/lib/rate-limit/wrap'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { makeOptionCanon } from '@/lib/master-sheet/import-plan'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { geocodeEmployeeIfUnchanged } from '@/lib/geo/geocode-employee'
 import { createAdminClientAs } from '@/lib/supabase/admin'
@@ -255,6 +257,18 @@ export async function checkOnFileUnchanged(employeeId: string, expected: HomeAdd
   }
 }
 
+/** The managed city list (labels + old spellings) as the RPC resolves a typed city; `null` when it cannot be read (the caller then keeps its conservative answer). */
+async function loadCityCanon(admin: Admin): Promise<((v: string) => string) | null> {
+  try {
+    const values = await fetchAllRows<{ id: string; label: string }>(() => admin.from('option_list_values').select('id, label').eq('list_key', 'city'))
+    const aliases = await fetchAllRows<{ option_id: string; alias_norm: string }>(() => admin.from('option_list_aliases').select('option_id, alias_norm').eq('list_key', 'city'), 1000, { tiebreak: 'alias_norm' })
+    return makeOptionCanon(values, aliases)
+  } catch {
+    console.error('[doc201] city list read failed')
+    return null
+  }
+}
+
 /**
  * The address step that runs AFTER an approval committed (all three success exits of approveRenewal) and for a Decide on a waiting row: one call
  * to doc201_renewal_decide_address, then a best-effort re-geocode of the SAVED canonical address behind the paid-call rate gate, then the audit
@@ -311,11 +325,14 @@ export async function finishAddress(
         else if (plan.decision === 'kept_old') outcome = 'kept_old'
         else {
           // The same reviewer can Apply DIFFERENT text from two tabs: the stamp alone cannot tell which one committed. It is this call's only when
-          // the address now on file is what THIS call sent (cleaned like sameAddress; the city case-insensitively, the database saves the canonical
-          // label). Anything else, or an unreadable address on file, is not reported or audited as this call's.
+          // the address now on file is what THIS call sent (cleaned like sameAddress; the city case-insensitively, and an old spelling of a city
+          // as the list's label for it: the database saves the canonical label). Anything else, or an unreadable address on file or city list,
+          // is not reported or audited as this call's.
           const cur = await loadAddressOnFile(employeeId, 'finishAddress: requireAdminSectionEdit(deployment)')
+          const canon = cur ? await loadCityCanon(admin) : null
           const lower = (v: HomeAddress): HomeAddress => ({ ...v, city: v.city?.toLowerCase() ?? null })
-          outcome = cur && sameAddress(lower(cur), lower(plan.value)) ? 'applied' : 'already_decided'
+          const sent = canon && plan.value.city ? { ...plan.value, city: canon(plan.value.city) } : plan.value
+          outcome = cur && canon && sameAddress(lower(cur), lower(sent)) ? 'applied' : 'already_decided'
         }
       }
       // Recovery only: the same reviewer sending the same Apply from two tabs leaves the same stamp and address for either call, so the other

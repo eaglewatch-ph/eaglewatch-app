@@ -95,6 +95,19 @@ describe('DarConflictPanel layout', () => {
   })
 })
 
+describe('DarConflictPanel on the viewer\'s own record', () => {
+  // FAILS IF an own-record cell still offers Keep DAR / Use sound-off (the server refuses them, OWN_DMC_RESOLVE_REFUSED) or blames the wrong role.
+  it('hides the resolve controls and gives the own-record reason, not the "only the supervisor" sentence', () => {
+    renderIt(target(makeView(), { ownRecord: true }))
+    expect(screen.queryByRole('button', { name: 'Keep DAR' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Use sound-off' })).toBeNull()
+    expect(screen.queryByLabelText(/Note/)).toBeNull()
+    expect(screen.getByText(/your own time record/)).toBeInTheDocument()
+    expect(screen.queryByText(/Only the site/)).toBeNull()
+    expect(btn('Close')).toBeInTheDocument()
+  })
+})
+
 describe('DarConflictPanel actions', () => {
   it('2: Keep DAR calls the action with the identity, token and note, toasts and closes with refresh', async () => {
     renderIt()

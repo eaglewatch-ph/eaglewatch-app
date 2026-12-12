@@ -21,12 +21,15 @@ import { PhtDate } from '@/components/datetime/PhtDate'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { useFocusTrap } from '@/lib/use-focus-trap'
 import { actionFailureText } from '@/lib/ui/failure-text'
+import { OWN_DAR_CONFLICT_NOTICE } from '@/lib/dtr/own-record-text'
 
 export type DarConflictTarget = {
   view: DarConflictView
   guardName: string
   detachmentName: string
   canResolve: boolean
+  /** The viewer's own time record (isOwnDtrCell): no resolve controls, the own-record reason instead of the role sentence. */
+  ownRecord?: boolean
   darHref: string | null
 }
 
@@ -60,7 +63,7 @@ export default function DarConflictPanel({
   target: DarConflictTarget
   onClose: (refresh: boolean) => void
 }) {
-  const { view, guardName, detachmentName, canResolve, darHref } = target
+  const { view, guardName, detachmentName, canResolve, ownRecord = false, darHref } = target
   const titleId = useId()
   const [note, setNote] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -192,6 +195,8 @@ export default function DarConflictPanel({
               </p>
               {darLink('Open in DAR')}
             </div>
+          ) : ownRecord ? (
+            <p className="text-sm text-gray-600">{OWN_DAR_CONFLICT_NOTICE}</p>
           ) : !canResolve ? (
             <p className="text-sm text-gray-600">Only the site&apos;s supervisor or an admin can resolve this day.</p>
           ) : (

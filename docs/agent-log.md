@@ -47,3 +47,4 @@ full record.
 - 2026-12-12 · #86 · fix: shadow comparer keeps triage lists; queue-merge audit retries a failed read once · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1246 runs (412 high)
 - 2026-12-12 · #87 · Spreadsheet downloads leave no empty tab; kiosk lessons show a link when the tab is blocked · risk medium · rounds 3 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1246 runs (412 high)
 - 2026-12-12 · #84 · Detachments map: reload pins whenever a page refresh lands · risk low · rounds 3 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1254 runs (414 high)
+- 2026-12-12 · #85 · Addresses export: the 5,000-row limit counts exported guards, not open cases · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1254 runs (414 high)

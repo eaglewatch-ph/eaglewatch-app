@@ -9,3 +9,4 @@ full record.
 - 2026-12-12 · #7 · CI: survive a database port clash at start-up instead of failing the check · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 1061 runs (353 high)
 - 2026-12-12 · #10 · AWOL: check every guard before the all-clear; View letter never fails silently · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1057 runs (352 high)
 - 2026-12-12 · #8 · Account edit history pairs long edit runs like the employee history · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1061 runs (354 high)
+- 2026-12-12 · #20 · Guard Requests: honest reads, shared heading and tabs, calendar shows only its dates (EWDS 18b) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1074 runs (362 high)

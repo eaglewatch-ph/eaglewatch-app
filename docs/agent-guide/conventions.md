@@ -47,6 +47,7 @@ project root. Other projects (DrMed etc.) keep theirs in their own repos.
 - `experimental.serverActions.bodySizeLimit: '10mb'` — phone photos exceed
   Vercel's 1MB default; `lib/compress-image.ts` iterates until under 3.5MB
   (margin below Vercel's 4.5MB hard cap).
+- exceljs's helpers (unzipper, uuid, archiver, glob) are pinned by `package.json` overrides for security advisories and `serverExternalPackages: ['exceljs']`; its streaming `WorkbookWriter` is broken under them (archiver 7) and the streaming `WorkbookReader` is untested — use only `xlsx.writeBuffer` / `xlsx.load`, or replace/patch exceljs before adopting streaming.
 
 ## Domain skills
 

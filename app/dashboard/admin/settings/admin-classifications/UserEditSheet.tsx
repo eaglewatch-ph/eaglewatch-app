@@ -126,6 +126,8 @@ export default function UserEditSheet({ user, open, onOpenChange, canEdit, calle
         admin, superAdmin, departmentManager, classifications,
         ...(confirmActivation ? { confirmActivation: true } : {}),
       })
+      // The server knows the real status: when it asks for the confirmation the editor's own copy of it did not (stale, or the Add admin stub row).
+      if (!res.ok && res.needsConfirmation && !confirmActivation) { setConfirmOpen(true); return }
       setConfirmOpen(false)
       if (!res.ok) { toast.error(res.error); return }
       toast.success(`${u.fullName} updated.`)

@@ -88,6 +88,21 @@ describe('UserEditSheet (Settings > Access control)', () => {
     })
   })
 
+  // Catches (#3528 R1-F1/S1): the editor's copy of the status is wrong (the Add admin stub row says 'active' for a pending account; or another admin
+  // deactivated it meanwhile), so no notice shows and the first save is refused by the server: the sheet must open its confirm on that answer and
+  // resend with the opt-in, not toast a dead-end error.
+  it('opens the confirm when the server asks for it despite an active-looking row, then resends with the opt-in', async () => {
+    setUserAdminRoles.mockResolvedValueOnce({ ok: false, error: 'x', needsConfirmation: true })
+    open(row([]))
+    fireEvent.click(screen.getByRole('switch', { name: /department manager/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+    await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(1))
+    expect(setUserAdminRoles.mock.calls[0][1]).not.toHaveProperty('confirmActivation')
+    fireEvent.click(await dialogBtn('Save and turn on'))
+    await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(2))
+    expect(setUserAdminRoles.mock.calls[1][1]).toEqual(expect.objectContaining({ confirmActivation: true }))
+  })
+
   it('a Department Manager needs no department', () => {
     open(row(['admin', 'department_manager']))
     expect(screen.queryByText(/pick at least one department/i)).toBeNull()
@@ -144,6 +159,18 @@ describe('AdminAccessSection (Manage Users)', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Operations' }))
     expect(screen.queryByText(/pick at least one department/i)).toBeNull()
     expect(screen.getByRole('button', { name: /grant admin access/i })).not.toBeDisabled()
+  })
+
+  // Catches (#3528 R1-S1): the same stale-status refusal in the Manage Users editor: it must open its confirm and resend with the opt-in.
+  it('opens the confirm when the server asks for it, then resends with the opt-in', async () => {
+    setUserAdminRoles.mockResolvedValueOnce({ ok: false, error: 'x', needsConfirmation: true })
+    render(<AdminAccessSection profile={{ ...profile(['sa']), status: 'active' } as unknown as Profile} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: /^department manager/i }))
+    fireEvent.click(screen.getByRole('button', { name: /grant admin access/i }))
+    await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(1))
+    fireEvent.click(await dialogBtn('Save and turn on'))
+    await waitFor(() => expect(setUserAdminRoles).toHaveBeenCalledTimes(2))
+    expect(setUserAdminRoles.mock.calls[1][1]).toEqual(expect.objectContaining({ confirmActivation: true }))
   })
 
   it('an existing departmentless admin shows the warning straight away', () => {

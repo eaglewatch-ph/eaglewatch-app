@@ -40,9 +40,10 @@ const UNSAFE_LOGIN_GRANT_MESSAGE =
 // The check itself failed (lookup error, no Auth user, no email): nothing is known about the login, so it is neither called unsafe nor to be deleted.
 const UNVERIFIED_LOGIN_GRANT_MESSAGE =
   "This login's sign-up origin could not be verified, so it was not activated. Nothing was changed: try again in a moment."
-// A role save that would turn a non-active account's access back on (#3528). The editors confirm first and pass confirmActivation.
+// A role save that would turn a non-active account's access back on (#3528). The result carries needsConfirmation: both editors answer it with
+// their confirm dialog and resend with confirmActivation. The text is only the fallback for a caller that cannot ask.
 const ACTIVATION_NOT_CONFIRMED_MESSAGE =
-  "Saving these roles would turn this account's access back on. Confirm to continue. Nothing was changed."
+  "Saving these roles would turn this account's access back on, so it needs the admin's confirmation. Nothing was changed."
 
 const VALID_CLASSIFICATIONS = new Set<string>(ADMIN_CLASSIFICATIONS)
 
@@ -92,7 +93,7 @@ export async function setUserAdminRoles(
     // save writes nothing (#3528). Irrelevant for an active account or a save that does not activate.
     confirmActivation?: boolean
   },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true } | { ok: false; error: string; needsConfirmation?: true }> {
   const caller = await requireSettingsEdit()
   const supabase = await createClient()
 
@@ -141,7 +142,7 @@ export async function setUserAdminRoles(
 
   // Never silently: a deactivated / pending / rejected account regaining access needs the editor's confirmation. Refused before any write.
   if (nextStatus === 'active' && before.status !== 'active' && args.confirmActivation !== true) {
-    return { ok: false, error: ACTIVATION_NOT_CONFIRMED_MESSAGE }
+    return { ok: false, error: ACTIVATION_NOT_CONFIRMED_MESSAGE, needsConfirmation: true }
   }
 
   // Granting admin access to a login that is not yet active activates it, and the account link refuses a login a stranger may hold the password of

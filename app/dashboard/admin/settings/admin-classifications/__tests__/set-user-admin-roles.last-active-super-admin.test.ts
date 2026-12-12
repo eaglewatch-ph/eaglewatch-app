@@ -182,6 +182,7 @@ describe('setUserAdminRoles: a role save never turns access on silently', () => 
     const res = await setUserAdminRoles('u1', edit)
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.error).toMatch(/turn this account's access back on/)
+    if (!res.ok) expect(res).toHaveProperty('needsConfirmation', true)
     expect(mocks.update).not.toHaveBeenCalled()
     expect(mocks.markerCalls).toEqual([])
   })

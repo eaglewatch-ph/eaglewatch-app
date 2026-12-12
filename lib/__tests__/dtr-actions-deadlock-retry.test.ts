@@ -370,30 +370,6 @@ describe('own time record (#3259)', () => {
     expect(updates()[0].filters.some((f) => f[1] === 'guard_id')).toBe(false)
   })
 
-  // FAILS IF a non-admin's bulk confirm / unconfirm reports a plain success while their own cells were silently left out (the count and the message are missing),
-  // or an admin / a caller with nothing left out gets a message, or a failed count turns a done confirm into an error.
-  it('bulk confirm / unconfirm say how many own cells were left out, only for a non-admin with some', async () => {
-    const withCount = (count: number | null, error: unknown = null) => {
-      fake = fakeSupabase({ tables: { dtr_entries: { select: { data: null, count, error } as Result, update: OK }, employees: { select: { data: [{ id: G_OWN }], error: null } } } })
-    }
-    const counts = () => fake.calls.filter((c) => c.table === 'dtr_entries' && c.op === 'select')
-    withCount(3)
-    expect(await confirmDtrEntries([OWN], DATE, DATE, '/p')).toEqual({ confirmed: 1, message: '3 of your own cells were left out. Ask a colleague or an admin to confirm them.' })
-    expect(counts()[0].filters).toEqual(expect.arrayContaining([['in', 'detachment_id', [OWN]], ['in', 'guard_id', [G_OWN]], ['is', 'confirmed_at', null]]))
-    withCount(1)
-    expect(await unconfirmDtrEntries([OWN], DATE, DATE, '/p')).toEqual({ unconfirmed: 1, message: '1 of your own cell was left out. Ask a colleague or an admin to unconfirm it.' })
-    expect(counts()[0].filters).toContainEqual(['not', 'confirmed_at', 'is', null])
-    withCount(0)
-    expect(await confirmDtrEntries([OWN], DATE, DATE, '/p')).toEqual({ confirmed: 1 })
-    withCount(null, { message: 'x' })
-    expect(await confirmDtrEntries([OWN], DATE, DATE, '/p')).toEqual({ confirmed: 1 })
-    isAdminFlag = true
-    getSaActionableDetachmentIds.mockResolvedValue(null)
-    withCount(3)
-    expect(await confirmDtrEntries([OWN], DATE, DATE, '/p')).toEqual({ confirmed: 1 })
-    expect(counts()).toHaveLength(0)
-  })
-
   // FAILS IF a failed own-lookup lets a bulk write run (it must write nothing and say try again).
   it('bulk confirm fails closed on an own-lookup failure', async () => {
     setupOwn(G_OTHER, { data: null, error: { message: 'x' } })

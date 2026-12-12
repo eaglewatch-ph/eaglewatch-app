@@ -50,9 +50,3 @@ export async function viewerOwnEmployeeIds(userId: string, isAdmin: boolean): Pr
   const own = await ownDtrGuardIds(userId, isAdmin)
   return 'ids' in own ? [...own.ids].map((id) => canonicalUuid(id) ?? id) : []
 }
-
-/** What a bulk confirm / unconfirm tells a non-admin about their own cells it left out; null when none were. */
-export function ownCellsLeftOutMessage(n: number, verb: 'confirm' | 'unconfirm'): string | null {
-  if (n <= 0) return null
-  return `${n} of your own ${n === 1 ? 'cell was' : 'cells were'} left out. Ask a colleague or an admin to ${verb} ${n === 1 ? 'it' : 'them'}.`
-}

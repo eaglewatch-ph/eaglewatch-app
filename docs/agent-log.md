@@ -22,3 +22,4 @@ full record.
 - 2026-12-12 · #50 · AWOL resolved download: search and outcome apply before the 5,000-row cut · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1111 runs (374 high)
 - 2026-12-12 · #57 · Access control: reopening the same account no longer loses a fresh edit · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1143 runs (382 high)
 - 2026-12-12 · #52 · Access control: a late save no longer closes the same account's reopened sheet · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1144 runs (382 high)
+- 2026-12-12 · #58 · Sentry: a check flags when the temporary glob version lock should be removed · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1148 runs (382 high)

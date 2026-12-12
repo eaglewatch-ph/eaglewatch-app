@@ -38,3 +38,4 @@ full record.
 - 2026-12-12 · #64 · Supervisor portal: no false Edited mark on guard requests · risk low · rounds 3 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1205 runs (400 high)
 - 2026-12-12 · #77 · Employees: standard status badges, profile boxes and delete confirm (EWDS E1) · risk medium · rounds 3 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1205 runs (400 high)
 - 2026-12-12 · #76 · e2e seed: drop the guard request row only the removed swipe case used · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1206 runs (400 high)
+- 2026-12-12 · #68 · Security: pin patched helpers of the spreadsheet library (0 package advisories left) · risk high · rounds 2 · arbiter 2 (opus 1) · merged — prod smoke pending · Codex 7d: 1207 runs (400 high)

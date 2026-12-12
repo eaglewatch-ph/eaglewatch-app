@@ -196,7 +196,11 @@ export default function DarConflictPanel({
               {darLink('Open in DAR')}
             </div>
           ) : ownRecord ? (
-            <p className="text-sm text-muted-foreground">{OWN_DAR_CONFLICT_NOTICE}</p>
+            // The DAR stays reachable: its own-line guard refuses only a closed period, and darHref is set only when the viewer can amend it.
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">{OWN_DAR_CONFLICT_NOTICE}</p>
+              {darLink('Open in DAR')}
+            </div>
           ) : !canResolve ? (
             <p className="text-sm text-gray-600">Only the site&apos;s supervisor or an admin can resolve this day.</p>
           ) : (

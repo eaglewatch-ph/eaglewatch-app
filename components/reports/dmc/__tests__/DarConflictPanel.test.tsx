@@ -105,6 +105,8 @@ describe('DarConflictPanel on the viewer\'s own record', () => {
     expect(screen.getByText(/your own time record/)).toBeInTheDocument()
     expect(screen.queryByText(/Only the site/)).toBeNull()
     expect(btn('Close')).toBeInTheDocument()
+    // FAILS IF the own-record branch drops the DAR route: the DAR still accepts the viewer's own line in an open period.
+    expect(screen.getByRole('link', { name: 'Open in DAR' })).toHaveAttribute('href', '/dar/2026-10-08')
   })
 })
 

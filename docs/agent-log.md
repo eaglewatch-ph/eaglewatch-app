@@ -31,3 +31,4 @@ full record.
 - 2026-12-12 · #62 · Map pins: a guard's home pin counts as saved only when it was really written · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1177 runs (392 high)
 - 2026-12-12 · #63 · Tests: the reclassify race proofs run against the live database function · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1178 runs (392 high)
 - 2026-12-12 · #67 · Day-off return proven after both older requests of a mixed chain are cancelled · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1190 runs (396 high)
+- 2026-12-12 · #69 · fix: five small fixes (signed-file tabs, replaced scan stamp, renewals busy label, waiting-report link, offline renewal) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1192 runs (397 high)

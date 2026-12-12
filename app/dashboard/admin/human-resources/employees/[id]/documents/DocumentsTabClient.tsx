@@ -24,6 +24,7 @@ import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 
 const OP_LABEL: Record<string, string> = {
   insert: 'Added',
@@ -85,6 +86,7 @@ export default function DocumentsTabClient({
     setError(null)
     setOpeningId(r.id)
     startTransition(async () => {
+      const tab = openPendingTab() // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker)
       try {
         const result = await getDocumentSignedUrl(r.employee_id, r.file_path as string)
         // The server answered: drop a stale connection-lost toast; a read revalidates nothing, so a refresh an earlier rejected delete owed runs now.
@@ -94,7 +96,7 @@ export default function DocumentsTabClient({
           setError(result.error)
           return
         }
-        if (result.data?.url) window.open(result.data.url, '_blank', 'noopener,noreferrer')
+        tab.show(result.data?.url, 'Could not open the file — try again.', 'file')
       } catch (e) {
         if (isNextRedirect(e)) throw e
         addBreadcrumbLazy('action.rejected', 'employee-documents:open-file')
@@ -102,7 +104,7 @@ export default function DocumentsTabClient({
         setError(actionFailureText(e, 'Could not open the file — check your connection and try again.'))
         // Inside the transition: the probe decides before the row unlocks.
         if (!isSignedOutRejection(e)) await safeRefresh()
-      }
+      } finally { tab.cancel() }
     })
   }
 

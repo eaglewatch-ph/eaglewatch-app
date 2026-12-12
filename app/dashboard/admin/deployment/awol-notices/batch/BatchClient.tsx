@@ -31,7 +31,7 @@ import { addDaysPHT } from '@/lib/datetime/pht'
 import { actionFailureText, loadFailedText, maybeDoneText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
-import { openSignedUrl } from '@/lib/ui/new-tab-fallback'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 
 type BatchStatus = 'draft' | 'approved' | 'printed' | 'cancelled'
 
@@ -335,17 +335,18 @@ export function BatchClient({
   }
 
   async function viewLetter(pdfPath: string) {
+    const tab = openPendingTab() // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker)
     try {
       const url = await getSignedLetterUrl(pdfPath)
       // Reached the server; nothing was written, so only a refresh an earlier rejected attempt owed is run.
       if (noteServerReached()) void safeRefresh()
-      openSignedUrl(url, 'Could not retrieve the letter. Try again.')
+      tab.show(url, 'Could not retrieve the letter. Try again.')
     } catch (e) {
       // A read: nothing was written, so no refresh. Read-failure wording (a signed-out rejection gets the signed-out note).
       if (isNextRedirect(e)) return
       addBreadcrumbLazy('action.rejected', 'awol-batch:view-letter')
       setStatus(actionFailureText(e, loadFailedText('the letter')))
-    }
+    } finally { tab.cancel() }
   }
 
   function handleSaveReceipts() {

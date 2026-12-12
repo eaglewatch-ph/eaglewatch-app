@@ -14,6 +14,7 @@ import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText, failedText, maybeDoneText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 
 /** Newest replacement first; the id (a monotonic sequence) breaks a tie so the order never depends on the order the caller grouped the rows in. */
 export function newestFirst(entries: ScanHistoryEntry[]): ScanHistoryEntry[] {
@@ -28,16 +29,17 @@ export default function ScanHistoryPanel({ entries, canPurge }: { entries: ScanH
 
   async function view(e: ScanHistoryEntry) {
     setBusyId(e.id)
+    const tab = openPendingTab() // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker)
     try {
       const res = await getScanHistoryUrl(e.id)
       // The server answered: drop a stale connection-lost toast; a read revalidates nothing, so a refresh an earlier rejected remove owed runs now.
       if (noteServerReached()) void safeRefresh()
       if ('error' in res) { toast.error(res.error); return }
-      window.open(res.data.url, '_blank', 'noopener,noreferrer')
+      tab.show(res.data.url, 'Could not open the file.', 'file')
     } catch (err) {
       addBreadcrumbLazy('action.rejected', 'doc201:scan-history-url')
       toast.error(actionFailureText(err, failedText('Open the file')))
-    } finally { setBusyId(null) }
+    } finally { tab.cancel(); setBusyId(null) }
   }
 
   async function remove(e: ScanHistoryEntry) {

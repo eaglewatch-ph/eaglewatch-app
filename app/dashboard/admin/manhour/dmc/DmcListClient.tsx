@@ -14,6 +14,7 @@ import { MetricHint } from '@/components/ui/MetricHint'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 
 export type DmcClientRow = {
   id: string
@@ -68,12 +69,18 @@ function DmcOpenPdfButton({ path }: { path: string }) {
         onClick={async () => {
           setBusy(true)
           setError(null)
-          const res = await getDmcSignedUrl(path)
-          setBusy(false)
-          if (res.ok) {
-            window.open(res.url, '_blank', 'noopener,noreferrer')
-          } else {
-            setError(res.error)
+          const tab = openPendingTab() // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker)
+          try {
+            const res = await getDmcSignedUrl(path)
+            setBusy(false)
+            if (res.ok) {
+              tab.show(res.url, 'Could not open the PDF. Try again.', 'file')
+            } else {
+              setError(res.error)
+            }
+          } finally {
+            tab.cancel()
+            setBusy(false)
           }
         }}
         className={cn('text-xs text-blue-600 hover:underline disabled:opacity-60', TAP_MD)}

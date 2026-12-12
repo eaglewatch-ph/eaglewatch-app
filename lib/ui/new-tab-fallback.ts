@@ -19,3 +19,48 @@ export function openSignedUrl(url: string | null | undefined, missingText: strin
   })
   return false
 }
+
+/** A blank tab opened inside the click, waiting for a signed URL that is still being minted. */
+export type PendingTab = {
+  /**
+   * Point the waiting tab at the signed URL. Returns true when a tab shows it. A tab the browser never opened (or the user closed meanwhile)
+   * falls back to `openSignedUrl`'s "Open <noun>" toast; an empty URL closes the tab and shows `missingText`.
+   */
+  show(url: string | null | undefined, missingText: string, noun?: 'letter' | 'proof' | 'file'): boolean
+  /** Close the waiting tab without showing anything (the call failed, returned an error or was superseded). Does nothing once `show` ran. */
+  cancel(): void
+}
+
+/**
+ * Pop-up-safe way to open a signed URL that needs an awaited server call first. A browser lets a tab open only while the click's
+ * user-activation is fresh, and a slow signing call spends it: `window.open` after the await is dropped silently. So call this
+ * SYNCHRONOUSLY in the click handler (before the first await), then `show(url, …)` once the URL is back, and `cancel()` in a `finally`
+ * (it is a no-op after `show`) so no failure path leaves an empty tab behind. The failure text itself stays the caller's catch (fixed text).
+ */
+export function openPendingTab(): PendingTab {
+  let tab: Window | null = null
+  try { tab = window.open('', '_blank') } catch { tab = null }
+  let settled = false
+  const close = () => { try { tab?.close() } catch { /* already gone */ } }
+  return {
+    show(url, missingText, noun = 'letter') {
+      settled = true
+      if (!url) {
+        close()
+        toast.error(missingText)
+        return false
+      }
+      if (tab && !tab.closed) {
+        try { tab.opener = null } catch { /* read-only in some browsers */ }
+        tab.location.href = url
+        return true
+      }
+      return openSignedUrl(url, missingText, noun)
+    },
+    cancel() {
+      if (settled) return
+      settled = true
+      close()
+    },
+  }
+}

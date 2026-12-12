@@ -228,10 +228,11 @@ describe('ExpiringFilesClient delete confirmation', () => {
 
 describe('ExpiringFilesClient open file', () => {
   const withFile = { ...row('f', 'Fiona Foxtrot'), filePath: 'e-f/nbi.pdf', fileName: 'nbi.pdf' }
+  const tab = { closed: false, close: vi.fn(), location: { href: '' } }
   const open = vi.fn()
   const viewFile = () => screen.getAllByRole('button', { name: /^View file$/ })[0]
 
-  beforeEach(() => { vi.stubGlobal('open', open) })
+  beforeEach(() => { tab.close.mockReset(); tab.location.href = ''; open.mockReset(); open.mockReturnValue(tab); vi.stubGlobal('open', open) })
   afterEach(() => { vi.unstubAllGlobals() })
 
   function renderFile() {
@@ -249,7 +250,8 @@ describe('ExpiringFilesClient open file', () => {
     getDocumentSignedUrl.mockResolvedValueOnce({ ok: true, data: { url: 'https://signed.example/x' } })
     renderFile()
     fireEvent.click(viewFile())
-    await waitFor(() => expect(open).toHaveBeenCalledWith('https://signed.example/x', '_blank', 'noopener,noreferrer'))
+    await waitFor(() => expect(tab.location.href).toBe('https://signed.example/x')) // the tab opens in the click, before the signing call
+    expect(tab.close).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
     expect(window.alert).not.toHaveBeenCalled()
   })
@@ -260,7 +262,8 @@ describe('ExpiringFilesClient open file', () => {
     fireEvent.click(viewFile())
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Not allowed to open this file'))
     expect(window.alert).not.toHaveBeenCalled()
-    expect(open).not.toHaveBeenCalled()
+    await waitFor(() => expect(tab.close).toHaveBeenCalledTimes(1)) // the tab opened in the click is closed, never pointed anywhere
+    expect(tab.location.href).toBe('')
   })
 
   it('an ok result without a URL toasts the generic copy', async () => {

@@ -21,7 +21,7 @@ import { dtrRowRevision } from '@/lib/dmc/build-day-cell'
 import { darOwnedRefusal, darOwnedText, isDarOwnedError } from '@/lib/dmc/dar-site-guard'
 import { withDeadlockRetry, DEADLOCK_BUSY_TEXT } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
-import { OWN_DTR_RECORD_REFUSED, GUARD_ID_INVALID, canonicalUuid, isOwnDtrRefusedError, ownDtrGuardIds } from '@/lib/dtr/own-record'
+import { OWN_DTR_RECORD_REFUSED, GUARD_ID_INVALID, canonicalUuid, isOwnDtrRefusedError, ownCellsLeftOutMessage, ownDtrGuardIds } from '@/lib/dtr/own-record'
 
 // Re-bind to local names so existing call sites keep compiling.
 const requireSA = requireSAScope
@@ -85,6 +85,36 @@ async function updateDtrEntriesChunked(
   return { count: total }
 }
 
+/**
+ * How many of a non-admin's own cells the bulk update left out (same scope and filters as the update, restricted to the own guard ids), so the caller can say so
+ * instead of reporting a plain success. A failed count is null: the confirm already succeeded, so the message is just left off.
+ */
+async function countOwnCellsLeftOut(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  detachmentIds: string[],
+  ownIds: Set<string>,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  scopeFilters: (q: any) => any,
+): Promise<number | null> {
+  if (!ownIds.size) return 0
+  let total = 0
+  for (const chunk of chunkIds(detachmentIds)) {
+    const { count, error } = await scopeFilters(
+      supabase.from('dtr_entries').select('id', { count: 'exact', head: true }).in('detachment_id', chunk),
+    ).in('guard_id', [...ownIds])
+    if (error) return null
+    total += count ?? 0
+  }
+  return total
+}
+
+// The cells each bulk action targets (before the own-record exclusion).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const unconfirmedInRange = (dateStart: string, dateEnd: string) => (q: any) => q.gte('work_date', dateStart).lte('work_date', dateEnd).is('confirmed_at', null)
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const confirmedInRange = (dateStart: string, dateEnd: string) => (q: any) => q.gte('work_date', dateStart).lte('work_date', dateEnd).not('confirmed_at', 'is', null)
+
 export async function confirmDtrEntries(
   detachmentIds: string[],
   dateStart: string,
@@ -114,7 +144,7 @@ export async function confirmDtrEntries(
     supabase,
     scoped,
     { confirmed_by: user.id, confirmed_at: new Date().toISOString() },
-    (q) => excludeOwnGuards(q.gte('work_date', dateStart).lte('work_date', dateEnd).is('confirmed_at', null), own.ids),
+    (q) => excludeOwnGuards(unconfirmedInRange(dateStart, dateEnd)(q), own.ids),
   )
 
   // Audit + revalidate even on a partial failure: the chunks that landed are
@@ -133,14 +163,17 @@ export async function confirmDtrEntries(
   }
   revalidatePath(path)
   if (updateError) return { error: updateError, confirmed: confirmedCount }
-  return { confirmed: confirmedCount }
+  // EW #60: say how many of the caller's own cells were left out, instead of a success count that hides them.
+  const leftOut = await countOwnCellsLeftOut(supabase, scoped, own.ids, unconfirmedInRange(dateStart, dateEnd))
+  const message = ownCellsLeftOutMessage(leftOut ?? 0, 'confirm')
+  return message ? { confirmed: confirmedCount, message } : { confirmed: confirmedCount }
 }
 
 export async function confirmDay(
   detachmentIds: string[],
   workDate: string,
   path: string,
-): Promise<{ error?: string; confirmed: number }> {
+): Promise<{ error?: string; confirmed: number; message?: string; retryAfter?: number }> {
   return confirmDtrEntries(detachmentIds, workDate, workDate, path)
 }
 
@@ -173,7 +206,7 @@ export async function unconfirmDtrEntries(
     supabase,
     scoped,
     { confirmed_by: null, confirmed_at: null },
-    (q) => excludeOwnGuards(q.gte('work_date', dateStart).lte('work_date', dateEnd).not('confirmed_at', 'is', null), own.ids),
+    (q) => excludeOwnGuards(confirmedInRange(dateStart, dateEnd)(q), own.ids),
   )
 
   // Partial failures are audited + revalidated — see confirmDtrEntries.
@@ -190,14 +223,16 @@ export async function unconfirmDtrEntries(
   }
   revalidatePath(path)
   if (updateError) return { error: updateError, unconfirmed: unconfirmedCount }
-  return { unconfirmed: unconfirmedCount }
+  const leftOut = await countOwnCellsLeftOut(supabase, scoped, own.ids, confirmedInRange(dateStart, dateEnd))
+  const message = ownCellsLeftOutMessage(leftOut ?? 0, 'unconfirm')
+  return message ? { unconfirmed: unconfirmedCount, message } : { unconfirmed: unconfirmedCount }
 }
 
 export async function unconfirmDay(
   detachmentIds: string[],
   workDate: string,
   path: string,
-): Promise<{ error?: string; unconfirmed: number }> {
+): Promise<{ error?: string; unconfirmed: number; message?: string; retryAfter?: number }> {
   return unconfirmDtrEntries(detachmentIds, workDate, workDate, path)
 }
 

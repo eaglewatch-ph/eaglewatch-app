@@ -7,22 +7,14 @@
 
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
 import { loadOwnEmployeeIds } from '@/lib/sa-payroll/own-employees'
+import { canonicalUuid } from '@/lib/dtr/own-record-text'
 
-export const OWN_DTR_RECORD_REFUSED = "You can't add, change or confirm hours on your own time record. Ask a colleague or an admin to do it."
+// The sentences and the uuid helper the screens share live in own-record-text.ts (client-safe: this file reaches the service-role client).
+export { OWN_DTR_RECORD_REFUSED, OWN_DTR_RECORD_NOTICE, canonicalUuid, isOwnDtrCell } from '@/lib/dtr/own-record-text'
 export const OWN_DTR_LOOKUP_FAILED = "Couldn't check whether this is your own time record. Please try again."
 export const OWN_DAR_LINE_REFUSED = "The payroll period for this date is closed, so you can't add or change your own line on this DAR. Ask an admin to do it."
 export const OWN_DMC_RESOLVE_REFUSED = "You can't pick which hours are paid on your own record. Ask a colleague or an admin to do it."
 export const GUARD_ID_INVALID = "That guard record isn't valid. Reload the page and try again."
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-/**
- * The canonical (hyphenated, lowercase) spelling of a uuid, or null for anything else. Postgres reads an uppercase, braced or unhyphenated uuid as the same employee,
- * while the own-id set holds the canonical text: a string compare on the raw client value would miss an own id spelled differently.
- */
-export function canonicalUuid(v: unknown): string | null {
-  return typeof v === 'string' && UUID_RE.test(v) ? v.toLowerCase() : null
-}
 
 /** The database's own-record refusal (an account linked between the app's check and the write). */
 export function isOwnDtrRefusedError(err: unknown): boolean {
@@ -48,4 +40,19 @@ export async function ownDtrGuardIds(
   if (!hasAdminClient()) return { error: OWN_DTR_LOOKUP_FAILED }
   const own = await loadOwnEmployeeIds(createAdminClient(), userId)
   return own.ok ? { ids: own.ids } : { error: OWN_DTR_LOOKUP_FAILED }
+}
+
+/**
+ * The viewer's own employee ids as plain strings for the screens (a Set does not cross the RSC boundary), so they hide the buttons the server refuses on an own record.
+ * Admins get []. A failed lookup is also [] on purpose: the screen cannot know, so it shows the buttons and the server (which fails closed) refuses the write.
+ */
+export async function viewerOwnEmployeeIds(userId: string, isAdmin: boolean): Promise<string[]> {
+  const own = await ownDtrGuardIds(userId, isAdmin)
+  return 'ids' in own ? [...own.ids].map((id) => canonicalUuid(id) ?? id) : []
+}
+
+/** What a bulk confirm / unconfirm tells a non-admin about their own cells it left out; null when none were. */
+export function ownCellsLeftOutMessage(n: number, verb: 'confirm' | 'unconfirm'): string | null {
+  if (n <= 0) return null
+  return `${n} of your own ${n === 1 ? 'cell was' : 'cells were'} left out. Ask a colleague or an admin to ${verb} ${n === 1 ? 'it' : 'them'}.`
 }

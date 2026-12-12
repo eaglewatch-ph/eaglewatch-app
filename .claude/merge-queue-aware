@@ -3,6 +3,7 @@
 # claude-pipeline reads this file from the BASE branch and refuses a queue-mode merge of a PR whose branch
 # does not contain this commit: in the original repository a branch made before the queue switch still ran
 # the old merge script, which took the queue's "queued" for "merged" and deleted the branch. A branch made
-# from this repository's main always contains it. Remedy otherwise: `P update-branch --pr N`.
+# from this repository's main always contains it. A branch without it has no shared history with main, so
+# `P update-branch` cannot help: make a new branch from this repository's main and cherry-pick the commits.
 # Never move it to a later commit unless the merge script's queue handling itself changes incompatibly.
 4a82f1180e16d1fcb218d1c6fcd532483e094757

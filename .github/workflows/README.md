@@ -1012,8 +1012,9 @@ closed the PR (2026-11-10). Here a branch made from this repository's
 refuses a queue-mode `P merge` whose branch does not contain that commit
 (`queue-branch-predates-switch`), which here means the branch lacks the imported
 first commit (for example, it was made from another history); a missing or
-unreadable file refuses too. The
-remedy is the catch-up above (`P update-branch` does it in queue mode). The file
+unreadable file refuses too. `P update-branch` cannot help such a branch: GitHub
+will not merge histories with no common commit. The remedy is a new branch made
+from this repository's `main` with the commits cherry-picked onto it. The file
 had to reach `main` before that pipeline version was installed.
 
 ---

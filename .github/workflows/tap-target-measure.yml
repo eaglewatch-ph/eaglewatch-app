@@ -61,7 +61,7 @@ jobs:
       - name: Start local Supabase + replay migrations from zero
         run: |
           # Same service exclusions as e2e.yml — keep them in step.
-          supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+          bash scripts/ci/supabase-start.sh -x studio,imgproxy,edge-runtime,logflare,vector
           supabase db reset
 
       - name: Cache Playwright browsers

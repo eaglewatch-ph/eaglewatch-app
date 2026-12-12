@@ -142,6 +142,7 @@ export const EXPECTED_CHECKS = [
       'supabase/migrations/**',
       'supabase/config.toml',
       '.github/workflows/migration-replay.yml',
+      'scripts/ci/supabase-start.sh',
       'scripts/check-relation-grants.mjs',
       'scripts/lib/relation-grant-invariant.mjs',
       'scripts/check-placeholder-history.mjs',
@@ -216,6 +217,7 @@ export const EXPECTED_CHECKS = [
       'package.json',
       'package-lock.json',
       '.github/workflows/embed-probe.yml',
+      'scripts/ci/supabase-start.sh',
     ],
   },
   // The WebKit/Chromium parity gate for formatPhtDateTime (spec 2026-10-05 §4). Path list
@@ -260,6 +262,7 @@ export const EXPECTED_CHECKS = [
       'supabase/migrations/**',
       'supabase/config.toml',
       '.github/workflows/migration-replay.yml',
+      'scripts/ci/supabase-start.sh',
       'scripts/check-relation-grants.mjs',
       'scripts/lib/relation-grant-invariant.mjs',
       'scripts/check-placeholder-history.mjs',

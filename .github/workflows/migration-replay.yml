@@ -34,6 +34,7 @@ on:
       - 'supabase/migrations/**'
       - 'supabase/config.toml'
       - '.github/workflows/migration-replay.yml'
+      - 'scripts/ci/supabase-start.sh'
       - 'scripts/check-relation-grants.mjs'
       - 'scripts/lib/relation-grant-invariant.mjs'
       - 'scripts/check-placeholder-history.mjs'
@@ -182,8 +183,8 @@ jobs:
       - name: Start local Supabase + replay migrations from zero
         run: |
           # Same service exclusions as the e2e job, so the two agree on what a
-          # clean replay means.
-          supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+          # clean replay means. The script retries a host-port collision once.
+          bash scripts/ci/supabase-start.sh -x studio,imgproxy,edge-runtime,logflare,vector
           supabase db reset
 
       # The one place a CATALOG-STATE invariant can be asserted over the WHOLE

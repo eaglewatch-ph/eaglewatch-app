@@ -1100,6 +1100,8 @@ ones. Each reads a repository variable and falls back to its GitHub-hosted label
 (`ubuntu-latest`; BROWSER `ubuntu-24.04`) when it is unset, so **an empty variable
 always means GitHub-hosted**.
 
+The four jobs that start a local Supabase stack (Replay from zero, Playwright suite, Embed probe, Tap-target smoke) all do it through `scripts/ci/supabase-start.sh`: it reserves the stack's host ports 55320-55329 from the kernel's ephemeral range and retries once when `supabase start` fails with "address already in use" (continues eaglewatch-ph/eaglewatch#3056).
+
 | Group | Variable | Jobs |
 |---|---|---|
 | CHECKS | `CI_RUNNER_CHECKS` | Typecheck + Vitest (the three `unit` legs; the aggregator is hosted) and the two Vitest legs of `time-bomb.yml` |

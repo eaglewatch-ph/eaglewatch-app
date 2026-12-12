@@ -105,7 +105,7 @@ export async function collectPairs(runs, { listArtifacts, fetchJson, shardCount 
         url: run.html_url ? `${run.html_url}/attempts/${attempt}` : null,
         createdAt: run.created_at ?? null,
         ...(unreadable
-          ? { ...compared, verdict: 'inconclusive', kind: null, retry: true, reason: `${unreadable} listed artifact(s) could not be downloaded or parsed (retried tomorrow)`, misses: [], collectionFailures: [], collectionOutsidePlan: [], redWithoutFailedFile: [] }
+          ? { ...compared, verdict: 'inconclusive', kind: null, retry: true, reason: `${unreadable} listed artifact(s) could not be downloaded or parsed (retried tomorrow)`, misses: [], collectionFailures: [] }
           : compared),
       })
     }

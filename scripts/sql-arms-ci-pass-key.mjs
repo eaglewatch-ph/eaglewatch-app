@@ -161,6 +161,21 @@ export async function findPass({ digest, pr, shard, shards, runner, branch, blob
   return { hit: false, why: `no green ${jobName} on ${runner} with this digest among the PR's last ${MAX_RUNS} runs` }
 }
 
+/**
+ * `api` with each path fetched once: the lookup asks about every shard, and without this each shard would refetch the same
+ * run list, job lists, logs and trust-file blobs (8 shards x ~11 listings) inside the lookup job's timeout. Failures are
+ * remembered too, so a broken endpoint is a miss for every shard after one attempt. Proof and revocation stay per shard
+ * (findPass decides them from what it reads); only the reads are shared.
+ * @param {(p: string) => Promise<any>} api
+ */
+export function memoApi(api) {
+  const seen = new Map()
+  return (p) => {
+    if (!seen.has(p)) seen.set(p, api(p))
+    return seen.get(p)
+  }
+}
+
 /** Every tracked path in the checkout (`git ls-files -z`), or null on any git problem. @param {string} root */
 export function trackedFiles(root) {
   const r = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
@@ -211,13 +226,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   // --find, in the hosted lookup job: one verdict per shard (hit_<i>). Deliberately NOT the DIGEST_LINE wording.
   console.error(d.digest === '' ? `sql-arms-ci-pass-key: lookup has no digest — ${d.why}` : `sql-arms-ci-pass-key: looking up digest=${d.digest}`)
   const shards = Number(env.SHARDS)
+  const api = memoApi(githubApi(env)) // one set of GitHub reads for all shards
   for (let shard = 1; shard <= (Number.isInteger(shards) && shards > 0 && shards <= 8 ? shards : 0); shard++) {
     let result
     try {
       if (!env.GH_TOKEN || !env.GITHUB_REPOSITORY) throw new Error('GH_TOKEN / GITHUB_REPOSITORY not set')
       result = await findPass({
         digest: d.digest, pr: Number(env.PR), shard, shards, runner: env.RUNNER ?? '',
-        branch: env.GITHUB_HEAD_REF ?? '', blobs: headBlobs(root), fullOnly: env.FULL_ONLY !== 'false', api: githubApi(env),
+        branch: env.GITHUB_HEAD_REF ?? '', blobs: headBlobs(root), fullOnly: env.FULL_ONLY !== 'false', api,
       })
     } catch (e) {
       result = { hit: false, why: `lookup failed: ${e instanceof Error ? e.message : String(e)}` }

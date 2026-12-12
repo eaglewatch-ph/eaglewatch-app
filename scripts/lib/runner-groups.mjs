@@ -52,10 +52,10 @@ export const RUNNER_GROUPS = {
     // under queue-gate.yml (merge_group) and queue-gate-acceptance.yml.
     workflows: ['e2e.yml', 'tap-target-smoke.yml', 'tap-target-smoke-auto.yml', 'queue-gate.yml', 'queue-gate-acceptance.yml'],
     jobs: [
-      { file: 'e2e.yml', job: 'e2e' },
+      { file: 'e2e.yml', job: 'e2e-shard' },
       { file: 'tap-target-measure.yml', job: 'tap-smoke' },
     ],
-    jobNames: [/^Playwright suite$/, /^Tap-target smoke$/],
+    jobNames: [/^Playwright suite( \(shard \d+\/\d+\))?$/, /^Tap-target smoke$/],
   },
 }
 

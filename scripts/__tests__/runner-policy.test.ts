@@ -192,7 +192,7 @@ describe('hosted fallback per group (Ubuntu 26.04 broke Playwright, 2026-11-09)'
   })
   it("flags a BROWSER job that went back to the old 'ubuntu-latest' fallback", () => {
     const repo = replaceIn(cleanRepo(), 'e2e.yml', routedExpression('BROWSER'), "${{ vars.CI_RUNNER_BROWSER || 'ubuntu-latest' }}")
-    expect(runnerPolicyFindings(repo).join('\n')).toMatch(/e2e\.yml job 'e2e': runs-on must be the exact form/)
+    expect(runnerPolicyFindings(repo).join('\n')).toMatch(/e2e\.yml job 'e2e-shard': runs-on must be the exact form/)
   })
 })
 

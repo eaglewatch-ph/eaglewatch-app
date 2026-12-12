@@ -157,4 +157,19 @@ describe('parseFlakyTests', () => {
     const log = [line('  3 flaky'), line('  5 skipped'), line('  67 passed (23.9m)')].join('\n')
     expect(parseFlakyTests(log).flaky).toEqual([])
   })
+
+  // The suite runs as three `--shard` jobs (e2e.yml); `gh run view --log` holds one tail summary per job. A global
+  // "last header wins" would report only the last shard's flakes and hide the other two shards' from the merge gate.
+  it('sharded run: every shard job\'s flaky and failed tests are reported, not only the last job\'s', () => {
+    const shard = (n: number, body: string[]) => body.map((s) => `Playwright suite (shard ${n}/3)\tUNKNOWN STEP\t2026-12-12T13:00:00.0000000Z ${s}`)
+    const log = [
+      ...shard(1, ['  1 flaky', '    [chromium] › e2e/a.spec.ts:1:1 › x › y ', '  20 passed (5.0m)']),
+      ...shard(2, ['  1 failed', '    [chromium] › e2e/b.spec.ts:2:2 › x › y ', '  1 flaky', '    [chromium] › e2e/c.spec.ts:3:3 › x › y ', '  19 passed (5.0m)']),
+      ...shard(3, ['  21 passed (5.0m)']),
+    ].join('\n')
+    expect(parseFlakyTests(log)).toEqual({
+      failed: ['[chromium] › e2e/b.spec.ts:2:2 › x › y'],
+      flaky: ['[chromium] › e2e/a.spec.ts:1:1 › x › y', '[chromium] › e2e/c.spec.ts:3:3 › x › y'],
+    })
+  })
 })

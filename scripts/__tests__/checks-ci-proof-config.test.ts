@@ -63,7 +63,7 @@ describe('verify.ci_proof for typecheck and unit names things checks.yml really 
 
   it('the matrix legs report exactly the three names the probe and the registry know, none of them the proof job', () => {
     const jobs = (parseYaml(read('.github/workflows/checks.yml')) as { jobs: Record<string, Job> }).jobs
-    expect(reportedNames('unit', jobs.unit)).toEqual(['Typecheck + lints', 'Vitest (shard 1/2)', 'Vitest (shard 2/2)'])
+    expect(reportedNames('unit', jobs.unit)).toEqual(['Typecheck + lints', 'Vitest (shard 1/4)', 'Vitest (shard 2/4)', 'Vitest (shard 3/4)', 'Vitest (shard 4/4)'])
   })
 
   it('the probe reads every attempt of the run and is told the aggregator\'s own attempt (#1621)', () => {
@@ -72,7 +72,13 @@ describe('verify.ci_proof for typecheck and unit names things checks.yml really 
     const code = wf.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
     expect(code).toContain('actions/runs/$RUN_ID/jobs?filter=all')
     expect(code).not.toContain('filter=latest')
-    expect(code).toContain('node scripts/ci-unit-shards-ran.mjs --shards 2 --attempt "$GITHUB_RUN_ATTEMPT"')
+    expect(code).toContain('node scripts/ci-unit-shards-ran.mjs --shards 4 --attempt "$GITHUB_RUN_ATTEMPT"')
+  })
+
+  it('the shadow comparer expects as many shards as the matrix runs (else every shadow pair reads "shard N missing")', async () => {
+    const { SHARDS } = await import('../lib/ci-unit-shadow.mjs')
+    const wf = read('.github/workflows/checks.yml')
+    expect([...wf.matchAll(/^\s+- check: Vitest \(shard \d+\/(\d+)\)$/gm)].map((m) => Number(m[1]))).toEqual(Array(SHARDS).fill(SHARDS))
   })
 
   it('each anchor step is gated on its own probe output, and the probe looks for the leg and steps the workflow really has', () => {

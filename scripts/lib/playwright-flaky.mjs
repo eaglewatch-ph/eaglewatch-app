@@ -41,16 +41,37 @@ const COUNT_RE = /^(\d+)\s+(failed|flaky|passed|skipped|interrupted|did not run)
 /** A test line in a summary block: `[project] › file.spec.ts:LINE:COL › …`. */
 const TEST_RE = /^\[[^\]]+\]\s*›\s*\S+\.spec\.ts:\d+:\d+/
 
+/** The job column of an Actions log line (`<job>\t<step>\t<ISO timestamp> …`); '' for an unprefixed (local) line. */
+const jobOf = (raw) => (/^([^\t]*)\t[^\t]*\t\S+Z /.exec(raw) ?? [])[1] ?? ''
+
 /**
  * Returns { failed: string[], flaky: string[] } from a full run log.
  *
- * Reads the LAST `N flaky` / `N failed` header in the log — a re-run or a matrix
- * would otherwise let an earlier block win — and takes the indented test lines that
- * follow it, stopping at the next count header. A header whose count is 0, or that
- * is followed by no test lines, yields an empty list rather than a wrong one.
+ * The log is read PER JOB (the Actions prefix names it): the suite runs as parallel `--shard` jobs, each printing its own
+ * tail summary, so one global "last header" would keep only the last shard's flakes. Within one job it reads the LAST
+ * `N flaky` / `N failed` header — a re-run would otherwise let an earlier block win — and takes the indented test lines that
+ * follow it, stopping at the next count header. A header whose count is 0, or that is followed by no test lines, yields
+ * an empty list rather than a wrong one. The jobs' lists are joined in the order the jobs first appear.
  */
 export function parseFlakyTests(logText) {
-  const lines = String(logText).split('\n').map(stripLogLine)
+  const byJob = new Map()
+  for (const raw of String(logText).split('\n')) {
+    const job = jobOf(raw)
+    if (!byJob.has(job)) byJob.set(job, [])
+    byJob.get(job).push(stripLogLine(raw))
+  }
+  /** @type {{ failed: string[], flaky: string[] }} */
+  const out = { failed: [], flaky: [] }
+  for (const lines of byJob.values()) {
+    const one = parseOneJob(lines)
+    out.failed.push(...one.failed)
+    out.flaky.push(...one.flaky)
+  }
+  return out
+}
+
+/** @param {string[]} lines one job's log lines, prefix already stripped */
+function parseOneJob(lines) {
   /** @type {{ failed: string[], flaky: string[] }} */
   const out = { failed: [], flaky: [] }
   for (const bucket of ['failed', 'flaky']) {

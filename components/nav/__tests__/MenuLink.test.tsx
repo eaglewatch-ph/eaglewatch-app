@@ -35,6 +35,23 @@ describe('MenuLink', () => {
     expect(router.prefetch).toHaveBeenCalledTimes(1)
     expect(router.prefetch).toHaveBeenCalledWith('/dashboard/a')
   })
+  it('prefetches the same row again once Next\'s prefetch cache entry has gone stale (5 min)', () => {
+    // Failure caught: a long-lived dashboard layout never re-prefetched a row after the cache entry expired.
+    const now = vi.spyOn(performance, 'now')
+    try {
+      now.mockReturnValue(1000)
+      render(<MenuLink href="/dashboard/a">A</MenuLink>)
+      fireEvent.pointerEnter(screen.getByRole('link'), { pointerType: 'mouse' })
+      now.mockReturnValue(1000 + 60_000)
+      fireEvent.pointerEnter(screen.getByRole('link'), { pointerType: 'mouse' })
+      expect(router.prefetch).toHaveBeenCalledTimes(1)
+      now.mockReturnValue(1000 + 5 * 60 * 1000 + 1)
+      fireEvent.pointerEnter(screen.getByRole('link'), { pointerType: 'mouse' })
+      expect(router.prefetch).toHaveBeenCalledTimes(2)
+    } finally {
+      now.mockRestore()
+    }
+  })
   it('prefetches the new destination when the same mounted row changes href', () => {
     const { rerender } = render(<MenuLink href="/dashboard/a">A</MenuLink>)
     fireEvent.pointerEnter(screen.getByRole('link'), { pointerType: 'mouse' })

@@ -113,4 +113,17 @@ describe('ArchiveTable.performVoid refresh', () => {
     fireEvent.click(screen.getAllByRole('button', { name: /view/i, hidden: true })[0])
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   })
+
+  // Failure caught: a spreadsheet "View" opened a blank tab first; the attachment download then started and the empty tab stayed open.
+  it.each(['xls', 'xlsx'] as const)('a %s row downloads in this tab from the signed URL and opens no tab', async (fileKind) => {
+    const assign = vi.fn()
+    const open = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    vi.stubGlobal('open', open)
+    signed.mockResolvedValueOnce({ ok: true, data: { url: `https://example.test/sheet.${fileKind}` } })
+    render(<ArchiveTable rows={[{ ...row, fileKind, displayName: `sheet.${fileKind}` }]} source="all" det="" type="" q="" page={1} pageSize={25} totalPages={1} total={1} canEdit />)
+    fireEvent.click(screen.getAllByRole('button', { name: /view/i })[0])
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(`https://example.test/sheet.${fileKind}`))
+    expect(open).not.toHaveBeenCalled()
+  })
 })

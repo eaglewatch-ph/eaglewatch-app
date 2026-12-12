@@ -148,7 +148,9 @@ export async function getArchiveSignedUrl(id: string): Promise<Result<{ url: str
   // missing-row one, so the refusal does not tell a barred admin whether a known id is still a live sheet.
   if (doc.bucket === 'dmc-documents' && !canViewSection(access, 'manhour-dmc')) return { ok: false, error: 'Document not found.' }
 
-  const { data, error } = await admin.storage.from(doc.bucket).createSignedUrl(doc.file_path, 3600)
+  // A spreadsheet is signed as an attachment so the browser downloads it in place (the caller opens no tab); a PDF previews inline, anything else keeps its tab.
+  const kind = fileKindOf(doc.file_path)
+  const { data, error } = await admin.storage.from(doc.bucket).createSignedUrl(doc.file_path, 3600, kind === 'xls' || kind === 'xlsx' ? { download: true } : undefined)
   if (error || !data) return { ok: false, error: error?.message ?? 'Could not sign URL.' }
   return { ok: true, data: { url: data.signedUrl } }
 }

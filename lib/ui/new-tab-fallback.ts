@@ -20,6 +20,20 @@ export function openSignedUrl(url: string | null | undefined, missingText: strin
   return false
 }
 
+/**
+ * Start a file download without opening a tab. Pair it with a URL signed as an attachment (`createSignedUrl(…, { download: true })`):
+ * the response downloads while this page stays put, and navigating the current tab is never blocked as a pop-up, so no pending tab is needed.
+ * An empty URL (the read came back empty) shows `missingText`. Returns true when the download was started.
+ */
+export function startDownload(url: string | null | undefined, missingText: string): boolean {
+  if (!url) {
+    toast.error(missingText)
+    return false
+  }
+  window.location.assign(url)
+  return true
+}
+
 /** A blank tab opened inside the click, waiting for a signed URL that is still being minted. */
 export type PendingTab = {
   /**

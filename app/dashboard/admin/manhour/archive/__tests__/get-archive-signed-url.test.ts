@@ -6,7 +6,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 const h = vi.hoisted(() => ({
   views: new Set<string>(),
   row: null as { bucket: string | null; file_path: string | null } | null,
-  signed: [] as [string, string][],
+  signed: [] as [string, string, unknown][],
 }))
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => undefined }))
@@ -23,7 +23,7 @@ vi.mock('@/lib/supabase/admin', () => ({
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: h.row, error: null }) }) }) }),
     storage: {
       from: (bucket: string) => ({
-        createSignedUrl: async (path: string) => { h.signed.push([bucket, path]); return { data: { signedUrl: `https://signed.invalid/${bucket}/${path}` }, error: null } },
+        createSignedUrl: async (path: string, _ttl: number, opts?: unknown) => { h.signed.push([bucket, path, opts]); return { data: { signedUrl: `https://signed.invalid/${bucket}/${path}` }, error: null } },
       }),
     },
   }),
@@ -58,13 +58,29 @@ describe('getArchiveSignedUrl: DMC rows follow the manhour-dmc view right', () =
     h.row = { bucket: 'dmc-documents', file_path: 'det/P1/payroll/signed.pdf' }
     const r = await getArchiveSignedUrl('row-1')
     expect(r.ok).toBe(true)
-    expect(h.signed).toEqual([['dmc-documents', 'det/P1/payroll/signed.pdf']])
+    expect(h.signed).toEqual([['dmc-documents', 'det/P1/payroll/signed.pdf', undefined]])
   })
 
   it('still signs an archived manhour-documents row without the DMC right', async () => {
     h.row = { bucket: 'manhour-documents', file_path: 'det/dmc/x-a.pdf' }
     const r = await getArchiveSignedUrl('row-2')
     expect(r.ok).toBe(true)
-    expect(h.signed).toEqual([['manhour-documents', 'det/dmc/x-a.pdf']])
+    expect(h.signed).toEqual([['manhour-documents', 'det/dmc/x-a.pdf', undefined]])
+  })
+})
+
+describe('getArchiveSignedUrl: disposition follows the file kind', () => {
+  // Failure caught: an inline-signed spreadsheet makes the browser download it into the empty tab the page opened for it, leaving that tab behind.
+  it.each(['det/dmc/x-a.xlsx', 'det/dmc/x-a.XLS'])('signs the spreadsheet %s as an attachment', async (file_path) => {
+    h.row = { bucket: 'manhour-documents', file_path }
+    expect((await getArchiveSignedUrl('row-3')).ok).toBe(true)
+    expect(h.signed).toEqual([['manhour-documents', file_path, { download: true }]])
+  })
+
+  // Failure caught: an attachment-signed PDF would download instead of previewing in place, and an unknown type would lose its tab.
+  it.each(['det/dmc/x-a.pdf', 'det/dmc/x-a.docx'])('keeps %s signed inline', async (file_path) => {
+    h.row = { bucket: 'manhour-documents', file_path }
+    expect((await getArchiveSignedUrl('row-4')).ok).toBe(true)
+    expect(h.signed).toEqual([['manhour-documents', file_path, undefined]])
   })
 })

@@ -9,7 +9,7 @@ import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import type { ImportHistoryRow } from '@/lib/mcdo-stores/import/history'
-import { openPendingTab } from '@/lib/ui/new-tab-fallback'
+import { startDownload } from '@/lib/ui/new-tab-fallback'
 
 const STATUS_STYLES: Record<string, string> = {
   committed: 'bg-green-100 text-green-700 border-green-200',
@@ -44,14 +44,13 @@ export default function HistoryPanel({ rows, canEdit = false }: {
 
   async function openFile(id: string) {
     setBusyId(id); setError(null)
-    const tab = openPendingTab() // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker)
     try {
       const res = await getImportFileUrl(id)
       setBusyId(null)
+      // The file is signed as an attachment, so it downloads in place: no tab to open (or leave empty behind).
       if ('error' in res) setError(res.error)
-      else tab.show(res.url, 'Could not open the file. Try again.', 'file')
+      else startDownload(res.url, 'Could not open the file. Try again.')
     } finally {
-      tab.cancel()
       setBusyId(null)
     }
   }

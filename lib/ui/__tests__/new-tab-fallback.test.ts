@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), message: vi.fn() }))
 vi.mock('sonner', () => ({ toast: toastMock }))
 
-import { openPendingTab, openSignedUrl } from '../new-tab-fallback'
+import { openPendingTab, openSignedUrl, startDownload } from '../new-tab-fallback'
 
 describe('openSignedUrl', () => {
   const open = vi.fn()
@@ -102,5 +102,30 @@ describe('openPendingTab', () => {
     expect(pending.show('https://files.example/letter.pdf', 'Could not retrieve the letter. Try again.')).toBe(false)
     expect(toastMock.message.mock.calls[0][1].action.label).toBe('Open letter')
     expect(() => pending.cancel()).not.toThrow()
+  })
+})
+
+describe('startDownload', () => {
+  const open = vi.fn()
+  const assign = vi.fn()
+  beforeEach(() => {
+    assign.mockReset()
+    open.mockReset()
+    toastMock.error.mockReset()
+    vi.stubGlobal('window', { open, location: { assign } })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  // Failure caught: a spreadsheet download that opened a tab left an empty tab behind once the browser started the download.
+  it('navigates this tab to the attachment URL and opens no tab', () => {
+    expect(startDownload('https://files.example/sheet.xlsx', 'Could not open the file. Try again.')).toBe(true)
+    expect(assign).toHaveBeenCalledWith('https://files.example/sheet.xlsx')
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('an empty URL read shows the failure text and navigates nowhere', () => {
+    expect(startDownload('', 'Could not open the file. Try again.')).toBe(false)
+    expect(toastMock.error).toHaveBeenCalledWith('Could not open the file. Try again.')
+    expect(assign).not.toHaveBeenCalled()
   })
 })

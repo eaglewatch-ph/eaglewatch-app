@@ -43,7 +43,7 @@ import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
-import { openPendingTab } from '@/lib/ui/new-tab-fallback'
+import { openPendingTab, startDownload } from '@/lib/ui/new-tab-fallback'
 
 const DMC_PORTAL_HREF = '/dashboard/admin/manhour/dmc'
 
@@ -153,8 +153,10 @@ export default function ArchiveTable({ rows, source, det, type, q, page, pageSiz
 
   async function onView(row: ArchiveRow) {
     setBusyId(row.id)
-    // A non-PDF opens in its own tab: claim the tab inside the click, before the signing call (a late window.open is dropped by the pop-up blocker). A PDF previews in place.
-    const tab = row.fileKind === 'pdf' ? null : openPendingTab()
+    // A PDF previews in place and a spreadsheet downloads in place (signed as an attachment, no tab). Anything else opens in its own tab: claim the tab
+    // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker).
+    const isSheet = row.fileKind === 'xls' || row.fileKind === 'xlsx'
+    const tab = row.fileKind === 'pdf' || isSheet ? null : openPendingTab()
     try {
       const res = await getArchiveSignedUrl(row.id)
       // getArchiveSignedUrl revalidates nothing: a refresh owed by an earlier rejected void/upload runs now (ok or returned error).
@@ -164,6 +166,7 @@ export default function ArchiveTable({ rows, source, det, type, q, page, pageSiz
         return
       }
       if (row.fileKind === 'pdf') setPreview({ url: res.data.url, name: row.displayName })
+      else if (isSheet) startDownload(res.data.url, 'Could not generate a link for this file.')
       else tab?.show(res.data.url, 'Could not generate a link for this file.', 'file')
     } catch (e) {
       if (isNextRedirect(e)) return

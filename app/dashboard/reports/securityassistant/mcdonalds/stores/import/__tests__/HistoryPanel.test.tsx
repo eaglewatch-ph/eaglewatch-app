@@ -8,7 +8,7 @@ const safeRefresh = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => safeRefresh }))
 
 import HistoryPanel from '../HistoryPanel'
-import { revertImport, discardImport } from '../actions'
+import { revertImport, discardImport, getImportFileUrl } from '../actions'
 import type { ImportHistoryRow } from '@/lib/mcdo-stores/import/history'
 
 afterEach(cleanup)
@@ -91,5 +91,20 @@ describe('HistoryPanel', () => {
     fireEvent.click(await dialogBtn('Discard'))
     await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
     expect(document.body.textContent).not.toContain('raw database text')
+  })
+
+  // Failure caught: the Download button opened a blank tab before signing, and the browser's file download then left that empty tab open.
+  it('Download starts the attachment download in this tab and never opens a tab', async () => {
+    const assign = vi.fn()
+    const open = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    vi.stubGlobal('open', open)
+    try {
+      vi.mocked(getImportFileUrl).mockResolvedValueOnce({ ok: true, url: 'https://files.example/import.xlsx' })
+      render(<HistoryPanel canEdit rows={[row({ hasFile: true })]} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('https://files.example/import.xlsx'))
+      expect(open).not.toHaveBeenCalled()
+    } finally { vi.unstubAllGlobals() }
   })
 })

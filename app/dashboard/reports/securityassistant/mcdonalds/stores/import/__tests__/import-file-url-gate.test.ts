@@ -53,6 +53,8 @@ describe('getImportFileUrl view gate', () => {
     h.access = barredAdmin(['admin', 'sa'])
     expect(await getImportFileUrl('imp1')).toEqual({ ok: true, url: 'https://signed/x' })
     expect(h.signed).toHaveBeenCalledTimes(1)
+    // Always an attachment: the page downloads it in place and opens no tab.
+    expect(h.signed).toHaveBeenCalledWith('mcdo-imports/q/file.xlsx', 600, { download: true })
   })
 
   it('a plain admin whose classification cannot view reports-sa is refused, no URL minted', async () => {

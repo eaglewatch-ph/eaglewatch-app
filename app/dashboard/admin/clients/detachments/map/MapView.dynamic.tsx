@@ -17,7 +17,7 @@ export function MapViewDynamic(props: {
   accessibleLenses: { key: LensKey; label: string }[]
   heatSections: string[]
   troubleAccess?: TroubleAccess
-  pageData?: unknown
+  pinsReloadSignal?: number
 }) {
   return <Inner {...props} />
 }

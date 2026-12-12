@@ -79,7 +79,7 @@ const EMPTY_TOTALS: WorkforceCounts = { deployed: 0, tempOut: 0, permOut: 0, rtb
 
 export function DetachmentMapView({
   serializedFilter, canEdit, canRoster = false, canFileMovement = false, accessibleLenses = ALL_LENSES, heatSections = ['clients'],
-  troubleAccess: troubleAccessProp = { deployment: false, manhour: false, discipline: false }, pageData,
+  troubleAccess: troubleAccessProp = { deployment: false, manhour: false, discipline: false }, pinsReloadSignal,
 }: {
   serializedFilter: SerializedFilter
   canEdit: boolean
@@ -95,8 +95,8 @@ export function DetachmentMapView({
   heatSections?: string[]
   /** Server-computed per-section RBAC for the trouble lens chip gating (E7). */
   troubleAccess?: TroubleAccess
-  /** The server page's data (props from the RSC payload). Only its IDENTITY is read: a new one means a server refresh landed. */
-  pageData?: unknown
+  /** Bumped by DetachmentsClient (which has already dropped the pin cache) when a server refresh landed: a mounted map reloads its pins. */
+  pinsReloadSignal?: number
 }) {
   // Server-computed (app/dashboard/layout.tsx) — never Date.now() at render
   // here, this is a 'use client' file (React hydration #418).
@@ -161,17 +161,7 @@ export function DetachmentMapView({
       .finally(() => { if (alive) setFetching(false) })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, reloadTick]) // re-fetch whenever the filters change (key is the serialized filter)
-
-  // A server refresh landed (whoever ran it: a rejected re-geocode leaves one owed, and the next action or the layout's settler settles it WITHOUT
-  // the drawer's onGeocoded): the cached pins may predate a write the refresh covers, so drop them and reload. The first render is not a refresh.
-  const seenPageData = useRef(pageData)
-  useEffect(() => {
-    if (seenPageData.current === pageData) return
-    seenPageData.current = pageData
-    clearPinCache()
-    setReloadTick((t) => t + 1)
-  }, [pageData])
+  }, [key, reloadTick, pinsReloadSignal]) // re-fetch whenever the filters change (key is the serialized filter) or a server refresh landed
 
   // A pin changed (star on a detachment page, the Cmd-K palette's unpin): the
   // cached My-Sites rows are wrong. Drop them and, if the map is currently

@@ -42,6 +42,7 @@ vi.mock('../bulk-actions', () => ({
 }))
 
 import DetachmentsClient from '../DetachmentsClient'
+import { clearPinCache, getPinCache, pinCacheEpoch, setPinCache } from '../map/pin-cache'
 import { recountDetachmentSelection, bulkSetDetachmentMinYears, bulkUpdateDetachmentStatus } from '../bulk-actions'
 
 const props = {
@@ -228,5 +229,21 @@ describe('DetachmentsClient: a bulk write rejected as signed out / by a redirect
     expect(breadcrumb).not.toHaveBeenCalled()
     await settleProbes()
     expect(routerRefresh).not.toHaveBeenCalled()
+  })
+})
+
+describe('DetachmentsClient: a server refresh drops the cached map pins', () => {
+  afterEach(() => { cleanup(); clearPinCache() })
+
+  it('a refresh that lands while the map is unmounted (table view) leaves no fresh cache entry for the switch back', () => {
+    const asProps = (sections: unknown[]) => ({ ...props, sections }) as unknown as React.ComponentProps<typeof DetachmentsClient>
+    const first: unknown[] = []
+    const view = render(<DetachmentsClient {...asProps(first)} />)
+    const empty = { rows: [], terminatedCount: 0, coverageComputedAt: null, driftingIds: [], dataGapIds: [] }
+    setPinCache('{}', empty, pinCacheEpoch())
+    view.rerender(<DetachmentsClient {...asProps(first)} />) // an unrelated re-render keeps the entry
+    expect(getPinCache('{}')).toBeDefined()
+    view.rerender(<DetachmentsClient {...asProps([])} />) // the refreshed payload: new section objects
+    expect(getPinCache('{}')).toBeUndefined()
   })
 })

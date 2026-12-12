@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Wrench, ChevronDown } from 'lucide-react'
 import {
@@ -34,6 +34,7 @@ import type { ExportRow } from './export-loader'
 import { exportDetachmentRows } from './export-actions'
 import type { DetachmentStatus } from '@/types/master-lists'
 import { MapViewDynamic } from './map/MapView.dynamic'
+import { clearPinCache } from './map/pin-cache'
 import type { LensKey } from './map/lens-registry'
 import type { TroubleAccess } from '@/lib/trouble/types'
 import { cn } from '@/lib/utils'
@@ -151,6 +152,18 @@ export default function DetachmentsClient(props: Props) {
     }
   })
 
+  // A server refresh landed (whoever ran it: a rejected re-geocode leaves one owed, and the next action or the layout's settler settles it WITHOUT
+  // the drawer's onGeocoded). The map pins are client state the refresh does not reach, and the shell unmounts the map in table view: drop the
+  // module pin cache HERE (this component stays mounted) so a later switch back cannot serve a pre-refresh pin, and bump the signal for a mounted map.
+  const [pinsReloadSignal, setPinsReloadSignal] = useState(0)
+  const seenSections = useRef(props.sections)
+  useEffect(() => {
+    if (seenSections.current === props.sections) return
+    seenSections.current = props.sections
+    clearPinCache()
+    setPinsReloadSignal((n) => n + 1)
+  }, [props.sections])
+
   const serializedFilter = serializeDetachmentFilter(props.filter)
   const filterSummary = buildFilterSummary(props.filter, props.clientNames, props.groupNames)
 
@@ -257,7 +270,7 @@ export default function DetachmentsClient(props: Props) {
     columnControls: true,
     savedViews: true,
     mobileViewToggle: true,
-    mapView: { render: ({ serializedFilter }) => <MapViewDynamic serializedFilter={serializedFilter} canEdit={props.canEdit} canRoster={props.canRoster ?? false} canFileMovement={props.canFileMovement ?? false} accessibleLenses={props.accessibleLenses} heatSections={props.heatSections} troubleAccess={props.troubleAccess} pageData={props.sections} /> },
+    mapView: { render: ({ serializedFilter }) => <MapViewDynamic serializedFilter={serializedFilter} canEdit={props.canEdit} canRoster={props.canRoster ?? false} canFileMovement={props.canFileMovement ?? false} accessibleLenses={props.accessibleLenses} heatSections={props.heatSections} troubleAccess={props.troubleAccess} pinsReloadSignal={pinsReloadSignal} /> },
     tableMinWidth: props.hasClientGroups ? '1420px' : '1288px', // base 1080 + Client ID (84) + Phone (124) + Group (132, only when Client Groups exist)
     // Fixed column geometry so the Active / Single Post / Terminated section
     // tables line their columns up identically (each section's auto-layout

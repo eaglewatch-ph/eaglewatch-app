@@ -4,7 +4,7 @@ const rpc = vi.hoisted(() => vi.fn())
 const create = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: create }))
 
-import { formatBacklog, readBacklogSuffix } from './backlog'
+import { formatBacklog, dtrQueueStuck, readBacklog } from './backlog'
 
 describe('formatBacklog', () => {
   it('plural: "· 3 scans pending sweep (1 due tonight)"', () => {
@@ -24,7 +24,7 @@ describe('formatBacklog', () => {
   })
 })
 
-describe('readBacklogSuffix', () => {
+describe('readBacklog (renewal scans)', () => {
   let warn: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
     rpc.mockReset(); create.mockReset()
@@ -35,23 +35,23 @@ describe('readBacklogSuffix', () => {
 
   it('calls the service-role RPC with no arguments and formats the row', async () => {
     rpc.mockResolvedValue({ data: [{ pending: 3, due_now: 1, oldest: '2026-10-05T01:00:00Z' }], error: null })
-    await expect(readBacklogSuffix('renewal-scans')).resolves.toBe('· 3 scans pending sweep (1 due tonight)')
+    await expect(readBacklog('renewal-scans')).resolves.toEqual({ suffix: '· 3 scans pending sweep (1 due tonight)', stuck: null })
     expect(rpc).toHaveBeenCalledTimes(1)
     expect(rpc).toHaveBeenCalledWith('renewal_sweep_backlog')
     expect(warn).not.toHaveBeenCalled()
   })
   it('none pending', async () => {
     rpc.mockResolvedValue({ data: [{ pending: 0, due_now: 0, oldest: null }], error: null })
-    await expect(readBacklogSuffix('renewal-scans')).resolves.toBe('· none pending')
+    await expect(readBacklog('renewal-scans')).resolves.toEqual({ suffix: '· none pending', stuck: null })
   })
   it('accepts numeric strings (a bigint-ish value PostgREST may send as text)', async () => {
     rpc.mockResolvedValue({ data: [{ pending: '3', due_now: '1', oldest: null }], error: null })
-    await expect(readBacklogSuffix('renewal-scans')).resolves.toBe('· 3 scans pending sweep (1 due tonight)')
+    await expect(readBacklog('renewal-scans')).resolves.toEqual({ suffix: '· 3 scans pending sweep (1 due tonight)', stuck: null })
     expect(warn).not.toHaveBeenCalled()
   })
   it('accepts a single object as well as a one-row array', async () => {
     rpc.mockResolvedValue({ data: { pending: 2, due_now: 2, oldest: null }, error: null })
-    await expect(readBacklogSuffix('renewal-scans')).resolves.toBe('· 2 scans pending sweep (2 due tonight)')
+    await expect(readBacklog('renewal-scans')).resolves.toEqual({ suffix: '· 2 scans pending sweep (2 due tonight)', stuck: null })
   })
   it.each([
     ['an {error} result', () => rpc.mockResolvedValue({ data: null, error: { message: 'function does not exist' } })],
@@ -65,12 +65,68 @@ describe('readBacklogSuffix', () => {
     ['an empty-string pending', () => rpc.mockResolvedValue({ data: [{ pending: '', due_now: 0 }], error: null })],
   ])('%s → "· backlog count unavailable", never throws, warns', async (_n, arrange) => {
     arrange()
-    await expect(readBacklogSuffix('renewal-scans')).resolves.toBe('· backlog count unavailable')
+    await expect(readBacklog('renewal-scans')).resolves.toEqual({ suffix: '· backlog count unavailable', stuck: null })
     expect(warn).toHaveBeenCalledTimes(1)
   })
   it('createAdminClient() throwing (no env) → unavailable, never throws', async () => {
     create.mockImplementation(() => { throw new Error('SUPABASE_SERVICE_ROLE_KEY is not set') })
-    await expect(readBacklogSuffix('renewal-scans')).resolves.toBe('· backlog count unavailable')
+    await expect(readBacklog('renewal-scans')).resolves.toEqual({ suffix: '· backlog count unavailable', stuck: null })
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+})
+
+const NOW = Date.parse('2026-12-13T12:00:00Z')
+const ago = (ms: number) => new Date(NOW - ms).toISOString()
+const H2 = 2 * 3600_000
+
+describe('dtrQueueStuck', () => {
+  it('a failing key is stuck, with its code (the queue key that fails every time, EW #70)', () => {
+    expect(dtrQueueStuck({ pending: 1, oldest: ago(60_000), failing_keys: 2, first_sqlstate: 'P0001' }, NOW)).toEqual({ errors: 2, firstSqlstate: 'P0001' })
+  })
+  it('an old ticket with no failing key is stuck (errors 0): the job stopped or contention never ends', () => {
+    expect(dtrQueueStuck({ pending: 3, oldest: ago(H2 + 1000), failing_keys: 0, first_sqlstate: null }, NOW)).toEqual({ errors: 0, firstSqlstate: null })
+  })
+  it('exactly 2 h old and a young queue are healthy', () => {
+    expect(dtrQueueStuck({ pending: 3, oldest: ago(H2), failing_keys: 0, first_sqlstate: null }, NOW)).toBeNull()
+    expect(dtrQueueStuck({ pending: 0, oldest: null, failing_keys: 0, first_sqlstate: null }, NOW)).toBeNull()
+  })
+})
+
+describe('readBacklog (dtr-flags-queue)', () => {
+  let warn: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    rpc.mockReset(); create.mockReset()
+    create.mockReturnValue({ rpc })
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => warn.mockRestore())
+
+  it('calls dtr_flags_queue_health with no arguments; a healthy queue is "· N queued" and not stuck', async () => {
+    rpc.mockResolvedValue({ data: [{ pending: 4, oldest: ago(60_000), failing_keys: 0, first_sqlstate: null }], error: null })
+    await expect(readBacklog('dtr-flags-queue', NOW)).resolves.toEqual({ suffix: '· 4 queued', stuck: null })
+    expect(rpc).toHaveBeenCalledWith('dtr_flags_queue_health')
+  })
+  it('an empty queue is "· none queued"', async () => {
+    rpc.mockResolvedValue({ data: [{ pending: 0, oldest: null, failing_keys: 0, first_sqlstate: null }], error: null })
+    await expect(readBacklog('dtr-flags-queue', NOW)).resolves.toEqual({ suffix: '· none queued', stuck: null })
+  })
+  it('failing_keys (numeric strings accepted) make it stuck with the code', async () => {
+    rpc.mockResolvedValue({ data: [{ pending: '2', oldest: ago(60_000), failing_keys: '1', first_sqlstate: 'P0001' }], error: null })
+    await expect(readBacklog('dtr-flags-queue', NOW)).resolves.toEqual({ suffix: '· 2 queued', stuck: { errors: 1, firstSqlstate: 'P0001' } })
+  })
+  it('a code that is not a SQLSTATE (text) is dropped, never shown', async () => {
+    rpc.mockResolvedValue({ data: [{ pending: 1, oldest: ago(60_000), failing_keys: 1, first_sqlstate: 'relation x is broken' }], error: null })
+    await expect(readBacklog('dtr-flags-queue', NOW)).resolves.toMatchObject({ stuck: { errors: 1, firstSqlstate: null } })
+  })
+  it.each([
+    ['an {error} result', () => rpc.mockResolvedValue({ data: null, error: { message: 'function does not exist' } })],
+    ['a rejected call', () => rpc.mockRejectedValue(new Error('network abort'))],
+    ['an empty result', () => rpc.mockResolvedValue({ data: [], error: null })],
+    ['a null failing_keys (Number(null) is 0: would read as healthy)', () => rpc.mockResolvedValue({ data: [{ pending: 3, oldest: null, failing_keys: null }], error: null })],
+    ['an unparsable oldest (would hide the 2 h rule)', () => rpc.mockResolvedValue({ data: [{ pending: 3, oldest: 'soon', failing_keys: 0 }], error: null })],
+  ])('%s → "unavailable", NOT stuck (no false alert), never throws, warns', async (_n, arrange) => {
+    arrange()
+    await expect(readBacklog('dtr-flags-queue', NOW)).resolves.toEqual({ suffix: '· backlog count unavailable', stuck: null })
     expect(warn).toHaveBeenCalledTimes(1)
   })
 })

@@ -10,10 +10,10 @@ type MenuLinkProps = Omit<ComponentProps<typeof Link>, 'prefetch' | 'href'> & { 
  *  Cost: the default viewport prefetch also fires for the closed phone drawer
  *  (slid just off-screen) and for the always-visible desktop sidebar, so every
  *  page view prefetched every menu page. A touch tap navigates right away, so
- *  prefetching on touch/pen would only duplicate that request. Once per mount. */
+ *  prefetching on touch/pen would only duplicate that request. Once per destination. */
 export default function MenuLink({ href, onPointerEnter, ...rest }: MenuLinkProps) {
   const router = useRouter()
-  const prefetched = useRef(false)
+  const prefetched = useRef<string | null>(null)
   return (
     <Link
       {...rest}
@@ -21,8 +21,8 @@ export default function MenuLink({ href, onPointerEnter, ...rest }: MenuLinkProp
       prefetch={false}
       onPointerEnter={(e) => {
         onPointerEnter?.(e)
-        if (e.pointerType !== 'mouse' || prefetched.current) return
-        prefetched.current = true
+        if (e.pointerType !== 'mouse' || prefetched.current === href) return
+        prefetched.current = href
         router.prefetch(href)
       }}
     />

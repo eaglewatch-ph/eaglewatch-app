@@ -35,6 +35,14 @@ describe('MenuLink', () => {
     expect(router.prefetch).toHaveBeenCalledTimes(1)
     expect(router.prefetch).toHaveBeenCalledWith('/dashboard/a')
   })
+  it('prefetches the new destination when the same mounted row changes href', () => {
+    const { rerender } = render(<MenuLink href="/dashboard/a">A</MenuLink>)
+    fireEvent.pointerEnter(screen.getByRole('link'), { pointerType: 'mouse' })
+    rerender(<MenuLink href="/dashboard/b">A</MenuLink>)
+    fireEvent.pointerEnter(screen.getByRole('link'), { pointerType: 'mouse' })
+    fireEvent.pointerEnter(screen.getByRole('link'), { pointerType: 'mouse' })
+    expect(router.prefetch.mock.calls).toEqual([['/dashboard/a'], ['/dashboard/b']])
+  })
   it.each(['touch', 'pen'])('does not prefetch on %s pointers', (pointerType) => {
     render(<MenuLink href="/dashboard/a">A</MenuLink>)
     fireEvent.pointerEnter(screen.getByRole('link'), { pointerType })

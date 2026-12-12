@@ -223,9 +223,10 @@ BEGIN
   --   fixture SA busy -> no SA fixture: v_have_sa goes false, no further lock is taken, regions A and B are skipped (one GAP below)
   --   other SA busy   -> no second SA: v_other / v_oth_emp go NULL, so the existing other-SA GAP fires with this reason (v_oth_why)
   -- Then, as phase 2 (advisory locks first, row locks second: the order of the locked write RPCs), the employees ROW locks, ascending by id, each in its own
-  -- catching sub-block, at the level the top-level statements need: v_sa FOR NO KEY UPDATE (the two top-level UPDATEs of employees(v_sa) below link the donor /
-  -- other login) and v_oth_emp FOR KEY SHARE (its employees row is never updated here, but the top-level Start inserts for it FK-check the row, which takes FOR KEY
-  -- SHARE; a FOR UPDATE / DELETE / key-column-UPDATE holder blocks that). A row lock held by a writer that takes no advisory lock (an edit of that employee record, or
+  -- catching sub-block, at the level the top-level statements need: v_sa FOR NO KEY UPDATE (the top-level UPDATEs below link the donor and the linked login to
+  -- employees(v_sa)) and v_oth_emp FOR KEY SHARE (its employees row is never updated here, but the top-level Start inserts for it FK-check the row, which takes FOR KEY
+  -- SHARE; a FOR UPDATE / DELETE / key-column-UPDATE holder blocks that). The same UPDATEs also take the login out of whichever third employee holds it (one login, one
+  -- employee), a row this phase does not pre-lock: a busy one there is caught by the lock_not_available blocks below and drops the donor / linked login (a GAP). A row lock held by a writer that takes no advisory lock (an edit of that employee record, or
   -- gm_file_movement's / gm_commit_transition's FOR UPDATE; only a FOR UPDATE-strength holder blocks FOR KEY SHARE) would otherwise abort those statements with a bare 55P03. Busy v_sa = the same fixture GAP as a busy advisory
   -- lock; busy v_oth_emp = the same other-SA GAP (v_oth_why).
   IF v_have_sa THEN

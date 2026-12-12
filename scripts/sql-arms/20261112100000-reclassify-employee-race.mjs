@@ -1,8 +1,8 @@
 // scripts/sql-arms/20261112100000-reclassify-employee-race.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
-// reclassify_employee (20261112100000): the CROSS-SESSION proofs. The functional proof (every transition, title rules, slots, history,
-// login roles, rollbacks, grants) is supabase/tests/reclassify_employee_atomic.test.sql; this spec holds what one session cannot show:
+// reclassify_employee, LIVE definition 20270124130000 (login profiles locked after the advisory lock, before the employee row; same 9-arg signature
+// as 20261112100000): the CROSS-SESSION proofs. The functional proof (every transition, title rules, slots, history, login roles, rollbacks, grants) is supabase/tests/reclassify_employee_atomic.test.sql; this spec holds what one session cannot show:
 // the ORDER of locks and the outcome of overlapping transactions on one employee, with store groups ENABLED (a client with
 // gapless_store_groups), because only then does the store-group advisory lock exist.
 //
@@ -12,11 +12,17 @@
 // The world is a minimal fixture with the REAL triggers that matter: the SA-uniqueness trigger (20260504120000),
 // store_groups_lock_first and its three bindings (20261005120000: detachments are not modelled, employees.employee_type and
 // detachment_supervisors are), the real history table (20260604140000), and the offboarding trigger body as on prod. The function under
-// test is the REAL migration text.
+// test is the REAL migration text: the ORIGINAL migration (20261112100000: operational_roles_for_employee_type and the direction CHECK widening it
+// creates besides the function) followed by the LIVE definition (20270124130000), which replaces the function. Every control mutates the LIVE text
+// only. A sql-arms spec may only readFileSync (scripts/lib/sql-arms-completeness.mjs fails closed on readdirSync), so the live file is named here:
+// when a later migration redefines the 9-arg reclassify_employee, re-point MIG_LIVE_FILE (the smoke arm fails if the loaded body lacks the #3153 profile lock).
 //
 //   1  LOCK ORDER. holder: holds the store-group advisory lock (a store-group operation), uncommitted; arm: the RPC, seen waiting on
 //      the ADVISORY lock; a third session proves the arm holds NO employee row lock (FOR UPDATE NOWAIT succeeds); commit -> the RPC
 //      completes. CONTROL: the RPC that locks the employee row first holds it while it waits (NOWAIT fails 55P03).
+//   1p LOCK ORDER (login profile). holder: holds the selected login's profile row; arm: the RPC with that login selected, seen waiting on it; the
+//      NOWAIT probe proves the arm holds NO employee row; commit -> the RPC completes and rewrites the login. CONTROL: the profiles locked after the
+//      employee row hold it while they wait (55P03).
 //   2  DOUBLE CALL. holder: the RPC (guard -> sa), uncommitted; arm: the identical call, seen blocked; commit -> the arm gets
 //      reclassify_stale, one history row, one slot.   2b same with store groups OFF (the arm waits on the employee row instead).
 //      CONTROL: without the expected-type check the second caller is not told stale (the one-row assertion is the only thing left).
@@ -35,7 +41,15 @@
 //      CONTROL: with store groups off the same schedule has no cycle and nothing dies.
 import fs from 'node:fs'
 
-const MIG = fs.readFileSync('supabase/migrations/20261112100000_reclassify_employee_atomic.sql', 'utf8')
+const MIG_ORIG = fs.readFileSync('supabase/migrations/20261112100000_reclassify_employee_atomic.sql', 'utf8')
+const MIG_LIVE_FILE = 'supabase/migrations/20270124130000_reclassify_employee_profiles_lock_first.sql'
+const MIG_LIVE = fs.readFileSync(MIG_LIVE_FILE, 'utf8')
+if (!MIG_LIVE.includes('CREATE OR REPLACE FUNCTION public.reclassify_employee(\n  p_employee_id              uuid,') || !MIG_LIVE.includes('p_context_detachment_id    uuid   DEFAULT NULL\n)')) {
+  throw new Error(`${MIG_LIVE_FILE}: is not the 9-argument reclassify_employee definition`)
+}
+// the payload for the real arms and, with a mutated live text, for each control
+const payloadOf = (live) => `${MIG_ORIG}\n${live}`
+const MIG = payloadOf(MIG_LIVE)
 const HIST_MIG = fs.readFileSync('supabase/migrations/20260604140000_employee_classification_changes.sql', 'utf8')
 const SA_MIG = 'supabase/migrations/20260504120000_demand_section.sql'
 const SG_MIG = 'supabase/migrations/20261005120000_store_group_names_schema.sql'
@@ -59,20 +73,26 @@ function mutate(sql, re, to, what) {
   return sql.replace(re, () => to)
 }
 const LOCK_BLOCK = /  IF EXISTS \(SELECT 1 FROM public\.clients WHERE gapless_store_groups\) THEN\n    PERFORM pg_advisory_xact_lock\(hashtext\('store_group_renumber'\)\);\n  END IF;\n/
-const lockText = MIG.match(LOCK_BLOCK)?.[0]
+const lockText = MIG_LIVE.match(LOCK_BLOCK)?.[0]
 if (!lockText) throw new Error('the advisory lock block of the migration was not found')
 const BARRIER_KEY = 7112100001
 // control 1: the employee row first, the advisory lock after it (the order the repo contract forbids)
-const MIG_ROW_FIRST = mutate(mutate(MIG, LOCK_BLOCK, '', 'the early lock block'),
-  /  -- 2\. Expected-type compare-and-set/, `${lockText}\n  -- 2. Expected-type compare-and-set`, 'the compare-and-set anchor')
+const MIG_ROW_FIRST = payloadOf(mutate(mutate(MIG_LIVE, LOCK_BLOCK, '', 'the early lock block'),
+  /  -- 2\. Expected-type compare-and-set/, `${lockText}\n  -- 2. Expected-type compare-and-set`, 'the compare-and-set anchor'))
+// control 1p: the selected login profiles locked AFTER the employee row (the order the accessibility filing's profiles-first lock cycles against)
+const PROFILE_LOCK = /  PERFORM 1\n     FROM public\.profiles p\n    WHERE p\.id = ANY \(SELECT DISTINCT a FROM unnest\(coalesce\(p_update_login_account_ids, '\{\}'::uuid\[\]\)\) AS a WHERE a IS NOT NULL\)\n    ORDER BY p\.id\n      FOR UPDATE;\n/
+const profileLockText = MIG_LIVE.match(PROFILE_LOCK)?.[0]
+if (!profileLockText) throw new Error('the login profile lock block of the live migration was not found')
+const MIG_PROFILES_AFTER_ROW = payloadOf(mutate(mutate(MIG_LIVE, PROFILE_LOCK, '', 'the early profile lock'),
+  /  -- 2\. Expected-type compare-and-set/, `${profileLockText}\n  -- 2. Expected-type compare-and-set`, 'the profile lock anchor'))
 // control 2: no stale check (the one-row UPDATE assertion is the only guard left)
-const MIG_NO_STALE = mutate(MIG, /IF v_emp\.employee_type IS DISTINCT FROM p_expected_type THEN/, 'IF false THEN', 'the stale check')
+const MIG_NO_STALE = payloadOf(mutate(MIG_LIVE, /IF v_emp\.employee_type IS DISTINCT FROM p_expected_type THEN/, 'IF false THEN', 'the stale check'))
 // control 4: the detachment locked FOR SHARE (self-compatible), as before R1-B1
-const MIG_DET_SHARE = mutate(MIG, /FROM public\.detachments d WHERE d\.id = p_detachment_id FOR NO KEY UPDATE;/, 'FROM public.detachments d WHERE d.id = p_detachment_id FOR SHARE;', 'the detachment row lock')
+const MIG_DET_SHARE = payloadOf(mutate(MIG_LIVE, /FROM public\.detachments d WHERE d\.id = p_detachment_id FOR NO KEY UPDATE;/, 'FROM public.detachments d WHERE d.id = p_detachment_id FOR SHARE;', 'the detachment row lock'))
 // control 3: no early advisory lock, and a barrier right after the row lock so the schedule can park the RPC there; the slot DML then
 // takes the lock late through store_groups_lock_sup, exactly like a writer that never took it first
-const MIG_LATE_LOCK = mutate(mutate(MIG, LOCK_BLOCK, '', 'the early lock block'),
-  /  -- 2\. Expected-type compare-and-set/, `  PERFORM pg_advisory_xact_lock(${BARRIER_KEY});\n  -- 2. Expected-type compare-and-set`, 'the barrier anchor')
+const MIG_LATE_LOCK = payloadOf(mutate(mutate(MIG_LIVE, LOCK_BLOCK, '', 'the early lock block'),
+  /  -- 2\. Expected-type compare-and-set/, `  PERFORM pg_advisory_xact_lock(${BARRIER_KEY});\n  -- 2. Expected-type compare-and-set`, 'the barrier anchor'))
 
 const CLIENT = 'c9c9c9c9-0000-4000-8000-000000000001'
 const D1 = 'd9d9d9d9-0000-4000-8000-000000000001'
@@ -125,8 +145,15 @@ BEGIN
 END $f$;
 
 -- the statements the sessions send
-CREATE FUNCTION fx.rpc_sql(n int, p_from text, p_to text, p_det uuid DEFAULT NULL, p_title text DEFAULT NULL) RETURNS text LANGUAGE sql AS $f$
-  SELECT format('SELECT public.reclassify_employee(%L, %L, %L, ''race'', NULL, ''{}'', %L, %L)::text', fx.e(n), p_from, p_to, p_det, p_title) $f$;
+CREATE FUNCTION fx.rpc_sql(n int, p_from text, p_to text, p_det uuid DEFAULT NULL, p_title text DEFAULT NULL, p_logins uuid[] DEFAULT '{}') RETURNS text LANGUAGE sql AS $f$
+  SELECT format('SELECT public.reclassify_employee(%L, %L, %L, ''race'', NULL, %L::uuid[], %L, %L)::text', fx.e(n), p_from, p_to, p_logins, p_det, p_title) $f$;
+-- an employee of p_type whose login (profile id fx.e(1000 + n)) is linked through user_id
+CREATE FUNCTION fx.mk_login(n int, p_type text) RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+  PERFORM fx.mk(n, p_type);
+  INSERT INTO public.profiles (id) VALUES (fx.e(1000 + n));
+  UPDATE public.employees SET user_id = fx.e(1000 + n) WHERE id = fx.e(n);
+END $f$;
 CREATE FUNCTION fx.upd_type_sql(n int, p_type text) RETURNS text LANGUAGE sql AS $f$
   SELECT format('UPDATE public.employees SET employee_type = %L WHERE id = %L', p_type, fx.e(n)) $f$;
 
@@ -216,6 +243,18 @@ ${assert(`fx.waits_on_advisory('arm')`, 'race did not happen: the RPC is not wai
 CREATE TEMP TABLE probe_res AS SELECT fx.try_lock('probe', format('SELECT id::text FROM public.employees WHERE id = %L FOR UPDATE NOWAIT', fx.e(${n}))) AS r;
 SELECT fx.exec('holder', 'COMMIT');
 SELECT fx.finish('arm', 'a1');`
+
+// 1p: another transaction holds the SELECTED LOGIN PROFILE (the guard's accessibility filing locks profiles first); the RPC with that login selected
+// must wait on the profile holding NO employee row (profiles before the employee row, #3153)
+const schedule1p = (n) => `
+${open('holder', 'arm', 'probe')}
+SELECT fx.exec('holder', 'BEGIN');
+SELECT fx.call('holder', format('SELECT id::text FROM public.profiles WHERE id = %L FOR UPDATE', fx.e(1000 + ${n})));
+SELECT fx.send('arm', 'a1p', fx.rpc_sql(${n}, 'guard', 'sa', '${D1}'::uuid, NULL, ARRAY[fx.e(1000 + ${n})]));
+SELECT fx.wait_blocked('arm', 'holder');
+CREATE TEMP TABLE probe_res AS SELECT fx.try_lock('probe', format('SELECT id::text FROM public.employees WHERE id = %L FOR UPDATE NOWAIT', fx.e(${n}))) AS r;
+SELECT fx.exec('holder', 'COMMIT');
+SELECT fx.finish('arm', 'a1p');`
 
 // 2: a holder RPC (uncommitted) and the identical call behind it
 const schedule2 = (n) => `
@@ -320,6 +359,7 @@ export default {
     { name: 'SMOKE: the payload loads, the function exists with its grants, the direction CHECK allows lateral',
       check: `
 ${assert(`to_regprocedure('public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)') IS NOT NULL`, 'smoke: the function must exist')}
+${assert(`(SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)')) LIKE '%#3153%'`, 'smoke: the loaded body must be the live (profiles-first) definition')}
 ${assert(`NOT has_function_privilege('authenticated', 'public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)', 'EXECUTE') AND has_function_privilege('service_role', 'public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)', 'EXECUTE')`, 'smoke: service_role only')}
 INSERT INTO public.employees (id, employee_type) VALUES (fx.e(900), 'sa');
 INSERT INTO public.employee_classification_changes (employee_id, from_type, to_type, direction) VALUES (fx.e(900), 'sa', 'supervisor', 'lateral');`,
@@ -339,6 +379,21 @@ SELECT fx.mk(2, 'guard', 'Supervisor');
 ${schedule1(2)}
 ${verdict(`(SELECT r FROM probe_res) = '55P03'`, 'lock order: the RPC held the employee row while waiting for the advisory lock', `(SELECT r FROM probe_res)`)}`,
       expectError: 'lock order: the RPC held the employee row while waiting for the advisory lock' },
+
+    { name: '1p. LOCK ORDER (login profile): the RPC with a login selected waits on the profile row held elsewhere and holds NO employee row while it waits; it then completes',
+      check: `
+SELECT fx.mk_login(21, 'guard');
+${schedule1p(21)}
+${assert(`(SELECT r FROM probe_res) = 'ok'`, 'profile lock order: the RPC held the employee row while waiting for the login profile')}
+${assert(`${out('a1p')} = 'ok' AND fx.etype(21) = 'sa' AND fx.nhist(21) = 1 AND (SELECT roles FROM public.profiles WHERE id = fx.e(1021)) <> '{}'`, 'profile lock order: the RPC must complete and rewrite the login after the holder commits')}`,
+      expect: 'pass' },
+    { name: '1p. LOCK ORDER (login profile) CONTROL: the RPC that locks the employee row before the profiles holds it while it waits for the profile (NOWAIT probe fails 55P03)',
+      payload: MIG_PROFILES_AFTER_ROW,
+      check: `
+SELECT fx.mk_login(22, 'guard');
+${schedule1p(22)}
+${verdict(`(SELECT r FROM probe_res) = '55P03'`, 'profile lock order: the RPC held the employee row while waiting for the login profile', `(SELECT r FROM probe_res)`)}`,
+      expectError: 'profile lock order: the RPC held the employee row while waiting for the login profile' },
 
     { name: '2. DOUBLE CALL (store groups on): the second identical call waits, then gets reclassify_stale; one history row, one slot',
       check: `

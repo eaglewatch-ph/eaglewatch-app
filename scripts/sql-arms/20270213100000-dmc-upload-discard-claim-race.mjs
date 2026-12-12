@@ -5,13 +5,17 @@
 // sequential assertion green and reopens the race that deletes the PDF a committed sheet points at.
 //
 // WORLD. Minimal profiles / clients / detachments / payroll_periods / dmc_documents / storage.objects, stand-ins for auth.uid() and the role helpers, a results table. The migration under
-// test is the REAL file; the save is dmc_insert_generated_sheet, whose lock + tombstone branch dmc_regenerate and dmc_refresh_beyond_supplement share.
+// test is the REAL file; the race saves with dmc_insert_generated_sheet. dmc_regenerate and dmc_refresh_beyond_supplement each carry their OWN copy of the lock + isolation +
+// tombstone branch (nothing is shared), so the ORDER arm below checks all three bodies statically: the advisory lock must come before the isolation check and the tombstone check.
 //
 // RACE A (writer first). s1 saves a sheet at PATH and holds its transaction open; s2 (service_role) claims PATH once it is seen waiting on s1. The claim must answer FALSE (it sees the
 // committed row after the lock), leave no tombstone, and the sheet row stays.
 //   CONTROL: the lock removed from the claim. s2 does not wait, reads no row (s1's is uncommitted), records a tombstone and answers TRUE: the cleanup would delete a live PDF.
 // RACE B (claim first). s1 claims PATH (TRUE) and holds; s2 (a save of the same path) is seen waiting on s1, then must be refused 22023 once the tombstone commits: no sheet is saved.
 //   CONTROL: the lock removed from the three writers. s2 does not wait, does not see the uncommitted tombstone and saves: a live sheet points at a claimed (deleted) file.
+// ORDER (static, R2-S1). In the migrated database, each writer's body (pg_get_functiondef) has its lock before its isolation check and its tombstone check: a lock moved below the
+//   tombstone read keeps the lock string (the WRITER_LOCK count above) and every sequential test green, yet lets a writer read before the claim commits and then save.
+//   CONTROL: per writer, the migration with that writer's lock moved below its tombstone check; the arm must fail.
 import fs from 'node:fs'
 
 const MIG = fs.readFileSync('supabase/migrations/20270213100000_dmc_upload_discard_claim.sql', 'utf8')
@@ -22,6 +26,18 @@ if (MIG.split(WRITER_LOCK).length !== 4) throw new Error('control: the three wri
 const MIG_NO_CLAIM_LOCK = MIG.replace(CLAIM_LOCK, () => '')
 const MIG_NO_WRITER_LOCK = MIG.split(WRITER_LOCK).join('')
 if (MIG_NO_CLAIM_LOCK === MIG || MIG_NO_WRITER_LOCK === MIG) throw new Error('control: a lock was not removed, the control would be vacuous')
+
+// the tombstone block of a writer, and a writer's body start: the ORDER controls move the lock below the former, inside the latter
+const TOMB_BLOCK = "    IF EXISTS (SELECT 1 FROM public.dmc_discarded_uploads u WHERE u.path = p_pdf_path) THEN\n      RAISE EXCEPTION 'invalid input' USING ERRCODE = '22023';\n    END IF;\n"
+const WRITERS = ['dmc_insert_generated_sheet', 'dmc_regenerate', 'dmc_refresh_beyond_supplement']
+const lockBelowTombstone = (fn) => {
+  const start = MIG.indexOf(`CREATE OR REPLACE FUNCTION public.${fn}(`)
+  const lock = MIG.indexOf(WRITER_LOCK, start)
+  const tomb = MIG.indexOf(TOMB_BLOCK, start)
+  if (start < 0 || lock < 0 || tomb < lock) throw new Error(`control: ${fn} has no lock followed by a tombstone check, the control would be vacuous`)
+  const end = tomb + TOMB_BLOCK.length
+  return MIG.slice(0, lock) + MIG.slice(lock + WRITER_LOCK.length, end) + WRITER_LOCK + MIG.slice(end)
+}
 
 const ADMIN = 'a8a8a8a8-0000-4000-8000-0000000000a1'
 const CLIENT = 'c8c8c8c8-0000-4000-8000-000000000001'
@@ -118,6 +134,20 @@ ${assert(`(SELECT outcome FROM public.race_results WHERE session = 's2') = 'refu
 ${assert(`(SELECT count(*) FROM public.dmc_documents) = 0`, 'race B: no sheet may be saved at a path the app claimed for discard')}
 ${assert(`(SELECT count(*) FROM public.dmc_discarded_uploads) = 1`, 'race B: the tombstone must be recorded')}`
 
+// ORDER: positions of the first lock call, isolation check and tombstone read in each writer's definition (the definition carries the migrated body, comments included, none of which
+// spells these tokens); every one must exist and the lock must be first
+const orderCheck = `DO $o$ DECLARE r record; l int; i int; t int; BEGIN
+  FOR r IN SELECT p.proname, pg_get_functiondef(p.oid) AS def FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.proname IN (${WRITERS.map((w) => `'${w}'`).join(', ')}) LOOP
+    l := position('pg_advisory_xact_lock(hashtextextended(' in r.def);
+    i := position('current_setting(''transaction_isolation'')' in r.def);
+    t := position('FROM public.dmc_discarded_uploads' in r.def);
+    IF l = 0 OR i = 0 OR t = 0 THEN RAISE EXCEPTION 'order: % lacks its lock, isolation check or tombstone check', r.proname; END IF;
+    IF NOT (l < i AND l < t) THEN RAISE EXCEPTION 'order: the advisory lock of % must come before its isolation check and its tombstone check', r.proname; END IF;
+  END LOOP;
+  IF (SELECT count(*) FROM pg_proc p WHERE p.proname IN (${WRITERS.map((w) => `'${w}'`).join(', ')})) <> 3 THEN RAISE EXCEPTION 'order: expected the three writers'; END IF;
+END $o$;`
+
 export default {
   fixture,
   payload: MIG,
@@ -139,5 +169,10 @@ RESET ROLE;`,
     { name: 'RACE B CONTROL: without the lock in the writers the save does not wait, misses the uncommitted tombstone and saves (proves the arm bites)',
       payload: MIG_NO_WRITER_LOCK, race: raceBNoLock, check: checkB,
       expectError: 'a save queued behind a committing claim of its path must be refused' },
+    { name: 'ORDER: in all three writers the advisory lock comes before the isolation check and the tombstone check', check: orderCheck, expect: 'pass' },
+    ...WRITERS.map((fn) => ({
+      name: `ORDER CONTROL: with the lock of ${fn} moved below its tombstone check the arm fails (proves the arm bites)`,
+      payload: lockBelowTombstone(fn), check: orderCheck, expectError: `the advisory lock of ${fn} must come before`,
+    })),
   ],
 }

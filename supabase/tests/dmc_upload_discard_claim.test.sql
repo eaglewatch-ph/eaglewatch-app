@@ -9,7 +9,8 @@
 --   * a signed-in or anonymous caller claiming (and so poisoning) any path, or reading / writing the tombstone table directly (deny arms; service_role is the allow arm);
 --   * a replaced save function dropping its grants or its pinned search_path (the h28 / h33 shapes);
 --   * (R1-B1) a signed-in editor pointing a live sheet at a claimed path with a raw UPDATE of pdf_path, past the lock and the tombstone (the BEFORE UPDATE guard refuses a
---     session change; an unrelated column, service_role and the definer writers still pass);
+--     session change; an unrelated column and the definer writers still pass);
+--   * (R2-B1) service_role doing the same: it may re-point a sheet at a fresh path (allow) but is refused 22023 for a tombstoned path (deny);
 --   * the 'void' action of dmc_refresh_beyond_supplement, which carries no PDF path, failing on the new lock branch.
 -- The REPEATABLE READ refusals (R1-B2) are in dmc_upload_discard_claim_isolation.test.sql (its own file: the level is set before the first query), and the two-session race
 -- is scripts/sql-arms/20270213100000-dmc-upload-discard-claim-race.mjs.
@@ -17,7 +18,7 @@
 -- writer refuses. A pgTAP file is one session, so it cannot interleave two transactions; the advisory lock that makes the two orders exclusive is the same call in both functions.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(41);
+select plan(43);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('28500000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 -- generate path (DUC1), regenerate path (DUC2), supplement path (DUC3, strict tail with a uuid); n keeps them apart
@@ -171,10 +172,16 @@ select throws_ok(format('update public.dmc_documents set pdf_path = %L where per
 select lives_ok($q$update public.dmc_documents set group_label = 'Group 9' where period_code = 'DUC2' and voided_at is null$q$, 'a signed-in editor can still update another column of the sheet');
 reset role;
 select is((select pdf_path from public.dmc_documents where period_code = 'DUC2' and voided_at is null), pg_temp.pr(5), 'the refused UPDATE left the sheet path as it was');
+-- R2-B1: service_role is not a session but still honours the claim: a fresh path is allowed, a tombstoned one (pr(4), claimed above) is refused 22023
 set local role service_role;
-select lives_ok(format('update public.dmc_documents set pdf_path = %L where period_code = ''DUC2'' and voided_at is null', pg_temp.pr(4)), 'service_role may still change a sheet path');
+select lives_ok(format('update public.dmc_documents set pdf_path = %L where period_code = ''DUC2'' and voided_at is null', pg_temp.pr(10)), 'service_role may change a sheet path to a fresh path');
 reset role;
-select is((select pdf_path from public.dmc_documents where period_code = 'DUC2' and voided_at is null), pg_temp.pr(4), 'the service_role UPDATE changed the sheet path');
+select is((select pdf_path from public.dmc_documents where period_code = 'DUC2' and voided_at is null), pg_temp.pr(10), 'the service_role UPDATE to a fresh path changed the sheet path');
+set local role service_role;
+select throws_ok(format('update public.dmc_documents set pdf_path = %L where period_code = ''DUC2'' and voided_at is null', pg_temp.pr(4)), '22023', 'invalid input',
+                 'service_role cannot re-point a sheet at a path the app claimed for discard');
+reset role;
+select is((select pdf_path from public.dmc_documents where period_code = 'DUC2' and voided_at is null), pg_temp.pr(10), 'the refused service_role UPDATE left the sheet path as it was');
 
 select * from finish();
 rollback;

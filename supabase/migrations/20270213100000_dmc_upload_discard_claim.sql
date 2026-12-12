@@ -12,9 +12,10 @@
 --   * dmc_insert_generated_sheet, dmc_regenerate and dmc_refresh_beyond_supplement take the SAME advisory lock when given a path and refuse 22023 'invalid input' when the
 --     path is tombstoned. Either the writer commits first (the claim then sees its row and returns false) or the claim commits first (the writer then refuses): the two can no
 --     longer both succeed.
---   * a BEFORE UPDATE guard (dmc_documents_guard_pdf_path, R1-B1) refuses a SESSION (authenticated / anon) change of dmc_documents.pdf_path: the table grant and the editor policy let a
---     raw PATCH point a live sheet at a claimed path, past the lock and the tombstone. The app never does that (pdf_path only travels as an RPC argument); the definer writers and
---     service_role are not sessions and are unaffected.
+--   * a BEFORE UPDATE guard (dmc_documents_guard_pdf_path, R1-B1 / R2-B1) refuses a SESSION (authenticated / anon) change of dmc_documents.pdf_path: the table grant and the editor policy let a
+--     raw PATCH point a live sheet at a claimed path, past the lock and the tombstone. The app never does that (pdf_path only travels as an RPC argument). Any other role
+--     (service_role, an owner running a repair) may change it, but to a non-null path only under the same per-path advisory lock, read committed, and never to a tombstoned path
+--     (22023): a service-role UPDATE cannot point a live sheet at a file the claim then deletes. The definer writers only INSERT, so the trigger never fires for them.
 --   * the claim and the writers' path branches refuse any isolation level but READ COMMITTED (R1-B2, the sp_inspection / storage_retirements pattern): an advisory lock orders
 --     two transactions but does not refresh a REPEATABLE READ snapshot, so the read after the lock could miss the other side's commit. The 'void' action carries no path and is not gated.
 --
@@ -38,8 +39,9 @@ ALTER TABLE public.dmc_discarded_uploads ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.dmc_discarded_uploads FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.dmc_discarded_uploads TO service_role;
 
--- R1-B1: a session never changes the PDF of a sheet (same shape as dmc_documents_guard_signed_columns: INVOKER, current_user is the session role; definer writers and
--- service_role run as other users and pass).
+-- R1-B1: a session never changes the PDF of a sheet (same shape as dmc_documents_guard_signed_columns: INVOKER, current_user is the session role).
+-- R2-B1: any other role that sets pdf_path to a non-null value takes the writers' per-path lock, requires read committed and refuses a tombstoned path, so the claim and the
+-- UPDATE cannot both succeed. INVOKER is enough: the roles that reach that branch (service_role holds SELECT on the tombstones; postgres / supabase_admin are superusers) can read the table.
 CREATE OR REPLACE FUNCTION public.dmc_documents_guard_pdf_path()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -47,11 +49,21 @@ SECURITY INVOKER
 SET search_path = ''
 AS $g$
 BEGIN
-  IF current_user NOT IN ('authenticated', 'anon') THEN
+  IF NEW.pdf_path IS NOT DISTINCT FROM OLD.pdf_path THEN
     RETURN NEW;
   END IF;
-  IF NEW.pdf_path IS DISTINCT FROM OLD.pdf_path THEN
+  IF current_user IN ('authenticated', 'anon') THEN
     RAISE EXCEPTION 'The PDF of a DMC sheet is set when it is generated.' USING ERRCODE = '42501';
+  END IF;
+  IF NEW.pdf_path IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('dmc-upload:' || NEW.pdf_path, 0));
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+      RAISE EXCEPTION USING ERRCODE = 'P0001',
+        MESSAGE = 'dmc_upload_isolation: This DMC upload cannot be saved or discarded in a repeatable-read or serializable transaction. Use a normal (read committed) transaction.';
+    END IF;
+    IF EXISTS (SELECT 1 FROM public.dmc_discarded_uploads u WHERE u.path = NEW.pdf_path) THEN
+      RAISE EXCEPTION 'invalid input' USING ERRCODE = '22023';
+    END IF;
   END IF;
   RETURN NEW;
 END;

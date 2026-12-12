@@ -536,6 +536,15 @@ set local role authenticated;
 select is(pg_temp.rv(2, pg_temp.pl(305, 'pending', 'cancelled', jsonb_build_object('reason', 'wrong order'))), '{"linked": "skipped", "status": "committed"}', 'B ALLOW: with another open back-to-duty request for the guard the cancel still commits and reports the walk-back skipped');
 reset role;
 select is((select o.review_status || '|' || r.review_status || '|' || coalesce(r.resulting_movement_id::text, '-') from public.guard_movement_reports o, public.guard_movement_reports r where o.id = pg_temp.m(305) and r.id = pg_temp.m(306)), 'cancelled|back_to_duty|' || pg_temp.m(305)::text, 'B: the order is cancelled and the request stays back_to_duty, untouched');
+-- B whitespace: the edit RPC stores rbtd_leave_type untrimmed; a blank one must not become the reopened request's prior_status. Catches '   ' kept as prior_status instead of the guard's current status.
+insert into public.employees (id, employee_type, status, detachment_id) values (pg_temp.g(308), 'guard', 'on_vacation_leave', pg_temp.d(1));
+select pg_temp.mk(308, 308, 'assignment_order', 'acknowledged', jsonb_build_object('detachment_id', pg_temp.d(1), 'applied_to_status', true, 'prior_status', 'on_duty', 'prior_detachment_id', pg_temp.d(1)));
+select pg_temp.mk(309, 308, 'request_back_to_duty', 'back_to_duty', jsonb_build_object('resulting_movement_id', pg_temp.m(308), 'rbtd_leave_type', '   '));
+update public.guard_movement_reports set review_status = 'pending', applied_to_status = false, prior_status = null, prior_detachment_id = null where id = pg_temp.m(308);
+set local role authenticated;
+select is(pg_temp.rv(2, pg_temp.pl(308, 'pending', 'cancelled', jsonb_build_object('reason', 'wrong order'))), '{"linked": "updated", "status": "committed"}', 'B whitespace: the cancel commits and walks the request back');
+reset role;
+select is((select r.review_status || '|' || coalesce(r.prior_status, '-') from public.guard_movement_reports r where r.id = pg_temp.m(309)), 'approved_back_to_duty|on_vacation_leave', 'B whitespace: a blank leave type falls back to the guard''s current status, not whitespace');
 
 select * from finish();
 rollback;

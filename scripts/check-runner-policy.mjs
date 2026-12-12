@@ -10,7 +10,7 @@
 //
 // ANTI-BLINDNESS: (a) the census inside runnerPolicyFindings (every routed job
 // and every required-hosted job must be FOUND); (b) a planted fixture with
-// exactly 4 violations must report exactly 4 before the real scan counts.
+// exactly 5 violations must report exactly 5 before the real scan counts.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,7 +18,7 @@ import { runnerPolicyFindings } from './lib/runner-policy.mjs'
 
 const DIR = '.github/workflows'
 const FIXTURE = 'scripts/__fixtures__/runner-policy/planted.yml'
-const PLANTED = 4
+const PLANTED = 5
 
 function main() {
   const real = new Map(

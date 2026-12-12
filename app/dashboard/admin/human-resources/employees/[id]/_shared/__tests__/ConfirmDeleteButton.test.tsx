@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { stubPing, resetSafeRefresh, settleProbes } from '@/__tests__/helpers/safe-refresh'
-import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
+import { dialog, dialogBtn, confirmBtn } from '@/__tests__/helpers/confirm-dialog'
 
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 import { toast } from '@/__tests__/helpers/sonner-mock'
@@ -50,7 +50,7 @@ describe('ConfirmDeleteButton', () => {
     expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('secret db detail'))
     expect(addBreadcrumbLazy).toHaveBeenCalledWith('action.rejected', 'employee-record:delete')
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled())
+    await waitFor(() => expect(confirmBtn('Delete')()).toBeEnabled())
   })
 
   // Failure caught: refreshing after a signed-out rejection re-reads a page with no session and wipes what the user typed on the tab.

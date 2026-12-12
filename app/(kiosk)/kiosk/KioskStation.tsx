@@ -16,6 +16,7 @@ import {
 } from './actions'
 import { getKioskModules, type KioskModule } from './loader-actions'
 import type { ExamDrawResult, ExamSubmitResult } from '@/types/training'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 
 // EmployeePicker.onChange passes EmployeeSearchResult | null
 // EmployeeSearchResult has: id, full_name, guard_code, photo_url, status, detachment_id, detachment_name, position
@@ -126,10 +127,11 @@ function KioskSessionBody({ sessionId }: { sessionId: string }) {
   useEffect(() => { reload() }, [reload])
 
   async function play(lessonId: string) {
-    const r = await kioskLessonMediaUrl(sessionId, lessonId)
-    if (r.ok && r.data) {
-      window.open(r.data.url, '_blank', 'noopener')
-    }
+    const tab = openPendingTab() // inside the tap, before the signing call (a late window.open is dropped by the pop-up blocker)
+    try {
+      const r = await kioskLessonMediaUrl(sessionId, lessonId)
+      if (r.ok && r.data) tab.show(r.data.url, 'Could not open the lesson. Try again.', 'file')
+    } finally { tab.cancel() }
   }
 
   function complete(lessonId: string, isAck: boolean) {

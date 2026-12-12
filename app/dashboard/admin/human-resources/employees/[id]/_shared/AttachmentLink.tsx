@@ -13,6 +13,7 @@ import { toast } from 'sonner'
 import { getHrDocumentSignedUrl } from './hr-documents'
 import type { HrAttachmentArea } from '@/lib/employee-profile/hr-attachments'
 import { cn } from '@/lib/utils'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
 export default function AttachmentLink({
@@ -35,10 +36,15 @@ export default function AttachmentLink({
       aria-label={ariaLabel}
       onClick={async () => {
         setBusy(true)
-        const res = await getHrDocumentSignedUrl(area, employeeId, path)
-        setBusy(false)
-        if (res.ok) window.open(res.url, '_blank', 'noopener,noreferrer')
-        else toast.error(res.error)
+        const tab = openPendingTab() // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker)
+        try {
+          const res = await getHrDocumentSignedUrl(area, employeeId, path)
+          if (res.ok) tab.show(res.url, 'Could not open the attachment. Try again.', 'file')
+          else toast.error(res.error)
+        } finally {
+          tab.cancel()
+          setBusy(false)
+        }
       }}
       className={cn(TAP_MD, 'inline-flex items-center gap-1 text-xs text-blue-600 hover:underline disabled:opacity-50')}
     >

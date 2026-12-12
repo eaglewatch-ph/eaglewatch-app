@@ -743,6 +743,35 @@ describe('the waiting list row actions', () => {
     await waitFor(() => expect(screen.getByTitle('scan-b.pdf')).toBeTruthy())
   })
 
+  // Catches: Review on row A, then B, then A again - A's FIRST (superseded) answer clearing A's SECOND request's busy state because both are "row A",
+  // so the button re-enables and shows idle while the scan is still loading (a third click would start a fourth request).
+  it("a superseded answer for row A does not clear row A's newer Opening… state (A, then B, then A again)", async () => {
+    const rowA = { ...pendingRow, id: 'sA', guardName: 'Guard A', employeeId: 'emp-a', filePath: 'emp-a/scan-a.pdf', fileName: 'scan-a.pdf' }
+    const rowB = { ...pendingRow, id: 'sB', guardName: 'Guard B', employeeId: 'emp-b', filePath: 'emp-b/scan-b.pdf', fileName: 'scan-b.pdf' }
+    type Signed = (v: { ok: true; data: { url: string } }) => void
+    let resolveA1!: Signed
+    let resolveA2!: Signed
+    h.signed.mockImplementationOnce(() => new Promise((res) => { resolveA1 = res as Signed }))
+    h.signed.mockImplementationOnce(() => new Promise(() => {})) // row B never answers in this test
+    h.signed.mockImplementationOnce(() => new Promise((res) => { resolveA2 = res as Signed }))
+    render(
+      <RenewalsQueueClient
+        pending={[rowA, rowB] as never[]} decided={[]} decidedTotal={0} decidedPage={1} decidedPageSize={10}
+        decidedPageSizeOptions={[10, 25]} decidedSort={null as never} canEdit nowMs={Date.parse('2026-11-05T00:00:00Z')} today="2026-11-05"
+      />,
+    )
+    fireEvent.click(screen.getAllByRole('button', { name: 'Review' })[0]) // A, first request
+    fireEvent.click(screen.getAllByRole('button', { name: 'Review' })[1]) // B
+    fireEvent.click(screen.getAllByRole('button', { name: 'Review' })[0]) // A again: second request
+    expect(screen.getAllByText('Opening…').length).toBeGreaterThan(0)
+    resolveA1({ ok: true, data: { url: 'https://signed.example/a-old.pdf' } }) // the first A answer lands late: dropped
+    await new Promise((r) => setTimeout(r, 30))
+    expect(screen.queryByTitle('scan-a.pdf')).toBeNull()
+    expect(screen.getAllByText('Opening…').length).toBeGreaterThan(0) // A's second request is still loading
+    resolveA2({ ok: true, data: { url: 'https://signed.example/a.pdf' } })
+    await waitFor(() => expect(screen.getByTitle('scan-a.pdf')).toBeTruthy())
+  })
+
   it('the menu Approve still approves a plain row', async () => {
     mount(true, pendingRow)
     await menuItem('Approve')

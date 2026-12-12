@@ -13,6 +13,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { SIGNED_SCAN_MAX_BYTES, SIGNED_SCAN_MSG, SIGNED_SCAN_NAME_MAX } from '@/lib/dmc/signed-scan'
 import type { SaDmcClientKey, SaDmcDocType } from '@/lib/dmc/sa-dmc-state'
 import { uploadSaSignedScan, viewSaSignedScan } from './actions'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 
 export type SaScanRow = { id: string; by: string | null; signedAt: string; source: string; uploadedAt: string }
 type Props = {
@@ -113,16 +114,17 @@ export function SaSignedScans(p: Props) {
 
   async function view(id: string) {
     setError(null); setLink(null)
+    const tab = openPendingTab() // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker)
     try {
       const r = await viewSaSignedScan({ ...base, scanId: id })
       noteServerReached()
       if (!r.ok) return setError(r.error)
-      const win = window.open(r.data.url, '_blank', 'noopener')
-      if (!win) setLink(r.data.url)
+      // A tab the browser still refuses falls back to the "Open file" toast; the page keeps its own link too.
+      if (!tab.show(r.data.url, VIEW_FAILED, 'file')) setLink(r.data.url)
     } catch (e) {
       addBreadcrumbLazy('action.rejected', 'sa-dmc:viewSaSignedScan')
       setError(actionFailureText(e, VIEW_FAILED))
-    }
+    } finally { tab.cancel() }
   }
 
   return (

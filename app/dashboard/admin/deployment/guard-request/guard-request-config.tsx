@@ -349,15 +349,27 @@ export const guardRequestFilterConfig: FilterBarConfig = {
   controlsOnTop: true,
 }
 
+const COULD_NOT_LOAD = 'Couldn\u2019t load'
+
+/** A tile whose figure could not be read is `unavailable` (the strip draws "—") with a note, never a 0 that reads as "nothing waiting". */
 export function buildGuardRequestMetrics(args: {
-  pendingCount: number
+  /** null = the metrics call failed: Pending and Oldest pending are unavailable. */
+  pendingCount: number | null
   oldestPendingDays: number | null
-  approvedThisWeek: number
+  /** null = the weekly count failed. */
+  approvedThisWeek: number | null
 }): MetricCardSpec[] {
+  const { pendingCount } = args
   const oldestTone = (args.oldestPendingDays ?? 0) >= 3 ? 'red' : (args.oldestPendingDays ?? 0) >= 1 ? 'yellow' : 'neutral'
   return [
-    { label: 'Pending',            value: args.pendingCount, tone: args.pendingCount >= 5 ? 'yellow' : 'neutral' },
-    { label: 'Oldest pending',     value: args.oldestPendingDays != null ? `${args.oldestPendingDays}d` : '—', tone: oldestTone, hint: 'Days since submission' },
-    { label: 'Approved this week', value: args.approvedThisWeek, tone: 'neutral' },
+    pendingCount == null
+      ? { label: 'Pending', value: '—', unavailable: true, tone: 'neutral', hint: COULD_NOT_LOAD }
+      : { label: 'Pending', value: pendingCount, tone: pendingCount >= 5 ? 'yellow' : 'neutral' },
+    pendingCount == null
+      ? { label: 'Oldest pending', value: '—', unavailable: true, tone: 'neutral', hint: COULD_NOT_LOAD }
+      : { label: 'Oldest pending', value: args.oldestPendingDays != null ? `${args.oldestPendingDays}d` : '—', tone: oldestTone, hint: 'Days since submission' },
+    args.approvedThisWeek == null
+      ? { label: 'Approved this week', value: '—', unavailable: true, tone: 'neutral', hint: COULD_NOT_LOAD }
+      : { label: 'Approved this week', value: args.approvedThisWeek, tone: 'neutral' },
   ]
 }

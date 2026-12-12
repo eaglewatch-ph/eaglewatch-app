@@ -99,18 +99,18 @@ export async function geocodeEmployees(
         // ZERO_RESULTS response must not null out an existing good pin.
         patch.latitude = hit.lat
         patch.longitude = hit.lng
-        result.geocoded += 1
-      } else {
-        result.failed += 1
       }
       // Write only while the address that was geocoded is still the saved one (null-safe on each
       // part): a lookup that started before an address change must not restore the old pin after
-      // the change cleared it.
+      // the change cleared it. A pin counts as geocoded only when that guarded write matched a row: an
+      // errored write or a zero-row match (address changed mid-lookup) stored nothing, so it counts as failed.
       let write = client.from('employees').update(patch).eq('id', emp.id)
       for (const col of ['street', 'barangay', 'city'] as const) {
         write = emp[col] == null ? write.is(col, null) : write.eq(col, emp[col])
       }
-      await write
+      const { data: written, error } = await write.select('id')
+      if (patch.latitude !== undefined && !error && Array.isArray(written) && written.length > 0) result.geocoded += 1
+      else result.failed += 1
     } catch {
       result.failed += 1
     }
@@ -139,8 +139,8 @@ export async function geocodeEmployeeIfUnchanged(
     for (const col of ['street', 'barangay', 'city', 'province'] as const) {
       q = saved[col] == null ? q.is(col, null) : q.eq(col, saved[col])
     }
-    const { error } = await q
-    return ok && !error
+    const { data: written, error } = await q.select('id')
+    return ok && !error && Array.isArray(written) && written.length > 0
   } catch {
     return false
   }

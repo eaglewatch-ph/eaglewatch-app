@@ -15,3 +15,4 @@ full record.
 - 2026-12-12 · #26 · Duplicate sound-off list fetches every group in one pass · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1083 runs (365 high)
 - 2026-12-12 · #24 · Side-menu hover pre-load works again after five minutes · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1090 runs (367 high)
 - 2026-12-12 · #44 · Access control: a slow save no longer closes the next account's edit sheet · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1103 runs (371 high)
+- 2026-12-12 · #46 · Security: glob 14 for advisory GHSA-qxr8-q827-836c (no Sentry or map upgrade) · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1104 runs (372 high)

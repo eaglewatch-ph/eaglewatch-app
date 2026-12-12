@@ -2,8 +2,14 @@
 // mislead the owner's go / no-go: counting a plan as safe when a test that failed in the full run was not in it (a MISS the numbers hide), and
 // counting a pair that proves nothing (a cancelled shard, a plan of another attempt) toward the "150 pairs, 0 misses" bar.
 import { describe, expect, it } from 'vitest'
-import { TARGET_PAIRS, buildReport, comparePair, mergePairs, reportMarkdown } from '../lib/ci-unit-shadow.mjs'
-import { collectPairs, retainPairs, runsToFetch } from '../ci-unit-shadow-compare.mjs'
+import { SHARDS, TARGET_PAIRS, buildReport, comparePair as comparePairN, mergePairs, reportMarkdown } from '../lib/ci-unit-shadow.mjs'
+import { collectPairs as collectPairsN, retainPairs, runsToFetch } from '../ci-unit-shadow-compare.mjs'
+
+// The fixtures below are two-shard runs; the production count (SHARDS, 4 since 2026-12-12) is passed explicitly here
+// and exercised once at the end of this file.
+const TWO = { shardCount: 2 }
+const comparePair = (input: Parameters<typeof comparePairN>[0]) => comparePairN({ ...TWO, ...input })
+const collectPairs = (runs: Parameters<typeof collectPairsN>[0], io: Parameters<typeof collectPairsN>[1]) => collectPairsN(runs, { ...TWO, ...io })
 
 const WS = '/home/runner/work/eaglewatch/eaglewatch'
 const file = (rel: string, status: 'passed' | 'failed' = 'passed', collect = false) => ({
@@ -372,5 +378,14 @@ describe('buildReport', () => {
     expect(report.byPlannerVersion['1-aaaa'].failedOutsidePlan).toEqual([{ runId: 3, attempt: 1, url: 'https://x/3:1', tests: ['app/x.test.ts'] }])
     expect(md).toMatch(/Failed test files outside the plan in an inconclusive pair, planner 1-aaaa[\s\S]*https:\/\/x\/3:1[\s\S]*app\/x\.test\.ts/)
     expect(md).toMatch(/Red shards with no failed test file, planner 1-aaaa[\s\S]*https:\/\/x\/2:1[\s\S]*shard 1\/2/)
+  })
+})
+
+describe('the production shard count', () => {
+  it('a run whose results hold only shards 1 and 2 is not a complete pair (the workflow runs four): shard 3/4 is named missing', () => {
+    expect(SHARDS).toBe(4)
+    const r = comparePairN({ plan: plan('affected', ['lib/a.test.ts']), shards: { 1: shard(file('lib/a.test.ts')), 2: shard(file('lib/z.test.ts')) } })
+    expect(r.verdict).toBe('inconclusive')
+    expect(r.reason).toMatch(/shard 3\/4 are missing/)
   })
 })

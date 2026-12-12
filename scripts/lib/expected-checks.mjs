@@ -127,7 +127,7 @@ export const EXPECTED_CHECKS = [
     // ci-docs-only.mjs and gates its steps on the answer.
     //
     // SHARDED 2026-11-03: this name is the checks.yml AGGREGATOR job (`checks`, hosted, ~10 s), which
-    // needs the `unit` matrix (`Vitest (shard N/2)`, excused in NON_GATING_JOBS below), fails
+    // needs the `unit` matrix (`Vitest (shard N/4)`, excused in NON_GATING_JOBS below), fails
     // unless every shard succeeded, and reports even when one is red. The decide step and Direction 8's
     // gating live in the shard job; the aggregator is what branch protection and the merge gate see.
     name: 'Typecheck + Vitest',
@@ -448,7 +448,7 @@ export const ADVISORY_CHECKS = new Map([
 // Vitest work runs in the `unit` matrix and the gate is the `checks`
 // aggregator over it); the other two must never be obliged to report:
 //
-//   • `unit` (`Typecheck + lints`, `Vitest (shard N/2)`) — the three concurrent legs, covered by
+//   • `unit` (`Typecheck + lints`, `Vitest (shard N/4)`) — the five concurrent legs, covered by
 //     the registered aggregate `Typecheck + Vitest` (see its entry below).
 //   • `tripwire` — runs only `if: failure()` on main, to open an issue. On a
 //     pull request it never runs at all, so an obligation to report it would
@@ -527,11 +527,11 @@ export const NON_GATING_JOBS = new Map([
   ],
   [
     'checks.yml:${{ matrix.check }}',
-    'The three concurrent legs of the `unit` job: "Typecheck + lints" (tsc and the lint guards) and the two ' +
-      '"Vitest (shard N/2)" shards. Covered by the registered aggregate "Typecheck + Vitest" ' +
+    'The five concurrent legs of the `unit` job: "Typecheck + lints" (tsc and the lint guards) and the four ' +
+      '"Vitest (shard N/4)" shards. Covered by the registered aggregate "Typecheck + Vitest" ' +
       '(checks.yml job `checks`), which needs them, fails unless every leg succeeded, and reports even when ' +
       'one is red. A red leg also blocks on its own (verdictFor blocks any red unregistered check), so nothing ' +
-      'is hidden; registering the legs instead would oblige three names that must be renamed in step with the matrix.',
+      'is hidden; registering the legs instead would oblige five names that must be renamed in step with the matrix.',
   ],
   [
     'datetime-webkit.yml:decide',
@@ -557,12 +557,12 @@ export const NON_GATING_JOBS = new Map([
       'broken-main issue. Never runs on a pull request.',
   ],
   [
-    'migration-replay.yml:SQL arms (shard ${{ matrix.shard }}/6)',
-    'The six parallel shards of the SQL arms (scripts/lib/sql-arms-shard.mjs). Covered by the ' +
-      'registered aggregate "SQL arms", which needs them, fails unless all six succeeded, and ' +
+    'migration-replay.yml:SQL arms (shard ${{ matrix.shard }}/8)',
+    'The eight parallel shards of the SQL arms (scripts/lib/sql-arms-shard.mjs). Covered by the ' +
+      'registered aggregate "SQL arms", which needs them, fails unless all eight succeeded, and ' +
       'reports even when one is red. A red shard also blocks on its own (verdictFor blocks any ' +
       'red unregistered check), so nothing is hidden; registering the shards instead would oblige ' +
-      'six names that must be renamed in step with the matrix size.',
+      'eight names that must be renamed in step with the matrix size.',
   ],
   [
     'migration-replay.yml:SQL arms pass lookup',

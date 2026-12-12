@@ -872,7 +872,7 @@ describe('NON_GATING_JOBS registry', () => {
     // queue-gate.yml:decide/replay/embed/webkit/e2e (2026-11) are the legs of the registered `Queue gate` aggregator (its `needs`).
     for (const key of NON_GATING_JOBS.keys()) {
       expect(key, key).toMatch(
-        /(:tripwire|^pipeline-guards\.yml:pipeline-guards|^migration-replay\.yml:clear|^checks\.yml:\$\{\{ matrix\.check \}\}|^migration-replay\.yml:SQL arms \(shard \$\{\{ matrix\.shard \}\}\/6\)|^migration-replay\.yml:SQL arms pass lookup|^datetime-webkit\.yml:(decide|WebKit date\+time parity \(macOS\))|^queue-gate\.yml:(decide|replay|embed|webkit|e2e))$/,
+        /(:tripwire|^pipeline-guards\.yml:pipeline-guards|^migration-replay\.yml:clear|^checks\.yml:\$\{\{ matrix\.check \}\}|^migration-replay\.yml:SQL arms \(shard \$\{\{ matrix\.shard \}\}\/8\)|^migration-replay\.yml:SQL arms pass lookup|^datetime-webkit\.yml:(decide|WebKit date\+time parity \(macOS\))|^queue-gate\.yml:(decide|replay|embed|webkit|e2e))$/,
       )
     }
   })

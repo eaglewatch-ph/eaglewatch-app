@@ -103,7 +103,7 @@ describe('the replay has no push-to-main run (removed 2026-11-11: the merge queu
 
 describe('the arms job and the weekly backstop', () => {
   it('runs the runner directly, not through npm', () => {
-    expect(code).toMatch(/^\s*run:\s*node scripts\/verify-sql-arms\.mjs --all --shard \$\{\{ matrix\.shard \}\}\/6\s*$/m)
+    expect(code).toMatch(/^\s*run:\s*node scripts\/verify-sql-arms\.mjs --all --shard \$\{\{ matrix\.shard \}\}\/8\s*$/m)
     expect(code).not.toMatch(/npm run verify:sql-arms/)
   })
 
@@ -120,7 +120,7 @@ describe('the arms job and the weekly backstop', () => {
     const stepRunning = (re: RegExp) => steps.filter((s) => re.test(s))
 
     it('finds the sql-arms shard job and its steps', () => {
-      expect(job).toContain('name: SQL arms (shard ${{ matrix.shard }}/6)')
+      expect(job).toContain('name: SQL arms (shard ${{ matrix.shard }}/8)')
       expect(steps.length).toBeGreaterThanOrEqual(4)
     })
 
@@ -133,12 +133,12 @@ describe('the arms job and the weekly backstop', () => {
     it('pull_request runs --skip-frozen --base HEAD^1, behind the SQLARMS_SKIP_FROZEN switch', () => {
       const skipping = stepRunning(/verify-sql-arms\.mjs --all --shard [^\n]* --skip-frozen/)
       expect(skipping.length).toBe(1)
-      expect(skipping[0]).toMatch(/^\s+run: node scripts\/verify-sql-arms\.mjs --all --shard \$\{\{ matrix\.shard \}\}\/6 --skip-frozen --base HEAD\^1\s*$/m)
+      expect(skipping[0]).toMatch(/^\s+run: node scripts\/verify-sql-arms\.mjs --all --shard \$\{\{ matrix\.shard \}\}\/8 --skip-frozen --base HEAD\^1\s*$/m)
       expect(skipping[0]).toContain("if: github.event_name == 'pull_request' && vars.SQLARMS_SKIP_FROZEN != 'off'")
     })
 
     it('schedule, workflow_dispatch, workflow_call and the off switch run plain --all, and exactly one of the two steps runs', () => {
-      const plain = stepRunning(/^\s+run: node scripts\/verify-sql-arms\.mjs --all --shard \$\{\{ matrix\.shard \}\}\/6\s*$/m)
+      const plain = stepRunning(/^\s+run: node scripts\/verify-sql-arms\.mjs --all --shard \$\{\{ matrix\.shard \}\}\/8\s*$/m)
       expect(plain.length).toBe(1)
       // the exact complement of the skipping step's condition (both then yield to a pass-lookup hit, below)
       expect(plain[0]).toContain("if: (github.event_name != 'pull_request' || vars.SQLARMS_SKIP_FROZEN == 'off') && steps.pass.outputs.hit != 'true'")
@@ -159,11 +159,11 @@ describe('the arms job and the weekly backstop', () => {
         expect(lookupCode).toMatch(/^ {4}runs-on: ubuntu-latest\s*$/m) // the token stays off managed runners (permission ceiling)
         expect(lookupCode).toMatch(/^\s+run: node scripts\/sql-arms-ci-pass-key\.mjs --find >> "\$GITHUB_OUTPUT"\s*$/m)
         expect(lookupCode).toContain('GH_TOKEN: ${{ github.token }}')
-        expect(lookupCode).toMatch(/^\s+SHARDS: 6\s*$/m)
+        expect(lookupCode).toMatch(/^\s+SHARDS: 8\s*$/m)
         expect(lookupCode).toContain("RUNNER: ${{ vars.CI_RUNNER_DB || 'ubuntu-latest' }}")
         // the revocation switch for frozen skips also demands a full-run proof (it is outside the digest)
         expect(lookupCode).toContain("FULL_ONLY: ${{ vars.SQLARMS_SKIP_FROZEN == 'off' }}")
-        for (const o of ['digest', 'hit_1', 'hit_2', 'hit_3', 'hit_4', 'hit_5', 'hit_6']) expect(lookupCode).toContain(`${o}: \${{ steps.find.outputs.${o} }}`)
+        for (const o of ['digest', 'hit_1', 'hit_2', 'hit_3', 'hit_4', 'hit_5', 'hit_6', 'hit_7', 'hit_8']) expect(lookupCode).toContain(`${o}: \${{ steps.find.outputs.${o} }}`)
       })
 
       it('only the lookup job reads actions; the shard job keeps the ceiling and never uses the Actions cache', () => {
@@ -196,7 +196,7 @@ describe('the arms job and the weekly backstop', () => {
       })
 
       it('both runner steps yield to a hit, and the skip says so', () => {
-        for (const re of [/--skip-frozen --base HEAD\^1\s*$/m, /\/6\s*$/m]) {
+        for (const re of [/--skip-frozen --base HEAD\^1\s*$/m, /\/8\s*$/m]) {
           const s = stepRunning(new RegExp(`run: node scripts/verify-sql-arms\\.mjs[^\\n]*${re.source}`, 'm'))
           expect(s.length).toBe(1)
           expect(s[0]).toContain("&& steps.pass.outputs.hit != 'true'")
@@ -217,8 +217,8 @@ describe('the arms job and the weekly backstop', () => {
     it('every runner invocation in the job is one of those two, and --skip-frozen never appears without --base', () => {
       const calls = jobCode.match(/verify-sql-arms\.mjs[^\n]*/g) ?? []
       expect(calls.sort()).toEqual([
-        'verify-sql-arms.mjs --all --shard ${{ matrix.shard }}/6',
-        'verify-sql-arms.mjs --all --shard ${{ matrix.shard }}/6 --skip-frozen --base HEAD^1',
+        'verify-sql-arms.mjs --all --shard ${{ matrix.shard }}/8',
+        'verify-sql-arms.mjs --all --shard ${{ matrix.shard }}/8 --skip-frozen --base HEAD^1',
       ])
       expect(jobCode).not.toMatch(/\$\{\{\s*github\.(head_ref|event\.pull_request\.(title|body|head))/) // no untrusted input
     })

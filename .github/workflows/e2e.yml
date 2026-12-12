@@ -14,7 +14,7 @@ name: E2E (Playwright)
 # No GitHub secrets/variables required — the env is the committed test-env.sh.
 
 # Cost control: this suite is ~19 runner-minutes per run (27-29 of wall-clock
-# — see the timeout note below). To avoid burning the monthly Actions allowance,
+# — see the timeout note below; since 2026-12-12 three parallel shards of about 10 minutes each, ~11 of wall-clock). To avoid burning the monthly Actions allowance,
 # it does NOT run automatically on each PR push, and — since 2026-09-07 — no
 # longer on every merge to main either. Instead:
 #   • PRs  — opt in by adding the `run-e2e` label to the PR. The suite runs ONCE per
@@ -214,18 +214,28 @@ jobs:
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
 
-  e2e:
-    name: Playwright suite
+  # SHARDED 2026-12-12 (continues eaglewatch-ph/eaglewatch#2944): the suite was ONE job (`workers: 1` on CI, ~14 min of specs
+  # after ~5 min of setup, 19 min wall-clock), now three parallel jobs of `--shard=i/3`, each with its own runner, Supabase
+  # stack, build and browser. `fullyParallel` is on, so Playwright splits by TEST, not by file: every test runs on exactly
+  # one shard, but one spec file's tests (and failures) can land on several shard reports. The one required-looking
+  # name `Playwright suite` is kept by the `e2e` aggregate below (the same shape as `SQL arms` over `SQL arms (shard i/n)` in
+  # migration-replay.yml). The denominator is `strategy.job-total` (the job name and `--shard=` below), so the only
+  # place that sets the shard count is the `shard` list in this matrix.
+  e2e-shard:
+    name: Playwright suite (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: decide
     if: needs.decide.outputs.run == 'true'
+    strategy:
+      # fail-fast off: a red shard must not cancel the others, so one run names every failing spec.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # Managed runner when vars.CI_RUNNER_BROWSER is set (Ubicloud), else GitHub-hosted
     # ubuntu-24.04 (pinned: Playwright 1.59 cannot install chromium on ubuntu-latest = 26.04).
     # See README.md → Runners; switch with `npm run ci:runner`.
     runs-on: ${{ vars.CI_RUNNER_BROWSER || 'ubuntu-24.04' }}
-    # issues: write is for the "Clear the broken-main issue" step at the end.
     permissions:
       contents: read
-      issues: write
     outputs:
       tested_sha: ${{ steps.tested.outputs.sha }}
     # 45, not 30. A job timeout is a backstop against a HANG; at 30 it was
@@ -237,7 +247,8 @@ jobs:
     # seed) is ~4-5 min of that; the suite itself is ~25 min because `workers:1`
     # + `retries:2` re-runs every flaky spec up to three times. If this ever
     # needs raising again, cut the runtime instead — the number here should stay
-    # comfortably above it, not track it.
+    # comfortably above it, not track it. (Per shard since 2026-12-12: a shard holds a third of the specs,
+    # so ~5 min of setup plus ~5 min of specs.)
     timeout-minutes: 45
     steps:
       # EXECUTION: builds and runs the app under test. `inputs.sha` is empty outside workflow_call: default checkout.
@@ -310,6 +321,9 @@ jobs:
           npm run build
 
       - name: Run Playwright suite
+        # One third of the tests (`--shard`). The dup-window reporter (e2e/reporters/dup-summary.ts) counts and
+        # checks only the attempts of THIS shard, so its "not instrumented" check holds per shard and, with every
+        # test on exactly one shard, over the whole suite.
         # E2E_SERVER=start makes playwright.config.ts boot `next start -p 4000`
         # on the build above. Production mode has no dev fallback secrets, so
         # the two cookie/token secrets get throwaway test values here, and email
@@ -345,7 +359,7 @@ jobs:
           # The report never changes the step's verdict — the suite's own exit
           # code is passed through.
           set +e -o pipefail
-          npx playwright test --project=chromium 2>&1 | tee "$RUNNER_TEMP/playwright.log"
+          npx playwright test --project=chromium --shard=${{ matrix.shard }}/${{ strategy.job-total }} 2>&1 | tee "$RUNNER_TEMP/playwright.log"
           status=$?
           kill "$sampler"
           node scripts/dev-server-memory-report.mjs "$RUNNER_TEMP/playwright.log" "$RUNNER_TEMP/memory.log"
@@ -355,7 +369,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: playwright-report/
           retention-days: 7
 
@@ -365,10 +379,43 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: dev-server-memory
+          name: dev-server-memory-${{ matrix.shard }}
           path: ${{ runner.temp }}/memory.log
           retention-days: 7
           if-no-files-found: ignore
+
+  # The aggregate that keeps the old check name `Playwright suite` (what `gh pr checks` and the merge gate's flaky-test
+  # warning read, and what queue-gate.yml's `e2e` caller reports through `tested_sha`). Job id `e2e` is kept for the
+  # same reason: `workflow_call.outputs.tested_sha`, the tripwire's `needs`, runner-groups.mjs. Needs the shards and
+  # fails unless every one succeeded; `!cancelled()`, not `always()`, so a run superseded through the concurrency
+  # group is not reported red (that would file a false broken-main issue from the tripwire below). Skipped when
+  # `decide` skipped the suite (a draft, a push), exactly as the single job was. Hosted, not CI_RUNNER_BROWSER: a
+  # ~10 s step must not queue for a managed runner.
+  e2e:
+    name: Playwright suite
+    needs: [decide, e2e-shard]
+    if: ${{ !cancelled() && needs.decide.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # issues: write is for the "Clear the broken-main issue" step at the end.
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      tested_sha: ${{ needs.e2e-shard.outputs.tested_sha }}
+    steps:
+      # Only so the local clear-broken-main action below exists on this runner.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Every shard passed
+        env:
+          SHARDS: ${{ needs.e2e-shard.result }}
+        run: |
+          echo "Playwright shards: $SHARDS"
+          test "$SHARDS" = success
 
       # Green half of the tripwire below — see .github/actions/clear-broken-main.
       # `schedule`, matching the tripwire: only the nightly speaks for main.

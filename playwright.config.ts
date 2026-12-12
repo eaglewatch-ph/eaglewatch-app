@@ -29,7 +29,9 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
   // dup-summary: the dup-window probe's job-summary line + the check that every test ran under e2e/fixtures/test.ts.
-  reporter: [['html'], ['./e2e/reporters/dup-summary.ts']],
+  // The console reporter first: dup-summary's printsToStdio() is true, so Playwright adds no default one, and without it
+  // the log has no `N flaky` / `N failed` tail for scripts/lib/playwright-flaky.mjs (the merge gate's flaky warning).
+  reporter: [[process.env.CI ? 'dot' : 'list'], ['html'], ['./e2e/reporters/dup-summary.ts']],
   globalSetup: require.resolve('./e2e/fixtures/global-setup'),
   use: {
     baseURL: 'http://localhost:4000',

@@ -6,7 +6,7 @@
 //
 // USAGE
 //   gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=all" --jq '.jobs[] | tojson' \
-//     | node scripts/ci-unit-shards-ran.mjs --shards 2 --attempt "$GITHUB_RUN_ATTEMPT"
+//     | node scripts/ci-unit-shards-ran.mjs --shards 4 --attempt "$GITHUB_RUN_ATTEMPT"
 //
 // stdin        one job object per line.
 // --shards N   the shard count (a positive integer, REQUIRED); must match checks.yml's matrix.

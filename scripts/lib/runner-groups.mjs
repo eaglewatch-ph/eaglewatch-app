@@ -19,7 +19,7 @@ export const RUNNER_GROUPS = {
   CHECKS: {
     variable: 'CI_RUNNER_CHECKS',
     workflows: ['checks.yml', 'time-bomb.yml'],
-    // the `unit` matrix (three legs); the `checks` aggregator is a ~10 s hosted job, never routed (like sql-arms)
+    // the `unit` matrix (five legs); the `checks` aggregator is a ~10 s hosted job, never routed (like sql-arms)
     jobs: [
       { file: 'checks.yml', job: 'unit' },
       // the nightly clock-ahead run: the same two Vitest legs, no pull_request trigger
@@ -52,10 +52,10 @@ export const RUNNER_GROUPS = {
     // under queue-gate.yml (merge_group) and queue-gate-acceptance.yml.
     workflows: ['e2e.yml', 'tap-target-smoke.yml', 'tap-target-smoke-auto.yml', 'queue-gate.yml', 'queue-gate-acceptance.yml'],
     jobs: [
-      { file: 'e2e.yml', job: 'e2e' },
+      { file: 'e2e.yml', job: 'e2e-shard' },
       { file: 'tap-target-measure.yml', job: 'tap-smoke' },
     ],
-    jobNames: [/^Playwright suite$/, /^Tap-target smoke$/],
+    jobNames: [/^Playwright suite( \(shard \d+\/\d+\))?$/, /^Tap-target smoke$/],
   },
 }
 

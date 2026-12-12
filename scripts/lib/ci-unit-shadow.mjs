@@ -22,7 +22,9 @@
 // affected-candidate pairs with 0 misses on the final planner revision.
 
 export const TARGET_PAIRS = 150
-export const SHARDS = 2
+// Must equal the Vitest shard count of checks.yml (matrix, `--shard=…/N`, `--shards N`); scripts/__tests__/checks-ci-proof-config.test.ts pins it.
+// 4 since 2026-12-12 (2 before): a run of the older workflow reads as "shard 3/4 missing", inconclusive, until its 14-day window passes.
+export const SHARDS = 4
 
 const posix = (p) => String(p).split('\\').join('/')
 
@@ -80,7 +82,7 @@ export function parseVitestJson(input) {
 
 /**
  * Compare one attempt's plan with its shards' results.
- * @param {{ plan: object | null, shards: Record<number, object | string | null>, runId?: number | string, attempt?: number,
+ * @param {{ plan: object | null, shards: Record<number, object | string | null>, runId?: number | string, attempt?: number, shardCount?: number,
  *   later?: { attempt: number, shards: Record<number, object | string | null> }[] }} input
  *   shards: shard number -> parsed Vitest JSON (or its text), null when that shard's artifact is missing; later: the results of the later attempts of the
  *   same run, ascending (a rerun of failed jobs holds only some shards): any one that readably passed a missed file makes it flaky
@@ -88,7 +90,7 @@ export function parseVitestJson(input) {
  *   plannerVersion: string | null, mode: string | null, selected: number | null, total: number | null, misses: string[], collectionFailures: string[],
  *   collectionOutsidePlan: string[], redWithoutFailedFile: string[], failedOutsidePlan: string[] }}
  */
-export function comparePair({ plan, shards, runId, attempt, later = [] }) {
+export function comparePair({ plan, shards, runId, attempt, later = [], shardCount = SHARDS }) {
   const base = { plannerVersion: plan?.plannerVersion ?? null, mode: plan?.mode ?? null, selected: null, total: null, misses: [], flaky: [], collectionFailures: [], collectionOutsidePlan: [], redWithoutFailedFile: [], failedOutsidePlan: [] }
   const out = (verdict, reason, kind = null, extra = {}) => ({ verdict, kind, reason, ...base, ...extra })
   const present = Object.values(shards).filter((s) => s !== null && s !== undefined)
@@ -117,22 +119,22 @@ export function comparePair({ plan, shards, runId, attempt, later = [] }) {
   const inconclusive = (reason, extra = {}) => out('inconclusive', reason, null, { failedOutsidePlan: failedOutside(), ...extra })
   // every available shard is read before an inconclusive verdict is returned (the FIRST reason is kept), so a failed unplanned file in a later shard is not lost
   let firstReason = null
-  for (let s = 1; s <= SHARDS; s++) {
+  for (let s = 1; s <= shardCount; s++) {
     if (shards[s] === null || shards[s] === undefined) {
-      firstReason ??= `the results of shard ${s}/${SHARDS} are missing (cancelled, timed out or not uploaded)`
+      firstReason ??= `the results of shard ${s}/${shardCount} are missing (cancelled, timed out or not uploaded)`
       continue
     }
     const parsed = parseVitestJson(shards[s])
     if (typeof parsed === 'string') {
-      firstReason ??= `shard ${s}/${SHARDS}: ${parsed}`
+      firstReason ??= `shard ${s}/${shardCount}: ${parsed}`
       continue
     }
     files.push(...parsed.files)
     if (parsed.ciOutcome !== 'success' && parsed.ciOutcome !== 'failure') {
-      firstReason ??= `shard ${s}/${SHARDS}: the step outcome was not recorded in its results`
+      firstReason ??= `shard ${s}/${shardCount}: the step outcome was not recorded in its results`
       continue
     }
-    if (parsed.ciOutcome === 'failure' && !parsed.files.some((f) => f.failed)) red.push(`shard ${s}/${SHARDS}`)
+    if (parsed.ciOutcome === 'failure' && !parsed.files.some((f) => f.failed)) red.push(`shard ${s}/${shardCount}`)
   }
   if (firstReason) return inconclusive(firstReason)
   const rel = relative()
@@ -161,7 +163,7 @@ export function comparePair({ plan, shards, runId, attempt, later = [] }) {
   // is recorded and consistent (a red shard with no failed row proves nothing), and a row that is 'passed' with at least one passed assertion and none failed.
   const laterPassed = new Set()
   for (const l of later) {
-    for (let s = 1; s <= SHARDS; s++) {
+    for (let s = 1; s <= shardCount; s++) {
       if (l.shards?.[s] === null || l.shards?.[s] === undefined) continue
       const parsed = parseVitestJson(l.shards[s])
       if (typeof parsed === 'string') continue

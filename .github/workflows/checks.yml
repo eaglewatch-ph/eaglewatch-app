@@ -1,6 +1,6 @@
 name: Typecheck + Unit tests
 
-# ONE workflow (Vitest sharded in two since 2026-11-03, tsc + lints on a third concurrent leg since 2026-11-04 — see SHARDED below) that runs `tsc --noEmit`, the react-hooks lint (`npm run lint:hooks`,
+# ONE workflow (Vitest sharded in two since 2026-11-03, in four since 2026-12-12, tsc + lints on a third concurrent leg since 2026-11-04 — see SHARDED below) that runs `tsc --noEmit`, the react-hooks lint (`npm run lint:hooks`,
 # added 2026-10-02 — see eslint.config.mjs), the datetime-join lint (`npm run lint:datetime-join`),
 # the native-confirm guard (`npm run lint:native-confirm`: no browser confirm() in
 # app code — use components/ConfirmActionDialog), the use-server exports guard (`npm run lint:use-server-exports`:
@@ -21,7 +21,7 @@ name: Typecheck + Unit tests
 # The signals are preserved: every step ALWAYS runs (`if: !cancelled()` on
 # the lint and Vitest steps), so a type error never hides a failing test or a
 # hooks violation, or vice versa — the step list shows which one is red. What changed is that they share a
-# runner, a checkout and an `npm ci` (per leg since 2026-11-04: tsc + the lints on `Typecheck + lints`, a half of Vitest on each shard).
+# runner, a checkout and an `npm ci` (per leg since 2026-11-04: tsc + the lints on `Typecheck + lints`, a quarter of Vitest on each shard).
 #
 # WHY EACH PART EXISTS (tsc + vitest kept from the two headers this file replaced):
 #
@@ -88,23 +88,26 @@ name: Typecheck + Unit tests
 # 940-1,390 s; setup is ~1 min, tsc + the lints ~2.5 min). The owner chose two concurrent Vitest
 # shards over raising the timeout, then (2026-11-04) moved tsc + the lints off shard 1 onto their own
 # concurrent leg so the two shards carry equal work. Three jobs, in this order:
-#   • `unit` — ONE job, a matrix of 3 legs whose names come from `matrix.check`: `Typecheck + lints`
-#     (tsc and the seven lint/guard steps, no Vitest, 20-min cap) and `Vitest (shard 1/2)` /
-#     `(shard 2/2)` (`vitest --shard=N/2`, no tsc or lints, 30-min cap). Every leg does the decide
+#   • `unit` — ONE job, a matrix of 5 legs whose names come from `matrix.check`: `Typecheck + lints`
+#     (tsc and the seven lint/guard steps, no Vitest, 20-min cap) and `Vitest (shard 1/4)` …
+#     `(shard 4/4)` (`vitest --shard=N/4`, no tsc or lints, 30-min cap). Every leg does the decide
 #     step, checkout and `npm ci`. fail-fast is off: a red leg must not cancel the others, so one
 #     run names every failure. A single job definition (not a separate typecheck job) keeps
-#     runner-groups.mjs, the runner-policy tests and the one `decide` step covering all three.
+#     runner-groups.mjs, the runner-policy tests and the one `decide` step covering all five.
 #   • `checks` — the AGGREGATOR, named `Typecheck + Vitest`: THE required check (branch
 #     protection, scripts/lib/expected-checks.mjs, scripts/lib/merge-freshness.mjs). It needs
 #     `unit`, fails unless every leg succeeded and reports even when one is red (the pattern
-#     of `SQL arms` over `SQL arms (shard N/6)` in migration-replay.yml). It also owns the
+#     of `SQL arms` over `SQL arms (shard N/8)` in migration-replay.yml). It also owns the
 #     merge gate's CI proof (both the unit and the typecheck anchor) and the green half of the
 #     tripwire (below).
 #   • `tripwire` — unchanged.
-# Cost: two extra runner boots with their `npm ci` (~1 Ubicloud minute each) plus the aggregator
-# (~1 hosted minute). The shard count appears in FOUR places that must move together —
-# the `Vitest (shard N/2)` names and `shard` values in the matrix, `--shards 2` and
-# `--shard=${{ matrix.shard }}/2`; scripts/__tests__/expected-checks-always-docs-only.test.ts pins that they agree.
+# Cost: four extra runner boots with their `npm ci` (~1 Ubicloud minute each) plus the aggregator
+# (~1 hosted minute). The shard count appears in FIVE places that must move together —
+# the `Vitest (shard N/4)` names and `shard` values in the matrix, `--shards 4`,
+# `--shard=${{ matrix.shard }}/4` and `SHARDS` in scripts/lib/ci-unit-shadow.mjs;
+# scripts/__tests__/expected-checks-always-docs-only.test.ts and checks-ci-proof-config.test.ts pin that they agree.
+# Two shards until 2026-12-12 (a shard took ~10 min with the lints leg beside it), four since: a shard holds about a
+# quarter of the tests (continues eaglewatch-ph/eaglewatch#3087).
 #
 # WHY THE PROOFS HANG OFF THE AGGREGATOR. The merge gate (pipeline lib/ci-proof.mjs) reads
 # `runs/<id>/attempts/<run_attempt>/jobs`, wants exactly one job with the proof's name and requires
@@ -234,19 +237,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The concurrent work: three legs of ONE job. `Typecheck + lints` runs tsc and the seven lint/guard steps;
-  # `Vitest (shard N/2)` runs its slice of Vitest. Their check names come from the matrix
+  # The concurrent work: five legs of ONE job. `Typecheck + lints` runs tsc and the seven lint/guard steps;
+  # `Vitest (shard N/4)` runs its slice of Vitest. Their check names come from the matrix
   # (`matrix.check`); the REQUIRED check is the `checks` aggregator below, which excuses them in
   # scripts/lib/expected-checks.mjs (NON_GATING_JOBS) the way `SQL arms` excuses its shards. A red leg
   # also blocks on its own (verdictFor blocks any red unregistered check), so nothing is hidden.
   # One job definition, not two, so runner-groups.mjs, the runner-policy tests and the single `decide`
-  # step below cover all three legs unchanged.
+  # step below cover all five legs unchanged.
   unit:
     name: ${{ matrix.check }}
     # fail-fast off: a red leg must not cancel the others — one run then names every failure.
-    # The shard count (`/2`) is in FOUR places that must agree: the `Vitest (shard N/2)` names and
-    # `shard` values in this matrix, `--shards 2` in the aggregator's proof step and
-    # `--shard=${{ matrix.shard }}/2` below. `timeout` is per leg (see the cap note further down).
+    # The shard count (`/4`) is in FIVE places that must agree: the `Vitest (shard N/4)` names and
+    # `shard` values in this matrix, `--shards 4` in the aggregator's proof step,
+    # `--shard=${{ matrix.shard }}/4` below and `SHARDS` in scripts/lib/ci-unit-shadow.mjs. `timeout` is per leg (see the cap note further down).
     strategy:
       fail-fast: false
       matrix:
@@ -254,13 +257,21 @@ jobs:
           - check: Typecheck + lints
             part: lints
             timeout: 20
-          - check: Vitest (shard 1/2)
+          - check: Vitest (shard 1/4)
             part: unit
             shard: 1
             timeout: 30
-          - check: Vitest (shard 2/2)
+          - check: Vitest (shard 2/4)
             part: unit
             shard: 2
+            timeout: 30
+          - check: Vitest (shard 3/4)
+            part: unit
+            shard: 3
+            timeout: 30
+          - check: Vitest (shard 4/4)
+            part: unit
+            shard: 4
             timeout: 30
     # Three ways in: the nightly, a manual dispatch, and a non-draft PR event. The
     # draft test is `!draft` rather than `draft == false` because GitHub's
@@ -284,9 +295,9 @@ jobs:
     # tests step alone took 941–1,013 s on ubuntu-latest, so the 20-min cap killed
     # #1383 twice AFTER every test had passed (setup + tsc + lints add ~3–4 min).
     # SHARDED 2026-11-03 instead of raising it again: the cap is now PER SHARD (30 each),
-    # and a shard holds about half the tests. tsc + the lints moved to their own leg
+    # and a shard holds about a quarter of the tests (half until 2026-12-12). tsc + the lints moved to their own leg
     # (2026-11-04, ~4 min of work plus setup, so 20 is generous). Raise the shard
-    # count (the four places above) before a shard's total nears the cap.
+    # count (the five places above) before a shard's total nears the cap.
     # The lints leg also runs the two affected-unit SHADOW steps (plan 5 min + upload 2 min at most, step caps below). A job-level cap
     # is not covered by their `continue-on-error`, so those 7 minutes plus a slow tsc/lints day (~9-10 min with setup) stay well under 20:
     # raise this cap, or lower a shadow step's, before that sum nears it.
@@ -715,7 +726,7 @@ jobs:
         run: npm run lint:status-write-sites
 
       # ── AFFECTED-UNIT SHADOW (stage 1; design: claude-notes/plans/2026-11-16-ci-bloat/design-affected-unit-2026-11-19.md) ──
-      # Records which Vitest files an affected-only run WOULD pick for this push. It changes nothing that gates: the two full shards below
+      # Records which Vitest files an affected-only run WOULD pick for this push. It changes nothing that gates: the four full shards below
       # still run every test and `Every shard ran its unit tests` still proves `unit`. The nightly ci-unit-shadow.yml pairs each plan with
       # the same attempt's full results (a failed test the plan lacks is a MISS) and reports toward the activation bar.
       # NO-GATING GUARANTEE, for this step, the plan upload and the two results steps (outcome record + upload, after `Run unit tests`):
@@ -780,10 +791,10 @@ jobs:
         # vitest.setup.ts.
         if: ${{ matrix.part == 'unit' && steps.decide.outputs.run != 'false' && !cancelled() }}
         #
-        # --shard=N/2: Vitest splits the test FILES between the two legs (deterministic,
+        # --shard=N/4: Vitest splits the test FILES between the four legs (deterministic,
         # by file path hash), so every file runs on exactly one shard. The merge gate's CI
         # proof is the aggregator's `Every shard ran its unit tests` step, which checks that
-        # BOTH shards' `Run unit tests` steps ran and succeeded (scripts/ci-unit-shards-ran.mjs).
+        # EVERY shard's `Run unit tests` steps ran and succeeded (scripts/ci-unit-shards-ran.mjs).
         #
         # SHADOW (see the `Unit plan (shadow)` step): on a pull_request ONLY, SHADOW_ARGS adds Vitest's JSON reporter next to the two
         # reporters a CI run already has (`default`, and `github-actions`, which Vitest enables by itself when GITHUB_ACTIONS is set and no
@@ -792,7 +803,7 @@ jobs:
         # dispatch and merge_group the variable is empty and the command is exactly what it was.
         env:
           SHADOW_ARGS: ${{ github.event_name == 'pull_request' && format('--reporter=default --reporter=github-actions --reporter=json --outputFile.json={0}/unit-results/vitest-shard-{1}.json', runner.temp, matrix.shard) || '' }}
-        run: npm run test:run -- --maxWorkers=100% --shard=${{ matrix.shard }}/2 $SHADOW_ARGS
+        run: npm run test:run -- --maxWorkers=100% --shard=${{ matrix.shard }}/4 $SHADOW_ARGS
 
       - name: Record the unit step outcome (shadow)
         # Vitest's JSON reporter computes its own `success` from failed rows only: an unhandled error or a crashed worker leaves every row
@@ -884,7 +895,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=all" --jq '.jobs[] | tojson' \
-            | node scripts/ci-unit-shards-ran.mjs --shards 2 --attempt "$GITHUB_RUN_ATTEMPT"
+            | node scripts/ci-unit-shards-ran.mjs --shards 4 --attempt "$GITHUB_RUN_ATTEMPT"
       # The CI-proof anchors for the merge gate (.claude/pipeline.yml verify.ci_proof.unit and .typecheck name
       # THESE steps, on this aggregator job: it is the one job of the run that always carries the current attempt).
       # Each SUCCEEDS only on positive evidence and is SKIPPED otherwise (docs-only PR, quiet nightly, API

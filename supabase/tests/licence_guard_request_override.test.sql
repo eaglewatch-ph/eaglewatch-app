@@ -34,7 +34,7 @@ create function pg_temp.core_ct(p jsonb) returns jsonb language sql security def
 create function pg_temp.core_cr(p jsonb) returns jsonb language sql security definer as $shim$ select public.gm_commit_revert_checked(p) $shim$;
 create function pg_temp.core_au(a uuid, b text, c jsonb) returns integer language sql security definer as $shim$ select public.gm_apply_update(a, b, c) $shim$;
 create extension if not exists pgtap with schema extensions;
-select plan(678);
+select plan(680);
 
 insert into auth.users (id, email, aud, role) values
   ('a8a8a8a8-0000-4000-8000-0000000000a1', 'pgtap-lgr-editor@pgtap.invalid',     'authenticated', 'authenticated'),
@@ -2124,6 +2124,7 @@ select is(pg_temp.evn(3044, 'chain') || ':' || pg_temp.cpn(3044, 969), '1:NULL',
 -- return is proven (nightly and undo), through the proof and through the dispatcher.
 select pg_temp.mk(971, 'on_duty', pg_temp.d(100)); select pg_temp.mkco(3050, 971, -3, -2); select pg_temp.mkdo(3051, 971, 'swap_day_off', -1); select pg_temp.mkdo(3052, 971, 'swap_day_off', 0); select pg_temp.expire(971);
 select pg_temp.rvq_on(3051, 971, 'cancelled'); insert into t_x select 'd10_rv', v from rvq; select pg_temp.rvq_off();
+select is(pg_temp.cp(3052, 971) || ':' || pg_temp.dg(3052, 971), 'defer:defer', '#21 D10 (written in this transaction): the middle-release branch of the chain proof and the dispatcher both answer defer (the ledger row belongs to this transaction: held)');
 update public.licence_applied_ops set applied_txid = applied_txid - 1 where employee_id = pg_temp.g(971);
 select is(pg_temp.evn(3052, 'borrow') || ':' || pg_temp.cpn(3052, 971) || ':' || pg_temp.cp(3052, 971, true) || ':' || pg_temp.dg(3052, 971), '1:ok:ok:ok', '#21 D10: releasing the middle request of a mixed chain leaves the last swap''s return proven (the released ledger owner''s evidence stands in for its posting and movement)');
 
@@ -2140,6 +2141,11 @@ insert into t_x values ('d10a_date', pg_temp.evn(3902, 'borrow') || ':' || pg_te
 update public.licence_dayoff_released_lenders set lender_start_date = pg_temp.d(-1) where survivor_request_id = pg_temp.q(3902);
 insert into public.licence_dayoff_released_lenders (shape, employee_id, lender_request_id, lender_movement_id, ledger_op_id, lender_start_date, survivor_request_id, survivor_movement_id)
   select shape, employee_id, lender_request_id, lender_movement_id, ledger_op_id, lender_start_date, pg_temp.q(3906), pg_temp.mvof(3906) from public.licence_dayoff_released_lenders where survivor_request_id = pg_temp.q(3905);
+insert into t_x select 'd10a_dt', lender_start_date::text from public.licence_dayoff_released_lenders where survivor_request_id = pg_temp.q(3906);
+update public.licence_dayoff_released_lenders set lender_start_date = null where survivor_request_id = pg_temp.q(3906);
+insert into t_x values ('d10a_nulldate', pg_temp.cpn(3906, 9002));
+update public.licence_dayoff_released_lenders set lender_start_date = (select v from t_x where k = 'd10a_dt')::date where survivor_request_id = pg_temp.q(3906);
+select is((select v from t_x where k = 'd10a_nulldate') || ':' || pg_temp.cpn(3906, 9002), 'NULL:ok', '#21 D10a (a borrow evidence row captured before this apply has no start date): the proof is refused, and the same row with its date restored is ok (the date is what the calendar check reads)');
 select is((select v from t_x where k = 'd10a_date') || ':' || pg_temp.cpn(3902, 9001) || '|' || (select v from t_x where k = 'd10a_guard') || '|' || (select v from t_x where k = 'd10a_b3') || ':' || pg_temp.cpn(3906, 9002),
   '1:NULL:ok|NULL:1|NULL:ok', '#21 D10a: the middle-release evidence is not used for a middle request dated before the older day-off, for another guard, or for a swap posted after the release (each control: the one fact set right turns the call ok)');
 

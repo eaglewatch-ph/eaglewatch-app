@@ -7,11 +7,13 @@ import { openSignedUrl } from '../new-tab-fallback'
 
 describe('openSignedUrl', () => {
   const open = vi.fn()
+  const assign = vi.fn()
   beforeEach(() => {
+    assign.mockReset()
     toastMock.error.mockReset()
     toastMock.message.mockReset()
     open.mockReset()
-    vi.stubGlobal('window', { open })
+    vi.stubGlobal('window', { open, location: { assign } })
   })
   afterEach(() => vi.unstubAllGlobals())
 
@@ -25,6 +27,15 @@ describe('openSignedUrl', () => {
     open.mockReturnValueOnce({})
     action.onClick()
     expect(open).toHaveBeenLastCalledWith('https://files.example/letter.pdf', '_blank')
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('when the toast button click is refused too, the letter opens in this tab instead of nothing happening', () => {
+    // A browser or in-app webview that blocks even user-initiated tabs left the officer with a button that did nothing.
+    open.mockReturnValue(null)
+    openSignedUrl('https://files.example/letter.pdf', 'Could not retrieve the letter. Try again.', 'letter')
+    toastMock.message.mock.calls[0][1].action.onClick()
+    expect(assign).toHaveBeenCalledWith('https://files.example/letter.pdf')
   })
 
   it('an opened tab shows no message', () => {

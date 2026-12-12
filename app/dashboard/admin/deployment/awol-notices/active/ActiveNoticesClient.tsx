@@ -762,7 +762,8 @@ export default function ActiveNoticesClient({
           const res = await regenerateNoticeFromSnapshot(noticeId)
           if (!res.ok) { toast.error(res.error); return }
           toast.success('Letter regenerated from the saved address snapshot.')
-          if (res.data.url) openSignedUrl(res.data.url, 'Could not retrieve the letter. Try again.')
+          // The letter is already saved: a missing link is a preview problem, so don't invite a second regeneration.
+          openSignedUrl(res.data.url, 'The letter was regenerated, but its preview could not be opened. Open it from View letter.')
         })
         return
       case 'queueRemail': mutate(row, () => queueNoticeRemail(noticeId)); return

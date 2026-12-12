@@ -25,3 +25,4 @@ full record.
 - 2026-12-12 · #58 · Sentry: a check flags when the temporary glob version lock should be removed · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1148 runs (382 high)
 - 2026-12-12 · #59 · Side-menu hover pre-load: short hover pause, Next's cache decides (no 5-minute block) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1151 runs (383 high)
 - 2026-12-12 · #54 · CI runner census catches unlisted routed jobs; SA rehearsals respect one login per employee · risk high · rounds 3 · arbiter 3 (opus 2) · awaiting-owner-merge · Codex 7d: 1152 runs (383 high)
+- 2026-12-12 · #51 · Guard Requests list: same layout as the other restyled lists (EWDS 18c) · risk high · rounds 5 · arbiter 5 (fix-verify 2, opus 4) · awaiting-owner-merge · Codex 7d: 1169 runs (390 high)

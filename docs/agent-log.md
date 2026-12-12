@@ -42,3 +42,4 @@ full record.
 - 2026-12-12 · #74 · DMC: a refused save's PDF cleanup can no longer delete a file a new save uses · risk high · rounds 3 · arbiter 3 (opus 2) · blocked · Codex 7d: 1207 runs (400 high)
 - 2026-12-12 · #79 · Cron Health alerts when a DTR flags site-day keeps erroring · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1207 runs (400 high)
 - 2026-12-12 · #80 · Own time records: no dead-end buttons; the cell editor and sound-off card are real dialogs · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1207 runs (400 high)
+- 2026-12-12 · #81 · Renewal address: a retried apply with an older city spelling is recognised as its own · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1245 runs (412 high)

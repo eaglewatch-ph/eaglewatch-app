@@ -36,7 +36,7 @@ async function openPreview(p: { stats?: object; [k: string]: unknown } = {}) {
   render(<Doc201ImportClient unfinished={[]} />)
   fireEvent.submit(screen.getByRole('button', { name: 'Preview import' }).closest('form')!)
   await screen.findByRole('heading', { name: 'Preview import' })
-  // The heading lands while the parse transition is still pending (the button then reads "Importing…" and is disabled); wait for it to settle so
+  // The heading lands before the parse transition has finished (the button then reads "Importing…" and is disabled); wait for it to settle so
   // the synchronous queries in each case do not race it.
   await screen.findByRole('button', { name: 'Confirm import' })
 }

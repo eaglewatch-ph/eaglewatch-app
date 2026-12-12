@@ -5,6 +5,8 @@
 // (which routes via the shell's onTransition + FlagWithReasonDialog, i.e. the
 // transitionStatus state machine — no direct guard_requests write).
 import { useState } from 'react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
 import { useResetTimer } from '@/lib/hooks/use-reset-timer'
 import Link from 'next/link'
 import { MoreHorizontal, CheckCheck, Flag, RotateCcw, X, Copy, CheckCircle2, Eye } from 'lucide-react'
@@ -20,7 +22,6 @@ import { fmtDateRange } from '@/lib/movements/format'
 import { REQUEST_TYPE_LABEL } from '@/lib/guard-requests/types'
 import type { GuardRequestQueueRow } from './guard-request-config'
 import { TAP_MD } from '@/lib/ui/tap-target'
-import { cn } from '@/lib/utils'
 
 const ICON: Record<string, React.ComponentType<{ className?: string }>> = {
   approved: CheckCheck,
@@ -63,7 +64,7 @@ export default function GuardRequestRowActions({
       setCopied(true)
       flashTimer.after(() => setCopied(false), 2000)
     } catch {
-      alert('Copy failed. Your browser may not allow clipboard access.')
+      toast.error('Copy failed. Your browser may not allow clipboard access.')
     }
   }
 
@@ -73,14 +74,10 @@ export default function GuardRequestRowActions({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label="Request actions"
-          className={cn(TAP_MD, 'px-2 py-0.5 bg-gray-100 text-gray-700 rounded text-xs hover:bg-gray-200 inline-flex items-center gap-1')}
-        >
+        <Button type="button" variant="outline" size="sm" aria-label="Request actions" className={TAP_MD}>
           Action
-          <MoreHorizontal className="w-3 h-3" />
-        </button>
+          <MoreHorizontal aria-hidden="true" />
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
         {transitions.map((item) => {
@@ -110,7 +107,7 @@ export default function GuardRequestRowActions({
             <DropdownMenuItem key="copy" onClick={() => void handleCopy()}>
               {copied ? (
                 <>
-                  <CheckCircle2 className="w-3.5 h-3.5 mr-2 text-green-600" />
+                  <CheckCircle2 className="w-3.5 h-3.5 mr-2 text-success-fg" />
                   Copied!
                 </>
               ) : (

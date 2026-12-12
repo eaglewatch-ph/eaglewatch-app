@@ -118,7 +118,10 @@ function MovementMobileCard({ row, actionProps, today, selectMode }: { row: Row;
         : actionProps.onBackfill ? { label: 'File missing record', onClick: () => actionProps.onBackfill!(backfillTargetFor(row)) } : undefined
     : tab === 'out-guards' && actionProps.canEdit && onFile
       ? { label: 'Mark returned', onClick: () => onFile('assignment_order') }
-      : undefined
+      // A flagged record with a newer report still waiting for review (never set on any other record row).
+      : row.pending_report
+        ? { label: 'Report waiting for review', href: `${actionProps.basePath}/${row.pending_report.id}` }
+        : undefined
   const note = tab === 'out-guards' && actionProps.isOverdue && row.id
     ? (row.last_nudge?.at
         ? <>Nudged {row.last_nudge.count ?? 1}× · last <PhtDateTime value={row.last_nudge.at} preset="medium" /></>

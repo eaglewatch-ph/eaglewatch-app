@@ -174,8 +174,8 @@ export type Row = {
   // Tracker-only: the guard's CURRENT employees.status. Bucketing + the status chip follow it
   // (a newer status beats an older report's type); the report type shows as "Latest report: …".
   current_status?: string
-  // Tracker-only, status-only rows: a filed report still waiting for admin review. Such a row
-  // is "Report waiting for review", not "No record on file".
+  // A filed report still waiting for admin review. On a status-only row it reads "Report waiting for review",
+  // not "No record on file"; on a row whose record is a FLAGGED one it is a report filed after the flag.
   pending_report?: { id: string; review_status: string; movement_type: string } | null
   // Out Guards only: the supervisor to call about this guard's detachment (Detachment Commander first,
   // else the first other assigned supervisor). null/undefined = none assigned or unavailable.

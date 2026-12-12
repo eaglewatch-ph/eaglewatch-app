@@ -34,3 +34,4 @@ full record.
 - 2026-12-12 · #69 · fix: five small fixes (signed-file tabs, replaced scan stamp, renewals busy label, waiting-report link, offline renewal) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1192 runs (397 high)
 - 2026-12-12 · #68 · Security: pin patched helpers of the spreadsheet library (0 package advisories left) · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1200 runs (397 high)
 - 2026-12-12 · #73 · CI checks: one GitHub read per SQL lookup, attempt-count timeout test, skipped reruns keep a failure · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 3) · awaiting-owner-merge · Codex 7d: 1204 runs (399 high)
+- 2026-12-12 · #75 · DMC conflict resolve re-checks the person's authority inside the save · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1205 runs (400 high)

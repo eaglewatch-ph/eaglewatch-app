@@ -156,9 +156,11 @@ describe('loadArrivalObligations: one derivation feeds the tiles and the list', 
     const overdue = selectArrivalObligations(all, { status: 'overdue', page: 1, pageSize: 10, sort: 'urgency' })
     expect(overdue).toEqual(await getArrivalObligations({ status: 'overdue', page: 1, pageSize: 10, sort: 'urgency' }))
     expect(overdue.total).toBe(1)
+    expect(overdue.rows.map((r) => r.movementId)).toEqual(['ao-2'])
     const paged = selectArrivalObligations(all, { page: 2, pageSize: 1, sort: 'name_desc' })
     expect(paged).toEqual(await getArrivalObligations({ page: 2, pageSize: 1, sort: 'name_desc' }))
     expect(paged.total).toBe(2)
+    expect(paged.rows.map((r) => r.movementId)).toEqual(['ao-1'])
 
     // selecting never re-reads, and never reorders the set the tiles were counted from
     expect(all.map((r) => r.movementId)).toEqual(['ao-1', 'ao-2'])

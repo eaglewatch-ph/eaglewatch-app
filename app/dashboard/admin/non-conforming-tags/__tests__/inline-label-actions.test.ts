@@ -445,8 +445,10 @@ describe('fetchNctLabelChanges / fetchNctLabelOptions (case 14)', () => {
   })
 
   it('a failed history read is a retryable message, not the database text', async () => {
-    rpc.mockReturnValue({ data: null, error: { message: 'relation x' } })
+    rpc.mockReturnValue({ data: null, error: { code: '42501', message: 'relation x' } })
     expect(await fetchNctLabelChanges()).toEqual({ ok: false, error: 'Couldn’t load the recent changes — try again.' })
+    // the RPC's code survives the wrapping error; its message does not reach the log
+    expect(errSpy).toHaveBeenCalledWith('[nct-labels] fetchNctLabelChanges failed', { code: '42501' })
   })
 
   it('fetchNctLabelOptions returns the loader\'s options (the reload after an undo)', async () => {

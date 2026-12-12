@@ -171,6 +171,11 @@ describe('readCronHealth — renewal sweep backlog (D4)', () => {
     expect(sweep(reports).detail).toBe('Healthy · backlog count unavailable')
     expect(reports.length).toBeGreaterThan(30)
   })
+  it('an unreadable renewal count never holds an episode (informational backlog: it cannot cause the verdict)', async () => {
+    // FAILS IF the renewal row sets causeUnreadable: a recovered renewal sweep alert would be held open for as long as its count RPC errors
+    answer({ data: null, error: { message: 'boom' } }, QUEUE_OK)
+    expect(sweep(await readCronHealth(fakeClient({ rows: [] }))).causeUnreadable).toBe(false)
+  })
   it('a throwing admin client does not fail the read', async () => {
     adminRpc.mockImplementation(() => { throw new Error('boom') })
     expect(sweep(await readCronHealth(fakeClient({ rows: [] }))).detail).toBe('Healthy · backlog count unavailable')

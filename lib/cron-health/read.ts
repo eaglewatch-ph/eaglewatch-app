@@ -236,8 +236,8 @@ function buildReport(
       if (runResultsUnreadable.has(c.jobName)) causeUnreadable = true
     }
   }
-  // only a row that declares a backlog can be held by an unreadable one
-  if (c.backlog && backlogUnreadable) causeUnreadable = true
+  // only a backlog that can report stuck (the DTR flag queue) can cause the verdict; the renewal-scans count is informational, so its unreadable count must not hold an episode
+  if (c.backlog === 'dtr-flags-queue' && backlogUnreadable) causeUnreadable = true
 
   // a stuck backlog counts like a partial failure of the newest run (a run result, when it reported one, keeps its own wording)
   if (backlogStuck && !partialFailure) partialFailure = backlogStuck

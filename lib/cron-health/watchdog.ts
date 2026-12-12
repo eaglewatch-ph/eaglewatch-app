@@ -2,7 +2,6 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readCronHealth } from './read'
 import { decideAlertAction } from './dedup'
-import { isMissingObjectCode } from './db-error'
 import type { AlertState } from './types'
 import { notifyAdmins } from '@/lib/notifications/admin-notify'
 import { parseChannels, audienceTargetsForPreset } from './audiences'
@@ -19,7 +18,7 @@ const ESCALATION_KIND = 'cron.health_escalation'
 /** The database (42883) or PostgREST (PGRST202, schema cache) says the function is not there: the migration has not been applied yet. */
 function isMissingFunction(error: { code?: string; message?: string }): boolean {
   const message = error.message ?? ''
-  return isMissingObjectCode(error) || (/stamp_cron_escalations/.test(message) && /could not find|does not exist/i.test(message))
+  return error.code === '42883' || error.code === 'PGRST202' || (/stamp_cron_escalations/.test(message) && /could not find|does not exist/i.test(message))
 }
 
 /** A fire/clear alert whose in-app copy was not written is retried ONCE (#2246c), in-app only after an accepted email, else on the job's current channel override: the episode is still consumed (no hourly spam),

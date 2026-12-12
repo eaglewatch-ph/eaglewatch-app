@@ -147,8 +147,9 @@ oversight:
   (needs the shards, `!cancelled()`, fails unless all three succeeded, hosted runner; the same shape as `SQL arms` over
   its shards). The workflow's `tested_sha` output, the broken-main tripwire and the clear step hang off the aggregate.
   Shard artifacts are `playwright-report-<i>` and `dev-server-memory-<i>`; each shard prints its own
-  dup-window summary and `app server` memory line. The shard count lives in the matrix, the `/3` in the job name and
-  in `--shard=${{ matrix.shard }}/3`. Expect ~10-11 min wall-clock instead of ~19.
+  dup-window summary and `app server` memory line. Tests (not files) are split across the shards (`fullyParallel`), so
+  one spec file's failures can show up in several shard reports. The shard count lives only in the matrix; the job name
+  and `--shard=` read it as `strategy.job-total`. Expect ~10-11 min wall-clock instead of ~19.
 - **`tap-target-smoke.yml`** + **`tap-target-smoke-auto.yml`**, both calling
   **`tap-target-measure.yml`** (`workflow_call`, the one copy of the job) —
   render the phone-first guard / SA routes in

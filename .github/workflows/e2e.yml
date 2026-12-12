@@ -216,12 +216,13 @@ jobs:
 
   # SHARDED 2026-12-12 (continues eaglewatch-ph/eaglewatch#2944): the suite was ONE job (`workers: 1` on CI, ~14 min of specs
   # after ~5 min of setup, 19 min wall-clock), now three parallel jobs of `--shard=i/3`, each with its own runner, Supabase
-  # stack, build and browser. Playwright splits by spec FILE, so every spec runs on exactly one shard. The one required-looking
+  # stack, build and browser. `fullyParallel` is on, so Playwright splits by TEST, not by file: every test runs on exactly
+  # one shard, but one spec file's tests (and failures) can land on several shard reports. The one required-looking
   # name `Playwright suite` is kept by the `e2e` aggregate below (the same shape as `SQL arms` over `SQL arms (shard i/n)` in
-  # migration-replay.yml). The shard count is in TWO places that must agree: the `shard` list in this matrix, the `/3` in
-  # the job name and in `--shard=${{ matrix.shard }}/3` below.
+  # migration-replay.yml). The denominator is `strategy.job-total` (the job name and `--shard=` below), so the only
+  # place that sets the shard count is the `shard` list in this matrix.
   e2e-shard:
-    name: Playwright suite (shard ${{ matrix.shard }}/3)
+    name: Playwright suite (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: decide
     if: needs.decide.outputs.run == 'true'
     strategy:
@@ -320,9 +321,9 @@ jobs:
           npm run build
 
       - name: Run Playwright suite
-        # One third of the spec files (`--shard`). The dup-window reporter (e2e/reporters/dup-summary.ts) counts and
+        # One third of the tests (`--shard`). The dup-window reporter (e2e/reporters/dup-summary.ts) counts and
         # checks only the attempts of THIS shard, so its "not instrumented" check holds per shard and, with every
-        # file on exactly one shard, over the whole suite.
+        # test on exactly one shard, over the whole suite.
         # E2E_SERVER=start makes playwright.config.ts boot `next start -p 4000`
         # on the build above. Production mode has no dev fallback secrets, so
         # the two cookie/token secrets get throwaway test values here, and email
@@ -358,7 +359,7 @@ jobs:
           # The report never changes the step's verdict — the suite's own exit
           # code is passed through.
           set +e -o pipefail
-          npx playwright test --project=chromium --shard=${{ matrix.shard }}/3 2>&1 | tee "$RUNNER_TEMP/playwright.log"
+          npx playwright test --project=chromium --shard=${{ matrix.shard }}/${{ strategy.job-total }} 2>&1 | tee "$RUNNER_TEMP/playwright.log"
           status=$?
           kill "$sampler"
           node scripts/dev-server-memory-report.mjs "$RUNNER_TEMP/playwright.log" "$RUNNER_TEMP/memory.log"

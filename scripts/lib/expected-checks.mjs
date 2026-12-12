@@ -527,11 +527,11 @@ export const NON_GATING_JOBS = new Map([
   ],
   [
     'checks.yml:${{ matrix.check }}',
-    'The three concurrent legs of the `unit` job: "Typecheck + lints" (tsc and the lint guards) and the two ' +
+    'The five concurrent legs of the `unit` job: "Typecheck + lints" (tsc and the lint guards) and the four ' +
       '"Vitest (shard N/4)" shards. Covered by the registered aggregate "Typecheck + Vitest" ' +
       '(checks.yml job `checks`), which needs them, fails unless every leg succeeded, and reports even when ' +
       'one is red. A red leg also blocks on its own (verdictFor blocks any red unregistered check), so nothing ' +
-      'is hidden; registering the legs instead would oblige three names that must be renamed in step with the matrix.',
+      'is hidden; registering the legs instead would oblige five names that must be renamed in step with the matrix.',
   ],
   [
     'datetime-webkit.yml:decide',

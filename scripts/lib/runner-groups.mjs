@@ -19,7 +19,7 @@ export const RUNNER_GROUPS = {
   CHECKS: {
     variable: 'CI_RUNNER_CHECKS',
     workflows: ['checks.yml', 'time-bomb.yml'],
-    // the `unit` matrix (three legs); the `checks` aggregator is a ~10 s hosted job, never routed (like sql-arms)
+    // the `unit` matrix (five legs); the `checks` aggregator is a ~10 s hosted job, never routed (like sql-arms)
     jobs: [
       { file: 'checks.yml', job: 'unit' },
       // the nightly clock-ahead run: the same two Vitest legs, no pull_request trigger

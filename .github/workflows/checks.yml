@@ -93,7 +93,7 @@ name: Typecheck + Unit tests
 #     `(shard 4/4)` (`vitest --shard=N/4`, no tsc or lints, 30-min cap). Every leg does the decide
 #     step, checkout and `npm ci`. fail-fast is off: a red leg must not cancel the others, so one
 #     run names every failure. A single job definition (not a separate typecheck job) keeps
-#     runner-groups.mjs, the runner-policy tests and the one `decide` step covering all three.
+#     runner-groups.mjs, the runner-policy tests and the one `decide` step covering all five.
 #   • `checks` — the AGGREGATOR, named `Typecheck + Vitest`: THE required check (branch
 #     protection, scripts/lib/expected-checks.mjs, scripts/lib/merge-freshness.mjs). It needs
 #     `unit`, fails unless every leg succeeded and reports even when one is red (the pattern
@@ -237,13 +237,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The concurrent work: three legs of ONE job. `Typecheck + lints` runs tsc and the seven lint/guard steps;
+  # The concurrent work: five legs of ONE job. `Typecheck + lints` runs tsc and the seven lint/guard steps;
   # `Vitest (shard N/4)` runs its slice of Vitest. Their check names come from the matrix
   # (`matrix.check`); the REQUIRED check is the `checks` aggregator below, which excuses them in
   # scripts/lib/expected-checks.mjs (NON_GATING_JOBS) the way `SQL arms` excuses its shards. A red leg
   # also blocks on its own (verdictFor blocks any red unregistered check), so nothing is hidden.
   # One job definition, not two, so runner-groups.mjs, the runner-policy tests and the single `decide`
-  # step below cover all three legs unchanged.
+  # step below cover all five legs unchanged.
   unit:
     name: ${{ matrix.check }}
     # fail-fast off: a red leg must not cancel the others — one run then names every failure.
@@ -297,7 +297,7 @@ jobs:
     # SHARDED 2026-11-03 instead of raising it again: the cap is now PER SHARD (30 each),
     # and a shard holds about a quarter of the tests (half until 2026-12-12). tsc + the lints moved to their own leg
     # (2026-11-04, ~4 min of work plus setup, so 20 is generous). Raise the shard
-    # count (the four places above) before a shard's total nears the cap.
+    # count (the five places above) before a shard's total nears the cap.
     # The lints leg also runs the two affected-unit SHADOW steps (plan 5 min + upload 2 min at most, step caps below). A job-level cap
     # is not covered by their `continue-on-error`, so those 7 minutes plus a slow tsc/lints day (~9-10 min with setup) stay well under 20:
     # raise this cap, or lower a shadow step's, before that sum nears it.

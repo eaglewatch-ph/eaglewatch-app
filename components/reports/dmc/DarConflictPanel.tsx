@@ -196,7 +196,7 @@ export default function DarConflictPanel({
               {darLink('Open in DAR')}
             </div>
           ) : ownRecord ? (
-            <p className="text-sm text-gray-600">{OWN_DAR_CONFLICT_NOTICE}</p>
+            <p className="text-sm text-muted-foreground">{OWN_DAR_CONFLICT_NOTICE}</p>
           ) : !canResolve ? (
             <p className="text-sm text-gray-600">Only the site&apos;s supervisor or an admin can resolve this day.</p>
           ) : (

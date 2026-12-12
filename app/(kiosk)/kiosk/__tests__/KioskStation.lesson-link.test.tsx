@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
 
 // The kiosk route mounts no Toaster, so the pop-up-safe tab helper's toast is invisible there: a refused tab (or a failed signing call) must show
 // inline on the lesson row instead of the tap silently doing nothing.
@@ -84,8 +84,8 @@ describe('KioskStation lesson open fallback', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open' }))
     fireEvent.click(screen.getByRole('button', { name: 'Open' }))
     await waitFor(() => expect(h.media).toHaveBeenCalledTimes(2))
-    rejectFirst(new Error('late failure'))
-    await new Promise((r) => setTimeout(r, 20))
+    // act() flushes the rejection and every state update it causes before the negative check.
+    await act(async () => { rejectFirst(new Error('late failure')) })
     expect(screen.queryByText('Could not open the lesson. Try again.')).toBeNull()
   })
 })

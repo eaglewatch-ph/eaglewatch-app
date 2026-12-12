@@ -66,7 +66,7 @@ export function RequestTypeTiles({
             type="button"
             onClick={() => onPick(t.type)}
             disabled={disabled}
-            className={`flex flex-col items-start gap-1 rounded-md border p-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${TAP_MD} ${
+            className={`flex flex-col items-start gap-1 rounded-md border p-3 text-left transition-colors focus:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${TAP_MD} ${
               disabled
                 ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed'
                 : 'border-gray-300 hover:border-blue-500 hover:bg-blue-50'

@@ -137,7 +137,9 @@ export default function UsersTab({ users, canEdit, callerIsSuperAdmin, onMutated
       </table>
       </div>
 
+      {/* Keyed by account: a late save reply (its confirmation request) can only land in the sheet of the account it was sent for. */}
       <UserEditSheet
+        key={editing?.id ?? 'none'}
         user={editing}
         open={editing !== null}
         onOpenChange={(o) => { if (!o) setEditing(null) }}

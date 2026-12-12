@@ -616,7 +616,8 @@ export function AdminAccessSection({ profile }: { profile: Profile }) {
         // The server answered. An ok revalidates; a returned error revalidated nothing, so an owed recovery refresh runs now.
         const owed = noteServerReached()
         // The server knows the real status: it asks for the confirmation when this editor's copy of the profile did not.
-        if (!res.ok && res.needsConfirmation && !confirmActivation) { setConfirmActivate(true); return }
+        // The owed recovery refresh runs first: a cancelled dialog must not lose it.
+        if (!res.ok && res.needsConfirmation && !confirmActivation) { if (owed) await safeRefresh(); setConfirmActivate(true); return }
         if (!res.ok) { setErr(res.error); if (owed) await safeRefresh(); return }
       } catch (e) {
         if (isNextRedirect(e)) return

@@ -49,3 +49,4 @@ full record.
 - 2026-12-12 · #84 · Detachments map: reload pins whenever a page refresh lands · risk low · rounds 3 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1254 runs (414 high)
 - 2026-12-12 · #85 · Addresses export: the 5,000-row limit counts exported guards, not open cases · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1254 runs (414 high)
 - 2026-12-12 · #92 · Employees start page and list: say when a read failed, one search box (EWDS E2) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1260 runs (415 high)
+- 2026-12-12 · #94 · Cron health: an unreadable queue no longer sends a false "recovered" alert · risk medium · rounds 3 · arbiter 2 · awaiting-owner-merge · Codex 7d: 1261 runs (415 high)

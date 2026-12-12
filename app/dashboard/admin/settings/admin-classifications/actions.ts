@@ -40,6 +40,9 @@ const UNSAFE_LOGIN_GRANT_MESSAGE =
 // The check itself failed (lookup error, no Auth user, no email): nothing is known about the login, so it is neither called unsafe nor to be deleted.
 const UNVERIFIED_LOGIN_GRANT_MESSAGE =
   "This login's sign-up origin could not be verified, so it was not activated. Nothing was changed: try again in a moment."
+// A role save that would turn a non-active account's access back on (#3528). The editors confirm first and pass confirmActivation.
+const ACTIVATION_NOT_CONFIRMED_MESSAGE =
+  "Saving these roles would turn this account's access back on. Confirm to continue. Nothing was changed."
 
 const VALID_CLASSIFICATIONS = new Set<string>(ADMIN_CLASSIFICATIONS)
 
@@ -85,6 +88,9 @@ export async function setUserAdminRoles(
     superAdmin: boolean
     departmentManager: boolean
     classifications: AdminClassification[]
+    // The caller has shown the admin that this save turns a non-active account's access on and got their confirmation. Without it such a
+    // save writes nothing (#3528). Irrelevant for an active account or a save that does not activate.
+    confirmActivation?: boolean
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const caller = await requireSettingsEdit()
@@ -132,6 +138,11 @@ export async function setUserAdminRoles(
   // the last admin role is removed from a roleless account). Linked guards keep
   // their operational role and are left untouched. See reconcileAccessStatus.
   const nextStatus = reconcileAccessStatus(nextRoles, before.status as string | null)
+
+  // Never silently: a deactivated / pending / rejected account regaining access needs the editor's confirmation. Refused before any write.
+  if (nextStatus === 'active' && before.status !== 'active' && args.confirmActivation !== true) {
+    return { ok: false, error: ACTIVATION_NOT_CONFIRMED_MESSAGE }
+  }
 
   // Granting admin access to a login that is not yet active activates it, and the account link refuses a login a stranger may hold the password of
   // (a self sign-up, or an email changed through Auth: auth_login_is_self_signup, service role only). The grant must not be the way around that: an

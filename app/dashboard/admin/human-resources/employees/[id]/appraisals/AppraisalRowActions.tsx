@@ -24,7 +24,7 @@ export default function AppraisalRowActions({
         <button type="button" disabled={pending} onClick={acknowledge}
                 className={cn('inline-flex items-center text-green-700 hover:underline disabled:opacity-50', TAP_MD)}>Mark acknowledged</button>
       )}
-      <ConfirmDeleteButton what="this appraisal" action={() => deleteAppraisal(form())} />
+      <ConfirmDeleteButton what="this appraisal" disabled={pending} action={() => deleteAppraisal(form())} />
     </span>
   )
 }

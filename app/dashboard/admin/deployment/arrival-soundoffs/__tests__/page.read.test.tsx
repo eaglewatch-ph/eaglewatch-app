@@ -4,7 +4,7 @@ import { render, screen, cleanup } from '@testing-library/react'
 // A failed obligations read used to render 0 tiles and "No arrival obligations match the current filters": an all-clear for a page
 // that never loaded. The page must say it could not load (Retry) instead, inside the same heading frame.
 
-const m = vi.hoisted(() => ({ fail: false, detCount: 0, neq: [] as unknown[][] }))
+const m = vi.hoisted(() => ({ fail: false, detCount: 0, neq: [] as unknown[][], load: vi.fn() }))
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
@@ -12,10 +12,12 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/dashboard/admin/deployment/arrival-soundoffs',
 }))
 vi.mock('@/lib/deployment-soundoff/enabled', () => ({ isArrivalSoundoffGloballyEnabled: () => true }))
-vi.mock('@/lib/deployment-soundoff/read', () => ({
-  getArrivalObligations: async () => {
+vi.mock('@/lib/deployment-soundoff/read', async (importActual) => ({
+  ...(await importActual<typeof import('@/lib/deployment-soundoff/read')>()),
+  loadArrivalObligations: async (...a: unknown[]) => {
+    m.load(...a)
     if (m.fail) throw new Error('Arrival obligations read failed (settings)')
-    return { rows: [], total: 0 }
+    return []
   },
 }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canEditSection: () => true }))
@@ -40,7 +42,7 @@ vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => vi.fn() }))
 import ArrivalSoundoffsPage from '../page'
 
 describe('Arrival sound-off page when the obligations read fails', () => {
-  beforeEach(() => { cleanup(); m.fail = false; m.detCount = 0; m.neq = []; vi.spyOn(console, 'error').mockImplementation(() => {}) })
+  beforeEach(() => { cleanup(); m.fail = false; m.detCount = 0; m.neq = []; m.load.mockClear(); vi.spyOn(console, 'error').mockImplementation(() => {}) })
 
   it('shows the load-failed alert under the page heading, not an empty list or zero tiles', async () => {
     m.fail = true
@@ -55,6 +57,8 @@ describe('Arrival sound-off page when the obligations read fails', () => {
     render(await ArrivalSoundoffsPage({ searchParams: Promise.resolve({}) }))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByText('Pending')).toBeTruthy()
+    // Failure caught: the tiles and the list each loading obligations again (every call re-reads the orders and all proofs).
+    expect(m.load).toHaveBeenCalledTimes(1)
   })
 
   // Failure caught: the dropdown read stopped at the first 1,000 rows (a capped reply succeeds), so the table could show a

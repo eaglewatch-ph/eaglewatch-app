@@ -37,6 +37,8 @@ const m = vi.hoisted(() => ({
   failTable: null as string | null,
   // Answers { data: null, error: null, status: 0 }: a network failure supabase-js resolves without an error object.
   statusZeroTable: null as string | null,
+  // Reads per table since the last reset: the one-derivation test counts these.
+  reads: {} as Record<string, number>,
 }))
 
 function builder(table: string) {
@@ -45,6 +47,7 @@ function builder(table: string) {
   for (const k of ['select', 'eq', 'neq', 'in', 'is', 'not', 'or', 'gte', 'lte', 'order']) b[k] = () => b
   b.range = (from: number, to: number) => { range = [from, to]; return b }
   b.then = (resolve: (v: unknown) => void) => {
+    m.reads[table] = (m.reads[table] ?? 0) + 1
     if (m.failTable === table) return resolve({ data: null, error: { message: 'boom' }, status: 500 })
     if (m.statusZeroTable === table) return resolve({ data: null, error: null, status: 0 })
     const all = m.tables[table] ?? []
@@ -60,7 +63,7 @@ vi.mock('@/lib/deployment-soundoff/enabled', () => ({
   arrivalSoundoffLaunchDate: () => '2026-01-01',
 }))
 
-import { getArrivalObligations } from '@/lib/deployment-soundoff/read'
+import { getArrivalObligations, loadArrivalObligations, countArrivalStates, selectArrivalObligations } from '@/lib/deployment-soundoff/read'
 import { getOpenArrivalOverlay } from '@/lib/deployment-soundoff/overlay'
 
 describe('getArrivalObligations: reads that run past 1,000 rows', () => {
@@ -120,6 +123,49 @@ describe('getArrivalObligations: reads that run past 1,000 rows', () => {
     m.tables.guard_movement_reports = Array.from({ length: 1100 }, (_, i) => ({ ...AO, id: `ao-${i}` }))
     const { total } = await getArrivalObligations({ guardId: 'guard-1' })
     expect(total).toBe(1100)
+  })
+})
+
+// The Arrival Sound-off page used to call getArrivalObligations twice (tiles, then the filtered list), re-reading the assignment
+// orders and every proof source each time. One loaded set must now feed both, and give the numbers the two calls gave.
+describe('loadArrivalObligations: one derivation feeds the tiles and the list', () => {
+  beforeEach(() => {
+    m.failTable = null
+    m.statusZeroTable = null
+    m.reads = {}
+    m.tables = {
+      detachments: [{ id: 'det-1' }],
+      guard_movement_reports: [
+        { ...AO, id: 'ao-1' },
+        { ...AO, id: 'ao-2', guard_id: 'guard-2', guard: { full_name: 'Guard Two', guard_code: 'G2', user_id: null } },
+      ],
+      app_settings: [],
+      deployment_soundoffs: [],
+      dar_entries: [],
+      // guard-1 arrived (14:05 PHT, after the window: late), guard-2 did not
+      guard_soundoffs: [{ guard_id: 'guard-1', detachment_id: 'det-1', shift: 'DS', submitted_at: '2026-06-10T06:05:00Z' }],
+      profiles: [],
+    }
+  })
+
+  it('tiles and the filtered, paged list agree with the old two-call results, from a single read of each source', async () => {
+    const all = await loadArrivalObligations({})
+    const readsAfterLoad = { ...m.reads }
+    expect(countArrivalStates(all)).toEqual({ pending: 0, overdue: 1, confirmed: 1, late: 1 })
+
+    const overdue = selectArrivalObligations(all, { status: 'overdue', page: 1, pageSize: 10, sort: 'urgency' })
+    expect(overdue).toEqual(await getArrivalObligations({ status: 'overdue', page: 1, pageSize: 10, sort: 'urgency' }))
+    expect(overdue.total).toBe(1)
+    expect(overdue.rows.map((r) => r.movementId)).toEqual(['ao-2'])
+    const paged = selectArrivalObligations(all, { page: 2, pageSize: 1, sort: 'name_desc' })
+    expect(paged).toEqual(await getArrivalObligations({ page: 2, pageSize: 1, sort: 'name_desc' }))
+    expect(paged.total).toBe(2)
+    expect(paged.rows.map((r) => r.movementId)).toEqual(['ao-1'])
+
+    // selecting never re-reads, and never reorders the set the tiles were counted from
+    expect(all.map((r) => r.movementId)).toEqual(['ao-1', 'ao-2'])
+    expect(readsAfterLoad.guard_movement_reports).toBe(1)
+    expect(readsAfterLoad.guard_soundoffs).toBe(1)
   })
 })
 

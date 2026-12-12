@@ -74,7 +74,7 @@ const tagCalls: Array<[string, () => Promise<unknown>]> = [
 ]
 
 describe.each(tagCalls)('%s', (_name, call) => {
-  it('a database error returns the fixed copy and logs the raw error', async () => {
+  it('a database error returns the fixed copy and logs only the error code', async () => {
     result.mockReturnValue({ data: null, error: RAW, count: null })
     // updateNonConformingTag reads the row first: let that read succeed, fail the write.
     if (_name.startsWith('updateNonConformingTag')) {
@@ -83,7 +83,7 @@ describe.each(tagCalls)('%s', (_name, call) => {
     // createRehireClearanceTag runs a maybeSingle() idempotence read first.
     if (_name === 'createRehireClearanceTag') result.mockReturnValueOnce({ data: null, error: null })
     expect(await call()).toEqual({ error: SAVE_TAG })
-    expect(spy).toHaveBeenCalledWith(expect.any(String), RAW)
+    expect(spy).toHaveBeenCalledWith(expect.any(String), { code: '57014' })
   })
 
   it('a thrown non-gate error returns the fixed copy and logs the raw error', async () => {
@@ -163,12 +163,12 @@ describe('specific mappings', () => {
     expect(await updateNonConformingTag('t1', {}, goodForm)).toEqual({ error: LABEL_GONE })
   })
 
-  it('updateNonConformingTag: no such row is "Tag not found"; any other read error is generic and logged', async () => {
+  it('updateNonConformingTag: no such row is "Tag not found"; any other read error is generic and logged by code', async () => {
     result.mockReturnValueOnce({ data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } })
     expect(await updateNonConformingTag('t1', {}, goodForm)).toEqual({ error: 'Tag not found' })
     result.mockReturnValueOnce({ data: null, error: RAW })
     expect(await updateNonConformingTag('t1', {}, goodForm)).toEqual({ error: SAVE_TAG })
-    expect(spy).toHaveBeenCalledWith(expect.any(String), RAW)
+    expect(spy).toHaveBeenCalledWith(expect.any(String), { code: '57014' })
   })
 
   it('createRehireClearanceTag with a deleted seed label says so', async () => {

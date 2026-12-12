@@ -502,15 +502,20 @@ const AO_BASE_SELECT =
   ' guard:employees!guard_id(full_name, guard_code, user_id),' +
   ' detachment:detachments!detachment_id(name, duty_ds_start, duty_ns_start, is_arrival_soundoff_enabled, arrival_grace_minutes, arrival_reminder_minutes, arrival_escalation_tier1_minutes, arrival_escalation_tier2_minutes)'
 
-export async function getArrivalObligations(opts: {
+/** Scope of one derivation: who/when to read. Everything else (status, sort, paging) is applied by `selectArrivalObligations`. */
+export type ArrivalLoadOpts = {
   /** null = all enabled detachments (admin); array = restrict to these (∩ enabled). */
   detachmentIds?: string[] | null
   /** Guard self-view: restrict obligations to this guard (still ∩ enabled). */
   guardId?: string
-  /** 'late' = confirmed && late. */
-  status?: 'pending' | 'overdue' | 'confirmed' | 'late'
   dateFrom?: string
   dateTo?: string
+}
+
+/** The view applied to a derived set: status filter, row order, page. */
+export type ArrivalSelectOpts = {
+  /** 'late' = confirmed && late. */
+  status?: 'pending' | 'overdue' | 'confirmed' | 'late'
   page?: number
   pageSize?: number
   /** Row order. 'urgency' = most-overdue-first (admin monitor); 'recent'
@@ -519,9 +524,16 @@ export async function getArrivalObligations(opts: {
    *  name_asc/name_desc/det_asc/det_desc keys = A–Z / Z–A by guard or
    *  detachment name (admin table). */
   sort?: ArrivalSort
-}): Promise<{ rows: ArrivalObligationRow[]; total: number }> {
+}
+
+/**
+ * Reads and derives EVERY obligation in scope once (AO query order, no status filter, no paging). A page that needs
+ * both the state counts and a filtered, paged list calls this once and feeds both from the result
+ * (`countArrivalStates`, `selectArrivalObligations`) instead of reading the assignment orders and proofs twice.
+ */
+export async function loadArrivalObligations(opts: ArrivalLoadOpts): Promise<ArrivalObligationRow[]> {
   // 1. Kill-switch.
-  if (!isArrivalSoundoffGloballyEnabled()) return { rows: [], total: 0 }
+  if (!isArrivalSoundoffGloballyEnabled()) return []
 
   const admin = createAdminClient()
   const launchDate = arrivalSoundoffLaunchDate()
@@ -548,7 +560,7 @@ export async function getArrivalObligations(opts: {
   // with a caller-supplied `detachmentIds`) has no obligations. Returning here also
   // guarantees the AO query below is only reached with a non-empty `enabledIds`, so
   // the detachment filter can be applied unconditionally on every branch.
-  if (enabledIds.length === 0) return { rows: [], total: 0 }
+  if (enabledIds.length === 0) return []
 
   // 3. Query active (acknowledged/deployed) AOs (admin client; multi-FK-safe embeds).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -586,7 +598,7 @@ export async function getArrivalObligations(opts: {
     aos = await selectAllInChunks<AoRow>(enabledIds, (chunk) => buildAoQuery(chunk))
   }
 
-  if (aos.length === 0) return { rows: [], total: 0 }
+  if (aos.length === 0) return []
 
   // Resolve the owner-tunable global window/escalation defaults ONCE; the per-AO
   // helper layers the per-detachment override on top of these.
@@ -606,15 +618,38 @@ export async function getArrivalObligations(opts: {
   const globals = resolveArrivalDefaults((settingRows ?? []) as { key: string; value: string }[])
 
   // 4-5. Batch the candidate signals + derive each AO's state (shared helper).
-  let rows: ArrivalObligationRow[] = await deriveObligationsForAos(admin, aos, globals)
+  return deriveObligationsForAos(admin, aos, globals)
+}
 
-  // 6. Status filter (in JS — state is derived, not stored), then paginate.
-  if (opts.status) {
-    rows = rows.filter((r) => {
-      if (opts.status === 'late') return r.status.state === 'confirmed' && r.status.late
-      return r.status.state === opts.status
-    })
+/** Tile counts over a derived set (any status): pending / overdue / confirmed, and `late` = confirmed after the window. */
+export function countArrivalStates(rows: ArrivalObligationRow[]): { pending: number; overdue: number; confirmed: number; late: number } {
+  const counts = { pending: 0, overdue: 0, confirmed: 0, late: 0 }
+  for (const r of rows) {
+    if (r.status.state === 'pending') counts.pending++
+    else if (r.status.state === 'overdue') counts.overdue++
+    else if (r.status.state === 'confirmed') {
+      counts.confirmed++
+      if (r.status.late) counts.late++
+    }
   }
+  return counts
+}
+
+/**
+ * Status filter (in JS — state is derived, not stored), sort, then page, over a derived set. Pure and non-mutating, so
+ * the same loaded set can also feed `countArrivalStates`. `total` is the count after the filter, before paging.
+ */
+export function selectArrivalObligations(
+  all: ArrivalObligationRow[],
+  opts: ArrivalSelectOpts,
+): { rows: ArrivalObligationRow[]; total: number } {
+  // 6. Status filter. Copy even without a filter: the sort below is in place.
+  let rows = opts.status
+    ? all.filter((r) => {
+        if (opts.status === 'late') return r.status.state === 'confirmed' && r.status.late
+        return r.status.state === opts.status
+      })
+    : [...all]
 
   // 7. Sort. 'urgency' = most-overdue-first for the admin monitor; name_*/det_*
   //    = A–Z / Z–A column sorts; otherwise the AO query's effective-date-desc
@@ -649,6 +684,11 @@ export async function getArrivalObligations(opts: {
   }
 
   return { rows, total }
+}
+
+/** Load + select in one call, for the callers that need one view (roster, guard self-view, sweep, export). */
+export async function getArrivalObligations(opts: ArrivalLoadOpts & ArrivalSelectOpts): Promise<{ rows: ArrivalObligationRow[]; total: number }> {
+  return selectArrivalObligations(await loadArrivalObligations(opts), opts)
 }
 
 /**

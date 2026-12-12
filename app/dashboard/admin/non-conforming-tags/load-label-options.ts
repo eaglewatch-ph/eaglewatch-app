@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { isActiveAccount } from '@/lib/option-lists/active'
 import { bySortOrderThenLabel } from '@/components/managed-combobox/selection'
 import type { ManagedOption } from '@/lib/option-lists/types'
+import { errorCode } from '@/lib/deployment-stats/schema-errors'
 
 type UsageRow = { id: string; label: string; active: boolean; system_key: string | null; usage: number | string }
 
@@ -13,7 +14,7 @@ type UsageRow = { id: string; label: string; active: boolean; system_key: string
  * VIEW authorisation is the calling page's (its layout gate). ACTIVE status is checked here because this read
  * bypasses RLS: a pending account that kept its admin roles gets `[]` and no notice (`degraded: false`), exactly
  * like `loadOptionListWithUsage`. A failed read degrades instead of throwing: `{ options: [], degraded: true }`
- * (logged raw), so the tag form still renders; the picker tells the user the list did not load.
+ * (logged by code only), so the tag form still renders; the picker tells the user the list did not load.
  *
  * `nct_label_usage` does not return sort_order (no migration in this PR), so it is merged in by id from a second
  * read. A label created between the two reads simply sorts as 0. A label list is a few dozen rows, far below
@@ -37,7 +38,7 @@ export async function loadNctLabelOptions(): Promise<{ options: ManagedOption[];
       .sort(bySortOrderThenLabel)
     return { options, degraded: false }
   } catch (err) {
-    console.error('[nct-labels] loadNctLabelOptions failed; rendering with an empty list', err)
+    console.error('[nct-labels] loadNctLabelOptions failed; rendering with an empty list', { code: errorCode(err) })
     return { options: [], degraded: true }
   }
 }
@@ -46,7 +47,7 @@ export async function loadNctLabelOptions(): Promise<{ options: ManagedOption[];
  * The Labels page's "Tags Using" column: every label id (ACTIVE and inactive) -> its tag count, exactly as
  * `nct_label_usage` counts it in SQL. Replaces a JS tally over an unpaged `non_conforming_tags` read, which
  * PostgREST caps at 1,000 rows. Same guards as above: VIEW authorisation is the page's; a pending account gets an
- * empty map (its RLS-bound read used to return nothing too). A failed read returns `null` (logged raw) so the page
+ * empty map (its RLS-bound read used to return nothing too). A failed read returns `null` (logged by code only) so the page
  * can show "unknown" rather than a 0 that reads as "safe to delete".
  */
 export async function loadNctTagCounts(): Promise<Map<string, number> | null> {
@@ -57,7 +58,7 @@ export async function loadNctTagCounts(): Promise<Map<string, number> | null> {
     if (usage.error) throw usage.error
     return new Map(((usage.data ?? []) as UsageRow[]).map((r) => [r.id, Number(r.usage)]))
   } catch (err) {
-    console.error('[nct-labels] loadNctTagCounts failed; the Labels page shows unknown counts', err)
+    console.error('[nct-labels] loadNctTagCounts failed; the Labels page shows unknown counts', { code: errorCode(err) })
     return null
   }
 }

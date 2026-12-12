@@ -74,7 +74,8 @@ const num = (v: number | string | null) => (v == null ? null : Number(v))
 export async function readRecentChanges(listKey: string): Promise<ChangeRow[]> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (createAdminClient() as any).rpc('option_list_recent_changes', { p_list_key: listKey, p_limit: 20 })
-  if (error) throw new Error(`option_list_recent_changes(${listKey}): ${error.message}`)
+  // Carry the RPC's code on the thrown error: callers log it (`errorCode`) without the message.
+  if (error) throw Object.assign(new Error(`option_list_recent_changes(${listKey}): ${error.message}`), { code: error.code })
   return ((data ?? []) as ChangeRpcRow[]).map((r) => ({
     id: Number(r.id), action: r.action, fromLabel: r.from_label, toLabel: r.to_label, actorName: r.actor_name,
     totalAffected: Number(r.total_affected), createdAt: r.created_at, undoneAt: r.undone_at,

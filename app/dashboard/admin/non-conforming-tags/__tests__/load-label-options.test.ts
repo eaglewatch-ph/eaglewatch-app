@@ -59,18 +59,18 @@ describe('loadNctLabelOptions', () => {
     expect(r.options.every((o) => o.sortOrder === 0)).toBe(true)
   })
 
-  it('an RPC error degrades: empty list, degraded:true, raw error logged (rev2-D)', async () => {
-    const raw = { message: 'permission denied for function nct_label_usage' }
+  it('an RPC error degrades: empty list, degraded:true, only the error code logged (rev2-D)', async () => {
+    const raw = { code: '42501', message: 'permission denied for function nct_label_usage' }
     rpc.mockReturnValue({ data: null, error: raw })
     expect(await loadNctLabelOptions()).toEqual({ options: [], degraded: true })
-    expect(errSpy).toHaveBeenCalledWith(expect.any(String), raw)
+    expect(errSpy).toHaveBeenCalledWith(expect.any(String), { code: '42501' })
   })
 
   it('a failed second read (sort_order) degrades the same way', async () => {
-    const raw = { message: 'boom' }
+    const raw = { code: '57014', message: 'boom' }
     tableRead.mockReturnValue({ data: null, error: raw })
     expect(await loadNctLabelOptions()).toEqual({ options: [], degraded: true })
-    expect(errSpy).toHaveBeenCalledWith(expect.any(String), raw)
+    expect(errSpy).toHaveBeenCalledWith(expect.any(String), { code: '57014' })
   })
 })
 
@@ -92,10 +92,10 @@ describe('loadNctTagCounts (the Labels page "Tags Using" column)', () => {
     expect(rpc).not.toHaveBeenCalled()
   })
 
-  it('an RPC error returns null (unknown, not zero) and logs the raw error', async () => {
-    const raw = { message: 'permission denied for function nct_label_usage' }
+  it('an RPC error returns null (unknown, not zero) and logs only the error code', async () => {
+    const raw = { code: '42501', message: 'permission denied for function nct_label_usage' }
     rpc.mockReturnValue({ data: null, error: raw })
     expect(await loadNctTagCounts()).toBeNull()
-    expect(errSpy).toHaveBeenCalledWith(expect.any(String), raw)
+    expect(errSpy).toHaveBeenCalledWith(expect.any(String), { code: '42501' })
   })
 })

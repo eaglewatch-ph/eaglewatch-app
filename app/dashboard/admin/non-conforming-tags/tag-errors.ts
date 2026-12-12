@@ -28,7 +28,7 @@ export function tagWriteError(error: { code?: string; message?: string }): strin
   if (error.code === 'PGRST116') return TAG_NOT_FOUND
   if (error.code === '23505') return TAG_ALREADY_PENDING_RESIGNATION
   if (error.code === '42501' && message === 'nct_reopen_forbidden') return TAG_FOLLOWS_LETTER
-  console.error('[nct-tags] write failed', error)
+  console.error('[nct-tags] write failed', { code: error.code })
   return TAG_SAVE_FAILED
 }
 

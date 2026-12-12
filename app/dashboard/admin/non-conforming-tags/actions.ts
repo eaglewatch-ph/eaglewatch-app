@@ -16,6 +16,7 @@ import type { ManagedResult, CreateOutcome, RenameOutcome, DeleteOutcome, UndoOu
 import { labelWriteError, NCT_LABEL_LOCKED_MESSAGE } from './label-errors'
 import { tagWriteError, actionFailure, TAG_SAVE_FAILED, TAG_NOT_FOUND, MERGE_BOTH_LABELS } from './tag-errors'
 import { loadNctLabelOptions } from './load-label-options'
+import { errorCode } from '@/lib/deployment-stats/schema-errors'
 import { REHIRE_CLEARANCE_LABEL, resolveRehireLabelId } from '@/lib/awol/rehire-flag'
 
 const LIST_PATH = '/dashboard/admin/non-conforming-tags'
@@ -251,7 +252,7 @@ async function readLabel(supabase: Awaited<ReturnType<typeof createClient>>, id:
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase as any).from('non_conforming_tag_labels').select('label').eq('id', id).maybeSingle()
   if (error) {
-    console.error('[nct-labels] could not read the label before writing; its audit row is skipped', error)
+    console.error('[nct-labels] could not read the label before writing; its audit row is skipped', { code: error.code })
     return { status: 'error' }
   }
   const label = (data as { label?: string } | null)?.label
@@ -386,7 +387,7 @@ async function readCandidates(supabase: Awaited<ReturnType<typeof createClient>>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase as any).from('non_conforming_tag_labels').select('id, label, active, system_key, sort_order')
   if (error) {
-    console.error('[nct-labels] could not read the labels', error)
+    console.error('[nct-labels] could not read the labels', { code: error.code })
     return { ok: false, error: SAVE_LABEL_FAILED }
   }
   return { ok: true, rows: (data ?? []) as LabelRow[] }
@@ -413,7 +414,7 @@ async function countTags(supabase: Awaited<ReturnType<typeof createClient>>, lab
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { count, error } = await (supabase as any).from('non_conforming_tags').select('id', { count: 'exact', head: true }).eq('label_id', labelId)
   if (error) {
-    console.error('[nct-labels] could not count the tags using a label', error)
+    console.error('[nct-labels] could not count the tags using a label', { code: error.code })
     return null
   }
   return Number(count ?? 0)
@@ -574,7 +575,7 @@ export async function fetchNctLabelChanges(): Promise<ManagedResult<{ changes: C
     try {
       return { ok: true, changes: await readRecentChanges('nct_label') }
     } catch (e) {
-      console.error('[nct-labels] fetchNctLabelChanges failed', e)
+      console.error('[nct-labels] fetchNctLabelChanges failed', { code: errorCode(e) })
       return { ok: false, error: CHANGES_LOAD_FAILED }
     }
   } catch (e) {

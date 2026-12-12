@@ -66,7 +66,7 @@ export default async function EmployeesPage() {
         title="Employees"
         action={
           <Button asChild className={TAP_MD}>
-            <Link href="/dashboard/admin/human-resources/employees/new">Add employee</Link>
+            <Link href="/dashboard/admin/human-resources/employees/new" className={TAP_MD}>Add employee</Link>
           </Button>
         }
       />
@@ -124,7 +124,7 @@ export default async function EmployeesPage() {
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
               <Button asChild variant="outline" className={TAP_MD}>
-                <Link href="/dashboard/admin/human-resources/employees/list">All employees</Link>
+                <Link href="/dashboard/admin/human-resources/employees/list" className={TAP_MD}>All employees</Link>
               </Button>
               {/* The other cohort. Head-office records used to be filtered
                   out of this masterlist entirely, so this is the only way
@@ -132,14 +132,14 @@ export default async function EmployeesPage() {
                   count keeps the button (without a number), never hides it. */}
               {(officeFailed || officeTotal > 0) && (
                 <Button asChild variant="outline" className={TAP_MD}>
-                  <Link href="/dashboard/admin/human-resources/employees/list?cohort=office">
+                  <Link href="/dashboard/admin/human-resources/employees/list?cohort=office" className={TAP_MD}>
                     Office staff
                     {!officeFailed && <span className="text-xs font-semibold tabular-nums">({officeTotal})</span>}
                   </Link>
                 </Button>
               )}
               <Button asChild variant="outline" className={TAP_MD}>
-                <a href="/api/export/employees">Export employees to Excel</a>
+                <a href="/api/export/employees" className={TAP_MD}>Export employees to Excel</a>
               </Button>
             </div>
 

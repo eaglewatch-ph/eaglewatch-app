@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const mocks = vi.hoisted(() => ({ geocodeQuery: vi.fn() }))
 vi.mock('@/lib/detachments/geocode', () => ({ geocodeQuery: mocks.geocodeQuery }))
 
-import { geocodeEmployees } from './geocode-employee'
+import { geocodeEmployees, geocodeEmployeeIfUnchanged } from './geocode-employee'
 
 type Row = Record<string, unknown>
 function fakeClient(row: Row) {
@@ -55,5 +55,15 @@ describe('geocodeEmployees write', () => {
     // The pin was not stored, so it must not be reported as geocoded (the Travel Grades toast reads this count).
     expect(res.geocoded).toBe(0)
     expect(res.failed).toBe(1)
+  })
+})
+
+describe('geocodeEmployeeIfUnchanged write', () => {
+  const saved = { id: 'e1', street: '1 Sample St', barangay: 'Brgy Test', city: null as string | null, province: null as string | null }
+
+  it('returns false and leaves the pin alone when the stored address no longer matches (zero rows written)', async () => {
+    const row: Row = { id: 'e1', street: '9 New St', barangay: 'Brgy Test', city: null, province: null, latitude: null }
+    expect(await geocodeEmployeeIfUnchanged(fakeClient(row), saved)).toBe(false)
+    expect(row.latitude).toBeNull()
   })
 })

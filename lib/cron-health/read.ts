@@ -6,7 +6,7 @@ import { assessCronHealth } from './assess'
 import { parseStaleHours, parseFailStreak } from './settings'
 import { summarizePgCronRuns, type PgCronRunRow, type PgCronSummary } from './pgcron'
 import { isSlowRun } from './duration'
-import { readBacklogSuffix } from './backlog'
+import { readBacklog, type BacklogRead } from './backlog'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { partialFailureOf, partialFailureTextFor, runResultRange, RUN_RESULT_READ_LIMIT, type PartialFailure, type RunResultRow } from './run-result'
@@ -85,13 +85,18 @@ export async function readCronHealth(supabase: SupabaseClient): Promise<CronHeal
   )
 
   const runResults = await readRunResults(pgSummaries)
-  const nowMs = Date.now()
-  const reports = MONITORED_CRONS.map((c) => buildReport(c, map, pgSummaries, pgScheduled, nowMs, runResults))
-  // Row-level backlog (D4): only entries that declare one, read through the service-role client (the RPC is
-  // service-role only), after the Detail text. readBacklogSuffix never throws, so this can never fail the page.
-  await Promise.all(reports.map(async (r) => {
-    if (r.cron.backlog) r.detail = `${r.detail} ${await readBacklogSuffix(r.cron.backlog)}`
+  // Row-level backlog (D4): only entries that declare one, read through the service-role client (the RPCs are service-role only). readBacklog never throws, so this can never fail the page.
+  // Read BEFORE the reports are built: a stuck queue (EW #70) feeds the same partial-failure path as a run result, so it decides the verdict, not only the Detail text.
+  const backlogs = new Map<string, BacklogRead>()
+  await Promise.all(MONITORED_CRONS.map(async (c) => {
+    if (c.backlog) backlogs.set(c.key, await readBacklog(c.backlog))
   }))
+  const nowMs = Date.now()
+  const reports = MONITORED_CRONS.map((c) => buildReport(c, map, pgSummaries, pgScheduled, nowMs, runResults, backlogs.get(c.key)?.stuck ?? null))
+  for (const r of reports) {
+    const b = backlogs.get(r.cron.key)
+    if (b) r.detail = `${r.detail} ${b.suffix}`
+  }
   return reports
 }
 
@@ -169,6 +174,7 @@ function buildReport(
   pgScheduled: Map<string, boolean | null>,
   nowMs: number,
   runResults: Map<string, RunResultRow[]> = new Map(),
+  backlogStuck: PartialFailure | null = null,
 ): CronHealthReport {
   const staleHours = parseStaleHours(map.get(c.staleHoursKey), c.defaultStaleHours)
   const failStreak = parseFailStreak(map.get(c.failStreakKey), c.defaultFailStreak)
@@ -213,6 +219,9 @@ function buildReport(
     durationBaselineMs = s.baselineDurationMs
     if (c.runResult) partialFailure = partialFailureOf(runResults.get(c.jobName), s.lastSucceededWindow)
   }
+
+  // a stuck backlog counts like a partial failure of the newest run (a run result, when it reported one, keeps its own wording)
+  if (backlogStuck && !partialFailure) partialFailure = backlogStuck
 
   const degraded = c.mode === 'heartbeat' && lastStatus === 'degraded'
   const verdict = assessCronHealth({ nowMs, lastCronAtMs, consecutiveFailures, staleHours, failStreak, firstSeenAtMs, scheduled, degraded, partialFailure: partialFailure != null })

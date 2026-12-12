@@ -37,6 +37,9 @@ export type AlertAction = 'fire' | 'clear' | 'none'
 /** How the spine learns a cron's run history. */
 export type CronMode = 'heartbeat' | 'pg_cron'
 
+/** The row-level backlog reads a registry entry can declare (see BaseCron.backlog and lib/cron-health/backlog.ts). */
+export type BacklogKind = 'renewal-scans' | 'dtr-flags-queue'
+
 /** Fields common to every monitored cron. All app_settings key names live here so
  *  the spine is generic — adding a cron = one more registry entry. */
 type BaseCron = {
@@ -69,9 +72,10 @@ type BaseCron = {
    *  points at where the partial failures are visible (e.g. the email log
    *  filtered to failed sends). Static per-cron config, not payload-carried. */
   degradedDrillHref?: string
-  /** Optional row-level backlog shown after the Detail text (Cron health, D4). Static per-cron config:
-   *  'renewal-scans' → public.renewal_sweep_backlog(), read through the service-role client in read.ts. */
-  backlog?: 'renewal-scans'
+  /** Optional row-level backlog shown after the Detail text (Cron health, D4). Static per-cron config, read through the service-role client in read.ts:
+   *  'renewal-scans' → public.renewal_sweep_backlog(); 'dtr-flags-queue' → public.dtr_flags_queue_health() (EW #70), which can also make the row `failing`
+   *  (a queue key that fails every time, or a ticket older than 2 h) through the same partial-failure path as a run result. */
+  backlog?: BacklogKind
   defaultStaleHours: number
   defaultFailStreak: number
 }

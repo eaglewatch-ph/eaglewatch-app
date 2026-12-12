@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { MONITORED_CRONS, mcdoImportReminder, defineHeartbeatCron, definePgCron, renewalScanSweep } from './registry'
+import { MONITORED_CRONS, mcdoImportReminder, defineHeartbeatCron, definePgCron, renewalScanSweep, dtrFlagsDrain, dtrFlagsQueueText } from './registry'
 
 describe('defineHeartbeatCron', () => {
   it('derives the exact cron.health.<key>.* names (factory refactor is behavior-identical)', () => {
@@ -160,8 +160,16 @@ describe('MONITORED_CRONS', () => {
 })
 
 describe('backlog declarations', () => {
-  it('only the renewal scan sweep declares a backlog', () => {
+  it('the renewal scan sweep and the DTR flag queue drain declare a backlog (EW #70)', () => {
     expect(renewalScanSweep.backlog).toBe('renewal-scans')
-    expect(MONITORED_CRONS.filter((c) => c.backlog).map((c) => c.key)).toEqual(['renewal-scan-sweep'])
+    expect(dtrFlagsDrain.backlog).toBe('dtr-flags-queue')
+    expect(MONITORED_CRONS.filter((c) => c.backlog).map((c) => c.key).sort()).toEqual(['dtr-flags-drain', 'renewal-scan-sweep'])
+  })
+  it('the DTR flag queue drain keeps its own wording although it has no run result table (a stuck queue is read through the backlog)', () => {
+    expect(dtrFlagsDrain.mode === 'pg_cron' && dtrFlagsDrain.runResult).toBeFalsy()
+    expect(dtrFlagsDrain.mode === 'pg_cron' && dtrFlagsDrain.runResultText).toBe(dtrFlagsQueueText)
+    expect(dtrFlagsQueueText({ errors: 2, firstSqlstate: 'P0001' })).toBe('2 site-days keep failing the flag recompute (first error code P0001); their flags stay stale')
+    expect(dtrFlagsQueueText({ errors: 1, firstSqlstate: null })).toBe('1 site-day keeps failing the flag recompute; its flags stay stale')
+    expect(dtrFlagsQueueText({ errors: 0, firstSqlstate: null })).toMatch(/oldest queued flag recompute is more than 2 hours old/)
   })
 })

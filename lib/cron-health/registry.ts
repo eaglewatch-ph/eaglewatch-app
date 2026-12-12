@@ -1,4 +1,4 @@
-import type { HeartbeatCron, MonitoredCron, PgCronCron } from './types'
+import type { BacklogKind, HeartbeatCron, MonitoredCron, PgCronCron } from './types'
 import type { PartialFailure } from './run-result'
 import { DEFAULT_STALE_HOURS, DEFAULT_FAIL_STREAK } from './settings'
 
@@ -14,7 +14,7 @@ type DefineCronInput = {
   /** See BaseCron.degradedDrillHref. */
   degradedDrillHref?: string
   /** See BaseCron.backlog. */
-  backlog?: 'renewal-scans'
+  backlog?: BacklogKind
 }
 
 /** Watchdog/threshold/mute keys shared by both modes, under cron.health.<key>.*. */
@@ -74,7 +74,8 @@ export function definePgCron(input: DefineCronInput & { jobName?: string; runRes
     mode: 'pg_cron',
     jobName: input.jobName ?? input.key,
     ...(input.runResult ? { runResult: true } : {}),
-    ...(input.runResult && input.runResultText ? { runResultText: input.runResultText } : {}),
+    // the wording hook also serves a stuck backlog (its partial failure is read the same way: BaseCron.backlog)
+    ...((input.runResult || input.backlog) && input.runResultText ? { runResultText: input.runResultText } : {}),
     ...watchdogKeys(input.key),
     degradedDrillHref: input.degradedDrillHref,
     backlog: input.backlog,
@@ -570,17 +571,28 @@ export const cronRunDetailsRetention = definePgCron({
   defaultStaleHours: 192,
 })
 
+/** Cron Health wording for the DTR flag queue: a site-day that fails its recompute every time (errors >= 3 in a row) or, with no failing key, a queue whose oldest ticket is over 2 h old. */
+export function dtrFlagsQueueText(p: PartialFailure): string {
+  if (p.errors <= 0) return 'the oldest queued flag recompute is more than 2 hours old; flags stay stale until the queue drains'
+  return `${p.errors} site-day${p.errors === 1 ? ' keeps' : 's keep'} failing the flag recompute${p.firstSqlstate ? ` (first error code ${p.firstSqlstate})` : ''}; ${p.errors === 1 ? 'its' : 'their'} flags stay stale`
+}
+
 /** DTR flag queue drain (pg_cron, every minute; #3099/#3114/#2963). Recomputes
  *  the flags of any guard-day whose recompute could not take its lock within
  *  200 ms and was queued instead; if it silently stops, those days keep stale
  *  flags (missing or wrong "conflict" / "no time-out" markers) until the next
- *  save on that day. */
+ *  save on that day. The job returns normally even when one site-day's recompute
+ *  errors every time (pg_cron records SUCCEEDED), so the row also reads the queue
+ *  (EW #70): failing when a site-day errored 3 times in a row or the oldest ticket
+ *  is over 2 h old; it clears by itself once the key succeeds. */
 export const dtrFlagsDrain = definePgCron({
   key: 'dtr-flags-drain',
   label: 'DTR flag queue drain',
   schedule: '* * * * *',
   defaultStaleHours: 1,
   defaultFailStreak: 5,
+  backlog: 'dtr-flags-queue',
+  runResultText: dtrFlagsQueueText,
 })
 
 /** Website-leads trash retention — purges trashed leads past the retention

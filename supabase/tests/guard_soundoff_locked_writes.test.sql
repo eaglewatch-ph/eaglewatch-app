@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(386);
+select plan(390);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -1329,12 +1329,18 @@ select set_config('request.jwt.claims', json_build_object('sub', pg_temp.u(2), '
 select is(pg_temp.sqlstate_of('select count(*) from public.dtr_flags_dirty'), '42501', 'deny: an authenticated session cannot read the queue');
 select is(pg_temp.sqlstate_of(format('insert into public.dtr_flags_dirty (detachment_id, work_date) values (%L, ''2026-07-20'')', pg_temp.d(25))), '42501', 'deny: an authenticated session cannot insert into the queue');
 select is(pg_temp.sqlstate_of('select public.drain_dtr_flags_dirty()'), '42501', 'deny: an authenticated session cannot run the drain');
+-- EW #70 (20270210120000_dtr_flags_queue_errors.sql): Cron Health reads the queue through dtr_flags_queue_health with the service role only
+select is(pg_temp.sqlstate_of('select * from public.dtr_flags_queue_health()'), '42501', 'deny: an authenticated session cannot read the queue health');
 reset role;
 select set_config('request.jwt.claims', '', true);
 set local role service_role;
 select is(pg_temp.sqlstate_of('select public.drain_dtr_flags_dirty()'), 'no error', 'allow: service_role can run the drain');
 select is(pg_temp.sqlstate_of('select count(*) from public.dtr_flags_dirty'), 'no error', 'allow: service_role can read the queue');
+select is(pg_temp.sqlstate_of('select * from public.dtr_flags_queue_health()'), 'no error', 'allow: service_role can read the queue health');
 reset role;
+-- FAILS IF an empty queue reads as a problem (a false page every hour) or the function is open to a session role / PUBLIC
+select is((select row(pending, oldest, failing_keys, first_sqlstate)::text from public.dtr_flags_queue_health()), '(0,,0,)', 'allow: an empty queue reads pending 0, no oldest, no failing key, no code');
+select ok(not has_function_privilege('anon', 'public.dtr_flags_queue_health(integer)', 'EXECUTE') and not has_function_privilege('authenticated', 'public.dtr_flags_queue_health(integer)', 'EXECUTE') and not has_function_privilege('public', 'public.dtr_flags_queue_health(integer)', 'EXECUTE'), 'deny: anon, authenticated and PUBLIC have no EXECUTE on the queue health');
 select ok((select c.relrowsecurity from pg_class c where c.oid = 'public.dtr_flags_dirty'::regclass) and not exists (select 1 from pg_policy p where p.polrelid = 'public.dtr_flags_dirty'::regclass), 'the queue has RLS on and no policy (nothing but the definer functions and service_role touch it)');
 select ok(exists (select 1 from pg_trigger t where t.tgname = 'trg_dtr_recompute_flags' and t.tgrelid = 'public.dtr_entries'::regclass and t.tgenabled = 'O' and pg_get_triggerdef(t.oid) like '%DELETE%' and pg_get_triggerdef(t.oid) like '%work_date%'), 'the flag trigger is enabled and fires on DELETE and on work_date');
 select is((select count(*)::int from cron.job where jobname = 'dtr-flags-drain' and schedule = '* * * * *' and active), 1, 'exactly one active every-minute job runs the drain');

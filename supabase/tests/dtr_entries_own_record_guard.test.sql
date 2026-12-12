@@ -20,7 +20,9 @@ grant execute on function pg_temp.u(int), pg_temp.e(int), pg_temp.upd(text, nume
 insert into auth.users (id, email, aud, role) select pg_temp.u(n), 'pgtap-own-' || n || '@pgtap.invalid', 'authenticated', 'authenticated' from generate_series(1, 3) n;
 alter table public.profiles drop constraint if exists profiles_elevated_implies_admin;
 update public.profiles set roles = array['sa', 'supervisor'], status = 'active' where id in (pg_temp.u(1), pg_temp.u(2));
-update public.profiles set roles = array['admin'], status = 'active' where id = pg_temp.u(3);
+-- resolve_dtr_conflict also judges the actor's authority since #3250 (migration 20270211100100): the admin needs a classification that may edit Manhour (so the own-record allow below reaches the stale line)
+delete from public.admin_section_restrictions where section_key = 'manhour';
+update public.profiles set roles = array['admin'], admin_classifications = array['operations'], status = 'active' where id = pg_temp.u(3);
 insert into public.employees (id, employee_type, status, user_id, linked_user_ids) values
   (pg_temp.e(1), 'sa', 'on_duty', pg_temp.u(1), array[pg_temp.u(2)]),
   (pg_temp.e(3), 'sa', 'on_duty', pg_temp.u(3), '{}'::uuid[]);

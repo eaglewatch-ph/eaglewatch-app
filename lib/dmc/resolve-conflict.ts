@@ -6,7 +6,7 @@
 // so a forged request cannot reach another site. No revalidatePath (the panel
 // closes and the grid refreshes once — CLAUDE.md revalidatePath trap).
 import { requireSupervisorOrAdmin } from '@/lib/auth'
-import { requireSectionEdit } from '@/lib/admin-rbac/require'
+import { requireSectionEdit, INACTIVE_ACCOUNT_ERROR } from '@/lib/admin-rbac/require'
 import { hasSupervisorCoverage } from '@/lib/dar-scope'
 import { periodLockState, periodLockMessage } from '@/lib/dtr-scope'
 import { createClient } from '@/lib/supabase/server'
@@ -18,6 +18,9 @@ import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
 import type { ConflictToken } from '@/lib/dmc/dar-source'
 
 const GENERIC = 'Could not resolve this cell. Try again.'
+const NOT_AUTHORISED_FOR_DAY = 'You can only resolve days you can amend in the DAR.'
+// the sentence requireSectionEdit gives an admin whose classification may not write the section (lib/admin-rbac/require.ts)
+const MANHOUR_READ_ONLY = 'Read-only access for your classification'
 
 export async function resolveDarConflict(input: {
   guardId: string; workDate: string; detachmentId: string; darEntryId: string
@@ -36,10 +39,11 @@ export async function resolveDarConflict(input: {
     // because a role or right can change while a deadlocked resolve waits.
     const refuseFor = async (a: typeof access): Promise<string | null> => {
       if (!a.isAdmin && !(await hasSupervisorCoverage(input.detachmentId, input.workDate))) {
-        return 'You can only resolve days you can amend in the DAR.'
+        return NOT_AUTHORISED_FOR_DAY
       }
       // #3259 (owner 2026-12-08): a non-admin does not pick which hours are paid on their own record (keep the DAR or use the sound-off). resolve_dtr_conflict is service-role only
-      // (REVOKE from public, anon, authenticated; GRANT service_role, 20270123100100), so no database trigger sees the caller: this app check is the gate. Fails closed on an unreadable lookup.
+      // (REVOKE from public, anon, authenticated; GRANT service_role, 20270123100100), so no database trigger sees the caller: this app check is the first gate and the RPC re-judges the explicit
+      // actor inside its own transaction (own record, closed period, and since #3250 the actor's authority: active, supervisor / coverage, Manhour edit right). Fails closed on an unreadable lookup.
       if (!a.isAdmin) {
         // R2-B1: judged and written in the canonical spelling (Postgres reads a braced / hyphenless uuid as the same employee, which the own set would not match): any other spelling is refused.
         if (!guardId) return GUARD_ID_INVALID
@@ -107,6 +111,12 @@ export async function resolveDarConflict(input: {
       if (error.code === '40P01') return { error: 'Someone saved this site at the same moment — try again.' }
       // #3302 R2-B5: an account linked to the actor after the lookup above; the RPC checks the actor against the locked employee row.
       if (isOwnDarRefusedError(error)) return { error: OWN_DMC_RESOLVE_REFUSED }
+      // #3250: the RPC judged the actor's authority over this site and date itself (a role, classification or coverage change after the checks above). The hint says which rule; no audit, not stale.
+      if (error.code === '42501' && error.message === 'dtr_resolve_not_authorised') {
+        if (error.hint === 'manhour') return { error: MANHOUR_READ_ONLY }
+        if (error.hint === 'inactive') return { error: INACTIVE_ACCOUNT_ERROR }
+        return { error: NOT_AUTHORISED_FOR_DAY }
+      }
       if (error.code === 'EWT01') return { error: 'This cell changed while you were looking — reloaded.', stale: true }
       if (error.code === '42501' && /belongs to another site/i.test(String(error.message ?? ''))) {
         return { error: 'This DAR entry is at a different site — reload the page.', stale: true }

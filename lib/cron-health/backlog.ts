@@ -97,6 +97,7 @@ export async function readBacklog(kind: BacklogKind, nowMs: number = Date.now())
 /** An RPC that answered with an error: a missing function is "no queue" (readable, nothing stuck); anything else is a failed read. Constant log, no error text. */
 function backlogRpcFailed(kind: BacklogKind, error: { code?: string }): BacklogRead {
   const missing = isMissingObjectCode(error)
-  console.warn(missing ? '[cron-health] backlog function is not installed' : '[cron-health] backlog read failed', { kind, code: error.code ?? 'unknown' })
+  if (missing) console.warn('[cron-health] backlog function is not installed', { kind, code: error.code ?? 'unknown' })
+  else console.warn('[cron-health] backlog read failed', { kind, code: error.code ?? 'unknown' })
   return { suffix: formatBacklog(null), stuck: null, unreadable: !missing }
 }

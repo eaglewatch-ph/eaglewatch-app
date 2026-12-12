@@ -41,7 +41,7 @@
 //     idiom. It needs composition-tree analysis, not a better regex, and no
 //     amount of matcher work will reach it.
 
-const INTERACTIVE = /<(button|a|Link|Button)\b/g
+const INTERACTIVE = /<(button|a|Link|MenuLink|Button)\b/g
 
 // --- The two blind spots #1004 proved this guard could not see ---------------
 //
@@ -1027,7 +1027,7 @@ function stripComments(src, report) {
 
 /** Tags the guard is about to look for — used only by the sanity backstop. */
 const ANY_TAG =
-  /<(button|a|Link|Button|input|select|textarea|Input|Textarea|SelectTrigger)\b/g
+  /<(button|a|Link|MenuLink|Button|input|select|textarea|Input|Textarea|SelectTrigger)\b/g
 
 /**
  * A deliberately dumb second stripper, used ONLY to build the backstop's

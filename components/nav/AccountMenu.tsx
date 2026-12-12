@@ -26,7 +26,6 @@
 // client render carry a placeholder; another account, an unreadable cookie or a sign-out in progress keep
 // them hidden. Sign out, settings and the impersonation Stop form never depend on it.
 
-import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { Bell, ChevronDown, Eye, Keyboard, Monitor } from 'lucide-react'
@@ -38,6 +37,7 @@ import { cn } from '@/lib/utils'
 import { useSessionOwnerState } from '@/lib/offline/use-session-owner'
 import type { UserRole } from '@/types/auth'
 import { useMobileNav } from './MobileNavContext'
+import MenuLink from './MenuLink'
 import SignOutMenuItem from './SignOutMenuItem'
 
 type Props = {
@@ -258,14 +258,14 @@ export default function AccountMenu({ userId, name, email, roles, impersonation 
               </button>
             </form>
           )}
-          <Link data-account-item="" href="/dashboard/settings?section=display" onClick={() => { setOpen(false); setDrawerOpen(false) }} className={ITEM}>
+          <MenuLink data-account-item="" href="/dashboard/settings?section=display" onClick={() => { setOpen(false); setDrawerOpen(false) }} className={ITEM}>
             <Monitor className="h-5 w-5 flex-shrink-0 text-gray-400" aria-hidden="true" />
             Display settings
-          </Link>
-          <Link data-account-item="" href="/dashboard/settings?section=notifications" onClick={() => { setOpen(false); setDrawerOpen(false) }} className={ITEM}>
+          </MenuLink>
+          <MenuLink data-account-item="" href="/dashboard/settings?section=notifications" onClick={() => { setOpen(false); setDrawerOpen(false) }} className={ITEM}>
             <Bell className="h-5 w-5 flex-shrink-0 text-gray-400" aria-hidden="true" />
             Notification settings
-          </Link>
+          </MenuLink>
           <button
             data-account-item=""
             type="button"

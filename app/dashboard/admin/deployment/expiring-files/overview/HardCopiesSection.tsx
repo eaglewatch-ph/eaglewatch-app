@@ -201,7 +201,7 @@ function DownloadMenu({ name, size = 'xs', children }: { name: string; size?: 'x
 }
 
 /** A menu item that is a plain link: a PDF opens in a new tab, a workbook downloads. */
-function MenuLink({ href, kind, title, children }: { href: string; kind: 'tab' | 'file'; title?: string; children: ReactNode }) {
+function DownloadMenuLink({ href, kind, title, children }: { href: string; kind: 'tab' | 'file'; title?: string; children: ReactNode }) {
   return (
     <DropdownMenuItem asChild>
       {/* tap-ok: asChild pair - the DropdownMenuItem primitive carries TAP_MD + flex, merged onto this anchor via Radix Slot */}
@@ -215,10 +215,10 @@ function SiteDownloadMenu({ detachmentId, name, size }: { detachmentId: string |
   const detachmentIds = detachmentId ? [detachmentId] : null
   return (
     <DownloadMenu name={name} size={size}>
-      <MenuLink href={hardCopiesHref('pdf', { detachmentIds })} kind="tab">Hard copies PDF</MenuLink>
-      <MenuLink href={hardCopiesHref('xlsx', { detachmentIds })} kind="file">Hard copies Excel</MenuLink>
-      {detachmentId && <MenuLink href={detachmentChaseHref(detachmentId, 'pdf')} kind="tab">Chase list PDF</MenuLink>}
-      {detachmentId && <MenuLink href={detachmentChaseHref(detachmentId, 'xlsx')} kind="file">Chase list Excel</MenuLink>}
+      <DownloadMenuLink href={hardCopiesHref('pdf', { detachmentIds })} kind="tab">Hard copies PDF</DownloadMenuLink>
+      <DownloadMenuLink href={hardCopiesHref('xlsx', { detachmentIds })} kind="file">Hard copies Excel</DownloadMenuLink>
+      {detachmentId && <DownloadMenuLink href={detachmentChaseHref(detachmentId, 'pdf')} kind="tab">Chase list PDF</DownloadMenuLink>}
+      {detachmentId && <DownloadMenuLink href={detachmentChaseHref(detachmentId, 'xlsx')} kind="file">Chase list Excel</DownloadMenuLink>}
     </DownloadMenu>
   )
 }
@@ -228,9 +228,9 @@ function SiteDownloadMenu({ detachmentId, name, size }: { detachmentId: string |
 function GroupPackMenu({ detachmentIds, name, size }: { detachmentIds: readonly string[]; name: string; size?: 'xs' | 'sm' }) {
   return (
     <DownloadMenu name={name} size={size}>
-      <MenuLink href={hardCopiesHref('pdf', { detachmentIds, layout: 'list' })} kind="tab" title="One compiled hard-copies list (PDF) of every guard in this group, each with their store">PDF — one list</MenuLink>
-      <MenuLink href={hardCopiesHref('pdf', { detachmentIds })} kind="tab" title="Hard-copies pack (PDF), a page per store">PDF — page per store</MenuLink>
-      <MenuLink href={hardCopiesHref('xlsx', { detachmentIds })} kind="file" title="Hard-copies Excel for every store in this group">Excel</MenuLink>
+      <DownloadMenuLink href={hardCopiesHref('pdf', { detachmentIds, layout: 'list' })} kind="tab" title="One compiled hard-copies list (PDF) of every guard in this group, each with their store">PDF — one list</DownloadMenuLink>
+      <DownloadMenuLink href={hardCopiesHref('pdf', { detachmentIds })} kind="tab" title="Hard-copies pack (PDF), a page per store">PDF — page per store</DownloadMenuLink>
+      <DownloadMenuLink href={hardCopiesHref('xlsx', { detachmentIds })} kind="file" title="Hard-copies Excel for every store in this group">Excel</DownloadMenuLink>
     </DownloadMenu>
   )
 }

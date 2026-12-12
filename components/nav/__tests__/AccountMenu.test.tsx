@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server'
 import { ShortcutsProvider } from '@/components/shortcuts/ShortcutsContext'
 
 const nav = vi.hoisted(() => ({ pathname: '/dashboard' }))
-vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
+vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname, useRouter: () => ({ prefetch: () => {} }) }))
 const mounts = vi.hoisted(() => ({ n: 0 }))
 vi.mock('../SignOutMenuItem', async () => {
   const React = await import('react')

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 const PI = '/dashboard/admin/reports/post-inspections'
 const nav = vi.hoisted(() => ({ pathname: '/dashboard/admin/reports/post-inspections', search: 'tab=guide' }))
-vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname, useSearchParams: () => new URLSearchParams(nav.search) }))
+vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname, useRouter: () => ({ prefetch: () => {} }), useSearchParams: () => new URLSearchParams(nav.search) }))
 const favs = vi.hoisted(() => ({ list: [] as Array<{ href: string; label: string; icon?: string }> }))
 vi.mock('../FavouritesProvider', () => ({ useFavourites: () => ({ favourites: favs.list }) }))
 const drawer = vi.hoisted(() => ({ setOpen: vi.fn() }))

@@ -1,8 +1,8 @@
 'use client'
 
 import { Suspense } from 'react'
-import Link from 'next/link'
 import { usePathname } from 'next/navigation'
+import MenuLink from './MenuLink'
 import TabPendingIndicator from './TabPendingIndicator'
 import { NavBadge } from './NavBadge'
 import { TAP } from '@/lib/ui/tap-target'
@@ -45,7 +45,7 @@ export default function NavItem({ href, target, label, icon, matchPrefixes, excl
   const isActive = isNavLinkActive(pathname, { href, exactMatch, matchPrefixes, excludePrefixes })
 
   return (
-    <Link
+    <MenuLink
       href={target ?? href}
       aria-current={isActive ? 'page' : undefined}
       className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${TAP} ${
@@ -72,6 +72,6 @@ export default function NavItem({ href, target, label, icon, matchPrefixes, excl
         </Suspense>
       )}
       <TabPendingIndicator />
-    </Link>
+    </MenuLink>
   )
 }

@@ -59,9 +59,9 @@ type Row = {
   typeId: string
   expiry: string
   lowRes: boolean
-  /** A resignation letter row only: the filing the user was shown when the row was queued (or its type chosen). Pinned there, never re-read from a refresh. */
+  /** The filing the user was shown when the row was queued (or its type chosen). Pinned there, never re-read from a refresh. */
   filingId?: string | null
-  /** A resignation letter row only: the letter version (generation) shown with that filing; pinned with it, so a corrected last day under the same filing still reads stale. */
+  /** The document version (generation) shown with that filing; pinned with it, so a changed record (a corrected letter last day under the same filing, any other edit) still reads stale. */
   generation?: string | null
   status: RowStatus
   error: string | null
@@ -153,9 +153,9 @@ export function BulkAttachDocumentsDialog(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, props.records, licenseExpiry, licenseGeneration])
 
-  // The filing and letter version a letter row is queued for, read once from what the user was shown (no record yet = null). Not a letter: undefined (no pin).
+  // The filing and document version a row is queued for, read once from what the user was shown (no record yet = null). Every row pins, not only
+  // letters: a Retry after a refresh (another admin changed the record) must send the version the user chose, so the server refuses it as stale.
   const pinFiling = (typeId: string): Pick<Row, 'filingId' | 'generation'> => {
-    if (typeById.get(typeId)?.key !== RESIGNATION_LETTER_DOC_KEY) return { filingId: undefined, generation: undefined }
     const rec = recordByTypeId.get(typeId)
     return { filingId: rec ? (shown.filings.get(rec.id) ?? null) : null, generation: rec ? (shown.generations.get(rec.id) ?? null) : null }
   }
@@ -221,7 +221,7 @@ export function BulkAttachDocumentsDialog(props: {
     // A fresh UUID per upload, upsert:false below: an object is never overwritten (scan history points at old objects).
     const key = buildDocumentObjectKey(props.employeeId, typeId, row.file.name)
     const existing = recordByTypeId.get(typeId)
-    // A letter row sends the filing and generation pinned when it was queued; a refresh since must not move them (the server then answers stale).
+    // A row sends the filing and generation pinned when it was queued; a refresh since must not move them (the server then answers stale).
     const expectedGeneration = row.generation !== undefined ? row.generation : existing ? (shown.generations.get(existing.id) ?? null) : null
     const expectedFilingId = row.filingId !== undefined ? row.filingId : existing ? (shown.filings.get(existing.id) ?? null) : null
     // A resignation letter is nothing without its last working day: refuse before the upload (the database refuses too).
@@ -298,8 +298,8 @@ export function BulkAttachDocumentsDialog(props: {
         }
         // Definite refusal: nothing was written — roll the just-uploaded object back so the row leaves no orphan.
         await supabase.storage.from(BUCKET).remove([key]).catch(() => {})
-        const letterRow = typeById.get(typeId)?.key === RESIGNATION_LETTER_DOC_KEY
-        patch(row.key, { status: 'error', error: res.stale && letterRow ? `${res.error} Remove this row and choose the file again.` : res.error })
+        // A pinned row can never pass again (Retry re-sends the same version): the user re-adds the file against the refreshed record.
+        patch(row.key, { status: 'error', error: res.stale ? `${res.error} Remove this row and choose the file again.` : res.error })
         return
       }
       patch(row.key, { status: 'done', error: null })

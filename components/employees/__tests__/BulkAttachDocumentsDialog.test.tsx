@@ -344,3 +344,23 @@ describe('BulkAttachDocumentsDialog — resignation letter (#2607)', () => {
     expect(attach.mock.calls[0][0]).toMatchObject({ expectedFilingId: FILING_A, expectedGeneration: 'g1' })
   })
 })
+
+describe('BulkAttachDocumentsDialog — every row pins its version when queued', () => {
+  it('a non-letter row queued at generation g1 still sends g1 after a refresh brings g2, so the server refuses it as stale instead of verifying the scan for a version the user never chose', async () => {
+    setup()
+    const at = (generation: string): DocumentRecord => ({ ...EXISTING, generation })
+    const ui = (records: DocumentRecord[]) => <BulkAttachDocumentsDialog employeeId="emp-1" documentTypes={TYPES} records={records} open onOpenChange={() => {}} />
+    const { rerender } = render(ui([at('g1')]))
+    await addAndAssign(['a.pdf'], ['t1'])
+    // Another admin edits the record: the page refresh delivers g2 before the user presses Upload (or Retry).
+    rerender(ui([at('g2')]))
+    attach.mockResolvedValue({ ok: false, error: 'This document changed since you opened it — refreshed', stale: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Upload 1' }))
+    await waitFor(() => expect(attach).toHaveBeenCalledTimes(1))
+    expect(attach.mock.calls[0][0]).toMatchObject({ id: 'rec-1', expectedGeneration: 'g1' })
+    await waitFor(() => expect(within(rowOf('a.pdf')).getByRole('alert')).toHaveTextContent('Remove this row and choose the file again.'))
+    fireEvent.click(within(rowOf('a.pdf')).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(attach).toHaveBeenCalledTimes(2))
+    expect(attach.mock.calls[1][0]).toMatchObject({ expectedGeneration: 'g1' })
+  })
+})

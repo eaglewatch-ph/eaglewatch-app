@@ -312,10 +312,10 @@ describe('sweepDisciplineNotices', () => {
   })
 
   // Catches an unreadable waiting count reading as "nothing waiting": with every owed row backed off the run would report skipped and healthy.
-  it('counts an unreadable waiting count against the run, so it reports degraded', async () => {
+  it('flags an unreadable waiting count on the result (no delivery is counted unsuccessful), so the run reports degraded', async () => {
     const { fake, admin } = makeDb([owed('held', { discipline_notice_attempts: 2, discipline_notice_next_attempt_at: new Date(NOW + 10 * MIN).toISOString() })])
     fake.failCount = true
-    expect(await sweepDisciplineNotices(admin, opts)).toEqual({ scanned: 0, sent: 0, failed: 1, abandoned: 0, waiting: 0 })
+    expect(await sweepDisciplineNotices(admin, opts)).toEqual({ scanned: 0, sent: 0, failed: 0, abandoned: 0, waiting: 0, waitingUnknown: true })
   })
 
   // Catches an unreadable outbox reading as "nothing owed": the run must fail, not report green.

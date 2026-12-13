@@ -20,11 +20,12 @@ export const GET = withCronHealth(disciplineNoticeSweep, async (sb) => {
   const r = await sweepDisciplineNotices(sb, { startRowsUntil: startMs + ROW_START_BUDGET_MS })
   const detail: string[] = []
   if (r.failed > 0) detail.push(`${r.failed} discipline-case notice${r.failed === 1 ? '' : 's'} could not be delivered (retried after a wait)`)
+  if (r.waitingUnknown) detail.push('the count of notices waiting for a retry could not be read')
   if (r.waiting > 0) detail.push(`${r.waiting} notice${r.waiting === 1 ? '' : 's'} waiting for a retry`)
   if (r.abandoned > 0) detail.push(`${r.abandoned} notice${r.abandoned === 1 ? '' : 's'} given up after 24 hours`)
   return {
     ...r,
-    ...(r.scanned === 0 && r.abandoned === 0 && r.failed === 0 && r.waiting === 0 ? { skipped: true } : {}),
+    ...(r.scanned === 0 && r.abandoned === 0 && r.failed === 0 && r.waiting === 0 && !r.waitingUnknown ? { skipped: true } : {}),
     ...(detail.length > 0 ? { degraded: true, degraded_detail: detail.join('; ') } : {}),
   }
 })

@@ -154,6 +154,8 @@ export type DisciplineNoticeSweepResult = {
   abandoned: number
   /** Owed rows (any age) whose next attempt is still in the future: they are not read this run and are retried when due. */
   waiting: number
+  /** True when the count of waiting rows could not be read (set only then). */
+  waitingUnknown?: true
 }
 
 /** Deliver every owed notice older than 2 minutes that is due (never tried first, then retries whose back-off is over), oldest first, and give up the ones owed for more than 24 h (the discipline-notice-sweep cron). One failing row never stops the
@@ -216,11 +218,11 @@ export async function sweepDisciplineNotices(admin: Admin, opts: DisciplineNotic
     const { count, error } = await owed(rows().select('id', { count: 'exact', head: true })).gt('discipline_notice_next_attempt_at', iso(now()))
     if (error) {
       console.error('[discipline-notice] waiting count failed', { op: 'waiting_count', code: codeOf(error) })
-      result.failed += 1   // an unreadable count must not read as "nothing waiting": the run reports degraded
+      result.waitingUnknown = true   // an unreadable count must not read as "nothing waiting": the run reports degraded
     } else result.waiting = count ?? 0
   } catch (e) {
     console.error('[discipline-notice] waiting count failed', { op: 'waiting_count', code: codeOf(e) })
-    result.failed += 1
+    result.waitingUnknown = true
   }
   return result
 }

@@ -196,6 +196,29 @@ describe('BulkActionBar — progress readout (opt-in via onBulk\'s 3rd arg)', ()
   })
 })
 
+describe('BulkActionBar — the selection clears mid-run (filter changed) and the run fails', () => {
+  it('keeps the error visible and the shell told the run is still active, instead of dropping a failure nobody saw', async () => {
+    let finish!: (r: { ok: false; error: string }) => void
+    const onBulk = vi.fn(() => new Promise<{ ok: false; error: string }>((r) => { finish = r }))
+    const onRunActiveChange = vi.fn()
+    const actions = [{ label: 'Approve', tone: 'primary' as const, onBulk }]
+    const { rerender } = render(
+      <BulkActionBar count={2} selection={idsSel} selectionMode="ids" kinds={['x']} actions={actions}
+        onClear={() => {}} onRunActiveChange={onRunActiveChange} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    // The filter changes under the run: the selection is now empty.
+    rerender(
+      <BulkActionBar count={0} selection={{ mode: 'ids', ids: [] }} selectionMode="ids" kinds={[]} actions={actions}
+        onClear={() => {}} onRunActiveChange={onRunActiveChange} />,
+    )
+    await act(async () => { finish({ ok: false, error: 'Could not approve: boom' }) })
+    expect(screen.getByRole('alert').textContent).toBe('Could not approve: boom')
+    // The shell unmounts the bar once this goes false: it must stay true while the error is on screen.
+    expect(onRunActiveChange.mock.calls.at(-1)?.[0]).toBe(true)
+  })
+})
+
 describe('BulkActionBar — "Preparing…" while a progress-reporting action sets up', () => {
   // Drives a progress-reporting action by hand and hands back its reporter.
   function mountApprove() {

@@ -263,6 +263,12 @@ export function renderPersonalNotif(
       const detail = [type, site].filter(Boolean).join(' · ')
       return { title: `${ref} was assigned to you`, body: detail ? `${detail}. Open the case to review it, chase the CCTV hand-over and resolve it.` : 'Open the case to review it and resolve it.' }
     }
+    case 'critical_incident.nudge': {
+      const ref = (p.ref as string | null) ?? 'A critical incident'
+      const actor = (p.actor_full_name as string | null) ?? 'An admin'
+      const detail = [(p.type as string | null) ?? null, (p.site as string | null) ?? null].filter(Boolean).join(' · ')
+      return { title: `${ref} still needs your attention`, body: `${actor} reminded you that this critical incident is still unresolved${detail ? ` (${detail})` : ''}. Open the case to review it and resolve it.` }
+    }
     case 'critical_incident.owner_digest': return { title: 'Your critical incident cases need attention', body: (p.summary as string | null) ?? 'Cases past target or CCTV hand-overs outstanding.' }
     case 'training.guard_stuck_personal': {
       const track = (p.curriculum_name as string | null) ?? 'a training track'
@@ -609,6 +615,9 @@ export function personalNotifHref(
     return `/dashboard/admin/website-leads?tab=${tab}&row=${p.leadId ?? ''}`
   }
   if (kind === 'critical_incident.assigned') {
+    return p.ciId ? `/dashboard/reports/securityassistant/critical-incident/${p.ciId}` : '/dashboard/reports/securityassistant/critical-incident'
+  }
+  if (kind === 'critical_incident.nudge') {
     return p.ciId ? `/dashboard/reports/securityassistant/critical-incident/${p.ciId}` : '/dashboard/reports/securityassistant/critical-incident'
   }
   if (kind === 'critical_incident.owner_digest') return '/dashboard/reports/securityassistant/critical-incident/stats?view=board&owner=me'

@@ -486,6 +486,8 @@ export const AUDIT_ACTIONS = {
     // The audit payload records which tier was chosen (see setIncidentSharedAudience).
     shared:   'critical_incident.shared',
     unshared: 'critical_incident.unshared',
+    // Admin "Nudge owner" reminder on an unresolved case (see nudgeCiOwner).
+    nudge:    'critical_incident.nudge',
   },
   // AI grammar review (docs/superpowers/specs/2026-09-25-ai-grammar-review-design.md §9, §17.4.2, §17.4.5).
   ai_grammar: {

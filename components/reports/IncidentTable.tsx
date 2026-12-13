@@ -247,6 +247,8 @@ interface Props {
   /** When provided, the row "View" button / card tap opens the parent sheet
    *  instead of navigating to the detail page. */
   onView?: (id: string) => void
+  /** Admins: when provided, every row gets an always-visible "Preview email" action (opens the parent's preview dialog). */
+  onPreview?: (id: string) => void
   /** Reports the section's full display order (every page, after the sort)
    *  whenever it changes, so the parent's shift-click ranges and the quick-look
    *  sheet's prev/next follow what is on screen. Pass a stable function (a
@@ -279,6 +281,7 @@ export default function IncidentTable({
   onToggle,
   onTogglePage,
   onView,
+  onPreview,
   onOrderChange,
   liveShareIds,
   canEdit,
@@ -389,6 +392,7 @@ export default function IncidentTable({
           isSelected={isSelected}
           onToggle={onToggle}
           onView={onView}
+          onPreview={onPreview}
           liveShareIds={liveShareIds}
           canEdit={canEdit}
           cardCols={cardCols}
@@ -495,6 +499,15 @@ export default function IncidentTable({
                         <div className="flex items-center justify-end gap-3 whitespace-nowrap">
                           {liveShareIds?.has(inc.id) && <CiLiveLinkChip />}
                           {renderAssign?.(inc)}
+                          {onPreview && (
+                            <button
+                              type="button"
+                              onClick={() => onPreview(inc.id)}
+                              className={cn(TAP_MD, 'inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-link transition-colors font-medium')}
+                            >
+                              Preview email
+                            </button>
+                          )}
                           {canEdit?.(inc.id) && (
                             <Link
                               href={`${BASE}/${inc.id}?edit=1`}
@@ -586,12 +599,13 @@ function daysBadgeClass(days: number, resolved: boolean): string {
       : 'text-gray-600 bg-gray-50 border-gray-200'
 }
 
-function IncidentCards({ pageRows, start, showResolved, selectable, isSelected, onToggle, onView, liveShareIds, canEdit, cardCols = 2, viewerId, renderAssign, now }: {
+function IncidentCards({ pageRows, start, showResolved, selectable, isSelected, onToggle, onView, onPreview, liveShareIds, canEdit, cardCols = 2, viewerId, renderAssign, now }: {
   pageRows: IncidentRow[]; start: number; showResolved: boolean
   selectable?: boolean
   isSelected?: (id: string) => boolean
   onToggle?: (id: string, opts?: { shift?: boolean }) => void
   onView?: (id: string) => void
+  onPreview?: (id: string) => void
   liveShareIds?: Set<string>
   canEdit?: (id: string) => boolean
   cardCols?: CardCols
@@ -614,6 +628,7 @@ function IncidentCards({ pageRows, start, showResolved, selectable, isSelected, 
           selected={isSelected ? isSelected(inc.id) : false}
           onToggle={(e) => onToggle?.(inc.id, { shift: e?.shiftKey })}
           onView={onView}
+          onPreview={onPreview}
           linkLive={liveShareIds?.has(inc.id) ?? false}
           canEdit={canEdit}
           viewerId={viewerId}
@@ -624,10 +639,10 @@ function IncidentCards({ pageRows, start, showResolved, selectable, isSelected, 
   )
 }
 
-function IncidentCard({ inc, index, showResolved, selectable, selected, onToggle, onView, linkLive, canEdit, viewerId, renderAssign, now }: {
+function IncidentCard({ inc, index, showResolved, selectable, selected, onToggle, onView, onPreview, linkLive, canEdit, viewerId, renderAssign, now }: {
   inc: IncidentRow; index: number; showResolved: boolean
   selectable?: boolean; selected?: boolean; onToggle?: (e?: React.MouseEvent) => void
-  onView?: (id: string) => void; linkLive?: boolean
+  onView?: (id: string) => void; onPreview?: (id: string) => void; linkLive?: boolean
   canEdit?: (id: string) => boolean
   viewerId?: string | null
   renderAssign?: (row: IncidentRow) => React.ReactNode
@@ -709,6 +724,9 @@ function IncidentCard({ inc, index, showResolved, selectable, selected, onToggle
         </div>
         <div className="flex items-center gap-3">
           {renderAssign?.(inc)}
+          {onPreview && (
+            <button type="button" onClick={() => onPreview(inc.id)} className={cn(TAP_MD, actionCls)}>Preview email</button>
+          )}
           {showEdit && (
             <Link href={`${BASE}/${inc.id}?edit=1`} className={cn(TAP_MD, 'block', actionCls)}>Edit</Link>
           )}

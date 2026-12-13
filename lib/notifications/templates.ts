@@ -443,6 +443,23 @@ export function buildDisciplineNudgeEmail(
   return { subject, html: wrap(body, cta, footer) }
 }
 
+/** "Nudge owner" email for an unresolved critical incident. Mandatory kind → mandatory footer. */
+export function buildCiNudgeEmail(
+  p: { ref: string | null; type: string | null; site: string | null; actorName: string; incidentId: string },
+  opts: { appUrl: string; recipientId: string | null },
+): EmailContent {
+  const label = p.ref ?? 'A critical incident'
+  const subject = `${label} still needs your attention`
+  const cta = { href: `${opts.appUrl}/dashboard/reports/securityassistant/critical-incident/${encodeURIComponent(p.incidentId)}`, label: 'Open the case' }
+  const footer = buildFooter('critical_incident.nudge', opts.recipientId, opts.appUrl)
+  const detail = [p.type, p.site].filter(Boolean).join(' · ')
+  const body = [
+    `<strong>${escape(p.actorName)}</strong> reminded you that critical incident <strong>${escape(label)}</strong>${detail ? ` (${escape(detail)})` : ''} is still unresolved.`,
+    `Please open the case, review it and resolve it.`,
+  ]
+  return { subject, html: wrap(body, cta, footer) }
+}
+
 /** Digest of N stalled IAS cases — ONE email per recipient for bulk / nudge-all. */
 export function buildDisciplineNudgeDigestEmail(
   cases: { guardName: string | null; blotter: string | null }[],

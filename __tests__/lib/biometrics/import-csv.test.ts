@@ -538,4 +538,13 @@ describe('readXlsxRows shownText: number formats resolved from styles.xml', () =
     expect(readXlsxRows(Buffer.from(workbookZip(sheet(), '', cut)), limits).shownText(1, 0)).toBeNull()
     expect(readXlsxRows(Buffer.from(workbookZip(sheet(1), '', cut)), limits).shownText(1, 0)).toBeNull()
   })
+
+  it('a root that closes while <cellXfs> is still open is refused (null), and a later <dxfs> numFmt never overwrites the real custom format', () => {
+    const dxfs = '<dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="General"/></dxf></dxfs>'
+    const open = `<styleSheet xmlns="${SHEET_NS}">${ZEROS}<cellXfs count="2">${xf('0')}${xf('164')}${dxfs}</styleSheet>`
+    expect(readXlsxRows(Buffer.from(workbookZip(sheet(1), '', open)), limits).shownText(1, 0)).toBeNull()
+    const closed = `<styleSheet xmlns="${SHEET_NS}">${ZEROS}<cellXfs count="2">${xf('0')}${xf('164')}</cellXfs>${dxfs}</styleSheet>`
+    expect(readXlsxRows(Buffer.from(workbookZip(sheet(1), '', closed)), limits).shownText(1, 0)).toBe('00123')
+  })
 })
+

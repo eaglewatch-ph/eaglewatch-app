@@ -697,24 +697,26 @@ const BUILT_IN_FORMATS: Record<number, string> = {
 function readNumberFormats(xml: string): NumberFormats {
   const custom = new Map<number, string>(), ids: (number | null)[] = []
   // The scan runs to the root's close: a part cut short anywhere (not only inside <cellXfs>) would otherwise read as a partial,
-  // shorter list. Everything after the first <cellXfs> (dxfs ...) is not a cell's format and is ignored.
-  let inXfs = false, xfsDone = false, closed = false
+  // shorter list. Only <numFmt> inside <numFmts> defines a format; everything after the first <cellXfs> (dxfs ...) is not a cell's format and is ignored.
+  let inXfs = false, xfsDone = false, inFmts = false, closed = false
   for (const sc = new XmlScanner(xml); sc.next();) {
     if (sc.kind === CLOSE) {
       if (sc.is('styleSheet')) closed = true
+      else if (sc.is('numFmts')) inFmts = false
       else if (inXfs && sc.is('cellXfs')) { inXfs = false; xfsDone = true }
       continue
     }
     if (!isElement(sc)) continue
     if (sc.is('styleSheet')) { if (sc.kind === EMPTY) closed = true }
     else if (xfsDone) continue
-    else if (sc.is('numFmt')) {
+    else if (sc.is('numFmts')) inFmts = sc.kind === OPEN
+    else if (inFmts && sc.is('numFmt')) {
       const id = parsePositive(sc.attr('numFmtId') ?? '', 5), code = sc.attr('formatCode')
       if (id !== null && code !== undefined && custom.size < MAX_XFS) custom.set(id, code)
     } else if (sc.is('cellXfs')) { inXfs = sc.kind === OPEN; xfsDone = !inXfs }
     else if (inXfs && sc.is('xf') && ids.length < MAX_XFS) ids.push(parsePositive(sc.attr('numFmtId') ?? '0', 5))
   }
-  if (!closed) throw new Error('styles part is cut short')   // the caller marks the part unreadable
+  if (!closed || inXfs) throw new Error('styles part is cut short')   // the caller marks the part unreadable
   return ids.map((id) => {
     if (id === null) return null
     const code = custom.get(id)

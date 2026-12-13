@@ -760,9 +760,9 @@ export function DetachmentMapView({
   // Include isDriftingPreset: switching to/from drifting preset fades non-drifting pins
   // (different faded value per pin) → the cluster group must remount to rebuild icons.
   const activeRemount = isTrouble
-    ? `trouble:${troubleStep}:${troubleWeighted ? 'w' : ''}:${[...troubleCats].sort().join(',')}`
+    ? `trouble:${troubleStep}:${troubleWeighted ? 'w' : ''}:${[...troubleCats].sort().join(',')}` // csv-ok: React remount key, not a CSV row
     : isWorkforce
-    ? `${wf?.countsVersion ?? 'wf'}|${[...wfSelected].sort().join(',')}|${wfMode}|${staleFocus ? 's' : ''}|${permWindowDays}|${borrowedAtHost ? 'b' : ''}|${isDriftingPreset ? 'dp' : ''}`
+    ? `${wf?.countsVersion ?? 'wf'}|${[...wfSelected].sort().join(',')}|${wfMode}|${staleFocus ? 's' : ''}|${permWindowDays}|${borrowedAtHost ? 'b' : ''}|${isDriftingPreset ? 'dp' : ''}` // csv-ok: React remount key, not a CSV row
     : isExperience
     ? `experience:${key}:${exp?.pins.length ?? 0}`
     : isTravel

@@ -355,6 +355,25 @@ export function setKey(ids: string[]) {
     expect(rules('app/x/route.ts', src)).toEqual([])
   })
 
+  it('a trailing csv-ok on a CODE line does not exempt the next statement', () => {
+    // Catches: `const key = ids.join(',') // csv-ok: ...` followed directly by an
+    // unescaped row join passing because the marker above it was read as covering it.
+    const src = `const T = 'text/csv'\nexport function f(ids: string[], cells: string[]) {\n  const key = ids.join(',') // csv-ok: id key, not CSV\n  const row = cells.join(',')\n  return key + row\n}\n`
+    const v = hits('app/x/route.ts', src)
+    expect(v.map((x: any) => x.rule)).toEqual(['B'])
+    expect(v[0].text).toContain('cells.join')
+  })
+
+  it('a live join inside a template-literal interpolation is still a site', () => {
+    // Catches: blanking the whole template (interpolation included) hiding
+    // `${cells.join(',')}` from the per-site check — a fail-open vs the old file-wide rule.
+    const src = `const T = 'text/csv'\nexport function f(cells: string[]) {\n  const row = \`\${cells.join(',')}\\n\`\n  return row\n}\n`
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+    // ...while join text in the literal part of a template is still ignored.
+    const prose = `const T = 'text/csv'\nexport const m = \`use rows.join(',') never\`\n`
+    expect(rules('app/x/route.ts', prose)).toEqual([])
+  })
+
   it('a join(\',\') that appears only in a comment or string is not a site', () => {
     const src = `const T = 'text/csv'\n// docs: rows.join(',') is wrong\nexport const m = "a.join(',')"\n`
     expect(rules('app/x/route.ts', src)).toEqual([])

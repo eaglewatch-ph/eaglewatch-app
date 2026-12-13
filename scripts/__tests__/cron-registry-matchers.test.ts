@@ -483,6 +483,19 @@ export const z = mk({ key: 'z' })`
     expect(entries).toEqual([{ constName: 'z', mode: 'pg_cron', key: 'z', schedule: '0 * * * *' }])
   })
 
+  it('a wrapper that overrides the caller\'s schedule or key is reported, not passed', () => {
+    // Catches: the wrapper body being read after the caller's with first-match-wins,
+    // so the registry records the caller's schedule while the wrapper really runs another.
+    const src = `
+function mk(cfg: { key: string; schedule: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+export const z = mk({ key: 'z', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+  })
+
   it('a wrapper call whose key is not a literal is reported loudly, never dropped', () => {
     const src = `
 function mk(key: string) {

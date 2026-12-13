@@ -105,8 +105,11 @@ function optedOutNear(lines, line) {
   if (hasOptOutOnLine(lines[line - 1] ?? '')) return true
   for (let k = line - 2; k >= 0; k--) {
     const t = (lines[k] ?? '').trim()
-    if (hasOptOutOnLine(t)) return true
-    if (t === '' || t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')) continue
+    // A line above counts only when it is comment-only: a trailing marker on a
+    // CODE line belongs to that statement and must not exempt the next one.
+    const commentOnly = t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')
+    if (commentOnly && hasOptOutOnLine(t)) return true
+    if (t === '' || commentOnly) continue
     break
   }
   return false
@@ -168,49 +171,74 @@ function opensString(src, i) {
  */
 function blankCommentsAndStrings(src) {
   const out = src.split('')
-  let i = 0
-  while (i < src.length) {
-    const c = src[i]
-    if ((c === '"' || c === "'" || c === '`') && opensString(src, i)) {
-      const quote = c
-      out[i] = ' '
-      let k = i + 1
-      while (k < src.length) {
-        if (src[k] === '\\') {
+  // Blank from `i`; when `inInterp`, stop after the `}` that closes a template
+  // `${ … }` and return the index after it. Interpolation expressions stay CODE
+  // (strings/comments inside them are still blanked): a live `${cells.join(',')}`
+  // must remain visible to the Rule B check.
+  const scan = (start, inInterp) => {
+    let i = start
+    let depth = 0
+    while (i < src.length) {
+      const c = src[i]
+      if (inInterp) {
+        if (c === '{') depth++
+        else if (c === '}') {
+          if (depth === 0) {
+            out[i] = ' '
+            return i + 1
+          }
+          depth--
+        }
+      }
+      if ((c === '"' || c === "'" || c === '`') && opensString(src, i)) {
+        const quote = c
+        out[i] = ' '
+        let k = i + 1
+        while (k < src.length) {
+          if (src[k] === '\\') {
+            if (out[k] !== '\n') out[k] = ' '
+            k++
+            if (k < src.length && out[k] !== '\n') out[k] = ' '
+            k++
+            continue
+          }
+          if (quote === '`' && src[k] === '$' && src[k + 1] === '{') {
+            out[k] = ' '
+            out[k + 1] = ' '
+            k = scan(k + 2, true)
+            continue
+          }
+          if (src[k] === quote) {
+            out[k] = ' '
+            k++
+            break
+          }
           if (out[k] !== '\n') out[k] = ' '
           k++
-          if (k < src.length && out[k] !== '\n') out[k] = ' '
-          k++
-          continue
         }
-        if (src[k] === quote) {
+        i = k
+        continue
+      }
+      const two = src.slice(i, i + 2)
+      if (two === '/*') {
+        const end = src.indexOf('*/', i + 2)
+        const stop = end === -1 ? src.length : end + 2
+        for (let k = i; k < stop; k++) if (out[k] !== '\n') out[k] = ' '
+        i = stop
+      } else if (two === '//') {
+        let k = i
+        while (k < src.length && src[k] !== '\n') {
           out[k] = ' '
           k++
-          break
         }
-        if (out[k] !== '\n') out[k] = ' '
-        k++
+        i = k
+      } else {
+        i++
       }
-      i = k
-      continue
     }
-    const two = src.slice(i, i + 2)
-    if (two === '/*') {
-      const end = src.indexOf('*/', i + 2)
-      const stop = end === -1 ? src.length : end + 2
-      for (let k = i; k < stop; k++) if (out[k] !== '\n') out[k] = ' '
-      i = stop
-    } else if (two === '//') {
-      let k = i
-      while (k < src.length && src[k] !== '\n') {
-        out[k] = ' '
-        k++
-      }
-      i = k
-    } else {
-      i++
-    }
+    return i
   }
+  scan(0, false)
   return out.join('')
 }
 

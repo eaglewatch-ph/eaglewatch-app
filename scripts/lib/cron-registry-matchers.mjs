@@ -259,6 +259,7 @@ export function parseCronCalls(src) {
     const parenOpen = m.index + m[0].length - 1 // index of the `(`
     const braceAt = /^\s*\{/.exec(src.slice(parenOpen + 1))
     let body
+    let wrapperBody = ''
     if (braceAt) {
       const open = parenOpen + 1 + braceAt[0].length - 1
       const close = matchingBrace(src, open)
@@ -268,13 +269,26 @@ export function parseCronCalls(src) {
       }
       body = src.slice(open + 1, close)
       // A wrapper's config may hold only some fields; the rest live in its body.
-      if (!BASE_DEFINERS[definer]) body += '\n' + topLevelSpan(src, definer)
+      if (!BASE_DEFINERS[definer]) wrapperBody = topLevelSpan(src, definer)
     } else if (BASE_DEFINERS[definer]) {
       problems.push(`registry.ts: could not find a balanced {...}) for const ${constName} — unbalanced braces`)
       continue
     } else {
       const callEnd = src.indexOf(')', parenOpen)
-      body = (callEnd === -1 ? '' : src.slice(parenOpen + 1, callEnd)) + '\n' + topLevelSpan(src, definer)
+      body = callEnd === -1 ? '' : src.slice(parenOpen + 1, callEnd)
+      wrapperBody = topLevelSpan(src, definer)
+    }
+    // The wrapper body is read after the caller's, and the first literal wins:
+    // a wrapper that sets its own key/schedule would silently override the
+    // caller's. Fail closed when both sides spell a different literal.
+    if (wrapperBody) {
+      const c = parseKeySchedule(body)
+      const w = parseKeySchedule(wrapperBody)
+      if ((c.key && w.key && c.key !== w.key) || (c.schedule && w.schedule && c.schedule !== w.schedule)) {
+        problems.push(`registry.ts: key/schedule of const ${constName} differ between the call and wrapper ${definer} — ambiguous`)
+        continue
+      }
+      body += '\n' + wrapperBody
     }
     const { key, schedule } = parseKeySchedule(body)
     if (!key || !schedule) {

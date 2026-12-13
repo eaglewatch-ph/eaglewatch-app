@@ -131,8 +131,11 @@ export async function GET(req: NextRequest) {
       survivors.push(c)
     }
     if (survivors.length === 0) continue
+    // Under tier=all / bounced every survivor becomes a row, so only the first MAX_ROWS - rows.length need an address; later ones only prove truncation in
+    // pass 2 (they reach the cap check before a row is built). The other tiers need every survivor's address for the tier filter.
+    const addressed = tierParam === 'all' || tierParam === 'bounced' ? survivors.slice(0, MAX_ROWS - rows.length) : survivors
     const piiByGuard = await loadEmployeePii(
-      survivors.map((c) => c.employee_id as string),
+      addressed.map((c) => c.employee_id as string),
       ['address_street', 'address_barangay', 'address_city', 'address_postal_code'],
       "getAdminAccess() + canViewSection('deployment') at the top of this route",
     )

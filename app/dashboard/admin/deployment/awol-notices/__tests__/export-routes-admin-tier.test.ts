@@ -432,3 +432,42 @@ describe('addresses export: the 5,000-row cap counts exported rows, not open cas
     expect(dataLines(csv)).toHaveLength(5000)
   })
 })
+
+// Under tier=all and tier=bounced the address does not decide whether a guard is exported (only the notices and the name do), so a guard past the cap needs
+// no address read: the lookup used to cover the whole walk block (1,000 guards) before the cap check threw the surplus away, reading up to ~1,000 private
+// addresses for nothing. The extra matching guard still has to be seen, because it is what marks the file truncated.
+describe('addresses export: the address read stops at the cap', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resolvedFilters.pastGate = true
+    resolvedFilters.queries = []
+    resolvedFilters.ceilingHit = false
+    resolvedFilters.pii = new Map()
+    resolvedFilters.piiAsks = []
+    h.getAdminAccess.mockResolvedValue({ isAdmin: true })
+    h.canViewSection.mockReturnValue(true)
+  })
+
+  afterEach(() => {
+    resolvedFilters.pastGate = false
+  })
+
+  it('tier=all with 6,000 matching guards reads addresses for the first 5,000 only, and the file still says it is truncated', async () => {
+    seedOpenCases(6000)
+    const csv = await (await callAddresses('?tier=all')).text()
+    const asked = resolvedFilters.piiAsks.flat()
+    expect(asked).toEqual(Array.from({ length: 5000 }, (_, i) => `emp-${i}`))
+    expect(csv).toContain('# Export limited to first 5000 rows')
+    expect(dataLines(csv)).toHaveLength(5000)
+  })
+
+  it('tier=bounced counts only bounced guards against the cap: addresses are read for the first 5,000 bounced guards, none for the others', async () => {
+    const bounced = Array.from({ length: 6000 }, (_, i) => i).filter((i) => i % 10 !== 0)
+    seedOpenCases(6600, bounced)
+    const csv = await (await callAddresses('?tier=bounced')).text()
+    const asked = resolvedFilters.piiAsks.flat()
+    expect(asked).toEqual(bounced.slice(0, 5000).map((i) => `emp-${i}`))
+    expect(csv).toContain('# Export limited to first 5000 rows')
+    expect(dataLines(csv)).toHaveLength(5000)
+  })
+})

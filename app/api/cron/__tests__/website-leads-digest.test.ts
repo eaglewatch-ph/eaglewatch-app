@@ -74,6 +74,14 @@ describe('website-leads-digest cadence release', () => {
     await run()
     expect(h.release).toHaveBeenCalledTimes(1)
   })
+  // Failure caught: one funnel's digest went out and the other was held; releasing the slot let the next run send the delivered funnel's digest a second time inside the cadence window.
+  it('one funnel delivered and the other held (no recipients): the cursor stays, but the cadence claim is kept', async () => {
+    h.audience.mockResolvedValueOnce(['a@x.ph']).mockResolvedValueOnce(null)
+    const res = await run()
+    expect(res).toMatchObject({ advanced: false })
+    expect(h.sendEmail).toHaveBeenCalledTimes(1)
+    expect(h.release).not.toHaveBeenCalled()
+  })
   // Failure caught: releasing after a delivered digest would let the next run send a second digest inside the cadence window.
   it('every funnel delivered: the cursor advances and the cadence claim is kept', async () => {
     const res = await run()

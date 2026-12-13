@@ -180,10 +180,11 @@ export const GET = withCronHealth(websiteLeadsDigest, async (sb) => {
   const advance = outcomes.every((o) => o === 'empty' || o === 'sent')
   if (advance) {
     await sb.from('app_settings').upsert({ key: LAST_KEY, value: now.toISOString() }, { onConflict: 'key' })
-  } else {
-    // The run holds the window cursor (a funnel with no recipients, over the fan-out cap, with every send unsuccessful, or with a read error): the
-    // cadence claim taken by the gate above must not be burned too, or the next run reads 'cadence_held' (recorded ok) while nothing was sent
-    // (#2382). Once for the run: both funnels share this kind. A no-op when no cadence is set.
+  } else if (!outcomes.includes('sent')) {
+    // The run holds the window cursor and NO funnel delivered (a funnel with no recipients, over the fan-out cap, with every send unsuccessful, or with a
+    // read error): the cadence claim taken by the gate above must not be burned too, or the next run reads 'cadence_held' (recorded ok) while nothing was
+    // sent (#2382). Once for the run: both funnels share this kind. A no-op when no cadence is set. When one funnel did deliver, the slot stays claimed:
+    // releasing it would let the next run send that funnel's digest again inside the cadence window.
     await releaseDigestCadence('admin', 'website.leads_digest')
   }
 

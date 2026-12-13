@@ -1,5 +1,5 @@
 import { isPermanentOutStatus, type EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
-import { isDifferentPerson } from './code-name-mismatch'
+import { hasGivenNameEvidence, isDifferentPerson } from './code-name-mismatch'
 import type { Doc201EmployeeLite, Doc201MatchOutcome } from './match'
 import type { Doc201ParsedRow, Doc201StatusDisagreement } from './types'
 
@@ -24,6 +24,13 @@ export function hrExitStatusKey(fileStatus: string | null | undefined): Inactive
   return HR_EXIT_STATUSES.get(key) ?? null
 }
 
+/** A later own row replaces the kept one unless the kept one is an exit row and the
+ *  later row is neither an exit row nor shows the guard's given name: a different
+ *  person who only shares the surname must not hide the guard's exit. */
+function replacesKeptRow(prev: Doc201ParsedRow, row: Doc201ParsedRow, appFullName: string): boolean {
+  return !hrExitStatusKey(prev.fileStatus) || !!hrExitStatusKey(row.fileStatus) || hasGivenNameEvidence(row.name, appFullName)
+}
+
 /** Guards HR's file says have left, whom the app still has active. Only REPORTS
  *  it: no status is changed, nothing is gated (matching is untouched, invariant
  *  #16). Every matched row is considered, not just the kept row per guard: with
@@ -35,7 +42,12 @@ export function hrExitStatusKey(fileStatus: string | null | undefined): Inactive
  *  name passes), so the table shows the app's name for the admin to confirm.
  *
  *  Of a guard's own rows the LATEST one (highest rowIndex, the one the import
- *  keeps) decides: "Resigned" followed by "On Duty" is not flagged.
+ *  keeps) decides: "Resigned" followed by "On Duty" is not flagged. One exception:
+ *  a later non-exit row only overrides an earlier exit row when it also looks like
+ *  the same person by GIVEN name (`hasGivenNameEvidence`: same word, one letter
+ *  off, initials, or swapped order), so a different person with the same surname
+ *  and code cannot hide the guard's exit. When the name cannot be judged it
+ *  overrides, as before.
  *
  *  `outcomes[i]` is `matchRow(rows[i])`. One entry per guard, sorted by code,
  *  numerically; code-less entries last. */
@@ -52,7 +64,7 @@ export function findStatusDisagreements(
     if (!emp || isPermanentOutStatus(emp.status)) return
     if (isDifferentPerson(row.name, emp.fullName)) return
     const prev = latestByEmployee.get(o.employeeId)
-    if (!prev || prev.rowIndex < row.rowIndex) latestByEmployee.set(o.employeeId, row)
+    if (!prev || (prev.rowIndex < row.rowIndex && replacesKeptRow(prev, row, emp.fullName))) latestByEmployee.set(o.employeeId, row)
   })
   const out: Doc201StatusDisagreement[] = []
   for (const [employeeId, row] of latestByEmployee) {

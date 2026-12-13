@@ -2,9 +2,10 @@
 import { describe, it, expect, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
+const m = vi.hoisted(() => ({ rpc: vi.fn() }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ rpc: m.rpc }) }))
 
-import { claimClashesForReport, type OpenClaimClash } from '../claim-clashes'
+import { claimClashesForReport, loadOpenClaimClashes, type OpenClaimClash } from '../claim-clashes'
 
 const row = (over: Partial<OpenClaimClash>): OpenClaimClash => ({
   id: 'c1', rowKind: 'open', guardId: 'g1', guardName: 'Guard', workDate: '2026-12-01',
@@ -38,5 +39,47 @@ describe('claimClashesForReport', () => {
     expect(claimClashesForReport([kept], 'dC', '2026-12-01').map(c => c.id)).toEqual(['kept'])
     const open = row({ id: 'open', cellDetachmentId: 'dC' })
     expect(claimClashesForReport([open], 'dC', '2026-12-01')).toEqual([])
+  })
+})
+
+// The RPC is read through PostgREST, which returns at most 1,000 rows per request.
+describe('loadOpenClaimClashes', () => {
+  const rpcRow = (n: number) => ({ id: `id-${String(n).padStart(5, '0')}`, row_kind: 'open', guard_id: 'g', work_date: '2026-12-01',
+    holder_detachment_id: 'dA', attempt_detachment_id: 'dB', attempted_via: 'submit', last_attempt_at: '2026-12-01T10:00:00Z', version: 1 })
+  // A fake PostgREST: the RPC's rows (already ordered by first_attempt_at, id) sliced by .range(), 1,000 at most per request.
+  const server = (total: number, calls: Array<[number, number]>) => {
+    m.rpc.mockImplementation(() => {
+      const q: any = {
+        order: () => q,
+        range: async (from: number, to: number) => {
+          calls.push([from, to])
+          const n = Math.max(0, Math.min(to, total - 1, from + 999) - from + 1)
+          return { data: Array.from({ length: n }, (_, i) => rpcRow(from + i)), error: null, status: 200 }
+        },
+        then: (ok: (v: unknown) => void) => ok({ data: Array.from({ length: Math.min(total, 1000) }, (_, i) => rpcRow(i)), error: null, status: 200 }),
+      }
+      return q
+    })
+  }
+
+  // FAILS IF the loader reads the RPC once: with 2,300 open clashes only the first 1,000 (the oldest) come back and a newer report's own
+  // clash never shows its banner or reaches the resolver.
+  it('returns every row when the list is longer than one 1,000-row response', async () => {
+    const calls: Array<[number, number]> = []
+    server(2300, calls)
+    const res = await loadOpenClaimClashes()
+    expect(res.failed).toBe(false)
+    expect(res.clashes).toHaveLength(2300)
+    expect(res.clashes[2299].id).toBe('id-02299')
+    expect(new Set(res.clashes.map((c) => c.id)).size).toBe(2300)
+    expect(calls).toEqual([[0, 999], [1000, 1999], [2000, 2999]])
+  })
+
+  it('an admin without Manhour view (42501) gets an empty list and no error banner', async () => {
+    m.rpc.mockImplementation(() => {
+      const q: any = { order: () => q, range: async () => ({ data: null, error: { code: '42501', message: 'not allowed' }, status: 403 }) }
+      return q
+    })
+    expect(await loadOpenClaimClashes()).toEqual({ clashes: [], failed: false })
   })
 })

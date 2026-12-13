@@ -26,11 +26,12 @@ vi.mock('@/app/dashboard/admin/human-resources/employees/account-picker-read', (
 
 const formProps = vi.fn()
 vi.mock('@/app/dashboard/admin/human-resources/employees/new/EmployeeForm', () => ({
-  default: (p: Record<string, unknown>) => { formProps(p); return <div data-testid="form" /> },
+  default: (p: Record<string, unknown>) => { formProps(p); return p.withheld ? null : <div data-testid="form" /> },
 }))
 
+const APP_ID = '3f2b8c1e-5d4a-4b6f-9a7e-1c2d3e4f5a6b'
 const APPLICATION = {
-  id: 'app-1', full_name: 'Synthetic Applicant', mobile: '09170000000',
+  id: APP_ID, full_name: 'Synthetic Applicant', mobile: '09170000000',
   position: 'Security Guard', license_no: 'LIC-TEST-1', experience: null,
 }
 let applicationResult: { data: unknown; error: unknown }
@@ -60,19 +61,30 @@ describe('Create Employee page prefill from a website application', () => {
   // Failure: dropping the guard leaves the form editable while the application read has failed, so details typed into it are lost on Retry.
   it('a failed application read shows the retry alert and no form; the next successful read renders the form with the application defaults', async () => {
     applicationResult = { data: null, error: { message: 'boom' } }
-    render(await NewEmployeePage({ searchParams: Promise.resolve({ from_application: 'app-1' }) }))
+    render(await NewEmployeePage({ searchParams: Promise.resolve({ from_application: APP_ID }) }))
     expect(screen.getByText(/Couldn't load the application details/)).toBeTruthy()
     expect(screen.queryByTestId('form')).toBeNull()
-    expect(formProps).not.toHaveBeenCalled()
+    expect(formProps.mock.calls[0][0]).toMatchObject({ withheld: true })
     cleanup()
 
     applicationResult = { data: APPLICATION, error: null }
-    render(await NewEmployeePage({ searchParams: Promise.resolve({ from_application: 'app-1' }) }))
+    render(await NewEmployeePage({ searchParams: Promise.resolve({ from_application: APP_ID }) }))
     expect(screen.queryByText(/Couldn't load the application details/)).toBeNull()
     expect(screen.getByTestId('form')).toBeTruthy()
-    expect(formProps.mock.calls[0][0]).toMatchObject({
-      fromApplicationId: 'app-1',
+    expect(formProps.mock.lastCall?.[0]).toMatchObject({
+      withheld: false,
+      fromApplicationId: APP_ID,
       defaultValues: { first_name: 'Synthetic', middle_name: '', last_name: 'Applicant', suffix: '', contact_number: '09170000000', position: 'Security Guard' },
     })
+  })
+
+  // Failure caught (R4-F1): a hand-edited or truncated link made PostgREST reject the uuid, which read as a failed application and offered a
+  // Retry that can never succeed; the plain form is the right page.
+  it('treats a malformed from_application as no application: plain form, no alert, no read', async () => {
+    applicationResult = { data: null, error: { message: 'invalid input syntax for type uuid' } }
+    render(await NewEmployeePage({ searchParams: Promise.resolve({ from_application: 'abc' }) }))
+    expect(screen.queryByText(/Couldn't load the application details/)).toBeNull()
+    expect(screen.getByTestId('form')).toBeTruthy()
+    expect(formProps.mock.calls[0][0]).toMatchObject({ withheld: false, fromApplicationId: undefined, defaultValues: undefined })
   })
 })

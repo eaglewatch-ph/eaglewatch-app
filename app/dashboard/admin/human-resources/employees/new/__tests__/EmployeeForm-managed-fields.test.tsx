@@ -467,6 +467,36 @@ describe('EmployeeForm failed picker reads', () => {
     expect(screen.getByText(/Couldn't load the account list/)).toBeTruthy()
     expect(screen.getByText(/Couldn't load the detachment list/)).toBeTruthy()
   })
+
+  // Failure caught (R4-B2): the alerts sat inside the assignment fieldset, so a read-only admin got a natively disabled Retry.
+  it('keeps each Retry outside the disabled fieldsets, so a read-only admin can use it', () => {
+    renderForm({ canEdit: false, loadFailures: ['accounts', 'detachments'] })
+    const retries = screen.getAllByRole('button', { name: 'Retry' }) as HTMLButtonElement[]
+    expect(retries).toHaveLength(2)
+    for (const r of retries) {
+      expect(r.closest('fieldset[disabled]')).toBeNull()
+      expect(r.matches(':disabled')).toBe(false)
+    }
+  })
+})
+
+// Failure caught (R4-B1): the Create page re-renders (a picker's Retry refreshes it) with the application read failed; the form, once
+// shown, was unmounted and everything typed was lost.
+describe('EmployeeForm withheld latch', () => {
+  it('renders nothing while withheld, mounts when allowed, and keeps what was typed when withheld again', () => {
+    const props = {
+      action: vi.fn().mockResolvedValue({}), detachments: [], userId: 'u1', now: 0, canEdit: true,
+      cityOptions, cityPerms: perms, cityDegraded: false, religionOptions, religionPerms: perms, religionDegraded: false,
+    }
+    const { container, rerender } = render(<EmployeeForm {...props} withheld />)
+    expect(container.querySelector('form')).toBeNull()
+    rerender(<EmployeeForm {...props} withheld={false} />)
+    const form = container.querySelector('form') as HTMLFormElement
+    fireEvent.change(proxyOf(form, 'first_name'), { target: { value: 'Typed' } })
+    rerender(<EmployeeForm {...props} withheld />)
+    expect(container.querySelector('form')).toBe(form)
+    expect(proxyOf(form, 'first_name').value).toBe('Typed')
+  })
 })
 
 // Failure caught: a save error naming one field (guard code in use) showed only as a banner at the top of whichever tab was open,

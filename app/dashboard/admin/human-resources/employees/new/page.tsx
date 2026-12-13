@@ -12,6 +12,7 @@ import { getRequestNow } from '@/lib/datetime/request-now'
 import { loadOptionListOrEmpty } from '@/lib/option-lists/load'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { isUuid } from '@/lib/uuid'
 import { readAccountPicker, availableAccounts } from '../account-picker-read'
 
 export const metadata = { title: 'New Employee' }
@@ -51,11 +52,13 @@ export default async function NewEmployeePage({
   let applicationReadFailed = false
   let appDefaults: Partial<Employee> | undefined
   let bannerProps: { licenseNo: string | null; experience: string | null; dupe: { id: string; full_name: string } | null; dupeRehired: boolean } | null = null
-  if (fromApplication) {
+  // A malformed link (not a uuid) is no application: the read would fail for good and offer a Retry that can never succeed.
+  const applicationId = fromApplication && isUuid(fromApplication) ? fromApplication : undefined
+  if (applicationId) {
     const { data: app, error: appError } = await (supabase as any)
       .from('website_applications')
       .select('id, full_name, mobile, position, license_no, experience')
-      .eq('id', fromApplication)
+      .eq('id', applicationId)
       .maybeSingle()
     if (appError) applicationReadFailed = true
     if (app) {
@@ -93,9 +96,10 @@ export default async function NewEmployeePage({
 
       {applicationReadFailed && <div className="mb-4"><LoadFailedAlert what="the application details" /></div>}
       {bannerProps && <ApplicationPrefillBanner {...bannerProps} />}
-      {/* The form's fields are uncontrolled (defaultValue), so it is withheld while the application read has failed: nothing can be
-          typed and then lost, and the retry that loads the application renders it with the defaults. */}
-      {!applicationReadFailed && <EmployeeForm
+      {/* The form's fields are uncontrolled (defaultValue), so it is withheld until the application has been read: nothing can be typed
+          and then lost, and the retry that loads the application renders it with the defaults. Once shown it stays (see `withheld`). */}
+      <EmployeeForm
+        withheld={applicationReadFailed}
         action={createEmployee}
         detachments={detachments ?? []}
         profiles={availableProfiles}
@@ -103,7 +107,7 @@ export default async function NewEmployeePage({
         submitLabel="Create employee"
         userId={user!.id}
         defaultValues={appDefaults}
-        fromApplicationId={fromApplication}
+        fromApplicationId={applicationId}
         canEdit={canEditHr}
         now={getRequestNow()}
         cityOptions={city.options}
@@ -112,7 +116,7 @@ export default async function NewEmployeePage({
         religionOptions={religion.options}
         religionPerms={religion.perms}
         religionDegraded={religion.degraded}
-      />}
+      />
     </div>
   )
 }

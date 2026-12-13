@@ -91,6 +91,8 @@ interface EmployeeFormProps {
   loadFailures?: Array<'detachments' | 'accounts'>
   profiles?: { id: string; email: string; full_name: string | null }[]
   defaultValues?: Partial<Employee>
+  /** Create page only: hold the form back (render nothing) until it has first been allowed. Once shown it stays mounted, so a later re-render that withholds it again cannot discard what was typed. */
+  withheld?: boolean
   submitLabel?: string
   userId: string
   /** Edit mode only: metadata for the employee's currently-linked accounts. */
@@ -236,7 +238,15 @@ function homePinStatus(latitude: unknown, precision: unknown): { text: string; c
   }
 }
 
-export default function EmployeeForm({
+/** Latches `withheld`: the body mounts the first time it is allowed (so its state starts from the right defaults) and never unmounts. */
+export default function EmployeeForm(props: EmployeeFormProps) {
+  const [shown, setShown] = useState(!props.withheld)
+  if (!props.withheld && !shown) setShown(true)
+  if (props.withheld && !shown) return null
+  return <EmployeeFormBody {...props} />
+}
+
+function EmployeeFormBody({
   priorEmploymentPanel,
   action,
   detachments,
@@ -425,7 +435,13 @@ export default function EmployeeForm({
     const text = fieldError(field)
     return text ? <p id={FIELD_ID[field] + '-error'} className="mt-1 text-sm text-danger-fg">{text}</p> : null
   }
-  const accountsAlert = loadFailures.includes('accounts') ? <div className="mb-2"><LoadFailedAlert what="the account list" /></div> : null
+  // Outside the disabled fieldsets: a disabled fieldset would also disable the Retry button for a read-only admin.
+  const pickerLoadAlerts = (
+    <>
+      {!isEditMode && loadFailures.includes('detachments') && <div className="mb-2"><LoadFailedAlert what="the detachment list" /></div>}
+      {loadFailures.includes('accounts') && <div className="mb-2"><LoadFailedAlert what="the account list" /></div>}
+    </>
+  )
 
   return (
     <>
@@ -752,6 +768,7 @@ export default function EmployeeForm({
         <SectionHeader title="Assignment Details" open={assignmentOpen} onToggle={() => setAssignmentOpen(!assignmentOpen)} />
 
         <div className={`mt-4 max-w-2xl ${assignmentOpen ? 'flex flex-col gap-4' : 'hidden'}`}>
+          {pickerLoadAlerts}
           {/* `contents` so the wrapper disables every control without altering
               layout. The submit button below is disabled individually rather
               than folded into this fieldset — it sits beside the Prev button,
@@ -787,7 +804,6 @@ export default function EmployeeForm({
               </FormRow>
             ) : (
               <FormRow label="Assign to detachment" htmlFor="employee-detachment">
-                {loadFailures.includes('detachments') && <div className="mb-2"><LoadFailedAlert what="the detachment list" /></div>}
                 <input type="hidden" name="detachment_id" value={detachmentId} />
                 <SearchableSelect
                   id="employee-detachment"
@@ -870,7 +886,6 @@ export default function EmployeeForm({
 
             {isEditMode ? (
               <FormRow label="Sign-in accounts">
-                {accountsAlert}
                 <input type="hidden" name="links_version" value={linksVersion} />
                 <LinkedAccountsManager
                   primaryUserId={primaryUserId}
@@ -919,7 +934,6 @@ export default function EmployeeForm({
               </FormRow>
             ) : (
               <FormRow label="Sign-in accounts">
-                {accountsAlert}
                 <div className="space-y-3">
                   <div className="flex flex-col gap-2">
                     {emails.map((value, i) => (

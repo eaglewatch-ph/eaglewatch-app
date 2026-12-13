@@ -395,6 +395,10 @@ describe('hasGivenNameEvidence', () => {
     ['Kilo, Bo', 'Kilo, Kai K.', false],
     ['Kai Kilo', 'Kilo, Kai K.', true], // no comma, two tokens match
     ['Bo Kilo', 'Kilo, Kai K.', false],
+    ['K. Kilo', 'Kilo, Kai K.', true], // no comma: surname + initial of a given word
+    ['B. Kilo', 'Kilo, Kai K.', false],
+    ['Bo De Kilo', 'De Kilo, Kai', false], // two surname words match, no given word
+    ['Kai De Kilo', 'De Kilo, Kai', true],
     ['Kilo', 'Kilo, Kai K.', false], // no comma, only the surname matches
   ])('%s vs %s -> %s', (file, app, expected) => {
     expect(hasGivenNameEvidence(file, app)).toBe(expected)

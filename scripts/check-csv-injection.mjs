@@ -10,14 +10,18 @@
 // Two grep-grade rules (no AST), tuned for near-zero false positives:
 //   RULE A — a file outside lib/csv.ts contains the quote-doubling fingerprint
 //            `replace(/"/g, '""')` of a hand-rolled CSV escaper.
-//   RULE B — a file emits CSV (a `text/csv` MIME or `csvResponse(`) AND builds
-//            rows inline (`.join(',')`) yet imports none of the shared escapers.
+//   RULE B — a file emits CSV (a `text/csv` MIME or `csvResponse(`) AND a
+//            `.join(',')` row-join site is not routed through a shared escaper.
+//            Checked PER SITE (enclosing top-level function + the same-file
+//            helpers it references), so one correct export cannot cover a
+//            second hand-rolled one in the same file.
 //
 // EXEMPT:
 //   • lib/csv.ts — the canonical home of the escaper (the one allowed
 //     `replace(/"/g, '""')`).
 //   • Tests (`__tests__/`, `*.test.*`, `*.spec.*`) and e2e/.
-//   • A line carrying `// csv-ok: <reason>` (escape hatch; reason required).
+//   • A site carrying `// csv-ok: <reason>` on its line or in the comment block
+//     directly above it (escape hatch; reason required; per site, not per file).
 //
 // XLSX exports (ExcelJS) use neither `text/csv` nor the quote-doubling
 // fingerprint, so they are not flagged. (XLSX formula injection is a separate,

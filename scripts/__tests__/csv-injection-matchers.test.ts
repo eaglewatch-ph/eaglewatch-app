@@ -128,14 +128,14 @@ describe('SHARED_IMPORT_RE — comment/string blindness (fixed via blankComments
 
   it('blankCommentsAndStrings hides a comment-only mention from RULE B', () => {
     const src = `
-      // csv-ok: already escaped via escapeCsvCell in workforce-export.ts
       export function download(csv: string) {
         const blob = new Blob([csv], { type: 'text/csv' })
+        // csv-ok: already escaped via escapeCsvCell in workforce-export.ts
         return [rowA, rowB].join(',')
       }
     `
     // The comment mentions escapeCsvCell, but there is no real import — and
-    // the file-scoped csv-ok marker (with a reason) still exempts it, so no
+    // the per-site csv-ok marker (with a reason) still exempts the join, so no
     // violation either way. The point pinned here is that the NAME MENTION
     // ALONE does not count: prove it by checking the blanked text directly.
     expect(SHARED_IMPORT_RE.test(blankCommentsAndStrings(src))).toBe(false)
@@ -289,5 +289,130 @@ describe('RULE A across lines — the wrapped escaper', () => {
   it('does NOT let a marker on an unrelated earlier statement leak', () => {
     const src = `// csv-ok: a different export entirely\nconst other = 1\n\n${wrapped}`
     expect(hits('app/x.ts', src).map((x) => x.rule)).toEqual(['A'])
+  })
+})
+
+describe('RULE B — evaluated per .join(\',\') site, not once per file', () => {
+  const GOOD = `
+export function goodCsv(rows: Row[]) {
+  return rows.map((r) => [r.a, r.b].map(escapeCsvCell).join(',')).join('\\n')
+}
+`
+  const BAD = `
+export function badCsv(rows: Row[]) {
+  return rows.map((r) => [r.a, r.b].join(',')).join('\\n')
+}
+`
+  const HEAD = `import { escapeCsvCell } from '@/lib/csv'\nconst T = 'text/csv'\n`
+
+  it('a correct export no longer silences a second hand-rolled export in the same file', () => {
+    // Catches: one escapeCsvCell import anywhere in the file hiding an
+    // unescaped `.join(',')` CSV export beside it.
+    const v = hits('app/x/route.ts', HEAD + GOOD + BAD)
+    expect(v.map((x: any) => x.rule)).toEqual(['B'])
+    expect(v[0].text).toContain("[r.a, r.b].join(',')")
+    expect(v[0].line).toBe((HEAD + GOOD + BAD).split('\n').findIndex((l) => l.includes('[r.a, r.b].join')) + 1)
+  })
+
+  it('the escaped site on its own stays clean', () => {
+    expect(rules('app/x/route.ts', HEAD + GOOD)).toEqual([])
+  })
+
+  it('a site routed through a same-file helper that escapes is clean, including helper-of-helper', () => {
+    const src = HEAD + `
+function cell(v: string) { return escapeCsvCell(v) }
+function line(r: Row) { return [r.a, r.b].map(cell).join(',') }
+export function csvOut(rows: Row[]) { return rows.map(line).join('\\n') }
+`
+    expect(rules('app/x/route.ts', src)).toEqual([])
+  })
+
+  it('a helper that never reaches an escaper does not make its callers clean', () => {
+    const src = HEAD + `
+function line(r: Row) { return [r.a, r.b].join(',') }
+export function csvOut(rows: Row[]) { return rows.map(line).join('\\n') }
+`
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+  })
+
+  it('a csv-ok marker covers only its own site, not the whole file', () => {
+    // Catches: a marker beside one export (or any comment mentioning it)
+    // opting out every join in the file.
+    const marked = `
+export function setKey(ids: string[]) {
+  // csv-ok: id set-equality key, not a CSV row
+  return ids.join(',')
+}
+`
+    const src = `const T = 'text/csv'\n` + marked + BAD
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+    expect(hits('app/x/route.ts', src)[0].text).toContain("[r.a, r.b].join(',')")
+    expect(rules('app/x/route.ts', `const T = 'text/csv'\n` + marked)).toEqual([])
+  })
+
+  it('a trailing csv-ok on the site line opts that site out', () => {
+    const src = `const T = 'text/csv'\nexport const k = (ids: string[]) => ids.join(',') // csv-ok: id key, not CSV\n`
+    expect(rules('app/x/route.ts', src)).toEqual([])
+  })
+
+  it('a trailing csv-ok on a CODE line does not exempt the next statement', () => {
+    // Catches: `const key = ids.join(',') // csv-ok: ...` followed directly by an
+    // unescaped row join passing because the marker above it was read as covering it.
+    const src = `const T = 'text/csv'\nexport function f(ids: string[], cells: string[]) {\n  const key = ids.join(',') // csv-ok: id key, not CSV\n  const row = cells.join(',')\n  return key + row\n}\n`
+    const v = hits('app/x/route.ts', src)
+    expect(v.map((x: any) => x.rule)).toEqual(['B'])
+    expect(v[0].text).toContain('cells.join')
+  })
+
+  it('a live join inside a template-literal interpolation is still a site', () => {
+    // Catches: blanking the whole template (interpolation included) hiding
+    // `${cells.join(',')}` from the per-site check — a fail-open vs the old file-wide rule.
+    const src = `const T = 'text/csv'\nexport function f(cells: string[]) {\n  const row = \`\${cells.join(',')}\\n\`\n  return row\n}\n`
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+  })
+
+  it('a string literal right after return/case/else does not hide a live join', () => {
+    // Catches: `return 'https://x/' + cells.join(',')` read as a line comment from
+    // the URL's `//`, and `return 'Total,' + nums.join(',')` swallowed by a fake string.
+    const url = `const T = 'text/csv'\nexport function f(cells: string[]) {\n  return 'https://x/' + cells.join(',')\n}\n`
+    expect(rules('app/x/route.ts', url)).toEqual(['B'])
+    const total = `const T = 'text/csv'\nexport function f(nums: string[]) {\n  return 'Total,' + nums.join(',')\n}\n`
+    expect(rules('app/x/route.ts', total)).toEqual(['B'])
+  })
+
+  it('a quote inside a regex literal does not blank the join that follows', () => {
+    // Catches: the `"` in `/[",\\n]/` opening a fake string that runs to the end of
+    // the file, so the hand-rolled writer's join below it is never reported.
+    const src = `const T = 'text/csv'\nfunction needsQuoting(v: string) { return /[",\\n]/.test(v) }\nexport function rowsToCsv(rows: string[][]) {\n  return rows.map((r) => r.join(',')).join('\\n')\n}\n`
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+    expect(blankCommentsAndStrings(src)).toContain('r.join(')
+  })
+
+  it('a join(\',\') inside a comment is not a site; inside a string it is (fail closed)', () => {
+    // Changed premise: liveness no longer depends on string scanning, so a join
+    // quoted in a string literal now counts as a site (a false positive fixed with
+    // a reasoned csv-ok), instead of being blanked away.
+    const comment = `const T = 'text/csv'\n// docs: rows.join(',') is wrong\n/*\n * also rows.join(',')\n */\n`
+    expect(rules('app/x/route.ts', comment)).toEqual([])
+    const str = `const T = 'text/csv'\nexport const m = "a.join(',')"\n`
+    expect(rules('app/x/route.ts', str)).toEqual(['B'])
+  })
+
+  it('a /* line inside a multi-line template literal does not mark later joins dead', () => {
+    // Catches: a raw `/* not a comment` line inside a template opening a fake block
+    // range that covers the live row join below it.
+    const src = `const T = 'text/csv'\nexport const NOTE = \`\n/* not a comment\n\`\nexport function rowsToCsv(rows: string[][]) {\n  return rows.map((r) => r.join(',')).join('\\n')\n}\n`
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+  })
+
+  it('JSX prose with / or a quote before a live join never hides it', () => {
+    // Catches: `in`/`of` or `>` before a `/` opening a fake regex (or a quote a fake
+    // string) that blanks the live join after it.
+    const td = `const T = 'text/csv'\nexport const A = () => <td>Clock in / out {rows.join(',')} per day/night</td>\n`
+    expect(rules('app/x/route.tsx', td)).toEqual(['B'])
+    const btn = `const T = 'text/csv'\nexport const B = () => <p><b>Export</b> / <button>{cells.join(',')}</button></p>\n`
+    expect(rules('app/x/route.tsx', btn)).toEqual(['B'])
+    const quote = `const T = 'text/csv'\nexport const C = () => <p>Most of 'em: {cells.join(',')}</p>\n`
+    expect(rules('app/x/route.tsx', quote)).toEqual(['B'])
   })
 })

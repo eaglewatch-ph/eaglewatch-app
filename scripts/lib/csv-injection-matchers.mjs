@@ -24,6 +24,14 @@
 //     Checked against the tree: all 3 existing markers already carry a reason,
 //     so this is a pure tightening — zero real-file impact.
 //
+//   * RULE B's "has an escaper" test was ONE file-wide boolean (any shared-escaper
+//     name anywhere in the file, any `csv-ok:` anywhere in the file), so one
+//     correct export silenced a second, hand-rolled `.join(',')` export in the
+//     same file. Fixed: RULE B now runs per `.join(',')` site, scoped to the
+//     enclosing top-level function plus the same-file helpers it references
+//     (resolved to a fixpoint), and the `csv-ok:` opt-out is per site (the
+//     site's line, or the comment block directly above it).
+//
 // The file-discovery loop (`git ls-files`), file reading, reporting and
 // `process.exit` stay in the guard script.
 
@@ -97,17 +105,14 @@ function optedOutNear(lines, line) {
   if (hasOptOutOnLine(lines[line - 1] ?? '')) return true
   for (let k = line - 2; k >= 0; k--) {
     const t = (lines[k] ?? '').trim()
-    if (hasOptOutOnLine(t)) return true
-    if (t === '' || t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')) continue
+    // A line above counts only when it is comment-only: a trailing marker on a
+    // CODE line belongs to that statement and must not exempt the next one.
+    const commentOnly = t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')
+    if (commentOnly && hasOptOutOnLine(t)) return true
+    if (t === '' || commentOnly) continue
     break
   }
   return false
-}
-
-/** Does `csv-ok: <reason>` appear anywhere in the file? (RULE B scope — the
- *  marker sits near the CSV-emitting call, not necessarily on its own line.) */
-function hasOptOutInFile(text) {
-  return OPT_OUT.test(text)
 }
 
 /**
@@ -146,14 +151,31 @@ function opensString(src, i) {
   let k = i - 1
   while (k >= 0 && /\s/.test(src[k])) k--
   if (k < 0) return true
-  return '=(,[{:?+&|;>!*'.includes(src[k])
+  if ('=(,[{:?+&|;>!*'.includes(src[k])) return true
+  // An expression keyword ends in a letter, but an expression starts right after
+  // it: `return 'https://x/' + cells.join(',')`.
+  const word = /\w+$/.exec(src.slice(Math.max(0, k - 10), k + 1))
+  return word !== null && EXPR_KEYWORDS.has(word[0])
 }
+
+// Opening a string too eagerly (JSX prose after `in`/`of`) only blanks code, which
+// can make Rule B stricter, never looser; opening one too late would leave an
+// escaper NAME inside a string visible as code. So over-matching here is the safe side.
+const EXPR_KEYWORDS = new Set([
+  'return', 'case', 'typeof', 'else', 'throw', 'yield', 'await', 'default',
+  'in', 'of', 'void', 'delete', 'new',
+])
 
 /**
  * Blank out `//` and `/* … *\/` comments AND the contents of real string /
  * template literals (JSX prose apostrophes left untouched via `opensString`),
  * preserving every byte offset and newline — so `SHARED_IMPORT_RE` only ever
  * sees code, never prose or a quoted example.
+ *
+ * It is used ONLY to look for shared-escaper names (and same-file helper
+ * references). Whether a `.join(',')` site is live never depends on it: a
+ * misread quote or slash can only hide an escaper name (a false positive), never
+ * a join. See `joinIsLive`.
  *
  * String-aware for the same reason `stripComments` in `tap-target-matchers.mjs`
  * is: a naive scan for `/*`/`//` in raw bytes would misfire on either inside a
@@ -166,50 +188,161 @@ function opensString(src, i) {
  */
 function blankCommentsAndStrings(src) {
   const out = src.split('')
-  let i = 0
-  while (i < src.length) {
-    const c = src[i]
-    if ((c === '"' || c === "'" || c === '`') && opensString(src, i)) {
-      const quote = c
-      out[i] = ' '
-      let k = i + 1
-      while (k < src.length) {
-        if (src[k] === '\\') {
+  // Blank from `i`; when `inInterp`, stop after the `}` that closes a template
+  // `${ … }` and return the index after it. Interpolation expressions stay CODE
+  // (strings/comments inside them are still blanked): a live `${cells.join(',')}`
+  // must remain visible to the Rule B check.
+  const scan = (start, inInterp) => {
+    let i = start
+    let depth = 0
+    while (i < src.length) {
+      const c = src[i]
+      if (inInterp) {
+        if (c === '{') depth++
+        else if (c === '}') {
+          if (depth === 0) {
+            out[i] = ' '
+            return i + 1
+          }
+          depth--
+        }
+      }
+      if ((c === '"' || c === "'" || c === '`') && opensString(src, i)) {
+        const quote = c
+        out[i] = ' '
+        let k = i + 1
+        while (k < src.length) {
+          if (src[k] === '\\') {
+            if (out[k] !== '\n') out[k] = ' '
+            k++
+            if (k < src.length && out[k] !== '\n') out[k] = ' '
+            k++
+            continue
+          }
+          if (quote === '`' && src[k] === '$' && src[k + 1] === '{') {
+            out[k] = ' '
+            out[k + 1] = ' '
+            k = scan(k + 2, true)
+            continue
+          }
+          if (src[k] === quote) {
+            out[k] = ' '
+            k++
+            break
+          }
+          // '…' and "…" cannot span lines: one misread quote must never blank
+          // past its own line.
+          if (quote !== '`' && src[k] === '\n') break
           if (out[k] !== '\n') out[k] = ' '
           k++
-          if (k < src.length && out[k] !== '\n') out[k] = ' '
-          k++
-          continue
         }
-        if (src[k] === quote) {
+        i = k
+        continue
+      }
+      const two = src.slice(i, i + 2)
+      if (two === '/*') {
+        const end = src.indexOf('*/', i + 2)
+        const stop = end === -1 ? src.length : end + 2
+        for (let k = i; k < stop; k++) if (out[k] !== '\n') out[k] = ' '
+        i = stop
+      } else if (two === '//') {
+        let k = i
+        while (k < src.length && src[k] !== '\n') {
           out[k] = ' '
           k++
+        }
+        i = k
+      } else {
+        i++
+      }
+    }
+    return i
+  }
+  scan(0, false)
+  return out.join('')
+}
+
+/** Column-0 line that starts a new top-level declaration (or comment/import). */
+const UNIT_START_RE = /^(?:export\s|const\s|let\s|var\s|function\s|async\s|class\s|type\s|interface\s|import\s|enum\s|declare\s|abstract\s|['"]use )/
+const UNIT_NAME_RE = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+(\w+)/
+
+/**
+ * Split source into top-level units: one per column-0 declaration,
+ * running up to the next one. Comments directly above a declaration belong to
+ * the previous unit's tail, which is harmless — they are blanked already.
+ * Returns `[{ name, start, end }]` as 0-based line indexes (end exclusive);
+ * lines before the first declaration form an unnamed leading unit.
+ */
+function topLevelUnits(blankedLines) {
+  const units = []
+  let cur = { name: null, start: 0 }
+  for (let i = 0; i < blankedLines.length; i++) {
+    if (!UNIT_START_RE.test(blankedLines[i])) continue
+    if (i > cur.start) units.push({ ...cur, end: i })
+    cur = { name: UNIT_NAME_RE.exec(blankedLines[i])?.[1] ?? null, start: i }
+  }
+  units.push({ ...cur, end: blankedLines.length })
+  return units
+}
+
+/**
+ * Which top-level units route through a shared escaper? A unit does if its
+ * code names one directly, or references another same-file unit that does —
+ * resolved to a fixpoint, so a helper-of-a-helper counts.
+ */
+function escapingUnits(units, blankedLines) {
+  const texts = units.map((u) => blankedLines.slice(u.start, u.end).join('\n'))
+  const escaping = new Set()
+  units.forEach((_, i) => { if (SHARED_IMPORT_RE.test(texts[i])) escaping.add(i) })
+  const named = units.map((u, i) => [u.name, i]).filter(([n]) => n)
+  for (let changed = true; changed; ) {
+    changed = false
+    for (let i = 0; i < units.length; i++) {
+      if (escaping.has(i)) continue
+      for (const [name, j] of named) {
+        if (j === i || !escaping.has(j)) continue
+        if (new RegExp(`\\b${name}\\b`).test(texts[i])) {
+          escaping.add(i)
+          changed = true
           break
         }
-        if (out[k] !== '\n') out[k] = ' '
-        k++
       }
-      i = k
-      continue
-    }
-    const two = src.slice(i, i + 2)
-    if (two === '/*') {
-      const end = src.indexOf('*/', i + 2)
-      const stop = end === -1 ? src.length : end + 2
-      for (let k = i; k < stop; k++) if (out[k] !== '\n') out[k] = ' '
-      i = stop
-    } else if (two === '//') {
-      let k = i
-      while (k < src.length && src[k] !== '\n') {
-        out[k] = ' '
-        k++
-      }
-      i = k
-    } else {
-      i++
     }
   }
-  return out.join('')
+  return escaping
+}
+
+/** Ranges [start, end) of `/* … *\/` blocks that open at the start of a line. */
+function blockCommentRanges(text) {
+  const ranges = []
+  const re = /^[ \t]*\/\*/gm
+  let at = 0
+  for (let m; (m = re.exec(text)); ) {
+    if (m.index < at) continue
+    const close = text.indexOf('*/', m.index + m[0].length)
+    at = close === -1 ? text.length : close + 2
+    ranges.push([m.index, at])
+  }
+  return ranges
+}
+
+/**
+ * Is the `.join(',')` at `index` live code? Decided WITHOUT string or regex
+ * scanning, fail-closed: it is dead only when its line, up to the join, starts
+ * (after whitespace) with `//`, or the join lies inside a `/* … *\/` block that
+ * opens at the start of a line AND its own line starts with `*` or `/*`.
+ * Anything else — JSX prose, a join inside a string, a trailing comment — counts as live, so a wrong guess can only add a
+ * false positive (fixed with a reasoned per-site `csv-ok:`), never hide a join.
+ */
+function joinIsLive(text, index, ranges) {
+  const lineStart = text.lastIndexOf('\n', index - 1) + 1
+  const before = text.slice(lineStart, index)
+  if (/^[ \t]*\/\//.test(before)) return false
+  // A raw `/*` line can sit inside a multi-line template literal, so being in a
+  // block range is not enough: the join's own line must also look like a comment
+  // line (`*` or `/*` first), else it stays live.
+  const inBlock = ranges.some(([from, to]) => index >= from && index < to)
+  return !(inBlock && /^[ \t]*\/?\*/.test(before))
 }
 
 /**
@@ -219,17 +352,21 @@ function blankCommentsAndStrings(src) {
  *
  * RULE A — a hand-rolled quote-doubling escaper (skipped for the canonical
  *          file, and per-LINE `csv-ok:` opts a line out).
- * RULE B — emits CSV + builds rows inline via a literal `.join(',')` AND
- *          imports none of the shared escapers (checked against
- *          comment/string-blanked text) — opted out by a `csv-ok:` marker
- *          ANYWHERE in the file, matching the original whole-file scope.
+ * RULE B — the file emits CSV (a `text/csv` MIME or `csvResponse(`) and a
+ *          literal `.join(',')` row-join site is not routed through a shared
+ *          escaper. Evaluated PER SITE: the enclosing top-level function (or a
+ *          same-file helper it references, to a fixpoint) must name a shared
+ *          escaper, checked against comment/string-blanked text. A site is
+ *          opted out by `csv-ok: <reason>` on its own line or in the comment
+ *          block directly above it; a marker elsewhere in the file does not
+ *          cover it.
  */
 function analyzeSource(filePath, text) {
   const violations = []
   if (isCanonicalFile(filePath)) return violations
 
   const lines = text.split('\n')
-  const importsShared = SHARED_IMPORT_RE.test(blankCommentsAndStrings(text))
+  const blanked = blankCommentsAndStrings(text)
 
   // RULE A
   //
@@ -264,10 +401,22 @@ function analyzeSource(filePath, text) {
   }
 
   // RULE B
-  if (!importsShared && CSV_OUTPUT_RE.test(text) && ROW_JOIN_RE.test(text)) {
-    if (!hasOptOutInFile(text)) {
-      const idx = lines.findIndex((l) => CSV_OUTPUT_RE.test(l))
-      violations.push({ path: filePath, line: idx + 1, rule: 'B', text: lines[idx].trim() })
+  if (CSV_OUTPUT_RE.test(text)) {
+    const blankedLines = blanked.split('\n')
+    // Unit boundaries come from the RAW lines: a misread quote must not merge a
+    // declaration into the unit above it (that could lend it an escaper).
+    const units = topLevelUnits(lines)
+    const escaping = escapingUnits(units, blankedLines)
+    const comments = blockCommentRanges(text)
+    const ruleB = new RegExp(ROW_JOIN_RE.source, 'g')
+    let b
+    while ((b = ruleB.exec(text)) !== null) {
+      if (!joinIsLive(text, b.index, comments)) continue
+      const line = text.slice(0, b.index).split('\n').length
+      const unit = units.findIndex((u) => line - 1 >= u.start && line - 1 < u.end)
+      if (unit !== -1 && escaping.has(unit)) continue
+      if (optedOutNear(lines, line)) continue
+      violations.push({ path: filePath, line, rule: 'B', text: (lines[line - 1] ?? '').trim() })
     }
   }
 
@@ -282,7 +431,6 @@ export {
   ROW_JOIN_RE,
   OPT_OUT,
   hasOptOutOnLine,
-  hasOptOutInFile,
   isCanonicalFile,
   opensString,
   blankCommentsAndStrings,

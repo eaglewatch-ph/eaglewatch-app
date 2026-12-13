@@ -1038,10 +1038,7 @@ select is(pg_temp.stamp(444, pg_temp.cl(null, 'authenticated')), 'untrusted:unno
 select is(pg_temp.stamp(445, pg_temp.cl('a8a8a8a8-0000-4000-8000-0000000000a2', 'service_role')), 'untrusted:unnoted', 'stamp (R4-1): a service-role session that names the restricted admin is that admin, untrusted');
 select is(pg_temp.stamp(446, pg_temp.cl('a8a8a8a8-0000-4000-8000-0000000000a1', 'service_role')), 'deployment_editor:unnoted', 'stamp (R4-1): a service-role session that names the editor is the editor');
 select is(pg_temp.stamp(447, pg_temp.cl(null, 'service_role'), 'a8a8a8a8-0000-4000-8000-0000000000a2'), 'untrusted:unnoted', 'stamp (the mcdo_set_uir_store shape): service_role claims without a sub plus the legacy claim.sub naming the restricted admin is that admin');
--- (the pre-existing audit trigger trg_employees_status_audit also reads auth.uid() and refuses a non-uuid sub, so it is switched off for this one write: the record trigger itself must not block it)
-alter table public.employees disable trigger trg_employees_status_audit;
 select is(pg_temp.stamp(448, pg_temp.cl('not-a-uuid')), 'untrusted:unnoted', 'stamp: a non-uuid sub is untrusted');
-alter table public.employees enable trigger trg_employees_status_audit;
 select is((select e.status from public.employees e where e.id = pg_temp.g(448)), 'swap_day_off', 'a malformed sub does not make the record trigger block the status write');
 
 -- ---- the record writer ----------------------------------------------------------------------------------------------------------------------------------

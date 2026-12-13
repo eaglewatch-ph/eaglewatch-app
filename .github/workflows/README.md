@@ -1549,7 +1549,7 @@ ways), not a bigger heap. The report line is now `tsc (TS 7): peak RSS N MB,
 MemAvailable at start N MB, estimated headroom N MB` (a warning below 1,500 MB;
 an estimate, not a pass verdict). A temporary nightly parity sample ran TS 5.9
 on the same commit after a green TS 7 run; two samples completed clean (2026-12-12,
-and 2026-12-13 in run 49079416117), so it was removed in #116.
+and 2026-12-13 in run 49079416117), so it was removed in #117 (issue #116).
 
 The step runs `tsc --diagnostics` and hands the output to
 `scripts/tsc-memory-report.mjs`, so **every run's job summary shows

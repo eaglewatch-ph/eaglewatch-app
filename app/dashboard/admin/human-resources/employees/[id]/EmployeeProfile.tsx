@@ -455,7 +455,7 @@ function Doc201StatusValue({ row }: { row: Doc201FactRow }) {
   if (s?.status !== 'rejected') return base
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      {base} <StatusChip tone="warning" icon="attention">Rejected</StatusChip>
+      {base} <StatusChip tone="danger">Rejected</StatusChip>
     </span>
   )
 }
@@ -480,7 +480,7 @@ function Doc201Badge({ rows }: { rows: Doc201FactRow[] }) {
         </StatusChip>
       )}
       {pending > 0 && <StatusChip tone="info" className="whitespace-nowrap">{pending} awaiting</StatusChip>}
-      {rejected > 0 && <StatusChip tone="warning" icon="attention" className="whitespace-nowrap">{rejected} rejected</StatusChip>}
+      {rejected > 0 && <StatusChip tone="danger" className="whitespace-nowrap">{rejected} rejected</StatusChip>}
     </span>
   )
 }

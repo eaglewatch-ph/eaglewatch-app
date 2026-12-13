@@ -24,6 +24,14 @@
 //     Checked against the tree: all 3 existing markers already carry a reason,
 //     so this is a pure tightening — zero real-file impact.
 //
+//   * RULE B's "has an escaper" test was ONE file-wide boolean (any shared-escaper
+//     name anywhere in the file, any `csv-ok:` anywhere in the file), so one
+//     correct export silenced a second, hand-rolled `.join(',')` export in the
+//     same file. Fixed: RULE B now runs per `.join(',')` site, scoped to the
+//     enclosing top-level function plus the same-file helpers it references
+//     (resolved to a fixpoint), and the `csv-ok:` opt-out is per site (the
+//     site's line, or the comment block directly above it).
+//
 // The file-discovery loop (`git ls-files`), file reading, reporting and
 // `process.exit` stay in the guard script.
 
@@ -102,12 +110,6 @@ function optedOutNear(lines, line) {
     break
   }
   return false
-}
-
-/** Does `csv-ok: <reason>` appear anywhere in the file? (RULE B scope — the
- *  marker sits near the CSV-emitting call, not necessarily on its own line.) */
-function hasOptOutInFile(text) {
-  return OPT_OUT.test(text)
 }
 
 /**
@@ -212,6 +214,56 @@ function blankCommentsAndStrings(src) {
   return out.join('')
 }
 
+/** Column-0 line that starts a new top-level declaration (or comment/import). */
+const UNIT_START_RE = /^(?:export\s|const\s|let\s|var\s|function\s|async\s|class\s|type\s|interface\s|import\s|enum\s|declare\s|abstract\s|['"]use )/
+const UNIT_NAME_RE = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+(\w+)/
+
+/**
+ * Split blanked source into top-level units: one per column-0 declaration,
+ * running up to the next one. Comments directly above a declaration belong to
+ * the previous unit's tail, which is harmless — they are blanked already.
+ * Returns `[{ name, start, end }]` as 0-based line indexes (end exclusive);
+ * lines before the first declaration form an unnamed leading unit.
+ */
+function topLevelUnits(blankedLines) {
+  const units = []
+  let cur = { name: null, start: 0 }
+  for (let i = 0; i < blankedLines.length; i++) {
+    if (!UNIT_START_RE.test(blankedLines[i])) continue
+    if (i > cur.start) units.push({ ...cur, end: i })
+    cur = { name: UNIT_NAME_RE.exec(blankedLines[i])?.[1] ?? null, start: i }
+  }
+  units.push({ ...cur, end: blankedLines.length })
+  return units
+}
+
+/**
+ * Which top-level units route through a shared escaper? A unit does if its
+ * code names one directly, or references another same-file unit that does —
+ * resolved to a fixpoint, so a helper-of-a-helper counts.
+ */
+function escapingUnits(units, blankedLines) {
+  const texts = units.map((u) => blankedLines.slice(u.start, u.end).join('\n'))
+  const escaping = new Set()
+  units.forEach((_, i) => { if (SHARED_IMPORT_RE.test(texts[i])) escaping.add(i) })
+  const named = units.map((u, i) => [u.name, i]).filter(([n]) => n)
+  for (let changed = true; changed; ) {
+    changed = false
+    for (let i = 0; i < units.length; i++) {
+      if (escaping.has(i)) continue
+      for (const [name, j] of named) {
+        if (j === i || !escaping.has(j)) continue
+        if (new RegExp(`\\b${name}\\b`).test(texts[i])) {
+          escaping.add(i)
+          changed = true
+          break
+        }
+      }
+    }
+  }
+  return escaping
+}
+
 /**
  * Run both rules against one file's already-read text. Pure — no fs, no
  * process. Returns the same violation shape the guard reports:
@@ -219,17 +271,21 @@ function blankCommentsAndStrings(src) {
  *
  * RULE A — a hand-rolled quote-doubling escaper (skipped for the canonical
  *          file, and per-LINE `csv-ok:` opts a line out).
- * RULE B — emits CSV + builds rows inline via a literal `.join(',')` AND
- *          imports none of the shared escapers (checked against
- *          comment/string-blanked text) — opted out by a `csv-ok:` marker
- *          ANYWHERE in the file, matching the original whole-file scope.
+ * RULE B — the file emits CSV (a `text/csv` MIME or `csvResponse(`) and a
+ *          literal `.join(',')` row-join site is not routed through a shared
+ *          escaper. Evaluated PER SITE: the enclosing top-level function (or a
+ *          same-file helper it references, to a fixpoint) must name a shared
+ *          escaper, checked against comment/string-blanked text. A site is
+ *          opted out by `csv-ok: <reason>` on its own line or in the comment
+ *          block directly above it; a marker elsewhere in the file does not
+ *          cover it.
  */
 function analyzeSource(filePath, text) {
   const violations = []
   if (isCanonicalFile(filePath)) return violations
 
   const lines = text.split('\n')
-  const importsShared = SHARED_IMPORT_RE.test(blankCommentsAndStrings(text))
+  const blanked = blankCommentsAndStrings(text)
 
   // RULE A
   //
@@ -264,10 +320,20 @@ function analyzeSource(filePath, text) {
   }
 
   // RULE B
-  if (!importsShared && CSV_OUTPUT_RE.test(text) && ROW_JOIN_RE.test(text)) {
-    if (!hasOptOutInFile(text)) {
-      const idx = lines.findIndex((l) => CSV_OUTPUT_RE.test(l))
-      violations.push({ path: filePath, line: idx + 1, rule: 'B', text: lines[idx].trim() })
+  if (CSV_OUTPUT_RE.test(text)) {
+    const blankedLines = blanked.split('\n')
+    const units = topLevelUnits(blankedLines)
+    const escaping = escapingUnits(units, blankedLines)
+    const ruleB = new RegExp(ROW_JOIN_RE.source, 'g')
+    let b
+    while ((b = ruleB.exec(text)) !== null) {
+      // A `.join(',')` inside a comment or string is blanked to spaces there.
+      if (!/^\.join\(\s*\)/.test(blanked.slice(b.index, b.index + b[0].length))) continue
+      const line = text.slice(0, b.index).split('\n').length
+      const unit = units.findIndex((u) => line - 1 >= u.start && line - 1 < u.end)
+      if (unit !== -1 && escaping.has(unit)) continue
+      if (optedOutNear(lines, line)) continue
+      violations.push({ path: filePath, line, rule: 'B', text: (lines[line - 1] ?? '').trim() })
     }
   }
 
@@ -282,7 +348,6 @@ export {
   ROW_JOIN_RE,
   OPT_OUT,
   hasOptOutOnLine,
-  hasOptOutInFile,
   isCanonicalFile,
   opensString,
   blankCommentsAndStrings,

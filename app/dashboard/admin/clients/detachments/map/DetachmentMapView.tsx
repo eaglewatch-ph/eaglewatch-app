@@ -349,7 +349,7 @@ export function DetachmentMapView({
         { permWindowDays, borrowedAtHost },
       )
       if ('error' in result) return
-      // csv-ok: downloads a server-action-produced CSV (already escaped via escapeCsvCell in workforce-export.ts); no inline CSV build here
+      // Downloads a server-action-produced CSV (already escaped via escapeCsvCell in workforce-export.ts); no inline CSV build here
       const blob = new Blob([result.csv], { type: 'text/csv;charset=utf-8' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -372,7 +372,7 @@ export function DetachmentMapView({
     try {
       const result = await exportCriticallyShortCsv(serializedFilter)
       if ('error' in result) return
-      // csv-ok: downloads a server-action-produced CSV (already escaped via escapeCsvCell in critically-short-export.ts); no inline CSV build here
+      // Downloads a server-action-produced CSV (already escaped via escapeCsvCell in critically-short-export.ts); no inline CSV build here
       const blob = new Blob([result.csv], { type: 'text/csv;charset=utf-8' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -462,8 +462,8 @@ export function DetachmentMapView({
           // If still equal to the initial prop-seeded set, switch to the definitive
           // access-based set. Otherwise respect what the user toggled.
           const propPermitted = permittedCategories(troubleAccessProp)
-          const prevArr = [...prev].sort().join(',')
-          const propArr = [...propPermitted].sort().join(',')
+          const prevArr = [...prev].sort().join(',') // csv-ok: set-equality key for category ids, not a CSV row
+          const propArr = [...propPermitted].sort().join(',') // csv-ok: set-equality key for category ids, not a CSV row
           return prevArr === propArr ? new Set(permitted) : prev
         })
       })
@@ -830,7 +830,7 @@ export function DetachmentMapView({
     try {
       const result = await exportHeatTopSitesCsv(serializedFilter, heatMetric, metricRequiresRange(heatMetric) ? heatRange : undefined)
       if ('error' in result) return
-      // csv-ok: downloads a server-action-produced CSV (already escaped via escapeCsvCell in heat-export.ts); no inline CSV build here
+      // Downloads a server-action-produced CSV (already escaped via escapeCsvCell in heat-export.ts); no inline CSV build here
       const blob = new Blob([result.csv], { type: 'text/csv;charset=utf-8' })
       const url = URL.createObjectURL(blob); const a = document.createElement('a')
       a.href = url; a.download = result.filename; document.body.appendChild(a); a.click()

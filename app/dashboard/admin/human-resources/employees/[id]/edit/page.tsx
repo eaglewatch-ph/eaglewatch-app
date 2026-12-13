@@ -17,6 +17,8 @@ import { employeeNameForTitle } from '@/lib/page-titles'
 import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import { getRequestNow } from '@/lib/datetime/request-now'
 import { loadOptionListOrEmpty } from '@/lib/option-lists/load'
+import { PageHeading } from '@/components/ui/page-heading'
+import { readAccountPicker, availableAccounts } from '../../account-picker-read'
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -160,8 +162,7 @@ export default async function EditEmployeePage({
     dependents,
     user,
     adminAccess,
-    { data: profiles },
-    { data: linkedRows },
+    accounts,
     city,
     religion,
     lastEdit,
@@ -170,8 +171,7 @@ export default async function EditEmployeePage({
     employeeRead.then(loadEmployeeDependents),
     getAuthUser(),
     getAdminAccess(),
-    supabase.from('profiles').select('id, email, full_name').order('email'),
-    supabase.from('employees').select('user_id, linked_user_ids').or('user_id.not.is.null,linked_user_ids.neq.{}'),
+    readAccountPicker(supabase),
     loadOptionListOrEmpty('city'),
     loadOptionListOrEmpty('religion'),
     loadLastEdit(id),
@@ -199,15 +199,9 @@ export default async function EditEmployeePage({
 
   // Item 4: exclude accounts already linked to ANY OTHER employee, as primary
   // OR alias (so an alias can't be double-linked). Keep this employee's own.
-  const linkedIds = new Set<string>()
-  for (const r of (linkedRows ?? []) as Array<{ user_id: string | null; linked_user_ids: string[] | null }>) {
-    if (r.user_id && !ownIds.has(r.user_id)) linkedIds.add(r.user_id)
-    for (const a of r.linked_user_ids ?? []) {
-      if (a && !ownIds.has(a)) linkedIds.add(a)
-    }
-  }
-  const availableProfiles = ((profiles ?? []) as Array<{ id: string; email: string; full_name: string | null }>)
-    .filter((p) => !linkedIds.has(p.id))
+  const availableProfiles = availableAccounts(accounts.profiles, accounts.linkedRows, ownIds)
+  // A failed account read is told apart from an empty list: the form shows "Couldn't load the account list" above the picker.
+  const loadFailures: Array<'accounts'> = accounts.failed ? ['accounts'] : []
 
   const { detachments, linkedProfiles, activityRows, priorRows } = dependents
   const activityByUid = new Map<string, string>()
@@ -227,24 +221,20 @@ export default async function EditEmployeePage({
   return (
     <div className="p-6 max-w-4xl">
       <BreadcrumbName value={id} label={emp.full_name} />
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Edit Employee</h1>
-          {lastEdit && (
-            <p className="mt-1 text-xs text-muted-foreground">
-              <LastEditedLine lastEdit={lastEdit} />
-            </p>
-          )}
-        </div>
-        {canEditHr && <DeleteButton action={deleteEmployee.bind(null, id)} />}
-      </div>
+      <PageHeading
+        className="mb-6"
+        title="Edit employee"
+        caption={lastEdit ? <LastEditedLine lastEdit={lastEdit} /> : undefined}
+        secondary={canEditHr ? <DeleteButton action={deleteEmployee.bind(null, id)} name={emp.full_name} /> : undefined}
+      />
 
       <EmployeeForm
         action={updateEmployee.bind(null, id)}
         detachments={detachments}
         profiles={availableProfiles}
+        loadFailures={loadFailures}
         defaultValues={emp}
-        submitLabel="Save Changes"
+        submitLabel="Save changes"
         userId={user!.id}
         linkedMeta={linkedMeta}
         now={now}

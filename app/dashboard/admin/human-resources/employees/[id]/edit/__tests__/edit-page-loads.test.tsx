@@ -56,6 +56,9 @@ const CURRENT_DETACHMENT = { id: 'd-current', name: 'Closed Post', status: 'term
 
 let employeeResult: { data: unknown; error: unknown }
 let heldProfilesList: Promise<unknown> | null
+// A read error for the full account list (profiles) or the linked-employees list: the page must say so, not show an empty picker.
+let profilesListError: { message: string } | null
+let linkedRowsError: { message: string } | null
 const calls: string[] = []
 const detachmentEq: Array<[string, unknown]> = []
 
@@ -66,7 +69,9 @@ function builder(table: string) {
   for (const m of ['select', 'or', 'is', 'not']) c[m] = () => c
   c.neq = (col: string, v: unknown) => { state.neq.push([col, v]); return c }
   c.eq = (col: string, v: unknown) => { state.eq.push([col, v]); if (table === 'detachments') detachmentEq.push([col, v]); return c }
-  c.order = (col: string) => { state.order = col; return c }
+  // The first .order is the caller's own (email); fetchAllRows then appends its id tiebreak and pages with .range().
+  c.order = (col: string) => { state.order = state.order ?? col; return c }
+  c.range = () => c
   c.in = (col: string) => { state.inCol = col; if (table === 'profiles') calls.push('profiles.in'); return c }
   c.maybeSingle = () => { state.single = true; return c }
   c.then = (resolve: (r: unknown) => unknown, reject?: (e: unknown) => unknown) => {
@@ -78,11 +83,11 @@ function builder(table: string) {
       result = Promise.resolve({ data: state.single ? (rows[0] ?? null) : rows, error: null })
     } else if (table === 'profiles' && state.order === 'email') {
       calls.push('profiles.list')
-      result = heldProfilesList ?? Promise.resolve({ data: [], error: null })
+      result = heldProfilesList ?? Promise.resolve({ data: [], error: profilesListError })
     } else if (table === 'profiles') {
       result = Promise.resolve({ data: [{ id: 'u-own', email: 'own+synthetic@example.test', full_name: 'Own', last_seen_at: null }], error: null })
     } else {
-      result = Promise.resolve({ data: [], error: null })
+      result = Promise.resolve({ data: [], error: table === 'employees' ? linkedRowsError : null })
     }
     return result.then(resolve, reject)
   }
@@ -115,6 +120,8 @@ describe('HR Edit Employee page reads', () => {
     hrViewer = false
     calls.length = 0; detachmentEq.length = 0
     heldProfilesList = null
+    profilesListError = null
+    linkedRowsError = null
     employeeResult = { data: EMPLOYEE, error: null }
   })
   afterEach(() => cleanup())
@@ -134,13 +141,32 @@ describe('HR Edit Employee page reads', () => {
     try {
       // The full list is still held, yet the employee-dependent reads must already be running.
       await waitFor(() => expect(calls).toContain('profiles.in'))
-      expect(calls).toContain('profiles.list')
+      // The list read starts a tick later than the .in read (fetchAllRows awaits the page), still while it is held.
+      await waitFor(() => expect(calls).toContain('profiles.list'))
       expect(listPriorEmployment).toHaveBeenCalledWith('e-1')
     } finally {
       release({ data: [], error: null })
     }
     render(await page)
     expect(formProps.mock.calls[0][0]).toMatchObject({ linkedMeta: [expect.objectContaining({ id: 'u-own' })] })
+  })
+
+  // Failure: a failed account read used to give an empty picker that looked like "no accounts to link"; a failed linked-employees read
+  // would offer accounts that are already linked to someone else.
+  it.each([
+    ['the account list', () => { profilesListError = { message: 'boom' } }],
+    ['the linked-employees list', () => { linkedRowsError = { message: 'boom' } }],
+  ])('a failed read of %s tells the form the accounts failed to load, never a silent empty picker', async (_label, fail) => {
+    fail()
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    render(await EditEmployeePage({ params: Promise.resolve({ id: 'e-1' }) }))
+    expect(formProps.mock.calls[0][0]).toMatchObject({ loadFailures: ['accounts'], profiles: [] })
+    err.mockRestore()
+  })
+
+  it('a clean read passes no load failures', async () => {
+    render(await EditEmployeePage({ params: Promise.resolve({ id: 'e-1' }) }))
+    expect(formProps.mock.calls[0][0]).toMatchObject({ loadFailures: [] })
   })
 
   it('a missing employee still 404s and runs no follow-up reads', async () => {

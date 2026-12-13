@@ -15,6 +15,9 @@ vi.mock('@/lib/option-lists/actions', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
+// LoadFailedAlert's Retry re-reads the page through useSafeRefresh (a router); only its wording is under test here.
+vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => vi.fn() }))
+
 import EmployeeForm from '../EmployeeForm'
 import type { Employee } from '@/types/master-lists'
 
@@ -451,5 +454,37 @@ describe('EmployeeForm Previous Employment tab', () => {
     renderForm()
     expect(tabNames()).toEqual(['Personal Information', 'Address Information', 'Assignment Details'])
     expect(document.getElementById('panel-prior-employment')).toBeNull()
+  })
+})
+
+// Failure caught: a failed server read used to give an empty picker that reads as "nothing to pick".
+describe('EmployeeForm failed picker reads', () => {
+  it('shows "Couldn\'t load …" above the account and detachment pickers that failed, and nothing when all loaded', () => {
+    renderForm()
+    expect(screen.queryByText(/Couldn't load/)).toBeNull()
+    cleanup()
+    renderForm({ loadFailures: ['accounts', 'detachments'] })
+    expect(screen.getByText(/Couldn't load the account list/)).toBeTruthy()
+    expect(screen.getByText(/Couldn't load the detachment list/)).toBeTruthy()
+  })
+})
+
+// Failure caught: a save error naming one field (guard code in use) showed only as a banner at the top of whichever tab was open,
+// so the admin on the Assignment tab never saw which input to fix.
+describe('EmployeeForm field-bound save error', () => {
+  it('opens the field\'s tab, marks the input invalid and shows the sentence under it', async () => {
+    const text = 'Guard code "G-1" is already in use by another employee.'
+    const action = vi.fn().mockResolvedValue({ error: text, field: 'guard_code' })
+    const { form } = renderForm({ action, defaultValues: { id: 'e1', guard_code: 'G-1', position: 'Security Guard' } as Partial<Employee> })
+    fireEvent.click(screen.getByRole('tab', { name: 'Assignment Details' }))
+    expect(document.getElementById('panel-personal')!.classList.contains('hidden')).toBe(true)
+
+    fireEvent.submit(form)
+
+    const input = document.getElementById('employee-guard-code') as HTMLInputElement
+    await waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'))
+    expect(document.getElementById('panel-personal')!.classList.contains('hidden')).toBe(false)
+    const under = document.getElementById(input.getAttribute('aria-describedby')!)
+    expect(under?.textContent).toBe(text)
   })
 })

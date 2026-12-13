@@ -78,15 +78,18 @@ export async function deliverDisciplineNotice(admin: Admin, movementId: string, 
   // 2. send. A notice already in the inbox for this movement counts as delivered (the old app notified rows filed between the migration and this deploy; a stamp that errored leaves the same trace): stamp it, send nothing.
   let delivered = false
   let inInbox = false
+  let checked = false
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data, error } = await (admin as any).from('notifications').select('id').eq('kind', 'movement_discipline_case_filed').eq('related_movement_id', movementId).limit(1)
     if (error) console.error('[discipline-notice] inbox check failed', { op: 'inbox_check', code: codeOf(error) })
-    else inInbox = Array.isArray(data) && data.length > 0
+    else { checked = true; inInbox = Array.isArray(data) && data.length > 0 }
   } catch (e) {
     console.error('[discipline-notice] inbox check failed', { op: 'inbox_check', code: codeOf(e) })
   }
-  if (inInbox) {
+  if (!checked) {
+    // The check could not be read: sending now could repeat a notice that is already out, so the row stays owed and is retried (fail closed).
+  } else if (inInbox) {
     delivered = true
   } else if (!row.submitted_by) {
     console.error('[discipline-notice] row has no filer', { op: 'send' })   // the notice names the filer; nothing to send until the 24 h give-up

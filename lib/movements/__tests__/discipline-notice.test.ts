@@ -17,7 +17,7 @@ const ago = (ms: number) => new Date(NOW - ms).toISOString()
 const MIN = 60_000
 
 function makeDb(rows: Row[]) {
-  const fake = { rows, failStamp: false, failRead: false, inbox: [] as string[] }   // inbox: movement ids that already have a notifications row
+  const fake = { rows, failStamp: false, failRead: false, failInbox: false, inbox: [] as string[] }   // inbox: movement ids that already have a notifications row
   function builder() {
     let op = 'select'; let payload: Row = {}; let limit = Infinity
     const f: ((r: Row) => boolean)[] = []
@@ -57,7 +57,7 @@ function makeDb(rows: Row[]) {
     q.select = () => q
     q.eq = (c: string, v: unknown) => { if (c === 'related_movement_id') movementId = v; return q }
     q.limit = () => q
-    q.then = (resolve: (v: unknown) => void) => resolve({ data: fake.inbox.includes(movementId as string) ? [{ id: 'n1' }] : [], error: null })
+    q.then = (resolve: (v: unknown) => void) => resolve(fake.failInbox ? { data: null, error: { code: 'XX000' } } : { data: fake.inbox.includes(movementId as string) ? [{ id: 'n1' }] : [], error: null })
     return q
   }
   return { fake, admin: { from: (t: string) => {
@@ -129,6 +129,18 @@ describe('deliverDisciplineNotice', () => {
     expect(await deliverDisciplineNotice(admin, 'm1', opts)).toBe('sent')
     expect(send).not.toHaveBeenCalled()
     expect(fake.rows[0].discipline_notice_sent_at).toBe(new Date(NOW).toISOString())
+  })
+
+  // Catches an unreadable inbox reading as "no notice yet": the notice would be sent again when it may already be out.
+  it('an inbox check that errors sends nothing, releases the claim and keeps the row owed', async () => {
+    const { fake, admin } = makeDb([owed('m1')])
+    fake.failInbox = true
+    expect(await deliverDisciplineNotice(admin, 'm1', opts)).toBe('failed')
+    expect(send).not.toHaveBeenCalled()
+    expect(fake.rows[0].discipline_notice_sent_at).toBeNull()
+    expect(fake.rows[0].discipline_notice_claim).toBeNull()
+    fake.failInbox = false
+    expect(await deliverDisciplineNotice(admin, 'm1', opts)).toBe('sent')
   })
 
   // Catches a notice for a request that is not a discipline case (or already stamped, or another movement type) being sent.

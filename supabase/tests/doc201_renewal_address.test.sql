@@ -14,9 +14,10 @@
 --   F  doc201_file_renewal_with_address: NOT NULL DEFAULT columns breaking (status, timestamps), the unique-index SQLSTATEs the TS branches rely on
 --      changing, the promise CHECK no longer firing, a caller setting `status`, a parent row left without its address row.
 --   R  the same denials under REAL roles (set local role).
+--   U  audit_log keeping one address_decision history row per submission (a unique partial index).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(180);
+select plan(185);
 
 -- ---- fixtures, created as the privileged connection ------------------------------------------------------------------
 create function pg_temp.uid(n int) returns uuid language sql immutable as $$ select ('ad0a0000-0000-4000-b000-' || lpad(to_hex(n), 12, '0'))::uuid $$;
@@ -604,6 +605,21 @@ select is((select count(*) from u), 0::bigint, 'A8. DENY: a session role cannot 
 reset role;
 select ok((select claim_id is null and applied_claim_id = pg_temp.cid(1) from public.doc201_renewal_submissions where id = pg_temp.sid(8)),
   'A9. ... and the row is unchanged (claim consumed, this attempt''s applied id intact)');
+
+-- ---- U. one history row per address decision (20270215100000_audit_log_one_address_decision.sql) ---------------------------
+-- Failure this block catches: two near-simultaneous decision calls both write a history row for one decision (finishAddress' check-then-insert
+-- on audit_log lets both through). Rows are inserted as the privileged connection, as the service-role client does; the ids are synthetic text.
+select lives_ok($$ insert into public.audit_log (action, resource_type, resource_id) values ('doc201_renewal.address_decision', 'doc201_renewal_submissions', 'pgtap-ra-dec-a') $$,
+  'U1. ALLOW: the first address_decision row of a submission is written');
+select lives_ok($$ insert into public.audit_log (action, resource_type, resource_id) values ('doc201_renewal.approve', 'doc201_renewal_submissions', 'pgtap-ra-dec-a') $$,
+  'U2. ALLOW: another action on the same submission is not constrained');
+select lives_ok($$ insert into public.audit_log (action, resource_type, resource_id) values ('doc201_renewal.address_decision', 'doc201_renewal_submissions', 'pgtap-ra-dec-b') $$,
+  'U3. ALLOW: the decision row of a different submission is written');
+select throws_ok($$ insert into public.audit_log (action, resource_type, resource_id) values ('doc201_renewal.address_decision', 'doc201_renewal_submissions', 'pgtap-ra-dec-a') $$,
+  '23505', null, 'U4. DENY: a second address_decision row for the same submission is refused (unique_violation)');
+select ok(exists (select 1 from pg_indexes where schemaname = 'public' and tablename = 'audit_log' and indexname = 'audit_log_one_address_decision_uq'
+                   and indexdef like 'CREATE UNIQUE INDEX%' and indexdef like '%(resource_id)%' and indexdef like '%WHERE%doc201_renewal.address_decision%'),
+  'U5. audit_log_one_address_decision_uq exists, is UNIQUE on resource_id and partial to the address_decision action');
 
 select * from finish();
 rollback;

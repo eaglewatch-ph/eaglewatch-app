@@ -339,8 +339,9 @@ export async function finishAddress(
         }
       }
       // Recovery only: the same reviewer sending the same Apply from two tabs leaves the same stamp and address for either call, so the other
-      // call may already have logged this decision. One decision, one audit row: skip when the submission already has one. An unreadable
-      // check logs anyway (a missing audit row is worse than a duplicate one).
+      // call may already have logged this decision. One decision, one audit row: skip when the submission already has one (this avoids a refused
+      // insert in the sequential case). The database is what guarantees it: the unique index audit_log_one_address_decision_uq refuses a second row
+      // (23505) when two calls pass this check together. An unreadable check logs anyway (a missing audit row is worse than a refused duplicate).
       if (outcome === 'applied' || outcome === 'kept_old') {
         const { data: prior, error: priorErr } = await admin.from('audit_log').select('id')
           .eq('action', 'doc201_renewal.address_decision').eq('resource_id', submissionId).limit(1).maybeSingle()
@@ -356,6 +357,7 @@ export async function finishAddress(
     } catch { /* the pin is refreshed by the next geocode run; never fatal */ }
   }
   if ((outcome === 'applied' || outcome === 'kept_old') && !alreadyAudited) {
+    // One row per submission is enforced by audit_log_one_address_decision_uq: a concurrent second insert is refused (23505) and swallowed here.
     await logAuditEvent({
       action: 'doc201_renewal.address_decision', resourceType: 'doc201_renewal_submissions', resourceId: submissionId,
       metadata: { submissionId, employeeId, decision: outcome, scanChecked: plan.decision === 'applied' },

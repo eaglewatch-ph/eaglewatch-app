@@ -16,8 +16,6 @@ export const MSG_VISIT_PERIOD_LOCKED =
 export const MSG_VISIT_ALREADY_FILED = 'You already filed an inspection for this site at these times. Check your list before submitting again.'
 export const MSG_VISIT_EDIT_COLLIDES = 'Another inspection of this site at these times already exists for the same SA. Change the site or the times, or open the existing one.'
 export const MSG_FILING_CHECK_FAILED = 'Could not confirm whether this inspection was already saved. Please try again.'
-// Not retryable: the form ID (client_submission_id) of this filing is already used by a row this account did not file, so nothing of this filing saved.
-export const MSG_CLIENT_ID_USED = 'This report could not be saved because its form ID is already used by another filing. Open a new inspection form and file it again.'
 // Not retryable: the client row an SP inspection form files under is missing or renamed, which only an admin can fix.
 export const MSG_CLIENT_NOT_SET_UP = 'This inspection form is not set up for its client yet. Please contact an admin.'
 // The store posted does not belong to this form's client (or is not a single_post store). Fixed copy for the action check AND the store trigger's 23514.

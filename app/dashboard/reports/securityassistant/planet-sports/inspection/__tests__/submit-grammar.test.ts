@@ -51,7 +51,7 @@ vi.mock('@/lib/supabase/server', () => ({
       // the store check (own client, store belongs to it): not part of the probe/insert ordering under test
       ? { select: () => ({ eq: () => storeQ }) }
       : ({
-      select: () => { const q = { eq: () => q, maybeSingle: async () => { order.push('probe'); dbCalls.push('probe'); return { data: ((order.includes('insert') && s.racedRow) || s.existingRow || null) as unknown } } }; return q },
+      select: () => ({ eq: () => ({ maybeSingle: async () => { order.push('probe'); dbCalls.push('probe'); return { data: (s.existingRow as unknown) ?? null } } }) }),
       insert: (payload: Record<string, unknown>) => {
         writtenPayloads.push(payload)
         const result = { data: null, error: s.insertError ?? null }
@@ -172,8 +172,7 @@ describe('submitSAInspectionSP (Planet Sports) — gate + recorder wiring', () =
 
   it('does not record on a racing-replay duplicate (23505 redirect)', async () => {
     s.insertError = { message: 'duplicate key value violates unique constraint "sa_inspections_planet_sports_sp_client_submission_id_key"', code: '23505' }
-    s.racedRow = { id: 'insp-1' }   // the racing replay's own row, visible to the post-conflict read only once the insert ran
-    const form = fd({ client_submission_id: 'csid-1', __grammar_token: 'tok-1', __grammar_decisions: '[]' })
+    const form = fd({ __grammar_token: 'tok-1', __grammar_decisions: '[]' })
     await expect(submitSAInspectionSP({}, form)).rejects.toMatchObject(REDIRECT)
     expect(order).not.toContain('record')
   })

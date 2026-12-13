@@ -64,3 +64,4 @@ full record.
 - 2026-12-13 · #41 · DMC refused save keeps a shared PDF; AWOL Active export searches before the 5,000-row cut · risk high · rounds 4 · arbiter 4 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1307 runs (427 high)
 - 2026-12-13 · #107 · Critical Incidents: always-visible Preview email and a Nudge owner button · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 1328 runs (434 high)
 - 2026-12-13 · #74 · DMC: a refused save's PDF cleanup can no longer delete a file a new save uses · risk high · rounds 4 · arbiter 4 (opus 2) · awaiting-owner-merge · Codex 7d: 1331 runs (434 high)
+- 2026-12-13 · #120 · docs: storage claim entry says its migration is live; McDo guide names the refuse-link trigger · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1336 runs (435 high)

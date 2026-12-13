@@ -24,8 +24,8 @@ export default function PriorEmploymentCard({
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         {outsideYears >= OUTSIDE_YEARS_DISPLAY_MIN ? (
-          <p className="text-xs text-gray-600">
-            Counted outside experience: <strong className="text-gray-900">+{outsideYears.toFixed(1)} yrs</strong>
+          <p className="text-xs text-muted-foreground">
+            Counted outside experience: <strong className="text-foreground">+{outsideYears.toFixed(1)} yrs</strong>
           </p>
         ) : (
           <span />
@@ -33,7 +33,7 @@ export default function PriorEmploymentCard({
         {canEdit && (
           <Link
             href={`/dashboard/admin/human-resources/employees/${employeeId}/edit#prior-employment`}
-            className={cn('inline-flex items-center gap-1 text-xs text-blue-600 hover:underline', TAP_MD)}
+            className={cn('inline-flex items-center gap-1 text-xs text-link hover:underline', TAP_MD)}
           >
             <Pencil className="h-3 w-3" aria-hidden="true" />
             {rows.length > 0 ? 'Edit' : 'Add'}
@@ -42,17 +42,17 @@ export default function PriorEmploymentCard({
       </div>
 
       {rows.length === 0 ? (
-        <p className="text-sm text-gray-500">No previous employment on file.</p>
+        <p className="text-sm text-muted-foreground">No previous employment on file.</p>
       ) : (
         <ul className="space-y-2">
           {rows.map((r) => (
-            <li key={r.id} className="rounded border border-gray-200 p-3 text-sm">
+            <li key={r.id} className="rounded border p-3 text-sm">
               <PriorEmploymentRowView row={r} />
             </li>
           ))}
         </ul>
       )}
-      <p className="text-[11px] text-gray-400">
+      <p className="text-xs text-muted-foreground">
         Overlaps among these rows are merged; overlaps with Eagle Watch service are not clipped.
       </p>
     </div>

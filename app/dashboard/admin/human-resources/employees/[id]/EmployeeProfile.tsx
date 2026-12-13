@@ -7,10 +7,12 @@ import type { EmployeeStatus } from '@/types/master-lists'
 import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import EmployeeSearchBar from './EmployeeSearchBar'
 import NonConformingTagsTable, { type TagRow } from '@/app/dashboard/admin/non-conforming-tags/NonConformingTagsTable'
-import { StatusChip } from '@/components/ui/status-chip'
+import { StatusChip, type StatusTone } from '@/components/ui/status-chip'
 import { Panel } from '@/components/ui/panel'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import ResponsiveTable from '@/components/cards/responsive-table/ResponsiveTable'
+import type { RTColumn } from '@/components/cards/responsive-table/mapping'
 import { isOverdue } from '@/lib/non-conforming-tags'
 import { formatTravelClaim } from '@/lib/accessibility/travel-capture'
 // Type-only: the module is `server-only` (service-role reader) and `import type`
@@ -129,7 +131,7 @@ function SectionCard({ title, children, onEdit, action, badge, titleHref }: { ti
       title={
         <span className="inline-flex min-w-0 items-center gap-1.5">
           {titleHref ? (
-            <Link href={titleHref} className={cn(TAP_MD, 'inline-flex items-center hover:text-blue-600 hover:underline truncate')}>
+            <Link href={titleHref} className={cn(TAP_MD, 'inline-flex items-center min-w-0 break-words hover:text-link hover:underline')}>
               {title}
             </Link>
           ) : (
@@ -165,9 +167,7 @@ function DisciplineSummaryBadge({ counts }: { counts: DisciplineSummaryCounts })
     counts.offenses + counts.warnings + counts.disciplinaryRecords + counts.iasCases + counts.memorandums
   if (total === 0) return null
   return (
-    <span className="inline-flex items-center whitespace-nowrap rounded-full border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600">
-      {total} on file
-    </span>
+    <StatusChip tone="neutral" className="whitespace-nowrap">{total} on file</StatusChip>
   )
 }
 
@@ -176,45 +176,31 @@ function DisciplineSummaryBadge({ counts }: { counts: DisciplineSummaryCounts })
 function InfoRow({ label, value, href }: { label: string; value: React.ReactNode; href?: string }) {
   const body = (
     <>
-      <span className="text-gray-500 group-hover:text-gray-700">{label}</span>
-      <span className="text-gray-900 font-medium text-right">{value ?? '—'}</span>
+      <span className="text-muted-foreground group-hover:text-foreground">{label}</span>
+      <span className="min-w-0 break-words text-foreground font-medium text-right">{value ?? '—'}</span>
     </>
   )
   if (href) {
     return (
-      <Link href={href} className={cn(TAP_MD, 'group -mx-2 flex justify-between rounded px-2 py-1.5 text-sm hover:bg-gray-50')}>
+      <Link href={href} className={cn(TAP_MD, 'group -mx-2 flex justify-between gap-3 rounded px-2 py-1.5 text-sm hover:bg-muted')}>
         {body}
       </Link>
     )
   }
-  return <div className="flex justify-between py-1.5 text-sm">{body}</div>
+  return <div className="flex justify-between gap-3 py-1.5 text-sm">{body}</div>
 }
 
-function DataTable({ headers, rows }: { headers: string[]; rows: React.ReactNode[][] }) {
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-gray-200">
-            {headers.map((h) => (
-              <th key={h} className="text-left px-3 py-2 text-xs font-semibold text-gray-500 uppercase">{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-gray-50">
-          {rows.length > 0 ? rows.map((row, i) => (
-            <tr key={i}>
-              {row.map((cell, j) => (
-                <td key={j} className="px-3 py-2 text-gray-700">{cell}</td>
-              ))}
-            </tr>
-          )) : (
-            <tr><td colSpan={headers.length} className="px-3 py-4 text-center text-gray-400 text-xs">No records</td></tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-  )
+// A small table on the profile: a table from `md`, EWDS list cards on phones. `rows` is never empty here: callers show their own
+// EmptyState first, so a card without data never draws column headers over nothing.
+function ProfileTable<TRow>({ columns, rows, rowKey }: { columns: RTColumn<TRow>[]; rows: TRow[]; rowKey: (row: TRow) => string }) {
+  // ResponsiveTable's thead is uppercase; profile headers are sentence case (owner 2026-11-29), so every column opts out through thClassName.
+  const sentenceCase = columns.map((c) => ({ ...c, thClassName: cn('normal-case tracking-normal', c.thClassName) }))
+  return <ResponsiveTable columns={sentenceCase} rows={rows} rowKey={rowKey} cardVariant="list" stickyHeader={false} />
+}
+
+// A tab section whose data has no source in the app yet (no table behind it): visible, but it says so instead of "No records".
+function NotRecordedYet({ what }: { what: string }) {
+  return <EmptyState kind="nothing-yet" message={`${what} are not recorded in the app yet. Coming soon.`} />
 }
 
 // `todayISO` is server-computed (todayPHT()) and threaded down — reading
@@ -254,7 +240,7 @@ function formatDate(d: string | null): string {
 // not actionable. The empty state below is the part that was actually true.
 function AddressValue({ emp }: { emp: Emp }) {
   const text = [emp.street, emp.barangay, emp.city, emp.province].filter(Boolean).join(', ')
-  if (!text) return <span className="text-gray-400">No address on file</span>
+  if (!text) return <span className="text-muted-foreground">No address on file</span>
   return <>{text}</>
 }
 
@@ -271,7 +257,7 @@ function TravelTimeValue({ raw }: { raw: string | null }) {
     <>
       <span className="tabular-nums">{display}</span>
       {original && (
-        <span className="ml-1.5 text-xs font-normal text-gray-400">({original})</span>
+        <span className="ml-1.5 text-xs font-normal text-muted-foreground">({original})</span>
       )}
     </>
   )
@@ -307,40 +293,33 @@ function LastProfileUpdateCard({ empId, lastReport }: { empId: string; lastRepor
     <SectionCard title="Last Profile Update">
       {lastReport ? (
         <Link href={href} className={cn(TAP_MD, 'block hover:underline')}>
-          <p className="text-sm text-gray-700">
-            Last Updated — <span className="font-medium text-gray-900">{formatLastUpdate(lastReport.submitted_at)}</span>{' '}
-            <span className={`text-xs font-medium ${lastReport.had_changes ? 'text-blue-700' : 'text-gray-500'}`}>
+          <p className="text-sm text-foreground">
+            Last Updated — <span className="font-medium text-foreground">{formatLastUpdate(lastReport.submitted_at)}</span>{' '}
+            <span className={`text-xs font-medium ${lastReport.had_changes ? 'text-info-fg' : 'text-muted-foreground'}`}>
               ({lastReport.had_changes ? 'Confirmed Changes' : 'No Changes'})
             </span>
           </p>
-          <p className="text-xs text-blue-600 mt-1">View Accessibility Report history →</p>
+          <p className="text-xs text-link mt-1">View Accessibility Report history →</p>
         </Link>
       ) : (
         <Link href={href} className={cn(TAP_MD, 'block hover:underline')}>
-          <p className="text-sm text-gray-500">No Accessibility Reports submitted yet.</p>
-          <p className="text-xs text-blue-600 mt-1">View history →</p>
+          <p className="text-sm text-muted-foreground">No Accessibility Reports submitted yet.</p>
+          <p className="text-xs text-link mt-1">View history →</p>
         </Link>
       )}
     </SectionCard>
   )
 }
 
-const PROFILE_STATUS_STYLES: Record<string, { label: string; cls: string }> = {
-  active:   { label: 'Active',      cls: 'bg-green-100 text-green-800 border-green-200' },
-  pending:  { label: 'Pending',     cls: 'bg-amber-100 text-amber-800 border-amber-200' },
-  inactive: { label: 'Deactivated', cls: 'bg-red-100 text-red-700 border-red-200' },
+const PROFILE_STATUS_TONE: Record<string, { label: string; tone: StatusTone }> = {
+  active:   { label: 'Active',      tone: 'success' },
+  pending:  { label: 'Pending',     tone: 'warning' },
+  inactive: { label: 'Deactivated', tone: 'danger' },
 }
 
 function ProfileStatusPill({ status }: { status: string }) {
-  const s = PROFILE_STATUS_STYLES[status] ?? {
-    label: status.replace(/_/g, ' '),
-    cls: 'bg-gray-100 text-gray-700 border-gray-200',
-  }
-  return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${s.cls}`}>
-      {s.label}
-    </span>
-  )
+  const s = PROFILE_STATUS_TONE[status] ?? { label: status.replace(/_/g, ' '), tone: 'neutral' as const }
+  return <StatusChip tone={s.tone}>{s.label}</StatusChip>
 }
 
 // Per invariant #18 mergeAdminRoles() still adds the legacy 'admin' bit under every
@@ -372,47 +351,47 @@ function LinkedAccountsCard({
   return (
     <SectionCard title="Login Account(s)">
       {accounts.length === 0 ? (
-        <div className="text-sm text-gray-500">
+        <div className="text-sm text-muted-foreground">
           <p>No login account is linked to this employee yet.</p>
           {claimCandidates.length === 0 && (
             <Link
               href="/dashboard/admin/users#unlinked-accounts"
-              className={cn(TAP_MD, 'text-xs text-blue-600 hover:underline mt-1 inline-block')}
+              className={cn(TAP_MD, 'text-xs text-link hover:underline mt-1 inline-block')}
             >
               Link an account in Manage Users →
             </Link>
           )}
         </div>
       ) : (
-        <ul className="divide-y divide-gray-100 -my-1">
+        <ul className="divide-y divide-border -my-1">
           {accounts.map((a) => (
             <li key={a.id} className="py-2.5 first:pt-0 last:pb-0">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-gray-900 truncate">{a.email}</p>
+                  <p className="min-w-0 break-words text-sm font-medium text-foreground">{a.email}</p>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">
+                    <span className="text-xs font-semibold text-muted-foreground">
                       {a.isPrimary ? 'Primary' : 'Alias'}
                     </span>
                     <ProfileStatusPill status={a.status} />
                     {displayRoles(a.roles).map((r) => (
                       <span
                         key={r}
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${getRoleColor(r)}`}
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getRoleColor(r)}`}
                       >
                         {getRoleLabel(r)}
                       </span>
                     ))}
                   </div>
                   {a.status === 'inactive' && (
-                    <p className="text-[11px] text-red-600 mt-1">
+                    <p className="text-xs text-danger-fg mt-1">
                       Access deactivated (employee offboarded).
                     </p>
                   )}
                 </div>
                 <Link
                   href={`/dashboard/admin/users#${a.anchor}/${a.id}`}
-                  className={cn(TAP_MD, 'inline-flex items-center shrink-0 text-xs text-blue-600 hover:underline whitespace-nowrap')}
+                  className={cn(TAP_MD, 'inline-flex items-center shrink-0 text-xs text-link hover:underline whitespace-nowrap')}
                 >
                   Manage →
                 </Link>
@@ -425,17 +404,17 @@ function LinkedAccountsCard({
       {/* Claimed-but-unlinked: a sign-up that self-reported this guard code but
           was never linked. One-click Link, right here. */}
       {claimCandidates.length > 0 && (
-        <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
-          <p className="text-[10px] font-bold uppercase tracking-wide text-amber-700">
+        <div className="mt-3 rounded-md border border-warning-border bg-warning-surface px-3 py-2">
+          <p className="text-xs font-semibold text-warning-fg">
             Claimed — not yet linked
           </p>
-          <p className="text-[11px] text-amber-700/90 mb-1.5">
+          <p className="text-xs text-warning-fg mb-1.5">
             Signed up with this guard code. Verify it&apos;s the right person before linking.
           </p>
           <ul className="space-y-1.5">
             {claimCandidates.map((c) => (
               <li key={c.profileId} className="flex items-center justify-between gap-2">
-                <span className="min-w-0 text-xs text-gray-800 truncate">{c.email}</span>
+                <span className="min-w-0 break-words text-xs text-foreground">{c.email}</span>
                 <ClaimedAccountLink
                   profileId={c.profileId}
                   employeeId={employeeId}
@@ -461,24 +440,24 @@ function LinkedAccountsCard({
 function Doc201StatusValue({ row }: { row: Doc201FactRow }) {
   const s = row.submission
   if (s?.status === 'pending') {
-    return <span className="text-blue-600">Renewal filed · {s.daysWaiting}d</span>
+    return <StatusChip tone="info">Renewal filed · {s.daysWaiting}d</StatusChip>
   }
   const base =
     row.state === 'expired' ? (
-      <span className="font-medium text-red-600">Expired</span>
+      <StatusChip tone="danger">Expired</StatusChip>
     ) : row.state === 'expiring' ? (
-      <span className="font-medium text-amber-700">
+      <StatusChip tone="warning" icon="attention">
         {(row.daysUntil ?? 0) === 0 ? 'Expires today' : `Expires in ${row.daysUntil} day${row.daysUntil === 1 ? '' : 's'}`}
-      </span>
+      </StatusChip>
     ) : row.state === 'ok' ? (
-      <span className="text-green-700">OK</span>
+      <StatusChip tone="success">OK</StatusChip>
     ) : (
-      <span className="text-gray-400">No record</span>
+      <span className="text-muted-foreground">No record</span>
     )
   if (s?.status !== 'rejected') return base
   return (
-    <span>
-      {base} <span className="font-medium text-amber-700">· rejected</span>
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {base} <StatusChip tone="danger">Rejected</StatusChip>
     </span>
   )
 }
@@ -493,18 +472,17 @@ function Doc201Badge({ rows }: { rows: Doc201FactRow[] }) {
   const expired = rows.filter((r) => r.submission?.status !== 'pending' && r.state === 'expired').length
   const expiring = rows.filter((r) => r.submission?.status !== 'pending' && r.state === 'expiring').length
   if (expired === 0 && expiring === 0 && pending === 0 && rejected === 0) return null
-  const chip = 'inline-flex items-center whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-semibold'
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className="inline-flex flex-wrap items-center gap-1">
       {(expired > 0 || expiring > 0) && (
-        <span className={`${chip} ${expired > 0 ? 'text-red-600 bg-red-50 border-red-200' : 'text-amber-700 bg-amber-50 border-amber-200'}`}>
+        <StatusChip tone={expired > 0 ? 'danger' : 'warning'} icon="attention" className="whitespace-nowrap">
           {expired > 0 && `${expired} expired`}
           {expired > 0 && expiring > 0 && ' · '}
           {expiring > 0 && `${expiring} expiring`}
-        </span>
+        </StatusChip>
       )}
-      {pending > 0 && <span className={`${chip} text-blue-700 bg-blue-50 border-blue-200`}>{pending} awaiting</span>}
-      {rejected > 0 && <span className={`${chip} text-amber-700 bg-amber-50 border-amber-200`}>{rejected} rejected</span>}
+      {pending > 0 && <StatusChip tone="info" className="whitespace-nowrap">{pending} awaiting</StatusChip>}
+      {rejected > 0 && <StatusChip tone="danger" className="whitespace-nowrap">{rejected} rejected</StatusChip>}
     </span>
   )
 }
@@ -518,16 +496,16 @@ function Doc201PendingCallout({ rows, employeeId }: { rows: Doc201FactRow[]; emp
   const queueHref = `/dashboard/admin/deployment/expiring-files?tab=renewals&remp=${employeeId}`
   const days = (n: number) => (n === 0 ? 'today' : `${n} day${n === 1 ? '' : 's'} ago`)
   return (
-    <div className="mb-3 rounded-md border border-blue-200 bg-blue-50/60 px-3 py-2 space-y-1.5">
+    <div className="mb-3 rounded-md border border-info-fg/30 bg-info-bg px-3 py-2 space-y-1.5">
       {open.map((r) => {
         const s = r.submission!
         const filer = s.selfSubmitted ? 'the guard' : 'their supervisor'
         if (s.status === 'pending') {
           return (
-            <p key={r.key} className="text-xs text-blue-800">
+            <p key={r.key} className="text-xs text-info-fg">
               <Clock className="inline w-3.5 h-3.5 -mt-0.5 mr-1" aria-hidden="true" />
               <span className="font-medium">{DOC201_GRID_FULL_LABELS[r.key]}</span> — renewal filed{' '}
-              <span className={s.daysWaiting > RENEWAL_AGING_THRESHOLD_DAYS ? 'font-semibold text-amber-700' : undefined}>
+              <span className={s.daysWaiting > RENEWAL_AGING_THRESHOLD_DAYS ? 'font-semibold text-warning-fg' : undefined}>
                 {days(s.daysWaiting)}
               </span>{' '}
               by {filer}, awaiting verification · proposed expiry {formatDate(s.proposedExpiry)}
@@ -535,7 +513,7 @@ function Doc201PendingCallout({ rows, employeeId }: { rows: Doc201FactRow[]; emp
           )
         }
         return (
-          <p key={r.key} className="text-xs text-amber-800">
+          <p key={r.key} className="text-xs text-warning-fg">
             <AlertTriangle className="inline w-3.5 h-3.5 -mt-0.5 mr-1" aria-hidden="true" />
             <span className="font-medium">{DOC201_GRID_FULL_LABELS[r.key]}</span> — rejected{' '}
             {s.daysSinceDecided != null ? days(s.daysSinceDecided) : ''}
@@ -545,7 +523,7 @@ function Doc201PendingCallout({ rows, employeeId }: { rows: Doc201FactRow[]; emp
         )
       })}
       <p className="pt-0.5 text-xs">
-        <Link href={queueHref} className={cn(TAP_MD, 'inline-flex items-center font-medium text-blue-700 hover:underline')}>
+        <Link href={queueHref} className={cn(TAP_MD, 'inline-flex items-center font-medium text-link hover:underline')}>
           Open renewals queue →
         </Link>
       </p>
@@ -566,37 +544,44 @@ function Doc201DocumentsCard({
   return (
     <SectionCard title="201 Documents" titleHref={href} badge={<Doc201Badge rows={rows} />}>
       <Doc201PendingCallout rows={rows} employeeId={employeeId} />
-      <DataTable
-        headers={canFile ? ['Document', 'Status', 'Expiration', ''] : ['Document', 'Status', 'Expiration']}
-        rows={rows.map((r) => {
-          const cells: React.ReactNode[] = [
-            <Link key={`d-${r.key}`} href={href} className={cn(TAP_MD, 'inline-flex items-center hover:text-blue-600 hover:underline')}>
-              {DOC201_GRID_FULL_LABELS[r.key]}
-            </Link>,
-            <Doc201StatusValue key={`s-${r.key}`} row={r} />,
-            r.expiryDate ? formatDate(r.expiryDate) : '—',
-          ]
-          if (canFile) {
-            // A pending row already has an open submission — the server
-            // enforces one-pending-per-doc, so offering the button here
-            // would only ever produce a dead click.
-            cells.push(
-              r.submission?.status === 'pending' ? (
-                ''
-              ) : (
-                <button
-                  key={`f-${r.key}`}
-                  type="button"
-                  onClick={() => onFileRenewal?.(r)}
-                  className={cn(TAP_MD, 'whitespace-nowrap text-xs text-blue-600 hover:underline')}
-                >
-                  File renewal
-                </button>
-              ),
-            )
-          }
-          return cells
-        })}
+      <ProfileTable
+        rows={rows}
+        rowKey={(r) => r.key}
+        columns={[
+          {
+            id: 'document',
+            label: 'Document',
+            card: 'name',
+            render: (r) => (
+              <Link href={href} className={cn(TAP_MD, 'inline-flex items-center break-words hover:text-link hover:underline')}>
+                {DOC201_GRID_FULL_LABELS[r.key]}
+              </Link>
+            ),
+          },
+          { id: 'status', label: 'Status', card: 'chip', render: (r) => <Doc201StatusValue row={r} /> },
+          { id: 'expiration', label: 'Expiration', card: 'fact', render: (r) => (r.expiryDate ? formatDate(r.expiryDate) : '—') },
+          ...(canFile
+            ? [{
+                id: 'file-renewal',
+                label: <span className="sr-only">Action</span>,
+                cardLabel: '',
+                card: 'mainAction' as const,
+                // A pending row already has an open submission — the server
+                // enforces one-pending-per-doc, so offering the button here
+                // would only ever produce a dead click.
+                render: (r: Doc201FactRow) =>
+                  r.submission?.status === 'pending' ? null : (
+                    <button
+                      type="button"
+                      onClick={() => onFileRenewal?.(r)}
+                      className={cn(TAP_MD, 'whitespace-nowrap text-xs text-link hover:underline')}
+                    >
+                      File renewal
+                    </button>
+                  ),
+              }]
+            : []),
+        ]}
       />
     </SectionCard>
   )
@@ -664,7 +649,7 @@ function OverviewTab({ emp, detachmentName, employmentHistory, episodes, lastRep
               (1,647 rows), so it still shows its value. */}
           <InfoRow
             label="Distance from Home"
-            value={<span className="text-blue-600">View nearest sites →</span>}
+            value={<span className="text-link">View nearest sites →</span>}
             href={`/dashboard/admin/human-resources/placement-finder?employeeId=${emp.id}`}
           />
           <InfoRow
@@ -677,7 +662,7 @@ function OverviewTab({ emp, detachmentName, employmentHistory, episodes, lastRep
               dashboard that does it rather than showing a permanent "—". */}
           <InfoRow
             label="Job Fit Percentage"
-            value={<span className="text-blue-600">View fit analysis →</span>}
+            value={<span className="text-link">View fit analysis →</span>}
             href={`/dashboard/admin/human-resources/fit?employeeId=${emp.id}`}
           />
         </SectionCard>
@@ -720,15 +705,16 @@ function OverviewTab({ emp, detachmentName, employmentHistory, episodes, lastRep
           {episodes.length > 0 ? (
             <EmploymentHistoryTimeline episodes={episodes} currentEmployeeId={emp.id} editable={canEditHr} />
           ) : (
-            <DataTable
-              headers={['Employment Type', 'Guard Code', 'Start Date', 'End Date', 'Status']}
-              rows={(employmentHistory.length > 0 ? employmentHistory : [emp]).map((h: Emp) => [
-                h.employment_type?.replace(/_/g, ' ') ?? '—',
-                h.guard_code ?? '—',
-                formatDate(h.start_date),
-                formatDate(h.end_date),
-                <StatusBadge key={`s-${h.id ?? h.guard_code}`} status={h.status} noticeSequence={h.awol_notice_sequence} />,
-              ])}
+            <ProfileTable
+              rows={employmentHistory.length > 0 ? employmentHistory : [emp]}
+              rowKey={(h) => String(h.id ?? `${h.guard_code}-${h.start_date}`)}
+              columns={[
+                { id: 'type', label: 'Employment type', card: 'name', render: (h) => h.employment_type?.replace(/_/g, ' ') ?? '—' },
+                { id: 'code', label: 'Guard code', card: 'code', render: (h) => h.guard_code ?? '—' },
+                { id: 'start', label: 'Start date', card: 'fact', render: (h) => formatDate(h.start_date) },
+                { id: 'end', label: 'End date', render: (h) => formatDate(h.end_date) },
+                { id: 'status', label: 'Status', card: 'chip', render: (h) => <StatusBadge status={h.status} noticeSequence={h.awol_notice_sequence} /> },
+              ]}
             />
           )}
         </SectionCard>
@@ -744,7 +730,7 @@ function OverviewTab({ emp, detachmentName, employmentHistory, episodes, lastRep
             canEditHr ? (
               <Link
                 href={`/dashboard/admin/non-conforming-tags/new?employee=${emp.id}`}
-                className={cn(TAP_MD, 'inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 whitespace-nowrap')}
+                className={cn(TAP_MD, 'inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-medium text-foreground hover:bg-muted whitespace-nowrap')}
               >
                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
@@ -769,12 +755,12 @@ function OverviewTab({ emp, detachmentName, employmentHistory, episodes, lastRep
 function MedicalStatusValue({ status }: { status: ProfileFacts['medical'] }) {
   const tone =
     status.state === 'expired'
-      ? 'text-red-600'
+      ? 'text-danger-fg'
       : status.state === 'expiring'
-        ? 'text-amber-700'
+        ? 'text-warning-fg'
         : status.state === 'ok'
-          ? 'text-green-700'
-          : 'text-gray-400'
+          ? 'text-success-fg'
+          : 'text-muted-foreground'
   return <span className={tone}>{status.summary}</span>
 }
 
@@ -786,7 +772,7 @@ function GuardProfilingTab({ emp, detachmentName, disciplineSummary, profileFact
   const agencies = [...new Set(priorEmployment.map((r) => r.employer_name?.trim()).filter(Boolean) as string[])]
   const agenciesValue =
     agencies.length === 0
-      ? <span className="text-gray-400">None on file</span>
+      ? <span className="text-muted-foreground">None on file</span>
       : `${agencies.length} — ${agencies.slice(0, 2).join(', ')}${agencies.length > 2 ? ` +${agencies.length - 2}` : ''}`
 
   // "Years of Experience" rendered yearsOfService(start_date) — byte-identical
@@ -859,7 +845,7 @@ function DetailedHistoryTab({ emp, profileFacts, tabHref, today }: { emp: Emp; p
             value={
               profileFacts.appraisalRating != null
                 ? `${profileFacts.appraisalRating}${profileFacts.appraisalPeriodEnd ? ` · ${formatDate(profileFacts.appraisalPeriodEnd)}` : ''}${profileFacts.appraisalCount > 1 ? ` · ${profileFacts.appraisalCount} on file` : ''}`
-                : <span className="text-gray-400">No appraisals on file</span>
+                : <span className="text-muted-foreground">No appraisals on file</span>
             }
             href={tabHref('appraisals')}
           />
@@ -911,14 +897,18 @@ function PersonalTab({ emp, dependents, contacts, dependentsFailed, contactsFail
           {contactsFailed ? (
             <LoadFailedAlert what="the contact numbers" />
           ) : contacts.length > 0 ? (
-            <DataTable
-              headers={['Type', 'Value']}
-              rows={contacts.map((c: any) => [
-                c.contact_type,
-                isPhoneish(String(c.value ?? ''))
-                  ? <PhoneNumber value={c.value} />
-                  : (c.value ?? '—'),
-              ])}
+            <ProfileTable
+              rows={contacts.map((c: any, i: number) => ({ key: String(c.id ?? i), type: c.contact_type as string, value: c.value as string | null }))}
+              rowKey={(c) => c.key}
+              columns={[
+                { id: 'type', label: 'Type', card: 'name', render: (c) => c.type },
+                {
+                  id: 'value',
+                  label: 'Value',
+                  card: 'fact',
+                  render: (c) => (isPhoneish(String(c.value ?? '')) ? <PhoneNumber value={c.value} /> : (c.value ?? '—')),
+                },
+              ]}
             />
           ) : (
             <InfoRow label="Contact Number" value={<PhoneNumber value={emp.contact_number} />} />
@@ -948,10 +938,17 @@ function PersonalTab({ emp, dependents, contacts, dependentsFailed, contactsFail
         <SectionCard title="Dependents">
           {dependentsFailed ? (
             <LoadFailedAlert what="the dependents" />
+          ) : dependents.length === 0 ? (
+            <EmptyState kind="nothing-yet" message="No dependents on file." />
           ) : (
-            <DataTable
-              headers={['Name', 'Relation', 'Birth Date']}
-              rows={dependents.map((d: any) => [d.name, d.relation ?? '—', formatDate(d.birth_date)])}
+            <ProfileTable
+              rows={dependents.map((d: any, i: number) => ({ key: String(d.id ?? i), name: d.name as string, relation: d.relation as string | null, birthDate: d.birth_date as string | null }))}
+              rowKey={(d) => d.key}
+              columns={[
+                { id: 'name', label: 'Name', card: 'name', render: (d) => d.name },
+                { id: 'relation', label: 'Relation', card: 'fact', render: (d) => d.relation ?? '—' },
+                { id: 'birth', label: 'Birth date', render: (d) => formatDate(d.birthDate) },
+              ]}
             />
           )}
         </SectionCard>
@@ -1031,13 +1028,13 @@ function EmploymentTab({
                     }`}
                     aria-hidden
                   />
-                  <div className="text-sm text-gray-700">
+                  <div className="text-sm text-foreground">
                     <span className="font-medium">
                       {reclassifyDirectionLabel(r.direction)}:
                     </span>{' '}
                     {r.from_type} → {r.to_type}
                     {r.reason ? ` — ${r.reason}` : ''}{' '}
-                    <span className="text-gray-400">
+                    <span className="text-muted-foreground">
                       ({new Date(r.changed_at).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila' })})
                     </span>
                   </div>
@@ -1057,28 +1054,37 @@ function EmploymentTab({
         </SectionCard>
 
         <SectionCard title="ATM Account">
-          <DataTable
-            headers={['Bank Name', 'ATM Number', 'Card Number']}
-            rows={emp.atm_bank_name ? [[emp.atm_bank_name, emp.atm_number ?? '—', emp.atm_card_number ?? '—']] : []}
-          />
+          {emp.atm_bank_name || emp.atm_number || emp.atm_card_number ? (
+            <ProfileTable
+              rows={[emp]}
+              rowKey={(e) => String(e.id)}
+              columns={[
+                { id: 'bank', label: 'Bank name', card: 'name', render: (e) => e.atm_bank_name || '—' },
+                { id: 'atm', label: 'ATM number', card: 'fact', render: (e) => e.atm_number ?? '—' },
+                { id: 'card', label: 'Card number', render: (e) => e.atm_card_number ?? '—' },
+              ]}
+            />
+          ) : (
+            <EmptyState kind="nothing-yet" message="No ATM account on file." />
+          )}
         </SectionCard>
       </div>
 
       <div className="space-y-4">
         <SectionCard title="Oral Exam">
-          <DataTable headers={['Date', 'Score', 'Status', 'Actions']} rows={[]} />
+          <NotRecordedYet what="Oral exam results" />
         </SectionCard>
 
         <SectionCard title="Pre Orientation Exam">
-          <DataTable headers={['Date', 'Score', 'File', 'Actions']} rows={[]} />
+          <NotRecordedYet what="Pre-orientation exam results" />
         </SectionCard>
 
         <SectionCard title="Preferred NCR Posts">
-          <DataTable headers={['Priority', 'City', 'Actions']} rows={[]} />
+          <NotRecordedYet what="Preferred NCR posts" />
         </SectionCard>
 
         <SectionCard title="Preferred Provincial Posts">
-          <DataTable headers={['Priority', 'Province', 'Actions']} rows={[]} />
+          <NotRecordedYet what="Preferred provincial posts" />
         </SectionCard>
       </div>
     </div>
@@ -1125,7 +1131,7 @@ function EnrollmentSyncNote({
 
   if (gap.kind === 'enrolled') {
     return (
-      <p className="mt-3 border-t border-gray-100 pt-2 text-xs text-gray-500">
+      <p className="mt-3 border-t pt-2 text-xs text-muted-foreground">
         {gap.syncedAt
           ? `Enrollment last resolved ${formatLastUpdate(gap.syncedAt)}.`
           : 'Enrollment has not been re-checked since this feature shipped.'}
@@ -1135,15 +1141,15 @@ function EnrollmentSyncNote({
 
   if (gap.kind === 'no_account') {
     return (
-      <div className="mt-3 rounded border border-amber-200 bg-amber-50 px-2.5 py-2">
-        <p className="text-xs font-medium text-amber-900">No portal account — nothing can enrol them</p>
-        <p className="mt-0.5 text-xs text-amber-800">
+      <div className="mt-3 rounded border border-warning-border bg-warning-surface px-2.5 py-2">
+        <p className="text-xs font-medium text-warning-fg-strong">No portal account — nothing can enrol them</p>
+        <p className="mt-0.5 text-xs text-warning-fg">
           Enrollment is only resolved for employees with a linked account, so this stays empty
           until they have one. Invite them and it resolves on their first sign-in.
         </p>
         <Link
           href="/dashboard/admin/training/dashboard?invite=all_unprovisioned"
-          className={cn(TAP_MD, 'mt-1.5 inline-block text-xs font-medium text-amber-900 underline hover:no-underline')}
+          className={cn(TAP_MD, 'mt-1.5 inline-block text-xs font-medium text-warning-fg-strong underline hover:no-underline')}
         >
           Open bulk invite →
         </Link>
@@ -1153,7 +1159,7 @@ function EnrollmentSyncNote({
 
   if (gap.kind === 'never_synced') {
     return (
-      <p className="mt-3 text-xs text-gray-500">
+      <p className="mt-3 text-xs text-muted-foreground">
         They have an account, but enrollment has not been resolved yet. It runs on their next
         portal visit, or in the nightly sweep at 09:00.
       </p>
@@ -1161,11 +1167,11 @@ function EnrollmentSyncNote({
   }
 
   return (
-    <div className="mt-3 text-xs text-gray-500">
+    <div className="mt-3 text-xs text-muted-foreground">
       <p>Checked {formatLastUpdate(gap.syncedAt)} — no training track targets this employee.</p>
       <Link
         href="/dashboard/admin/training"
-        className={cn(TAP_MD, 'mt-1 inline-block font-medium text-blue-600 hover:underline')}
+        className={cn(TAP_MD, 'mt-1 inline-block font-medium text-link hover:underline')}
       >
         Review curriculum assignments →
       </Link>
@@ -1214,7 +1220,7 @@ function TrainingTab({
             <LoadFailedAlert what="the training enrollments" />
           ) : enrollments.length === 0 ? (
             <>
-              <p className="text-sm text-gray-500">Not enrolled in training.</p>
+              <p className="text-sm text-muted-foreground">Not enrolled in training.</p>
               <EnrollmentSyncNote
                 syncedAt={enrollmentSyncedAt}
                 hasAccount={hasAccount}
@@ -1228,22 +1234,20 @@ function TrainingTab({
                   {/* Name the track only when there are several — a single
                       enrollment keeps the card as compact as it was. */}
                   {enrollments.length > 1 && (
-                    <p className="text-xs font-medium text-gray-500">{training.curriculumName}</p>
+                    <p className="text-xs font-medium text-muted-foreground break-words">{training.curriculumName}</p>
                   )}
                   {training.required_complete ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-sm font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
-                      ✓ Training complete
-                    </span>
+                    <StatusChip tone="success">Training complete</StatusChip>
                   ) : (
                     <>
                       <div className="flex items-center justify-between text-sm">
-                        <span className="text-gray-600">Progress</span>
-                        <span className="font-medium tabular-nums text-gray-900">
+                        <span className="text-muted-foreground">Progress</span>
+                        <span className="font-medium tabular-nums text-foreground">
                           {training.overall_pct}% · {training.required_modules_complete}/{training.required_modules_total} modules
                         </span>
                       </div>
                       <div
-                        className="h-2 w-full rounded-full bg-slate-100"
+                        className="h-2 w-full rounded-full bg-muted"
                         role="progressbar"
                         aria-valuenow={training.overall_pct}
                         aria-valuemin={0}
@@ -1261,7 +1265,7 @@ function TrainingTab({
                   {employeeId && dashboardSearchToken && (
                     <Link
                       href={`/dashboard/admin/training/dashboard?q=${encodeURIComponent(dashboardSearchToken)}&row=${encodeURIComponent(`${employeeId}:${training.curriculumId}`)}`}
-                      className={cn(TAP_MD, 'inline-block text-xs font-medium text-blue-600 hover:underline')}
+                      className={cn(TAP_MD, 'inline-block text-xs font-medium text-link hover:underline')}
                     >
                       View module checklist →
                     </Link>
@@ -1280,22 +1284,20 @@ function TrainingTab({
         {recert && recert.latestCertAt && (
           <SectionCard title="Re-certification">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm text-slate-600">Last certified {fmtCertDate(recert.latestCertAt)}</span>
+              <span className="text-sm text-muted-foreground">Last certified {fmtCertDate(recert.latestCertAt)}</span>
               {/* Pill only when the guard has recurring modules — with none,
                   worstState stays 'none' and we show the date alone. */}
               {recert.recurringTotal > 0 &&
                 (recert.worstState === 'overdue' ? (
-                  <span className="inline-flex items-center rounded-full bg-orange-50 px-2 py-0.5 text-xs font-medium text-orange-700 ring-1 ring-inset ring-orange-600/20">
+                  <StatusChip tone="danger">
                     Refresher overdue{recert.overdueCount > 1 ? ` (${recert.overdueCount})` : ''}
-                  </span>
+                  </StatusChip>
                 ) : recert.worstState === 'due_soon' ? (
-                  <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/20">
+                  <StatusChip tone="warning" icon="attention">
                     Refresher due soon{recert.dueSoonCount > 1 ? ` (${recert.dueSoonCount})` : ''}
-                  </span>
+                  </StatusChip>
                 ) : (
-                  <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
-                    Certifications up to date
-                  </span>
+                  <StatusChip tone="success">Certifications up to date</StatusChip>
                 ))}
             </div>
             {/* Deep-link into the Refreshers lens pre-filtered to this guard.
@@ -1309,7 +1311,7 @@ function TrainingTab({
               (recert.worstState === 'overdue' || recert.worstState === 'due_soon') && (
                 <Link
                   href={`/dashboard/admin/training/refreshers?q=${encodeURIComponent(dashboardSearchToken)}`}
-                  className={cn(TAP_MD, 'mt-2 inline-block text-xs font-medium text-blue-600 hover:underline')}
+                  className={cn(TAP_MD, 'mt-2 inline-block text-xs font-medium text-link hover:underline')}
                 >
                   {recert.worstState === 'overdue'
                     ? `View ${recert.overdueCount} overdue refresher${recert.overdueCount === 1 ? '' : 's'} →`
@@ -1323,7 +1325,7 @@ function TrainingTab({
             <ul className="space-y-2">
               {curr.map((cu) => (
                 <li key={cu.curriculumId} className="flex items-center justify-between gap-3">
-                  <span className="min-w-0 truncate text-sm text-slate-700">{cu.name}</span>
+                  <span className="min-w-0 break-words text-sm text-foreground">{cu.name}</span>
                   <CertificateLink
                     scope="curriculum"
                     id={cu.curriculumId}
@@ -1341,22 +1343,22 @@ function TrainingTab({
       <div className="space-y-4">
         <SectionCard title="Module certifications">
           {certs.length === 0 ? (
-            <p className="text-sm text-gray-500">No module certifications yet.</p>
+            <p className="text-sm text-muted-foreground">No module certifications yet.</p>
           ) : (
             <ul className="space-y-2">
               {certs.map((c) => (
                 <li key={`${c.moduleId}-${c.cycle}`} className="flex items-center justify-between gap-3">
-                  <span className="min-w-0 truncate text-sm text-slate-700">{c.moduleTitle}</span>
+                  <span className="min-w-0 break-words text-sm text-foreground">{c.moduleTitle}</span>
                   <span className="flex shrink-0 items-center gap-2">
-                    <span className="text-xs tabular-nums text-slate-500">
+                    <span className="text-xs tabular-nums text-muted-foreground">
                       {c.completedAt ? fmtCertDate(c.completedAt) : '—'}
                       {c.dueAt ? ` · next due ${fmtCertDate(c.dueAt)}` : ''}
                     </span>
                     {c.recertState === 'overdue' && (
-                      <span className="rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-700">Overdue</span>
+                      <StatusChip tone="danger">Overdue</StatusChip>
                     )}
                     {c.recertState === 'due_soon' && (
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">Due soon</span>
+                      <StatusChip tone="warning" icon="attention">Due soon</StatusChip>
                     )}
                     {employeeId && c.completedAt && c.cycle > 0 && (
                       <CertificateLink scope="module" id={c.moduleId} previewAs={employeeId} subjectName={c.moduleTitle} />

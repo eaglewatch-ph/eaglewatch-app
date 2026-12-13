@@ -1,5 +1,6 @@
 import type { EpisodeWithContext } from '@/lib/episodes/types'
 import { EpisodeEditDialog } from '@/components/admin/profile/EpisodeEditDialog'
+import { StatusChip } from '@/components/ui/status-chip'
 
 const REASON_LABEL: Record<NonNullable<EpisodeWithContext['exit_reason']>, string> = {
   resigned:        'Resigned',
@@ -29,11 +30,7 @@ export default function EmploymentHistoryTimeline({
   editable?: boolean
 }) {
   if (episodes.length === 0) {
-    return (
-      <div className="text-sm text-gray-500 py-4">
-        No employment episodes on file.
-      </div>
-    )
+    return <p className="py-4 text-sm text-muted-foreground">No employment episodes on file.</p>
   }
 
   return (
@@ -46,25 +43,17 @@ export default function EmploymentHistoryTimeline({
           <li key={ep.id} className="relative pl-6">
             <span
               className={`absolute left-0 top-2 w-3 h-3 rounded-full ${
-                isOpen ? 'bg-green-500' : isLegacy ? 'bg-gray-300' : 'bg-gray-500'
+                isOpen ? 'bg-success-solid' : isLegacy ? 'bg-muted-foreground/40' : 'bg-muted-foreground'
               }`}
               aria-hidden
             />
             <div className="flex items-baseline gap-2 flex-wrap">
-              <span className="font-medium text-gray-900 text-sm">
+              <span className="font-medium text-foreground text-sm">
                 {formatDate(ep.start_date)} → {isOpen ? 'present' : formatDate(ep.end_date)}
               </span>
-              <span
-                className={`text-xs px-2 py-0.5 rounded-full ${
-                  isOpen
-                    ? 'bg-green-100 text-green-800'
-                    : isLegacy
-                    ? 'bg-gray-100 text-gray-600'
-                    : 'bg-gray-100 text-gray-800'
-                }`}
-              >
+              <StatusChip tone={isOpen ? 'success' : 'neutral'}>
                 {isOpen ? 'Open' : REASON_LABEL[ep.exit_reason!]}
-              </span>
+              </StatusChip>
               {editable && (
                 <EpisodeEditDialog
                   episodeId={ep.id}
@@ -78,7 +67,7 @@ export default function EmploymentHistoryTimeline({
                 />
               )}
             </div>
-            <div className="text-sm text-gray-600 mt-0.5">
+            <div className="text-sm text-muted-foreground mt-0.5">
               {ep.guard_code && (
                 <span className="font-mono text-xs mr-2">Code: {ep.guard_code}</span>
               )}
@@ -86,7 +75,7 @@ export default function EmploymentHistoryTimeline({
               {ep.position && <span>· {ep.position}</span>}
             </div>
             {fromSibling && (
-              <div className="text-[11px] text-gray-400 mt-0.5">
+              <div className="text-xs text-muted-foreground mt-0.5">
                 (under a different record: {ep.episode_for_name})
               </div>
             )}

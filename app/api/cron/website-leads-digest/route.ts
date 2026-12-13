@@ -171,15 +171,6 @@ export const GET = withCronHealth(websiteLeadsDigest, async (sb) => {
     // it). Don't "fix" the asymmetry. (No throttle can suppress the digest —
     // the throttle arg was deliberately removed above.)
     outcomes.push(okCount > 0 ? 'sent' : 'unsent')
-    // Total-failure release: a granted daily/weekly cadence claim (taken by
-    // the gate above) must not be burned by a run whose email leg wholly
-    // failed — otherwise a transient Resend outage would cost this kind its
-    // one daily/weekly slot on top of the window cursor already holding.
-    // Safe to call once per funnel that fails; releasing an already-released
-    // (or never-claimed, e.g. cadence is null) key is a harmless no-op.
-    if (recipients.length > 0 && okCount === 0) {
-      await releaseDigestCadence('admin', 'website.leads_digest')
-    }
     // positive/negative are funnel-neutral (inquiry: won/lost; application: hired/rejected).
     summary[f.funnel] = { sent: okCount, recipients: recipients.length,
       new: digest.newLeads.length, positive: digest.won.length, negative: digest.lost.length, stale: digest.stale.length }
@@ -189,6 +180,11 @@ export const GET = withCronHealth(websiteLeadsDigest, async (sb) => {
   const advance = outcomes.every((o) => o === 'empty' || o === 'sent')
   if (advance) {
     await sb.from('app_settings').upsert({ key: LAST_KEY, value: now.toISOString() }, { onConflict: 'key' })
+  } else {
+    // The run holds the window cursor (a funnel with no recipients, over the fan-out cap, with every send unsuccessful, or with a read error): the
+    // cadence claim taken by the gate above must not be burned too, or the next run reads 'cadence_held' (recorded ok) while nothing was sent
+    // (#2382). Once for the run: both funnels share this kind. A no-op when no cadence is set.
+    await releaseDigestCadence('admin', 'website.leads_digest')
   }
 
   // A missing recipient env is a misconfiguration a green run would hide: mark the run degraded (amber on Cron Health).

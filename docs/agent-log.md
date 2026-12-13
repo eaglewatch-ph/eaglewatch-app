@@ -83,3 +83,4 @@ full record.
 - 2026-12-13 · #141 · Roster import: refuse to start after an unfinished or not-ok run; preview warns on split counts · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1435 runs (462 high)
 - 2026-12-13 · #135 · Email and alert sending: no repeat notices, no stalled jobs, no dropped alerts · risk high · rounds 4 · arbiter 4 (fix-verify 1, opus 3) · awaiting-owner-merge · Codex 7d: 1435 runs (462 high)
 - 2026-12-13 · #144 · Employee form: pickers that can't load say so, all accounts listed, red named delete (EWDS E6) · risk high · rounds 4 · arbiter 4 · blocked · Codex 7d: 1454 runs (465 high)
+- 2026-12-13 · #129 · Safety-net checks: lint:crons and lint:csv check every case; pgTAP keeps status history on · risk high · rounds 5 · arbiter 5 (fix-verify 3, opus 3) · awaiting-owner-merge · Codex 7d: 1458 runs (465 high)

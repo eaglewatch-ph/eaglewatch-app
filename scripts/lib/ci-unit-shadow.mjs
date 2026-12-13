@@ -208,12 +208,19 @@ export function comparePair({ plan, shards, runId, attempt, later = [], shardCou
 /**
  * Pairs keyed by `runId:attempt`; a pair already settled is kept, a new one or one flagged `retry` (artifacts listed but unreadable: a transient
  * download failure) is replaced by the fresh, and so is one whose misses a rerun has since turned into flakes. An inconclusive pair WITHOUT `retry` (an artifact absent on a finished attempt) never changes.
+ * A fresh pair flagged `artifactsExpired` (every listed artifact of the run expired: it holds no evidence) never replaces a previous pair: the old record
+ * (its failedOutsidePlan, collection failures, red shards) is kept and its `retry` flag cleared, as are the `retry` flags of the run's other previous pairs
+ * (a rerun's fresh pair has another key), so the run stops being refetched. With no previous pair at its key it is recorded as any other.
  */
 export function mergePairs(previous, fresh) {
   const byKey = new Map()
   for (const p of previous ?? []) byKey.set(p.key, p)
   for (const p of fresh ?? []) {
     const old = byKey.get(p.key)
+    if (p.artifactsExpired === true) {
+      for (const [k, o] of byKey) if (o.runId === p.runId && o.retry === true) byKey.set(k, { ...o, retry: false })
+      if (old) continue
+    }
     // a settled pair holding a miss is replaced by a fresh one that reclassified part of it as flaky (a rerun passed the file)
     const reclassified = (old?.misses?.length ?? 0) > 0 && (p.flaky?.length ?? 0) > 0 && p.misses.length < old.misses.length
     if (!old || old.retry === true || reclassified) byKey.set(p.key, p)

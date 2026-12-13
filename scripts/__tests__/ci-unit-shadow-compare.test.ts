@@ -426,6 +426,17 @@ describe('collectPairs: a plan is paired with the SAME run attempt only', () => 
   it('a run with no artifacts is one not-applicable pair', async () => {
     const pairs = await collectPairs([run], { listArtifacts: async () => [], fetchJson: async () => null })
     expect(pairs.map((p) => [p.key, p.verdict])).toEqual([['77:2', 'not-applicable']])
+    expect(pairs[0]).not.toHaveProperty('artifactsExpired')
+  })
+
+  // Catches: a retry pair with failedOutsidePlan erased when the run's artifacts expire (the fresh pair has no evidence, and mergePairs could not tell it from a run that never had any).
+  it('a run whose listed artifacts are all expired is marked artifactsExpired; a partly expired run is judged on what is readable', async () => {
+    const gone = (id: number, name: string) => ({ id, name, expired: true })
+    const allGone = await collectPairs([run], { listArtifacts: async () => [gone(1, 'unit-plan-a2'), gone(2, 'unit-results-a2-shard-1')], fetchJson: async () => null })
+    expect(allGone).toHaveLength(1)
+    expect(allGone[0]).toMatchObject({ key: '77:2', verdict: 'not-applicable', artifactsExpired: true })
+    const partly = await collectPairs([run], { listArtifacts: async () => [gone(1, 'unit-plan-a2'), art(2, 'unit-results-a2-shard-1')], fetchJson: async () => shard(file('lib/a.test.ts')) })
+    expect(partly[0]).not.toHaveProperty('artifactsExpired')
   })
 })
 
@@ -480,6 +491,22 @@ describe('buildReport', () => {
     expect(merged.find((p) => p.key === '1:1')?.selected).toBe(10)
     expect(merged.find((p) => p.key === '2:1')?.verdict).toBe('complete')
     expect(merged.find((p) => p.key === '3:1')?.verdict).toBe('inconclusive')
+  })
+
+  // Catches: a retry pair holding failedOutsidePlan overwritten by an evidence-free not-applicable pair once its artifacts expire (the triage list vanishes and the run is refetched forever).
+  it('a retry pair with failedOutsidePlan is erased when the run\'s artifacts expire', () => {
+    const old = pair('7:1', { verdict: 'inconclusive', kind: null, retry: true, failedOutsidePlan: ['app/x.test.ts'] })
+    const expired = pair('7:1', { verdict: 'not-applicable', kind: null, artifactsExpired: true, failedOutsidePlan: [] })
+    const merged = mergePairs([old], [expired])
+    expect(merged).toHaveLength(1)
+    expect(merged[0]).toMatchObject({ verdict: 'inconclusive', failedOutsidePlan: ['app/x.test.ts'] })
+    expect(merged[0].retry).not.toBe(true)
+    // a rerun's expired-only pair is at a newer attempt key: the earlier attempt's retry flag is cleared too, or the run stays refetched
+    const rerun = mergePairs([old], [pair('7:2', { verdict: 'not-applicable', kind: null, artifactsExpired: true })])
+    expect(rerun.find((p) => p.key === '7:1')).toMatchObject({ failedOutsidePlan: ['app/x.test.ts'] })
+    expect(rerun.find((p) => p.key === '7:1')?.retry).not.toBe(true)
+    // nothing previous at that key: recorded as today
+    expect(mergePairs([], [expired])[0]).toMatchObject({ key: '7:1', verdict: 'not-applicable' })
   })
 
   // R1-B4: the 90-day cutoff dropped a miss with the ordinary pairs, so an unchanged planner that once missed a failing test could show 150

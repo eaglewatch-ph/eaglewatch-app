@@ -17,7 +17,7 @@ import {
 import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
 import { COMMIT_REFUSED_MESSAGE, statusForMovement, transitionMovement } from '@/lib/movements/status-transitions'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
-import { fireMovementNotification } from './notifications'
+import { kickDisciplineNotice, kickOwedDisciplineNoticesForGuard } from './discipline-notice'
 import { getPendingRbtdForGuard } from './links'
 import { isGuardOnRoster } from '@/lib/guard-requests/guard-scope'
 import { gateMovementSubmit, checkMovementQuotaBeforeUpload, type MovementQuotaReservation } from '@/lib/movements/quota-reservation'
@@ -165,6 +165,8 @@ async function openRbtdRefusal(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any, guardId: string, isAdminFiler: boolean, knownId?: string,
 ): Promise<{ ok: false; error: string; openRbtdId?: string }> {
+  // The open request may be one whose save reply the filer never got: its discipline notice may still be owed (#3416). Deliver it now (never blocks the refusal).
+  kickOwedDisciplineNoticesForGuard(guardId)
   if (!isAdminFiler) return { ok: false, error: 'Deployment already has an open back-to-duty request for this guard.' }
   let id = knownId
   if (!id) {
@@ -393,7 +395,6 @@ export async function submitMovement(
   // The guard-status and expired-licence checks run BEFORE any upload, so a refused filing (and each reason retry) leaves nothing in storage.
   let movementId: string
   let isDup: boolean
-  let rbtdDiscipline: { count: number | null; flag: boolean | null } | undefined   // the database's own RBTD count / flag (gm_submit_movement); absent on the admin RPC path
   let coverageId: string | undefined
   let licenceWarning: { state: LicenceBlockedState; date: string | null } | undefined
   let licenceHeld: { state: LicenceBlockedState; date: string | null } | undefined
@@ -586,7 +587,6 @@ export async function submitMovement(
     movementId = submitted.id
     isDup = submitted.duplicateOf !== null
     if (submitted.licenceHold) licenceHeld = submitted.licenceHold
-    rbtdDiscipline = { count: submitted.rbtdViolationCount, flag: submitted.rbtdIsDisciplineCase }
   }
 
   // RBTD lifecycle (F6/R3/R6): filing an Assignment Order for a guard with an
@@ -638,25 +638,12 @@ export async function submitMovement(
     },
   }).catch(() => {})
 
-  // Discipline-case notification: fire when the server-computed
-  // rbtd_is_discipline_case is true (violation count > 0 OR prior AWOL on
-  // record). This supersedes the old rbtd_violation free-text proxy from
-  // Phase 7 — the flag is now authoritative: the database's own value when the
-  // row went through gm_submit_movement, else the one parseMovementPayload set.
-  // Fire-and-forget: a slow/erroring fan-out must never block the submit.
-  if (
-    movementType === 'request_back_to_duty' &&
-    (rbtdDiscipline ? rbtdDiscipline.flag === true : parsed.payload.rbtd_is_discipline_case === true)
-  ) {
-    void fireMovementNotification('movement_discipline_case_filed', {
-      movementId,
-      guardId,
-      detachmentId:   detachmentId || null,
-      movementType,
-      actorUserId:    user.id,
-      violationCount: Number((rbtdDiscipline ? rbtdDiscipline.count : parsed.payload.rbtd_violation_count) ?? 0),
-    })
-  }
+  // Discipline-case notification (continues #3416): the notice is an OUTBOX on the saved row, not a side effect of this call. gm_submit_movement derives
+  // rbtd_is_discipline_case (violation count > 0 OR a prior AWOL on record) and the row is born owing the notice (discipline_notice_sent_at NULL);
+  // lib/movements/discipline-notice.ts delivers it and stamps the row. This call only kicks the delivery, fire-and-forget (a slow or failing fan-out never
+  // blocks the submit); the notice-sweep cron and a retry's refusal (openRbtdRefusal) deliver it when this call never gets there (a lost reply, a stopped
+  // server). The delivery reads the flag off the row, so a row that is not a discipline case sends nothing.
+  if (movementType === 'request_back_to_duty') kickDisciplineNotice(movementId)
 
   // A committed licence override (a Deployment editor's reason on an enforced block): the app-level intent event. The database already
   // recorded the movement's display columns, the transition-audit row and the override event; the reason text itself is never logged here.

@@ -29,7 +29,7 @@ const m = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   transitionMovement: vi.fn(),
   logAuditEvent: vi.fn(),
-  fireMovementNotification: vi.fn(),
+  kickDisciplineNotice: vi.fn(),
   findDuplicateMovement: vi.fn(),
   consoleError: vi.fn(),
 }))
@@ -120,8 +120,11 @@ vi.mock('@/lib/movements/status-transitions', async (importOriginal) => ({
 vi.mock('@/lib/admin-rbac/require', () => ({
   requireSectionEdit: async () => ({ ok: true, access: { isAdmin: m.isAdmin } }),
 }))
+vi.mock('@/lib/movements/discipline-notice', () => ({
+  kickDisciplineNotice: m.kickDisciplineNotice,
+  kickOwedDisciplineNoticesForGuard: vi.fn(),
+}))
 vi.mock('@/lib/movements/notifications', () => ({
-  fireMovementNotification: m.fireMovementNotification,
   fireFilerMovementNotification: vi.fn(),
   movementNotificationEventForEdge: () => null,
 }))
@@ -177,7 +180,7 @@ function expectNoEffects() {
   expect(m.ops.filter((o) => o.endsWith('.insert') || o.endsWith('.update'))).toEqual([])
   expect(m.transitionMovement).not.toHaveBeenCalled()
   expect(m.logAuditEvent).not.toHaveBeenCalled()
-  expect(m.fireMovementNotification).not.toHaveBeenCalled()
+  expect(m.kickDisciplineNotice).not.toHaveBeenCalled()
   expect(m.revalidatePath).not.toHaveBeenCalled()
 }
 
@@ -201,7 +204,7 @@ beforeEach(() => {
   m.transitionMovement.mockResolvedValue({ ok: true })
   m.logAuditEvent.mockReset()
   m.logAuditEvent.mockResolvedValue(undefined)
-  m.fireMovementNotification.mockReset()
+  m.kickDisciplineNotice.mockReset()
   m.findDuplicateMovement.mockReset()
   m.findDuplicateMovement.mockResolvedValue(null)
   m.consoleError.mockReset()
@@ -449,18 +452,15 @@ describe('submitMovement non-RPC path: one gm_submit_movement call', () => {
     expect(m.ops).not.toContain('gate')
   })
 
-  it('an admin Request-Back-To-Duty goes through gm_submit_movement (the database derives pending and the discipline fields), no filing rpc, no employees write, and notifies the discipline case from the database values', async () => {
+  it('an admin Request-Back-To-Duty goes through gm_submit_movement (the database derives pending and the discipline fields), no filing rpc, no employees write, and kicks the discipline notice delivery for the saved row', async () => {
     m.submitReply = () => submitted({ rbtd_violation_count: 3, rbtd_is_discipline_case: true })
     const res = await submitMovement(form('request_back_to_duty'), { audience: 'admin' })
     expect(res).toEqual({ ok: true, id: 'plain-mov-1', isDuplicate: false })
     expect(m.rpcCalls).toEqual([])
     expect(m.submitCalls).toHaveLength(1)
     expect(m.ops).not.toContain('employees.update')
-    // Catches the notification reading the app's own (forgeable, parser-computed) flag instead of the database's: the payload says 2, the database says 3.
-    expect(m.fireMovementNotification).toHaveBeenCalledWith(
-      'movement_discipline_case_filed',
-      expect.objectContaining({ movementId: 'plain-mov-1', violationCount: 3 }),
-    )
+    // Catches the notice being decided from the app's own (forgeable, parser-computed) flag: the delivery is kicked for the SAVED row and reads the database's flag and count off it (#3416).
+    expect(m.kickDisciplineNotice).toHaveBeenCalledExactlyOnceWith('plain-mov-1')
   })
 
   it('an admin RBTD that the database parks as a duplicate reads as a duplicate', async () => {
@@ -522,7 +522,7 @@ describe('submitMovement admin path: expectedGuardStatus', () => {
     expect(m.findDuplicateMovement).not.toHaveBeenCalled()
     expect(m.transitionMovement).not.toHaveBeenCalled()
     expect(m.logAuditEvent).not.toHaveBeenCalled()
-    expect(m.fireMovementNotification).not.toHaveBeenCalled()
+    expect(m.kickDisciplineNotice).not.toHaveBeenCalled()
     expect(m.revalidatePath).not.toHaveBeenCalled()
     // One constant log line, ids / enums only (h14).
     expect(m.consoleError).toHaveBeenCalledTimes(1)

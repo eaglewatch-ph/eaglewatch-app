@@ -4,7 +4,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(125);
+select plan(127);
 
 -- ---- fixtures -------------------------------------------------------------------------------------------------------
 -- a1 admin with Deployment edit; a2 admin whose only classification is restricted 'write' on deployment; c1 supervises D1; c2 supervises D2; c3 supervises nothing; b1 an inactive supervisor
@@ -103,6 +103,9 @@ select pg_temp.as_user('a6a6a6a6-0000-4000-8000-0000000000c1');
 select throws_ok(format('select public.gm_submit_movement(%L::jsonb)', pg_temp.mrow(2, 'on_sick_leave', '{"duplicate_of":"f6f6f6f6-0000-4000-8000-000000000001"}')), '22023', null, 'duplicate_of is refused (Rev 3.4: the database derives it)');
 select throws_ok(format('select public.gm_submit_movement(%L::jsonb)', pg_temp.mrow(2, 'on_sick_leave', '{"source_leave_application_id":"f6f6f6f6-0000-4000-8000-000000000001"}')), '22023', null, 'source_leave_application_id refused');
 select throws_ok(format('select public.gm_submit_movement(%L::jsonb)', pg_temp.mrow(2, 'on_sick_leave', '{"applied_seq":5}')), '22023', null, 'applied_seq refused');
+-- catches a filer pre-stamping the discipline notice outbox on the row they submit (a stamped sent_at would suppress the admins' notice for good)
+select throws_ok(format('select public.gm_submit_movement(%L::jsonb)', pg_temp.mrow(2, 'on_sick_leave', '{"discipline_notice_sent_at":"2027-01-01T00:00:00Z"}')), '22023', null, 'discipline_notice_sent_at refused (the notice outbox is the delivery module''s)');
+select throws_ok(format('select public.gm_submit_movement(%L::jsonb)', pg_temp.mrow(2, 'on_sick_leave', '{"discipline_notice_claim":"f6f6f6f6-0000-4000-8000-000000000001"}')), '22023', null, 'discipline_notice_claim refused');
 select throws_ok(format('select public.gm_submit_movement(%L::jsonb)', pg_temp.mrow(2, 'on_sick_leave', '{"review_status":"acknowledged"}')), '22023', null, 'an applied review_status refused');
 select throws_ok(format('select public.gm_submit_movement(%L::jsonb)', pg_temp.mrow(2, 'on_sick_leave', '{"applied_to_status":true}')), '22023', null, 'applied_to_status true refused');
 select throws_ok(format('select public.gm_submit_movement(%L::jsonb)', pg_temp.mrow(2, 'on_sick_leave', '{"reviewer_id":"a6a6a6a6-0000-4000-8000-0000000000a1"}')), '22023', null, 'reviewer_id refused');

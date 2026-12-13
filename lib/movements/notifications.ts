@@ -115,19 +115,27 @@ type MovementContext = {
 
 /** Fire a movement-scoped notification. Resolves admin pool (or other
  *  audience) and inserts into the notifications table for each recipient.
- *  Respects OPTIONAL_NOTIFICATIONS user prefs. */
+ *  Respects OPTIONAL_NOTIFICATIONS user prefs.
+ *
+ *  Resolves true when the notice is DONE: written, or nothing to write (the registry says skip, no recipient is left
+ *  after the opt-outs). Resolves false when a read it depends on or the insert failed, so a caller that keeps an outbox
+ *  (lib/movements/discipline-notice.ts) can retry. A throw is the caller's to catch. `opts.client` is the client for the
+ *  reads (default: the request's session client); a caller with no request (the cron sweep) passes the admin client. */
 export async function fireMovementNotification(
   kind: NotificationKind,
   ctx: MovementContext,
-): Promise<void> {
-  const supabase = await createClient()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  opts: { client?: any } = {},
+): Promise<boolean> {
+  const supabase = opts.client ?? await createClient()
 
   const dispatch = await resolveDispatch(
     'personal', kind,
     { detachmentId: ctx.detachmentId ?? null, filerUserId: ctx.actorUserId },
     'movements',
+    true,   // strict: a failed registry / recipient read throws (the outbox gives the claim back) instead of finishing for a smaller audience
   )
-  if (dispatch.mode === 'skip') return
+  if (dispatch.mode === 'skip') return true
   if (dispatch.mode === 'registry') {
     // movement_discipline_case_filed is OPTIONAL — honor opt-outs for
     // registry-resolved recipients too (same batch pattern as the legacy
@@ -135,17 +143,18 @@ export async function fireMovementNotification(
     let recipientIds = dispatch.recipientIds
     if (OPTIONAL_NOTIFICATIONS.has(kind) && recipientIds.length > 0) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data: prefsRows } = await (supabase as any)
+      const { data: prefsRows, error: prefsErr } = await (supabase as any)
         .from('user_notification_preferences')
         .select('user_id, prefs')
         .in('user_id', recipientIds)
+      if (prefsErr) { console.error('[movements/notifications] preference lookup failed:', prefsErr); return false }
       const prefsByUser = new Map<string, Record<string, boolean>>()
       for (const r of (prefsRows ?? []) as { user_id: string; prefs: Record<string, boolean> | null }[]) {
         prefsByUser.set(r.user_id, r.prefs ?? {})
       }
       recipientIds = recipientIds.filter(uid => prefsByUser.get(uid)?.[kind] !== false)
     }
-    if (recipientIds.length === 0) return
+    if (recipientIds.length === 0) return true
     const admin = createAdminClient()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data: actorProfile } = await (admin as any).from('profiles').select('full_name').eq('id', ctx.actorUserId).maybeSingle()
@@ -160,8 +169,8 @@ export async function fireMovementNotification(
     }))
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { error } = await (admin as any).from('notifications').insert(rows)
-    if (error) console.error('[movements/notifications] registry insert failed:', error)
-    return
+    if (error) { console.error('[movements/notifications] registry insert failed:', error); return false }
+    return true
   }
   // legacy path below (admin pool = profiles.roles overlapping the admin tier, ADMIN_TIER_ROLES)
 
@@ -175,9 +184,9 @@ export async function fireMovementNotification(
 
   if (adminErr) {
     console.error('[movements/notifications] admin lookup failed:', adminErr)
-    return
+    return false
   }
-  if (!adminRows || adminRows.length === 0) return
+  if (!adminRows || adminRows.length === 0) return true
 
   const recipientIds = (adminRows as { id: string }[]).map((r) => r.id)
 
@@ -188,10 +197,11 @@ export async function fireMovementNotification(
   let filtered = recipientIds
   if (isOptional && recipientIds.length > 0) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: prefsRows } = await (supabase as any)
+    const { data: prefsRows, error: prefsErr } = await (supabase as any)
       .from('user_notification_preferences')
       .select('user_id, prefs')
       .in('user_id', recipientIds)
+    if (prefsErr) { console.error('[movements/notifications] preference lookup failed:', prefsErr); return false }
 
     const prefsByUser = new Map<string, Record<string, boolean>>()
     for (const r of (prefsRows ?? []) as { user_id: string; prefs: Record<string, boolean> | null }[]) {
@@ -201,7 +211,7 @@ export async function fireMovementNotification(
     filtered = recipientIds.filter((uid) => prefsByUser.get(uid)?.[kind] !== false)
   }
 
-  if (filtered.length === 0) return
+  if (filtered.length === 0) return true
 
   // 3. Resolve actor's display name for inbox copy (best-effort; falls back
   //    to null so the renderer can show "A supervisor" instead).
@@ -236,7 +246,9 @@ export async function fireMovementNotification(
     .insert(rows)
   if (insertError) {
     console.error('[movements/notifications] insert failed:', insertError)
+    return false
   }
+  return true
 }
 
 /** Impure half of the Batch D supervisor copy: loads the guard's name/code,

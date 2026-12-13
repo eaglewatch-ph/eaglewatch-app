@@ -24,8 +24,9 @@ vi.mock('@sentry/nextjs', () => ({ addBreadcrumb: vi.fn() }))
 vi.mock('@/lib/rate-limit/wrap', () => ({ gate: async () => ({ allowed: true }), rateLimitError: () => ({ message: 'limited' }) }))
 vi.mock('@/lib/rate-limit/check', () => ({ peekRateLimit: async () => ({ allowed: true, remaining: 300 }) }))   // the look-before-upload (R2-B4); the quota itself is gm_submit_movement's
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: async () => ({ ok: true, access: { isAdmin: state.isAdmin } }) }))
-vi.mock('@/lib/audit-log', () => ({ AUDIT_ACTIONS: {}, logAuditEvent: vi.fn() }))
+vi.mock('@/lib/audit-log', () => ({ AUDIT_ACTIONS: { movement: { create: 'movement.create' } }, logAuditEvent: vi.fn(async () => {}) }))
 vi.mock('../notifications', () => ({ fireMovementNotification: vi.fn() }))
+vi.mock('../discipline-notice', () => ({ kickDisciplineNotice: vi.fn(), kickOwedDisciplineNoticesForGuard: vi.fn() }))
 vi.mock('../links', async (orig) => ({ ...(await orig<typeof import('../links')>()), getPendingRbtdForGuard: async () => (state.pres.length > 1 ? state.pres.shift() : state.pres[0]) }))
 vi.mock('@/lib/guard-requests/guard-scope', () => ({ isGuardOnRoster: (...a: unknown[]) => state.scope(...a) }))
 vi.mock('../duplicate', () => ({ findDuplicateMovement: async () => null, DUP_AUTOFLAG_NOTES: 'dup' }))
@@ -63,6 +64,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { submitMovement } from '../submit'
+import { kickDisciplineNotice, kickOwedDisciplineNoticesForGuard } from '../discipline-notice'
 import { COMMIT_REFUSED_MESSAGE } from '@/lib/movements/status-transitions'
 import { SUPERVISOR_FILABLE_MOVEMENT_TYPES } from '@/lib/quick-file/available-types'
 
@@ -76,6 +78,8 @@ beforeEach(() => {
   state.reads = 0
   state.scope.mockClear()
   state.scope.mockResolvedValue(true)
+  vi.mocked(kickDisciplineNotice).mockClear()
+  vi.mocked(kickOwedDisciplineNoticesForGuard).mockClear()
 })
 
 // The scope check reads the guard id the FORM names; submitMovement refuses unless the parsed payload names the same guard (F8).
@@ -157,6 +161,42 @@ describe('submitMovement — one open back-to-duty request per guard', () => {
     const res = await submitMovement(rbtdForm(), { audience: 'admin' }).catch(() => null)
     expect(state.scope).not.toHaveBeenCalled()
     expect(JSON.stringify(res)).not.toContain('roster')
+  })
+})
+
+// #3416: the discipline-case notice is an outbox on the saved row (lib/movements/discipline-notice.ts). submitMovement only KICKS its delivery: right after the save, and from a
+// retry's refusal, because the save reply of the first attempt may have been lost after the database committed (the row owes the notice and the retry is refused).
+describe('submitMovement — the discipline-case notice outbox is kicked', () => {
+  const rbtdForm = () => { const fd = new FormData(); fd.set('movementType', 'request_back_to_duty'); fd.set('guardId', 'g1'); return fd }
+  beforeEach(() => { state.movementType = 'request_back_to_duty' })
+
+  // Catches the notice being fired from the caller's own memory again: a lost reply would then never notify.
+  it('a committed back-to-duty request kicks the delivery for the saved row', async () => {
+    const res = await submitMovement(rbtdForm(), { audience: 'supervisor', supervisorScopeIds: ['d1'] })
+    expect(res.ok).toBe(true)
+    expect(kickDisciplineNotice).toHaveBeenCalledExactlyOnceWith('m1')
+  })
+  // Catches a movement type other than the back-to-duty request starting a discipline delivery.
+  it('another movement type kicks nothing', async () => {
+    state.movementType = 'on_sick_leave'
+    await submitMovement(formFor(), { audience: 'supervisor', supervisorScopeIds: ['d1'] })
+    expect(kickDisciplineNotice).not.toHaveBeenCalled()
+  })
+  // Catches the bug: the first attempt committed but its reply was lost; the retry's pre-check finds the open request and exits, and the notice is never sent.
+  it('a retry refused by the pre-check (the open request exists) kicks the owed notices of that guard', async () => {
+    state.pres = [{ ok: true, rbtd: { id: 'r1', reviewStatus: 'pending' } }]
+    const res = await submitMovement(rbtdForm(), { audience: 'supervisor', supervisorScopeIds: ['d1'] })
+    expect(res.ok).toBe(false)
+    expect(kickOwedDisciplineNoticesForGuard).toHaveBeenCalledExactlyOnceWith('g1')
+    expect(kickDisciplineNotice).not.toHaveBeenCalled()
+  })
+  // Catches the same gap on the database's own refusal (the pre-check read an older state than the one-open-RBTD index).
+  it('a retry refused by the one-open-request index kicks the owed notices of that guard', async () => {
+    state.isAdmin = true
+    state.insertError = { code: '23505', message: 'duplicate key value violates unique constraint "gmr_one_open_rbtd_per_guard"' }
+    const res = await submitMovement(rbtdForm(), { audience: 'admin' })
+    expect(res.ok).toBe(false)
+    expect(kickOwedDisciplineNoticesForGuard).toHaveBeenCalledExactlyOnceWith('g1')
   })
 })
 

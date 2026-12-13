@@ -305,7 +305,7 @@ export async function getLessonAudioSignedUrl(lessonId: string): Promise<Result<
   return { ok: true, data: { url: data.signedUrl } }
 }
 
-/** Upsert the module's exam config, then REPLACE its question bank from a pasted block. */
+/** Upsert the module's exam config, then swap its question bank from a pasted block (old questions are retired, never deleted). */
 export async function importExam(input: {
   moduleId: string; passPct: number; drawCount: number; attemptsBeforeAlert: number
   timeLimitSeconds: number | null; showAnswersPolicy: 'after_pass' | 'always' | 'never'
@@ -335,20 +335,29 @@ export async function importExam(input: {
     return { ok: false, error: userFacingDbError(exErr, 'Could not save the exam settings. Please try again.') }
   }
 
-  // Replace the bank: delete then insert. Not wrapped in a transaction (supabase-js
-  // has no client-side transaction API) — if the insert fails the old questions are
-  // already cleared, so surface that clearly. The questions passed parseQuestionImport
-  // before reaching here, so the window is narrow; an RPC-wrapped replace is a Plan 2/3
-  // follow-up. Re-importing recovers the bank.
-  await admin.from('training_exam_questions').delete().eq('exam_id', exam.id)
+  // Swap the bank without deleting anything. Attempts keep drawn_question_ids and grading / answer review look
+  // questions up by id, so a delete would blank past history and break attempts still in progress. Instead ONE
+  // upsert retires every current active question (full row, active=false) and adds the new ones (active=true,
+  // fresh id). A single statement is atomic: either the new bank is live and the old one retired, or nothing
+  // changed. The draw RPCs only pick active questions.
+  const { data: current, error: readErr } = await admin.from('training_exam_questions')
+    .select('id, exam_id, position, stem, options, correct_key, explanation, hint, language, active')
+    .eq('exam_id', exam.id).eq('active', true)
+  if (readErr) {
+    console.error('[training] import exam read questions failed', { moduleId: logId(input.moduleId), code: readErr.code })
+    return { ok: false, error: 'Could not read the current questions, so nothing was imported. The previous questions are unchanged. Please try again.' }
+  }
+  const retired = ((current ?? []) as Record<string, unknown>[]).map((r) => ({ ...r, active: false }))
   const rows = parsed.questions.map((q, i) => ({
+    id: crypto.randomUUID(),
     exam_id: exam.id, position: i, stem: q.stem, options: q.options,
-    correct_key: q.correctKey, explanation: q.explanation ?? null, hint: q.hint ?? null,
+    correct_key: q.correctKey, explanation: q.explanation ?? null, hint: q.hint ?? null, active: true,
   }))
-  const { error: insErr } = await admin.from('training_exam_questions').insert(rows)
-  if (insErr) {
-    console.error('[training] import exam questions failed', { moduleId: logId(input.moduleId), code: insErr.code })
-    return { ok: false, error: userFacingDbError(insErr, 'Import failed and the previous questions were cleared — re-import to restore.') }
+  const { error: swapErr } = await admin.from('training_exam_questions')
+    .upsert([...retired, ...rows], { onConflict: 'id' })
+  if (swapErr) {
+    console.error('[training] import exam questions save failed', { moduleId: logId(input.moduleId), code: swapErr.code })
+    return { ok: false, error: 'Import did not save. The previous questions are unchanged. Please try again.' }
   }
 
   return { ok: true, data: { imported: rows.length } }
@@ -407,7 +416,7 @@ export async function getExamQuestions(examId: string): Promise<Result<TrainingE
   const admin: any = createAdminClient()
   const { data, error } = await admin.from('training_exam_questions')
     .select('id, exam_id, position, stem, options, correct_key, explanation, hint, language, active')
-    .eq('exam_id', examId).order('position', { ascending: true })
+    .eq('exam_id', examId).eq('active', true).order('position', { ascending: true })
   if (error) {
     console.error('[training] read exam questions failed', { code: error.code })
     return { ok: false, error: userFacingDbError(error, 'Could not load the exam questions. Please try again.') }

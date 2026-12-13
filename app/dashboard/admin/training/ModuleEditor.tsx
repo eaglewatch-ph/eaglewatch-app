@@ -779,11 +779,12 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
               pre-edit checklist are in <code>docs/training/gadc-mcdonalds-taglish-register.md</code>.
             </p>
             <p className="mt-1 text-amber-700">
-              Importing <span className="font-medium">replaces the whole question bank</span> — every existing
-              question is deleted and re-inserted with new IDs, so answer review for past attempts silently goes
-              blank, positions are renumbered, and any <code>Hint:</code> / <code>Explanation:</code> you don&apos;t
-              re-paste is dropped. To reword a bank that already has attempts, use the targeted in-place update
-              described in the register instead of re-importing.
+              Importing <span className="font-medium">replaces the whole question bank</span> — the existing
+              questions are retired (kept, not deleted) in one transaction, so past attempts still grade and
+              show answer review. The pasted questions get new IDs, positions restart at 0, and any{' '}
+              <code>Hint:</code> / <code>Explanation:</code> you don&apos;t re-paste is dropped. To reword a
+              bank without changing its question IDs, use the targeted in-place update described in the
+              register instead of re-importing.
             </p>
           </div>
         )}

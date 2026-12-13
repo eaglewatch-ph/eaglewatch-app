@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   reply: { status: 'committed', linked: 'updated' } as Record<string, unknown>,
   rpcError: null as { code?: string; message: string } | null,
   rpcHttp: 200,
+  linkedLookupFails: false, // the linked-RBTD lookup (the report read AFTER the movement's own row) answers an error
   openRbtdReadFails: false, // the "does the guard have another open back-to-duty request" list read answers an error
   dupOf: null as string | null,
   dupCalls: [] as unknown[][], // the arguments of every findDuplicateMovement call
@@ -37,6 +38,7 @@ vi.mock('@/lib/supabase/server', () => ({
           m.empReads += 1
           return { data: m.empStatus === null ? null : { status: m.empStatus, detachment_id: 'd-cur' }, error: null }
         }
+        if (m.linkedLookupFails && m.reportRows.length === 0) return { data: null, error: { message: 'boom' } }
         return { data: m.reportRows.shift() ?? null, error: null }
       }
       return b
@@ -101,6 +103,7 @@ beforeEach(() => {
   m.rpcError = null
   m.rpcHttp = 200
   m.openRbtdReadFails = false
+  m.linkedLookupFails = false
   m.dupOf = null
   m.dupCalls.length = 0
   m.rpcNames.length = 0
@@ -348,6 +351,18 @@ describe('transitionMovement → gm_commit_transition (end to end, scripted clie
     const r = await transitionMovement(cancelAo)
     expect((r as { followUp?: string }).followUp).toBe(FOLLOW_UP_RBTD_NOT_REVERSED)
     expect(vi.mocked(logAuditEvent).mock.calls.map((c) => c[0].resourceId)).toEqual(['ao-1'])
+  })
+
+  // Catches the failed preflight lookup overruling the database on the revert route: gm_revert_movement derives the linked request itself and answers null when none
+  // exists, so a lookup error plus a committed null outcome must NOT send staff to reconcile a request that does not exist.
+  it('AO cancel, linked lookup fails, the database answers linked null (no linked request): no warning', async () => {
+    m.linkedLookupFails = true
+    m.reportRows.push(aoRow)
+    m.reply = { status: 'committed', linked: null }
+    const r = await transitionMovement(cancelAo)
+    expect(m.rpcNames).toEqual(['gm_revert_movement'])
+    expect(r).toMatchObject({ ok: true })
+    expect(r).not.toHaveProperty('followUp')
   })
 
   it('linked updated: its audit-log event fires too', async () => {

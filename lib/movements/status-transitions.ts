@@ -1033,17 +1033,21 @@ export async function transitionMovement(
       leftAsIs: { status: recordOnlySent.state.status, reason: recordOnlySent.reason },
     }
   }
-  // The database's answer beats the preflight's guess: 'updated' means the request WAS walked back, whatever the preflight predicted. The RPC
-  // answers null when no linked request exists (never a warning), 'not_found' / 'skipped' when one existed and was not walked back.
+  // The database's answer beats the preflight's guess where the database derives the walk-back itself: gm_revert_movement answers 'updated' when the
+  // request WAS walked back (whatever the preflight predicted), null when no linked request exists (never a warning), 'not_found' / 'skipped' when one
+  // existed and was not walked back. gm_review_movement (an unapplied order's cancel) always sends no walk-back and answers null even when a request
+  // is linked, so on that route the preflight's warning is the only signal left.
   const walkBackUnreversed = outcome.linked === 'not_found' || outcome.linked === 'skipped'
   if (walkBackUnreversed) {
-    // The walk-back matched no row (already moved on): the parent still committed.
-    console.error('[rbtd] AO cancelled but the linked RBTD was no longer back_to_duty — manual reconciliation needed.', {
+    // The walk-back did not happen (the request moved on, or the one-open-request rule refused it): the parent still committed.
+    console.error('[rbtd] AO cancelled; the linked RBTD walk-back did not complete — manual reconciliation needed.', {
       movementId: args.movementId,
+      linked: outcome.linked,
       ...(linkedId ? { rbtdId: linkedId } : {}),
     })
   }
-  if (outcome.linked !== 'updated' && (preflightWarns || walkBackUnreversed)) followUps.push(FOLLOW_UP_RBTD_NOT_REVERSED)
+  const preflightStands = preflightWarns && firstRpc !== 'gm_revert_movement'
+  if (outcome.linked !== 'updated' && (preflightStands || walkBackUnreversed)) followUps.push(FOLLOW_UP_RBTD_NOT_REVERSED)
 
   // The guard is back WITHOUT a store: the admin confirmed it, or an exit undo restored a status with no store to name (the
   // lifecycle trigger cleared it on exit). Say so, because a store-less guard is otherwise easy to lose track of.

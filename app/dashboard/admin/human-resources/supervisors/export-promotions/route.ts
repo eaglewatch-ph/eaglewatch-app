@@ -74,9 +74,9 @@ export async function GET(req: NextRequest) {
     // match via empIds from the .ilike above.
     const ors: string[] = []
     if (/^[A-Za-z0-9 ._-]+$/.test(search)) ors.push(`guard_code.ilike.*${search}*`)
-    if (empIds.length) ors.push(`employee_id.in.(${empIds.join(',')})`)
-    if (detIds.length) ors.push(`detachment_id.in.(${detIds.join(',')})`)
-    if (ors.length) searchOr = ors.join(',')
+    if (empIds.length) ors.push(`employee_id.in.(${empIds.join(',')})`) // csv-ok: PostgREST in.(…) filter list, not a CSV row
+    if (detIds.length) ors.push(`detachment_id.in.(${detIds.join(',')})`) // csv-ok: PostgREST in.(…) filter list, not a CSV row
+    if (ors.length) searchOr = ors.join(',') // csv-ok: PostgREST .or() filter list, not a CSV row
     else searchMatchesNothing = true
   }
 

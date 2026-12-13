@@ -16,6 +16,7 @@ vi.mock('../EmployeeSearchBar', () => ({ default: () => null }))
 
 import EmployeeProfile from '../EmployeeProfile'
 import { readFailed } from '../read-status'
+import { getLastAction } from '../last-action'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 beforeEach(() => {
@@ -60,6 +61,51 @@ describe('EmployeeProfile failed reads', () => {
     cleanup()
     renderIt('Overview')
     expect(screen.queryByText(/Couldn't load the discipline count/)).toBeNull()
+  })
+  it('deny: a failed last-action read is flagged in the header', () => {
+    renderIt('Overview', { lastActionFailed: true })
+    expect(screen.getByText("Couldn't load the last action")).toBeTruthy()
+  })
+})
+
+// The "Last action" line merges two reads (movements + requests). Failure caught: a lookup that ignored either half's
+// failure showed the other half's older entry as the latest action, with no warning.
+describe('getLastAction', () => {
+  type Res = { data: Record<string, string> | null; error: unknown; status: number }
+  const ok = (data: Record<string, string> | null): Res => ({ data, error: null, status: 200 })
+  const down: Res = { data: null, error: null, status: 0 }
+  const errored: Res = { data: null, error: { message: 'x' }, status: 500 }
+  const fakeDb = (byTable: Record<string, Res>) => ({
+    from: (table: string) => {
+      const q = { select: () => q, eq: () => q, order: () => q, limit: () => q, maybeSingle: async () => byTable[table] }
+      return q
+    },
+  })
+  const movement = ok({ movement_type: 'pull_out', created_at: '2026-11-10T01:00:00Z' })
+  const request = ok({ request_type: 'leave', filed_at: '2026-11-12T01:00:00Z' })
+
+  it('deny: movement read fine, request read down: keeps the movement but flags the lookup', async () => {
+    const r = await getLastAction(fakeDb({ guard_movement_reports: movement, guard_requests: down }), 'e1')
+    expect(r.failed).toBe(true)
+    expect(r.action?.kind).toBe('movement')
+  })
+  it('deny: request read fine, movement read errored: keeps the request but flags the lookup', async () => {
+    const r = await getLastAction(fakeDb({ guard_movement_reports: errored, guard_requests: request }), 'e1')
+    expect(r.failed).toBe(true)
+    expect(r.action?.kind).toBe('request')
+  })
+  it('allow: both reads fine: the newer one wins, no flag', async () => {
+    const r = await getLastAction(fakeDb({ guard_movement_reports: movement, guard_requests: request }), 'e1')
+    expect(r).toMatchObject({ failed: false, action: { kind: 'request', at: '2026-11-12T01:00:00Z' } })
+  })
+  it('allow: both reads fine, the movement is newer: the movement wins, no flag', async () => {
+    const newerMovement = ok({ movement_type: 'pull_out', created_at: '2026-11-13T01:00:00Z' })
+    const r = await getLastAction(fakeDb({ guard_movement_reports: newerMovement, guard_requests: request }), 'e1')
+    expect(r).toMatchObject({ failed: false, action: { kind: 'movement', at: '2026-11-13T01:00:00Z' } })
+  })
+  it('allow: both reads fine and empty: no action, no flag', async () => {
+    const r = await getLastAction(fakeDb({ guard_movement_reports: ok(null), guard_requests: ok(null) }), 'e1')
+    expect(r).toEqual({ action: null, failed: false })
   })
 })
 

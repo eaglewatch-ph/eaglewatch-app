@@ -93,10 +93,9 @@ export default async function NewEmployeePage({
 
       {applicationReadFailed && <div className="mb-4"><LoadFailedAlert what="the application details" /></div>}
       {bannerProps && <ApplicationPrefillBanner {...bannerProps} />}
-      <EmployeeForm
-        // The form's fields are uncontrolled (defaultValue): a retry that finally loads the application must remount it, or the
-        // position/type chosen before the defaults arrived stays selected.
-        key={applicationReadFailed ? 'prefill-failed' : 'prefill-ok'}
+      {/* The form's fields are uncontrolled (defaultValue), so it is withheld while the application read has failed: nothing can be
+          typed and then lost, and the retry that loads the application renders it with the defaults. */}
+      {!applicationReadFailed && <EmployeeForm
         action={createEmployee}
         detachments={detachments ?? []}
         profiles={availableProfiles}
@@ -113,7 +112,7 @@ export default async function NewEmployeePage({
         religionOptions={religion.options}
         religionPerms={religion.perms}
         religionDegraded={religion.degraded}
-      />
+      />}
     </div>
   )
 }

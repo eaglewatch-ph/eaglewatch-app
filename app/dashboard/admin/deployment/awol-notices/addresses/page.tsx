@@ -3,6 +3,7 @@ import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { createClient } from '@/lib/supabase/server'
+import { fetchKeysetRows, sortByColumnNullsLastThenId } from '@/lib/dashboard/fetch-keyset-rows'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { needsFollowUp, latestSentNotice, bounceHint, type QueueNotice } from '@/lib/awol/returned-queue'
 import AddressesClient, { type AddressReportRow } from './AddressesClient'
@@ -10,6 +11,9 @@ import AddressImportPanel from './AddressImportPanel'
 import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
 
 export const metadata = { title: 'AWOL Notices — Addresses' }
+
+// Ceiling on open cases read. The helper has no "no cap" mode; open AWOL cases are far below this, and hitting it fails the page loudly.
+const READ_CEILING = 200_000
 
 function AddressesHeading() {
   return (
@@ -30,19 +34,13 @@ export default async function AwolAddressesPage() {
 
   // Report scope = open-AWOL population only (spec decision #1): every open
   // case, unconfirmed (Review) + confirmed (Active).
-  const { data: cases, error: casesError, status: casesStatus } = await sb
-    .from('awol_cases')
-    // The mailing address used to ride along in this embed. The employees
-    // column grant closes it to every signed-in user, so it is read with the
-    // service-role client below and this query stays on the session client,
-    // where awol_cases' own RLS still applies.
-    .select('id, employee_id, confirmed_at, current_notice_sequence, last_duty_date, employees(full_name, guard_code), detachments!detachment_id(name), awol_notices(id, sequence, date_sent, delivery_status, returned_at, returned_reason, returned_resolution)')
-    .is('closed_at', null)
-    .order('last_duty_date', { ascending: true })
-    .limit(5000)
-
-  // A failed read is a failure, never "0 guards with open cases": say so (with Retry) in place of the report. An error-less status 0 reply never
-  // reached the server (same contract as lib/supabase/chunked-in.ts), also a failed read. The address read is strict (it throws on a failed
+  // The API answers at most 1,000 rows per request, so a single .limit(5000) read silently stopped at the earliest 1,000 open cases and the tier counts,
+  // "% complete" and Bounced chip were computed over a cut list. last_duty_date is NOT a safe cursor: the AWOL sweep rewrites it on open cases, so a case
+  // could repeat or vanish between pages. fetchKeysetRows pages by the immutable id alone (sort: null); every open case is read that way, then sorted in
+  // memory into the report's order (last duty date ascending, no date last, then id).
+  // A failed read is a failure, never "0 guards with open cases": say so (with Retry) in place of the report. The helper throws on an error and on an
+  // error-less status 0 reply (it never reached the server; same contract as lib/supabase/chunked-in.ts), and reports `truncated` when the read hit its
+  // ceiling: a report over a cut list would mislead, so that fails too. The address read is strict (it throws on a failed
   // chunk): a blank address shown for every guard would mislead, so it gets the same alert instead of the generic error page.
   const failedPage = () => {
     return (
@@ -52,16 +50,33 @@ export default async function AwolAddressesPage() {
       </div>
     )
   }
-  if (casesError || casesStatus === 0) {
-    console.error('[awol/addresses] cases', { error: casesError ?? 'Request never reached the server' })
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let cases: Record<string, any>[]
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const read = await fetchKeysetRows<Record<string, any>>(
+      () =>
+        sb
+          .from('awol_cases')
+          // The mailing address used to ride along in this embed. The employees
+          // column grant closes it to every signed-in user, so it is read with the
+          // service-role client below and this query stays on the session client,
+          // where awol_cases' own RLS still applies.
+          .select('id, employee_id, confirmed_at, current_notice_sequence, last_duty_date, employees(full_name, guard_code), detachments!detachment_id(name), awol_notices(id, sequence, date_sent, delivery_status, returned_at, returned_reason, returned_resolution)')
+          .is('closed_at', null),
+      { sort: null, maxRows: READ_CEILING },
+    )
+    if (read.truncated) throw new Error('Open cases reached the read ceiling')
+    cases = sortByColumnNullsLastThenId(read.rows, 'last_duty_date')
+  } catch (e) {
+    console.error('[awol/addresses] cases', { error: e })
     return failedPage()
   }
 
   let piiByGuard: Map<string, Partial<Record<'address_street' | 'address_barangay' | 'address_city' | 'address_postal_code', string | null>>>
   try {
     piiByGuard = await loadEmployeePii(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (cases ?? []).map((c: any) => c.employee_id as string | null),
+      cases.map((c) => c.employee_id as string | null),
       ['address_street', 'address_barangay', 'address_city', 'address_postal_code'],
       "admin/layout.tsx requireAdmin() + awol-notices/layout.tsx requireAdminSection('deployment')",
     )
@@ -73,8 +88,7 @@ export default async function AwolAddressesPage() {
   // One row per guard — dedupe defensively by employee_id (keep first).
   const seen = new Set<string>()
   const rows: AddressReportRow[] = []
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const c of (cases ?? []) as any[]) {
+  for (const c of cases) {
     if (!c.employee_id || seen.has(c.employee_id)) continue
     seen.add(c.employee_id)
 

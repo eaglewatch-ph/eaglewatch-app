@@ -122,8 +122,9 @@ describe('MONITORED_CRONS', () => {
     // +1 heartbeat (per-recipient email retry queue: every 15 min, email-retry).
     // +1 pg_cron (DTR flag queue drain: every minute, dtr-flags-drain; #3099/#3114/#2963).
     // +1 heartbeat (signed-DMC overdue reminders: daily 08:30 PHT, dmc-signed-overdue; #3242).
-    expect(MONITORED_CRONS).toHaveLength(81)
-    expect(MONITORED_CRONS.filter((c) => c.mode === 'heartbeat')).toHaveLength(69)
+    // +1 heartbeat (discipline-case notice outbox sweep: every 15 min, discipline-notice-sweep; #3416).
+    expect(MONITORED_CRONS).toHaveLength(82)
+    expect(MONITORED_CRONS.filter((c) => c.mode === 'heartbeat')).toHaveLength(70)
     expect(MONITORED_CRONS.filter((c) => c.mode === 'pg_cron')).toHaveLength(12)
   })
   it('pg_cron jobNames match the live cron.job names exactly (mixed hyphen/underscore)', () => {

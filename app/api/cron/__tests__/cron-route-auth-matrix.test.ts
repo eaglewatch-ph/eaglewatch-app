@@ -69,6 +69,7 @@ const ROUTES: Record<string, RouteSpec> = {
   'ddo-automation':                  { family: 'direct',  load: () => import('../ddo-automation/route') },
   'deployment-stats-daily':          { family: 'wrapped', load: () => import('../deployment-stats-daily/route') },
   'discipline-stalled-nudge':        { family: 'wrapped', load: () => import('../discipline-stalled-nudge/route') },
+  'discipline-notice-sweep':         { family: 'wrapped', load: () => import('../discipline-notice-sweep/route') },
   'dmc-signed-overdue':              { family: 'wrapped', load: () => import('../dmc-signed-overdue/route') },
   'dmc-drift-sweep':                 { family: 'wrapped', load: () => import('../dmc-drift-sweep/route') },
   'dar-not-filed-digest':            { family: 'wrapped', load: () => import('../dar-not-filed-digest/route') },

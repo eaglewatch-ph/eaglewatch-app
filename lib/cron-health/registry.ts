@@ -222,6 +222,17 @@ export const emailRetry = defineHeartbeatCron({
   degradedDrillHref: '/dashboard/admin/notifications/email-log?status=failed',
 })
 
+/** Discipline-case notice outbox (every 15 min; lib/movements/discipline-notice.ts, #3416). A filed discipline-case Request Back To Duty owes the admins one notice;
+ *  the submit kicks it, this sweep delivers what a lost reply or a stopped server left owed (rows older than 2 min), and gives up a notice owed for more than 24 h.
+ *  Degraded = a delivery failed this run (retried next run) or a notice was given up. */
+export const disciplineNoticeSweep = defineHeartbeatCron({
+  key: 'discipline-notice-sweep',
+  label: 'Discipline-case notice sweep',
+  schedule: '*/15 * * * *',
+  defaultStaleHours: 3,
+  defaultFailStreak: 3,
+})
+
 /** Arrival Sound-off overdue + reminder sweep (every 15 min). */
 export const arrivalSoundoffSweep = defineHeartbeatCron({
   key: 'arrival-soundoff-sweep',
@@ -895,6 +906,7 @@ export const MONITORED_CRONS: MonitoredCron[] = [
   guardRequestsMaterialize,
   processNotificationEmails,
   emailRetry,
+  disciplineNoticeSweep,
   arrivalSoundoffSweep,
   awolDetectionSweep,
   awolUnverifiedSweep,

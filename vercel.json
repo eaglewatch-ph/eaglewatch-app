@@ -32,6 +32,10 @@
       "schedule": "*/15 * * * *"
     },
     {
+      "path": "/api/cron/discipline-notice-sweep",
+      "schedule": "*/15 * * * *"
+    },
+    {
       "path": "/api/cron/arrival-soundoff-sweep",
       "schedule": "*/15 * * * *"
     },

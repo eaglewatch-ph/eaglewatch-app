@@ -3,6 +3,8 @@
 
 import { useMemo, type ReactNode } from 'react'
 import SearchableSelect from '@/components/SearchableSelect'
+import { Button } from '@/components/ui/button'
+import { StatusChip } from '@/components/ui/status-chip'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
@@ -151,34 +153,32 @@ export default function LinkedAccountsManager({
       ))}
 
       {rows.length === 0 && (
-        <p className="text-sm text-gray-500">No accounts linked yet.</p>
+        <p className="text-sm text-muted-foreground">No accounts linked yet.</p>
       )}
 
       {rows.map((r) => (
         <div
           key={r.id}
-          className="flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2"
+          className="flex items-center gap-2 rounded-md border bg-card px-3 py-2"
         >
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="truncate text-sm font-medium text-gray-900">
+              <span className="min-w-0 break-words text-sm font-medium text-foreground">
                 {r.email ?? '(no email on profile)'}
               </span>
               {r.isPrimary && (
-                <span className="inline-flex items-center rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-700 border border-blue-200">
-                  Primary
-                </span>
+                <StatusChip tone="info">Primary</StatusChip>
               )}
             </div>
-            <div className="text-xs text-gray-500">
-              {r.fullName ?? '—'} · <span className="text-gray-400">{relTime(r.lastActivity, now)}</span>
+            <div className="text-xs text-muted-foreground">
+              {r.fullName ?? '—'} · <span>{relTime(r.lastActivity, now)}</span>
             </div>
           </div>
           {!r.isPrimary && (
             <button
               type="button"
               onClick={() => makePrimary(r.id)}
-              className={cn(TAP_MD, 'whitespace-nowrap rounded px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50')}
+              className={cn(TAP_MD, 'whitespace-nowrap rounded px-2 py-1 text-xs font-medium text-link hover:bg-info-bg')}
             >
               Make primary
             </button>
@@ -186,7 +186,7 @@ export default function LinkedAccountsManager({
           <button
             type="button"
             onClick={() => unlink(r.id)}
-            className={cn(TAP_MD, 'whitespace-nowrap rounded px-2 py-1 text-xs text-red-600 hover:bg-red-50 hover:text-red-800')}
+            className={cn(TAP_MD, 'whitespace-nowrap rounded px-2 py-1 text-xs text-danger-fg hover:bg-danger-bg')}
           >
             × Unlink
           </button>
@@ -197,16 +197,12 @@ export default function LinkedAccountsManager({
 
       {/* Two stacked rows on the cards' left edge: the add-email button, then the full-width account search. */}
       <div className="pt-1">
-        <button
-          type="button"
-          onClick={onAddBlankEmail}
-          className={cn(TAP_MD, 'whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 text-sm font-medium text-blue-600 hover:bg-gray-50 hover:text-blue-800')}
-        >
+        <Button type="button" variant="outline" onClick={onAddBlankEmail} className={TAP_MD}>
           + Add email
-        </button>
+        </Button>
       </div>
       <div>
-        <label htmlFor="employee-link-existing-account" className="mb-1 block text-xs font-medium text-gray-600">Link existing account</label>
+        <label htmlFor="employee-link-existing-account" className="mb-1 block text-xs font-medium text-muted-foreground">Link existing account</label>
         <SearchableSelect
           id="employee-link-existing-account"
           value=""
@@ -217,7 +213,7 @@ export default function LinkedAccountsManager({
         />
       </div>
 
-      <p className="text-xs text-gray-500">
+      <p className="text-xs text-muted-foreground">
         Linked logins can sign in now. A waiting email links automatically the first time that person signs in with Google.
         Unlinking also removes that email so it doesn&apos;t re-link.
       </p>

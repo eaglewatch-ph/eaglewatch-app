@@ -23,7 +23,11 @@ import {
   POSITION_OPTION_GROUPS,
   preservedOption,
 } from './employee-form-options'
-import { MapPin } from 'lucide-react'
+import { ChevronDown, MapPin, OctagonAlert } from 'lucide-react'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import type { EmployeeFormField } from '../actions'
 import { cn } from '@/lib/utils'
 import { makeUuid } from '@/lib/uuid'
 import { TAP_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
@@ -48,7 +52,7 @@ const TAB_LABEL: Record<string, string> = {
 
 // bg-white is explicit: Tailwind's preflight makes form controls transparent, so without it they show the page grey
 // while the Religion / City pickers (their own white trigger) look different.
-const inputCls = 'w-full border border-gray-300 bg-white rounded-md px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
+const inputCls = 'w-full border border-input bg-card rounded-md px-3 py-2 text-base md:text-sm aria-invalid:border-destructive'
 // Split so a <select> gets the WebKit-safe `h-11` sizing and an <input>/
 // <textarea> gets the plain `min-h-[44px]` family — never append a TAP_* to
 // the shared base itself (lib/ui/tap-target.ts warns against exactly this).
@@ -60,22 +64,35 @@ const areaCls = cn(inputCls, TAP_MD)
 const selectCls = cn(inputCls, 'h-11 md:h-10 touch-manipulation')
 // Phones (< md): label stacks above the control, left-aligned. md+: a 180px right-aligned label column that may wrap;
 // pt-[9px] centres the first label line on a 38px (md) control's first line.
-const labelCls = 'text-sm font-medium text-gray-700 md:text-right md:pt-[9px]'
+const labelCls = 'text-sm font-medium text-foreground md:text-right md:pt-[9px]'
 const ROW_GRID = 'grid grid-cols-1 gap-1 md:grid-cols-[180px_1fr] md:gap-x-4 md:gap-y-0 md:items-start'
 // Every label reserves the same star slot (invisible when the field is not required), so label text right edges line up.
 const requiredMark = (required: boolean | undefined) => (
-  <span aria-hidden="true" className={cn('ml-0.5 inline-block w-2.5 text-left text-red-500', !required && 'invisible')}>*</span>
+  <span aria-hidden="true" className={cn('ml-0.5 inline-block w-2.5 text-left text-danger-fg', !required && 'invisible')}>*</span>
 )
+
+// `field`: the input a save error belongs to; the form switches to its tab and shows the sentence under it (the top banner keeps it too).
+type ActionState = { error?: string; field?: EmployeeFormField; licenceBlocked?: LicenceBlocked; linksVersion?: number; links?: { userId: string | null; linkedUserIds: string[] } }
+
+// The input id of each field-bound error, and the tab it lives on.
+const FIELD_ID: Record<EmployeeFormField, string> = {
+  guard_code: 'employee-guard-code', first_name: 'employee-first-name', last_name: 'employee-last-name', position: 'employee-position',
+}
+const FIELD_TAB: Record<EmployeeFormField, string> = { guard_code: 'personal', first_name: 'personal', last_name: 'personal', position: 'assignment' }
 
 interface EmployeeFormProps {
   /** Edit page, guards only: the Previous Employment editor. It owns its own
    *  server-action forms, so it renders as a sibling AFTER this <form> (nested
    *  forms are invalid HTML) and adds a tab between Address and Assignment. */
   priorEmploymentPanel?: React.ReactNode
-  action: (prevState: { error?: string; licenceBlocked?: LicenceBlocked; linksVersion?: number; links?: { userId: string | null; linkedUserIds: string[] } }, formData: FormData) => Promise<{ error?: string; licenceBlocked?: LicenceBlocked; linksVersion?: number; links?: { userId: string | null; linkedUserIds: string[] } }>
+  action: (prevState: ActionState, formData: FormData) => Promise<ActionState>
   detachments: { id: string; name: string }[]
+  /** Pickers whose server read failed (plain string keys): each shows "Couldn't load …" with Retry above its picker, never an empty list that reads as "nothing to pick". */
+  loadFailures?: Array<'detachments' | 'accounts'>
   profiles?: { id: string; email: string; full_name: string | null }[]
   defaultValues?: Partial<Employee>
+  /** Create page only: hold the form back (render nothing) until it has first been allowed. Once shown it stays mounted, so a later re-render that withholds it again cannot discard what was typed. */
+  withheld?: boolean
   submitLabel?: string
   userId: string
   /** Edit mode only: metadata for the employee's currently-linked accounts. */
@@ -110,15 +127,11 @@ function SectionHeader({ title, open, onToggle }: { title: string; open: boolean
     <button
       type="button"
       onClick={onToggle}
-      className={cn(TAP_MD, 'w-full flex items-center justify-between px-4 py-2.5 bg-red-800 text-white text-sm font-semibold rounded-md hover:bg-red-900 transition-colors')}
+      aria-expanded={open}
+      className={cn(TAP_MD, 'w-full flex items-center justify-between px-4 py-2.5 bg-muted text-foreground text-sm font-semibold rounded-md border hover:bg-muted/70 transition-colors')}
     >
       {title}
-      <svg
-        className={`w-4 h-4 transition-transform ${open ? 'rotate-180' : ''}`}
-        fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
-      >
-        <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-      </svg>
+      <ChevronDown aria-hidden="true" className={cn('size-4 transition-transform', open && 'rotate-180')} />
     </button>
   )
 }
@@ -166,7 +179,7 @@ function WaitingEmails({ emails, linked, showBlank, onChange, onRemove }: {
   return (
     <div className="space-y-2">
       {anyVisible && (
-        <p className="pt-1 text-xs font-medium text-gray-600">Waiting for first Google sign-in</p>
+        <p className="pt-1 text-xs font-medium text-muted-foreground">Waiting for first Google sign-in</p>
       )}
       {emails.map((value, i) => visibleAt(value, i) ? (
         <div key={i} className="flex items-center gap-2">
@@ -184,7 +197,7 @@ function WaitingEmails({ emails, linked, showBlank, onChange, onRemove }: {
           <button
             type="button"
             onClick={() => onRemove(i)}
-            className={cn(TAP_ICON_MD, 'flex items-center justify-center text-gray-400 hover:text-red-500 text-xl px-2')}
+            className={cn(TAP_ICON_MD, 'flex items-center justify-center text-muted-foreground hover:text-danger-fg text-xl px-2')}
             aria-label="Remove email"
           >
             ×
@@ -211,27 +224,36 @@ function FormNote({ children }: { children: React.ReactNode }) {
 function homePinStatus(latitude: unknown, precision: unknown): { text: string; cls: string } {
   // A failed lookup leaves no latitude, so it must be read before the "not set" branch.
   if (precision === 'failed') {
-    return { text: 'Home pin: address could not be found — check the address and save again', cls: 'text-red-700' }
+    return { text: 'Home pin: address could not be found — check the address and save again', cls: 'text-danger-fg' }
   }
   if (latitude == null || latitude === '') {
-    return { text: 'Home pin: not set yet — saving the address places it automatically.', cls: 'text-gray-500' }
+    return { text: 'Home pin: not set yet — saving the address places it automatically.', cls: 'text-muted-foreground' }
   }
   switch (precision) {
-    case 'rooftop': return { text: 'Home pin: exact address', cls: 'text-green-700' }
-    case 'range': return { text: 'Home pin: street-level', cls: 'text-green-700' }
-    case 'manual': return { text: 'Home pin: placed by hand', cls: 'text-green-700' }
-    case 'approximate': return { text: 'Home pin: approximate (barangay/city level)', cls: 'text-amber-700' }
-    default: return { text: 'Home pin: set', cls: 'text-gray-600' }
+    case 'rooftop': return { text: 'Home pin: exact address', cls: 'text-success-fg' }
+    case 'range': return { text: 'Home pin: street-level', cls: 'text-success-fg' }
+    case 'manual': return { text: 'Home pin: placed by hand', cls: 'text-success-fg' }
+    case 'approximate': return { text: 'Home pin: approximate (barangay/city level)', cls: 'text-warning-fg' }
+    default: return { text: 'Home pin: set', cls: 'text-muted-foreground' }
   }
 }
 
-export default function EmployeeForm({
+/** Latches `withheld`: the body mounts the first time it is allowed (so its state starts from the right defaults) and never unmounts. */
+export default function EmployeeForm(props: EmployeeFormProps) {
+  const [shown, setShown] = useState(!props.withheld)
+  if (!props.withheld && !shown) setShown(true)
+  if (props.withheld && !shown) return null
+  return <EmployeeFormBody {...props} />
+}
+
+function EmployeeFormBody({
   priorEmploymentPanel,
   action,
   detachments,
+  loadFailures = [],
   profiles = [],
   defaultValues = {},
-  submitLabel = 'Save Employee',
+  submitLabel = 'Save employee',
   userId,
   linkedMeta = [],
   now,
@@ -394,6 +416,33 @@ export default function EmployeeForm({
     }
   }, [state])
 
+  // A field-bound save error: open the tab the field is on and put focus on it. After paint, so a hidden tab is visible first.
+  useEffect(() => {
+    if (!state.field || !state.error) return
+    const field = state.field
+    setActiveTab(FIELD_TAB[field])
+    // A collapsed section hides its fields even on the active tab: open it too, or the message and focus stay out of sight.
+    if (FIELD_TAB[field] === 'personal') setPersonalOpen(true)
+    else setAssignmentOpen(true)
+    setValidationHint(null)
+    requestAnimationFrame(() => document.getElementById(FIELD_ID[field])?.focus())
+  }, [state])
+  const fieldError = (field: EmployeeFormField) => (state.field === field && state.error ? state.error : null)
+  // aria-invalid + aria-describedby on the input the server named; the sentence sits under it (see fieldErrorText).
+  const errAttrs = (field: EmployeeFormField) =>
+    fieldError(field) ? { 'aria-invalid': true as const, 'aria-describedby': FIELD_ID[field] + '-error' } : {}
+  const fieldErrorText = (field: EmployeeFormField) => {
+    const text = fieldError(field)
+    return text ? <p id={FIELD_ID[field] + '-error'} className="mt-1 text-sm text-danger-fg">{text}</p> : null
+  }
+  // Outside the disabled fieldsets: a disabled fieldset would also disable the Retry button for a read-only admin.
+  const pickerLoadAlerts = (
+    <>
+      {!isEditMode && loadFailures.includes('detachments') && <div className="mb-2"><LoadFailedAlert what="the detachment list" /></div>}
+      {loadFailures.includes('accounts') && <div className="mb-2"><LoadFailedAlert what="the account list" /></div>}
+    </>
+  )
+
   return (
     <>
     <form action={formAction} onSubmit={handleSubmit} noValidate className="space-y-6">
@@ -407,26 +456,29 @@ export default function EmployeeForm({
       />
 
       {(uploadError || validationHint || state.error) && (
-        <div className="rounded-md bg-red-50 border border-red-200 p-4 text-sm text-red-700">
-          {uploadError ?? validationHint ?? state.error}
-        </div>
+        // A tab hint is a nudge (warning tokens); an upload or save error is destructive. Alert carries role="alert".
+        <Alert variant={!uploadError && validationHint ? 'default' : 'destructive'}
+          className={!uploadError && validationHint ? 'border-warning-border bg-warning-surface text-warning-fg-strong' : undefined}>
+          <OctagonAlert aria-hidden="true" />
+          <AlertDescription className="min-w-0 break-words text-current">{uploadError ?? validationHint ?? state.error}</AlertDescription>
+        </Alert>
       )}
 
       {/* Expired-licence duty block (O8): shown ONLY after the server refused a posting AND said the caller is a Deployment editor. The database
           re-checks the editor and the 1-500 character bound; this is part of the submitted form, so the re-submit carries it. */}
       {state.licenceBlocked?.canOverride && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm">
-          <label htmlFor="licence-override-reason" className="block font-medium text-amber-900">
-            Reason for override <span className="text-red-500">*</span>
+        <div className="rounded-md border border-warning-border bg-warning-surface p-4 text-sm">
+          <label htmlFor="licence-override-reason" className="block font-medium text-warning-fg-strong">
+            Reason for override <span className="text-danger-fg">*</span>
           </label>
           <textarea
             id="licence-override-reason"
             name="licenceOverrideReason"
             rows={2}
             maxLength={LICENCE_REASON_MAX + 100}
-            className={cn(TAP_MD, 'mt-1 w-full rounded border border-amber-300 px-2 py-1 text-base md:text-sm')}
+            className={cn(TAP_MD, 'mt-1 w-full rounded border border-warning-border bg-card px-2 py-1 text-base md:text-sm')}
           />
-          <p className="mt-1 text-xs text-amber-800">Save again with a reason to post this person despite the expired or missing licence. The reason is recorded.</p>
+          <p className="mt-1 text-xs text-warning-fg">Save again with a reason to post this person despite the expired or missing licence. The reason is recorded.</p>
         </div>
       )}
 
@@ -442,8 +494,8 @@ export default function EmployeeForm({
               below stays OUTSIDE this fieldset so a read-only admin can still
               browse the other tabs. */}
           <fieldset disabled={!canEdit} className="contents">
-            <p className="text-sm italic text-gray-500">
-              <span className="text-red-500">*</span>{' '}
+            <p className="text-sm italic text-muted-foreground">
+              <span className="text-danger-fg">*</span>{' '}
               {isEditMode
                 ? 'recommended fields — you can still save partial updates to existing records'
                 : 'required fields'}
@@ -452,7 +504,8 @@ export default function EmployeeForm({
             <FormRow label="Guard Code" htmlFor="employee-guard-code">
               <input id="employee-guard-code" name="guard_code" type="text" value={guardCode}
                 onChange={(e) => setGuardCode(e.target.value)}
-                placeholder="e.g. G-00123" className={fieldCls} />
+                placeholder="e.g. G-00123" className={fieldCls} {...errAttrs('guard_code')} />
+              {fieldErrorText('guard_code')}
             </FormRow>
 
             {/* A guard who is RE-ISSUED a code keeps the old one as a searchable
@@ -466,13 +519,13 @@ export default function EmployeeForm({
                 be recomputed away. */}
             {guardCodeChanged && (
               <FormRow label="Previous code">
-                <label className={cn(TAP_MD, 'flex items-start gap-2 text-sm text-gray-700')}>
+                <label className={cn(TAP_MD, 'flex items-start gap-2 text-sm text-foreground')}>
                   {/* tap-ok: native checkbox — the wrapping <label> above is the 44px-tall row and forwards the tap */}
                   <input type="checkbox" name="archive_previous_guard_code"
-                    className="h-4 w-4 mt-0.5 rounded border-gray-300 text-blue-600" />
+                    className="h-4 w-4 mt-0.5 rounded border-input accent-primary" />
                   <span>
                     Archive <span className="font-medium">{originalGuardCode}</span> as a previous guard code
-                    <span className="block text-xs text-gray-500">
+                    <span className="block text-xs text-muted-foreground">
                       Tick this for a genuine re-issue — the old code stays searchable and keeps
                       matching imports. Leave it unticked when you are correcting a typo.
                     </span>
@@ -483,7 +536,8 @@ export default function EmployeeForm({
 
             <FormRow label="First Name" required htmlFor="employee-first-name">
               <input id="employee-first-name" name="first_name" type="text" required={enforceRequired}
-                defaultValue={dv.first_name ?? ''} className={fieldCls} />
+                defaultValue={dv.first_name ?? ''} className={fieldCls} {...errAttrs('first_name')} />
+              {fieldErrorText('first_name')}
             </FormRow>
 
             <FormRow label="Middle Name" htmlFor="employee-middle-name">
@@ -493,7 +547,8 @@ export default function EmployeeForm({
 
             <FormRow label="Last Name" required htmlFor="employee-last-name">
               <input id="employee-last-name" name="last_name" type="text" required={enforceRequired}
-                defaultValue={dv.last_name ?? ''} className={fieldCls} />
+                defaultValue={dv.last_name ?? ''} className={fieldCls} {...errAttrs('last_name')} />
+              {fieldErrorText('last_name')}
             </FormRow>
 
             <FormRow label="Suffix" htmlFor="employee-suffix">
@@ -519,12 +574,12 @@ export default function EmployeeForm({
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <input id="employee-height-feet" name="height_feet" type="number" min="0" max="8" required={enforceRequired}
                     aria-label="Height, feet" defaultValue={dv.height_feet ?? 0} className={fieldCls} />
-                  <span className="text-sm text-gray-600" aria-hidden="true">ft</span>
+                  <span className="text-sm text-muted-foreground" aria-hidden="true">ft</span>
                 </div>
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <input id="employee-height-inches" name="height_inches" type="number" min="0" max="11" required={enforceRequired}
                     aria-label="Height, inches" defaultValue={dv.height_inches ?? 0} className={fieldCls} />
-                  <span className="text-sm text-gray-600" aria-hidden="true">in</span>
+                  <span className="text-sm text-muted-foreground" aria-hidden="true">in</span>
                 </div>
               </div>
             </FormRow>
@@ -593,9 +648,9 @@ export default function EmployeeForm({
                   onStateChange={setPhotoState}
                 />
                 {dv.photo_url && (
-                  <p className="text-xs text-gray-500 mt-1">
+                  <p className="text-xs text-muted-foreground mt-1">
                     {/* tap-ok: inline prose link mid-sentence — 44px would break this line */}
-                    Current: <a href={dv.photo_url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">View</a>
+                    Current: <a href={dv.photo_url} target="_blank" rel="noreferrer" className="text-link hover:underline">View</a>
                   </p>
                 )}
               </div>
@@ -604,10 +659,9 @@ export default function EmployeeForm({
           </div>
 
         <div className="flex justify-end mt-6">
-          <button type="button" onClick={() => setActiveTab('address')}
-            className={cn(TAP_MD, 'px-5 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700')}>
+          <Button type="button" className={cn(TAP_MD, 'px-5')} onClick={() => setActiveTab('address')}>
             Next
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -667,7 +721,7 @@ export default function EmployeeForm({
                 {/* tap-ok: native checkbox with no label text — the wrapping <label> above is a 44x44 box that forwards the tap */}
                 <input id="employee-address-is-current" type="checkbox" name="address_is_current"
                   defaultChecked={(dv as Record<string, unknown>).address_is_current as boolean ?? false}
-                  className="h-4 w-4 rounded border-gray-300 text-blue-600" />
+                  className="h-4 w-4 rounded border-input accent-primary" />
               </label>
             </FormRow>
 
@@ -693,21 +747,19 @@ export default function EmployeeForm({
                 {/* tap-ok: native checkbox with no label text — the wrapping <label> above is a 44x44 box that forwards the tap */}
                 <input id="employee-address-is-confirmed" type="checkbox" name="address_is_confirmed"
                   defaultChecked={(dv as Record<string, unknown>).address_is_confirmed as boolean ?? false}
-                  className="h-4 w-4 rounded border-gray-300 text-blue-600" />
+                  className="h-4 w-4 rounded border-input accent-primary" />
               </label>
             </FormRow>
           </fieldset>
           </div>
 
         <div className="flex justify-between mt-6">
-          <button type="button" onClick={() => setActiveTab('personal')}
-            className={cn(TAP_MD, 'px-5 py-2 text-sm text-gray-600 border border-gray-300 rounded-md hover:bg-gray-50')}>
+          <Button type="button" variant="outline" className={cn(TAP_MD, 'px-5')} onClick={() => setActiveTab('personal')}>
             Prev
-          </button>
-          <button type="button" onClick={() => setActiveTab(afterAddress)}
-            className={cn(TAP_MD, 'px-5 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700')}>
+          </Button>
+          <Button type="button" className={cn(TAP_MD, 'px-5')} onClick={() => setActiveTab(afterAddress)}>
             Next
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -716,6 +768,7 @@ export default function EmployeeForm({
         <SectionHeader title="Assignment Details" open={assignmentOpen} onToggle={() => setAssignmentOpen(!assignmentOpen)} />
 
         <div className={`mt-4 max-w-2xl ${assignmentOpen ? 'flex flex-col gap-4' : 'hidden'}`}>
+          {pickerLoadAlerts}
           {/* `contents` so the wrapper disables every control without altering
               layout. The submit button below is disabled individually rather
               than folded into this fieldset — it sits beside the Prev button,
@@ -735,14 +788,14 @@ export default function EmployeeForm({
                  and files no posting. Changing it here used to move the guard with no movement record, so a move goes
                  through a Guard Movement instead. */
               <FormRow label="Current detachment">
-                <p className="text-sm text-gray-900 md:pt-[9px]" data-testid="current-detachment">
+                <p className="text-sm text-foreground md:pt-[9px]" data-testid="current-detachment">
                   {currentDetachmentName ?? 'Not assigned'}
                 </p>
-                <p className="mt-1 text-xs text-gray-500">
+                <p className="mt-1 text-xs text-muted-foreground">
                   To move this person, {/* tap-ok: an inline prose link mid-sentence */}
                   <Link
                     href={`/dashboard/admin/deployment/guard-movement?new=${employeeId}&type=assignment_order`}
-                    className="font-medium text-blue-600 hover:underline"
+                    className="font-medium text-link hover:underline"
                   >
                     file a Guard Movement
                   </Link>
@@ -760,7 +813,7 @@ export default function EmployeeForm({
                   placeholder="— None —"
                   emptyText="No detachments match."
                 />
-                <p className="mt-1 text-xs text-gray-500">Files a New Guard movement for this detachment.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Files a New Guard movement for this detachment.</p>
               </FormRow>
             )}
 
@@ -786,6 +839,7 @@ export default function EmployeeForm({
                 // empty option below so an untouched save preserves null.
                 defaultValue={(dv.position as string | null) ?? (isEditMode ? '' : 'Security Guard')}
                 className={selectCls}
+                {...errAttrs('position')}
               >
                 {/* Edit-only empty choice for records with no stored position,
                     so the select can represent "unset" instead of posting a
@@ -807,13 +861,14 @@ export default function EmployeeForm({
                     in DetachmentForm). */}
                 <PreservedOption value={dv.position} among={POSITION_OPTIONS} />
               </select>
+              {fieldErrorText('position')}
               {isEditMode && (
-                <p className="mt-1 text-xs text-gray-500">
+                <p className="mt-1 text-xs text-muted-foreground">
                   To move someone between Guard, Supervisor and Security Assistant, use{' '}
                   {/* tap-ok: an inline prose link mid-sentence */}
                   <Link
                     href={`/dashboard/admin/human-resources/employees/${employeeId}?changeRole=1`}
-                    className="font-medium text-blue-600 hover:underline"
+                    className="font-medium text-link hover:underline"
                   >
                     Change role on the profile
                   </Link>
@@ -900,7 +955,7 @@ export default function EmployeeForm({
                           <button
                             type="button"
                             onClick={() => setEmails(emails.filter((_, idx) => idx !== i))}
-                            className={cn(TAP_ICON_MD, 'flex items-center justify-center text-gray-400 hover:text-red-500 text-xl px-2')}
+                            className={cn(TAP_ICON_MD, 'flex items-center justify-center text-muted-foreground hover:text-danger-fg text-xl px-2')}
                             aria-label="Remove email"
                           >
                             ×
@@ -913,11 +968,11 @@ export default function EmployeeForm({
                     <button
                       type="button"
                       onClick={() => setEmails([...emails, ''])}
-                      className={cn(TAP_MD, 'self-start text-sm text-blue-600 hover:text-blue-800 font-medium')}
+                      className={cn(TAP_MD, 'self-start text-sm text-link hover:underline font-medium')}
                     >
                       + Add email
                     </button>
-                    <p className="text-xs text-gray-500">
+                    <p className="text-xs text-muted-foreground">
                       Any of these can auto-link the employee to a Google sign-in. The first one is used as the primary on the profile.
                     </p>
                   </div>
@@ -925,7 +980,7 @@ export default function EmployeeForm({
                     <input type="hidden" name="user_id" value={linkedUserId} />
                     <div className="flex items-center gap-2">
                       <div className="flex-1">
-                        <label className="mb-1 block text-xs font-medium text-gray-600">Link existing account</label>
+                        <label className="mb-1 block text-xs font-medium text-muted-foreground">Link existing account</label>
                         <SearchableSelect
                           value={linkedUserId}
                           onChange={setLinkedUserId}
@@ -953,16 +1008,16 @@ export default function EmployeeForm({
                             }
                             setLinkedUserId('')
                           }}
-                          className={cn(TAP_MD, 'self-end text-xs text-red-600 hover:text-red-800 hover:underline px-2 py-1.5 whitespace-nowrap')}
+                          className={cn(TAP_MD, 'self-end text-xs text-danger-fg hover:underline px-2 py-1.5 whitespace-nowrap')}
                         >
                           × Unlink
                         </button>
                       )}
                     </div>
-                    <p className="text-xs text-gray-500 mt-1">
+                    <p className="text-xs text-muted-foreground mt-1">
                       Link this employee to a user account so they can submit reports. Only unlinked accounts are shown.
                       {linkedUserId && (
-                        <>{' '}<span className="text-amber-700">Unlinking also removes the matching email so the link doesn&apos;t auto-restore.</span></>
+                        <>{' '}<span className="text-warning-fg">Unlinking also removes the matching email so the link doesn&apos;t auto-restore.</span></>
                       )}
                     </p>
                   </div>
@@ -972,22 +1027,20 @@ export default function EmployeeForm({
           </fieldset>
           </div>
 
-        <div className="flex justify-between mt-6 pt-4 border-t border-gray-100">
-          <button type="button" onClick={() => setActiveTab(beforeAssignment)}
-            className={cn(TAP_MD, 'px-5 py-2 text-sm text-gray-600 border border-gray-300 rounded-md hover:bg-gray-50')}>
+        <div className="flex justify-between mt-6 pt-4 border-t">
+          <Button type="button" variant="outline" className={cn(TAP_MD, 'px-5')} onClick={() => setActiveTab(beforeAssignment)}>
             Prev
-          </button>
-          <button type="submit" disabled={pending || photoState.pending || religionBusy || cityBusy || !canEdit}
-            className={cn(TAP_MD, 'px-5 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700 disabled:opacity-50')}>
+          </Button>
+          <Button type="submit" disabled={pending || photoState.pending || religionBusy || cityBusy || !canEdit} className={cn(TAP_MD, 'px-5')}>
             {photoState.pending ? 'Uploading photo…' : pending ? 'Saving…' : submitLabel}
-          </button>
+          </Button>
         </div>
 
         {/* Surfaced only after the server-side dedup check has rejected a save.
             Lets the admin force creation when the dupe match is a different
             real person who happens to share a name. */}
         {canEdit && state.error?.includes('already exists') && (
-          <label className={cn(TAP_MD, 'flex items-start gap-2 mt-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2')}>
+          <label className={cn(TAP_MD, 'flex items-start gap-2 mt-3 text-xs text-warning-fg bg-warning-surface border border-warning-border rounded-md px-3 py-2')}>
             {/* tap-ok: native checkbox — the wrapping <label> above is the 44px-tall row and forwards the tap */}
             <input type="checkbox" name="force_create" className="mt-0.5" />
             <span>
@@ -1002,14 +1055,12 @@ export default function EmployeeForm({
       <div id="panel-prior-employment" role="tabpanel" aria-labelledby="tab-prior-employment" className={activeTab !== PRIOR_TAB.id ? 'hidden' : ''}>
         {priorEmploymentPanel}
         <div className="flex justify-between mt-6">
-          <button type="button" onClick={() => setActiveTab('address')}
-            className={cn(TAP_MD, 'px-5 py-2 text-sm text-gray-600 border border-gray-300 rounded-md hover:bg-gray-50')}>
+          <Button type="button" variant="outline" className={cn(TAP_MD, 'px-5')} onClick={() => setActiveTab('address')}>
             Prev
-          </button>
-          <button type="button" onClick={() => setActiveTab('assignment')}
-            className={cn(TAP_MD, 'px-5 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700')}>
+          </Button>
+          <Button type="button" className={cn(TAP_MD, 'px-5')} onClick={() => setActiveTab('assignment')}>
             Next
-          </button>
+          </Button>
         </div>
       </div>
     )}

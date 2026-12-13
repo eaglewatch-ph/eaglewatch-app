@@ -15,6 +15,9 @@ vi.mock('@/lib/option-lists/actions', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
+// LoadFailedAlert's Retry re-reads the page through useSafeRefresh (a router); only its wording is under test here.
+vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => vi.fn() }))
+
 import EmployeeForm from '../EmployeeForm'
 import type { Employee } from '@/types/master-lists'
 
@@ -451,5 +454,81 @@ describe('EmployeeForm Previous Employment tab', () => {
     renderForm()
     expect(tabNames()).toEqual(['Personal Information', 'Address Information', 'Assignment Details'])
     expect(document.getElementById('panel-prior-employment')).toBeNull()
+  })
+})
+
+// Failure caught: a failed server read used to give an empty picker that reads as "nothing to pick".
+describe('EmployeeForm failed picker reads', () => {
+  it('shows "Couldn\'t load …" above the account and detachment pickers that failed, and nothing when all loaded', () => {
+    renderForm()
+    expect(screen.queryByText(/Couldn't load/)).toBeNull()
+    cleanup()
+    renderForm({ loadFailures: ['accounts', 'detachments'] })
+    expect(screen.getByText(/Couldn't load the account list/)).toBeTruthy()
+    expect(screen.getByText(/Couldn't load the detachment list/)).toBeTruthy()
+  })
+
+  // Failure caught (R4-B2): the alerts sat inside the assignment fieldset, so a read-only admin got a natively disabled Retry.
+  it('keeps each Retry outside the disabled fieldsets, so a read-only admin can use it', () => {
+    renderForm({ canEdit: false, loadFailures: ['accounts', 'detachments'] })
+    const retries = screen.getAllByRole('button', { name: 'Retry' }) as HTMLButtonElement[]
+    expect(retries).toHaveLength(2)
+    for (const r of retries) {
+      expect(r.closest('fieldset[disabled]')).toBeNull()
+      expect(r.matches(':disabled')).toBe(false)
+    }
+  })
+})
+
+// Failure caught (R4-B1): the Create page re-renders (a picker's Retry refreshes it) with the application read failed; the form, once
+// shown, was unmounted and everything typed was lost.
+describe('EmployeeForm withheld latch', () => {
+  it('renders nothing while withheld, mounts when allowed, and keeps what was typed when withheld again', () => {
+    const props = {
+      action: vi.fn().mockResolvedValue({}), detachments: [], userId: 'u1', now: 0, canEdit: true,
+      cityOptions, cityPerms: perms, cityDegraded: false, religionOptions, religionPerms: perms, religionDegraded: false,
+    }
+    const { container, rerender } = render(<EmployeeForm {...props} withheld />)
+    expect(container.querySelector('form')).toBeNull()
+    rerender(<EmployeeForm {...props} withheld={false} />)
+    const form = container.querySelector('form') as HTMLFormElement
+    fireEvent.change(proxyOf(form, 'first_name'), { target: { value: 'Typed' } })
+    rerender(<EmployeeForm {...props} withheld />)
+    expect(container.querySelector('form')).toBe(form)
+    expect(proxyOf(form, 'first_name').value).toBe('Typed')
+  })
+})
+
+// Failure caught: a save error naming one field (guard code in use) showed only as a banner at the top of whichever tab was open,
+// so the admin on the Assignment tab never saw which input to fix.
+describe('EmployeeForm field-bound save error', () => {
+  it('opens the field\'s tab, marks the input invalid and shows the sentence under it', async () => {
+    const text = 'Guard code "G-1" is already in use by another employee.'
+    const action = vi.fn().mockResolvedValue({ error: text, field: 'guard_code' })
+    const { form } = renderForm({ action, defaultValues: { id: 'e1', guard_code: 'G-1', position: 'Security Guard' } as Partial<Employee> })
+    fireEvent.click(screen.getByRole('tab', { name: 'Assignment Details' }))
+    expect(document.getElementById('panel-personal')!.classList.contains('hidden')).toBe(true)
+
+    fireEvent.submit(form)
+
+    const input = document.getElementById('employee-guard-code') as HTMLInputElement
+    await waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'))
+    expect(document.getElementById('panel-personal')!.classList.contains('hidden')).toBe(false)
+    const under = document.getElementById(input.getAttribute('aria-describedby')!)
+    expect(under?.textContent).toBe(text)
+  })
+
+  // Failure caught: the field's tab opened but its section was collapsed by the admin, so the sentence and focus stayed hidden.
+  it('also expands the field\'s section when the admin had collapsed it', async () => {
+    const action = vi.fn().mockResolvedValue({ error: 'Guard code "G-1" is already in use by another employee.', field: 'guard_code' })
+    const { form } = renderForm({ action, defaultValues: { id: 'e1', guard_code: 'G-1', position: 'Security Guard' } as Partial<Employee> })
+    fireEvent.click(screen.getByRole('button', { name: 'Personal Information' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Assignment Details' }))
+    const section = screen.getByRole('button', { name: 'Personal Information', expanded: false })
+    expect(section).toBeTruthy()
+
+    fireEvent.submit(form)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Personal Information' }).getAttribute('aria-expanded')).toBe('true'))
   })
 })

@@ -895,8 +895,9 @@ describe('import notices step (#3152)', () => {
       const r = await run(env)
       expect(r.sent).toBe(1)
       expect(order).toEqual(['post', 'notices', 'deferred'])
-      const arg = env.steps.sweepImportNotices.mock.calls[0]![0] as { startItemsUntil: number }
+      const arg = env.steps.sweepImportNotices.mock.calls[0]![0] as { startItemsUntil: number; sendNotAfter: number }
       expect(arg.startItemsUntil).toBe(start + 40_000)
+      expect(arg.sendNotAfter).toBe(start + 45_000)   // #3208: every notice email ends before the 60-s route limit
     }
   })
 

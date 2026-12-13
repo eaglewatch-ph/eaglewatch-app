@@ -56,6 +56,9 @@ export type SupervisorNotifyInput = {
    *  copy as well would reach a recipient twice. Pick 'caller-retries' only after reading that the caller really re-sends; when unsure, 'queue'.
    *  Mirrors AdminNotifyInput.allFailed. */
   allFailed: 'queue' | 'caller-retries'
+  /** Local epoch ms every recipient's email must end by (a cron route's limit minus a margin); passed to each sendEmail as `notAfter`.
+   *  A send cut by it is an ordinary unsuccessful one, so `allFailed` decides what happens next. Omit for the default send bounds. */
+  notAfter?: number
   /** STRICT filer routing for a notice that is meant for exactly one person (the filer): deliver ONLY when the registry resolved a recipient
    *  (dispatch mode 'registry'). When the dispatcher kill switch selects legacy routing, or the audience resolved to nobody and the dispatcher fell
    *  back to legacy, return a not-delivered result BEFORE the legacy fan-out and the `[no supervisors]` admin stand-in: the notice is never
@@ -161,6 +164,7 @@ async function emailSupervisorRecipients(input: SupervisorNotifyInput, recipient
       idempotencyKey: input.idempotencyBase ? notificationIdempotencyKey(input.idempotencyBase, p.id, subject, html, p.email) : `notice:${randomUUID()}`,
       log: { source: 'supervisor', kind: input.type, resourceType: 'detachments', resourceId: input.detachmentId },
       throttle: { source: 'supervisor', kind: input.type },
+      ...(input.notAfter !== undefined ? { notAfter: input.notAfter } : {}),
     }
     try {
       const result = await sendEmail(args)

@@ -29,9 +29,17 @@ export type NoticeOutcome =
 /** `idempotencyBase` is stable per (import, item): an email re-sent within the provider's 24 h window with unchanged content is collapsed. `restrictChannels` = ['in_app'] on an
  *  ADMIN item's retry whose email was already accepted (the emailed marker). A contact item never gets it: its audience is the store's current post, so its retry relies on the
  *  per-recipient provider key (the original post's emails collapse, a relinked post's supervisors get theirs). */
-export type RenderOpts = { idempotencyBase: string; restrictChannels?: ('in_app' | 'email')[] }
+export type RenderOpts = {
+  idempotencyBase: string
+  restrictChannels?: ('in_app' | 'email')[]
+  /** Epoch ms every email of the item must end by (the cron route's limit minus a margin); handed to the notifier as `notAfter`. */
+  notAfter?: number
+}
 
-const channelsOf = (o: RenderOpts) => (o.restrictChannels ? { restrictChannels: o.restrictChannels } : {})
+const channelsOf = (o: RenderOpts) => ({
+  ...(o.restrictChannels ? { restrictChannels: o.restrictChannels } : {}),
+  ...(o.notAfter !== undefined ? { notAfter: o.notAfter } : {}),
+})
 
 /** Pure: was the item DELIVERED, and was its email accepted while its inbox copy was not written (the retry then asks for the inbox copy only)?
  *  Admin item: the inbox copy was written, or none was expected and the email did not FAIL (an email-only kind has no inbox copy to prove delivery: `emailFailed`).

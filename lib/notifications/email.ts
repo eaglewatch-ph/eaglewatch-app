@@ -52,6 +52,10 @@ export type SendEmailArgs = {
    *  arg — deliberately NOT piggybacked on the optional `log` labels, so a caller
    *  omitting log can't silently bypass enforcement. */
   throttle?: { source: NotificationSource; kind: string }
+  /** Local epoch ms the whole send must end by (a cron route's limit minus a margin). No provider call starts at or after it and a
+   *  retry wait that would cross it is not slept: the send ends as an ordinary unsuccessful one (the caller's retry path takes it).
+   *  Omit for the default bounds (a wait above 10 s is not slept; each provider call aborts after 20 s). */
+  notAfter?: number
 }
 
 export type SendEmailResult =
@@ -200,7 +204,7 @@ async function deliverEmail(args: SendEmailArgs, apiKey: string, claimedThrottle
           ? { reply_to: args.replyTo }
           : {}),
       }),
-    })
+    }, args.notAfter === undefined ? undefined : { notAfter: args.notAfter })
     if (!response.ok) {
       const body = await response.text()
       // The body can echo the address, so only the status is logged; the email log row below keeps its error text.

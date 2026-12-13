@@ -142,16 +142,68 @@ describe('fetchResendWithRetry', () => {
     await assertion
     expect(fetchMock).not.toHaveBeenCalled()
   })
-  it('attemptTimeoutMs gives each provider fetch an abort signal; without it the init is passed untouched', async () => {
+  it('attemptTimeoutMs gives each provider fetch an abort signal at the stated length', async () => {
     const fetchMock = vi.fn(async () => resendResponse(200))
     vi.stubGlobal('fetch', fetchMock)
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout')
     const p1 = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' }, { attemptTimeoutMs: 30_000 })
     await vi.advanceTimersByTimeAsync(0)
     await p1
     expect((fetchMock.mock.calls[0] as unknown[])[1]).toMatchObject({ signal: expect.any(AbortSignal) })
-    const p2 = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' })
-    await vi.advanceTimersByTimeAsync(200)
-    await p2
-    expect((fetchMock.mock.calls[1] as unknown[])[1]).toEqual({ method: 'POST' })
+    expect(timeoutSpy).toHaveBeenCalledWith(30_000)
+    timeoutSpy.mockRestore()
+  })
+
+  // #3208: a send with no bound of its own (every sendEmail caller) must not outlive a 60-s cron route.
+  it('no bounds: a Retry-After longer than the 10 s cap is not slept; the 429 comes back after ONE fetch', async () => {
+    const fetchMock = vi.fn(async () => resendResponse(429, '120'))
+    vi.stubGlobal('fetch', fetchMock)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await p).status).toBe(429)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+  it('no bounds: a Retry-After at the cap is still waited and retried', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(resendResponse(429, '10')).mockResolvedValueOnce(resendResponse(200))
+    vi.stubGlobal('fetch', fetchMock)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' })
+    await vi.advanceTimersByTimeAsync(10_500)
+    expect((await p).status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+  it('explicit notAfter: a Retry-After above the unbounded cap still sleeps when it fits before the deadline (incident path unchanged)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(resendResponse(429, '30')).mockResolvedValueOnce(resendResponse(200))
+    vi.stubGlobal('fetch', fetchMock)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' }, { notAfter: Date.now() + 120_000 })
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect((await p).status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+  it('no bounds: each provider fetch aborts after 20 s, so a hung connection cannot outlive the route', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      // A hung provider: only the abort signal ends this call.
+      return new Promise<Response>((_res, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('aborted'))))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const ac = new AbortController()
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(ac.signal)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' })
+    const assertion = expect(p).rejects.toThrow('aborted')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(timeoutSpy).toHaveBeenCalledWith(20_000)
+    ac.abort()
+    await assertion
+    timeoutSpy.mockRestore()
+  })
+  it('a deadline tighter than the default attempt timeout shortens the abort', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => resendResponse(200)))
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout')
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' }, { notAfter: Date.now() + 5_000 })
+    await vi.advanceTimersByTimeAsync(0)
+    await p
+    const ms = timeoutSpy.mock.calls[0][0]
+    expect(ms).toBeLessThanOrEqual(5_000)
+    expect(ms).toBeGreaterThan(0)
+    timeoutSpy.mockRestore()
   })
 })

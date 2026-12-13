@@ -193,7 +193,7 @@ export default function BulkActionBar({
         {err && <span role="alert" className="text-xs text-red-600">{err}</span>}
         {/* No selection left to Clear (the filter changed mid-run): this is how the admin dismisses the error. */}
         {err && !hasSelection && !busy && (
-          <button type="button" onClick={() => setErr(null)} className={`text-xs text-gray-500 hover:text-gray-800 inline-flex items-center ${TAP_MD}`}>Dismiss</button>
+          <button type="button" onClick={() => setErr(null)} className={`text-xs text-muted-foreground hover:text-foreground inline-flex items-center ${TAP_MD}`}>Dismiss</button>
         )}
       </div>
       )}

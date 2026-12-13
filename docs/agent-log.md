@@ -60,3 +60,4 @@ full record.
 - 2026-12-13 · #108 · Search boxes keep typed text when the trimmed search comes back · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1301 runs (425 high)
 - 2026-12-13 · #103 · A resent new-employee form lands on the saved record instead of the duplicate warning · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1303 runs (425 high)
 - 2026-12-13 · #109 · AWOL address export: read home addresses only for guards that make it into the file · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1303 runs (425 high)
+- 2026-12-13 · #105 · Movements: a reopened back-to-duty request no longer shows a false 'not reversed' warning · risk low · rounds 4 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1305 runs (427 high)

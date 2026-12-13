@@ -173,6 +173,20 @@ describe('parseCrossChexXlsx', () => {
     expect(result.scans[0].scannedAt.toISOString()).toBe('2026-02-04T22:48:12.000Z')
   })
 
+  it('reads a numeric User ID with a "00000" number format as the zero-padded text Excel displayed, so the guard code matches', () => {
+    const wb = XLSX.utils.book_new()
+    const ws: XLSX.WorkSheet = {
+      A1: { t: 's', v: 'User ID' }, B1: { t: 's', v: 'Status' }, C1: { t: 's', v: 'Date-Time' },
+      A2: { t: 'n', v: 123, z: '00000' }, B2: { t: 's', v: 'IN' }, C2: { t: 's', v: '2026-02-05 06:48:12' },
+      A3: { t: 'n', v: 124 }, B3: { t: 's', v: 'OUT' }, C3: { t: 's', v: '2026-02-05 19:02:10' },
+      '!ref': 'A1:C3',
+    }
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet1')
+    const result = parseCrossChexXlsx(writeXlsx(wb))
+    expect(result.errors).toHaveLength(0)
+    expect(result.scans.map((x) => x.guardCode)).toEqual(['00123', '124'])   // an unformatted number stays as is
+  })
+
   it('collects per-row errors with stable 1-based indices', () => {
     const result = parseCrossChexXlsx(buildXlsxBuffer([
       ['User ID', 'Device No.', 'Status', 'Date-Time'],

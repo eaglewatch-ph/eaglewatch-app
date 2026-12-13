@@ -79,3 +79,4 @@ full record.
 - 2026-12-13 · #129 · Safety-net checks: lint:crons and lint:csv check every case; pgTAP keeps status history on · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 2) · blocked · Codex 7d: 1409 runs (455 high)
 - 2026-12-13 · #134 · Employee profile tests: search list closes on Escape; last-action warns on a partial read · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1417 runs (458 high)
 - 2026-12-13 · #133 · Employee profile tabs: shared tables, badges and colours (EWDS E5) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1420 runs (459 high)
+- 2026-12-13 · #127 · Training exams: re-import keeps past results; a double submit no longer scores twice · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1422 runs (460 high)

@@ -397,6 +397,7 @@ describe('hasGivenNameEvidence', () => {
     ['Bo Kilo', 'Kilo, Kai K.', false],
     ['K. Kilo', 'Kilo, Kai K.', true], // no comma: surname + initial of a given word
     ['B. Kilo', 'Kilo, Kai K.', false],
+    ['Bo K. Kilo', 'Kilo, Kai K.', false], // a full given word that matches nothing beats the initial
     ['Bo De Kilo', 'De Kilo, Kai', false], // two surname words match, no given word
     ['Kai De Kilo', 'De Kilo, Kai', true],
     ['Kilo', 'Kilo, Kai K.', false], // no comma, only the surname matches

@@ -68,8 +68,10 @@ export function hasGivenNameEvidence(fileName: string | null | undefined, appFul
       const j = appTokens.findIndex((a, k) => !used.has(k) && sameWord(f, a))
       if (j >= 0) { used.add(j); matched++; if (j >= givenFrom) givenHit = true }
     }
-    // A lone initial ("K. Kilo") is the first letter of an unused given word.
-    for (const i of all.filter((t) => t.length === 1)) {
+    // A lone initial ("K. Kilo") is the first letter of an unused given word, but
+    // only when no full file word went unmatched ("Bo K. Kilo" is someone else).
+    const initials = matched === fileTokens.length ? all.filter((t) => t.length === 1) : []
+    for (const i of initials) {
       const j = appTokens.findIndex((a, k) => k >= givenFrom && !used.has(k) && a[0] === i)
       if (j >= 0) { used.add(j); matched++; givenHit = true }
     }

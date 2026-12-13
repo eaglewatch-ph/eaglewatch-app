@@ -495,12 +495,13 @@ describe('buildReport', () => {
 
   // Catches: a retry pair holding failedOutsidePlan overwritten by an evidence-free not-applicable pair once its artifacts expire (the triage list vanishes and the run is refetched forever).
   it('a retry pair with failedOutsidePlan is erased when the run\'s artifacts expire', () => {
-    const old = pair('7:1', { verdict: 'inconclusive', kind: null, retry: true, failedOutsidePlan: ['app/x.test.ts'] })
+    const old = pair('7:1', { verdict: 'inconclusive', kind: null, retry: true, reason: '1 listed artifact(s) could not be downloaded or parsed (retried tomorrow)', failedOutsidePlan: ['app/x.test.ts'] })
     const expired = pair('7:1', { verdict: 'not-applicable', kind: null, artifactsExpired: true, failedOutsidePlan: [] })
     const merged = mergePairs([old], [expired])
     expect(merged).toHaveLength(1)
     expect(merged[0]).toMatchObject({ verdict: 'inconclusive', failedOutsidePlan: ['app/x.test.ts'] })
     expect(merged[0].retry).not.toBe(true)
+    expect(merged[0].reason).toBe('1 listed artifact(s) could not be downloaded or parsed (its artifacts have expired; not retried)')
     // a rerun's expired-only pair is at a newer attempt key: the earlier attempt's retry flag is cleared too, or the run stays refetched
     const rerun = mergePairs([old], [pair('7:2', { verdict: 'not-applicable', kind: null, artifactsExpired: true })])
     expect(rerun.find((p) => p.key === '7:1')).toMatchObject({ failedOutsidePlan: ['app/x.test.ts'] })

@@ -25,7 +25,7 @@ import { attachSignedScan } from '@/lib/dmc/signed-scan-attach'
 import { SIGNED_SCAN_MAX_BYTES, SIGNED_SCAN_MSG, SIGNED_SCAN_NAME_MAX, sniffSignedScanType } from '@/lib/dmc/signed-scan'
 import { UUID_RE } from '@/lib/uuid'
 import { PERIOD_CODE_RE } from '@/lib/dmc/href'
-import { formatShortDatePHT } from '@/lib/datetime/pht'
+import { dmcPeriodLabel } from '@/lib/dmc/period-label'
 
 // Viewing the DMC section takes BOTH keys: the Manhour layout needs 'manhour' and the DMC page also 'manhour-dmc' (nested gate, lib/nav/hubs.ts).
 // Every action below goes through this one check, as the tables' policies and DMC functions do in the database (#3175). The admin role is part of it:
@@ -602,7 +602,7 @@ export async function sendForDigitalSigning(input: {
   // its payroll calendar), never by the stored code: a DMC editor can store any shape-valid text as a document's period_code (PAYMENT-OVERDUE), and the
   // dates of a document can change between a read here and the link being issued (#3183, PR #3294 R2-B1, R3-B1/B2/B3). No dates, no email.
   if (!row.period_start || !row.period_end) return { ok: false, error: 'The signing link could not be created. Please try again.' }
-  const periodLabel = `${formatShortDatePHT(row.period_start, { year: true })} – ${formatShortDatePHT(row.period_end, { year: true })}`
+  const periodLabel = dmcPeriodLabel(row.period_start, row.period_end)
 
   void logAuditEvent({
     action: 'dmc.token_issued',

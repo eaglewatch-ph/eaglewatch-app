@@ -1027,9 +1027,9 @@ export async function transitionMovement(
       leftAsIs: { status: recordOnlySent.state.status, reason: recordOnlySent.reason },
     }
   }
-  if (linked && (outcome.linked === 'not_found' || outcome.linked === 'skipped')) {
-    // The walk-back matched no row (already moved on): the parent still committed.
-    console.error('[rbtd] AO cancelled but the linked RBTD was no longer back_to_duty — manual reconciliation needed.', {
+  if (linked && outcome.linked !== 'updated') {
+    // The walk-back matched no row (already moved on), or the commit route did not act on the link at all (no answer): the parent still committed.
+    console.error('[rbtd] AO cancelled but the linked RBTD was not walked back — manual reconciliation needed.', {
       rbtdId: linked.id,
     })
     followUps.push(FOLLOW_UP_RBTD_NOT_REVERSED)

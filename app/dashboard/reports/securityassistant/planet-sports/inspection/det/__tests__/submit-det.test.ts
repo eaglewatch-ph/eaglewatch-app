@@ -49,7 +49,15 @@ vi.mock('@/lib/supabase/server', () => ({
             maybeSingle: async () => {
               calls.push('probe'); probeFilters.push([...filters])
               // the 2nd read is the visit-index confirmation read (the 1st is the replay probe at the top)
-              if (calls.filter((c) => c === 'probe').length >= 2 && s.confirm !== undefined) return s.confirm
+              if (calls.filter((c) => c === 'probe').length >= 2) {
+                // s.confirmRow: a row visible to the caller that honours the read's submitted_by filter (s.confirm is a canned answer that ignores filters)
+                if (s.confirmRow !== undefined) {
+                  const seen = s.confirmRow as { submitted_by: string }
+                  const own = filters.find(([c]) => c === 'submitted_by')
+                  return { data: !own || seen.submitted_by === own[1] ? seen : null, error: null }
+                }
+                if (s.confirm !== undefined) return s.confirm
+              }
               // a stored row is visible to this caller (the SELECT policy admits more than the submitter): an UNSCOPED probe sees it whoever filed it
               const row = s.existingRow as { submitted_by?: string } | undefined
               const scope = filters.find(([c]) => c === 'submitted_by')
@@ -253,6 +261,21 @@ describe('submit: 23505 on the client_submission_id index vs the visit index', (
   it('(b) the visit index trips and a row with THIS submission id exists: success redirect', async () => {
     s.insertError = visitErr
     s.confirm = { data: { id: 'det-mine' }, error: null }
+    await expect(filed()).rejects.toMatchObject(REDIRECT)
+  })
+  // Catches: the visit-index read losing its submitter filter, so another submitter's row (visible through the wider SELECT policy)
+  // holding this client id is taken for this filing and shown as saved.
+  it('(b2) the visit index trips and the only visible row with this id is another submitter\'s: already-filed refusal, no redirect, scoped read', async () => {
+    s.insertError = visitErr
+    s.confirmRow = { id: 'det-other', submitted_by: 'someone-else' }
+    const r = await filed()
+    expect(r).toEqual({ error: MSG_VISIT_ALREADY_FILED })
+    expect(r).not.toHaveProperty('retryAfter')
+    expect(probeFilters[1]).toEqual([['client_submission_id', 'c-new'], ['submitted_by', 'u1']])
+  })
+  it('(b3) the visit index trips and the visible row with this id is the caller\'s own: success redirect', async () => {
+    s.insertError = visitErr
+    s.confirmRow = { id: 'det-mine', submitted_by: 'u1' }
     await expect(filed()).rejects.toMatchObject(REDIRECT)
   })
   // Catches: an earlier, different filing of the visit shown as success ("saved") when this one was not stored.

@@ -85,8 +85,8 @@ export const REQUEST_ALLOWED_TRANSITIONS = {
 export const REQUEST_TRANSITIONS_REQUIRING_REASON = new Set<string>(['flagged'])
 export const REQUEST_TRANSITIONS_WITH_OPTIONAL_REASON = new Set<string>(['cancelled'])
 
-// Request-type pill colours live in the shared status-pill map
-// (lib/status-pill-colors.ts), rendered by EmployeeStatusPill.
+// Request-type pill colours come from the tone map
+// (lib/employee-status-tone.ts), rendered by EmployeeStatusPill.
 
 // ---------------------------------------------------------------- list columns
 // The Queue / All tabs show every column below as ResponsiveTable columns (no picker, no Cards / Table switch): the table shows them all with

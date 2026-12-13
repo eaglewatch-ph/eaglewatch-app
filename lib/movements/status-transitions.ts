@@ -1036,10 +1036,12 @@ export async function transitionMovement(
   // The database's answer beats the preflight's guess where the database derives the walk-back itself (the reverting route): 'updated' when the
   // request WAS walked back (whatever the preflight predicted), null when no linked request exists (never a warning), 'not_found' / 'skipped' when one
   // existed and was not walked back. The review route (an unapplied order's cancel) never sends a walk-back and answers null even when a request
-  // is linked, so there the preflight's warning is the only signal left.
+  // is linked, so there the preflight's warning is the only signal left. A walk-back the preflight built that the commit route did not act on at
+  // all (no answer, #93) is not reversed either.
   const walkBackUnreversed = outcome.linked === 'not_found' || outcome.linked === 'skipped'
-  if (walkBackUnreversed) {
-    // The walk-back did not happen (the request moved on, or the one-open-request rule refused it): the parent still committed.
+  const linkNotActedOn = linked !== null && outcome.linked !== 'updated'
+  if (walkBackUnreversed || linkNotActedOn) {
+    // The walk-back did not happen (the request moved on, the one-open-request rule refused it, or the route never sent it): the parent still committed.
     console.error('[rbtd] AO cancelled; the linked RBTD walk-back did not complete — manual reconciliation needed.', {
       movementId: args.movementId,
       linked: outcome.linked,
@@ -1047,7 +1049,7 @@ export async function transitionMovement(
     })
   }
   const preflightStands = preflightWarns && reviewRoute
-  if (outcome.linked !== 'updated' && (preflightStands || walkBackUnreversed)) followUps.push(FOLLOW_UP_RBTD_NOT_REVERSED)
+  if (outcome.linked !== 'updated' && (preflightStands || walkBackUnreversed || linkNotActedOn)) followUps.push(FOLLOW_UP_RBTD_NOT_REVERSED)
 
   // The guard is back WITHOUT a store: the admin confirmed it, or an exit undo restored a status with no store to name (the
   // lifecycle trigger cleared it on exit). Say so, because a store-less guard is otherwise easy to lose track of.

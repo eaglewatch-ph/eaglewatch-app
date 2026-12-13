@@ -17,7 +17,9 @@ import { todayPHT } from '@/lib/datetime/pht'
 export const dynamic = 'force-dynamic'
 
 const MAX_ROWS = 5000
-// Ceiling on cases read before the earliest MAX_ROWS are kept. The helper has no "no cap" mode; open AWOL cases are far below this, and hitting it fails the export loudly.
+// Cases whose guards' addresses are read together while walking the sorted cases (the address read is service-role and chunked on its own).
+const WALK_BLOCK = 1000
+// Ceiling on cases read before the walk below keeps the first MAX_ROWS matching guards. The helper has no "no cap" mode; open AWOL cases are far below this, and hitting it fails the export loudly.
 const READ_CEILING = 200_000
 
 type ExportRow = {
@@ -60,7 +62,7 @@ export async function GET(req: NextRequest) {
 
   // The API answers at most 1,000 rows per request, so a plain .limit(MAX_ROWS) silently stopped at 1,000 open cases. last_duty_date is NOT a safe cursor: the
   // AWOL sweep rewrites it on open cases, so a case could repeat or vanish between pages. fetchKeysetRows pages by the immutable id alone (sort: null);
-  // EVERY matching case is read this way, then sorted in memory into the CSV's order (last duty date ascending, no date last, then id) and cut to the earliest MAX_ROWS.
+  // EVERY open case is read this way, then sorted in memory into the CSV's order (last duty date ascending, no date last, then id); the cap is applied further down, to exported rows.
   let read
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -82,76 +84,83 @@ export async function GET(req: NextRequest) {
   // Reading hit the ceiling: the earliest cases may be missing, so fail rather than print a wrong file.
   if (read.truncated) return new Response(`Export failed: more than ${READ_CEILING} open cases`, { status: 500 })
   const sorted = sortByColumnNullsLastThenId(read.rows, 'last_duty_date')
-  const truncated = sorted.length > MAX_ROWS
-  const cases = truncated ? sorted.slice(0, MAX_ROWS) : sorted
 
-  const piiByGuard = await loadEmployeePii(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (cases ?? []).map((c: any) => c.employee_id as string | null),
-    ['address_street', 'address_barangay', 'address_city', 'address_postal_code'],
-    "getAdminAccess() + canViewSection('deployment') at the top of this route",
-  )
-
+  // Walk the cases in order, apply the guard dedup and the tier / Bounced / q filters, and stop at MAX_ROWS exported rows: the cap counts rows in the file,
+  // not open cases, so a matching guard late in the order is never cut by cases that did not match. A (MAX_ROWS + 1)th match marks the file truncated.
+  // The tier filter needs the address, so it is read per block of the walk (guards of this block not seen yet), not for every guard up front.
   const seen = new Set<string>()
   const rows: ExportRow[] = []
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const c of (cases ?? []) as any[]) {
-    if (!c.employee_id || seen.has(c.employee_id)) continue
-    seen.add(c.employee_id)
-    // Merge the service-role address back onto the embedded roster fields so
-    // every reader below is unchanged.
-    const e = { ...(c.employees ?? {}), ...(piiByGuard.get(c.employee_id) ?? {}) }
-    const tier = addressTier({
-      address_street: e.address_street ?? null,
-      address_barangay: e.address_barangay ?? null,
-      address_city: e.address_city ?? null,
-      address_postal_code: e.address_postal_code ?? null,
-    })
-    // Bounced is orthogonal to the completeness tier (spec §9) — computed via
-    // the same shared predicates the Addresses tab / page.tsx use, so the
-    // Bounced filter chip exports exactly the rows it shows. Every case here is
-    // open (`closed_at IS NULL`), so caseClosedAt is null.
+  let truncated = false
+  walk: for (let start = 0; start < sorted.length; start += WALK_BLOCK) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const rawNotices: any[] = c.awol_notices ?? []
-    const qNotices: QueueNotice[] = rawNotices.map((x) => ({
-      id: x.id,
-      sequence: x.sequence,
-      dateSent: x.date_sent,
-      deliveryStatus: x.delivery_status,
-      returnedResolution: x.returned_resolution ?? null,
-      returnedAt: x.returned_at ?? null,
-    }))
-    const latest = latestSentNotice(qNotices)
-    const bounced = bounceHint({
-      needsFollowUp: needsFollowUp(qNotices, null) !== null,
-      resolution: latest?.returnedResolution ?? null,
-      noticeId: latest?.id ?? null,
-      returnedAt: latest?.returnedAt ?? null,
-      returnedReason: null,
-    }) !== null
-    if (tierParam === 'bounced') {
-      if (!bounced) continue
-    } else if (tierParam !== 'all' && tier !== tierParam) {
-      continue
+    const block = sorted.slice(start, start + WALK_BLOCK) as any[]
+    const piiByGuard = await loadEmployeePii(
+      block.filter((c) => c.employee_id && !seen.has(c.employee_id)).map((c) => c.employee_id as string),
+      ['address_street', 'address_barangay', 'address_city', 'address_postal_code'],
+      "getAdminAccess() + canViewSection('deployment') at the top of this route",
+    )
+    for (const c of block) {
+      if (!c.employee_id || seen.has(c.employee_id)) continue
+      seen.add(c.employee_id)
+      // Merge the service-role address back onto the embedded roster fields so
+      // every reader below is unchanged.
+      const e = { ...(c.employees ?? {}), ...(piiByGuard.get(c.employee_id) ?? {}) }
+      const tier = addressTier({
+        address_street: e.address_street ?? null,
+        address_barangay: e.address_barangay ?? null,
+        address_city: e.address_city ?? null,
+        address_postal_code: e.address_postal_code ?? null,
+      })
+      // Bounced is orthogonal to the completeness tier (spec §9) — computed via
+      // the same shared predicates the Addresses tab / page.tsx use, so the
+      // Bounced filter chip exports exactly the rows it shows. Every case here is
+      // open (`closed_at IS NULL`), so caseClosedAt is null.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const rawNotices: any[] = c.awol_notices ?? []
+      const qNotices: QueueNotice[] = rawNotices.map((x) => ({
+        id: x.id,
+        sequence: x.sequence,
+        dateSent: x.date_sent,
+        deliveryStatus: x.delivery_status,
+        returnedResolution: x.returned_resolution ?? null,
+        returnedAt: x.returned_at ?? null,
+      }))
+      const latest = latestSentNotice(qNotices)
+      const bounced = bounceHint({
+        needsFollowUp: needsFollowUp(qNotices, null) !== null,
+        resolution: latest?.returnedResolution ?? null,
+        noticeId: latest?.id ?? null,
+        returnedAt: latest?.returnedAt ?? null,
+        returnedReason: null,
+      }) !== null
+      if (tierParam === 'bounced') {
+        if (!bounced) continue
+      } else if (tierParam !== 'all' && tier !== tierParam) {
+        continue
+      }
+      const name = (e.full_name ?? '') as string
+      const code = (e.guard_code ?? '') as string
+      if (q && !name.toLowerCase().includes(q) && !code.toLowerCase().includes(q)) continue
+      if (rows.length === MAX_ROWS) {
+        truncated = true
+        break walk
+      }
+      rows.push({
+        guard_code: code,
+        full_name: name,
+        address_street: e.address_street ?? '',
+        address_barangay: e.address_barangay ?? '',
+        address_city: e.address_city ?? '',
+        address_postal_code: e.address_postal_code ?? '',
+        detachment: c.detachments?.name ?? '',
+        case_state: c.confirmed_at ? `active_seq_${c.current_notice_sequence ?? 0}` : 'review',
+        tier,
+      })
     }
-    const name = (e.full_name ?? '') as string
-    const code = (e.guard_code ?? '') as string
-    if (q && !name.toLowerCase().includes(q) && !code.toLowerCase().includes(q)) continue
-    rows.push({
-      guard_code: code,
-      full_name: name,
-      address_street: e.address_street ?? '',
-      address_barangay: e.address_barangay ?? '',
-      address_city: e.address_city ?? '',
-      address_postal_code: e.address_postal_code ?? '',
-      detachment: c.detachments?.name ?? '',
-      case_state: c.confirmed_at ? `active_seq_${c.current_notice_sequence ?? 0}` : 'review',
-      tier,
-    })
   }
 
   const csv = toCsv(COLUMNS, rows)
-  const notice = truncated ? `# Export limited to first ${MAX_ROWS} rows — only the earliest ${MAX_ROWS} open cases by last duty date were kept; the later cases are not in this file.\r\n` : ''
+  const notice = truncated ? `# Export limited to first ${MAX_ROWS} rows — this file holds the first ${MAX_ROWS} matching guards by last duty date; the later matching guards are not in this file.\r\n` : ''
   const today = todayPHT()
   return csvResponse(`awol-address-report-${today}.csv`, notice + csv)
 }

@@ -94,6 +94,8 @@ const resolvedFilters = vi.hoisted(() => ({
   queries: [] as { select: string; eq: [string, unknown][]; in: [string, string[]][] }[],
   // When set, the search index read reports it was cut at its ceiling.
   ceilingHit: false,
+  // Synthetic address fields by employee id; the stand-in address read answers only the ids it is asked for (empty = no guard has an address).
+  pii: new Map<string, Record<string, string>>(),
 }))
 
 function builder(select: string) {
@@ -102,6 +104,7 @@ function builder(select: string) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const b: any = {
     not: () => b,
+    is: () => b,
     eq: (c: string, v: unknown) => (rec.eq.push([c, v]), b),
     in: (c: string, v: string[]) => (rec.in.push([c, v]), b),
   }
@@ -120,7 +123,14 @@ function resolve(rec: { eq: [string, unknown][]; in: [string, string[]][] }): Ca
 
 vi.mock('@/lib/employees/pii-lookup', async (importActual) => {
   const actual = await importActual<Record<string, unknown>>()
-  return { ...actual, loadEmployeePii: (...a: unknown[]) => (resolvedFilters.pastGate ? new Map() : (actual.loadEmployeePii as (...x: unknown[]) => unknown)(...a)) }
+  return {
+    ...actual,
+    loadEmployeePii: (...a: unknown[]) => {
+      if (!resolvedFilters.pastGate) return (actual.loadEmployeePii as (...x: unknown[]) => unknown)(...a)
+      const ids = a[0] as (string | null)[]
+      return new Map(ids.filter((id): id is string => !!id && resolvedFilters.pii.has(id)).map((id) => [id, resolvedFilters.pii.get(id)!]))
+    },
+  }
 })
 vi.mock('@/lib/dashboard/fetch-keyset-rows', async (importActual) => {
   const actual = await importActual<Record<string, unknown>>()
@@ -240,5 +250,98 @@ describe('resolved export: search and outcome narrow the cases before the 5,000-
     const res = await callResolved('?q=guard')
     expect(res.status).toBe(500)
     expect(await res.text()).toMatch(/^Export failed: /)
+  })
+})
+
+// ---- Addresses export: the 5,000-row cap counts exported rows, not open cases ----
+// The cap used to cut the open CASES (earliest last duty date first) before the guard dedup, the tier / Bounced filter and the name search ran, so it counted
+// cases, not exported rows: a lone bounced guard whose case was the 5,001st by last duty date was dropped from the Bounced export, with an "Export limited"
+// notice on a file that had nothing else to hold. Same in-memory stand-ins as above; the address read returns no addresses unless a test sets `pii`.
+const callAddresses = (qs: string) => addresses(new NextRequest(`http://localhost/export${qs}`))
+
+// n open cases, one per guard; case i has last duty date i days after 2026-01-01 (case 0 is the earliest). Only those in `bounced` have a returned letter.
+function seedOpenCases(n: number, bounced: number[] = []) {
+  resolvedFilters.table = Array.from({ length: n }, (_, i) => ({
+    id: `case-${String(i).padStart(5, '0')}`,
+    employee_id: `emp-${i}`,
+    confirmed_at: null,
+    current_notice_sequence: 1,
+    last_duty_date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
+    employees: { full_name: `Guard Number ${i}`, guard_code: `G-${String(i).padStart(5, '0')}` },
+    detachments: { name: 'Main Post' },
+    awol_notices: [
+      bounced.includes(i)
+        ? { id: `n-${i}`, sequence: 1, date_sent: '2026-02-01', delivery_status: 'returned', returned_at: '2026-02-10', returned_reason: null, returned_resolution: null }
+        : { id: `n-${i}`, sequence: 1, date_sent: '2026-02-01', delivery_status: 'delivered', returned_at: null, returned_reason: null, returned_resolution: null },
+    ],
+  }))
+}
+
+describe('addresses export: the 5,000-row cap counts exported rows, not open cases', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resolvedFilters.pastGate = true
+    resolvedFilters.queries = []
+    resolvedFilters.ceilingHit = false
+    resolvedFilters.pii = new Map()
+    h.getAdminAccess.mockResolvedValue({ isAdmin: true })
+    h.canViewSection.mockReturnValue(true)
+  })
+
+  afterEach(() => {
+    resolvedFilters.pastGate = false
+  })
+
+  it('a complete-address guard whose case is past the first lookup block and past the 5,000th is exported under tier=complete, with no notice', async () => {
+    seedOpenCases(5001)
+    resolvedFilters.pii.set('emp-5000', { address_street: '1 Test St', address_barangay: 'Brgy Test', address_city: 'Testville', address_postal_code: '1000' })
+    const csv = await (await callAddresses('?tier=complete')).text()
+    expect(csv).not.toContain('# Export limited')
+    const lines = dataLines(csv)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('G-05000')
+    expect(lines[0]).toContain('1 Test St')
+  })
+
+  it('a lone bounced guard whose case is past the 5,000th by last duty date is exported, with no truncation notice', async () => {
+    seedOpenCases(5001, [5000])
+    const csv = await (await callAddresses('?tier=bounced')).text()
+    expect(csv).not.toContain('# Export limited')
+    const lines = dataLines(csv)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('G-05000')
+  })
+
+  it('a q search matching only a guard past the 5,000th case is exported, with no notice', async () => {
+    seedOpenCases(5001)
+    const csv = await (await callAddresses('?q=g-05000')).text()
+    expect(csv).not.toContain('# Export limited')
+    expect(dataLines(csv)).toHaveLength(1)
+  })
+
+  it('more than 5,000 matching guards keeps the first 5,000 in last-duty-date order and says so', async () => {
+    seedOpenCases(5002)
+    const csv = await (await callAddresses('')).text()
+    expect(csv).toContain('# Export limited to first 5000 rows')
+    const lines = dataLines(csv)
+    expect(lines).toHaveLength(5000)
+    expect(lines[0]).toContain('G-00000')
+    expect(lines[4999]).toContain('G-04999')
+    expect(csv).not.toContain('G-05000')
+  })
+
+  it('exactly 5,000 matching guards is a complete file: no notice', async () => {
+    seedOpenCases(5000)
+    const csv = await (await callAddresses('')).text()
+    expect(csv).not.toContain('# Export limited')
+    expect(dataLines(csv)).toHaveLength(5000)
+  })
+
+  it('a guard with two open cases is one row, so the duplicate does not use up the cap', async () => {
+    seedOpenCases(5000)
+    resolvedFilters.table.splice(1, 0, { ...(resolvedFilters.table[0] as object), id: 'case-dup' })
+    const csv = await (await callAddresses('')).text()
+    expect(csv).not.toContain('# Export limited')
+    expect(dataLines(csv)).toHaveLength(5000)
   })
 })

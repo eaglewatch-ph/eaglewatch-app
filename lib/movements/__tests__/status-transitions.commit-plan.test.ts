@@ -365,6 +365,15 @@ describe('transitionMovement → gm_commit_transition (end to end, scripted clie
     expect(r).not.toHaveProperty('followUp')
   })
 
+  // Catches the review route (an unapplied order's cancel) committing without walking the closed request back and the funnel still answering plain success: the link it found must be reported.
+  it('a pending order cancelled through gm_review_movement with a completed request still pointing at it, and no walk-back in the reply: FOLLOW_UP_RBTD_NOT_REVERSED', async () => {
+    m.reportRows.push({ ...aoRow, applied_to_status: false, prior_status: null, prior_detachment_id: null }, linkedRow())
+    m.reply = { status: 'committed', linked: null }
+    const r = await transitionMovement({ ...cancelAo, fromStatus: 'pending' })
+    expect(m.rpcNames).toEqual(['gm_review_movement'])
+    expect(r).toMatchObject({ ok: true, followUp: FOLLOW_UP_RBTD_NOT_REVERSED })
+  })
+
   it('linked updated: its audit-log event fires too', async () => {
     m.reportRows.push(aoRow, linkedRow())
     const r = await transitionMovement(cancelAo)

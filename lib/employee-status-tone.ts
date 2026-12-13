@@ -1,8 +1,8 @@
 // The five StatusChip tones for every employee-status / movement-type / guard-request key that
-// EmployeeStatusPill renders. `lib/status-pill-colors.ts` keeps feeding colour SWATCHES (calendar,
-// map pins, legends); the badge itself speaks tones so it matches StatusChip everywhere else.
-// Explicit per key (a test checks every status key is listed), so a new status never silently
-// renders grey: add it here.
+// EmployeeStatusPill renders. This is the ONE colour source for a status: the badge, the colour
+// dots and the swatches (movement timeline, calendar, type chips, pickers) all read it, so one
+// status never shows two colours on one screen. Explicit per key (a test checks every status key
+// is listed), so a new status never silently renders grey: add it here.
 import type { StatusTone } from '@/components/ui/status-chip'
 
 export const EMPLOYEE_STATUS_TONE: Record<string, StatusTone> = {
@@ -62,4 +62,19 @@ export const EMPLOYEE_STATUS_TONE: Record<string, StatusTone> = {
 export function employeeStatusTone(key: string | null | undefined): StatusTone {
   if (!key) return 'neutral'
   return EMPLOYEE_STATUS_TONE[key] ?? 'neutral'
+}
+
+// Solid fill for a dot or swatch in each tone, from the same colour tokens the chip tones use.
+// Full class literals so Tailwind generates them.
+export const STATUS_TONE_DOT_CLASS: Record<StatusTone, string> = {
+  success: 'bg-success-solid',
+  warning: 'bg-warning-icon',
+  danger: 'bg-danger-fg',
+  info: 'bg-info-fg',
+  neutral: 'bg-muted-foreground',
+}
+
+/** `bg-*` class for a colour dot / swatch of a status / movement / request key: its tone's solid fill. */
+export function employeeStatusDotClass(key: string | null | undefined): string {
+  return STATUS_TONE_DOT_CLASS[employeeStatusTone(key)]
 }

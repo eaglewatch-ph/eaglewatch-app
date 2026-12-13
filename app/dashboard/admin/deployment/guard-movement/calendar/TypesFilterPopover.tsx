@@ -11,7 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Checkbox } from '@/components/ui/checkbox'
 import { MOVEMENT_TYPE_GROUPS, ALL_CALENDAR_TYPES } from '@/lib/movements/calendar'
 import { MOVEMENT_LABEL } from '@/lib/movements/labels'
-import { statusPillColors } from '@/lib/status-pill-colors'
+import { employeeStatusDotClass } from '@/lib/employee-status-tone'
 import { TAP_MD, TAP_SLOP_FIXED_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 
@@ -77,7 +77,7 @@ export default function TypesFilterPopover({ offTypes, onChange }: Props) {
                     checked={!offTypes.has(t)}
                     onCheckedChange={(v) => toggle(t, v === true)}
                   />
-                  <span className={`inline-block h-2 w-2 rounded-full ${statusPillColors(t).dot}`} />
+                  <span className={`inline-block h-2 w-2 rounded-full ${employeeStatusDotClass(t)}`} />
                   <span className="text-sm text-gray-700">{MOVEMENT_LABEL[t] ?? t}</span>
                 </label>
               ))}

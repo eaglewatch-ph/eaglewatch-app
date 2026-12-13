@@ -10,12 +10,25 @@ import { renderClosedStoreOffboarding, renderContactChange, judgeOutcome } from 
 import type { ContactNotice } from '../notices'
 
 type Rows = Record<string, Record<string, unknown>[]>
+/** Inbox tables the once-only check reads (supervisor_notifications / admin_notifications): rows filtered by eq on a column or on `payload->>key`. */
+const INBOX_TABLES = ['supervisor_notifications', 'admin_notifications']
 /** Stub for the paged, chunked reads (mcdo_stores, employees) and the single post read: `rows` per table, `error` fails every read. */
-function adminWith(rows: Rows, error: { message: string } | null = null) {
+function adminWith(rows: Rows, error: { message: string } | null = null, inboxError: { message: string } | null = null) {
   return {
     from: (table: string) => {
       let col = ''; let chunk: string[] = []; let eq: unknown
       const q: Record<string, unknown> = {}
+      if (INBOX_TABLES.includes(table)) {
+        const conds: [string, unknown][] = []
+        q.select = () => q
+        q.eq = (c: string, v: unknown) => { conds.push([c, v]); return q }
+        q.limit = () => q
+        q.then = (resolve: (v: unknown) => void) => resolve(inboxError ? { data: null, error: inboxError } : {
+          data: (rows[table] ?? []).filter((r) => conds.every(([c, v]) => (c.startsWith('payload->>') ? (r.payload as Record<string, unknown>)?.[c.slice(10)] === v : r[c] === v))),
+          error: null,
+        })
+        return q
+      }
       q.select = () => q
       q.not = () => q
       q.order = () => q
@@ -111,6 +124,49 @@ describe('renderContactChange', () => {
     const key = (calls: typeof first, det: string) => calls.find((c) => c.detachmentId === det)?.idempotencyBase
     expect(key(retry, 'd2')).toBe(key(first, 'd2'))
     expect(key(retry, 'd3')).toBe(`${O.idempotencyBase}:d3`)
+  })
+})
+
+describe('renderContactChange once-only inbox write per post', () => {
+  beforeEach(() => { notifySupervisors.mockReset(); vi.restoreAllMocks() })
+  const two: ContactNotice = { detachmentId: 'd2', stores: [
+    { storeId: 's1', storeCode: 'C-1', storeName: 'Store 1', fields: ['rgm_name'] },
+    { storeId: 's2', storeCode: 'C-2', storeName: 'Store 2', fields: ['rgm_name'] },
+  ] }
+  const world = { mcdo_stores: [{ id: 's1', detachment_id: 'd2' }, { id: 's2', detachment_id: 'd3' }], detachments: [{ id: 'd2' }, { id: 'd3' }] }
+
+  // Failure caught (#3222): post A's inbox row was written but post B's was not, so the item was "not delivered" and EVERY retry notified post A again, adding another inbox row there each sweep.
+  it('a retry after post A was written and post B was refused adds no second inbox row at A and tries B again', async () => {
+    const inbox: Record<string, unknown>[] = []
+    let refuseB = true
+    notifySupervisors.mockImplementation(async (n: unknown) => {
+      const input = n as { detachmentId: string; payload: Record<string, unknown>; restrictChannels?: string[] }
+      const inAppOff = input.restrictChannels && !input.restrictChannels.includes('in_app')
+      if (inAppOff) return { emailSent: true, inAppExpected: false, inAppWritten: false }
+      if (input.detachmentId === 'd3' && refuseB) return { emailSent: false, inAppExpected: true, inAppWritten: false }
+      inbox.push({ detachment_id: input.detachmentId, kind: 'mcdo_import.contact_changed', payload: input.payload })
+      return { emailSent: true, inAppExpected: true, inAppWritten: true }
+    })
+    const admin = () => adminWith({ ...world, supervisor_notifications: inbox })
+    const first = await renderContactChange(admin(), two, O)
+    expect(judgeOutcome(first).delivered).toBe(false)
+    expect(inbox.map((r) => r.detachment_id)).toEqual(['d2'])
+    expect(inbox[0]).toMatchObject({ payload: { notice_key: `${O.idempotencyBase}:d2` } })
+
+    refuseB = false
+    const second = await renderContactChange(admin(), two, O)
+    expect(judgeOutcome(second).delivered).toBe(true)
+    expect(inbox.map((r) => r.detachment_id).sort()).toEqual(['d2', 'd3'])   // d2 NOT written again; d3 now written once
+    // A's email leg still runs on the retry (the worker may have died between its inbox write and its send; the provider key collapses a repeat), without an inbox row.
+    const retryA = notifySupervisors.mock.calls.map((c) => c[0] as { detachmentId: string; restrictChannels?: string[] }).filter((c) => c.detachmentId === 'd2').at(-1)
+    expect(retryA?.restrictChannels).toEqual(['email'])
+  })
+
+  // Failure caught: a read of the existing inbox copy that errored was taken as "none written", so the retry wrote a duplicate.
+  it('an inbox check that errors throws (the item retries) and notifies nobody', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(renderContactChange(adminWith({ ...world, supervisor_notifications: [] }, null, { message: 'boom' }), two, O)).rejects.toThrow()
+    expect(notifySupervisors).not.toHaveBeenCalled()
   })
 })
 

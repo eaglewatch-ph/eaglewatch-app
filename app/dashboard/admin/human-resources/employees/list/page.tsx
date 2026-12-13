@@ -17,6 +17,9 @@ import { EMPLOYEE_TIERS, statusesForTier, aggregateTierCounts, type EmployeeTier
 import { EMPLOYEE_INACTIVE_STATUSES, PERMANENT_OUT_STATUS_IN_LIST, EMPLOYEE_TRAINING_ONLY_STATUSES } from '@/lib/employee-statuses'
 import { buildEmployeeActiveFilters, type EmployeeListFilter, applyCohortFilter, parseCohort } from '@/lib/employees/list-filter'
 import EmployeesListClient from './EmployeesListClient'
+import { EmployeeAddButton, EmployeeExportButton, EmployeeDashboardLink } from './EmployeesHeadingActions'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { sectionFromReads, failAllSections, type ListSection } from './section-result'
 import { EmployeesNewItemsBanner } from './EmployeesNewItemsBanner'
 import { exportColumns, exportFilename } from '../export-loader'
@@ -97,6 +100,8 @@ function toRow(r: RawRow): EmployeeRow {
     // loop) before rows cross to the client — left unset here on purpose.
   }
 }
+
+const tierLabel = (id: string) => EMPLOYEE_TIERS.find((t) => t.id === id)?.label.toLowerCase() ?? 'employee'
 
 export default async function EmployeesListPage({
   searchParams,
@@ -534,8 +539,26 @@ export default async function EmployeesListPage({
     : Object.keys(STATUS_LABELS)
 
   return (
-    <div className={cn(WIDE_PAGE, 'py-6 space-y-3')}>
+    <div className={cn(WIDE_PAGE, 'space-y-4 py-4 sm:py-6')}>
+      <PageHeading
+        title={isOffice ? 'Office staff' : 'Employees'}
+        caption={isOffice
+          ? 'Head-office records. Not part of the guard workforce, and excluded from every guard headcount.'
+          : 'All employees across every tier.'}
+        action={canEdit ? <EmployeeAddButton /> : undefined}
+        secondary={<>
+          <EmployeeExportButton label={isOffice ? 'Office staff' : 'Employees'} filename={`${exportFilename}-${getRequestTodayPHT()}.csv`} columns={exportColumns} exportParams={exportParams} />
+          <EmployeeDashboardLink />
+        </>}
+      />
       <EmployeesNewItemsBanner />
+      <div className="space-y-3 empty:hidden">
+        {countsFailed && <LoadFailedAlert what="the employee counts" />}
+        {detachmentsFailed && <LoadFailedAlert what="the detachment list" />}
+        {sections.filter((s) => s.loadFailed).map((s) => (
+          <LoadFailedAlert key={s.sectionId} what={grouped ? `the ${tierLabel(s.sectionId)} employees` : 'the employee list'} />
+        ))}
+      </div>
       <EmployeesListClient
         sections={sections}
         perPage={perPage}
@@ -545,16 +568,11 @@ export default async function EmployeesListPage({
         filter={filter}
         activeFilters={activeFilters}
         tierCounts={tierCounts}
-        totalMatching={totalMatching}
         grandTotal={perStatus.reduce((sum, r) => sum + r.total, 0)}
         detachments={detachments}
         statuses={allStatuses}
-        exportParams={exportParams}
-        exportFilename={`${exportFilename}-${getRequestTodayPHT()}.csv`}
-        exportColumns={exportColumns}
         bulkEligibleMatching={bulkEligibleMatching}
         countsFailed={countsFailed}
-        detachmentsFailed={detachmentsFailed}
         sortRaw={params.sort ?? null}
         cohort={cohort}
         rankFallbackHint={rankFallback ? RANK_FALLBACK_HINT : null}

@@ -1,66 +1,77 @@
 'use client'
 
-import { useCallback, useRef, useState } from 'react'
-import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+// The Employees list: workforce and grouping switches, the tier chips, the filters, then one Panel per tier section (one "Employees" panel when
+// the list is flat), each a ResponsiveTable (phone cards + a table with the row's actions pinned right) and its server pager. Same pattern as the
+// Guard Requests list: every column shows, there is no column picker, saved view or Cards / Table switch, and there are no swipe or keyboard shortcuts.
+// The page heading (with Add Employee and Export) and the load-failed alerts belong to page.tsx. This file owns the bulk Apply Movement dialog and its undo.
+
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { usePathname, useSearchParams } from 'next/navigation'
 import { useUrlParams } from '@/lib/use-url-params'
 import BulkSelectToggle from '@/components/admin/queue-page/BulkSelectToggle'
-import QueuePageShell from '@/components/admin/queue-page/QueuePageShell'
-import type { QueuePageConfig, BulkActionConfig, BulkAction } from '@/components/admin/queue-page/types'
+import { BulkSelectionProvider } from '@/components/admin/queue-page/BulkSelectionContext'
+import PaginationFooter from '@/components/admin/queue-page/PaginationFooter'
+import ResultSummary from '@/components/admin/queue-page/ResultSummary'
+import type { BulkAction } from '@/components/admin/queue-page/types'
 import type { BulkSelection, BulkResult, BulkUndo } from '@/components/admin/queue-page/bulk-selection'
 import type { ActiveFilter } from '@/components/admin/queue-page/result-summary'
-import { ListExportMenu } from '@/components/dashboard/ListExportMenu'
-import type { ColumnDef as CsvColumnDef } from '@/lib/dashboard/csv-export'
-import { buildEmployeeTaxonomy, buildEmployeeColumns, employeeMobileFields, type EmployeeRow } from './employee-config'
+import ResponsiveTable from '@/components/cards/responsive-table'
+import MobileSort from '@/components/tables/MobileSortSelect'
+import { BackToTop } from '@/components/ui/BackToTop'
+import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
+import { BulkBar } from '@/components/admin/list/bulk'
+import { FilterRow } from '@/components/admin/list/FilterRow'
+import SectionPanel from '@/components/admin/list/SectionPanel'
+import { parseSort, type SortState } from '@/lib/queue-page/sort'
+import { employeeColumnsFor, employeeSections, employeeTicks, detailsId, EMPLOYEE_SORT_OPTIONS } from './employee-config'
 import EmployeeSecondaryFilters from './EmployeeSecondaryFilters'
+import EmployeeExpandedPanel from './EmployeeExpandedPanel'
+import type { ListSection } from './section-result'
+import BulkMovementDialog from './BulkMovementDialog'
+import { bulkApplyEmployeeMovement, bulkUndoEmployeeMovement, bulkUndoEmployeeMovementWithoutStore, recountEmployeeBulkFilter, type BulkApplyInput } from './bulk-actions'
 import { EMPLOYEE_TIERS } from '@/lib/employees/tiers'
 import { serializeEmployeeFilter, buildEmployeeFilterSummary, type EmployeeListFilter, type EmployeeCohort } from '@/lib/employees/list-filter'
 import { STATUS_LABELS } from '@/lib/employees'
-import EmployeeExpandedPanel from './EmployeeExpandedPanel'
-import type { ListSection } from './section-result'
-import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
-import BulkMovementDialog from './BulkMovementDialog'
-import { bulkApplyEmployeeMovement, bulkUndoEmployeeMovement, bulkUndoEmployeeMovementWithoutStore, recountEmployeeBulkFilter, type BulkApplyInput } from './bulk-actions'
-import { exportEmployeeRows } from '../export-actions'
-import type { ExportRow } from '../export-loader'
-import { parseSort } from '@/lib/movements/sort-state'
-import { cn } from '@/lib/utils'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { useBulkUndoRunner } from '@/components/admin/movements/useBulkUndoRunner'
-import { employeeRegionLabels } from './search-region-labels'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
-type SectionData = ListSection
+const PAGE_PARAMS = ['all', ...EMPLOYEE_TIERS.map((t) => t.id)].map((id) => `${id}_page`)
+const FILTER_KEYS = ['q', 'tier', 'det', 'status', 'code', 'reapplied', 'rehiredAwol', 'medicalExpired', 'band', 'workforce'] as const
+// Switching workforce drops every param whose vocabulary is cohort-specific; search, detachment and sort mean the same on both sides.
+const COHORT_KEYS = ['tier', 'status', 'group', 'band', 'workforce', 'rehiredAwol', 'medicalExpired', 'reapplied'] as const
+const PER_PAGE_OPTIONS = [10, 20, 25, 50, 100]
 
 type Props = {
-  sections: SectionData[]
+  sections: ListSection[]
   perPage: number
   grouped: boolean
   canEdit: boolean
-  /** Deployment edit: gates the row menu's File Movement / Change Status and the bulk Apply Movement (HR edit does not). */
+  /** Deployment edit: gates the row menu's File Movement and the bulk Apply Movement (HR edit does not). */
   canFileMovement: boolean
   filter: EmployeeListFilter
   activeFilters: ActiveFilter[]
   tierCounts: { id: string; label: string; count: number }[]
-  totalMatching: number
   grandTotal: number
   detachments: { id: string; name: string }[]
   statuses: string[]
-  exportParams: Record<string, string | undefined>
-  exportFilename: string
-  exportColumns: CsvColumnDef<ExportRow>[]
   /** Null = the count read failed: the "Select all N matching" offer is hidden (picking rows on the page still works). */
   bulkEligibleMatching: number | null
-  /** The status-counts read failed: tier chip counts and the "of N" total are hidden, not shown as 0. */
+  /** The status-counts read failed: tier chip counts and the "of N" total are hidden, not shown as 0 (page.tsx shows the alert). */
   countsFailed: boolean
-  /** The detachment read failed: the picker would be empty, so the page says so. */
-  detachmentsFailed: boolean
   sortRaw: string | null
-  /** Which workforce is on screen. 'office' switches off the guard tier
-   *  vocabulary wholesale — see the note on isOffice below. */
+  /** Which workforce is on screen. 'office' switches off the guard tier vocabulary wholesale (see isOffice below). */
   cohort: EmployeeCohort
   /** Set when a search could not be ranked (too many matches or a failed read): the list is A–Z and this says why. */
   rankFallbackHint?: string | null
+}
+
+/** One button of a switch group: the chosen one is pressed (and shaded). */
+function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <Button type="button" variant={on ? 'secondary' : 'outline'} aria-pressed={on} onClick={onClick} className={TAP_MD}>{children}</Button>
+  )
 }
 
 export default function EmployeesListClient(props: Props) {
@@ -75,100 +86,50 @@ export default function EmployeesListClient(props: Props) {
     safeRefresh,
   })
   const pathname = usePathname()
+  const deepLinkRow = useSearchParams()?.get('row') ?? null
   const { writeParams, hrefWith } = useUrlParams()
+  const searchReset = useRef<(() => void) | null>(null)
+  const sort: SortState = parseSort(props.sortRaw)
 
-  // Bulk-selection mode + the consumer-owned movement dialog. onBulk opens the
-  // dialog and parks a resolver; the dialog's commit/cancel resolves the shell's
-  // BulkActionBar promise (customConfirm contract).
+  // Bulk-selection mode + the movement dialog. The bar's Apply Movement opens the dialog and parks a resolver; the dialog's commit / cancel
+  // resolves the bar's promise (customConfirm contract).
   const [bulkMode, setBulkMode] = useState(false)
   const [dialogSel, setDialogSel] = useState<{ selection: BulkSelection; count: number } | null>(null)
   const resolverRef = useRef<((r: BulkResult) => void) | null>(null)
+  // A shared link (?row=<id>) opens that row's panel.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(deepLinkRow ? [deepLinkRow] : []))
+  const onToggle = useCallback((id: string) => setExpanded((prev) => { const next = new Set(prev); if (!next.delete(id)) next.add(id); return next }), [])
 
   const serializedFilter = serializeEmployeeFilter(props.filter)
   const detNames = props.detachments.reduce<Record<string, string>>((m, d) => { m[d.id] = d.name; return m }, {})
   const filterSummary = buildEmployeeFilterSummary(props.filter, detNames, STATUS_LABELS as Record<string, string>)
 
-  const pageParamFor = (sectionId: string) => `${sectionId}_page`
-
-  const pushParam = useCallback((key: string, value: string | null) => {
-    writeParams((sp) => {
-      if (value) sp.set(key, value)
-      else sp.delete(key)
-      if (key === 'q' || key === 'tier' || key === 'group') {
-        for (const id of ['all', ...EMPLOYEE_TIERS.map((t) => t.id)]) sp.delete(`${id}_page`)
-      }
-    })
+  // Every filter, sort or workforce change restarts every section at page 1.
+  const write = useCallback((edit: (sp: URLSearchParams) => void) => {
+    writeParams((sp) => { edit(sp); for (const k of PAGE_PARAMS) sp.delete(k) })
   }, [writeParams])
+  const pushParam = useCallback((key: string, value: string | null) => write((sp) => { if (value) sp.set(key, value); else sp.delete(key) }), [write])
+  const switchCohort = useCallback((next: 'office' | null) => write((sp) => {
+    if (next) sp.set('cohort', next); else sp.delete('cohort')
+    for (const k of COHORT_KEYS) sp.delete(k)
+  }), [write])
+  const clearFilters = useCallback(() => { searchReset.current?.(); write((sp) => { for (const k of FILTER_KEYS) sp.delete(k) }) }, [write])
+  const onSortPick = useCallback((next: SortState) => write((sp) => { if (next) sp.set('sort', `${next.key}:${next.dir}`); else sp.delete('sort') }), [write])
+  const onSort = useCallback((key: string) => {
+    const dir = sort?.key !== key ? 'asc' : sort.dir === 'asc' ? 'desc' : null
+    onSortPick(dir ? { key, dir } : null)
+  }, [sort, onSortPick])
+  const hrefFor = (sectionId: string, page: number) => hrefWith((sp) => { if (page <= 1) sp.delete(`${sectionId}_page`); else sp.set(`${sectionId}_page`, String(page)) })
 
-  // Swapping cohort drops every param whose vocabulary is cohort-specific: the
-  // guard tier, a status that exists in only one cohort, and every section's
-  // page number. Search, detachment and the sort survive — they mean the same
-  // thing on both sides.
-  const switchCohort = useCallback((next: 'office' | null) => {
-    writeParams((sp) => {
-      if (next) sp.set('cohort', next)
-      else sp.delete('cohort')
-      sp.delete('tier')
-      sp.delete('status')
-      sp.delete('group')
-      sp.delete('band')
-      sp.delete('workforce')
-      sp.delete('rehiredAwol')
-      sp.delete('medicalExpired')
-      sp.delete('reapplied')
-      for (const id of ['all', ...EMPLOYEE_TIERS.map((t) => t.id)]) sp.delete(`${id}_page`)
-    })
-  }, [writeParams])
-
-  const hrefForPage = useCallback((sectionId: string, page: number) => hrefWith((sp) => {
-    const k = pageParamFor(sectionId)
-    if (page <= 1) sp.delete(k)
-    else sp.set(k, String(page))
-  }), [hrefWith])
-
-  // Server-side sort (?sort=key:dir). Goes through the same useUrlParams writer
-  // as every other control here (and as EmployeeSecondaryFilters), so a sort
-  // change lands on top of a filter change that is still in flight instead of
-  // overwriting it. A sort change resets every section's page param so the user
-  // lands on page 1 of the newly-ordered list.
-  const sort = parseSort(props.sortRaw)
-  const onSortCommit = useCallback((key: string | null, dir: 'asc' | 'desc' | null) => {
-    writeParams((sp) => {
-      if (!key || !dir) sp.delete('sort')
-      else sp.set('sort', `${key}:${dir}`)
-      for (const id of ['all', ...EMPLOYEE_TIERS.map((t) => t.id)]) sp.delete(`${id}_page`)
-    })
-  }, [writeParams])
-
-  const taxonomy = buildEmployeeTaxonomy(props.grouped)
-
-  const sectionsForShell = props.sections.map((s) => {
-    const tax = taxonomy.find((t) => t.id === s.sectionId)!
-    return {
-      taxonomy: tax,
-      rows: s.rows,
-      totalRows: s.totalRows,
-      loadFailed: s.loadFailed,
-      page: s.page,
-      perPage: props.perPage,
-      prevHref: s.page > 1 ? hrefForPage(s.sectionId, s.page - 1) : null,
-      nextHref: s.page * props.perPage < s.totalRows ? hrefForPage(s.sectionId, s.page + 1) : null,
-    }
-  })
-
-  // The office cohort's status ('office_staff') belongs to no guard tier, so
-  // every tier-shaped affordance would render empty and wrong: the 4 tier chips
-  // would all read 0, "Group by tier" would produce 4 empty sections, and bulk
-  // movements are guard operations that mean nothing for a head-office record.
-  // Switch the whole vocabulary off rather than show it broken.
+  // The office cohort's status ('office_staff') belongs to no guard tier, so every tier-shaped affordance would render empty and wrong: the 4 tier
+  // chips would all read 0, "Group by tier" would produce 4 empty sections, and bulk movements are guard operations that mean nothing for a
+  // head-office record. Switch the whole vocabulary off rather than show it broken.
   const isOffice = props.cohort === 'office'
-  const typePills = (props.grouped || isOffice)
-    ? undefined
-    : props.tierCounts.map((t) => ({ id: t.id, label: t.label, count: props.countsFailed ? undefined : t.count }))
+  const canBulk = props.canFileMovement && !isOffice
+  const titles = employeeSections(props.grouped)
 
-  // One "Apply Movement" bulk action. customConfirm → the shell calls onBulk
-  // directly (both modes); onBulk opens our dialog and resolves the shell's
-  // promise on commit (the BulkResult) or cancel ({ok,applied:0}).
+  // One "Apply Movement" bulk action (a Deployment write: bulkApplyEmployeeMovement -> requireSectionEdit('deployment'), so it follows
+  // canFileMovement, not HR edit, #1977). Opens our dialog and resolves the bar's promise on commit (the BulkResult) or cancel.
   const applyAction: BulkAction = {
     label: 'Apply Movement',
     tone: 'primary',
@@ -181,178 +142,121 @@ export default function EmployeesListClient(props: Props) {
       return new Promise<BulkResult>((resolve) => { resolverRef.current = resolve })
     },
   }
-
-  // Bulk movement is a Deployment write (bulkApplyEmployeeMovement -> requireSectionEdit('deployment')), so
-  // Apply Movement, select-all-matching and the undo toast all follow canFileMovement, not HR edit (#1977).
-  const bulkActions: BulkActionConfig | undefined = (props.canFileMovement && !isOffice) ? {
-    enabled: true,
-    actions: [applyAction],
-    // No offer when the eligible count failed to load: "Select all 0 matching" would be false.
-    selectAllMatching: props.bulkEligibleMatching === null ? undefined : {
-      totalMatching: props.bulkEligibleMatching,
-      filter: serializedFilter,
-      filterSummary,
-      noun: 'guard',
-      recount: (f) => recountEmployeeBulkFilter(f),
-    },
-    onUndo: async (undo: BulkUndo) => { await runUndo(undo.token) },
-  } : undefined
-
-  const config: QueuePageConfig<EmployeeRow> = {
-    title: isOffice ? 'Office staff' : 'Employees',
-    subtitle: isOffice
-      ? 'Head-office records. Not part of the guard workforce, and excluded from every guard headcount.'
-      : 'All employees across every tier.',
-    // Per-cohort so a saved view or column layout built for one workforce is
-    // never restored onto the other — their status vocabularies are disjoint.
-    storageKey: isOffice ? 'employees-list-office' : 'employees-list',
-    columnControls: true,
-    savedViews: true,
-    mobileViewToggle: true,
-    tableMinWidth: '980px',
-    statusTaxonomy: taxonomy,
-    allowedTransitions: {},
-    transitionsRequiringReason: new Set<string>(),
-    transitionsWithOptionalReason: new Set<string>(),
-    columns: buildEmployeeColumns({ canEdit: props.canEdit, canFileMovement: props.canFileMovement }),
-    mobileFields: employeeMobileFields,
-    filterConfig: {
-      typePills,
-      controlsOnTop: true,
-      search: { placeholder: 'Search name or guard code…', defaultValue: props.filter.q ?? '' },
-      extraSlots: (
-        <EmployeeSecondaryFilters detachments={props.detachments} statuses={props.statuses} />
-      ),
-    },
-    resultSummary: {
-      sectionTotals: props.sections.map((s) => s.totalRows),
-      activeFilters: props.activeFilters,
-      clearAllHref: pathname,
-      noun: 'employee',
-      grandTotal: props.countsFailed ? undefined : props.grandTotal,
-      incomplete: props.sections.some((s) => s.loadFailed) || undefined,
-    },
-    bulkActions,
-    // Ranked-search regions: "Exact code match" label, terminal divider and
-    // muted Permanently Inactive rows. Rows carry their own markers (set only
-    // on the ungrouped ranked view), so every other view renders unchanged.
-    rowRegions: {
-      leadIn: (row, view, colSpan) => {
-        const labels = employeeRegionLabels(row)
-        if (labels.length === 0) return null
-        if (view === 'table') {
-          return labels.map((l) => (
-            <tr key={`${row.id}-${l.kind}`} data-search-region={l.kind}>
-              <td colSpan={colSpan} className="bg-gray-50 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                {l.text}
-              </td>
-            </tr>
-          ))
-        }
-        return labels.map((l) => (
-          <div key={`${row.id}-${l.kind}`} data-search-region={l.kind} className="col-span-full px-1 pt-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
-            {l.text}
-          </div>
-        ))
-      },
-      muted: (row) => row.searchMuted === true,
-    },
-    keyboardShortcuts: true,
-    expandedContent: (row: EmployeeRow) => (
-      <EmployeeExpandedPanel id={row.id} guardCode={row.guard_code} />
-    ),
-    onTransition: async () => ({ ok: true as const }),
-    headerAction: (
-      <div className="flex flex-wrap items-center gap-2">
-        {/* Cohort lens — which workforce the page is looking at. A total
-            partition (EMPLOYEE_COHORTS), so these two tabs between them show
-            every employee row exactly once. Switching cohort clears the
-            tier/status/page params, whose vocabularies don't carry across. */}
-        <span className="inline-flex overflow-hidden rounded-md border border-gray-300 text-sm" role="group" aria-label="Workforce">
-          <button
-            type="button"
-            onClick={() => { if (isOffice) switchCohort(null) }}
-            aria-pressed={!isOffice}
-            className={cn(TAP_MD, `px-3 py-1.5 ${!isOffice ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`)}
-          >
-            Field workforce
-          </button>
-          <button
-            type="button"
-            onClick={() => { if (!isOffice) switchCohort('office') }}
-            aria-pressed={isOffice}
-            className={cn(TAP_MD, `border-l border-gray-300 px-3 py-1.5 ${isOffice ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`)}
-          >
-            Office staff
-          </button>
-        </span>
-        {/* View mode — flat list vs. server-grouped by tier (URL-driven ?group) */}
-        {!isOffice && (
-        <span className="inline-flex overflow-hidden rounded-md border border-gray-300 text-sm" role="group" aria-label="List grouping">
-          <button
-            type="button"
-            onClick={() => { if (props.grouped) pushParam('group', null) }}
-            aria-pressed={!props.grouped}
-            className={cn(TAP_MD, `px-3 py-1.5 ${!props.grouped ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`)}
-          >
-            Flat list
-          </button>
-          <button
-            type="button"
-            onClick={() => { if (!props.grouped) pushParam('group', 'tier') }}
-            aria-pressed={props.grouped}
-            className={cn(TAP_MD, `border-l border-gray-300 px-3 py-1.5 ${props.grouped ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`)}
-          >
-            Group by tier
-          </button>
-        </span>
-        )}
-        {/* The only control that turns bulkMode on, so it follows the bulk actions' flag (Deployment edit). */}
-        {props.canFileMovement && !isOffice && (
-          <BulkSelectToggle
-            bulkMode={bulkMode}
-            onBulkModeChange={setBulkMode}
-          />
-        )}
-        <ListExportMenu label={isOffice ? 'Office staff' : 'Employees'} csv={{ filename: props.exportFilename, columns: props.exportColumns, fetchRows: () => exportEmployeeRows(props.exportParams) }} />
-        {props.canEdit && (
-          <Link href="/dashboard/admin/human-resources/employees/new"
-            className={cn(TAP_MD, 'px-3 py-1.5 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 whitespace-nowrap inline-flex items-center')}>
-            + Add Employee
-          </Link>
-        )}
-        <Link href="/dashboard/admin/human-resources/employees"
-          className={cn(TAP_MD, 'text-sm text-gray-600 hover:text-gray-900 inline-flex items-center')}>
-          ← Dashboard
-        </Link>
-      </div>
-    ),
+  // No offer when the eligible count failed to load: "Select all 0 matching" would be false.
+  const selectAllMatching = props.bulkEligibleMatching === null ? undefined : {
+    totalMatching: props.bulkEligibleMatching,
+    filter: serializedFilter,
+    filterSummary,
+    noun: 'guard',
+    recount: (f: Parameters<typeof recountEmployeeBulkFilter>[0]) => recountEmployeeBulkFilter(f),
   }
 
+  const columns = useMemo(
+    () => employeeColumnsFor({ canEdit: props.canEdit, canFileMovement: props.canFileMovement, sort, onSort, bulk: bulkMode && canBulk, grouped: props.grouped, expanded, onToggle }),
+    [props.canEdit, props.canFileMovement, sort, onSort, bulkMode, canBulk, props.grouped, expanded, onToggle],
+  )
+  const filtersActive = props.activeFilters.length > 0
+
   return (
-    <>
-      {props.countsFailed && <LoadFailedAlert what="the employee counts" />}
-      {props.detachmentsFailed && <LoadFailedAlert what="the detachment list" />}
-      {props.rankFallbackHint && (
-        <p role="status" className="text-sm text-gray-600">{props.rankFallbackHint}</p>
+    <BulkSelectionProvider bulkMode={bulkMode && canBulk}>
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Workforce lens: a total partition (EMPLOYEE_COHORTS), so the two buttons between them show every employee row exactly once. */}
+          <span className="flex flex-wrap items-center gap-2" role="group" aria-label="Workforce">
+            <Choice on={!isOffice} onClick={() => { if (isOffice) switchCohort(null) }}>Field workforce</Choice>
+            <Choice on={isOffice} onClick={() => { if (!isOffice) switchCohort('office') }}>Office staff</Choice>
+          </span>
+          {!isOffice && (
+            <span className="flex flex-wrap items-center gap-2" role="group" aria-label="List grouping">
+              <Choice on={!props.grouped} onClick={() => { if (props.grouped) pushParam('group', null) }}>Flat list</Choice>
+              <Choice on={props.grouped} onClick={() => { if (!props.grouped) pushParam('group', 'tier') }}>Group by tier</Choice>
+            </span>
+          )}
+          {/* The only control that turns bulkMode on, so it follows the bulk actions' flag (Deployment edit). */}
+          {canBulk && <BulkSelectToggle bulkMode={bulkMode} onBulkModeChange={setBulkMode} variant="outline" />}
+        </div>
+        {!props.grouped && !isOffice && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Tier">
+            <Choice on={!props.filter.tier} onClick={() => pushParam('tier', null)}>All</Choice>
+            {props.tierCounts.map((t) => (
+              <Choice key={t.id} on={props.filter.tier === t.id} onClick={() => pushParam('tier', t.id)}>
+                {t.label}{!props.countsFailed && <> ({t.count.toLocaleString('en-PH')})</>}
+              </Choice>
+            ))}
+          </div>
+        )}
+        <FilterRow
+          searchValue={props.filter.q ?? ''}
+          searchPlaceholder="Search name or guard code…"
+          onSearchCommit={(v) => pushParam('q', v.trim() || null)}
+          searchResetRef={searchReset}
+        >
+          <EmployeeSecondaryFilters detachments={props.detachments} statuses={props.statuses} />
+        </FilterRow>
+        <p className="text-sm text-muted-foreground">Search matches a name or a guard code, including earlier codes. Words you type must all match.</p>
+        {props.rankFallbackHint && <p role="status" className="text-sm text-muted-foreground">{props.rankFallbackHint}</p>}
+        <div className="[&_select]:min-h-[44px]"><MobileSort options={EMPLOYEE_SORT_OPTIONS} state={sort} setSort={onSortPick} /></div>
+        <ResultSummary
+          sectionTotals={props.sections.map((s) => s.totalRows)}
+          activeFilters={props.activeFilters}
+          clearAllHref={pathname}
+          onClearAll={clearFilters}
+          onBeforeClear={(key) => { if (key === 'q' || key === 'all') searchReset.current?.() }}
+          noun="employee"
+          grandTotal={props.countsFailed ? undefined : props.grandTotal}
+          incomplete={props.sections.some((s) => s.loadFailed) || undefined}
+        />
+        {props.sections.map((s) => {
+          const title = titles.find((t) => t.id === s.sectionId)?.label ?? 'Employees'
+          return (
+            <SectionPanel
+              key={s.sectionId}
+              title={title}
+              count={s.loadFailed ? undefined : s.totalRows}
+              tickRows={canBulk && !s.loadFailed ? s.rows.filter((r) => employeeTicks(r, props.grouped)).map((r) => ({ id: r.id, kind: r.status })) : undefined}
+            >
+              {s.loadFailed ? (
+                <p className="text-sm text-muted-foreground">This list could not be loaded. See the message above, then reload.</p>
+              ) : (
+                <>
+                  <ResponsiveTable
+                    columns={columns}
+                    rows={s.rows}
+                    rowKey={(r) => r.id}
+                    cardVariant="list"
+                    cardDetails={{ open: (r) => expanded.has(r.id), onToggle: (r) => onToggle(r.id) }}
+                    rowPadClass="py-3"
+                    tableMinWidth="1300px"
+                    // The ranked search mutes a Permanently Inactive match; its region labels ("Exact code match", the terminal divider) sit in the name cell.
+                    rowClassName={(r) => (r.searchMuted ? 'opacity-60' : '')}
+                    expandedRow={(r) => (expanded.has(r.id) ? <div id={detailsId(r.id)}><EmployeeExpandedPanel id={r.id} guardCode={r.guard_code} /></div> : null)}
+                    emptyState={filtersActive
+                      ? <EmptyState kind="no-match" message="No employees match these filters." onClearFilters={clearFilters} />
+                      : <EmptyState kind="nothing-yet" message="No employees here." />}
+                  />
+                  {(s.totalRows > props.perPage || s.page > 1) && (
+                    <div className="mt-3 overflow-hidden rounded-lg border">
+                      <PaginationFooter
+                        page={s.page} perPage={props.perPage} total={s.totalRows}
+                        prevHref={s.page > 1 ? hrefFor(s.sectionId, s.page - 1) : null}
+                        nextHref={s.page * props.perPage < s.totalRows ? hrefFor(s.sectionId, s.page + 1) : null}
+                        perPageOptions={PER_PAGE_OPTIONS} onPerPageChange={(n) => pushParam('pageSize', String(n))}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+            </SectionPanel>
+          )
+        })}
+      </div>
+      {canBulk && (
+        <BulkBar
+          actions={[applyAction]}
+          selectAllMatching={selectAllMatching}
+          onUndo={async (undo: BulkUndo) => { await runUndo(undo.token) }}
+        />
       )}
-      <QueuePageShell
-        config={config}
-        sections={sectionsForShell}
-        getRowId={(r) => r.id}
-        getRowKind={(r) => r.status}
-        clearFiltersHref={pathname}
-        searchValue={props.filter.q ?? ''}
-        activePillId={isOffice ? null : props.filter.tier ?? null}
-        detachmentId={null}
-        onSearchCommit={(v) => pushParam('q', v || null)}
-        onPillCommit={(id) => pushParam('tier', id)}
-        onDetachmentCommit={() => {}}
-        onPerPageCommit={(n) => pushParam('pageSize', String(n))}
-        sort={sort}
-        onSortCommit={onSortCommit}
-        bulkMode={bulkMode}
-      />
       {undoDialog}
       {dialogSel && (
         <BulkMovementDialog
@@ -369,6 +273,7 @@ export default function EmployeesListClient(props: Props) {
           onCancel={() => { resolverRef.current?.({ ok: true, cancelled: true }); resolverRef.current = null; setDialogSel(null) }}
         />
       )}
-    </>
+      <BackToTop />
+    </BulkSelectionProvider>
   )
 }

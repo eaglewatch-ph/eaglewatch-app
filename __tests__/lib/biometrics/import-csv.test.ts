@@ -513,4 +513,19 @@ describe('readXlsxRows shownText: number formats resolved from styles.xml', () =
   it('a defined "00000" format on a styled cell still reads 00123', () => {
     expect(shown(`${xf('0')}${xf('164')}`, 1, ZEROS)).toBe('00123')
   })
+
+  it('an id an EARLIER workbook defined in SheetJS\'s process-wide table is not built in: a file that only references it is refused (null)', () => {
+    XLSX.SSF.load('00000', 164)   // what reading another workbook that defines format 164 leaves behind
+    try {
+      expect(shown(`${xf('0')}${xf('164')}`, 1)).toBeNull()
+    } finally {
+      delete XLSX.SSF.get_table()[164]
+    }
+  })
+
+  it('a styles part that cannot be read is refused (null) even for an unstyled cell, unlike an absent styles part (General)', () => {
+    const broken = readXlsxRows(Buffer.from(workbookZip(sheet(), '', `${ZEROS}<cellXfs count="1">${xf('164')}</cellXfs>\0`)), limits).shownText(1, 0)
+    expect(broken).toBeNull()
+  })
 })
+

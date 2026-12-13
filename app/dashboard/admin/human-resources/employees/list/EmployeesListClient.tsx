@@ -158,6 +158,7 @@ export default function EmployeesListClient(props: Props) {
 
   // ResponsiveTable renders the phone cards and the desktop table and hides one with CSS, so an open row's panel mounts in the visible layout
   // only (one fetch, one id). `useIsMobile` starts false before mount: wait one effect so a phone with a shared ?row= link never mounts the desktop copy first.
+  // Its px query can disagree with the CSS `md` (48rem) breakpoint (a larger browser font), so once known the same signal also picks ResponsiveTable's `view`.
   const isPhone = useIsMobile()
   const [layoutKnown, setLayoutKnown] = useState(false)
   useEffect(() => setLayoutKnown(true), [])
@@ -236,6 +237,7 @@ export default function EmployeesListClient(props: Props) {
                     columns={columns}
                     rows={s.rows}
                     rowKey={(r) => r.id}
+                    view={layoutKnown ? (isPhone ? 'cards' : 'table') : undefined}
                     cardVariant="list"
                     cardDetails={{ open: (r) => expanded.has(r.id), onToggle: (r) => onToggle(r.id) }}
                     rowPadClass="py-3"

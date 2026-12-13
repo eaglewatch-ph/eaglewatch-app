@@ -1,8 +1,9 @@
 // The list's URL-backed state: the search box's raw echo and the shallow ?row= write of the Details toggle.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { useEffect } from 'react'
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 
-const nav = vi.hoisted(() => ({ writeParams: vi.fn(), row: null as string | null }))
+const nav = vi.hoisted(() => ({ writeParams: vi.fn(), row: null as string | null, panelMounts: 0 }))
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
@@ -10,7 +11,10 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(nav.row ? { row: nav.row } : {}),
 }))
 vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: nav.writeParams, hrefWith: () => '#' }) }))
-vi.mock('../EmployeeExpandedPanel', () => ({ default: ({ id }: { id: string }) => <p>{`activity panel ${id}`}</p> }))
+// Counts mounts (not just the final DOM): a desktop copy that mounts first and is swapped out still ran its fetch.
+vi.mock('../EmployeeExpandedPanel', () => ({
+  default: function ExpandedPanelStub({ id }: { id: string }) { useEffect(() => { nav.panelMounts += 1 }, []); return <p>{`activity panel ${id}`}</p> },
+}))
 vi.mock('../EmployeeSecondaryFilters', () => ({ default: () => null }))
 vi.mock('../EmployeeRowActions', () => ({ EmployeeMainAction: () => null, EmployeeMenu: () => null }))
 vi.mock('../bulk-actions', () => ({
@@ -34,7 +38,7 @@ const setPhone = (phone: boolean) => {
 const applied = (call: unknown[]) => { const sp = new URLSearchParams(); (call[0] as (sp: URLSearchParams) => void)(sp); return sp }
 
 describe('EmployeesListClient: URL-backed state', () => {
-  beforeEach(() => { cleanup(); nav.writeParams.mockClear(); nav.row = null })
+  beforeEach(() => { cleanup(); nav.writeParams.mockClear(); nav.row = null; nav.panelMounts = 0 })
 
   // useUrlDraft records the raw draft as committed; a trimmed URL echo reads as an external change and overwrites the words typed after it.
   it('search writes the raw text, trailing space kept, so the echo matches the draft', async () => {
@@ -64,7 +68,8 @@ describe('EmployeesListClient: URL-backed state', () => {
   })
 
   // ResponsiveTable renders the phone cards AND the desktop table (CSS hides one). An open row must mount the panel in the visible layout only:
-  // two mounts run getEmployeePanelData twice and leave aria-controls pointing at the hidden copy's id.
+  // two mounts run getEmployeePanelData twice and leave aria-controls pointing at the hidden copy's id. ResponsiveTable gets an explicit `view`
+  // from the same signal as the panel, so the layout without the panel is not rendered at all (a px query and the CSS `md` rem breakpoint can disagree).
   it.each([
     ['phone', true, 'dl'],
     ['desktop', false, 'tr'],
@@ -73,16 +78,19 @@ describe('EmployeesListClient: URL-backed state', () => {
     nav.row = 'e1'
     const { container } = renderList()
     expect(screen.getAllByText('activity panel e1')).toHaveLength(1)
+    expect(nav.panelMounts).toBe(1)
+    expect(container.querySelector(within === 'dl' ? 'table' : 'dl')).toBeNull()
     expect(container.querySelectorAll('#employee-details-e1')).toHaveLength(1)
     expect(container.querySelector(within === 'dl' ? 'dl' : 'tbody')?.textContent).toContain('activity panel e1')
   })
 
-  // The phone card must also carry the ranked-search label and earlier codes; the desktop name cell has them too, so look inside the card only.
+  // The phone card must also carry the ranked-search label and earlier codes; the desktop name cell has them too, so assert the table is absent first.
   it('phone card holds the ranked-search label and prior employment codes', () => {
     setPhone(true)
     nav.row = 'e1'
     const { container } = renderList()
-    const card = container.querySelector('dl')!.closest('.md\\:hidden')!
+    expect(container.querySelector('table')).toBeNull() // the phone view renders the cards only, so `container` is the card
+    const card = container
     expect(card.querySelector('[data-search-region]')).not.toBeNull()
     expect(card.textContent).toContain('Prior employment codes')
   })

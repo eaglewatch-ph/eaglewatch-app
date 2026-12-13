@@ -109,14 +109,16 @@ export async function submitExamAttempt(
   const timeTaken = typeof timeTakenSeconds === 'number' && timeTakenSeconds >= 0
     ? Math.min(Math.round(timeTakenSeconds), elapsed + 5) : elapsed
 
-  const { error: upErr } = await admin.from('training_exam_attempts').update({
+  const { data: updated, error: upErr } = await admin.from('training_exam_attempts').update({
     answers: cleanAnswers, score_pct: result.scorePct, passed: result.passed,
     submitted_at: new Date().toISOString(), time_taken_seconds: timeTaken,
-  }).eq('id', attemptId).is('submitted_at', null)   // double-submit race guard
+  }).eq('id', attemptId).is('submitted_at', null).select('id')   // double-submit race guard
   if (upErr) {
     console.error('[training] submit exam attempt failed', { attemptId: logId(attemptId), code: upErr.code })
     return { ok: false, error: userFacingDbError(upErr, 'Could not save your exam answers. Please try again.') }
   }
+  // A concurrent submit won the race: zero rows matched, so do not re-count, re-notify or re-flip enrollment.
+  if (!updated || updated.length === 0) return { ok: false, error: 'This attempt was already submitted.' }
 
   const { count } = await admin.from('training_exam_attempts')
     .select('id', { count: 'exact', head: true })

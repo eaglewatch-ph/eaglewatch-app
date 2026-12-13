@@ -1059,7 +1059,7 @@ function EmploymentTab({
               rows={[emp]}
               rowKey={(e) => String(e.id)}
               columns={[
-                { id: 'bank', label: 'Bank name', card: 'name', render: (e) => e.atm_bank_name ?? '—' },
+                { id: 'bank', label: 'Bank name', card: 'name', render: (e) => e.atm_bank_name || '—' },
                 { id: 'atm', label: 'ATM number', card: 'fact', render: (e) => e.atm_number ?? '—' },
                 { id: 'card', label: 'Card number', render: (e) => e.atm_card_number ?? '—' },
               ]}

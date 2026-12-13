@@ -193,8 +193,10 @@ function topLevelSpan(src, name) {
 
 /** Copy of `text` with string literals (', ", `) and comments (// and /* *​/)
  *  blanked to spaces, so a name that only appears inside one is not read as
- *  code. Length and newlines are kept; text it cannot tokenise is returned raw. Template `${}` bodies are blanked too
- *  (a call hidden there is not followed). */
+ *  code. Length and newlines are kept; text it cannot tokenise (an unclosed
+ *  quote or block comment, a ' or " string running to a newline) is returned
+ *  raw, so blanking can only ever follow more names, never hide a real call.
+ *  Template `${}` bodies are blanked too. */
 function blankStringsAndComments(text) {
   let out = ''
   let quote = null
@@ -217,21 +219,23 @@ function blankStringsAndComments(text) {
     }
     if (c === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2)
-      const stop = end === -1 ? text.length : end + 2
+      if (end === -1) return text // unterminated block comment: the scan lost sync
+      const stop = end + 2
       for (; i < stop; i++) out += text[i] === '\n' ? '\n' : ' '
       i--
       continue
     }
     out += c
   }
-  return out
+  // A quote still open at the end means the scan lost sync (e.g. a backtick inside a regex literal): read the raw text.
+  return quote ? text : out
 }
 
 /** True when `code` (already blanked) references `name` as code: any use that is
- *  not a property access (`x.name`) or part of a longer identifier — a call, a
+ *  not a property access (`x.name`; a spread `...name` counts) or part of a longer identifier — a call, a
  *  `.call`/`.apply`, a generic or optional call, an alias, a value passed on. */
 function usesAsCode(code, name) {
-  return new RegExp(`(?<![\\w$.])${name}(?![\\w$])`).test(code)
+  return new RegExp(`(?<![\\w$])(?<!(?<!\\.)\\.)${name}(?![\\w$])`).test(code)
 }
 
 /** Resolve the names that behave like `defineHeartbeatCron` / `definePgCron`
@@ -264,9 +268,9 @@ export function resolveDefiners(src) {
       const isFn = new RegExp(`^(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b`, 'm').test(span)
         || new RegExp(`^(?:export\\s+)?const\\s+${name}\\s*(?::[^=]+)?=\\s*(?:async\\s*)?(?:\\([^)]*\\)|\\w+)\\s*(?::[^=]+)?=>`, 'm').test(span)
       if (!isFn) continue
-      const code = blankStringsAndComments(span)
+      // RAW span, not the blanked copy: a missed call here would silently drop a cron from the guard.
       for (const [d, mode] of [...definers]) {
-        if (new RegExp(`\\b${d}\\s*\\(`).test(code)) {
+        if (new RegExp(`\\b${d}\\s*\\(`).test(span)) {
           definers.set(name, mode)
           changed = true
           break

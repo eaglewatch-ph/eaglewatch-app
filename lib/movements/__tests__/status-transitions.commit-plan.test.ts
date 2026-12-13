@@ -374,6 +374,17 @@ describe('transitionMovement → gm_commit_transition (end to end, scripted clie
     expect(r).toMatchObject({ ok: true, followUp: FOLLOW_UP_RBTD_NOT_REVERSED })
   })
 
+  // Catches a stale preflight plan overruling the database on the revert route: the app saw a linked request and built a walk-back, but the revert RPC derives the link itself under
+  // lock and answered null (none qualifies any more), so there is nothing to reconcile.
+  it('AO cancel (revert route), preflight built a linked plan, the database answers linked null: no warning', async () => {
+    m.reportRows.push(aoRow, linkedRow())
+    m.reply = { status: 'committed', linked: null }
+    const r = await transitionMovement(cancelAo)
+    expect(m.rpcNames).toEqual(['gm_revert_movement'])
+    expect(r).toMatchObject({ ok: true })
+    expect(r).not.toHaveProperty('followUp')
+  })
+
   it('linked updated: its audit-log event fires too', async () => {
     m.reportRows.push(aoRow, linkedRow())
     const r = await transitionMovement(cancelAo)

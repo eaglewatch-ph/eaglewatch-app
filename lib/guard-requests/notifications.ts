@@ -159,19 +159,6 @@ export type FanOutResult = {
   reason: 'sent' | 'no_recipients' | 'disabled' | 'opted_out' | 'already_sent'
 }
 
-const CLAIMS_TABLE = 'guard_request_notice_claims'
-const CLAIM_RELEASE_CHUNK = 50
-
-/** Give back claims taken for a notice whose inbox insert did not go through, so the retry can send it. A release that errors is logged (constant
- *  message): the notice then stays claimed, which only means a retry reads "already sent" for it. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function releaseNoticeClaims(sb: any, keys: string[]): Promise<void> {
-  for (let i = 0; i < keys.length; i += CLAIM_RELEASE_CHUNK) {
-    const { error } = await sb.from(CLAIMS_TABLE).delete().in('claim_key', keys.slice(i, i + CLAIM_RELEASE_CHUNK))
-    if (error) console.error('[guard-requests] notice claim release was refused', { code: typeof error.code === 'string' ? error.code : undefined })
-  }
-}
-
 /** A fan-out step failed: a constant message, and the SQLSTATE only in the log (h14, h19) - never the database text. */
 function failFanOut(step: string, error: { code?: unknown } | null | undefined): never {
   console.error('[guard-requests] notification fan-out step failed', { step, code: typeof error?.code === 'string' ? error.code : undefined })
@@ -390,43 +377,42 @@ export async function fanOutNotifications(
   let enabledRows = disabledKinds.size ? filtered.filter(r => !disabledKinds.has(r.kind)) : filtered
   if (enabledRows.length === 0) return { inserted: 0, reason: 'disabled' }
 
-  // Once-only per event (#2375): claim each (recipient, kind) first; only the newly claimed rows are inserted and emailed.
-  let claimedKeys: string[] = []
+  // Insert + return ids so we can stamp email_sent_at on rows whose send succeeds (or whose recipient has no email). This keeps the
+  // cron-triggered processor from re-sending what we've already covered inline.
+  // Once-only per event (#2375): with an eventKey the claim and the inbox insert are ONE database call (guard_request_claim_notices), so a claim
+  // never outlives a missing inbox row; only the rows whose claim this call newly took are written, returned and emailed.
+  let inserted: { id: string; recipient_id: string; kind: string }[] | null = null
+  let insertError: { code?: unknown } | null = null
+  let guarded = false
   if (ctx.eventKey) {
-    const keyOf = (r: { kind: string; recipient_id: string }) => `${ctx.eventKey}|${r.kind}|${r.recipient_id}`
-    const { data: claimed, error: claimError } = await sb
-      .from(CLAIMS_TABLE)
-      .upsert(enabledRows.map((r) => ({ claim_key: keyOf(r), request_id: request.id })), { onConflict: 'claim_key', ignoreDuplicates: true })
-      .select('claim_key')
-    if (claimError) {
-      // The migration may land after the code deploys: a missing table keeps today's behaviour (no once-only guard); anything else throws.
-      if (claimError.code === '42P01' || claimError.code === 'PGRST205') console.error('[guard-requests] notice claims table is missing; sending without the once-only guard')
-      else failFanOut('notice_claim', claimError)
+    const claimRows = enabledRows.map((r) => ({ ...r, claim_key: `${ctx.eventKey}|${r.kind}|${r.recipient_id}` }))
+    const { data, error } = await sb.rpc('guard_request_claim_notices', { p_request_id: request.id, p_rows: claimRows })
+    if (error) {
+      // The migration may land after the code deploys: a missing function or table keeps today's behaviour (no once-only guard); anything else throws.
+      if (error.code === '42883' || error.code === 'PGRST202' || error.code === '42P01' || error.code === 'PGRST205') {
+        console.error('[guard-requests] notice claims table is missing; sending without the once-only guard')
+      } else insertError = error
     } else {
-      const won = new Set<string>(((claimed ?? []) as { claim_key: string }[]).map((c) => c.claim_key))
-      enabledRows = enabledRows.filter((r) => won.has(keyOf(r)))
-      claimedKeys = [...won]
+      guarded = true
+      inserted = (data ?? []) as { id: string; recipient_id: string; kind: string }[]
+      const won = new Set(inserted.map((r) => `${r.recipient_id}|${r.kind}`))
+      enabledRows = enabledRows.filter((r) => won.has(`${r.recipient_id}|${r.kind}`))
       if (enabledRows.length === 0) return { inserted: 0, reason: 'already_sent' }
     }
   }
-
-  // Insert + return ids so we can stamp email_sent_at on rows whose
-  // send succeeds (or whose recipient has no email). This keeps the
-  // cron-triggered processor from re-sending what we've already
-  // covered inline.
-  const { data: inserted, error: insertError } = await sb
-    .from('notifications')
-    .insert(enabledRows)
-    .select('id, recipient_id, kind')
+  if (!guarded && !insertError) {
+    const res = await sb.from('notifications').insert(enabledRows).select('id, recipient_id, kind')
+    inserted = res.data
+    insertError = res.error
+  }
   if (insertError) {
-    // The rows were NOT written: give the claims back so a retry can send them, and say so (callers count a throw), instead of resolving as if the notice had gone out.
-    await releaseNoticeClaims(sb, claimedKeys)
+    // The rows were NOT written: say so (callers count a throw), instead of resolving as if the notice had gone out.
     console.error('[guard-requests] notification insert failed', { code: typeof insertError.code === 'string' ? insertError.code : undefined })
     throw new Error('guard request notification insert failed')
   }
 
   type InsertedRow = { id: string; recipient_id: string; kind: NotificationKind }
-  const insertedRows: InsertedRow[] = inserted ?? []
+  const insertedRows = (inserted ?? []) as InsertedRow[]
   const result: FanOutResult = { inserted: insertedRows.length, reason: 'sent' }
 
   // Email channel — fire-and-forget per row. The sendEmail helper

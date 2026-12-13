@@ -76,3 +76,4 @@ full record.
 - 2026-12-13 · #123 · DMC: race test for a back-office path change during a PDF cleanup claim · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1374 runs (444 high)
 - 2026-12-13 · #126 · Discipline-case alerts: retry slower after an unsuccessful send; faster sent-check · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · blocked · Codex 7d: 1396 runs (451 high)
 - 2026-12-13 · #126 · Discipline-case alerts: retry slower after an unsuccessful send; faster sent-check · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 1404 runs (453 high)
+- 2026-12-13 · #129 · Safety-net checks: lint:crons and lint:csv check every case; pgTAP keeps status history on · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 2) · blocked · Codex 7d: 1409 runs (455 high)

@@ -190,6 +190,26 @@ describe('sendEmail daily reserve', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ id: 'm' }) })))
     expect((await sendEmail(LOW)).ok).toBe(true)
   })
+  // #3110: a send the recipient throttle refuses must not hold the last in-flight slot, or an eligible send is dropped for nothing.
+  it('a throttled send near the hold point does not take the last slot from a concurrent eligible send', async () => {
+    severityMock.mockResolvedValue('low'); sentTodayMock.mockResolvedValue(99)
+    metaMock.mockResolvedValue({ email_throttle_seconds: 14400 })
+    claimMock.mockImplementation(async (key: string) => !key.endsWith(':recent@b.ph'))
+    const throttled = sendEmail({ ...LOW, to: 'recent@b.ph' })
+    const eligible = sendEmail({ ...LOW, to: 'new@b.ph' })
+    const [a, b] = await Promise.all([throttled, eligible])
+    expect(!a.ok && a.suppressed).toBe('throttled')
+    expect(b.ok).toBe(true)
+  })
+  it('a send held by the daily reserve gives its throttle claim back, so the recipient is not throttled for an email never sent', async () => {
+    severityMock.mockResolvedValue('low'); sentTodayMock.mockResolvedValue(100)
+    metaMock.mockResolvedValue({ email_throttle_seconds: 14400 })
+    claimMock.mockResolvedValue(true)
+    const r = await sendEmail(LOW)
+    expect(!r.ok && r.suppressed).toBe('daily_reserve')
+    expect(releaseMock).toHaveBeenCalledWith('throttle:personal:accessibility_overdue_nudge:a@b.ph')
+    expect(fetch).not.toHaveBeenCalled()
+  })
   it('EMAIL_DAILY_LIMIT moves the hold point (limit 20 holds low at 10)', async () => {
     vi.stubEnv('EMAIL_DAILY_LIMIT', '20')
     severityMock.mockResolvedValue('low'); sentTodayMock.mockResolvedValue(10)

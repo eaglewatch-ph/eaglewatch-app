@@ -78,7 +78,9 @@ describe('RULE B — all three conditions required', () => {
   })
 
   it('is clean when the shared escaper IS imported (missing condition: no-import)', () => {
-    const src = `import { escapeCsvCell } from '@/lib/csv'\n` + BASE_VIOLATION
+    // The row really goes through the escaper: an import that nothing calls is no
+    // evidence for the join (#130), so the fixture routes the cells through it.
+    const src = `import { escapeCsvCell } from '@/lib/csv'\n` + BASE_VIOLATION.replace('[r.a, r.b].join', '[r.a, r.b].map(escapeCsvCell).join')
     expect(rules('app/x/route.ts', src)).toEqual([])
   })
 
@@ -414,5 +416,155 @@ export function setKey(ids: string[]) {
     expect(rules('app/x/route.tsx', btn)).toEqual(['B'])
     const quote = `const T = 'text/csv'\nexport const C = () => <p>Most of 'em: {cells.join(',')}</p>\n`
     expect(rules('app/x/route.tsx', quote)).toEqual(['B'])
+  })
+
+  // ---- #130: the escaper evidence must belong to the individual join ----------
+  const csv = (body: string) => HEAD + body
+  const lineOf = (src: string, needle: string) => src.split('\n').findIndex((l) => l.includes(needle)) + 1
+
+  it('one function with an escaped join and a raw join reports exactly the raw one', () => {
+    // Catches: `safe.map(escapeCsvCell).join(',')` lending its function's escaper to
+    // `raw.join(',')` beside it (the unit-wide "names an escaper" rule).
+    const src = csv(`
+export function both(safe: string[], raw: string[]) {
+  const a = safe.map(escapeCsvCell).join(',')
+  const b = raw.join(',')
+  return a + b
+}
+`)
+    const v = hits('app/x/route.ts', src)
+    expect(v.map((x: any) => x.rule)).toEqual(['B'])
+    expect(v[0].line).toBe(lineOf(src, 'raw.join'))
+    expect(v[0].text).toBe("const b = raw.join(',')")
+  })
+
+  it('two nested export handlers in one component: the raw one is reported', () => {
+    // Catches: one handler's escaped join covering a sibling handler in the same React component.
+    const src = csv(`
+export function Panel({ rows }: { rows: Row[] }) {
+  const exportGood = () => {
+    return [escapeCsvCell(rows[0].a), escapeCsvCell(rows[0].b)].join(',')
+  }
+  const exportBad = () => {
+    return [rows[0].a, rows[0].b].join(',')
+  }
+  return null
+}
+`)
+    const v = hits('app/x/Panel.tsx', src)
+    expect(v.map((x: any) => x.rule)).toEqual(['B'])
+    expect(v[0].line).toBe(lineOf(src, '[rows[0].a, rows[0].b]'))
+  })
+
+  it('an array literal with one raw element is not escaped', () => {
+    // Catches: a half-escaped row (`[escapeCsvCell(a), b]`) passing because it names an escaper.
+    const src = csv(`export const row = (a: string, b: string) => [escapeCsvCell(a), b].join(',')\n`)
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+    const all = csv(`export const row = (a: string, b: string) => [escapeCsvCell(a), 'N/A', 3, escapeCsvCell(b)].join(',')\n`)
+    expect(rules('app/x/route.ts', all)).toEqual([])
+  })
+
+  it('an identifier receiver needs an escaped binding: const escaped is clean, raw / reassigned / mutated are not', () => {
+    // Catches: `cells.join(',')` passing on the strength of an escaper elsewhere in the
+    // function, when `cells` itself is raw, is overwritten with raw data, or is mutated.
+    const f = (body: string) => csv(`export function f(a: string, raw: string[]) {\n${body}\n}\n`)
+    expect(rules('app/x/route.ts', f(`  const cells = [escapeCsvCell(a)]\n  return cells.join(',')`))).toEqual([])
+    expect(rules('app/x/route.ts', f(`  const cells = [a]\n  return cells.join(',')`))).toEqual(['B'])
+    expect(rules('app/x/route.ts', f(`  let cells = [escapeCsvCell(a)]\n  cells = raw\n  return cells.join(',')`))).toEqual(['B'])
+    expect(rules('app/x/route.ts', f(`  const cells = [escapeCsvCell(a)]\n  cells[0] = a\n  return cells.join(',')`))).toEqual(['B'])
+    expect(rules('app/x/route.ts', f(`  const cells = [escapeCsvCell(a)]\n  cells.splice(0, 1, a)\n  return cells.join(',')`))).toEqual(['B'])
+    // a binding declared AFTER the join does not count
+    expect(rules('app/x/route.ts', f(`  const s = cells.join(',')\n  const cells = [escapeCsvCell(a)]\n  return s`))).toEqual(['B'])
+    // two declarations (a nested scope reusing the name) is ambiguous
+    expect(rules('app/x/route.ts', f(`  const cells = [escapeCsvCell(a)]\n  const g = () => {\n    const cells = [a]\n    return cells.join(',')\n  }\n  return cells.join(',') + g()`)).length).toBe(2)
+  })
+
+  it('a push-built binding: escaped pushes are clean, a raw push is reported', () => {
+    // Catches: `const out = []` + a raw `out.push(a)` passing because the initializer `[]` is empty.
+    const f = (push: string) => csv(`export function f(a: string, b: string) {\n  const out: string[] = []\n  out.push(${push})\n  return out.join(',')\n}\n`)
+    expect(rules('app/x/route.ts', f('escapeCsvCell(a)'))).toEqual([])
+    expect(rules('app/x/route.ts', f('escapeCsvCell(a), escapeCsvCell(b)'))).toEqual([])
+    expect(rules('app/x/route.ts', f('a'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', f('escapeCsvCell(a), b'))).toEqual(['B'])
+  })
+
+  it('a ternary receiver is escaped only when every branch is (the experience-export shape)', () => {
+    // Catches: `(c ? [escapeCsvCell(a)] : [b]).join(',')` passing because ONE branch escapes.
+    const t = (alt: string) => csv(`export function f(c: boolean, a: string, b: string) {\n  const years = escapeCsvCell(a)\n  return (c\n    ? [escapeCsvCell(a), years]\n    : ${alt}\n  ).join(',')\n}\n`)
+    expect(rules('app/x/route.ts', t('[escapeCsvCell(b), years]'))).toEqual([])
+    expect(rules('app/x/route.ts', t('[b, years]'))).toEqual(['B'])
+  })
+
+  it('a call to a same-file escaping helper as the receiver is clean; a non-escaping helper is not', () => {
+    // Catches: the "input helper" route (`rowCells(r).join(',')`) either failing closed on a
+    // correct export, or vouching for a helper that never escapes.
+    const src = csv(`
+function rowCells(r: Row) { return [escapeCsvCell(r.a), escapeCsvCell(r.b)] }
+function rawCells(r: Row) { return [r.a, r.b] }
+export function good(r: Row) { return rowCells(r).join(',') }
+export function bad(r: Row) { return rawCells(r).join(',') }
+`)
+    const v = hits('app/x/route.ts', src)
+    expect(v.map((x: any) => x.line)).toEqual([lineOf(src, 'rawCells(r).join')])
+  })
+
+  // ---- #131: a name that merely matches the helper must not count --------------
+  it('a parameter that shadows the helper name is not the helper', () => {
+    // Catches: `\bcell\b` in the function making its own parameter `cell` count as the
+    // same-file escaper `cell`, so `rows.map(cell).join(',')` over raw data passes.
+    const src = csv(`
+function cell(v: string) { return escapeCsvCell(v) }
+export function badCsv(rows: string[], cell: (v: string) => string) {
+  return rows.map(cell).join(',')
+}
+export function badArr(cell: string, other: string) {
+  return [cell, other].join(',')
+}
+`)
+    const v = hits('app/x/route.ts', src)
+    expect(v.map((x: any) => x.line)).toEqual([lineOf(src, 'rows.map(cell)'), lineOf(src, '[cell, other]')])
+  })
+
+  it('a property or local that shares the helper name is not the helper', () => {
+    // Catches: `row.cell` / a local `const cell` read as a reference to the helper `cell`.
+    const prop = csv(`
+function cell(v: string) { return escapeCsvCell(v) }
+export function p(rows: string[], row: { cell: (v: string) => string }) {
+  return rows.map(row.cell).join(',')
+}
+`)
+    expect(rules('app/x/route.ts', prop)).toEqual(['B'])
+    const local = csv(`
+function cell(v: string) { return escapeCsvCell(v) }
+export function l(rows: string[]) {
+  const cell = (v: string) => v
+  return rows.map(cell).join(',')
+}
+`)
+    expect(rules('app/x/route.ts', local)).toEqual(['B'])
+  })
+
+  // ---- #142: a star-led / //-led line inside a template literal is live code ---
+  it('a star-led line inside a template literal does not hide a live join', () => {
+    // Catches: `/* header` at a line start inside a template opening a fake block range, so
+    // the `* ${row.join(',')}` line that really executes was read as comment text.
+    const src = `const T = 'text/csv'\nexport const out = (row: string[]) => \`\n/* header\n* \${row.join(',')}\`\n`
+    const v = hits('app/x/route.ts', src)
+    expect(v.map((x: any) => x.rule)).toEqual(['B'])
+    expect(v[0].line).toBe(4)
+  })
+
+  it('a //-led line inside a template literal does not hide a live join', () => {
+    // Catches: a template line starting `//` being read as a line comment over `${row.join(',')}`.
+    const src = `const T = 'text/csv'\nexport const out = (row: string[]) => \`\n// \${row.join(',')}\`\n`
+    const v = hits('app/x/route.ts', src)
+    expect(v.map((x: any) => x.rule)).toEqual(['B'])
+    expect(v[0].line).toBe(3)
+  })
+
+  it('a real block comment or // comment containing a join is still not a site', () => {
+    // Guards the other direction: the #142 fix must not make real comments live.
+    const src = `const T = 'text/csv'\n/*\n * rows.join(',')\n */\n// rows.join(',')\nexport const x = 1\n`
+    expect(rules('app/x/route.ts', src)).toEqual([])
   })
 })

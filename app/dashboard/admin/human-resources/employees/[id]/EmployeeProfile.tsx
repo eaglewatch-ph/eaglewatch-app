@@ -193,7 +193,9 @@ function InfoRow({ label, value, href }: { label: string; value: React.ReactNode
 // A small table on the profile: a table from `md`, EWDS list cards on phones. `rows` is never empty here: callers show their own
 // EmptyState first, so a card without data never draws column headers over nothing.
 function ProfileTable<TRow>({ columns, rows, rowKey }: { columns: RTColumn<TRow>[]; rows: TRow[]; rowKey: (row: TRow) => string }) {
-  return <ResponsiveTable columns={columns} rows={rows} rowKey={rowKey} cardVariant="list" stickyHeader={false} />
+  // ResponsiveTable's thead is uppercase; profile headers are sentence case (owner 2026-11-29), so every column opts out through thClassName.
+  const sentenceCase = columns.map((c) => ({ ...c, thClassName: cn('normal-case tracking-normal', c.thClassName) }))
+  return <ResponsiveTable columns={sentenceCase} rows={rows} rowKey={rowKey} cardVariant="list" stickyHeader={false} />
 }
 
 // A tab section whose data has no source in the app yet (no table behind it): visible, but it says so instead of "No records".
@@ -1052,12 +1054,12 @@ function EmploymentTab({
         </SectionCard>
 
         <SectionCard title="ATM Account">
-          {emp.atm_bank_name ? (
+          {emp.atm_bank_name || emp.atm_number || emp.atm_card_number ? (
             <ProfileTable
               rows={[emp]}
               rowKey={(e) => String(e.id)}
               columns={[
-                { id: 'bank', label: 'Bank name', card: 'name', render: (e) => e.atm_bank_name },
+                { id: 'bank', label: 'Bank name', card: 'name', render: (e) => e.atm_bank_name ?? '—' },
                 { id: 'atm', label: 'ATM number', card: 'fact', render: (e) => e.atm_number ?? '—' },
                 { id: 'card', label: 'Card number', render: (e) => e.atm_card_number ?? '—' },
               ]}

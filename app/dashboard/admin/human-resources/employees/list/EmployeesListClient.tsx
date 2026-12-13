@@ -70,7 +70,7 @@ type Props = {
 /** One button of a switch group: the chosen one is pressed (and shaded). */
 function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <Button type="button" variant={on ? 'secondary' : 'outline'} aria-pressed={on} onClick={onClick} className={TAP_MD}>{children}</Button>
+    <Button type="button" variant={on ? 'default' : 'outline'} aria-pressed={on} onClick={onClick} className={TAP_MD}>{children}</Button>
   )
 }
 
@@ -96,9 +96,13 @@ export default function EmployeesListClient(props: Props) {
   const [bulkMode, setBulkMode] = useState(false)
   const [dialogSel, setDialogSel] = useState<{ selection: BulkSelection; count: number } | null>(null)
   const resolverRef = useRef<((r: BulkResult) => void) | null>(null)
-  // A shared link (?row=<id>) opens that row's panel.
+  // A shared link (?row=<id>) opens that row's panel. Nothing server-side reads `row`, so a toggle writes it shallow (no navigation, no refetch).
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(deepLinkRow ? [deepLinkRow] : []))
-  const onToggle = useCallback((id: string) => setExpanded((prev) => { const next = new Set(prev); if (!next.delete(id)) next.add(id); return next }), [])
+  const onToggle = useCallback((id: string) => {
+    const opening = !expanded.has(id)
+    setExpanded((prev) => { const next = new Set(prev); if (!next.delete(id)) next.add(id); return next })
+    writeParams((sp) => { if (opening) sp.set('row', id); else if (sp.get('row') === id) sp.delete('row') }, { shallow: true })
+  }, [expanded, writeParams])
 
   const serializedFilter = serializeEmployeeFilter(props.filter)
   const detNames = props.detachments.reduce<Record<string, string>>((m, d) => { m[d.id] = d.name; return m }, {})
@@ -151,9 +155,10 @@ export default function EmployeesListClient(props: Props) {
     recount: (f: Parameters<typeof recountEmployeeBulkFilter>[0]) => recountEmployeeBulkFilter(f),
   }
 
+  const panel = useCallback((r: { id: string; guard_code: string | null }) => <EmployeeExpandedPanel id={r.id} guardCode={r.guard_code} />, [])
   const columns = useMemo(
-    () => employeeColumnsFor({ canEdit: props.canEdit, canFileMovement: props.canFileMovement, sort, onSort, bulk: bulkMode && canBulk, grouped: props.grouped, expanded, onToggle }),
-    [props.canEdit, props.canFileMovement, sort, onSort, bulkMode, canBulk, props.grouped, expanded, onToggle],
+    () => employeeColumnsFor({ canEdit: props.canEdit, canFileMovement: props.canFileMovement, sort, onSort, bulk: bulkMode && canBulk, grouped: props.grouped, expanded, onToggle, panel }),
+    [props.canEdit, props.canFileMovement, sort, onSort, bulkMode, canBulk, props.grouped, expanded, onToggle, panel],
   )
   const filtersActive = props.activeFilters.length > 0
 
@@ -188,7 +193,8 @@ export default function EmployeesListClient(props: Props) {
         <FilterRow
           searchValue={props.filter.q ?? ''}
           searchPlaceholder="Search name or guard code…"
-          onSearchCommit={(v) => pushParam('q', v.trim() || null)}
+          // The raw value goes to the URL (blank = none): useUrlDraft records the raw draft as committed, so a trimmed echo would read as an external change and overwrite what is still being typed.
+          onSearchCommit={(v) => pushParam('q', v.trim() ? v : null)}
           searchResetRef={searchReset}
         >
           <EmployeeSecondaryFilters detachments={props.detachments} statuses={props.statuses} />
@@ -229,7 +235,7 @@ export default function EmployeesListClient(props: Props) {
                     tableMinWidth="1300px"
                     // The ranked search mutes a Permanently Inactive match; its region labels ("Exact code match", the terminal divider) sit in the name cell.
                     rowClassName={(r) => (r.searchMuted ? 'opacity-60' : '')}
-                    expandedRow={(r) => (expanded.has(r.id) ? <div id={detailsId(r.id)}><EmployeeExpandedPanel id={r.id} guardCode={r.guard_code} /></div> : null)}
+                    expandedRow={(r) => (expanded.has(r.id) ? <div id={detailsId(r.id)}>{panel(r)}</div> : null)}
                     emptyState={filtersActive
                       ? <EmptyState kind="no-match" message="No employees match these filters." onClearFilters={clearFilters} />
                       : <EmptyState kind="nothing-yet" message="No employees here." />}

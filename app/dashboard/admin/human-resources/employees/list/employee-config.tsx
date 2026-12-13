@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import Link from 'next/link'
 import type { RTColumn } from '@/components/cards/responsive-table'
 import { SortButton } from '@/components/tables/SortableTh'
@@ -103,6 +104,22 @@ function Flags({ row }: { row: EmployeeRow }) {
   )
 }
 
+/** Ranked search only: the "Exact code match" / terminal-divider labels the old list drew as rows of their own. */
+function RegionLabels({ row }: { row: EmployeeRow }) {
+  return (
+    <>
+      {employeeRegionLabels(row).map((l) => (
+        <p key={l.kind} data-search-region={l.kind} className="mb-1 break-words text-xs font-semibold uppercase tracking-wide text-muted-foreground">{l.text}</p>
+      ))}
+    </>
+  )
+}
+
+function PriorCodes({ row }: { row: EmployeeRow }) {
+  if (!row.previous_guard_codes || row.previous_guard_codes.length === 0) return null
+  return <div className="break-words text-xs text-muted-foreground">Prior employment codes: {row.previous_guard_codes.join(', ')}</div>
+}
+
 export const EMPLOYEE_SORT_OPTIONS = [{ key: 'experience', label: 'Experience', kind: 'number' as const }]
 export const detailsId = (id: string) => `employee-details-${id}`
 
@@ -120,6 +137,8 @@ export type EmployeeColumnOpts = {
   grouped: boolean
   expanded: ReadonlySet<string>
   onToggle: (id: string) => void
+  /** The row's activity panel: under the row on the table, inside the card's Details on the phone. */
+  panel: (r: EmployeeRow) => ReactNode
 }
 
 export function employeeColumnsFor(o: EmployeeColumnOpts): RTColumn<EmployeeRow>[] {
@@ -132,10 +151,7 @@ export function employeeColumnsFor(o: EmployeeColumnOpts): RTColumn<EmployeeRow>
       tdClassName: 'min-w-[12rem]',
       render: (r) => (
         <div>
-          {/* Ranked search only: the "Exact code match" / terminal-divider labels the old list drew as rows of their own. */}
-          {employeeRegionLabels(r).map((l) => (
-            <p key={l.kind} data-search-region={l.kind} className="mb-1 break-words text-xs font-semibold uppercase tracking-wide text-muted-foreground">{l.text}</p>
-          ))}
+          <RegionLabels row={r} />
           <Link href={`/dashboard/admin/human-resources/employees/${r.id}`} className={cn(TAP_MD, 'inline-flex items-center break-words text-sm font-medium text-link hover:underline md:inline')}>
             {r.full_name ?? '—'}
           </Link>
@@ -143,16 +159,18 @@ export function employeeColumnsFor(o: EmployeeColumnOpts): RTColumn<EmployeeRow>
             <span className="font-mono">{r.guard_code ?? '—'}</span>
             {r.employee_type && <> · {r.employee_type}</>}
           </div>
-          {r.previous_guard_codes && r.previous_guard_codes.length > 0 && (
-            <div className="break-words text-xs text-muted-foreground">Prior employment codes: {r.previous_guard_codes.join(', ')}</div>
-          )}
+          <PriorCodes row={r} />
         </div>
       ),
       cardRender: (r) => (
-        <span className="inline-flex flex-wrap items-center gap-2">
-          {o.bulk && tick(r)}
-          <Link href={`/dashboard/admin/human-resources/employees/${r.id}`} className={cn(TAP_MD, 'inline-flex items-center text-link hover:underline')}>{r.full_name ?? '—'}</Link>
-        </span>
+        <div>
+          <RegionLabels row={r} />
+          <span className="inline-flex flex-wrap items-center gap-2">
+            {o.bulk && tick(r)}
+            <Link href={`/dashboard/admin/human-resources/employees/${r.id}`} className={cn(TAP_MD, 'inline-flex items-center text-link hover:underline')}>{r.full_name ?? '—'}</Link>
+          </span>
+          <PriorCodes row={r} />
+        </div>
       ),
     },
     { id: 'guard_code', label: 'Guard code', card: 'code', tableHidden: true, render: (r) => r.guard_code ?? '—' },
@@ -174,9 +192,10 @@ export function employeeColumnsFor(o: EmployeeColumnOpts): RTColumn<EmployeeRow>
       label: <SortButton label="Experience" active={sorted} dir={sorted ? o.sort!.dir : null} onSort={() => o.onSort('experience')} />,
       render: (r) => <ExperienceCell row={r} />,
     },
-    // Desktop: a toggle that opens the row's panel under it. The phone's Details button shows the columns above instead.
+    // Desktop: a toggle that opens the row's panel under it. Phone: the panel itself, inside the card's Details (mounted only while open, so it fetches once opened).
     {
-      id: 'details', label: 'Details', cardLabel: '',
+      id: 'details', label: 'Details', cardLabel: 'Recent activity',
+      cardRender: (r) => (o.expanded.has(r.id) ? <div id={detailsId(r.id)}>{o.panel(r)}</div> : null),
       render: (r) => {
         const open = o.expanded.has(r.id)
         return (

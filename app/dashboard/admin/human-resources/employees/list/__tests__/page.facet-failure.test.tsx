@@ -6,7 +6,7 @@ import { IN_CHUNK_SIZE } from '@/lib/supabase/chunked-in'
 // answers and another fails, a short list must never show as the answer: every section is marked failed and the "Select all N matching" count is
 // withheld (null). A permissive chunk reader (swallowing the error) or a dropped facetFailed flag would show the answered chunk's rows as the list.
 type Res = { data: unknown[] | null; error: unknown }
-const db = vi.hoisted(() => ({ chunks: [] as unknown[], used: 0 }))
+const db = vi.hoisted(() => ({ chunks: [] as unknown[], used: 0, savedDefault: null as string | null }))
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (t: string) => makeQuery(t) }) }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: () => Promise.resolve({ data: [], error: null }) }) }))
@@ -28,7 +28,7 @@ function makeQuery(table: string) {
 vi.mock('next/navigation', () => ({ redirect: (to: string) => { throw new Error(`REDIRECT ${to}`) } }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => ({}) }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canEditSection: () => true }))
-vi.mock('@/lib/queue-views/page-defaults', () => ({ resolvePageDefaultRedirect: async () => null }))
+vi.mock('@/lib/queue-views/page-defaults', () => ({ resolvePageDefaultRedirect: async () => db.savedDefault }))
 vi.mock('@/lib/deployment-soundoff/overlay', () => ({ getOpenArrivalOverlay: async () => new Map() }))
 // Enough flagged ids to span two chunks.
 vi.mock('@/lib/awol/rehire-flag', () => ({
@@ -61,6 +61,7 @@ describe('employees list page: a cohort facet read over several chunks', () => {
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     db.used = 0
+    db.savedDefault = null
   })
 
   it('one chunk answers and one fails: every section is failed and the select-all count is withheld', async () => {
@@ -77,5 +78,12 @@ describe('employees list page: a cohort facet read over several chunks', () => {
     const html = await render({ rehiredAwol: '1' })
     expect(html).toContain('section all: 55')
     expect(html).toContain('bulk eligible: 55')
+  })
+
+  // The list has no saved-view control any more, so a saved default could never be unset: clearing the last filter must show the bare list.
+  it('a saved default view never redirects a filter-free URL (Clear filters would bounce straight back to it)', async () => {
+    db.savedDefault = 'status=active'
+    db.chunks = []
+    await expect(render({})).resolves.toContain('section all:')
   })
 })

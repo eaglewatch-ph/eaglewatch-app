@@ -41,7 +41,7 @@ import { BULK_UNDO_FAILED_MESSAGE } from '@/lib/employees/bulk-movements'
 
 const props = {
   sections: [], perPage: 25, grouped: false, canEdit: true, canFileMovement: true, filter: {}, activeFilters: [], sortRaw: null, cohort: 'guards',
-  tierCounts: [], totalMatching: 2, grandTotal: 2, detachments: [], statuses: [], bulkEligibleMatching: 2,
+  tierCounts: [], grandTotal: 2, detachments: [], statuses: [], bulkEligibleMatching: 2,
 }
 
 function runUndo() {

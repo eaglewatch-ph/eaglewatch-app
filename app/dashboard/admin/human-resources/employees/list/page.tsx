@@ -1,7 +1,5 @@
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
-import { redirect } from 'next/navigation'
-import { resolvePageDefaultRedirect } from '@/lib/queue-views/page-defaults'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin } from '@/lib/auth'
@@ -113,8 +111,6 @@ export default async function EmployeesListPage({
   // not an HR one: the row menu's File Movement / Change Status follow this flag.
   const canFileMovement = canEditSection(access, 'deployment')
   const params = await searchParams
-  const __defaultQuery = await resolvePageDefaultRedirect('employees-list', params as Record<string, string | string[] | undefined>)
-  if (__defaultQuery) redirect(`/dashboard/admin/human-resources/employees/list?${__defaultQuery}`)
   const supabase = await createClient()
 
   // Which workforce this page is looking at. The office cohort is 13 records
@@ -248,7 +244,7 @@ export default async function EmployeesListPage({
         totalRows: p.total,
         page: p.page,
       }))
-      return { sections, totalMatching: sections.reduce((sum, x) => sum + x.totalRows, 0) }
+      return { sections }
     } catch {
       return null
     }
@@ -302,7 +298,7 @@ export default async function EmployeesListPage({
     return sectionFromReads<RawRow>(sectionId, page, rowsRead, countRead, toRow)
   }
 
-  type SectionResult = { sections: ListSection[]; totalMatching: number }
+  type SectionResult = { sections: ListSection[] }
 
   async function fetchSections(facetRows: RawRow[] | null): Promise<SectionResult> {
     if (facetRows === null && rankedMode) {
@@ -314,11 +310,11 @@ export default async function EmployeesListPage({
       const s = await Promise.all(EMPLOYEE_TIERS.map((t) =>
         fetchSection(t.id, statusesForTier(t.id), params[`${t.id}_page` as keyof SearchParams] as string | undefined, facetRows)
       ))
-      return { sections: s, totalMatching: s.reduce((sum, x) => sum + x.totalRows, 0) }
+      return { sections: s }
     }
     const statusIn = tier ? statusesForTier(tier) : null
     const one = await fetchSection('all', statusIn, params.all_page, facetRows)
-    return { sections: [one], totalMatching: one.totalRows }
+    return { sections: [one] }
   }
 
   // Bulk-eligible (non-terminal) count for the current filter — drives the
@@ -482,11 +478,11 @@ export default async function EmployeesListPage({
       fetchBulkEligible(facetRows),
     ])
     if (facetFailed) {
-      sectionResult = { sections: failAllSections(sectionResult.sections), totalMatching: 0 }
+      sectionResult = { sections: failAllSections(sectionResult.sections) }
       bulkEligibleMatching = null
     }
   }
-  const { sections, totalMatching } = sectionResult
+  const { sections } = sectionResult
 
   // ── Final wave: the two per-page overlays, which genuinely need the row ids ─
   // Arrival overlay + experience display, in parallel (they were serial). The

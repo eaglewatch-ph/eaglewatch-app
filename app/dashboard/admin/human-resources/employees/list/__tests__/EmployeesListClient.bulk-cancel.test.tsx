@@ -30,7 +30,7 @@ import EmployeesListClient from '../EmployeesListClient'
 
 const props = {
   sections: [], perPage: 25, grouped: false, canEdit: true, canFileMovement: true, filter: {}, activeFilters: [], sortRaw: null, cohort: 'guards',
-  tierCounts: [], totalMatching: 2, grandTotal: 2, detachments: [], statuses: [], bulkEligibleMatching: 2,
+  tierCounts: [], grandTotal: 2, detachments: [], statuses: [], bulkEligibleMatching: 2,
 }
 const sel: BulkSelection = { mode: 'ids', ids: ['a', 'b'] }
 

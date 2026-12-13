@@ -274,6 +274,20 @@ describe('createEmployee resent form: duplicate pre-check order', () => {
     expect(m.rpc).toHaveBeenCalledTimes(1)
   })
 
+  // Failure caught: the first send committing between the claim lookup and the closed-store check (its store closed since), so the resend was refused with the closed-store error for its own saved employee.
+  it('a claim that turns true after the closed-store check refused is re-asked before that error and replays instead', async () => {
+    m.findByEmail.mockResolvedValue([])
+    m.claimed.mockResolvedValueOnce({ data: false, error: null }).mockResolvedValueOnce({ data: true, error: null })
+    m.rpc.mockImplementation(async (fn: string) =>
+      fn === 'gm_closed_store_conflict' ? { data: { detachment_id: 'det-1', detachment_name: 'Closed Store', end_date: '2026-10-03' }, error: null } : replayed,
+    )
+    const err = await resend(KEY, { detachment_id: 'det-1', status: 'on_duty' })
+    expect(err).toBeInstanceOf(Redirected)
+    expect((err as Redirected).url).toBe(PROFILE)
+    expect(m.claimed).toHaveBeenCalledTimes(2)
+    expect(m.rpc.mock.calls.map((c) => c[0])).toEqual(['gm_closed_store_conflict', 'hr_create_employee_v3'])
+  })
+
   it('an unclaimed key still gets the duplicate warning and never reaches v3', async () => {
     m.claimed.mockResolvedValue({ data: false, error: null })
     const res = (await resend()) as { error?: string }

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { dedupeMatchedByEmployee } from './diff'
 import { buildEmployeeIndexes, matchRow, type Doc201EmployeeLite } from './match'
 import { buildSharedCodes } from './shared-codes'
-import { findCodeNameMismatches } from './code-name-mismatch'
+import { findCodeNameMismatches, hasGivenNameEvidence } from './code-name-mismatch'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { employeeStatusText } from '@/lib/employees'
 import { findStatusDisagreements, hrExitStatusKey } from './status-disagreement'
@@ -320,6 +320,25 @@ describe('findStatusDisagreements', () => {
     expect(find([r('7001', 'Kilo, Kai K.', 'Dismissed'), r('7001', 'Kilo, Kai K.', 'On Duty'), r('7001', 'Mike, Mo M.', 'Resigned')])).toEqual([])
   })
 
+  // Failure caught: a different person sharing the surname (and the code) took over
+  // as the "latest row" and silently hid the guard's own Resigned row.
+  it('a same-surname, different-given-name later row does not hide the guard\'s exit', () => {
+    n = 0
+    const out = find([r('7001', 'Kilo, Kai K.', 'Resigned'), r('7001', 'Kilo, Bo B.', 'On Duty')])
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ employeeId: 'g1', rowIndex: 1, fileStatus: 'Resigned' })
+  })
+
+  it('HR\'s respelled duplicate (one letter off) still replaces the exit row', () => {
+    n = 0
+    expect(find([r('7001', 'Kilo, Kai K.', 'Resigned'), r('7001', 'Kilo, Kay K.', 'On Duty')])).toEqual([])
+  })
+
+  it('a swapped-order, comma-less own row still replaces the exit row', () => {
+    n = 0
+    expect(find([r('7001', 'Kilo, Kai K.', 'Resigned'), r('7001', 'Kai Kilo', 'On Duty')])).toEqual([])
+  })
+
   it.each(['On Duty', 'AWOL - Notice Sent', 'Suspended', 'On Sick Leave', '', null])('does not flag HR status %s', (status) => {
     n = 0
     expect(find([r('7001', 'Kilo, Kai K.', status)])).toEqual([])
@@ -360,5 +379,37 @@ describe('findStatusDisagreements', () => {
 
   it('does not read AWOL - Notice Sent as an exit', () => {
     expect(hrExitStatusKey('AWOL - Notice Sent')).toBeNull()
+  })
+})
+
+// Failure caught: the exit-row guard treating a same-surname stranger as the guard
+// (false "own row") or a respelling/reordering of the guard as a stranger.
+describe('hasGivenNameEvidence', () => {
+  it.each([
+    ['Kilo, Kai K.', 'Kilo, Kai K.', true],
+    ['Kilo, Kay K.', 'Kilo, Kai K.', true], // one substitution
+    ['Kilo, Kaii K.', 'Kilo, Kai K.', true], // one insertion
+    ['Kilo, K.', 'Kilo, Kai K.', true], // initial matches first letter
+    ['Kilo, Bo B.', 'Kilo, Kai K.', false],
+    ['Kilo, B.', 'Kilo, Kai K.', false], // initial does not
+    ['Kilo, Bo', 'Kilo, Kai K.', false],
+    ['Kai Kilo', 'Kilo, Kai K.', true], // no comma, two tokens match
+    ['Bo Kilo', 'Kilo, Kai K.', false],
+    ['K. Kilo', 'Kilo, Kai K.', true], // no comma: surname + initial of a given word
+    ['B. Kilo', 'Kilo, Kai K.', false],
+    ['Bo K. Kilo', 'Kilo, Kai K.', false], // a full given word that matches nothing beats the initial
+    ['Bo De Kilo', 'De Kilo, Kai', false], // two surname words match, no given word
+    ['Kai De Kilo', 'De Kilo, Kai', true],
+    ['Kilo', 'Kilo, Kai K.', false], // no comma, only the surname matches
+  ])('%s vs %s -> %s', (file, app, expected) => {
+    expect(hasGivenNameEvidence(file, app)).toBe(expected)
+  })
+
+  it.each([
+    [null, 'Kilo, Kai K.'], ['', 'Kilo, Kai K.'], ['Kilo, Bo B.', null], ['Kilo, Bo B.', ''],
+    ['Kilo, Bo B.', 'Kilo'], // app has no other tokens
+    ['Kilo,', 'Kilo, Kai K.'], // no given tokens after the comma
+  ])('cannot judge (%s, %s) -> forgiving true', (file, app) => {
+    expect(hasGivenNameEvidence(file, app)).toBe(true)
   })
 })

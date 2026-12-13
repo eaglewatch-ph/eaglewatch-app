@@ -38,10 +38,17 @@ After a successful close the runner refreshes the statistics (the 120-day cron h
 fatal) and prints `stats refreshed N days (a … b)` or `STATS REFRESH INCOMPLETE: N of M days failed (…)`; the
 summary shows it as a `stats refresh` row (✗ when any day failed; the exit code is unchanged, the import stands).
 
+The database refuses to start an import while the previous run is unfinished or did not end ok (the runner then
+stops at once with `… so no new import was started`). Check that run (what it already changed); if it is safe to
+carry on, run THIS SAME command again adding `--accept-run N` (N = the run's number, named in the summary). It goes
+to step 1 (the apply) only; steps 2 and 3 run as usual, so the round still confirms and backfills.
+
+    /usr/bin/python3 scripts/reseed_round.py --sheet PATH --backup employees_backup_YYYYMMDD --accept-run N
+
     /usr/bin/python3 scripts/reseed_round.py --sheet PATH --backup employees_backup_YYYYMMDD --dry-run
 
---dry-run runs the pre-flight checks and prints the plan, naming the export day the run would record. It
-applies, confirms and backfills nothing.
+--dry-run runs the pre-flight checks and prints the plan, naming the export day the run would record (and the
+--accept-run, when given). It applies, confirms and backfills nothing.
 Afterwards the agent writes the round report (read-only) from the logs.
 
     /usr/bin/python3 scripts/reseed_round.py --self-test
@@ -241,14 +248,17 @@ def stats_refresh_line(text: str) -> str:
     return "– not run (no import run closed ok)"
 
 
-def dry_run_plan(rname: str, rdate: str, sheet: Path, backup: str) -> list[str]:
+def dry_run_plan(rname: str, rdate: str, sheet: Path, backup: str, accept_run: int | None = None) -> list[str]:
     """What a real run would do, for --dry-run: nothing is applied. Names the export day the run would record."""
     return [
         f"DRY RUN — nothing is applied, confirmed or backfilled. Pre-flight passed for {rname} (backup {backup}).",
         f"  sheet        {sheet.name}",
         f"  export day   {rdate} — set_roster_import_export_day would record it right after the run opens, "
         f"so the statistics window of this import ends on {rdate}",
-        "  1/3 APPLY    " + rname + " --apply (one recorded import run; afterwards the statistics are refreshed over "
+        "  1/3 APPLY    " + rname + " --apply"
+        + (f" --accept-run {accept_run} (carries on after the unfinished run #{accept_run} you checked)"
+           if accept_run is not None else "")
+        + " (one recorded import run; afterwards the statistics are refreshed over "
         "the last 120 days, one day per call, never fatal)",
         "  2/3 CONFIRM  the same runner without --apply",
         "  3/3 BACKFILL " + BACKFILL.name + " --confirm",
@@ -342,17 +352,62 @@ def run_logged(label: str, cmd: list[str], log: Path) -> tuple[int, str]:
     return code, "".join(out)
 
 
+_START_REFUSED = re.compile(r"so no new import was started")
+_START_REFUSED_RUN = re.compile(r"previous import run #(\d+)")
+
+
+def _accept_advice(n: str, accept_run: int | None) -> str:
+    """How to run the same command again accepting run n. A command that already carries --accept-run M must swap it:
+    argparse keeps the LAST value, so appending without removing M is a trap."""
+    if accept_run is None:
+        return f"run THIS SAME command again adding --accept-run {n}"
+    return f"run THIS SAME command again with --accept-run {n} in place of --accept-run {accept_run}"
+
+
+def apply_not_ok_lines(code: int, apply_text: str, accept_run: int | None = None) -> list[str]:
+    """The summary lines for an apply that exited non-zero. Four cases, because the advice differs: the database
+    refused to START (nothing opened or changed: carry on only with --accept-run N), a run was opened and then
+    the apply stopped (that run did not close ok, so a plain re-run is refused until it is accepted), a run was
+    opened and closed ok yet the runner still exited non-zero (a plain re-run is not refused), or nothing was
+    opened (per-row upsert, a plain re-run is safe)."""
+    if _START_REFUSED.search(apply_text):
+        m = _START_REFUSED_RUN.search(apply_text)
+        if m:
+            n = m.group(1)
+            return [f"apply        ✗ refused at the start (exit {code}) — nothing was started or changed, and nothing "
+                    f"else was run. Previous import run #{n} is unfinished or did not end ok.",
+                    f"             Check run #{n} (what it already changed); if it is safe to carry on, "
+                    f"{_accept_advice(n, accept_run)} (it still confirms and backfills). Do NOT roll back."]
+        return [f"apply        ✗ refused at the start (exit {code}) — nothing was started or changed, and nothing "
+                "else was run. The previous import run is unfinished or did not end ok.",
+                "             The apply log does not name it: hand the log to Claude, who reads the newest row of "
+                "roster_import_runs (read-only). If that run is safe to carry on from, "
+                + _accept_advice("<that run's number>", accept_run) + " (it still confirms and backfills). Do NOT roll back."]
+    opened = _RUN_OPENED.search(apply_text)
+    if opened:
+        n = opened.group(1)
+        if re.search(rf"^import run #{n} closed\s*$", apply_text, re.M):
+            # the run closed ok (the runner then exited non-zero for another reason): the database does not refuse a plain re-run
+            return [f"apply        ✗ exit {code} — nothing else was run. Run #{n} closed ok, so a plain re-run is not "
+                    "refused; read the apply log for the real error first. Do NOT roll back. Hand the log to Claude.",
+                    "import run   " + import_run_line(apply_text, apply_ok=False)]
+        # a chunk raised after the run was opened: say how it ended (R2-F2), the hand fix must not close it as a success
+        return [f"apply        ✗ exit {code} — nothing else was run. Do NOT roll back. Hand the log to Claude.",
+                "import run   " + import_run_line(apply_text, apply_ok=False),
+                f"             A plain re-run will be refused until run #{n} is accepted: check run #{n}, then "
+                f"{_accept_advice(n, accept_run)}."]
+    return [f"apply        ✗ exit {code} — nothing else was run. Re-running is safe "
+            "(per-row upsert); do NOT roll back. Hand the log to Claude."]
+
+
 def run_round(run: RunStep, runner_cmd: list[str], backfill_cmd: list[str],
-              logs: dict[str, Path]) -> tuple[int, list[str]]:
-    """Apply → confirm → backfill. -> (exit code, summary lines). Stops after a failed apply."""
-    code, apply_text = run("1/3 APPLY (live)", runner_cmd + ["--apply"], logs["apply"])
+              logs: dict[str, Path], accept_run: int | None = None) -> tuple[int, list[str]]:
+    """Apply → confirm → backfill. -> (exit code, summary lines). Stops after an apply that did not exit 0.
+    accept_run: the previous run the owner checked (--accept-run N); handed to the APPLY step only."""
+    apply_cmd = runner_cmd + ["--apply"] + ([] if accept_run is None else ["--accept-run", str(accept_run)])
+    code, apply_text = run("1/3 APPLY (live)", apply_cmd, logs["apply"])
     if code != 0:
-        lines = [f"apply        ✗ exit {code} — nothing else was run. Re-running is safe "
-                 "(per-row upsert); do NOT roll back. Hand the log to Claude."]
-        if _RUN_OPENED.search(apply_text):
-            # a chunk raised after the run was opened: say how it ended (R2-F2), the hand fix must not close it as a success
-            lines.append("import run   " + import_run_line(apply_text, apply_ok=False))
-        return 1, lines
+        return 1, apply_not_ok_lines(code, apply_text, accept_run)
     lines = ["apply        ✓", "import run   " + import_run_line(apply_text),
              "export day   " + export_day_line(apply_text),
              "protected    " + protected_line(apply_text),
@@ -385,12 +440,17 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true",
                     help="run the pre-flight checks and print the plan (naming the export day it would record); "
                          "applies nothing")
+    ap.add_argument("--accept-run", type=int, metavar="N",
+                    help="carry on after previous import run N (unfinished or not ok) that you have checked: the "
+                         "database refuses to start otherwise. Goes to the apply step only")
     ap.add_argument("--self-test", action="store_true", help="run the built-in checks and exit")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
     if not args.backup:
         ap.error("--backup is required: take backups.employees_backup_YYYYMMDD before applying")
+    if args.accept_run is not None and args.accept_run < 1:
+        ap.error("--accept-run must be a run number (a positive integer)")
 
     sheet = require_sheet(args.sheet)
     runner = newest_runner([p.name for p in SCRIPTS.iterdir()])
@@ -406,7 +466,7 @@ def main() -> int:
     assert runner is not None
     rname, rdate = runner
     if args.dry_run:
-        for line in dry_run_plan(rname, rdate, sheet, args.backup):
+        for line in dry_run_plan(rname, rdate, sheet, args.backup, args.accept_run):
             print(line)
         return 0
     # Every log goes through the shared check (outside the repo, never through a symlink)
@@ -415,7 +475,8 @@ def main() -> int:
             for step, suffix in (("apply", "apply"), ("confirm", "dryrun-post"),
                                  ("backfill", "backfill"))}
     runner_cmd = [sys.executable, "-u", str(SCRIPTS / rname), "--sheet", str(sheet)]
-    code, lines = run_round(run_logged, runner_cmd, ["node", str(BACKFILL), "--confirm"], logs)
+    code, lines = run_round(run_logged, runner_cmd, ["node", str(BACKFILL), "--confirm"], logs,
+                            args.accept_run)
 
     print(f"\n━━━ SUMMARY ({rname}, backup {args.backup}) ━━━")
     for line in lines:
@@ -521,11 +582,14 @@ def self_test() -> int:
 
     def fake(results: list[tuple[int, str]]):
         calls: list[str] = []
+        cmds: list[list[str]] = []
 
         def run(label: str, cmd: list[str], log: Path) -> tuple[int, str]:
+            cmds.append(cmd)
             calls.append(label.split()[0] + (" --apply" if "--apply" in cmd else ""))
             i = len(calls) - 1
             return results[i] if i < len(results) else (0, "")  # an unexpected extra step
+        run.cmds = cmds  # type: ignore[attr-defined]
         return run, calls
 
     run, calls = fake([(1, "boom")])
@@ -745,6 +809,67 @@ def self_test() -> int:
                                   Path("/tmp/x/2026-11-05-guards-profiling-recomputed.xlsx"), "employees_backup_20261105"))
     check("dry-run plan names the export day and applies nothing",
           "export day   2026-11-05" in plan and "set_roster_import_export_day" in plan and "nothing is applied" in plan)
+
+    # --- --accept-run (issue 143): the database refuses a start while the previous run is unfinished or not ok
+    from reseed_import_run import start_refused_message  # the runner's own text, so the matcher stays in step with it
+    refused_out = "ABORTED before any chunk was applied — nothing was written: " + (start_refused_message(
+        '{"code":"EWI01","message":"previous import run #7 did not finish ok"}') or "") + "\n"
+    run, _ = fake([(0, "import run #5 opened\nimport run #5 closed\n"), (0, SETTLED), (3, BACKFILL_OK)])
+    run_round(run, ["runner"], ["backfill"], logs, accept_run=7)
+    check("--accept-run goes to the apply step only (a stray flag on the confirm dry run would be refused by the runner)",
+          run.cmds[0] == ["runner", "--apply", "--accept-run", "7"] and run.cmds[1] == ["runner"]  # type: ignore[attr-defined]
+          and run.cmds[2] == ["backfill"])  # type: ignore[attr-defined]
+    run, _ = fake([(0, "import run #5 opened\nimport run #5 closed\n"), (0, SETTLED), (3, BACKFILL_OK)])
+    run_round(run, ["runner"], ["backfill"], logs)
+    check("without --accept-run the apply command is unchanged",
+          run.cmds[0] == ["runner", "--apply"])  # type: ignore[attr-defined]
+    run, calls = fake([(1, refused_out)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    text = "\n".join(summary)
+    check("a refused start names --accept-run 7 and run #7, says nothing started, and no longer calls a re-run safe",
+          code == 1 and calls == ["1/3 --apply"] and "--accept-run 7" in text and "#7" in text
+          and "nothing was started" in text and "Re-running is safe" not in text and not any(l.startswith("import run") for l in summary))
+    run, _ = fake([(1, "ABORTED before any chunk was applied — nothing was written: " + (start_refused_message(
+        '{"code":"EWI01"}') or "") + "\n")])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("a refused start with no run number in the database's answer still gives the way out, not a safe re-run",
+          code == 1 and "--accept-run" in "\n".join(summary) and "Re-running is safe" not in "\n".join(summary))
+    run, _ = fake([(1, "import run #9 opened\nchunk 3 raised\n")])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    text = "\n".join(summary)
+    check("an apply that stopped after opening run #9 says a plain re-run is refused until --accept-run 9, not that it is safe",
+          code == 1 and "--accept-run 9" in text and "Re-running is safe" not in text
+          and any(l.startswith("import run   ") for l in summary))
+    run, _ = fake([(1, "boom")])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    text = "\n".join(summary)
+    check("an apply that opened nothing keeps the safe-to-re-run advice and does not send the owner to --accept-run",
+          code == 1 and "Re-running is safe" in text and "--accept-run" not in text)
+    run, _ = fake([(2, "import run #9 opened\nimport run #9 closed\nlicence list incomplete\n")])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    text = "\n".join(summary)
+    check("a run that opened AND closed ok gets no --accept-run advice: a plain re-run is not refused, the real error is in the log",
+          code == 1 and "--accept-run" not in text and "closed ok, so a plain re-run is not refused" in text
+          and "#9 opened and closed" in text)
+    run, _ = fake([(1, "import run #9 opened\nchunk 3 raised\n")])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs, accept_run=7)
+    text = "\n".join(summary)
+    check("with --accept-run 7 already on the command, the advice for run #9 says to replace it, not to add",
+          "--accept-run 9 in place of --accept-run 7" in text and "adding" not in text)
+    run, _ = fake([(1, refused_out)])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs, accept_run=3)
+    check("a refused start with --accept-run 3 already given also says to replace it",
+          "--accept-run 7 in place of --accept-run 3" in "\n".join(summary))
+    run, _ = fake([(1, "ABORTED before any chunk was applied — nothing was written: " + (start_refused_message(
+        '{"code":"EWI01"}') or "") + "\n")])
+    code, summary = run_round(run, ["runner"], ["backfill"], logs)
+    check("a refused start with no run number points at roster_import_runs, not at the apply log (it is not there)",
+          "roster_import_runs" in "\n".join(summary) and "Find its run number in the apply log" not in "\n".join(summary))
+    plan = "\n".join(dry_run_plan("reseed_run_chunked_2026_11_05.py", "2026-11-05",
+                                  Path("/tmp/x/2026-11-05-guards-profiling-recomputed.xlsx"), "employees_backup_20261105", 7))
+    check("dry-run plan shows the accept-run in the apply line, and not without it",
+          "--apply --accept-run 7 (carries on after the unfinished run #7 you checked)" in plan
+          and "--accept-run" not in "\n".join(dry_run_plan("r.py", "2026-11-05", Path("/tmp/x/s.xlsx"), "b")))
 
     for f in fails:
         print(f"FAIL: {f}")

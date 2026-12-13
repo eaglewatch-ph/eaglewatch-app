@@ -22,7 +22,8 @@ describe('reseed_round.py — the owner-run round command', () => {
   })
 
   it('applies only through the dated chunked runner', () => {
-    expect(src).toMatch(/run\("1\/3 APPLY \(live\)", runner_cmd \+ \["--apply"\]/)
+    expect(src).toMatch(/apply_cmd = runner_cmd \+ \["--apply"\]/)
+    expect(src).toMatch(/run\("1\/3 APPLY \(live\)", apply_cmd,/)
     expect(src).toMatch(/runner_cmd = \[sys\.executable, "-u", str\(SCRIPTS \/ rname\)/)
     expect(src).toMatch(/run_round\(run_logged, runner_cmd,/)
     expect(src).not.toContain('reseed_employees_from_xls_')

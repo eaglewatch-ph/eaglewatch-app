@@ -52,6 +52,7 @@ import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { loadProfileNames } from '@/lib/profiles/profile-names'
 import OffensesTab from './offenses/OffensesTab'
 import { serverTabSlugFromParam } from './profile-tabs'
+import { readFailed } from './read-status'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { listEmployeeOffenses } from './offenses/queries'
 import { getDisciplineSummary } from '@/lib/employee-profile/discipline-summary'
@@ -137,12 +138,12 @@ export default async function EmployeeProfilePage({
 
   const [
     { data: employee, error: employeeErr },
-    { data: dependents },
-    { data: contacts },
+    dependentsRes,
+    contactsRes,
     { data: tagsRaw, error: tagsErr },
-    lastAction,
-    { count: disciplineCases12mo },
-    { data: trainingRows },
+    lastActionRes,
+    disciplineCasesRes,
+    trainingRes,
     disciplineSummary,
     profileFacts,
     editHistoryPage,
@@ -218,6 +219,22 @@ export default async function EmployeeProfilePage({
     // for a failed read, which the panel and the header show as "couldn't be loaded", never as empty.
     readEmployeeEditHistory(id),
   ])
+
+  // Reads whose empty fallback would look like a real answer (no dependents, "Not enrolled in training", no discipline cases):
+  // a failure is passed down as a flag and the panel shows a load-failed alert instead.
+  const { data: dependents } = dependentsRes
+  const { data: contacts } = contactsRes
+  const { data: trainingRows } = trainingRes
+  const { count: disciplineCases12mo } = disciplineCasesRes
+  const { action: lastAction, failed: lastActionFailed } = lastActionRes
+  const dependentsFailed = readFailed(dependentsRes)
+  const contactsFailed = readFailed(contactsRes)
+  const trainingFailed = readFailed(trainingRes)
+  const disciplineCases12moFailed = readFailed(disciplineCasesRes)
+  if (dependentsFailed) console.error('[employee-profile] dependents read failed', dependentsRes.error)
+  if (contactsFailed) console.error('[employee-profile] contacts read failed', contactsRes.error)
+  if (trainingFailed) console.error('[employee-profile] training enrollments read failed', trainingRes.error)
+  if (disciplineCases12moFailed) console.error('[employee-profile] 12-month discipline count read failed', disciplineCasesRes.error)
 
   // Arrival overlay — fetched in parallel with the employeeErr check.
   // Returns null when no open obligation exists (guard confirmed, or
@@ -992,6 +1009,8 @@ export default async function EmployeeProfilePage({
         rosterHref={rosterHref}
         dependents={dependents ?? []}
         contacts={contacts ?? []}
+        dependentsFailed={dependentsFailed}
+        contactsFailed={contactsFailed}
         employmentHistory={history ?? []}
         lastReport={lastReport ?? null}
         nonConformingTags={nonConformingTags}
@@ -1013,6 +1032,7 @@ export default async function EmployeeProfilePage({
         supervisorComplianceStats={complianceStats}
         initialTab={sp.tab ?? null}
         lastAction={lastAction}
+        lastActionFailed={lastActionFailed}
         lastEdit={lastEdit}
         editHistoryPanel={<EmployeeEditHistory key="edit-history" employeeId={id} page={editHistoryPage} />}
         currentAoMovementId={currentAoMovementId}
@@ -1037,6 +1057,7 @@ export default async function EmployeeProfilePage({
         boomerangReturn={boomerangReturn}
         offensesPanel={offensesPanel}
         disciplineCases12mo={disciplineCases12mo ?? 0}
+        disciplineCases12moFailed={disciplineCases12moFailed}
         episodes={episodes}
         reclassifications={reclassifications}
         priorEmployment={priorEmployment}
@@ -1052,6 +1073,7 @@ export default async function EmployeeProfilePage({
         claimCandidates={claimCandidates}
         arrivalOverlay={arrivalOverlay}
         trainings={trainings}
+        trainingFailed={trainingFailed}
         recert={recertSummary}
         certifications={certifications}
         curriculumCerts={curriculumCerts}
@@ -1079,7 +1101,7 @@ async function getLastAction(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
   employeeId: string,
-): Promise<{ kind: 'movement' | 'request'; label: string; at: string } | null> {
+): Promise<{ action: { kind: 'movement' | 'request'; label: string; at: string } | null; failed: boolean }> {
   const [mvmt, req] = await Promise.all([
     supabase
       .from('guard_movement_reports')
@@ -1107,9 +1129,11 @@ async function getLastAction(
     label: (REQUEST_TYPE_LABEL as Record<string, string>)[req.data.request_type] ?? String(req.data.request_type).replace(/_/g, ' '),
     at: req.data.filed_at,
   })
-  if (candidates.length === 0) return null
+  // A failed half can hide the newer of the two, so the line is flagged rather than shown as if it were the latest.
+  const failed = readFailed(mvmt) || readFailed(req)
+  if (candidates.length === 0) return { action: null, failed }
   candidates.sort((a, b) => b.at.localeCompare(a.at))
-  return candidates[0]
+  return { action: candidates[0], failed }
 }
 
 function PanelSkeleton({ lines }: { lines: number }) {

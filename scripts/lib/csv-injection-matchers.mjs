@@ -158,32 +158,24 @@ function opensString(src, i) {
   return word !== null && EXPR_KEYWORDS.has(word[0])
 }
 
+// Opening a string too eagerly (JSX prose after `in`/`of`) only blanks code, which
+// can make Rule B stricter, never looser; opening one too late would leave an
+// escaper NAME inside a string visible as code. So over-matching here is the safe side.
 const EXPR_KEYWORDS = new Set([
   'return', 'case', 'typeof', 'else', 'throw', 'yield', 'await', 'default',
   'in', 'of', 'void', 'delete', 'new',
 ])
-
-/** Index after the regex literal opening at `i` (a `/`), or -1 if the line
- *  ends before an unescaped closing `/` (then it was a division). Honours
- *  `[...]` classes, where an unescaped `/` does not close the literal. */
-function regexEnd(src, i) {
-  let inClass = false
-  for (let k = i + 1; k < src.length; k++) {
-    const c = src[k]
-    if (c === '\n') return -1
-    if (c === '\\') { k++; continue }
-    if (c === '[') inClass = true
-    else if (c === ']') inClass = false
-    else if (c === '/' && !inClass) return k + 1
-  }
-  return -1
-}
 
 /**
  * Blank out `//` and `/* … *\/` comments AND the contents of real string /
  * template literals (JSX prose apostrophes left untouched via `opensString`),
  * preserving every byte offset and newline — so `SHARED_IMPORT_RE` only ever
  * sees code, never prose or a quoted example.
+ *
+ * It is used ONLY to look for shared-escaper names (and same-file helper
+ * references). Whether a `.join(',')` site is live never depends on it: a
+ * misread quote or slash can only hide an escaper name (a false positive), never
+ * a join. See `joinIsLive`.
  *
  * String-aware for the same reason `stripComments` in `tap-target-matchers.mjs`
  * is: a naive scan for `/*`/`//` in raw bytes would misfire on either inside a
@@ -260,15 +252,6 @@ function blankCommentsAndStrings(src) {
           k++
         }
         i = k
-      } else if (c === '/' && opensString(src, i)) {
-        // A regex literal: its quotes must not open a fake string.
-        const end = regexEnd(src, i)
-        if (end === -1) {
-          i++
-        } else {
-          for (let k = i; k < end; k++) out[k] = ' '
-          i = end
-        }
       } else {
         i++
       }
@@ -284,7 +267,7 @@ const UNIT_START_RE = /^(?:export\s|const\s|let\s|var\s|function\s|async\s|class
 const UNIT_NAME_RE = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+(\w+)/
 
 /**
- * Split blanked source into top-level units: one per column-0 declaration,
+ * Split source into top-level units: one per column-0 declaration,
  * running up to the next one. Comments directly above a declaration belong to
  * the previous unit's tail, which is harmless — they are blanked already.
  * Returns `[{ name, start, end }]` as 0-based line indexes (end exclusive);
@@ -327,6 +310,34 @@ function escapingUnits(units, blankedLines) {
     }
   }
   return escaping
+}
+
+/** Ranges [start, end) of `/* … *\/` blocks that open at the start of a line. */
+function blockCommentRanges(text) {
+  const ranges = []
+  const re = /^[ \t]*\/\*/gm
+  let at = 0
+  for (let m; (m = re.exec(text)); ) {
+    if (m.index < at) continue
+    const close = text.indexOf('*/', m.index + m[0].length)
+    at = close === -1 ? text.length : close + 2
+    ranges.push([m.index, at])
+  }
+  return ranges
+}
+
+/**
+ * Is the `.join(',')` at `index` live code? Decided WITHOUT string or regex
+ * scanning, fail-closed: it is dead only when its line, up to the join, starts
+ * (after whitespace) with `//`, or the join lies inside a `/* … *\/` block that
+ * opens at the start of a line. Anything else — JSX prose, a join inside a
+ * string, a trailing comment — counts as live, so a wrong guess can only add a
+ * false positive (fixed with a reasoned per-site `csv-ok:`), never hide a join.
+ */
+function joinIsLive(text, index, ranges) {
+  const lineStart = text.lastIndexOf('\n', index - 1) + 1
+  if (/^[ \t]*\/\//.test(text.slice(lineStart, index))) return false
+  return !ranges.some(([from, to]) => index >= from && index < to)
 }
 
 /**
@@ -387,13 +398,15 @@ function analyzeSource(filePath, text) {
   // RULE B
   if (CSV_OUTPUT_RE.test(text)) {
     const blankedLines = blanked.split('\n')
-    const units = topLevelUnits(blankedLines)
+    // Unit boundaries come from the RAW lines: a misread quote must not merge a
+    // declaration into the unit above it (that could lend it an escaper).
+    const units = topLevelUnits(lines)
     const escaping = escapingUnits(units, blankedLines)
+    const comments = blockCommentRanges(text)
     const ruleB = new RegExp(ROW_JOIN_RE.source, 'g')
     let b
     while ((b = ruleB.exec(text)) !== null) {
-      // A `.join(',')` inside a comment or string is blanked to spaces there.
-      if (!/^\.join\(\s*\)/.test(blanked.slice(b.index, b.index + b[0].length))) continue
+      if (!joinIsLive(text, b.index, comments)) continue
       const line = text.slice(0, b.index).split('\n').length
       const unit = units.findIndex((u) => line - 1 >= u.start && line - 1 < u.end)
       if (unit !== -1 && escaping.has(unit)) continue

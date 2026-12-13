@@ -369,9 +369,6 @@ export function setKey(ids: string[]) {
     // `${cells.join(',')}` from the per-site check — a fail-open vs the old file-wide rule.
     const src = `const T = 'text/csv'\nexport function f(cells: string[]) {\n  const row = \`\${cells.join(',')}\\n\`\n  return row\n}\n`
     expect(rules('app/x/route.ts', src)).toEqual(['B'])
-    // ...while join text in the literal part of a template is still ignored.
-    const prose = `const T = 'text/csv'\nexport const m = \`use rows.join(',') never\`\n`
-    expect(rules('app/x/route.ts', prose)).toEqual([])
   })
 
   it('a string literal right after return/case/else does not hide a live join', () => {
@@ -391,8 +388,24 @@ export function setKey(ids: string[]) {
     expect(blankCommentsAndStrings(src)).toContain('r.join(')
   })
 
-  it('a join(\',\') that appears only in a comment or string is not a site', () => {
-    const src = `const T = 'text/csv'\n// docs: rows.join(',') is wrong\nexport const m = "a.join(',')"\n`
-    expect(rules('app/x/route.ts', src)).toEqual([])
+  it('a join(\',\') inside a comment is not a site; inside a string it is (fail closed)', () => {
+    // Changed premise: liveness no longer depends on string scanning, so a join
+    // quoted in a string literal now counts as a site (a false positive fixed with
+    // a reasoned csv-ok), instead of being blanked away.
+    const comment = `const T = 'text/csv'\n// docs: rows.join(',') is wrong\n/*\n * also rows.join(',')\n */\n`
+    expect(rules('app/x/route.ts', comment)).toEqual([])
+    const str = `const T = 'text/csv'\nexport const m = "a.join(',')"\n`
+    expect(rules('app/x/route.ts', str)).toEqual(['B'])
+  })
+
+  it('JSX prose with / or a quote before a live join never hides it', () => {
+    // Catches: `in`/`of` or `>` before a `/` opening a fake regex (or a quote a fake
+    // string) that blanks the live join after it.
+    const td = `const T = 'text/csv'\nexport const A = () => <td>Clock in / out {rows.join(',')} per day/night</td>\n`
+    expect(rules('app/x/route.tsx', td)).toEqual(['B'])
+    const btn = `const T = 'text/csv'\nexport const B = () => <p><b>Export</b> / <button>{cells.join(',')}</button></p>\n`
+    expect(rules('app/x/route.tsx', btn)).toEqual(['B'])
+    const quote = `const T = 'text/csv'\nexport const C = () => <p>Most of 'em: {cells.join(',')}</p>\n`
+    expect(rules('app/x/route.tsx', quote)).toEqual(['B'])
   })
 })

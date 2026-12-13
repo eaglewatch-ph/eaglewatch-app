@@ -249,6 +249,10 @@ export const NOTIFICATION_KINDS = [
   // a direct `notifications` insert, NOT fanOutNotifications. Registry rows
   // already seeded by the applied ci_stats_rpc migration (D18g).
   'critical_incident.owner_digest',
+  // Critical Incidents "Nudge owner": an admin reminds the owner (else the filer) of an unresolved case. Fired by nudgeCiOwner
+  // (app/dashboard/reports/securityassistant/critical-incident/nudge-actions.ts) via a direct `notifications` insert, NOT
+  // fanOutNotifications. Mandatory (action-required reminder, omitted from OPTIONAL).
+  'critical_incident.nudge',
   // Discipline Cases "Nudge" (PR2). Fired by nudgeDisciplineCase
   // (app/dashboard/admin/discipline-cases/nudge-actions.ts) via a direct
   // `notifications` insert (createAdminClient) to the discipline classification,
@@ -486,6 +490,7 @@ export const KIND_LABELS: Record<NotificationKind, string> = {
   'dmc.signed_overdue_admin_count': 'Stores are overdue for a signed DMC (daily count)',
   'critical_incident.assigned':    'A critical incident was assigned to you',
   'critical_incident.owner_digest': 'Your critical incident cases past target',
+  'critical_incident.nudge':       'A critical incident needs your attention',
   // Discipline Cases "Nudge" (PR2). Fired by nudgeDisciplineCase via a direct
   // `notifications` insert, NOT fanOutNotifications.
   'discipline.stalled_case_nudge': 'A stalled IAS discipline case needs action',
@@ -581,6 +586,7 @@ export const KIND_AUDIENCE: Record<NotificationKind, AudienceRole[]> = {
   'dmc.signed_overdue_admin_count': ['admin'],
   'critical_incident.assigned': ['admin', 'supervisor', 'sa'],        // the assignee, whoever that is
   'critical_incident.owner_digest': ['admin', 'supervisor', 'sa'],
+  'critical_incident.nudge': ['admin', 'supervisor', 'sa'],           // the owner, else the filer: whoever that is
   'discipline.stalled_case_nudge': ['admin'],
   accessibility_overdue_nudge: ['guard'],
   'accessibility.overdue_digest': ['supervisor', 'admin'],

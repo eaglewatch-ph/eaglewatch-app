@@ -768,6 +768,13 @@
  },
  {
   "source": "personal",
+  "key": "critical_incident.nudge",
+  "targets": [
+   "assignee"
+  ]
+ },
+ {
+  "source": "personal",
   "key": "critical_incident.owner_digest",
   "targets": [
    "assignee"

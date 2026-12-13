@@ -17,8 +17,7 @@ insert into public.guard_movement_reports (id, guard_id, detachment_id, movement
 create function pg_temp.try(p_sql text) returns text language plpgsql as $f$
 declare n int;
 begin execute p_sql; get diagnostics n = row_count; return 'ok:' || n; exception when others then return sqlstate || '|' || sqlerrm; end $f$;
-grant execute on function pg_temp.try(text) to authenticated, service_role;
-grant usage on schema pg_temp to authenticated, service_role;
+grant execute on function pg_temp.try(text) to public;
 
 -- catches a default left on the column: every new request would be born stamped and its notice never owed
 select is((select discipline_notice_sent_at is null and discipline_notice_claim is null and discipline_notice_claimed_at is null from public.guard_movement_reports where id = 'b9b9b9b9-0000-4000-8000-000000000001'), true, 'a new row is born owing: the three columns are NULL');

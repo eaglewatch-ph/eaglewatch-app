@@ -147,7 +147,13 @@ export default async function EditEmployeePage({
         : Promise.resolve({ data: [] }),
       // Guard-experience PR2: prior-employment repeating rows (guards only — the
       // experience model's population is employee_type = 'guard').
-      row.employee_type === 'guard' ? listPriorEmployment(id) : Promise.resolve([]),
+      // A failed read must not take the whole edit page down, nor read as "no rows" (the editor says it couldn't load them): null = failed.
+      row.employee_type === 'guard'
+        ? listPriorEmployment(id).catch((e: unknown) => {
+            console.error('[employee-edit] prior-employment read failed', e)
+            return null
+          })
+        : Promise.resolve([]),
     ])
     return {
       detachments: (detachment ? [detachment] : []) as { id: string; name: string }[],

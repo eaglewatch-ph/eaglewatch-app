@@ -868,9 +868,10 @@ export default async function EmployeeProfilePage({
     isGuardEmployee
       ? listPriorEmployment(id).catch((e: unknown) => {
           // Additive card — a transient read failure must not take down the
-          // whole profile page. Degrade to an empty list.
+          // whole profile page. null = failed: the card says it couldn't load
+          // (an empty list would read as "No previous employment on file").
           console.error('[employee-profile] prior-employment read failed', e)
-          return [] as PriorEmploymentRow[]
+          return null
         })
       : Promise.resolve([] as PriorEmploymentRow[]),
     isGuardEmployee

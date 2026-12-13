@@ -73,6 +73,17 @@ describe('EmployeeProfile failed reads', () => {
     renderIt('Overview')
     expect(screen.queryByText(/Couldn't load the discipline count/)).toBeNull()
   })
+  // Failure caught: a failed previous-employment read was turned into [] and the Employment tab said "No previous employment on file".
+  it('deny: a failed previous-employment read shows the alert, not "No previous employment on file"', () => {
+    renderIt('Employment', { priorEmployment: null })
+    expect(screen.getByText("Couldn't load the previous employment")).toBeTruthy()
+    expect(screen.queryByText('No previous employment on file.')).toBeNull()
+  })
+  it('allow: an empty but successful previous-employment read still says none on file', () => {
+    renderIt('Employment', { priorEmployment: [] })
+    expect(screen.getByText('No previous employment on file.')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
   it('deny: a failed last-action read is flagged in the header', () => {
     renderIt('Overview', { lastActionFailed: true })
     expect(screen.getByText("Couldn't load the last action")).toBeTruthy()

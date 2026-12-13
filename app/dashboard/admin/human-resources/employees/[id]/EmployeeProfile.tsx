@@ -764,14 +764,16 @@ function MedicalStatusValue({ status }: { status: ProfileFacts['medical'] }) {
   return <span className={tone}>{status.summary}</span>
 }
 
-function GuardProfilingTab({ emp, detachmentName, disciplineSummary, profileFacts, priorEmployment, headerExperience, tabHref, employmentHref, today }: { emp: Emp; detachmentName: string; disciplineSummary: DisciplineSummaryCounts; profileFacts: ProfileFacts; priorEmployment: PriorEmploymentRow[]; headerExperience: { ewYears: number; outsideYears: number } | null; tabHref: (slug: ServerTabSlug) => string; employmentHref: string; today: string }) {
+function GuardProfilingTab({ emp, detachmentName, disciplineSummary, profileFacts, priorEmployment, headerExperience, tabHref, employmentHref, today }: { emp: Emp; detachmentName: string; disciplineSummary: DisciplineSummaryCounts; profileFacts: ProfileFacts; priorEmployment: PriorEmploymentRow[] | null; headerExperience: { ewYears: number; outsideYears: number } | null; tabHref: (slug: ServerTabSlug) => string; employmentHref: string; today: string }) {
   // "Previous Agencies Employed" was a hardcoded "—". The structured rows live
   // in `employee_prior_employment` (the Employment tab's Previous Employment
   // card), already loaded for this page — so count DISTINCT employers, since
   // two stints at one agency is still one agency.
-  const agencies = [...new Set(priorEmployment.map((r) => r.employer_name?.trim()).filter(Boolean) as string[])]
+  const agencies = [...new Set((priorEmployment ?? []).map((r) => r.employer_name?.trim()).filter(Boolean) as string[])]
   const agenciesValue =
-    agencies.length === 0
+    priorEmployment === null
+      ? <span className="text-danger-fg">Couldn&apos;t load</span>
+      : agencies.length === 0
       ? <span className="text-muted-foreground">None on file</span>
       : `${agencies.length} — ${agencies.slice(0, 2).join(', ')}${agencies.length > 2 ? ` +${agencies.length - 2}` : ''}`
 
@@ -978,7 +980,8 @@ function EmploymentTab({
   emp: Emp
   episodes: EpisodeWithContext[]
   reclassifications?: ReclassificationEntry[]
-  priorEmployment?: PriorEmploymentRow[]
+  /** null = the read failed (the card says so); [] = none on file. */
+  priorEmployment?: PriorEmploymentRow[] | null
   serviceAwards?: ServiceAwardRow[]
   canEditHr?: boolean
   today: string
@@ -1581,7 +1584,7 @@ export default function EmployeeProfile({
   reclassifications?: ReclassificationEntry[]
   /** Prior (outside-EW) employment rows for the Employment-tab card. Guard-only;
    *  empty for non-guards. */
-  priorEmployment?: PriorEmploymentRow[]
+  priorEmployment?: PriorEmploymentRow[] | null
   /** Service-milestone award rows (experience_milestone_awards) for the
    *  Employment-tab "Service Awards" card. Guard-only; empty for non-guards. */
   serviceAwards?: ServiceAwardRow[]

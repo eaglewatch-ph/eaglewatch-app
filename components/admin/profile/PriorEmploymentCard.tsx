@@ -8,16 +8,19 @@ import { Pencil } from 'lucide-react'
 import { outsideDaysFromRows, type PriorEmploymentRow } from '@/lib/experience/prior'
 import { DAYS_PER_YEAR, OUTSIDE_YEARS_DISPLAY_MIN } from '@/lib/experience/constants'
 import PriorEmploymentRowView from './PriorEmploymentRowView'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
 export default function PriorEmploymentCard({
   rows, employeeId, canEdit,
 }: {
-  rows: PriorEmploymentRow[]
+  /** null = the read failed: an alert, never "No previous employment on file". */
+  rows: PriorEmploymentRow[] | null
   employeeId: string
   canEdit: boolean
 }) {
+  if (rows === null) return <LoadFailedAlert what="the previous employment" />
   const outsideYears = outsideDaysFromRows(rows) / DAYS_PER_YEAR
 
   return (

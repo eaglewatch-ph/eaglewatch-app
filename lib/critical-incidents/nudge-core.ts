@@ -55,6 +55,9 @@ export async function nudgeCiOwnerCore(
     if (person?.status === 'active') recipientId = person.id
   }
   if (!recipientId) {
+    if (inc.assigned_to) {
+      return { ok: false, error: 'The owner of this incident no longer has an active account. Reassign the case, then nudge the new owner.' }
+    }
     return { ok: false, error: 'There is nobody to nudge: this incident has no active owner, and no active person who filed it.' }
   }
 

@@ -24,29 +24,13 @@ select ok(has_table_privilege('service_role', 'public.ci_owner_nudges', 'SELECT'
 select ok(not has_table_privilege('service_role', 'public.ci_owner_nudges', 'UPDATE, DELETE, TRUNCATE'),
           'service_role cannot UPDATE, DELETE or TRUNCATE ci_owner_nudges (append-only log)');
 
--- A synthetic incident to point the log rows at (inserted as the table owner; rolled back with everything else).
-do $$
-declare v_cols text; v_sql text;
-begin
-  -- Only the NOT NULL columns without a default are filled, so the fixture survives later column additions.
-  select string_agg(quote_ident(column_name), ', ' order by ordinal_position),
-         string_agg(case data_type
-                      when 'uuid' then 'gen_random_uuid()'
-                      when 'text' then quote_literal('pgtap')
-                      when 'timestamp with time zone' then 'now()'
-                      when 'date' then 'current_date'
-                      when 'boolean' then 'false'
-                      when 'integer' then '1'
-                      when 'numeric' then '1'
-                      when 'jsonb' then quote_literal('{}') || '::jsonb'
-                      when 'ARRAY' then 'array[]::text[]'
-                      else 'null' end, ', ' order by ordinal_position)
-    into v_cols, v_sql
-    from information_schema.columns
-   where table_schema = 'public' and table_name = 'sa_critical_incidents'
-     and is_nullable = 'NO' and column_default is null and is_generated = 'NEVER' and identity_generation is null;
-  execute format('insert into public.sa_critical_incidents (id, %s) values (%L, %s)', v_cols, '00000000-0000-4000-8000-0000000c1a01', v_sql);
-end $$;
+-- A synthetic incident to point the log rows at (inserted as the table owner; rolled back with everything else). Written under
+-- session_replication_role = replica (no triggers, no foreign keys) so the SA / filer ids need no employee or auth fixtures; the
+-- risk_category check constraint still applies. Back to origin before any assertion, so the incident FK below is enforced.
+set local session_replication_role = replica;
+insert into public.sa_critical_incidents (id, sa_id, submitted_by, risk_category, incident_date)
+  values ('00000000-0000-4000-8000-0000000c1a01', '00000000-0000-4000-8000-0000000e0001', '00000000-0000-4000-8000-0000000a0002', 'blue', now());
+set local session_replication_role = origin;
 
 -- ---- allow: service_role ----------------------------------------------------------------------------------------------------------------
 set local role service_role;
@@ -58,6 +42,8 @@ select ok((select nudged_at <= now() and nudged_at > now() - interval '1 minute'
 select throws_ok($$ insert into public.ci_owner_nudges (critical_incident_id, nudged_by, recipient_id)
                     values ('00000000-0000-4000-8000-0000000c1aff', '00000000-0000-4000-8000-0000000a0001', '00000000-0000-4000-8000-0000000a0002') $$,
                  '23503', null, 'service_role cannot log a nudge for an incident that does not exist');
+select throws_ok($$ update public.ci_owner_nudges set recipient_id = recipient_id $$, '42501', null, 'service_role cannot update ci_owner_nudges');
+select throws_ok($$ delete from public.ci_owner_nudges $$, '42501', null, 'service_role cannot delete from ci_owner_nudges');
 reset role;
 
 -- ---- deny: session roles ------------------------------------------------------------------------------------------------------------------

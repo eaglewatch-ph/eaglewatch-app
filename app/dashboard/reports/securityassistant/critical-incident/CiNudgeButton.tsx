@@ -39,7 +39,7 @@ export function CiNudgeButton({ incidentId, initialStatus }: { incidentId: strin
         const res = await nudgeCiOwner(incidentId)
         if (res.ok) {
           setStatus({ nudgedAt: res.nudgedAt, nudgedByName: 'You' })
-          setMsg({ tone: 'ok', text: 'Owner nudged.' })
+          setMsg({ tone: 'ok', text: 'Reminder sent.' })
         } else {
           setMsg({ tone: 'err', text: res.error })
         }

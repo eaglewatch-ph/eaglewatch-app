@@ -151,4 +151,14 @@ describe('nudgeCiOwner', () => {
     expect(res.ok === false && res.error).toMatch(/nobody to nudge/i)
     expect(h.inserts).toEqual([])
   })
+
+  it('tells the admin to reassign when the owner is no longer active, instead of the generic "nobody" text', async () => {
+    h.profiles['owner-1'] = { id: 'owner-1', status: 'inactive' }
+    const res = await nudgeCiOwner('inc-1')
+    expect(res).toEqual({
+      ok: false,
+      error: 'The owner of this incident no longer has an active account. Reassign the case, then nudge the new owner.',
+    })
+    expect(h.inserts).toEqual([])
+  })
 })

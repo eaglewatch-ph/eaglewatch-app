@@ -66,7 +66,7 @@ const TYPE_COLOR: Record<'operational' | 'single_post', string> = {
   operational: '#10b981', // emerald
   single_post: '#6366f1', // indigo
 }
-// Detachment-status pin colors. lib/status-pill-colors.ts has NO detachment-status
+// Detachment-status pin colors. lib/employee-status-tone.ts has NO detachment-status
 // entries, so the map owns this small map. (P3 replaces this with coverage-health.)
 const STATUS_COLOR: Record<string, string> = { ...TYPE_COLOR }
 // Accepts a plain string (not DetachmentStatus) on purpose: a defensive fallback

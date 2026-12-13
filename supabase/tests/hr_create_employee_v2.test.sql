@@ -498,5 +498,39 @@ insert into t_s values ('v2_auth', pg_temp.try($q$select public.hr_create_employ
 reset role;
 select is((select v from t_s where k = 'v2_auth'), '42501', '#3383 deny: authenticated can no longer EXECUTE hr_create_employee_v2 (catches a path around the key)');
 
+-- ===== #3486: hr_employee_create_submission_claimed (the action's lookup before its duplicate pre-check) =====================================================
+-- the failure: a create that committed with a lost reply was resent, found its own employee by email and got the duplicate warning instead of v3's replay; the claim table is unreadable, so the action asks this function
+select pg_temp.as_user(2);
+set local role authenticated;
+insert into t_s values ('cl_own', (select public.hr_employee_create_submission_claimed('a1a1a1a1-0000-4000-8000-000000000001')::text));
+insert into t_s values ('cl_unknown', (select public.hr_employee_create_submission_claimed('a1a1a1a1-0000-4000-8000-0000000000ff')::text));
+insert into t_s values ('cl_null', (select public.hr_employee_create_submission_claimed(null)::text));
+reset role;
+select pg_temp.as_user(1);
+set local role authenticated;
+insert into t_s values ('cl_other', (select public.hr_employee_create_submission_claimed('a1a1a1a1-0000-4000-8000-000000000001')::text));   -- editor 2's claim, asked by editor 1
+reset role;
+select pg_temp.as_user(3);
+set local role authenticated;
+insert into t_s values ('cl_ro', pg_temp.try($q$select public.hr_employee_create_submission_claimed('a1a1a1a1-0000-4000-8000-000000000001')$q$));
+reset role;
+select pg_temp.as_user(4);
+set local role authenticated;
+insert into t_s values ('cl_sup', pg_temp.try($q$select public.hr_employee_create_submission_claimed('a1a1a1a1-0000-4000-8000-000000000001')$q$));
+reset role;
+set local role anon;
+insert into t_s values ('cl_anon', pg_temp.try($q$select public.hr_employee_create_submission_claimed('a1a1a1a1-0000-4000-8000-000000000001')$q$));
+reset role;
+select is((select v from t_s where k = 'cl_own'), 'true', '#3486 allow: an HR editor asking for the key of their own committed create gets true (catches a resent form still meeting the duplicate warning)');
+select is((select v from t_s where k = 'cl_unknown'), 'false', '#3486: an unknown key is false (catches a lookup that skips the pre-checks for a first send)');
+select is((select v from t_s where k = 'cl_null'), 'false', '#3486: a NULL key is false');
+select is((select v from t_s where k = 'cl_other'), 'false', '#3486 deny: another HR editor''s key is false (catches one editor learning another''s create through the claim table)');
+select is((select v from t_s where k = 'cl_ro'), '42501', '#3486 deny: an admin read-only on human-resources gets 42501 (catches a gate that only checks the admin tier)');
+select is((select v from t_s where k = 'cl_sup'), '42501', '#3486 deny: an active supervisor with a leftover HR classification gets 42501');
+select is((select v from t_s where k = 'cl_anon'), '42501', '#3486 deny: anon cannot EXECUTE the lookup');
+select ok(not has_function_privilege('service_role', 'public.hr_employee_create_submission_claimed(uuid)', 'EXECUTE') and not has_function_privilege('public', 'public.hr_employee_create_submission_claimed(uuid)', 'EXECUTE')
+          and has_function_privilege('authenticated', 'public.hr_employee_create_submission_claimed(uuid)', 'EXECUTE'), '#3486 catalog: EXECUTE for authenticated only');
+select ok((select p.prosecdef and p.provolatile = 's' and p.proconfig @> array['search_path=""'] from pg_proc p where p.oid = 'public.hr_employee_create_submission_claimed(uuid)'::regprocedure), '#3486 catalog: SECURITY DEFINER, STABLE, search_path pinned empty');
+
 select * from finish();
 rollback;

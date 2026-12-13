@@ -22,7 +22,8 @@
 // THE FIX (lifted from components/admin/queue-page/FilterBar.tsx, PR #848).
 // Remember the value THIS hook instance last committed (`lastCommittedRef`).
 // The sync effect then tells apart:
-//   - our own echo (committedValue === lastCommittedRef.current) → ignore
+//   - our own echo (committedValue === lastCommittedRef.current, or its
+//     trimmed form: callers/servers trim the query) → ignore
 //   - a genuinely external change (Reset filters, a saved view, the back
 //     button) → adopt it, and if the field has focus, restore the caret
 //     instead of letting the browser slam it to the end.
@@ -117,6 +118,9 @@ export function useUrlDraft(
 
   useEffect(() => {
     if (committedValue === lastCommittedRef.current) return
+    // Callers commit `v.trim() || null` and the server trims too, so the echo
+    // of "ana " arrives as "ana": still our own write, not an external change.
+    if (committedValue === lastCommittedRef.current.trim()) return
     lastCommittedRef.current = committedValue
     const el = inputRef?.current
     if (el && document.activeElement === el && el.selectionStart != null) {

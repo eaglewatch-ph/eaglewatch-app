@@ -367,8 +367,9 @@ export async function cancelRequest(input: {
     return { ok: false, error: ALREADY_MOVED_MESSAGE }
   }
 
-  // Actor-role drives audit + notification routing.
-  const actorRole: 'supervisor' | 'admin' = isOwner ? 'supervisor' : 'admin'
+  // Actor-role drives audit + notification routing and is the cancelled_actor_role stamp. An admin's cancel is ALWAYS 'admin', also on a request
+  // they filed themselves (owner decision 2026-12-13): the write trigger refuses any other stamp from a restricted admin.
+  const actorRole: 'supervisor' | 'admin' = isAdmin ? 'admin' : 'supervisor'
 
   // Closed-store guard (#1778 Design 13): an ADMIN rolling back a materialized movement first asks, with nothing changed, whether
   // restoring the guard would put them on a store that has since closed. A non-admin owner of a materialized request was refused above.

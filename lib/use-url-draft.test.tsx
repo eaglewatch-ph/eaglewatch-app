@@ -30,6 +30,26 @@ describe('useUrlDraft', () => {
     expect(result.current.draft).toBe('celadoner r')
   })
 
+  it('ignores the trimmed echo of a value committed with trailing whitespace', async () => {
+    // Callers commit `v.trim() || null` and the server trims `q`, so the URL
+    // echoes "ana" for a commit of "ana ". Treating that as external wipes the
+    // keystrokes typed after the pause (Guard Requests / Accessibility lists).
+    const onCommit = vi.fn()
+    const { result, rerender } = renderHook(
+      ({ committed }) => useUrlDraft(committed, onCommit, { debounceMs: 300 }),
+      { initialProps: { committed: '' } },
+    )
+
+    await act(async () => { result.current.setDraft('ana ') })
+    await act(async () => { vi.advanceTimersByTime(300) })
+    expect(onCommit).toHaveBeenCalledWith('ana ')
+
+    await act(async () => { result.current.setDraft('ana b') })
+    rerender({ committed: 'ana' })
+
+    expect(result.current.draft).toBe('ana b')
+  })
+
   it('adopts a genuinely external change', async () => {
     const onCommit = vi.fn()
     const { result, rerender } = renderHook(

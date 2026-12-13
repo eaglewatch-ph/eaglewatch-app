@@ -79,7 +79,7 @@ const EMPTY_TOTALS: WorkforceCounts = { deployed: 0, tempOut: 0, permOut: 0, rtb
 
 export function DetachmentMapView({
   serializedFilter, canEdit, canRoster = false, canFileMovement = false, accessibleLenses = ALL_LENSES, heatSections = ['clients'],
-  troubleAccess: troubleAccessProp = { deployment: false, manhour: false, discipline: false },
+  troubleAccess: troubleAccessProp = { deployment: false, manhour: false, discipline: false }, pinsReloadSignal,
 }: {
   serializedFilter: SerializedFilter
   canEdit: boolean
@@ -95,6 +95,8 @@ export function DetachmentMapView({
   heatSections?: string[]
   /** Server-computed per-section RBAC for the trouble lens chip gating (E7). */
   troubleAccess?: TroubleAccess
+  /** Bumped by DetachmentsClient (which has already dropped the pin cache) when a server refresh landed: a mounted map reloads its pins. */
+  pinsReloadSignal?: number
 }) {
   // Server-computed (app/dashboard/layout.tsx) — never Date.now() at render
   // here, this is a 'use client' file (React hydration #418).
@@ -159,7 +161,7 @@ export function DetachmentMapView({
       .finally(() => { if (alive) setFetching(false) })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, reloadTick]) // re-fetch whenever the filters change (key is the serialized filter)
+  }, [key, reloadTick, pinsReloadSignal]) // re-fetch whenever the filters change (key is the serialized filter) or a server refresh landed
 
   // A pin changed (star on a detachment page, the Cmd-K palette's unpin): the
   // cached My-Sites rows are wrong. Drop them and, if the map is currently

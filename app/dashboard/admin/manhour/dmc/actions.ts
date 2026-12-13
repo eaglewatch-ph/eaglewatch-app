@@ -46,6 +46,23 @@ const PERIOD_CHECK_FAILED = "Couldn't check the payroll period — try again."
 const PERIOD_MISMATCH = "These dates don't match this payroll period — refresh the page and try again."
 const PERIOD_CHANGED = "The store's payroll batch or calendar changed while the sheet was being made. Generate it again."
 
+// Best-effort drop of a PDF uploaded just before a refused save. The refusal can come from a call that lost a race to another save of the same path
+// (22023: path already referenced; 23505 when both passed that check), whose committed sheet row points at this very file, so the file goes only when
+// a service-role read shows no dmc_documents row referencing it. A failed read keeps the upload: an orphan is harmless, a deleted live PDF is not.
+async function removeUnreferencedUpload(admin: ReturnType<typeof createAdminClient>, path: string): Promise<void> {
+  try {
+    const { data: ref, error: refErr } = await admin.from('dmc_documents').select('id').eq('pdf_path', path).limit(1).maybeSingle()
+    if (refErr || ref) {
+      console.error('[dmc] upload kept: referenced or check failed')
+      return
+    }
+    const { error: rmErr } = await admin.storage.from('dmc-documents').remove([path])
+    if (rmErr) console.error('[dmc] orphan upload cleanup failed')
+  } catch {
+    console.error('[dmc] orphan upload cleanup failed')
+  }
+}
+
 function saveWarning(failed: { lineItems: boolean; supplement: boolean }): string | undefined {
   const parts: string[] = []
   if (failed.lineItems) parts.push('its line items could not be saved')
@@ -181,17 +198,11 @@ export async function generateDmc(input: {
   })
   const savedRow = Array.isArray(saved) ? saved[0] : saved
   if (insErr) {
-    // A Postgres refusal (a five-character SQLSTATE: 23505, EWD01, 22023, 42501, …) rolled the save back, so the PDF uploaded above belongs to no document:
-    // drop it (best effort), or it stays in storage as a path a later save could be offered (R5-B1). Any other error (a dropped connection, a gateway error)
-    // may have come after the save committed, so the upload stays; the save function accepts only a fresh upload, so a leftover cannot be reused later.
-    if (typeof insErr.code === 'string' && /^[0-9A-Z]{5}$/.test(insErr.code)) {
-      try {
-        const { error: rmErr } = await admin.storage.from('dmc-documents').remove([path])
-        if (rmErr) console.error('[dmc] orphan upload cleanup failed')
-      } catch {
-        console.error('[dmc] orphan upload cleanup failed')
-      }
-    }
+    // A Postgres refusal (a five-character SQLSTATE: 23505, EWD01, 22023, 42501, …) rolled this save back, so the PDF uploaded above usually belongs to no
+    // document: drop it (best effort), or it stays in storage as a path a later save could be offered (R5-B1). But 22023 / 23505 can come from a call whose
+    // committed row already references this path, so the file goes only when no sheet row references it (removeUnreferencedUpload). Any other error (a dropped
+    // connection, a gateway error) may have come after the save committed, so the upload stays; the save function accepts only a fresh upload.
+    if (typeof insErr.code === 'string' && /^[0-9A-Z]{5}$/.test(insErr.code)) await removeUnreferencedUpload(admin, path)
     if (insErr.code === '23505')
       return { ok: false, error: 'A live DMC already exists for this detachment + period.' }
     // EWD01: the store's batch, client or calendar changed after the dates were checked above (raised before the row is written).
@@ -342,14 +353,9 @@ export async function regenerateDmc(input: {
   })
   if (rpcErr) {
     if (rpcErr.code === 'EWD01') {
-      // EWD01 is raised before any write, so the PDF uploaded above belongs to no document: drop it (best effort).
-      // Any other error, or none, may have committed, so the upload stays.
-      try {
-        const { error: rmErr } = await admin.storage.from('dmc-documents').remove([path])
-        if (rmErr) console.error('[dmc] orphan upload cleanup failed')
-      } catch {
-        console.error('[dmc] orphan upload cleanup failed')
-      }
+      // EWD01 is raised before any write, so the PDF uploaded above belongs to no document: drop it (best effort), unless a sheet row already
+      // references that path (removeUnreferencedUpload). Any other error, or none, may have committed, so the upload stays.
+      await removeUnreferencedUpload(admin, path)
       return { ok: false, error: 'This DMC was replaced by a newer version while it was being regenerated. Reload the page and check the current version before regenerating again.' }
     }
     return { ok: false, error: rpcErr.message }

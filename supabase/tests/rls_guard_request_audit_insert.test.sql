@@ -240,11 +240,11 @@ select is((select actor_role || ':' || actor_id::text from public.guard_request_
 -- un-approve (admin)
 select lives_ok(pg_temp.rpc(22, 'approved', pg_temp.upd_undo(), jsonb_build_object('reason', null)), 'restore ALLOW: admin un-approve of a materialized request');
 select is(pg_temp.st(22), 'on_duty|pending|false|0|2', 'restore ALLOW: un-approve restored the guard, removed the movement, wrote its audit row');
--- an admin-tier FILER cancelling their own materialized request: the derived role is supervisor (the owner wins)
+-- an admin-tier FILER cancelling their own materialized request: the role is admin (owner decision 2026-12-13: an admin's cancel is always admin)
 select pg_temp.as_user(pg_temp.u('adf'));
-select lives_ok(pg_temp.rpc(23, 'approved', pg_temp.upd_cancel(), jsonb_build_object('reason', 'own request')), 'restore ALLOW: admin-tier filer cancels their own request (supervisor row)');
+select lives_ok(pg_temp.rpc(23, 'approved', pg_temp.upd_cancel(), jsonb_build_object('reason', 'own request')), 'restore ALLOW: admin-tier filer cancels their own request (admin row)');
 select is(pg_temp.st(23), 'on_duty|cancelled|false|0|2', 'restore ALLOW: ... the whole restore committed');
-select is((select actor_role from public.guard_request_audit where request_id = pg_temp.q(23) and to_status = 'cancelled'), 'supervisor', 'restore ALLOW: ... and its audit row is actor_role supervisor');
+select is((select actor_role from public.guard_request_audit where request_id = pg_temp.q(23) and to_status = 'cancelled'), 'admin', 'restore ALLOW: ... and its audit row is actor_role admin');
 reset role;
 select set_config('request.jwt.claims', '', true);
 

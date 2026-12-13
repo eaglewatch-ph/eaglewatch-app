@@ -5,7 +5,7 @@ against current code before acting — snapshots decay.
 
 ### Storage claim hardening (#2197 #1856 #2253, 2026-11-17)
 
-Plan: `docs/superpowers/plans/2026-11-17-storage-claim-hardening.md`. Migration `20261215100000_storage_claim_hardening` (four storage-claim functions restated, no table or grant change) awaits the owner's production go for that migration; the new TypeScript works with the old and the new functions (cron results gain `max_claim_ms` and, while switched off, `stale_pending`; both ON sweeps settle gone-object stale claims first).
+Plan: `docs/superpowers/plans/2026-11-17-storage-claim-hardening.md`. Migration `20261215100000_storage_claim_hardening` (four storage-claim functions restated, no table or grant change) shipped in PR #2295 (merged 2026-11-17) and is live on production since 2026-11-17 10:10Z; the new TypeScript works with the old and the new functions (cron results gain `max_claim_ms` and, while switched off, `stale_pending`; both ON sweeps settle gone-object stale claims first).
 - Follow-ups: writer barrier `enforce_storage_ref_not_retired` should also look up the PARTNER name (and `enforce_soundoff_retention_marker` likely needs the same change).
 - Follow-ups: `selfie_retention_mark` stamping UPDATEs call `storage_ref_candidates` per sound-off row (about 1.4 s on `guard_soundoffs`); the same pre-filter applies.
 - Follow-ups: a size-less thumbnail row blocks its original with no repair path (watch the cron's `skipped` count and production's count of `photos` rows without `metadata.size`).
@@ -34,10 +34,6 @@ Plan: `docs/superpowers/plans/2026-11-12-uir-mcdo-autosend.md` (r3 + Task 17), s
 - Tests only: the six storage sql-arms specs (`20261019121500` … `20261019122200`) gain the 56 remaining negative controls
   of #2193 (arms 194 → 497). No migration changed and no real hole was found. A rule that another rule makes redundant
   cannot be controlled; each one carries a dated header note in its spec (`#2193 item n: not controlled because …`).
-- Storage claim hardening, PR #2295, merged on 2026-11-17 and its migration `20261215100000_storage_claim_hardening` is live
-  on production since 2026-11-17 10:10Z. The "Storage claim hardening" entry on main still says that migration awaits the
-  owner's production go; that wording is out of date since the production apply, and the storage follow-up PR corrects
-  that entry in place.
 - The follow-ups of #2295 are tracked as issues: #2296 (the writer barrier also looks up the partner name), #2297
   (`selfie_retention_mark` pre-filter), #2298 (`get_orphan_storage_paths`: pairs waiting for a young thumbnail), #2299
   (size-less thumbnail rows: alert and repair path), #2303 (stop removals when the stale-settlement pass cap is reached).

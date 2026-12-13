@@ -195,6 +195,11 @@ def begin_roster_import_run(url: str, key: str, apply: bool,
         out = post(url, key, BEGIN_RPC, {} if accept_run_id is None else {"p_accept_run_id": accept_run_id})
     except RpcHttpError as e:
         if e.is_missing_function():
+            if accept_run_id is not None:
+                # The old zero-argument function (or a stale schema cache) cannot take the acceptance: never drop it silently.
+                raise ImportRunError(
+                    f"--accept-run {accept_run_id} was not applied: the database does not know the start check that takes it yet "
+                    "(migration not live, or its schema cache is not refreshed). Nothing was imported; try again once it is live") from None
             say(f"WARNING: {MISSING_WARNING}")
             return None
         refused = start_refused_message(e.body)
@@ -507,6 +512,19 @@ def self_test() -> int:
           "run #4242" in msg and "--accept-run 4242" in msg and "EWI01" not in msg and "HTTP" not in msg)
     check("an error that is not the start refusal keeps the generic text",
           start_refused_message('{"code":"P0001","message":"previous import run #5"}') is None)
+
+    # --- --accept-run against a database that lacks the new start check: refuse, never drop the acceptance
+    post, calls = fake(RpcHttpError(404, '{"code":"PGRST202","message":"Could not find the function"}'))
+    lines, say = collect()
+    ran = []
+    msg = ""
+    try:
+        with tracked_import_run("u", "k", True, post, say, accept_run_id=77):
+            ran.append("block")
+    except ImportRunError as e:
+        msg = str(e)
+    check("--accept-run with a missing start function stops before the block, with no warning-and-carry-on",
+          ran == [] and "--accept-run 77" in msg and lines == [] and [c[0] for c in calls] == [BEGIN_RPC])
 
     # --- preview warning: only a dry run over more than one chunk
     check("preview note: a dry run over several chunks gets the line", preview_detail_counts_note(False, 3) == PREVIEW_DETAIL_COUNTS_NOTE)

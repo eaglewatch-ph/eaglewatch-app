@@ -698,7 +698,7 @@ function readNumberFormats(xml: string): NumberFormats {
   const custom = new Map<number, string>(), ids: (number | null)[] = []
   let inXfs = false
   for (const sc = new XmlScanner(xml); sc.next();) {
-    if (sc.kind === CLOSE) { if (inXfs && sc.is('cellXfs')) break; continue }
+    if (sc.kind === CLOSE) { if (inXfs && sc.is('cellXfs')) { inXfs = false; break } continue }
     if (!isElement(sc)) continue
     if (sc.is('numFmt')) {
       const id = parsePositive(sc.attr('numFmtId') ?? '', 5), code = sc.attr('formatCode')
@@ -706,6 +706,7 @@ function readNumberFormats(xml: string): NumberFormats {
     } else if (sc.is('cellXfs')) inXfs = sc.kind === OPEN
     else if (inXfs && sc.is('xf') && ids.length < MAX_XFS) ids.push(parsePositive(sc.attr('numFmtId') ?? '0', 5))
   }
+  if (inXfs) throw new Error('styles part ends inside cellXfs')   // cut short: the list is partial (the caller marks it unreadable)
   return ids.map((id) => {
     if (id === null) return null
     const code = custom.get(id)

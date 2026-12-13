@@ -527,5 +527,10 @@ describe('readXlsxRows shownText: number formats resolved from styles.xml', () =
     const broken = readXlsxRows(Buffer.from(workbookZip(sheet(), '', `${ZEROS}<cellXfs count="1">${xf('164')}</cellXfs>\0`)), limits).shownText(1, 0)
     expect(broken).toBeNull()
   })
+
+  it('a styles part that ends inside <cellXfs> (cut short, no closing tag) is refused (null), not read as the partial list it holds', () => {
+    const cut = readXlsxRows(Buffer.from(workbookZip(sheet(1), '', `${ZEROS}<cellXfs count="2">${xf('0')}${xf('164')}`)), limits).shownText(1, 0)
+    expect(cut).toBeNull()
+  })
 })
 

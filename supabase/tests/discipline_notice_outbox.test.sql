@@ -35,19 +35,19 @@ update public.guard_movement_reports set discipline_notice_sent_at = null where 
 -- deny, layer 1: a session role has no write privilege at all
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"a9a9a9a9-0000-4000-8000-0000000000a1","role":"authenticated"}', true);
-select extensions.like(pg_temp.try($$update public.guard_movement_reports set discipline_notice_sent_at = now() where id = 'b9b9b9b9-0000-4000-8000-000000000001'$$), '42501|%', 'deny: an authenticated UPDATE of sent_at is refused (no UPDATE privilege)');
+select extensions.alike(pg_temp.try($$update public.guard_movement_reports set discipline_notice_sent_at = now() where id = 'b9b9b9b9-0000-4000-8000-000000000001'$$), '42501|%', 'deny: an authenticated UPDATE of sent_at is refused (no UPDATE privilege)');
 reset role;
 
 -- deny, layer 2: the trigger, with the privilege granted for the test only
 grant insert, update on public.guard_movement_reports to authenticated;
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"a9a9a9a9-0000-4000-8000-0000000000a1","role":"authenticated"}', true);
-select extensions.like(pg_temp.try($$update public.guard_movement_reports set discipline_notice_sent_at = now() where id = 'b9b9b9b9-0000-4000-8000-000000000001'$$), '42501|guard_movement_reports: the discipline notice columns%', 'deny: a session UPDATE stamping sent_at is refused by the guard trigger (it would suppress the notice)');
-select extensions.like(pg_temp.try($$update public.guard_movement_reports set discipline_notice_claim = 'f9f9f9f9-0000-4000-8000-000000000002' where id = 'b9b9b9b9-0000-4000-8000-000000000001'$$), '42501|guard_movement_reports: the discipline notice columns%', 'deny: a session UPDATE setting the claim is refused');
-select extensions.like(pg_temp.try($$insert into public.guard_movement_reports (id, guard_id, detachment_id, movement_type, effective_date, review_status, submitted_by, rbtd_is_discipline_case, discipline_notice_sent_at)
+select extensions.alike(pg_temp.try($$update public.guard_movement_reports set discipline_notice_sent_at = now() where id = 'b9b9b9b9-0000-4000-8000-000000000001'$$), '42501|guard_movement_reports: the discipline notice columns%', 'deny: a session UPDATE stamping sent_at is refused by the guard trigger (it would suppress the notice)');
+select extensions.alike(pg_temp.try($$update public.guard_movement_reports set discipline_notice_claim = 'f9f9f9f9-0000-4000-8000-000000000002' where id = 'b9b9b9b9-0000-4000-8000-000000000001'$$), '42501|guard_movement_reports: the discipline notice columns%', 'deny: a session UPDATE setting the claim is refused');
+select extensions.alike(pg_temp.try($$insert into public.guard_movement_reports (id, guard_id, detachment_id, movement_type, effective_date, review_status, submitted_by, rbtd_is_discipline_case, discipline_notice_sent_at)
   values ('b9b9b9b9-0000-4000-8000-000000000002', 'e9e9e9e9-0000-4000-8000-000000000001', 'd9d9d9d9-0000-4000-8000-000000000001', 'request_back_to_duty', '2026-12-02', 'pending', 'a9a9a9a9-0000-4000-8000-0000000000a1', true, now())$$), '42501|guard_movement_reports: the discipline notice columns%', 'deny: a session INSERT pre-stamping sent_at is refused');
 -- the positive arm: the same session writing another column is NOT stopped by this trigger (whatever the policies decide, it is not this refusal)
-select extensions.unlike(pg_temp.try($$update public.guard_movement_reports set notes = 'x' where id = 'b9b9b9b9-0000-4000-8000-000000000001'$$), '%discipline notice columns%', 'a session UPDATE of an ordinary column is not refused by the guard trigger');
+select extensions.unalike(pg_temp.try($$update public.guard_movement_reports set notes = 'x' where id = 'b9b9b9b9-0000-4000-8000-000000000001'$$), '%discipline notice columns%', 'a session UPDATE of an ordinary column is not refused by the guard trigger');
 reset role;
 revoke insert, update on public.guard_movement_reports from authenticated;
 select is((select discipline_notice_sent_at is null and discipline_notice_claim is null from public.guard_movement_reports where id = 'b9b9b9b9-0000-4000-8000-000000000001'), true, 'the refused writes changed nothing');

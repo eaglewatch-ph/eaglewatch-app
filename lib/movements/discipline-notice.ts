@@ -214,10 +214,13 @@ export async function sweepDisciplineNotices(admin: Admin, opts: DisciplineNotic
   // 3. the owed rows still waiting out a back-off, so the run can say so (Cron health reads only the newest run, and a waiting row is not read above)
   try {
     const { count, error } = await owed(rows().select('id', { count: 'exact', head: true })).gt('discipline_notice_next_attempt_at', iso(now()))
-    if (error) console.error('[discipline-notice] waiting count failed', { op: 'waiting_count', code: codeOf(error) })
-    else result.waiting = count ?? 0
+    if (error) {
+      console.error('[discipline-notice] waiting count failed', { op: 'waiting_count', code: codeOf(error) })
+      result.failed += 1   // an unreadable count must not read as "nothing waiting": the run reports degraded
+    } else result.waiting = count ?? 0
   } catch (e) {
     console.error('[discipline-notice] waiting count failed', { op: 'waiting_count', code: codeOf(e) })
+    result.failed += 1
   }
   return result
 }

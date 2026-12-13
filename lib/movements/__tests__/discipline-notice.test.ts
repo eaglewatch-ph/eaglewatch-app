@@ -41,7 +41,7 @@ function parseItems(s: string, mode: 'and' | 'or'): Pred {
 }
 
 function makeDb(rows: Row[]) {
-  const fake = { rows, failStamp: false, failRead: false, failInbox: false, inbox: [] as string[] }   // inbox: movement ids that already have a notifications row
+  const fake = { rows, failStamp: false, failRead: false, failCount: false, failInbox: false, inbox: [] as string[] }   // inbox: movement ids that already have a notifications row
   function builder() {
     let op = 'select'; let payload: Row = {}; let limit = Infinity
     const f: ((r: Row) => boolean)[] = []
@@ -67,6 +67,7 @@ function makeDb(rows: Row[]) {
       }
       let matched = fake.rows.filter((r) => f.every((p) => p(r)))
       if (order) matched = [...matched].sort((x, y) => (x.created_at + x.id < y.created_at + y.id ? -1 : 1))
+      if (head && fake.failCount) return { data: null, count: null, error: { code: 'XX000' } }
       if (head) return { data: null, count: matched.length, error: null }
       matched = matched.slice(0, limit)
       if (op === 'update') for (const r of matched) Object.assign(r, payload)
@@ -308,6 +309,13 @@ describe('sweepDisciplineNotices', () => {
   it('reports the owed rows that are waiting for a retry', async () => {
     const { admin } = makeDb([owed('held', { discipline_notice_attempts: 2, discipline_notice_next_attempt_at: new Date(NOW + 10 * MIN).toISOString() })])
     expect(await sweepDisciplineNotices(admin, opts)).toEqual({ scanned: 0, sent: 0, failed: 0, abandoned: 0, waiting: 1 })
+  })
+
+  // Catches an unreadable waiting count reading as "nothing waiting": with every owed row backed off the run would report skipped and healthy.
+  it('counts an unreadable waiting count against the run, so it reports degraded', async () => {
+    const { fake, admin } = makeDb([owed('held', { discipline_notice_attempts: 2, discipline_notice_next_attempt_at: new Date(NOW + 10 * MIN).toISOString() })])
+    fake.failCount = true
+    expect(await sweepDisciplineNotices(admin, opts)).toEqual({ scanned: 0, sent: 0, failed: 1, abandoned: 0, waiting: 0 })
   })
 
   // Catches an unreadable outbox reading as "nothing owed": the run must fail, not report green.

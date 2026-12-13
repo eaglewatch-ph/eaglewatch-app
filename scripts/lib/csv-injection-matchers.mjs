@@ -330,14 +330,19 @@ function blockCommentRanges(text) {
  * Is the `.join(',')` at `index` live code? Decided WITHOUT string or regex
  * scanning, fail-closed: it is dead only when its line, up to the join, starts
  * (after whitespace) with `//`, or the join lies inside a `/* … *\/` block that
- * opens at the start of a line. Anything else — JSX prose, a join inside a
- * string, a trailing comment — counts as live, so a wrong guess can only add a
+ * opens at the start of a line AND its own line starts with `*` or `/*`.
+ * Anything else — JSX prose, a join inside a string, a trailing comment — counts as live, so a wrong guess can only add a
  * false positive (fixed with a reasoned per-site `csv-ok:`), never hide a join.
  */
 function joinIsLive(text, index, ranges) {
   const lineStart = text.lastIndexOf('\n', index - 1) + 1
-  if (/^[ \t]*\/\//.test(text.slice(lineStart, index))) return false
-  return !ranges.some(([from, to]) => index >= from && index < to)
+  const before = text.slice(lineStart, index)
+  if (/^[ \t]*\/\//.test(before)) return false
+  // A raw `/*` line can sit inside a multi-line template literal, so being in a
+  // block range is not enough: the join's own line must also look like a comment
+  // line (`*` or `/*` first), else it stays live.
+  const inBlock = ranges.some(([from, to]) => index >= from && index < to)
+  return !(inBlock && /^[ \t]*\/?\*/.test(before))
 }
 
 /**

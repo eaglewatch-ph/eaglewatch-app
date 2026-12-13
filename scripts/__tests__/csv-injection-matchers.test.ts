@@ -398,6 +398,13 @@ export function setKey(ids: string[]) {
     expect(rules('app/x/route.ts', str)).toEqual(['B'])
   })
 
+  it('a /* line inside a multi-line template literal does not mark later joins dead', () => {
+    // Catches: a raw `/* not a comment` line inside a template opening a fake block
+    // range that covers the live row join below it.
+    const src = `const T = 'text/csv'\nexport const NOTE = \`\n/* not a comment\n\`\nexport function rowsToCsv(rows: string[][]) {\n  return rows.map((r) => r.join(',')).join('\\n')\n}\n`
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+  })
+
   it('JSX prose with / or a quote before a live join never hides it', () => {
     // Catches: `in`/`of` or `>` before a `/` opening a fake regex (or a quote a fake
     // string) that blanks the live join after it.

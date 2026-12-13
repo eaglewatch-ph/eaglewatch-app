@@ -59,3 +59,4 @@ full record.
 - 2026-12-13 · #101 · Count a resent inspection as saved only when it is the filer's own · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1291 runs (424 high)
 - 2026-12-13 · #108 · Search boxes keep typed text when the trimmed search comes back · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1301 runs (425 high)
 - 2026-12-13 · #103 · A resent new-employee form lands on the saved record instead of the duplicate warning · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1303 runs (425 high)
+- 2026-12-13 · #109 · AWOL address export: read home addresses only for guards that make it into the file · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1303 runs (425 high)

@@ -51,3 +51,4 @@ full record.
 - 2026-12-12 · #92 · Employees start page and list: say when a read failed, one search box (EWDS E2) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1260 runs (415 high)
 - 2026-12-12 · #94 · Cron health: an unreadable queue no longer sends a false "recovered" alert · risk medium · rounds 3 · arbiter 2 · awaiting-owner-merge · Codex 7d: 1261 runs (415 high)
 - 2026-12-13 · #87 · Spreadsheet downloads leave no empty tab; kiosk lessons show a link when the tab is blocked · risk medium · rounds 3 · arbiter 0 · closed · Codex 7d: 1262 runs (415 high)
+- 2026-12-13 · #98 · Kiosk: a lesson that fails to load shows a try-again message · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1277 runs (420 high)

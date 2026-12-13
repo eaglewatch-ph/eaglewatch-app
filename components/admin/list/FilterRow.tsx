@@ -17,8 +17,9 @@ export function FilterRow({ searchValue, searchPlaceholder, onSearchCommit, sear
   onSearchCommit: (value: string) => void
   /** Filled with a function that drops the search draft and its pending commit; the page calls it when a chip clears the search (#2630). */
   searchResetRef?: MutableRefObject<(() => void) | null>
-  detachmentId: string | null
-  onDetachmentCommit: (id: string | null) => void
+  /** Omit both to leave the detachment picker out (a page whose extra controls already carry one). */
+  detachmentId?: string | null
+  onDetachmentCommit?: (id: string | null) => void
   /** Extra controls (selects, dates). */
   children?: ReactNode
 }) {
@@ -35,13 +36,15 @@ export function FilterRow({ searchValue, searchPlaceholder, onSearchCommit, sear
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(draft) } }}
         className={cn(TAP_MD, 'w-full sm:w-64 [&::-webkit-search-cancel-button]:appearance-none')}
       />
-      <DetachmentPicker
-        key={detachmentId ?? 'empty'}
-        name="detachment_filter"
-        defaultValue={detachmentId ?? ''}
-        placeholder="Detachment"
-        onChange={(d) => onDetachmentCommit(d?.id ?? null)}
-      />
+      {onDetachmentCommit && (
+        <DetachmentPicker
+          key={detachmentId ?? 'empty'}
+          name="detachment_filter"
+          defaultValue={detachmentId ?? ''}
+          placeholder="Detachment"
+          onChange={(d) => onDetachmentCommit(d?.id ?? null)}
+        />
+      )}
       {children}
     </div>
   )

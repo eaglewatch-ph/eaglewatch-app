@@ -6,13 +6,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
-import type { QueuePageConfig } from '@/components/admin/queue-page/types'
 
 const { refresh, safeRefresh, breadcrumb, toastMock, undo, undoWs, noteReached } = vi.hoisted(() => ({
   refresh: vi.fn(), safeRefresh: vi.fn(), breadcrumb: vi.fn(), undo: vi.fn(), undoWs: vi.fn(), noteReached: vi.fn(() => false),
   toastMock: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
-const captured: { config: QueuePageConfig<never> | null } = { config: null }
+// The real list renders; only the bulk bar is replaced by a capture of the props the list hands it.
+type BarProps = React.ComponentProps<typeof import('@/components/admin/list/bulk').BulkBar>
+const captured: { bar: BarProps | null } = { bar: null }
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
@@ -23,13 +24,12 @@ vi.mock('sonner', () => ({ toast: toastMock }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: breadcrumb }))
 vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => safeRefresh, noteServerReached: noteReached }))
 vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: vi.fn(), hrefWith: () => '#' }) }))
-vi.mock('@/components/admin/queue-page/QueuePageShell', () => ({
-  default: (p: { config: QueuePageConfig<never> }) => { captured.config = p.config; return null },
+vi.mock('@/components/admin/list/bulk', async (orig) => ({
+  ...(await orig<typeof import('@/components/admin/list/bulk')>()),
+  BulkBar: (p: BarProps) => { captured.bar = p; return null },
 }))
 vi.mock('../EmployeeExpandedPanel', () => ({ default: () => null }))
 vi.mock('../EmployeeSecondaryFilters', () => ({ default: () => null }))
-vi.mock('@/components/dashboard/ListExportMenu', () => ({ ListExportMenu: () => null }))
-vi.mock('../../export-actions', () => ({ exportEmployeeRows: vi.fn() }))
 vi.mock('../bulk-actions', () => ({
   bulkApplyEmployeeMovement: vi.fn(),
   bulkUndoEmployeeMovement: undo, bulkUndoEmployeeMovementWithoutStore: undoWs,
@@ -41,18 +41,17 @@ import { BULK_UNDO_FAILED_MESSAGE } from '@/lib/employees/bulk-movements'
 
 const props = {
   sections: [], perPage: 25, grouped: false, canEdit: true, canFileMovement: true, filter: {}, activeFilters: [], sortRaw: null, cohort: 'guards',
-  tierCounts: [], totalMatching: 2, grandTotal: 2, detachments: [], statuses: [], exportParams: {}, exportFilename: 'x',
-  exportColumns: [], bulkEligibleMatching: 2,
+  tierCounts: [], grandTotal: 2, detachments: [], statuses: [], bulkEligibleMatching: 2,
 }
 
 function runUndo() {
   render(<EmployeesListClient {...(props as unknown as React.ComponentProps<typeof EmployeesListClient>)} />)
-  const onUndo = captured.config?.bulkActions?.onUndo
+  const onUndo = captured.bar?.onUndo
   if (!onUndo) throw new Error('no onUndo')
   return onUndo({ token: 'tok', label: 'x' } as never)
 }
 
-beforeEach(() => { vi.clearAllMocks(); noteReached.mockReturnValue(false); captured.config = null })
+beforeEach(() => { vi.clearAllMocks(); noteReached.mockReturnValue(false); captured.bar = null })
 
 describe('EmployeesListClient bulk undo', () => {
   it('success: ONE safe refresh, no toast, bare refresh x0', async () => {

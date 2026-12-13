@@ -1,55 +1,25 @@
+import type { ReactNode } from 'react'
 import Link from 'next/link'
-import type { ColumnDef, MobileFieldsConfig, StatusTaxonomyEntry } from '@/components/admin/queue-page/types'
-import EmployeeRowActions from './EmployeeRowActions'
+import type { RTColumn } from '@/components/cards/responsive-table'
+import { SortButton } from '@/components/tables/SortableTh'
+import { StatusChip } from '@/components/ui/status-chip'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { RowTick } from '@/components/admin/list/bulk'
+import { Button } from '@/components/ui/button'
+import type { SortState } from '@/lib/queue-page/sort'
+import { EmployeeMainAction, EmployeeMenu } from './EmployeeRowActions'
+import { employeeRegionLabels } from './search-region-labels'
 import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import ArrivalChip from '@/components/arrival-soundoff/ArrivalChip'
-import { EMPLOYEE_TIERS } from '@/lib/employees/tiers'
+import { EMPLOYEE_TIERS, tierForStatus } from '@/lib/employees/tiers'
 import type { EmployeeStatus, EmployeeType } from '@/types/master-lists'
 import { daysToYears } from '@/lib/experience/experience'
 import { OUTSIDE_YEARS_DISPLAY_MIN } from '@/lib/experience/constants'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
-const AVATAR_PALETTES = [
-  { bg: 'bg-blue-100',   text: 'text-blue-700'   },
-  { bg: 'bg-purple-100', text: 'text-purple-700'  },
-  { bg: 'bg-green-100',  text: 'text-green-700'   },
-  { bg: 'bg-orange-100', text: 'text-orange-700'  },
-  { bg: 'bg-rose-100',   text: 'text-rose-700'    },
-  { bg: 'bg-teal-100',   text: 'text-teal-700'    },
-  { bg: 'bg-amber-100',  text: 'text-amber-700'   },
-  { bg: 'bg-indigo-100', text: 'text-indigo-700'  },
-]
-
-function initials(name: string | null): string {
-  if (!name) return '?'
-  const trimmed = name.trim()
-  // Filipino format: "LastName, FirstName MI." → last-name initial + first-name initial
-  const commaIdx = trimmed.indexOf(',')
-  if (commaIdx > 0) {
-    const lastName = trimmed.slice(0, commaIdx).trim()
-    const firstName = trimmed.slice(commaIdx + 1).trim().split(/\s+/)[0] ?? ''
-    if (lastName && firstName) return (lastName[0]! + firstName[0]!).toUpperCase()
-  }
-  const parts = trimmed.split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return '?'
-  if (parts.length === 1) return parts[0][0]!.toUpperCase()
-  return (parts[0][0]! + parts[parts.length - 1][0]!).toUpperCase()
-}
-
-function avatarPalette(name: string | null): { bg: string; text: string } {
-  const code = (name ?? '').charCodeAt(0) || 0
-  return AVATAR_PALETTES[code % AVATAR_PALETTES.length]
-}
-
 export function StatusPill({ status, noticeSequence }: { status: EmployeeStatus; noticeSequence?: number | null }) {
   return <EmployeeStatusPill status={status} noticeSequence={noticeSequence ?? undefined} />
-}
-
-function formatDate(d: string | null): string {
-  if (!d) return '—'
-  // Noon-UTC anchor keeps the calendar day stable in either zone (no #418).
-  return new Date(d + 'T12:00:00Z').toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
 /** Flat serializable row passed Server → Client. */
@@ -85,167 +55,171 @@ export type EmployeeRow = {
   searchMuted?: boolean
 }
 
-/** The guard's detachment, linked to the detachment page when known. Shared by
- *  the desktop column + the mobile card footer so the link stays consistent. */
+/** The guard's detachment, linked to the detachment page when known. */
 function DetachmentCell({ row }: { row: EmployeeRow }) {
-  if (!row.detachment_name) return <span className="text-gray-400">—</span>
-  if (!row.detachment_id) return <span className="text-gray-600">{row.detachment_name}</span>
+  if (!row.detachment_name) return <span className="text-muted-foreground">—</span>
+  if (!row.detachment_id) return <span className="break-words">{row.detachment_name}</span>
   return (
     <Link
       href={`/dashboard/admin/clients/detachments/${row.detachment_id}`}
-      className={cn(TAP_MD, 'inline-flex items-center text-blue-700 hover:text-blue-900 hover:underline')}
+      className={cn(TAP_MD, 'inline-flex items-center break-words text-link hover:underline md:inline')}
     >
       {row.detachment_name}
     </Link>
   )
 }
 
-/** Flat mode → one section ('all'); grouped mode → 4 tier sections (terminal
- *  default-collapsed). The shell renders the server-assigned rows per section. */
-export function buildEmployeeTaxonomy(grouped: boolean): StatusTaxonomyEntry[] {
-  if (!grouped) return [{ id: 'all', label: 'Employees', tone: 'info' }]
-  return EMPLOYEE_TIERS.map((t) => ({
-    id: t.id,
-    label: t.label,
-    tone: t.tone,
-    defaultCollapsed: t.terminal === true,
-    selectable: t.terminal !== true,   // terminal tier rows are never bulk-selectable
-  }))
+/** Flat mode → one section ('all'); grouped mode → the 4 tier sections. Only the ids and titles are used. */
+export function employeeSections(grouped: boolean): { id: string; label: string }[] {
+  if (!grouped) return [{ id: 'all', label: 'Employees' }]
+  return EMPLOYEE_TIERS.map((t) => ({ id: t.id, label: t.label }))
 }
 
-/** EW years primary, "+X out" only when outside years clear the display
- *  floor, "unknown" when the guard has no usable start date, "—" for
- *  non-guards (no experience row at all). Shared by the desktop column and
- *  the mobile card body. */
+/** EW years primary, "+X out" only when outside years clear the display floor, "unknown" when the guard has no usable start date,
+ *  "—" for non-guards (no experience row at all). */
 function ExperienceCell({ row }: { row: EmployeeRow }) {
-  if (row.experienceHasStart === false) return <span className="text-gray-400" title="No usable start date">unknown</span>
-  if (row.experienceEwDays == null) return <span className="text-gray-300">—</span>
+  if (row.experienceHasStart === false) return <span className="text-muted-foreground" title="No usable start date">unknown</span>
+  if (row.experienceEwDays == null) return <span className="text-muted-foreground">—</span>
   const ew = daysToYears(row.experienceEwDays)
   const out = row.experienceOutsideDays ? daysToYears(row.experienceOutsideDays) : 0
   return (
-    <span className="tabular-nums whitespace-nowrap">
+    <span className="whitespace-nowrap tabular-nums">
       {ew.toFixed(1)} yrs
-      {out >= OUTSIDE_YEARS_DISPLAY_MIN && <span className="ml-1 text-xs text-gray-400">+{out.toFixed(1)} out</span>}
+      {out >= OUTSIDE_YEARS_DISPLAY_MIN && <span className="ml-1 text-xs text-muted-foreground">+{out.toFixed(1)} out</span>}
     </span>
   )
 }
 
-type BuildOpts = { canEdit: boolean; canFileMovement: boolean }
+const dateCell = (d: string | null) => (d ? <PhtDate ymd={d} className="whitespace-nowrap" /> : <span className="text-muted-foreground">—</span>)
 
-export function buildEmployeeColumns({ canEdit, canFileMovement }: BuildOpts): ColumnDef<EmployeeRow>[] {
-  const cols: ColumnDef<EmployeeRow>[] = [
-    { id: 'status', label: 'Status', render: (r) => (
-      <span className="inline-flex items-center gap-1.5 flex-wrap">
-        <StatusPill status={r.status} noticeSequence={r.awol_notice_sequence} />
-        <ArrivalChip overlay={r.arrivalOverlay} currentDetachmentId={r.detachment_id} />
-      </span>
-    ) },
+/** The markers that explain why a row matches a facet. Words, not letters: colour never stands alone. */
+function Flags({ row }: { row: EmployeeRow }) {
+  if (!row.is_non_confirming && !row.rehiredAwol && !row.medicalExpired) return null
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      {row.is_non_confirming && <StatusChip tone="warning">Non-Confirming</StatusChip>}
+      {row.rehiredAwol && <StatusChip tone="warning" icon="attention">Rehired after AWOL</StatusChip>}
+      {row.medicalExpired && <StatusChip tone="danger">Medical expired</StatusChip>}
+    </span>
+  )
+}
+
+/** Ranked search only: the "Exact code match" / terminal-divider labels the old list drew as rows of their own. */
+function RegionLabels({ row }: { row: EmployeeRow }) {
+  return (
+    <>
+      {employeeRegionLabels(row).map((l) => (
+        <p key={l.kind} data-search-region={l.kind} className="mb-1 break-words text-xs font-semibold uppercase tracking-wide text-muted-foreground">{l.text}</p>
+      ))}
+    </>
+  )
+}
+
+function PriorCodes({ row }: { row: EmployeeRow }) {
+  if (!row.previous_guard_codes || row.previous_guard_codes.length === 0) return null
+  return <div className="break-words text-xs text-muted-foreground">Prior employment codes: {row.previous_guard_codes.join(', ')}</div>
+}
+
+export const EMPLOYEE_SORT_OPTIONS = [{ key: 'experience', label: 'Experience', kind: 'number' as const }]
+export const detailsId = (id: string) => `employee-details-${id}`
+
+/** The Permanently Inactive tier's rows are never bulk-selectable in the grouped view (a movement cannot apply to them). */
+export const employeeTicks = (r: EmployeeRow, grouped: boolean) => !(grouped && tierForStatus(r.status) === 'perm_inactive')
+
+export type EmployeeColumnOpts = {
+  canEdit: boolean
+  canFileMovement: boolean
+  sort: SortState
+  onSort: (key: string) => void
+  /** Select mode: a tick column on the table, a tick in front of the name on the phone. */
+  bulk: boolean
+  /** Grouped view: the Permanently Inactive section is never bulk-selectable. */
+  grouped: boolean
+  expanded: ReadonlySet<string>
+  onToggle: (id: string) => void
+  /** The row's activity panel: under the row on the table, inside the card's Details on the phone. */
+  panel: (r: EmployeeRow) => ReactNode
+}
+
+export function employeeColumnsFor(o: EmployeeColumnOpts): RTColumn<EmployeeRow>[] {
+  const tick = (r: EmployeeRow) => (employeeTicks(r, o.grouped) ? <RowTick id={r.id} kind={r.status} label={r.full_name ?? 'employee'} /> : null)
+  const sorted = o.sort?.key === 'experience'
+  return [
+    ...(o.bulk ? [{ id: 'select', label: '', cardLabel: '', thClassName: 'w-10', render: tick }] : []),
     {
-      id: 'name',
-      label: 'Guard Name',
-      render: (r) => {
-        const pal = avatarPalette(r.full_name)
-        return (
-          <span className="inline-flex items-center gap-2.5 min-w-0">
-            <span className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold ${pal.bg} ${pal.text}`}>
-              {initials(r.full_name)}
-            </span>
-            <span className="min-w-0">
-              <span className="flex items-center gap-1.5 text-[11px] text-gray-500 font-mono mb-0.5">
-                {r.guard_code ?? '—'}
-                {r.previous_guard_codes && r.previous_guard_codes.length > 0 && (
-                  <span
-                    className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-gray-200 text-[9px] font-bold text-gray-600 cursor-default"
-                    title={`Prior employment codes: ${r.previous_guard_codes.join(', ')}`}
-                  >P</span>
-                )}
-                {r.rehiredAwol && (
-                  <span
-                    className="inline-flex items-center justify-center px-1 h-4 rounded-full bg-amber-100 text-[9px] font-bold text-amber-700 cursor-default"
-                    title="Rehired after permanent AWOL — check the profile's AWOL history"
-                  >AWOL</span>
-                )}
-                {r.medicalExpired && (
-                  <span
-                    className="inline-flex items-center justify-center px-1 h-4 rounded-full bg-red-100 text-[9px] font-bold text-red-700 cursor-default"
-                    title="Annual Physical Exam or Chest X-Ray has expired — open Documents & Expiries on the profile"
-                  >MED</span>
-                )}
-                {r.employee_type && (
-                  <><span className="text-gray-300">·</span>
-                  <span className="px-1.5 py-px bg-gray-100 text-gray-600 rounded text-[10px] font-sans">{r.employee_type}</span></>
-                )}
-              </span>
-              <span className="block">
-                <Link href={`/dashboard/admin/human-resources/employees/${r.id}`}
-                  className={cn(TAP_MD, 'inline-flex items-center text-blue-700 hover:text-blue-900 hover:underline font-medium text-sm')}>
-                  {r.full_name ?? '—'}
-                </Link>
-                {r.is_non_confirming && (
-                  <span className="ml-2 text-xs px-2 py-0.5 bg-yellow-100 text-yellow-800 rounded-full">Non-Confirming</span>
-                )}
-              </span>
-            </span>
+      id: 'name', label: 'Guard Name', card: 'name',
+      tdClassName: 'min-w-[12rem]',
+      render: (r) => (
+        <div>
+          <RegionLabels row={r} />
+          <Link href={`/dashboard/admin/human-resources/employees/${r.id}`} className={cn(TAP_MD, 'inline-flex items-center break-words text-sm font-medium text-link hover:underline md:inline')}>
+            {r.full_name ?? '—'}
+          </Link>
+          <div className="break-words text-xs text-muted-foreground">
+            <span className="font-mono">{r.guard_code ?? '—'}</span>
+            {r.employee_type && <> · {r.employee_type}</>}
+          </div>
+          <PriorCodes row={r} />
+        </div>
+      ),
+      cardRender: (r) => (
+        <div>
+          <RegionLabels row={r} />
+          <span className="inline-flex flex-wrap items-center gap-2">
+            {o.bulk && tick(r)}
+            <Link href={`/dashboard/admin/human-resources/employees/${r.id}`} className={cn(TAP_MD, 'inline-flex items-center text-link hover:underline')}>{r.full_name ?? '—'}</Link>
           </span>
+          <PriorCodes row={r} />
+        </div>
+      ),
+    },
+    { id: 'guard_code', label: 'Guard code', card: 'code', tableHidden: true, render: (r) => r.guard_code ?? '—' },
+    {
+      id: 'status', label: 'Status', card: 'chip',
+      render: (r) => (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <StatusPill status={r.status} noticeSequence={r.awol_notice_sequence} />
+          <ArrivalChip overlay={r.arrivalOverlay} currentDetachmentId={r.detachment_id} />
+        </span>
+      ),
+    },
+    { id: 'flags', label: 'Flags', card: 'chip', hideWhenEmpty: true, render: (r) => <Flags row={r} /> },
+    { id: 'detachment', label: 'Detachment', card: 'fact', render: (r) => <DetachmentCell row={r} /> },
+    { id: 'start_date', label: 'Start Date', render: (r) => dateCell(r.start_date) },
+    { id: 'end_date', label: 'End Date', render: (r) => dateCell(r.end_date) },
+    {
+      id: 'experience', card: 'field', cardLabel: 'Experience', thAriaSort: sorted ? (o.sort!.dir === 'asc' ? 'ascending' : 'descending') : 'none',
+      label: <SortButton label="Experience" active={sorted} dir={sorted ? o.sort!.dir : null} onSort={() => o.onSort('experience')} />,
+      render: (r) => <ExperienceCell row={r} />,
+    },
+    // Desktop: a toggle that opens the row's panel under it. Phone: the panel itself, inside the card's Details (mounted only while open, so it fetches once opened).
+    // `o.panel` returns null outside the phone layout, so the hidden card never holds a second copy of the panel (or its id).
+    {
+      id: 'details', label: 'Details', cardLabel: 'Recent activity',
+      cardRender: (r) => {
+        const panel = o.expanded.has(r.id) ? o.panel(r) : null
+        return panel ? <div id={detailsId(r.id)}>{panel}</div> : null
+      },
+      render: (r) => {
+        const open = o.expanded.has(r.id)
+        return (
+          <Button type="button" variant="ghost" className={TAP_MD} aria-expanded={open} aria-controls={open ? detailsId(r.id) : undefined}
+            aria-label={`${open ? 'Hide' : 'Show'} details for ${r.full_name ?? 'employee'}`} onClick={() => o.onToggle(r.id)}>
+            {open ? 'Hide' : 'Show'}
+          </Button>
         )
       },
     },
-    { id: 'detachment', label: 'Detachment', className: 'text-xs', render: (r) => <DetachmentCell row={r} /> },
-    { id: 'start_date', label: 'Start Date', className: 'text-gray-600 whitespace-nowrap', render: (r) => formatDate(r.start_date) },
-    { id: 'end_date', label: 'End Date', className: 'text-gray-600 whitespace-nowrap', render: (r) => formatDate(r.end_date) },
-    { id: 'experience', label: 'Experience', className: 'text-gray-700',
-      sortable: { key: 'experience', kind: 'number' },
-      render: (r) => <ExperienceCell row={r} /> },
+    {
+      id: 'actions', label: 'Actions', card: 'mainAction', pinEnd: '16rem', align: 'right', thClassName: 'px-2', tdClassName: 'px-2',
+      render: (r) => (
+        <div className="flex items-center justify-end gap-2">
+          <EmployeeMainAction row={r} />
+          <EmployeeMenu row={r} canEdit={o.canEdit} canFileMovement={o.canFileMovement} />
+        </div>
+      ),
+      cardRender: (r) => <EmployeeMainAction row={r} />,
+    },
+    { id: 'menu', label: 'Action menu', card: 'menu', tableHidden: true, render: (r) => <EmployeeMenu row={r} canEdit={o.canEdit} canFileMovement={o.canFileMovement} /> },
   ]
-  cols.push({
-    id: 'actions',
-    label: '',
-    thClassName: 'text-right',
-    className: 'text-right',
-    render: (r) => (
-      <EmployeeRowActions
-        row={r}
-        canEdit={canEdit}
-        canFileMovement={canFileMovement}
-      />
-    ),
-  })
-  return cols
-}
-
-export const employeeMobileFields: MobileFieldsConfig<EmployeeRow> = {
-  primary: (r) => (
-    <Link href={`/dashboard/admin/human-resources/employees/${r.id}`} className={cn(TAP_MD, 'inline-flex items-center font-medium text-blue-700')}>
-      {r.full_name ?? '—'}
-    </Link>
-  ),
-  secondary: (r) => (
-    <span className="text-xs text-gray-500 font-mono">{r.guard_code ?? '—'}</span>
-  ),
-  body: (r) => (
-    <div className="flex flex-wrap items-center gap-2">
-      <StatusPill status={r.status} noticeSequence={r.awol_notice_sequence} />
-      <ArrivalChip overlay={r.arrivalOverlay} currentDetachmentId={r.detachment_id} />
-      {r.is_non_confirming && (
-        <span className="text-[10px] px-2 py-0.5 bg-yellow-100 text-yellow-800 rounded-full">Non-Confirming</span>
-      )}
-      {/* The desktop name column carries AWOL + MED badges; the card view was
-          dropping both, so a phone user filtering on either facet saw rows with
-          no visible reason for matching. Same markers, card-sized. */}
-      {r.rehiredAwol && (
-        <span
-          className="text-[10px] px-2 py-0.5 bg-amber-100 text-amber-700 rounded-full font-medium"
-          title="Rehired after permanent AWOL — check the profile's AWOL history"
-        >AWOL</span>
-      )}
-      {r.medicalExpired && (
-        <span
-          className="text-[10px] px-2 py-0.5 bg-red-100 text-red-700 rounded-full font-medium"
-          title="Annual Physical Exam or Chest X-Ray has expired"
-        >Medical expired</span>
-      )}
-      <span className="text-xs text-gray-500"><ExperienceCell row={r} /></span>
-    </div>
-  ),
-  footer: (r) => <DetachmentCell row={r} />,
 }

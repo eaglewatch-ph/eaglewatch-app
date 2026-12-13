@@ -44,6 +44,8 @@ vi.mock('@/lib/awol/rehire-flag', () => ({
 }))
 vi.mock('@/lib/medical/expiry-flag', () => ({ listExpiredMedicalIds: async () => new Set(db.ids) }))
 vi.mock('../EmployeesNewItemsBanner', () => ({ EmployeesNewItemsBanner: () => null }))
+vi.mock('../EmployeesHeadingActions', () => ({ EmployeeAddButton: () => null, EmployeeExportButton: () => null, EmployeeDashboardLink: () => null }))
+vi.mock('@/components/ui/load-failed-alert', () => ({ LoadFailedAlert: () => null }))
 vi.mock('../EmployeesListClient', () => ({
   default: (props: Record<string, unknown>) => { db.clientProps = props; return null },
 }))
@@ -54,7 +56,6 @@ const render = async (params: Record<string, string>) => {
   renderToStaticMarkup(await Page({ searchParams: Promise.resolve(params) }))
   return db.clientProps as {
     sections: { loadFailed?: boolean; rows: unknown[]; totalRows: number }[]
-    totalMatching: number
     bulkEligibleMatching: number | null
   }
 }
@@ -71,7 +72,6 @@ describe('Employees list: cohort facet spanning several employee chunks', () => 
   it('allow: every chunk read fine, so the full cohort is listed and the bulk count is a number', async () => {
     const p = await render({ rehiredAwol: '1', group: 'tier', pageSize: '100' })
     expect(p.sections.some((s) => s.loadFailed)).toBe(false)
-    expect(p.totalMatching).toBe(IN_CHUNK_SIZE + 5)
     expect(p.bulkEligibleMatching).toBe(IN_CHUNK_SIZE + 5)
   })
 
@@ -88,7 +88,6 @@ describe('Employees list: cohort facet spanning several employee chunks', () => 
       const p = await render(params)
       expect(p.sections.length).toBeGreaterThan(0)
       expect(p.sections.every((s) => s.loadFailed && s.rows.length === 0 && s.totalRows === 0)).toBe(true)
-      expect(p.totalMatching).toBe(0)
       expect(p.bulkEligibleMatching).toBeNull()
     }
   })

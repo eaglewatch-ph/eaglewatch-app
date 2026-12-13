@@ -783,6 +783,9 @@ export default function IncidentDashboard({ allRecords, totalIncidentCount, isEl
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [recipientPreview, setRecipientPreview] = useState<BulkRecipientPreview>({ status: 'idle' })
   const [emailPreviewOpen, setEmailPreviewOpen] = useState(false)
+  // Row-level "Preview email" (admins): the incident whose email is being previewed with the saved recipient list.
+  const [rowPreviewId, setRowPreviewId] = useState<string | null>(null)
+  const closeRowPreview = useCallback(() => setRowPreviewId(null), [])
   const [exporting, setExporting] = useState(false)
 
   // Reassign dialog state — null = closed, {ids} = open
@@ -1411,6 +1414,7 @@ export default function IncidentDashboard({ allRecords, totalIncidentCount, isEl
           onView={(id) => setViewState({ id, orderedIds: activeDisplay })}
           onOrderChange={setActiveOrder}
           liveShareIds={liveShareSet}
+          onPreview={isAdmin ? setRowPreviewId : undefined}
           canEdit={canEditRow}
           cardCols={cardCols}
           viewerId={userId}
@@ -1475,6 +1479,7 @@ export default function IncidentDashboard({ allRecords, totalIncidentCount, isEl
             onView={(id) => setViewState({ id, orderedIds: reviewDisplay })}
             onOrderChange={setReviewOrder}
             liveShareIds={liveShareSet}
+            onPreview={isAdmin ? setRowPreviewId : undefined}
             canEdit={canEditRow}
             cardCols={cardCols}
             viewerId={userId}
@@ -1545,6 +1550,7 @@ export default function IncidentDashboard({ allRecords, totalIncidentCount, isEl
             onView={(id) => setViewState({ id, orderedIds: sentDisplay })}
             onOrderChange={setSentOrder}
             liveShareIds={liveShareSet}
+            onPreview={isAdmin ? setRowPreviewId : undefined}
             canEdit={canEditRow}
             cardCols={cardCols}
             viewerId={userId}
@@ -1640,6 +1646,18 @@ export default function IncidentDashboard({ allRecords, totalIncidentCount, isEl
           selectionNote={bulkModal.ids.length > 1
             ? `Showing 1 of the ${bulkModal.ids.length} selected incidents. Each one is sent as its own email, and the recipients differ per incident — the folded list is in the dialog behind this one.`
             : undefined}
+        />
+      )}
+
+      {rowPreviewId && (
+        <CiEmailPreviewDialog
+          open
+          onClose={closeRowPreview}
+          incidentId={rowPreviewId}
+          toRaw={notificationEmails}
+          ccRaw={notificationCc}
+          bccRaw={notificationBcc}
+          groups={recipientPrefs}
         />
       )}
 

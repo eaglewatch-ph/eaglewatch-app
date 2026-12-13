@@ -7,6 +7,7 @@ import CriticalIncidentDetail from './CriticalIncidentDetail'
 import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import { getIncidentAutoRecipients } from '../actions'
 import { getAssignableUsers, getUirsBeforeIncident } from '../assign-actions'
+import { getCiNudgeStatus } from '../nudge-actions'
 import { resolveCiRecipients } from '@/lib/detachments/ci-recipients'
 import { normalizeRecipientPrefs } from '@/lib/reports/incident-recipients'
 import type { SaCriticalIncident } from '@/types/reports'
@@ -45,7 +46,7 @@ export default async function SACriticalIncidentDetailPage({
   if (!isElevated && !roles.includes('sa')) redirect('/dashboard')
 
   const adminSb = createAdminClient()
-  const [{ data }, { data: notifData }, { data: liveTok }, assignableUsers, uirsBefore, showSaCoaching] = await Promise.all([
+  const [{ data }, { data: notifData }, { data: liveTok }, assignableUsers, uirsBefore, showSaCoaching, nudgeStatus] = await Promise.all([
     supabase
       .from('sa_critical_incidents')
       .select('*, detachments(name, client_id, client_email_recipients, clients(client_email_recipients)), security_assistants:employees(full_name), owner:profiles!assigned_to(full_name)')
@@ -75,6 +76,8 @@ export default async function SACriticalIncidentDetailPage({
     // The header's "Coaching →" link: the CI rates / coaching audience (switch + rates scope). Started with the loads above
     // so it never serialises the page; never rejects. A hint — the coaching page and its action keep their own gates.
     ciRatesAudience(),
+    // "Nudged 3h ago" chip: the latest Nudge owner reminder (admins only, null for everyone else). Never rejects.
+    isAdminRole(roles) ? getCiNudgeStatus(id) : Promise.resolve(null),
   ])
   const shareLinkLive = !!liveTok
 
@@ -186,6 +189,7 @@ export default async function SACriticalIncidentDetailPage({
             nowMs={getRequestNow()}
             aiReviewHint={aiReviewHint}
             showSaCoaching={showSaCoaching}
+            nudgeStatus={nudgeStatus}
           />
         </NarrativeHistoryProvider>
       </ReportTextProvider>

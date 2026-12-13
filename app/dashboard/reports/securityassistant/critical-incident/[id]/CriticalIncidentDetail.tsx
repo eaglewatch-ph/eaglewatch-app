@@ -39,6 +39,9 @@ import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { CiShareLinkDialog } from '../CiShareLinkDialog'
 import { CiLiveLinkChip } from '../CiLiveLinkChip'
+import { CiNudgeButton } from '../CiNudgeButton'
+import type { CiNudgeStatus } from '../nudge-actions'
+import CiPreviewEmailButton from '@/components/reports/CiPreviewEmailButton'
 import { DeliveryBadge, type DeliveryInfo } from '../DeliveryBadge'
 import { isoToPhtLocal } from '@/lib/datetime/pht'
 import { TAP_ALWAYS, TAP_MD, TAP_SELECT_ALWAYS } from '@/lib/ui/tap-target'
@@ -124,6 +127,8 @@ interface Props {
   aiReviewHint?: boolean
   /** Server hint (ciRatesAudience): show the header's "Coaching →" link to this SA's CI coaching page. */
   showSaCoaching?: boolean
+  /** The latest "Nudge owner" reminder on this incident (admins only), read by the page for the "Nudged Xh ago" chip. */
+  nudgeStatus?: CiNudgeStatus
 }
 
 const inputCls = `w-full border border-gray-300 rounded-lg px-3 py-2.5 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white ${TAP_ALWAYS}`
@@ -210,7 +215,7 @@ function RiskBadge({ category }: { category: RiskCategory }) {
 }
 
 export default function CriticalIncidentDetail({
-  incident, photoUrls, videoUrls, cctvFormUrl, canEdit, initialEditing, canResolve, isAdmin, isSa, isSuperAdmin, notificationEmails, notificationCc, notificationBcc, alwaysToRecipients, clientRecipients, autoRecipientData, recipientPrefs, recipientFixLinks, lastEmailedByName, lastEmailError, userId, shareLinkLive = false, assignableUsers, uirsBefore, nowMs, aiReviewHint = false, showSaCoaching = false,
+  incident, photoUrls, videoUrls, cctvFormUrl, canEdit, initialEditing, canResolve, isAdmin, isSa, isSuperAdmin, notificationEmails, notificationCc, notificationBcc, alwaysToRecipients, clientRecipients, autoRecipientData, recipientPrefs, recipientFixLinks, lastEmailedByName, lastEmailError, userId, shareLinkLive = false, assignableUsers, uirsBefore, nowMs, aiReviewHint = false, showSaCoaching = false, nudgeStatus = null,
 }: Props) {
   const [isEditing, setIsEditing] = useState(!!initialEditing)
   const [shareOpen, setShareOpen] = useState(false)
@@ -499,6 +504,19 @@ export default function CriticalIncidentDetail({
               >
                 Shared: {SHARED_AUDIENCE_LABELS[sharedAudience]}
               </span>
+            )}
+            {isAdmin && !isEditing && (
+              <CiPreviewEmailButton
+                incidentId={incident.id}
+                toRaw={notificationEmails}
+                ccRaw={notificationCc}
+                bccRaw={notificationBcc}
+                groups={recipientPrefs}
+                className={`px-3 py-1.5 border-gray-300 font-medium rounded-lg transition-colors ${TAP_ALWAYS}`}
+              />
+            )}
+            {isAdmin && !isEditing && incident.status === 'unresolved' && (
+              <CiNudgeButton incidentId={incident.id} initialStatus={nudgeStatus} />
             )}
             {!isEditing && (
               <>

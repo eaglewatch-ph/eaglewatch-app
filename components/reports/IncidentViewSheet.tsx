@@ -17,6 +17,7 @@ import ReportStatusBadge from '@/components/reports/ReportStatusBadge'
 import StatusActions from '@/components/reports/StatusActions'
 import { useCiPendingCount } from '@/components/reports/ai-grammar/useCiPendingCount'
 import ResendEmailForm from '@/components/reports/ResendEmailForm'
+import CiPreviewEmailButton from '@/components/reports/CiPreviewEmailButton'
 import { createClient } from '@/lib/supabase/client'
 import { buildIncidentSummaryText } from '@/lib/reports/incident-summary'
 import { incidentShareUrl } from '@/lib/reports/incident-deeplink'
@@ -35,6 +36,7 @@ import {
 import type { IncidentRow } from './IncidentTable'
 import { CiShareLinkDialog } from '@/app/dashboard/reports/securityassistant/critical-incident/CiShareLinkDialog'
 import { CiLiveLinkChip } from '@/app/dashboard/reports/securityassistant/critical-incident/CiLiveLinkChip'
+import { CiNudgeButton } from '@/app/dashboard/reports/securityassistant/critical-incident/CiNudgeButton'
 import { DeliveryBadge, type DeliveryInfo } from '@/app/dashboard/reports/securityassistant/critical-incident/DeliveryBadge'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -425,6 +427,15 @@ function IncidentSheetBody({
             title="Next incident (→)" aria-keyshortcuts="ArrowRight"
             className={`px-2 py-1 text-xs rounded-md border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed ${TAP_MD}`}>Next →</button>
           <div className="ml-auto flex items-center gap-2">
+            {isAdmin && (
+              <CiPreviewEmailButton
+                incidentId={row.id}
+                toRaw={notificationEmails}
+                ccRaw={notificationCc}
+                bccRaw={notificationBcc}
+                groups={recipientPrefs}
+              />
+            )}
             <button type="button" onClick={handleCopyLink}
               title="Copy a shareable link to this incident"
               className={`px-2 py-1 text-xs rounded-md border border-gray-200 text-gray-600 hover:bg-gray-50 ${TAP_MD}`}>Copy link</button>
@@ -435,6 +446,7 @@ function IncidentSheetBody({
       </SheetHeader>
 
       <div className="px-4 pb-4 space-y-4">
+        {isAdmin && row.status === 'unresolved' && <CiNudgeButton incidentId={row.id} />}
         {loading && <p className="text-sm text-gray-500 py-6">Loading…</p>}
         {error && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">{error}</p>}
         {data && (

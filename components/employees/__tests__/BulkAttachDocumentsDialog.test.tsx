@@ -397,4 +397,25 @@ describe('BulkAttachDocumentsDialog — every row pins its version when queued',
     expect(upsert).not.toHaveBeenCalled()
     expect(upload).not.toHaveBeenCalled()
   })
+
+  it('a record that arrives in props while a batch runs is pinned with its real generation when a row is queued for it afterwards (never a null, unchecked one)', async () => {
+    setup()
+    const created: DocumentRecord = { ...EXISTING, id: 'rec-2', document_type_id: 't2', generation: 'g9', file_path: 'other/scan.pdf' }
+    const ui = (records: DocumentRecord[]) => <BulkAttachDocumentsDialog employeeId="emp-1" documentTypes={TYPES} records={records} open onOpenChange={() => {}} />
+    const { rerender } = render(ui([{ ...EXISTING, generation: 'g1' }]))
+    await addAndAssign(['a.pdf'], ['t1'])
+    let finish!: (v: unknown) => void
+    attach.mockReturnValueOnce(new Promise((r) => { finish = r }))
+    fireEvent.click(screen.getByRole('button', { name: 'Upload 1' }))
+    await waitFor(() => expect(attach).toHaveBeenCalledTimes(1))
+    // Another administrator creates the t2 record; the page refresh delivers it while the batch is still running.
+    rerender(ui([{ ...EXISTING, generation: 'g1' }, created]))
+    finish({ ok: true })
+    await waitFor(() => expect(within(rowOf('a.pdf')).getByText('Attached')).toBeInTheDocument())
+    await addAndAssign(['b.pdf'], ['t2'])
+    fireEvent.click(screen.getByRole('button', { name: 'Upload 1' }))
+    await waitFor(() => expect(attach).toHaveBeenCalledTimes(2))
+    expect(attach.mock.calls[1][0]).toMatchObject({ id: 'rec-2', expectedGeneration: 'g9' })
+  })
 })
+

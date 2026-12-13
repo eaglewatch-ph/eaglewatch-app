@@ -153,15 +153,18 @@ export function BulkAttachDocumentsDialog(props: {
       filings: new Map(props.records.map((r) => [r.id, r.filing_id ?? null])),
       license: licenseExpiry === undefined ? null : { expiry: licenseExpiry, generation: licenseGeneration ?? null },
     })
-    // Frozen on open / when the records are refreshed after a batch; `running` only gates it.
+    // Frozen on open / when the records are refreshed after a batch; `running` gates it, and its end re-freezes what arrived meanwhile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, props.records, licenseExpiry, licenseGeneration])
+  }, [open, running, props.records, licenseExpiry, licenseGeneration])
 
   // The filing and document version a row is queued for, read once from what the user was shown (no record yet = null). Every row pins, not only
   // letters: a Retry after a refresh (another admin changed the record) must send the version the user chose, so the server refuses it as stale.
   const pinFiling = (typeId: string): Pick<Row, 'filingId' | 'generation' | 'recordId' | 'license'> => {
-    const rec = recordByTypeId.get(typeId)
-    return { filingId: rec ? (shown.filings.get(rec.id) ?? null) : null, generation: rec ? (shown.generations.get(rec.id) ?? null) : null, recordId: rec?.id ?? null, license: shown.license }
+    const live = recordByTypeId.get(typeId)
+    // A record the user was not SHOWN yet (it arrived in props while a batch ran) has no version to pin: its row reads stale
+    // (an id no record has), never a null generation, which the server takes as "no check".
+    const rec = live && shown.generations.has(live.id) ? live : undefined
+    return { filingId: rec ? (shown.filings.get(rec.id) ?? null) : null, generation: rec ? (shown.generations.get(rec.id) ?? null) : null, recordId: live ? (rec ? rec.id : '') : null, license: shown.license }
   }
 
   const patch = (key: string, p: Partial<Row>) =>

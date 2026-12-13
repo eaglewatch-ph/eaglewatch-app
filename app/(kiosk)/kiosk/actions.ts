@@ -198,11 +198,13 @@ export async function kioskSubmitExam(
   const elapsed = Math.max(0, Math.round((Date.now() - new Date(attempt.started_at).getTime()) / 1000))
   const timeTaken = typeof timeTakenSeconds === 'number' && timeTakenSeconds >= 0
     ? Math.min(Math.round(timeTakenSeconds), elapsed + 5) : elapsed
-  const { error: upErr } = await admin.from('training_exam_attempts').update({
+  const { data: updated, error: upErr } = await admin.from('training_exam_attempts').update({
     answers: cleanAnswers, score_pct: result.scorePct, passed: result.passed,
     submitted_at: new Date().toISOString(), time_taken_seconds: timeTaken,
-  }).eq('id', attemptId).is('submitted_at', null)
+  }).eq('id', attemptId).is('submitted_at', null).select('id')
   if (upErr) return { ok: false, error: upErr.message }
+  // A concurrent submit won the race: zero rows matched, so do not re-count or re-flip enrollment.
+  if (!updated || updated.length === 0) return { ok: false, error: 'This attempt was already submitted.' }
   if (result.passed) {
     const curriculumId = await curriculumIdForModule(admin, exam.module_id)
     if (curriculumId) await recomputeAndFlipEnrollment(admin, session.employee_id, curriculumId).catch(() => {})

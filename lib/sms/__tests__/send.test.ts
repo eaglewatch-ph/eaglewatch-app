@@ -58,6 +58,16 @@ describe('sendSms delivery classification', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('down', { status: 503 })))
     expect(await send()).toMatchObject({ ok: false, delivery: 'unknown' })
   })
+  // Failure caught (#148 review): a 3xx was filed as a definite refusal, and a 400 whose body stream broke fell to the
+  // catch and was filed as unknown (claim kept forever for a lead the provider refused).
+  it('a 302 is unknown, and a 400 whose body cannot be read is still not_sent', async () => {
+    live(); vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 302 })))
+    expect(await send()).toMatchObject({ ok: false, delivery: 'unknown' })
+    const broken = { ok: false, status: 400, text: () => Promise.reject(new Error('socket closed')) }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(broken))
+    expect(await send()).toMatchObject({ ok: false, delivery: 'not_sent' })
+  })
   it('disabled and unconfigured are not_sent', async () => {
     expect(await send()).toMatchObject({ ok: false, delivery: 'not_sent' })
     settings.sms_enabled = 'true'

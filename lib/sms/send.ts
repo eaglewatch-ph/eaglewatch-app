@@ -52,9 +52,12 @@ export async function sendSms(args: { to: string; body: string }): Promise<SendS
       body: JSON.stringify({ apikey: apiKey, sendername: sender, number: args.to, message: args.body }),
     })
     if (!res.ok) {
-      const t = await res.text()
+      // Classify from the status first: only a 4xx is a definite refusal (a 3xx or 5xx proves nothing), and a
+      // body that cannot be read must not change that.
+      const delivery: SmsDelivery = res.status >= 400 && res.status < 500 ? 'not_sent' : 'unknown'
+      const t = await res.text().catch(() => '')
       console.error('[sms] Semaphore error', res.status, t)
-      return { ok: false, error: `Semaphore ${res.status}: ${t.slice(0, 160)}`, delivery: res.status >= 500 ? 'unknown' : 'not_sent' }
+      return { ok: false, error: `Semaphore ${res.status}: ${t.slice(0, 160)}`, delivery }
     }
     return { ok: true }
   } catch (e) {

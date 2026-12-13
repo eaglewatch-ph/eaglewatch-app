@@ -193,7 +193,7 @@ function topLevelSpan(src, name) {
 
 /** Copy of `text` with string literals (', ", `) and comments (// and /* *​/)
  *  blanked to spaces, so a name that only appears inside one is not read as
- *  code. Length and newlines are kept. Template `${}` bodies are blanked too
+ *  code. Length and newlines are kept; text it cannot tokenise is returned raw. Template `${}` bodies are blanked too
  *  (a call hidden there is not followed). */
 function blankStringsAndComments(text) {
   let out = ''
@@ -203,6 +203,9 @@ function blankStringsAndComments(text) {
     if (quote) {
       if (c === '\\' && i + 1 < text.length) { out += ' ' + (text[i + 1] === '\n' ? '\n' : ' '); i++; continue }
       if (c === quote) { quote = null; out += c; continue }
+      // A ' or " string cannot span a newline: reaching one means a regex literal (or similar) desynced the quote
+      // state, so fail closed and read the raw text rather than a wrongly blanked copy.
+      if (c === '\n' && quote !== '`') return text
       out += c === '\n' ? '\n' : ' '
       continue
     }
@@ -224,11 +227,11 @@ function blankStringsAndComments(text) {
   return out
 }
 
-/** True when `code` (already blanked) uses `name` as a definer: a call
- *  `name(` or an alias reference `= name` ending the statement. */
+/** True when `code` (already blanked) references `name` as code: any use that is
+ *  not a property access (`x.name`) or part of a longer identifier — a call, a
+ *  `.call`/`.apply`, a generic or optional call, an alias, a value passed on. */
 function usesAsCode(code, name) {
-  return new RegExp(`\\b${name}\\s*\\(`).test(code)
-    || new RegExp(`=\\s*${name}\\s*(?:;|$)`, 'm').test(code)
+  return new RegExp(`(?<![\\w$.])${name}(?![\\w$])`).test(code)
 }
 
 /** Resolve the names that behave like `defineHeartbeatCron` / `definePgCron`

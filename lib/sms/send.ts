@@ -60,6 +60,6 @@ export async function sendSms(args: { to: string; body: string }): Promise<SendS
   } catch (e) {
     const delivery = smsFailureDelivery(e)
     console.error('[sms] fetch failed', { error: e, delivery })
-    return { ok: false, error: (e as Error).message, delivery }
+    return { ok: false, error: 'SMS request failed before a provider reply', delivery }
   }
 }

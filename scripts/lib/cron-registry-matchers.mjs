@@ -191,6 +191,46 @@ function topLevelSpan(src, name) {
   return lines.slice(start, end).join('\n')
 }
 
+/** Copy of `text` with string literals (', ", `) and comments (// and /* *​/)
+ *  blanked to spaces, so a name that only appears inside one is not read as
+ *  code. Length and newlines are kept. Template `${}` bodies are blanked too
+ *  (a call hidden there is not followed). */
+function blankStringsAndComments(text) {
+  let out = ''
+  let quote = null
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quote) {
+      if (c === '\\' && i + 1 < text.length) { out += ' ' + (text[i + 1] === '\n' ? '\n' : ' '); i++; continue }
+      if (c === quote) { quote = null; out += c; continue }
+      out += c === '\n' ? '\n' : ' '
+      continue
+    }
+    if (c === '"' || c === "'" || c === '`') { quote = c; out += c; continue }
+    if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') { out += ' '; i++ }
+      i--
+      continue
+    }
+    if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2)
+      const stop = end === -1 ? text.length : end + 2
+      for (; i < stop; i++) out += text[i] === '\n' ? '\n' : ' '
+      i--
+      continue
+    }
+    out += c
+  }
+  return out
+}
+
+/** True when `code` (already blanked) uses `name` as a definer: a call
+ *  `name(` or an alias reference `= name` ending the statement. */
+function usesAsCode(code, name) {
+  return new RegExp(`\\b${name}\\s*\\(`).test(code)
+    || new RegExp(`=\\s*${name}\\s*(?:;|$)`, 'm').test(code)
+}
+
 /** Resolve the names that behave like `defineHeartbeatCron` / `definePgCron`
  *  in this file, to a fixpoint:
  *    - an alias   `const def = definePgCron`            (not a call)
@@ -221,8 +261,9 @@ export function resolveDefiners(src) {
       const isFn = new RegExp(`^(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b`, 'm').test(span)
         || new RegExp(`^(?:export\\s+)?const\\s+${name}\\s*(?::[^=]+)?=\\s*(?:async\\s*)?(?:\\([^)]*\\)|\\w+)\\s*(?::[^=]+)?=>`, 'm').test(span)
       if (!isFn) continue
+      const code = blankStringsAndComments(span)
       for (const [d, mode] of [...definers]) {
-        if (new RegExp(`\\b${d}\\s*\\(`).test(span)) {
+        if (new RegExp(`\\b${d}\\s*\\(`).test(code)) {
           definers.set(name, mode)
           changed = true
           break
@@ -246,8 +287,9 @@ function definerChainSpans(src, definer, definers) {
     const span = topLevelSpan(src, name)
     if (!span) return null
     spans.push(span)
+    const code = blankStringsAndComments(span)
     for (const d of definers.keys()) {
-      if (seen.has(d) || !new RegExp(`\\b${d}\\b`).test(span)) continue
+      if (seen.has(d) || !usesAsCode(code, d)) continue
       seen.add(d)
       if (!BASE_DEFINERS[d]) queue.push(d)
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, act, cleanup, waitFor } from '@testing-library/react'
+import { render, act, cleanup, waitFor, fireEvent } from '@testing-library/react'
 
 // updateIncidentStatus no longer revalidatePath()s, so the sheet's router.refresh() is the
 // ONLY repaint. The wrapper feeds useActionState, so a rejected call must come back as an
@@ -23,7 +23,8 @@ vi.mock('sonner', () => ({ toast }))
 vi.mock('@/components/shortcuts/ShortcutsContext', () => ({ useShortcutSection: () => {} }))
 vi.mock('@/components/ui/sheet', () => ({
   Sheet: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  SheetContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  // Like the real SheetContent (Radix): an open role="dialog" marked data-slot="sheet-content".
+  SheetContent: ({ children }: { children: React.ReactNode }) => <div role="dialog" data-state="open" data-slot="sheet-content">{children}</div>,
   SheetHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SheetTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SheetDescription: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -148,3 +149,31 @@ describe('IncidentViewSheet status wrapper (StatusActions action)', () => {
 })
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetSafeRefresh() })
+
+// ArrowLeft/Right step the sheet to the neighbouring incident. A dialog opened OVER the sheet
+// (email preview, also opened from the inline resend form; status confirm; share link) must suspend that: stepping unmounts the dialog
+// and loses the half-finished action. The sheet itself being an open dialog must NOT suspend it.
+describe('IncidentViewSheet arrow navigation vs nested dialogs', () => {
+  afterEach(() => { document.querySelectorAll('[data-test-nested]').forEach((n) => n.remove()) })
+
+  it('sheet open alone: ArrowRight / ArrowLeft step to the next / previous incident (a fix must not just disable navigation)', async () => {
+    const { onNavigate } = await mount()
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(onNavigate).toHaveBeenLastCalledWith('i2')
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    expect(onNavigate).toHaveBeenLastCalledWith('i0')
+  })
+
+  it.each([
+    ['a hand-rolled aria-modal dialog (email preview / status confirm)', '<div role="dialog" aria-modal="true"></div>'],
+    ['an open Radix dialog (share link)', '<div role="dialog" data-state="open"></div>'],
+  ])('%s over the sheet: arrow keys do NOT step to another incident (it would unmount the dialog)', async (_n, html) => {
+    const { onNavigate } = await mount()
+    const host = document.body.appendChild(document.createElement('div'))
+    host.setAttribute('data-test-nested', '')
+    host.innerHTML = html
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    expect(onNavigate).not.toHaveBeenCalled()
+  })
+})

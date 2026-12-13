@@ -26,6 +26,10 @@ export type ShortcutGuardOptions = {
    *  dialog / alertdialog (default true). Pass false for a surface that itself
    *  lives inside a dialog (e.g. a sheet) or whose own overlay is the modal. */
   ignoreModals?: boolean
+  /** With `ignoreModals`: an open modal matching this selector is the surface's
+   *  OWN dialog (a sheet's content) and does not block; any other open modal
+   *  (a dialog opened over it) still does. */
+  ownModalSelector?: string
   /** Ignore a key something else already handled (default true). */
   ignoreDefaultPrevented?: boolean
 }
@@ -44,13 +48,17 @@ export function shouldIgnoreShortcutKey(
   e: KeyboardEvent | React.KeyboardEvent,
   opts: ShortcutGuardOptions = {},
 ): boolean {
-  const { blockShift = false, ignoreMenus = true, ignoreModals = true, ignoreDefaultPrevented = true } = opts
+  const { blockShift = false, ignoreMenus = true, ignoreModals = true, ignoreDefaultPrevented = true, ownModalSelector } = opts
   if (e.metaKey || e.ctrlKey || e.altKey) return true
   if (blockShift && e.shiftKey) return true
   if (ignoreDefaultPrevented && e.defaultPrevented) return true
   if (isTypingTarget(e.target)) return true
   if (ignoreMenus && (e.target as Element | null)?.closest?.('[role="menu"]')) return true
-  if (ignoreModals && typeof document !== 'undefined' && document.querySelector(OPEN_MODAL_SELECTOR)) return true
+  if (ignoreModals && typeof document !== 'undefined') {
+    for (const m of document.querySelectorAll(OPEN_MODAL_SELECTOR)) {
+      if (!ownModalSelector || !m.matches(ownModalSelector)) return true
+    }
+  }
   return false
 }
 

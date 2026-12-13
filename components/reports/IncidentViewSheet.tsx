@@ -258,11 +258,13 @@ function IncidentSheetBody({
   // Arrow keys step through the section snapshot (← prev / → next). Arrows are not
   // character keys, so they work with single-key shortcuts off. Ignore modifier
   // combos (Shift included) and keystrokes aimed at a form field. This surface IS
-  // a dialog, so the open-modal check stays off, as does menu / already-handled.
+  // a dialog, so its own SheetContent is exempt from the open-modal check, but a
+  // dialog opened OVER it (email preview, also opened from the inline resend form; status confirm; share link) suspends
+  // stepping: moving would unmount that dialog. Menu / already-handled stay off.
   // The body is re-keyed by row.id, so prevId/nextId stay fresh.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (shouldIgnoreShortcutKey(e, { blockShift: true, ignoreMenus: false, ignoreModals: false, ignoreDefaultPrevented: false })) return
+      if (shouldIgnoreShortcutKey(e, { blockShift: true, ignoreMenus: false, ownModalSelector: '[data-slot="sheet-content"]', ignoreDefaultPrevented: false })) return
       if (e.key === 'ArrowLeft' && prevId) { e.preventDefault(); onNavigate(prevId) }
       else if (e.key === 'ArrowRight' && nextId) { e.preventDefault(); onNavigate(nextId) }
     }

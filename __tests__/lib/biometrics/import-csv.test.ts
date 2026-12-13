@@ -335,7 +335,7 @@ const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationsh
 const SHEET_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 function workbookZip(sheetData: string, workbookPr = '', styles?: string): Uint8Array {
   return zipOf({
-    ...(styles === undefined ? {} : { 'xl/styles.xml': `<?xml version="1.0"?><styleSheet xmlns="${SHEET_NS}">${styles}</styleSheet>` }),
+    ...(styles === undefined ? {} : { 'xl/styles.xml': `<?xml version="1.0"?>${styles.startsWith('<styleSheet') ? styles : `<styleSheet xmlns="${SHEET_NS}">${styles}</styleSheet>`}` }),
     'xl/workbook.xml': `<?xml version="1.0"?><workbook xmlns="${SHEET_NS}" xmlns:r="${REL_NS}">${workbookPr}<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL_NS}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
     'xl/worksheets/sheet1.xml': `<?xml version="1.0"?><worksheet xmlns="${SHEET_NS}"><sheetData>${sheetData}</sheetData></worksheet>`,
@@ -529,8 +529,13 @@ describe('readXlsxRows shownText: number formats resolved from styles.xml', () =
   })
 
   it('a styles part that ends inside <cellXfs> (cut short, no closing tag) is refused (null), not read as the partial list it holds', () => {
-    const cut = readXlsxRows(Buffer.from(workbookZip(sheet(1), '', `${ZEROS}<cellXfs count="2">${xf('0')}${xf('164')}`)), limits).shownText(1, 0)
+    const cut = readXlsxRows(Buffer.from(workbookZip(sheet(1), '', `<styleSheet xmlns="${SHEET_NS}">${ZEROS}<cellXfs count="2">${xf('0')}${xf('164')}`)), limits).shownText(1, 0)
     expect(cut).toBeNull()
   })
-})
 
+  it('a styles part cut short BEFORE <cellXfs> (no root close) is refused (null), not read as an empty list (General)', () => {
+    const cut = `<styleSheet xmlns="${SHEET_NS}">${ZEROS}<fonts>`
+    expect(readXlsxRows(Buffer.from(workbookZip(sheet(), '', cut)), limits).shownText(1, 0)).toBeNull()
+    expect(readXlsxRows(Buffer.from(workbookZip(sheet(1), '', cut)), limits).shownText(1, 0)).toBeNull()
+  })
+})

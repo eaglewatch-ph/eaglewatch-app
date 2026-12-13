@@ -188,7 +188,7 @@ export default function BulkActionBar({
         {/* Locked while a batched run reports progress: clearing mid-run would unmount the
             bar and orphan the final result / "Approved X of N before: …" error. */}
         {hasSelection && (
-          <button type="button" onClick={onClear} disabled={!!progress} className={`text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center ${TAP_MD}`}>Clear</button>
+          <button type="button" onClick={() => { setErr(null); onClear() }} disabled={!!progress} className={`text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center ${TAP_MD}`}>Clear</button>
         )}
         {err && <span role="alert" className="text-xs text-red-600">{err}</span>}
         {/* No selection left to Clear (the filter changed mid-run): this is how the admin dismisses the error. */}

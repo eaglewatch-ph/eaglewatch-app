@@ -11,15 +11,15 @@ import { OFFLINE_TOAST_TEXT, SAFE_REFRESH_TOAST_ID } from '@/lib/ui/safe-refresh
 //   c.pdf  new record      -> upsertDocumentRecord definite refusal  -> removed (only this row's own object)
 //   d.pdf  new record      -> success                              -> Attached
 // storage.remove runs for the definite-refusal row ONLY, and the batch refreshes exactly once.
-const { refresh, breadcrumb, upload, remove, attach, upsert, compress } = vi.hoisted(() => ({
-  refresh: vi.fn(), breadcrumb: vi.fn(), upload: vi.fn(), remove: vi.fn(), attach: vi.fn(), upsert: vi.fn(), compress: vi.fn(),
+const { refresh, breadcrumb, upload, remove, attach, upsert, compress, licenseScan } = vi.hoisted(() => ({
+  refresh: vi.fn(), breadcrumb: vi.fn(), upload: vi.fn(), remove: vi.fn(), attach: vi.fn(), upsert: vi.fn(), compress: vi.fn(), licenseScan: vi.fn(),
 }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push: vi.fn() }) }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: breadcrumb }))
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ storage: { from: () => ({ upload, remove }) } }) }))
-vi.mock('@/lib/employees/documents', () => ({ attachDocumentFile: attach, upsertDocumentRecord: upsert }))
+vi.mock('@/lib/employees/documents', () => ({ attachDocumentFile: attach, upsertDocumentRecord: upsert, uploadLicenseScan: licenseScan }))
 vi.mock('@/lib/compress-image', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/compress-image')>()),
   compressImage: compress,
@@ -81,7 +81,7 @@ afterEach(() => {
   // clearAllMocks keeps the vi.mock factory implementations (imageMaxDimension); the hoisted fns are reset by name so a
   // per-test stub or queued once-value never leaks into the next test (setup() re-arms upload/remove).
   vi.clearAllMocks()
-  for (const m of [refresh, breadcrumb, upload, remove, attach, upsert, compress]) m.mockReset()
+  for (const m of [refresh, breadcrumb, upload, remove, attach, upsert, compress, licenseScan]) m.mockReset()
 })
 
 describe('BulkAttachDocumentsDialog — failed rows never orphan a record', () => {
@@ -362,5 +362,39 @@ describe('BulkAttachDocumentsDialog — every row pins its version when queued',
     fireEvent.click(within(rowOf('a.pdf')).getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(attach).toHaveBeenCalledTimes(2))
     expect(attach.mock.calls[1][0]).toMatchObject({ expectedGeneration: 'g1' })
+  })
+
+  it('a Security License row queued at licence generation l1 still sends l1 (and its expiry) after a refresh brings l2, so the old scan is never verified for the renewed licence', async () => {
+    setup()
+    const LICENSE: DocumentType = { ...mkType('tlic', 'Security License'), key: 'security_license' }
+    const ui = (license: { expiry: string | null; generation: string | null }) => (
+      <BulkAttachDocumentsDialog employeeId="emp-1" documentTypes={[...TYPES, LICENSE]} records={[]} license={license} open onOpenChange={() => {}} />
+    )
+    const { rerender } = render(ui({ expiry: '2027-01-01', generation: 'l1' }))
+    await addAndAssign(['lic.pdf'], ['tlic'])
+    // Another administrator renews the licence: the page refresh delivers l2 before Upload (or Retry).
+    rerender(ui({ expiry: '2028-01-01', generation: 'l2' }))
+    licenseScan.mockResolvedValue({ ok: false, error: 'This document changed since you opened it — refreshed', stale: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Upload 1' }))
+    await waitFor(() => expect(licenseScan).toHaveBeenCalledTimes(1))
+    expect(licenseScan.mock.calls[0][0]).toMatchObject({ expectedLicenseGeneration: 'l1', expectedLicenseExpiry: '2027-01-01' })
+    await waitFor(() => expect(within(rowOf('lic.pdf')).getByRole('alert')).toHaveTextContent('Remove this row and choose the file again.'))
+    fireEvent.click(within(rowOf('lic.pdf')).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(licenseScan).toHaveBeenCalledTimes(2))
+    expect(licenseScan.mock.calls[1][0]).toMatchObject({ expectedLicenseGeneration: 'l1', expectedLicenseExpiry: '2027-01-01' })
+  })
+
+  it('a row queued when its document type had no record is refused as stale, before any upload, once another administrator has created that record (no unchecked scan replacement)', async () => {
+    setup()
+    const created: DocumentRecord = { ...EXISTING, id: 'rec-2', document_type_id: 't2', generation: 'g9', file_path: 'other/scan.pdf' }
+    const ui = (records: DocumentRecord[]) => <BulkAttachDocumentsDialog employeeId="emp-1" documentTypes={TYPES} records={records} open onOpenChange={() => {}} />
+    const { rerender } = render(ui([EXISTING]))
+    await addAndAssign(['b.pdf'], ['t2'])
+    rerender(ui([EXISTING, created]))
+    fireEvent.click(screen.getByRole('button', { name: 'Upload 1' }))
+    await waitFor(() => expect(within(rowOf('b.pdf')).getByRole('alert')).toHaveTextContent('Remove this row and choose the file again.'))
+    expect(attach).not.toHaveBeenCalled()
+    expect(upsert).not.toHaveBeenCalled()
+    expect(upload).not.toHaveBeenCalled()
   })
 })

@@ -72,3 +72,4 @@ full record.
 - 2026-12-13 · #114 · fix: a lost save reply can no longer lose a discipline-case alert · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1349 runs (436 high)
 - 2026-12-13 · #104 · Employees list: same layout as the other restyled lists (EWDS E3) · risk high · rounds 5 · arbiter 4 (fix-verify 2, opus 3) · blocked · Codex 7d: 1352 runs (437 high)
 - 2026-12-13 · #121 · 201 import: a same-surname row no longer hides a guard's HR exit warning · risk low · rounds 3 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1354 runs (437 high)
+- 2026-12-13 · #104 · Employees list: same layout as the other restyled lists (EWDS E3) · risk high · rounds 6 · arbiter 5 (fix-verify 2, opus 4) · awaiting-owner-merge · Codex 7d: 1362 runs (440 high)

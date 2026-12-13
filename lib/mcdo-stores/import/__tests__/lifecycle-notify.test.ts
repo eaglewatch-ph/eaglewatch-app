@@ -82,7 +82,7 @@ describe('renderContactChange', () => {
   it('returns the notifier result and does not swallow a throw', async () => {
     const res = await renderContactChange(adminWith(linked('d2')), group, O)
     expect(res).toEqual({ kind: 'contact', result: { emailSent: false, inAppExpected: true, inAppWritten: true } })
-    expect(notifySupervisors.mock.calls[0]![0]).toMatchObject({ detachmentId: 'd2', title: 'Store contact updated', strictLookup: true, idempotencyBase: `${O.idempotencyBase}:d2`, body: 'The latest org-chart import updated client contacts for: Store 1 (RGM name, RGM email).' })
+    expect(notifySupervisors.mock.calls[0]![0]).toMatchObject({ detachmentId: 'd2', title: 'Store contact updated', strictLookup: true, idempotencyBase: expect.stringMatching(/^mcdo_import\.notice:imp1:0:d2:[0-9a-f]{8}$/), body: 'The latest org-chart import updated client contacts for: Store 1 (RGM name, RGM email).' })
     notifySupervisors.mockRejectedValueOnce(new Error('x'))
     await expect(renderContactChange(adminWith(linked('d2')), group, O)).rejects.toThrow('x')
   })
@@ -100,7 +100,7 @@ describe('renderContactChange', () => {
   it('the audience is the store\'s CURRENT post: a relink since the commit moves the notice to the new post; a store unlinked since gets none', async () => {
     const res = await renderContactChange(adminWith(linked('d3')), group, O)
     expect(notifySupervisors).toHaveBeenCalledTimes(1)
-    expect(notifySupervisors.mock.calls[0]![0]).toMatchObject({ detachmentId: 'd3', title: 'Store contact updated', idempotencyBase: `${O.idempotencyBase}:d3`, payload: { stores: [{ store_code: 'C-1', store_name: 'Store 1', fields: ['rgm_name', 'rgm_email'] }] } })
+    expect(notifySupervisors.mock.calls[0]![0]).toMatchObject({ detachmentId: 'd3', title: 'Store contact updated', idempotencyBase: expect.stringMatching(/^mcdo_import\.notice:imp1:0:d3:[0-9a-f]{8}$/), payload: { stores: [{ store_code: 'C-1', store_name: 'Store 1', fields: ['rgm_name', 'rgm_email'] }] } })
     expect(res.kind).toBe('contact')
     notifySupervisors.mockClear()
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -123,7 +123,7 @@ describe('renderContactChange', () => {
     const retry = notifySupervisors.mock.calls.map((c) => c[0] as { detachmentId: string; idempotencyBase: string })
     const key = (calls: typeof first, det: string) => calls.find((c) => c.detachmentId === det)?.idempotencyBase
     expect(key(retry, 'd2')).toBe(key(first, 'd2'))
-    expect(key(retry, 'd3')).toBe(`${O.idempotencyBase}:d3`)
+    expect(key(retry, 'd3')).toMatch(/^mcdo_import\.notice:imp1:0:d3:[0-9a-f]{8}$/)
   })
 })
 
@@ -151,7 +151,7 @@ describe('renderContactChange once-only inbox write per post', () => {
     const first = await renderContactChange(admin(), two, O)
     expect(judgeOutcome(first).delivered).toBe(false)
     expect(inbox.map((r) => r.detachment_id)).toEqual(['d2'])
-    expect(inbox[0]).toMatchObject({ payload: { notice_key: `${O.idempotencyBase}:d2` } })
+    expect(inbox[0]).toMatchObject({ payload: { notice_key: expect.stringMatching(/^mcdo_import\.notice:imp1:0:d2:[0-9a-f]{8}$/) } })
 
     refuseB = false
     const second = await renderContactChange(admin(), two, O)
@@ -160,6 +160,31 @@ describe('renderContactChange once-only inbox write per post', () => {
     // A's email leg still runs on the retry (the worker may have died between its inbox write and its send; the provider key collapses a repeat), without an inbox row.
     const retryA = notifySupervisors.mock.calls.map((c) => c[0] as { detachmentId: string; restrictChannels?: string[] }).filter((c) => c.detachmentId === 'd2').at(-1)
     expect(retryA?.restrictChannels).toEqual(['email'])
+  })
+
+  // Failure caught (R1-B5): post A's inbox copy covered store 1; a retry after store 2 moved to A found A's old key, skipped the write and marked the item delivered, so A's supervisors never heard about store 2.
+  it('a store that joins a post between attempts gets its own inbox copy there (the key covers the post\'s current store set)', async () => {
+    const inbox: Record<string, unknown>[] = []
+    let refuseB = true
+    notifySupervisors.mockImplementation(async (n: unknown) => {
+      const input = n as { detachmentId: string; payload: Record<string, unknown>; restrictChannels?: string[] }
+      if (input.restrictChannels && !input.restrictChannels.includes('in_app')) return { emailSent: true, inAppExpected: false, inAppWritten: false }
+      if (input.detachmentId === 'd3' && refuseB) return { emailSent: false, inAppExpected: true, inAppWritten: false }
+      inbox.push({ detachment_id: input.detachmentId, kind: 'mcdo_import.contact_changed', payload: input.payload })
+      return { emailSent: true, inAppExpected: true, inAppWritten: true }
+    })
+    const first = await renderContactChange(adminWith({ ...world, supervisor_notifications: inbox }), two, O)
+    expect(judgeOutcome(first).delivered).toBe(false)
+    expect(inbox.map((r) => r.detachment_id)).toEqual(['d2'])
+
+    refuseB = false
+    const moved = { mcdo_stores: [{ id: 's1', detachment_id: 'd2' }, { id: 's2', detachment_id: 'd2' }], detachments: [{ id: 'd2' }, { id: 'd3' }] }
+    const second = await renderContactChange(adminWith({ ...moved, supervisor_notifications: inbox }), two, O)
+    expect(judgeOutcome(second).delivered).toBe(true)
+    const atD2 = inbox.filter((r) => r.detachment_id === 'd2')
+    expect(atD2).toHaveLength(2)
+    expect(new Set(atD2.map((r) => (r.payload as { notice_key: string }).notice_key)).size).toBe(2)
+    expect((atD2[1]!.payload as { stores: unknown[] }).stores).toHaveLength(2)
   })
 
   // Failure caught: a read of the existing inbox copy that errored was taken as "none written", so the retry wrote a duplicate.

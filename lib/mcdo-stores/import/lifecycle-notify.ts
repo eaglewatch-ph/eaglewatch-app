@@ -4,6 +4,7 @@
 // notice-outbox.ts calls these one item at a time. A renderer RETURNS the notifier's result and never swallows a throw: the outbox decides from it whether the item was DELIVERED
 // (an inbox copy written, or none expected), so a failed send is never counted as sent (#3152). Texts, kinds, priorities and payloads are unchanged.
 import 'server-only'
+import { createHash } from 'node:crypto'
 import type { createAdminClient } from '@/lib/supabase/admin'
 import { IMPORT_FIELD_LABELS } from './types'
 import { describeContactChanges } from './contact-changes'
@@ -73,7 +74,7 @@ async function inboxCopyExists(admin: Admin, detachmentId: string, noticeKey: st
 /** SA notification for the stores of one group whose RGM/OM/OC changed. The audience is each store's CURRENT post, read now (a relink since the commit moves the notice to the new
  *  post's supervisors, as the closed-store notice does: #2967); a store that is unlinked or gone since is left out, and a post deleted since is a legitimate skip (nothing left to
  *  notify, and the supervisor / stand-in insert would fail on its foreign key forever). Any other read failure throws, so the item is retried. Normally every store is still on one post
- *  and ONE notice goes out; stores that now sit on different posts get one notice per post. The provider key always carries the post id, so a post's key does not change when another post joins a retry. */
+ *  and ONE notice goes out; stores that now sit on different posts get one notice per post. The provider key carries the post id and a short hash of the post's store set, so a post's key does not change when another post joins a retry, and changes when the post's own stores do. */
 export async function renderContactChange(admin: Admin, g: ContactNotice, o: RenderOpts): Promise<NoticeOutcome> {
   let current: { id: string; detachment_id: string | null }[]
   let posts: { id: string }[]
@@ -108,8 +109,10 @@ export async function renderContactChange(admin: Admin, g: ContactNotice, o: Ren
   const results: SupervisorNotifyResult[] = []
   for (const [detachmentId, stores] of byPost) {
     const storeCount = stores.length
-    // Once-only inbox copy per (import item, post), however often another post's refusal makes the item retry (#3222): the key rides in the inbox payload.
-    const noticeKey = `${o.idempotencyBase}:${detachmentId}`
+    // Once-only inbox copy per (import item, post, the post's current store set), however often another post's refusal makes the item retry (#3222): the key rides in the
+    // inbox payload. A store that joined the post since an earlier attempt changes the set, so its supervisors get a new copy that covers it (an unchanged set keeps its key).
+    const storeSet = createHash('sha256').update(stores.map((s) => s.storeId).sort().join(',')).digest('hex').slice(0, 8)
+    const noticeKey = `${o.idempotencyBase}:${detachmentId}:${storeSet}`
     const inboxWritten = (!o.restrictChannels || o.restrictChannels.includes('in_app')) && await inboxCopyExists(admin, detachmentId, noticeKey)
     const result = await notifySupervisors({
       allFailed: 'queue',

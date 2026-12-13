@@ -70,3 +70,4 @@ full record.
 - 2026-12-13 · #113 · AWOL address export: read addresses only for guards that fit in the file · risk low · rounds 3 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1348 runs (436 high)
 - 2026-12-13 · #115 · Report panel: arrow keys pause while a pop-up is open over it · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1348 runs (436 high)
 - 2026-12-13 · #114 · fix: a lost save reply can no longer lose a discipline-case alert · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1349 runs (436 high)
+- 2026-12-13 · #104 · Employees list: same layout as the other restyled lists (EWDS E3) · risk high · rounds 5 · arbiter 4 (fix-verify 2, opus 3) · blocked · Codex 7d: 1352 runs (437 high)

@@ -133,6 +133,7 @@ export async function fireMovementNotification(
     'personal', kind,
     { detachmentId: ctx.detachmentId ?? null, filerUserId: ctx.actorUserId },
     'movements',
+    true,   // strict: a failed registry / recipient read throws (the outbox gives the claim back) instead of finishing for a smaller audience
   )
   if (dispatch.mode === 'skip') return true
   if (dispatch.mode === 'registry') {
@@ -142,10 +143,11 @@ export async function fireMovementNotification(
     let recipientIds = dispatch.recipientIds
     if (OPTIONAL_NOTIFICATIONS.has(kind) && recipientIds.length > 0) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data: prefsRows } = await (supabase as any)
+      const { data: prefsRows, error: prefsErr } = await (supabase as any)
         .from('user_notification_preferences')
         .select('user_id, prefs')
         .in('user_id', recipientIds)
+      if (prefsErr) { console.error('[movements/notifications] preference lookup failed:', prefsErr); return false }
       const prefsByUser = new Map<string, Record<string, boolean>>()
       for (const r of (prefsRows ?? []) as { user_id: string; prefs: Record<string, boolean> | null }[]) {
         prefsByUser.set(r.user_id, r.prefs ?? {})
@@ -195,10 +197,11 @@ export async function fireMovementNotification(
   let filtered = recipientIds
   if (isOptional && recipientIds.length > 0) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: prefsRows } = await (supabase as any)
+    const { data: prefsRows, error: prefsErr } = await (supabase as any)
       .from('user_notification_preferences')
       .select('user_id, prefs')
       .in('user_id', recipientIds)
+    if (prefsErr) { console.error('[movements/notifications] preference lookup failed:', prefsErr); return false }
 
     const prefsByUser = new Map<string, Record<string, boolean>>()
     for (const r of (prefsRows ?? []) as { user_id: string; prefs: Record<string, boolean> | null }[]) {
@@ -452,10 +455,11 @@ export async function fireFilerMovementNotification(
     })
     if (OPTIONAL_NOTIFICATIONS.has(kind) && recipientIds.length > 0) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data: prefsRows } = await (supabase as any)
+      const { data: prefsRows, error: prefsErr } = await (supabase as any)
         .from('user_notification_preferences')
         .select('user_id, prefs')
         .in('user_id', recipientIds)
+      if (prefsErr) { console.error('[movements/notifications] preference lookup failed:', prefsErr); return false }
       const prefsByUser = new Map<string, Record<string, boolean>>()
       for (const r of (prefsRows ?? []) as { user_id: string; prefs: Record<string, boolean> | null }[]) {
         prefsByUser.set(r.user_id, r.prefs ?? {})

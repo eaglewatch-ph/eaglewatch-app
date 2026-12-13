@@ -6,7 +6,7 @@
 //
 // Protocol (one deliverer at a time per row), the shape of lib/mcdo-stores/import/notice-outbox.ts:
 //   claim   ONE conditional UPDATE sets a fresh token + claimed_at on a row that is owed and unclaimed, or whose claim is older than 15 minutes, and returns the row.
-//   send    fireMovementNotification with the row's own guard / detachment / submitted_by / violation count (admin client: the cron has no session).
+//   send    (a notice already in the inbox for the movement counts as delivered) fireMovementNotification with the row's own guard / detachment / submitted_by / violation count (admin client: the cron has no session).
 //   finish  success => ONE token-checked UPDATE stamps discipline_notice_sent_at and clears the claim. Failure => the claim is released, the row stays owed.
 // Delivery is AT-LEAST-ONCE (owner decision 2026-12-07 for the McDo notices): a worker that dies between the inbox insert and the stamp may repeat the inbox copy once, after the lease.
 // A row still owed 24 hours after it was filed is given up (stamped, counted as abandoned so the run reports degraded), as email-retry abandons a queued email after 24 h.
@@ -75,9 +75,20 @@ export async function deliverDisciplineNotice(admin: Admin, movementId: string, 
     }
   }
 
-  // 2. send
+  // 2. send. A notice already in the inbox for this movement counts as delivered (the old app notified rows filed between the migration and this deploy; a stamp that errored leaves the same trace): stamp it, send nothing.
   let delivered = false
-  if (!row.submitted_by) {
+  let inInbox = false
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (admin as any).from('notifications').select('id').eq('kind', 'movement_discipline_case_filed').eq('related_movement_id', movementId).limit(1)
+    if (error) console.error('[discipline-notice] inbox check failed', { op: 'inbox_check', code: codeOf(error) })
+    else inInbox = Array.isArray(data) && data.length > 0
+  } catch (e) {
+    console.error('[discipline-notice] inbox check failed', { op: 'inbox_check', code: codeOf(e) })
+  }
+  if (inInbox) {
+    delivered = true
+  } else if (!row.submitted_by) {
     console.error('[discipline-notice] row has no filer', { op: 'send' })   // the notice names the filer; nothing to send until the 24 h give-up
   } else {
     try {
@@ -149,23 +160,29 @@ export async function sweepDisciplineNotices(admin: Admin, opts: DisciplineNotic
     }
   }
 
-  // 2. deliver the rest, oldest first
-  const { data, error } = await owed(rows().select('id'))
-    .lte('created_at', iso(now() - DISCIPLINE_NOTICE_SWEEP_MIN_AGE_MS))
-    .order('created_at', { ascending: true }).order('id', { ascending: true })
-    .limit(opts.limit ?? SWEEP_LIMIT)
-  if (error) {
-    console.error('[discipline-notice] owed read failed', { op: 'sweep_read', code: codeOf(error) })
-    throw new Error('discipline notice read failed')
-  }
-  const ids = (Array.isArray(data) ? data : []).map((r: { id: string }) => r.id)
-  for (const id of ids) {
-    if (opts.startRowsUntil !== undefined && now() > opts.startRowsUntil) break
-    result.scanned += 1
-    const outcome = await deliverDisciplineNotice(admin, id, opts)
-    if (outcome === 'sent') result.sent += 1
-    else if (outcome === 'failed') result.failed += 1
-    // 'not_owed' / 'lost': another deliverer has it (or it was stamped since the read): nothing to count
+  // 2. deliver the rest, oldest first, batch after batch (keyset on created_at, id) while the start budget lasts: rows that keep failing stay owed but are passed over
+  //    within this run, so they cannot hide the rows filed after them.
+  const batch = opts.limit ?? SWEEP_LIMIT
+  let cursor: { created_at: string; id: string } | null = null
+  for (;;) {
+    let q = owed(rows().select('id, created_at')).lte('created_at', iso(now() - DISCIPLINE_NOTICE_SWEEP_MIN_AGE_MS))
+    if (cursor) q = q.or(`created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`)
+    const { data, error } = await q.order('created_at', { ascending: true }).order('id', { ascending: true }).limit(batch)
+    if (error) {
+      console.error('[discipline-notice] owed read failed', { op: 'sweep_read', code: codeOf(error) })
+      throw new Error('discipline notice read failed')
+    }
+    const page = (Array.isArray(data) ? data : []) as { id: string; created_at: string }[]
+    for (const r of page) {
+      if (opts.startRowsUntil !== undefined && now() > opts.startRowsUntil) return result
+      result.scanned += 1
+      const outcome = await deliverDisciplineNotice(admin, r.id, opts)
+      if (outcome === 'sent') result.sent += 1
+      else if (outcome === 'failed') result.failed += 1
+      // 'not_owed' / 'lost': another deliverer has it (or it was stamped since the read): nothing to count
+    }
+    if (page.length < batch) break
+    cursor = { created_at: page[page.length - 1].created_at, id: page[page.length - 1].id }
   }
   return result
 }

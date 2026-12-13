@@ -14,6 +14,7 @@ vi.mock('@/lib/notifications/email-log', () => ({ logEmailSend: vi.fn() }))
 vi.mock('@/lib/notifications/supervisor-notify', () => ({ notifySupervisors: vi.fn() }))
 
 import { createClient } from '@/lib/supabase/server'
+import { resolveDispatch } from '@/lib/notifications/dispatch'
 import { fireMovementNotification, fireFilerMovementNotification } from './notifications'
 
 beforeEach(() => {
@@ -53,6 +54,24 @@ describe('fireMovementNotification result and client (the outbox contract)', () 
     const real = db.client.from
     db.client.from = ((t: string) => (t === 'notifications' ? { insert: async () => ({ error: { code: 'XX000' } }) } : real(t))) as typeof real
     expect(await fireMovementNotification('movement_discipline_case_filed', ctx)).toBe(false)
+  })
+
+  // Catches an unreadable opt-out table reading as "nobody opted out": an admin who switched this notice off would get it and the outbox would stamp it final.
+  it.each([['legacy'], ['registry']])('resolves false and writes nothing when the preference read errors (%s path)', async (mode) => {
+    if (mode === 'registry') vi.mocked(resolveDispatch).mockResolvedValueOnce({ mode: 'registry', recipientIds: ['u-admin'] } as never)
+    const real = db.client.from
+    db.client.from = ((t: string) => (t === 'user_notification_preferences'
+      ? { select: () => ({ in: async () => ({ data: null, error: { code: 'XX000' } }) }) }
+      : real(t))) as typeof real
+    expect(await fireMovementNotification('movement_discipline_case_filed', ctx)).toBe(false)
+    expect(db.inserts.notifications ?? []).toEqual([])
+  })
+
+  // Catches a failed registry / recipient read finishing the notice for a smaller audience: the outbox must get a throw (claim released, retried), so the dispatch runs strict.
+  it('resolves the dispatch in strict mode', async () => {
+    vi.mocked(resolveDispatch).mockClear()
+    await fireMovementNotification('movement_discipline_case_filed', ctx)
+    expect(vi.mocked(resolveDispatch).mock.calls[0][4]).toBe(true)
   })
 
   // Catches the sweep failing under cron: with no cookies the session client cannot be built, so the reads must run on the client the caller passes.

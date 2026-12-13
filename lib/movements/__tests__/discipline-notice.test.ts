@@ -17,7 +17,7 @@ const ago = (ms: number) => new Date(NOW - ms).toISOString()
 const MIN = 60_000
 
 function makeDb(rows: Row[]) {
-  const fake = { rows, failStamp: false, failRead: false }
+  const fake = { rows, failStamp: false, failRead: false, inbox: [] as string[] }   // inbox: movement ids that already have a notifications row
   function builder() {
     let op = 'select'; let payload: Row = {}; let limit = Infinity
     const f: ((r: Row) => boolean)[] = []
@@ -29,7 +29,11 @@ function makeDb(rows: Row[]) {
     b.is = (c: string) => { f.push((r) => r[c] == null); return b }
     b.lt = (c: string, v: string) => { f.push((r) => r[c] < v); return b }
     b.lte = (c: string, v: string) => { f.push((r) => r[c] <= v); return b }
-    b.or = (s: string) => { const lim = /discipline_notice_claimed_at\.lt\.(.+)$/.exec(s)![1]; f.push((r) => r.discipline_notice_claim == null || r.discipline_notice_claimed_at < lim); return b }
+    b.or = (s: string) => {
+      const ks = /^created_at\.gt\.(.+),and\(created_at\.eq\.(.+),id\.gt\.(.+)\)$/.exec(s)
+      if (ks) { f.push((r) => r.created_at > ks[1] || (r.created_at === ks[2] && r.id > ks[3])); return b }
+      const lim = /discipline_notice_claimed_at\.lt\.(.+)$/.exec(s)![1]; f.push((r) => r.discipline_notice_claim == null || r.discipline_notice_claimed_at < lim); return b
+    }
     b.order = () => { order = true; return b }
     b.limit = (n: number) => { limit = n; return b }
     const run = () => {
@@ -47,7 +51,20 @@ function makeDb(rows: Row[]) {
     b.then = (resolve: (v: unknown) => void) => resolve(run())
     return b
   }
-  return { fake, admin: { from: (t: string) => { if (t !== 'guard_movement_reports') throw new Error('unexpected table ' + t); return builder() } } as never }
+  function inboxQuery() {
+    let movementId: unknown
+    const q: Record<string, any> = {}
+    q.select = () => q
+    q.eq = (c: string, v: unknown) => { if (c === 'related_movement_id') movementId = v; return q }
+    q.limit = () => q
+    q.then = (resolve: (v: unknown) => void) => resolve({ data: fake.inbox.includes(movementId as string) ? [{ id: 'n1' }] : [], error: null })
+    return q
+  }
+  return { fake, admin: { from: (t: string) => {
+    if (t === 'notifications') return inboxQuery()
+    if (t !== 'guard_movement_reports') throw new Error('unexpected table ' + t)
+    return builder()
+  } } as never }
 }
 
 const owed = (id: string, over: Row = {}): Row => ({
@@ -105,6 +122,15 @@ describe('deliverDisciplineNotice', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 
+  // Catches a repeat of a notice already in the inbox: rows the old app notified between the migration and this deploy (or whose stamp errored) would be sent to the admins a second time.
+  it('a movement that already has its inbox notice is stamped without sending again', async () => {
+    const { fake, admin } = makeDb([owed('m1')])
+    fake.inbox.push('m1')
+    expect(await deliverDisciplineNotice(admin, 'm1', opts)).toBe('sent')
+    expect(send).not.toHaveBeenCalled()
+    expect(fake.rows[0].discipline_notice_sent_at).toBe(new Date(NOW).toISOString())
+  })
+
   // Catches a notice for a request that is not a discipline case (or already stamped, or another movement type) being sent.
   it.each([
     ['not a discipline case', { rbtd_is_discipline_case: false }],
@@ -160,6 +186,16 @@ describe('sweepDisciplineNotices', () => {
     expect(res).toEqual({ scanned: 2, sent: 1, failed: 1, abandoned: 0 })
     expect(fake.rows.find((r) => r.id === 'm1')!.discipline_notice_sent_at).toBeNull()
     expect(fake.rows.find((r) => r.id === 'm2')!.discipline_notice_sent_at).not.toBeNull()
+  })
+
+  // Catches the same 20 oldest rows being picked on every run: 20 rows that keep failing would hide a deliverable row filed after them until it is given up.
+  it('keeps reading past a first batch of rows that keep failing', async () => {
+    const stuck = Array.from({ length: 20 }, (_, i) => owed('s' + String(i).padStart(2, '0'), { created_at: ago((60 - i) * MIN) }))
+    const { fake, admin } = makeDb([...stuck, owed('later', { created_at: ago(5 * MIN) })])
+    send.mockImplementation(async (_k, ctx) => ctx.movementId === 'later')
+    const res = await sweepDisciplineNotices(admin, opts)
+    expect(res).toEqual({ scanned: 21, sent: 1, failed: 20, abandoned: 0 })
+    expect(fake.rows.find((r) => r.id === 'later')!.discipline_notice_sent_at).not.toBeNull()
   })
 
   // Catches an unreadable outbox reading as "nothing owed": the run must fail, not report green.

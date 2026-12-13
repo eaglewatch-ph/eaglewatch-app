@@ -81,6 +81,12 @@ export default function EmployeeSearchBar({
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    // type="search" makes the browser clear the text on Escape; keep the old behaviour (only close the list).
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      setOpen(false)
+      return
+    }
     if (!open || results.length === 0) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -92,8 +98,6 @@ export default function EmployeeSearchBar({
       e.preventDefault()
       const pick = results[activeIdx]
       if (pick) go(pick.id)
-    } else if (e.key === 'Escape') {
-      setOpen(false)
     }
   }
 

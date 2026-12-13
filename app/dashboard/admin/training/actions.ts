@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdminSectionEdit, requireSectionEdit, requireSectionView } from '@/lib/admin-rbac/require'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { parseQuestionImport } from '@/lib/training/question-import'
 import { validateModuleForPublish } from '@/lib/training/module-validation'
 import { audioExt, buildAudioPath, ALLOWED_AUDIO_EXTS } from '@/lib/training/audio-upload'
@@ -340,18 +341,21 @@ export async function importExam(input: {
   // upsert retires every current active question (full row, active=false) and adds the new ones (active=true,
   // fresh id). A single statement is atomic: either the new bank is live and the old one retired, or nothing
   // changed. The draw RPCs only pick active questions.
-  const { data: current, error: readErr } = await admin.from('training_exam_questions')
-    .select('id, exam_id, position, stem, options, correct_key, explanation, hint, language, active')
-    .eq('exam_id', exam.id).eq('active', true)
-  if (readErr) {
-    console.error('[training] import exam read questions failed', { moduleId: logId(input.moduleId), code: readErr.code })
+  // fetchAllRows: a bank can exceed PostgREST's 1,000-row cap, and every active row must be retired.
+  let current: Record<string, unknown>[]
+  try {
+    current = await fetchAllRows<Record<string, unknown>>(() => admin.from('training_exam_questions')
+      .select('id, exam_id, position, stem, options, correct_key, explanation, hint, language, active')
+      .eq('exam_id', exam.id).eq('active', true).order('position', { ascending: true }))
+  } catch (e) {
+    console.error('[training] import exam read questions failed', { moduleId: logId(input.moduleId), code: (e as { code?: string }).code })
     return { ok: false, error: 'Could not read the current questions, so nothing was imported. The previous questions are unchanged. Please try again.' }
   }
-  const retired = ((current ?? []) as Record<string, unknown>[]).map((r) => ({ ...r, active: false }))
+  const retired = current.map((r) => ({ ...r, active: false }))
   const rows = parsed.questions.map((q, i) => ({
     id: crypto.randomUUID(),
     exam_id: exam.id, position: i, stem: q.stem, options: q.options,
-    correct_key: q.correctKey, explanation: q.explanation ?? null, hint: q.hint ?? null, active: true,
+    correct_key: q.correctKey, explanation: q.explanation ?? null, hint: q.hint ?? null, language: 'en', active: true,
   }))
   const { error: swapErr } = await admin.from('training_exam_questions')
     .upsert([...retired, ...rows], { onConflict: 'id' })

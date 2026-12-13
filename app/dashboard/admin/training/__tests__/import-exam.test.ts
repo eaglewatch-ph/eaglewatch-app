@@ -34,8 +34,14 @@ vi.mock('@/lib/supabase/admin', () => ({
       // configured for "<table>.<first op>".
       let first = ''
       const key = () => `${table}.${first}`
-      const settle = () => Promise.resolve(h.results[key()] ?? { data: null, error: null })
+      const settle = () => {
+        const r = h.results[key()] ?? { data: null, error: null }
+        // .range(a, b) pages an array result like PostgREST does
+        if (range && Array.isArray(r.data)) return Promise.resolve({ ...r, data: r.data.slice(range[0], range[1] + 1) })
+        return Promise.resolve(r)
+      }
       const b: any = {}
+      let range: [number, number] | null = null
       for (const op of ['select', 'upsert', 'insert', 'update', 'delete', 'eq', 'in', 'order', 'is']) {
         b[op] = (...args: unknown[]) => {
           if (!first) first = op
@@ -43,6 +49,7 @@ vi.mock('@/lib/supabase/admin', () => ({
           return b
         }
       }
+      b.range = (a: number, z: number) => { range = [a, z]; return b }
       b.single = settle
       b.maybeSingle = settle
       b.then = (res: any, rej: any) => settle().then(res, rej)
@@ -98,6 +105,19 @@ describe('importExam keeps old questions (retires, never deletes)', () => {
     expect(new Set(fresh.map((r) => r.id)).size).toBe(2)
     expect(fresh.map((r) => r.stem)).toEqual(['First new question?', 'Second new question?'])
     expect(fresh[0].hint).toBe('think')
+    // Failure caught: bulk upsert sends the union of row keys, so a fresh row without `language` went in as NULL into a
+    // NOT NULL column and every re-import (old rows present) errored.
+    expect(rows.every((r) => typeof r.language === 'string' && r.language.length > 0)).toBe(true)
+  })
+
+  it('retires every active question of a bank over 1,000 rows (read pages past the PostgREST cap)', async () => {
+    const big = Array.from({ length: 1001 }, (_, i) => ({ ...OLD[0], id: `old-${i}`, position: i }))
+    h.results['training_exam_questions.select'] = { data: big, error: null }
+    const res = await importExam(INPUT)
+    expect(res.ok).toBe(true)
+    const [rows] = questionWrites()[0].args as [Record<string, any>[]]
+    // Failure caught: an unpaged read stopped at 1,000 rows, leaving old question 1001 active and still drawn.
+    expect(rows.filter((r) => r.active === false)).toHaveLength(1001)
   })
 
   it('a write error leaves the old bank untouched: one upsert tried, nothing deleted, fixed "unchanged" message', async () => {

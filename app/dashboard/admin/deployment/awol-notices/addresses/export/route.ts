@@ -87,21 +87,56 @@ export async function GET(req: NextRequest) {
 
   // Walk the cases in order, apply the guard dedup and the tier / Bounced / q filters, and stop at MAX_ROWS exported rows: the cap counts rows in the file,
   // not open cases, so a matching guard late in the order is never cut by cases that did not match. A (MAX_ROWS + 1)th match marks the file truncated.
-  // The tier filter needs the address, so it is read per block of the walk (guards of this block not seen yet), not for every guard up front.
+  // Per block: pass 1 dedups and applies the filters that need no address (Bounced, q on name / code, both read from the session-client embed); the address is
+  // then read only for the block's survivors (service-role), and pass 2 applies the tier filter, which does need it, and the cap.
   const seen = new Set<string>()
   const rows: ExportRow[] = []
   let truncated = false
   walk: for (let start = 0; start < sorted.length; start += WALK_BLOCK) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const block = sorted.slice(start, start + WALK_BLOCK) as any[]
-    const piiByGuard = await loadEmployeePii(
-      block.filter((c) => c.employee_id && !seen.has(c.employee_id)).map((c) => c.employee_id as string),
-      ['address_street', 'address_barangay', 'address_city', 'address_postal_code'],
-      "getAdminAccess() + canViewSection('deployment') at the top of this route",
-    )
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const survivors: any[] = []
     for (const c of block) {
       if (!c.employee_id || seen.has(c.employee_id)) continue
       seen.add(c.employee_id)
+      // Bounced is orthogonal to the completeness tier (spec §9) — computed via
+      // the same shared predicates the Addresses tab / page.tsx use, so the
+      // Bounced filter chip exports exactly the rows it shows. Every case here is
+      // open (`closed_at IS NULL`), so caseClosedAt is null.
+      if (tierParam === 'bounced') {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const rawNotices: any[] = c.awol_notices ?? []
+        const qNotices: QueueNotice[] = rawNotices.map((x) => ({
+          id: x.id,
+          sequence: x.sequence,
+          dateSent: x.date_sent,
+          deliveryStatus: x.delivery_status,
+          returnedResolution: x.returned_resolution ?? null,
+          returnedAt: x.returned_at ?? null,
+        }))
+        const latest = latestSentNotice(qNotices)
+        const bounced = bounceHint({
+          needsFollowUp: needsFollowUp(qNotices, null) !== null,
+          resolution: latest?.returnedResolution ?? null,
+          noticeId: latest?.id ?? null,
+          returnedAt: latest?.returnedAt ?? null,
+          returnedReason: null,
+        }) !== null
+        if (!bounced) continue
+      }
+      const name = (c.employees?.full_name ?? '') as string
+      const code = (c.employees?.guard_code ?? '') as string
+      if (q && !name.toLowerCase().includes(q) && !code.toLowerCase().includes(q)) continue
+      survivors.push(c)
+    }
+    if (survivors.length === 0) continue
+    const piiByGuard = await loadEmployeePii(
+      survivors.map((c) => c.employee_id as string),
+      ['address_street', 'address_barangay', 'address_city', 'address_postal_code'],
+      "getAdminAccess() + canViewSection('deployment') at the top of this route",
+    )
+    for (const c of survivors) {
       // Merge the service-role address back onto the embedded roster fields so
       // every reader below is unchanged.
       const e = { ...(c.employees ?? {}), ...(piiByGuard.get(c.employee_id) ?? {}) }
@@ -111,43 +146,14 @@ export async function GET(req: NextRequest) {
         address_city: e.address_city ?? null,
         address_postal_code: e.address_postal_code ?? null,
       })
-      // Bounced is orthogonal to the completeness tier (spec §9) — computed via
-      // the same shared predicates the Addresses tab / page.tsx use, so the
-      // Bounced filter chip exports exactly the rows it shows. Every case here is
-      // open (`closed_at IS NULL`), so caseClosedAt is null.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const rawNotices: any[] = c.awol_notices ?? []
-      const qNotices: QueueNotice[] = rawNotices.map((x) => ({
-        id: x.id,
-        sequence: x.sequence,
-        dateSent: x.date_sent,
-        deliveryStatus: x.delivery_status,
-        returnedResolution: x.returned_resolution ?? null,
-        returnedAt: x.returned_at ?? null,
-      }))
-      const latest = latestSentNotice(qNotices)
-      const bounced = bounceHint({
-        needsFollowUp: needsFollowUp(qNotices, null) !== null,
-        resolution: latest?.returnedResolution ?? null,
-        noticeId: latest?.id ?? null,
-        returnedAt: latest?.returnedAt ?? null,
-        returnedReason: null,
-      }) !== null
-      if (tierParam === 'bounced') {
-        if (!bounced) continue
-      } else if (tierParam !== 'all' && tier !== tierParam) {
-        continue
-      }
-      const name = (e.full_name ?? '') as string
-      const code = (e.guard_code ?? '') as string
-      if (q && !name.toLowerCase().includes(q) && !code.toLowerCase().includes(q)) continue
+      if (tierParam !== 'all' && tierParam !== 'bounced' && tier !== tierParam) continue
       if (rows.length === MAX_ROWS) {
         truncated = true
         break walk
       }
       rows.push({
-        guard_code: code,
-        full_name: name,
+        guard_code: (e.guard_code ?? '') as string,
+        full_name: (e.full_name ?? '') as string,
         address_street: e.address_street ?? '',
         address_barangay: e.address_barangay ?? '',
         address_city: e.address_city ?? '',

@@ -11,6 +11,11 @@ const h = vi.hoisted(() => ({
   renderDmcBuffer: vi.fn(),
   upload: vi.fn(async (): Promise<{ error: null | { message: string } }> => ({ error: null })),
   remove: vi.fn(async () => ({ error: null })),
+  // the service-role read of dmc_documents.pdf_path the upload cleanup makes before removing
+  refRead: { data: null as null | { id: string }, error: null as null | { message: string } },
+  // which table and which pdf_path that read asked for
+  refFrom: vi.fn(),
+  refEq: vi.fn(),
   refreshBeyondSupplement: vi.fn(),
   logAuditEvent: vi.fn(async () => {}),
   update: vi.fn(),
@@ -43,7 +48,16 @@ vi.mock('@/lib/supabase/server', () => ({
     },
   }),
 }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ storage: { from: () => ({ upload: h.upload, remove: h.remove }) } }) }))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    storage: { from: () => ({ upload: h.upload, remove: h.remove }) },
+    from: (table: string) => {
+      h.refFrom(table)
+      const q: any = { select: () => q, eq: (col: string, val: unknown) => { h.refEq(col, val); return q }, limit: () => q, maybeSingle: async () => h.refRead }
+      return q
+    },
+  }),
+}))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireAdminSectionEdit: async () => ({ ok: true, access: { isAdmin: true } }) }))
 // The section VIEW right the actions also check (#3175): admitting by default; one test flips it off.
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: vi.fn(), canViewSection: (_a: unknown, key: string) => (key === 'manhour' ? h.canView.parent : h.canView.allowed) }))
@@ -69,6 +83,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   state.periodType = 'beyond_12h'
   state.liError = null
+  h.refRead = { data: null, error: null }
   h.canView.allowed = true
   h.canView.parent = true
   upload.mockResolvedValue({ error: null })
@@ -189,6 +204,21 @@ describe('regenerateDmc — render and upload come BEFORE the document is voided
     expect(r).toEqual({ ok: false, error: expect.stringContaining('replaced by a newer version') })
     expect(remove).toHaveBeenCalledTimes(1)
     expect(remove).toHaveBeenCalledWith([(upload.mock.calls[0] as unknown as [string])[0]])
+    // the reference read asked dmc_documents.pdf_path about that same uploaded key
+    expect(h.refFrom).toHaveBeenCalledWith('dmc_documents')
+    expect(h.refEq).toHaveBeenCalledWith('pdf_path', (upload.mock.calls[0] as unknown as [string])[0])
+  })
+
+  // The failure caught: a stale refusal deletes the PDF when another call already committed a sheet row pointing at the same path.
+  it('a stale refusal keeps the upload when a sheet row already references that path, or the reference check fails', async () => {
+    state.periodType = 'payroll'
+    rpc.mockResolvedValue({ data: null, error: { code: 'EWD01', message: 'stale' } } as never)
+    h.refRead = { data: { id: 'other-doc' }, error: null }
+    const r = await regenerateDmc({ documentId: 'doc1', reason: 'why' })
+    expect(r).toEqual({ ok: false, error: expect.stringContaining('replaced by a newer version') })
+    h.refRead = { data: null, error: { message: 'read failed' } }
+    await regenerateDmc({ documentId: 'doc1', reason: 'why' })
+    expect(remove).not.toHaveBeenCalled()
   })
 
   it('a rejected RPC returns its error, writes nothing else and does not touch the supplement', async () => {

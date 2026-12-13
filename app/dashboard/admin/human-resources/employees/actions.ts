@@ -88,8 +88,25 @@ export async function createEmployee(
   // the data lived under the other row. Refuse the insert when an existing
   // employee normalizes to the same name (or shares the email), unless the
   // admin explicitly bypasses with `force_create=on`.
+  // One key per form instance (the form keeps it across retries): a repeat of the same submission (double click, retry after a lost response) returns the first create instead of making a second.
+  // A missing or malformed value (a page cached from before the key existed) gets a fresh key here: that create works exactly as before, just not protected against a repeat.
+  const submissionIdRaw = formData.get('submission_id')
+  const formKey = typeof submissionIdRaw === 'string' && isUuid(submissionIdRaw.trim()) ? submissionIdRaw.trim() : null
+  const submissionId = formKey ?? crypto.randomUUID()
+  // A resent form whose first send committed (reply lost) must reach hr_create_employee_v3, which replays the committed create: the duplicate and closed-store pre-checks below would find the
+  // employee that send just created (same name / email) and answer with a warning instead. The claim table is unreadable to every role, so a DEFINER lookup says whether THIS editor already committed
+  // under this key. Only a key the form sent counts (a fresh fallback key is never claimed). A failed lookup changes nothing: the pre-checks run as before, the save is never failed by the lookup.
+  let alreadyClaimed = false
+  if (formKey) {
+    try {
+      const { data: claimed, error: claimError } = await (supabase as any).rpc('hr_employee_create_submission_claimed', { p_submission_id: formKey })
+      alreadyClaimed = !claimError && claimed === true
+    } catch {
+      alreadyClaimed = false
+    }
+  }
   const force = formData.get('force_create') === 'on'
-  if (!force) {
+  if (!force && !alreadyClaimed) {
     const norm = normalizeName(fields.full_name)
     // The UNION the trigger enforces, not just the scalar column: an employee
     // row commits `email` AND `emails[]`, and mergeLinkedProfileEmail (called
@@ -151,12 +168,15 @@ export async function createEmployee(
 
   // B9: refuse a NEW assignment to a closed store (same SQL helper as every other writer, p_lock false: NOT serialized with a concurrent
   // termination; the closed-store anomaly reports that few-millisecond residue). A create has no current status / store.
-  const closedStoreError = await hrClosedStoreError(supabase, {
-    curStatus: null,
-    curDet: null,
-    newStatus: fields.status,
-    newDet: fields.detachment_id,
-  })
+  // Skipped for a resent, already-committed form (alreadyClaimed above): v3 replays it, or answers store_closed itself.
+  const closedStoreError = alreadyClaimed
+    ? null
+    : await hrClosedStoreError(supabase, {
+        curStatus: null,
+        curDet: null,
+        newStatus: fields.status,
+        newDet: fields.detachment_id,
+      })
   if (closedStoreError) return { error: closedStoreError }
 
   // The insert is ONE atomic RPC (hr_create_employee_v3, which wraps v2): the employee row AND, when a detachment is set and the status is not permanent-out, its `new_guard` movement commit in the same
@@ -175,10 +195,6 @@ export async function createEmployee(
     auditIp = ctx.ip
     auditUserAgent = ctx.userAgent
   }
-  // One key per form instance (the form keeps it across retries): a repeat of the same submission (double click, retry after a lost response) returns the first create instead of making a second.
-  // A missing or malformed value (a page cached from before the key existed) gets a fresh key here: that create works exactly as before, just not protected against a repeat.
-  const submissionIdRaw = formData.get('submission_id')
-  const submissionId = typeof submissionIdRaw === 'string' && isUuid(submissionIdRaw.trim()) ? submissionIdRaw.trim() : crypto.randomUUID()
   // The source application is part of what the key claims: a retry naming another application is refused by the database (submission_changed), never marked hired by the first employee.
   // Validated once: only a canonical uuid drives the claim AND the conversion below (Postgres also reads a hyphen-less or braced uuid, which isUuid refuses).
   const fromApplicationRaw = (formData.get('from_application') as string | null)?.trim() || null

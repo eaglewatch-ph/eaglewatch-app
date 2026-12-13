@@ -10,6 +10,8 @@ const m = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   redirect: vi.fn(),
   rpc: vi.fn(),
+  claimed: vi.fn(),
+  findByEmail: vi.fn(),
   movementInsert: vi.fn(),
   wxInsert: vi.fn(),
   appUpdate: vi.fn(),
@@ -34,8 +36,11 @@ vi.mock('@/lib/auth', () => ({ requireAdmin: async () => undefined }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: async () => ({ ok: true }) }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
-    rpc: async (fn: string, args: { p_row: unknown; p_override_reason: unknown; p_submission_id: unknown; p_application: unknown }) => m.rpc(fn, args),
+    // The claim lookup is counted apart from m.rpc, which the tests below read as "the v3 call".
+    rpc: async (fn: string, args: { p_row: unknown; p_override_reason: unknown; p_submission_id: unknown; p_application: unknown }) =>
+      fn === 'hr_employee_create_submission_claimed' ? m.claimed(args) : m.rpc(fn, args),
     from: (table: string) => {
+      if (table === 'employees') return { select: () => ({ ilike: () => ({ limit: async () => ({ data: [], error: null }) }) }) }
       if (table === 'guard_movement_reports') return { insert: (row: unknown) => m.movementInsert(row) }
       if (table === 'employee_work_experience') return { insert: async (row: unknown) => m.wxInsert(row) }
       if (table === 'website_applications') {
@@ -48,6 +53,8 @@ vi.mock('@/lib/supabase/server', () => ({
     },
   }),
 }))
+
+vi.mock('@/lib/employees/pii-lookup', () => ({ findEmployeesByEmails: (...a: unknown[]) => m.findByEmail(...a) }))
 
 import { POSITION_TO_TYPE } from '@/lib/employees'
 import { createEmployee } from '../actions'
@@ -76,6 +83,8 @@ async function run(submissionId?: string): Promise<unknown> {
 beforeEach(() => {
   vi.clearAllMocks()
   m.inserted = { id: 'emp-1', detachment_id: 'det-1', status: 'active' }
+  m.claimed.mockResolvedValue({ data: false, error: null })
+  m.findByEmail.mockResolvedValue([])
   m.rpc.mockImplementation(async () => ({
     data: { status: 'committed', id: m.inserted.id, employee_status: m.inserted.status, detachment_id: m.inserted.detachment_id, movement_id: 'mv-1' },
     error: null,
@@ -217,6 +226,63 @@ describe('createEmployee submission key', () => {
     expect((m.rpc.mock.calls[0][1] as { p_application: unknown }).p_application).toBeNull()
     expect(m.wxInsert).not.toHaveBeenCalled()
     expect(m.appUpdate).not.toHaveBeenCalled()
+  })
+})
+
+// Failure caught (#3486): the first send committed but its reply was lost; the resent form (same key, "create anyway" unticked, an email that now belongs to the employee it created) met the duplicate
+// warning instead of v3's replay of the committed create, so the editor never saw the success they had earned.
+describe('createEmployee resent form: duplicate pre-check order', () => {
+  const KEY = '0f0f0f0f-1111-4222-8333-444444444444'
+  const DUPE = [{ id: 'emp-1', full_name: 'Test Guard', employee_type: 'guard' }]
+  const resend = (key: string | undefined = KEY) => {
+    const fd = form(key)
+    fd.delete('force_create')
+    fd.set('email', 'resent.guard@example.invalid')
+    return createEmployee({}, fd).then(
+      (r) => r,
+      (e: unknown) => e,
+    )
+  }
+  const replayed = { data: { status: 'committed', id: 'emp-1', employee_status: 'active', detachment_id: null, movement_id: 'mv-1', replayed: true }, error: null }
+
+  beforeEach(() => {
+    m.findByEmail.mockResolvedValue(DUPE)
+  })
+
+  it('a claimed key skips the duplicate lookup and lands on the replayed record, v3 called with the same key', async () => {
+    m.claimed.mockResolvedValue({ data: true, error: null })
+    m.rpc.mockResolvedValue(replayed)
+    const err = await resend()
+    expect(err).toBeInstanceOf(Redirected)
+    expect((err as Redirected).url).toBe(PROFILE)
+    expect(m.claimed).toHaveBeenCalledWith({ p_submission_id: KEY })
+    expect(m.findByEmail).not.toHaveBeenCalled()
+    expect(m.rpc).toHaveBeenCalledTimes(1)
+    expect((m.rpc.mock.calls[0][1] as { p_submission_id: unknown }).p_submission_id).toBe(KEY)
+  })
+
+  it('an unclaimed key still gets the duplicate warning and never reaches v3', async () => {
+    m.claimed.mockResolvedValue({ data: false, error: null })
+    const res = (await resend()) as { error?: string }
+    expect(res.error).toContain('already exists')
+    expect(m.rpc).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an error reply', { data: null, error: { code: '42501', message: 'x' } }],
+    ['a rejected call', null],
+  ])('a failed lookup (%s) falls back to the duplicate warning, never fails the save', async (_n, reply) => {
+    if (reply) m.claimed.mockResolvedValue(reply)
+    else m.claimed.mockRejectedValue(new Error('network'))
+    const res = (await resend()) as { error?: string }
+    expect(res.error).toContain('already exists')
+    expect(m.rpc).not.toHaveBeenCalled()
+  })
+
+  it('a form with no valid key is never looked up (a fresh fallback key cannot be claimed)', async () => {
+    const res = (await resend('')) as { error?: string }
+    expect(res.error).toContain('already exists')
+    expect(m.claimed).not.toHaveBeenCalled()
   })
 })
 

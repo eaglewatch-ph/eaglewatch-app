@@ -2,9 +2,11 @@
 // wraps its lists in <BulkSelectionProvider bulkMode>; a row ticks through RowTick, a section through SectionSelectAll, and BulkBar shows the bar.
 'use client'
 
-import { useState, type ComponentProps } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 import BulkActionBar from '@/components/admin/queue-page/BulkActionBar'
 import { useBulkSelection } from '@/components/admin/queue-page/BulkSelectionContext'
+import SelectAllMatchingBanner from '@/components/admin/queue-page/SelectAllMatchingBanner'
+import { selectAllMembershipKey, stableFilterKey, type SelectAllMatchingConfig } from '@/components/admin/queue-page/bulk-selection'
 import { TAP_ICON_MD, TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 
@@ -36,13 +38,35 @@ export function SectionSelectAll({ rows, label }: { rows: TickRow[]; label: stri
   )
 }
 
-/** The floating bar for the ticked rows; stays mounted while a run is still going even if the selection cleared under it. */
-export function BulkBar({ actions }: { actions: ComponentProps<typeof BulkActionBar>['actions'] }) {
-  const { bulkMode, count, kinds, clear, selectionMode, effectiveCount, buildSelection } = useBulkSelection()
+/** The floating bar for the ticked rows; stays mounted while a run is still going even if the selection cleared under it.
+ *  A list that can select every row matching its filters passes `selectAllMatching` (the banner offers it) and `onUndo` (the result dialog's Undo). */
+export function BulkBar({ actions, selectAllMatching, onUndo }: {
+  actions: ComponentProps<typeof BulkActionBar>['actions']
+  selectAllMatching?: SelectAllMatchingConfig
+  onUndo?: ComponentProps<typeof BulkActionBar>['onUndo']
+}) {
+  const { bulkMode, count, kinds, clear, selectionMode, effectiveCount, buildSelection, filterMode, enterFilterMode, exitFilterMode } = useBulkSelection()
   const [runActive, setRunActive] = useState(false)
+  // Select-all captures a QUERY, not rows: when the filters change under it (or the page stops offering it) the captured selection no
+  // longer describes the list, so drop it. clear(), not exitFilterMode(): that would revive ticks made before Select all.
+  const liveKey = selectAllMatching ? selectAllMembershipKey(selectAllMatching) : null
+  useEffect(() => {
+    if (!filterMode) return
+    if (liveKey === null || liveKey !== (filterMode.membershipKey ?? stableFilterKey(filterMode.filter))) clear()
+  }, [filterMode, liveKey, clear])
   if (!bulkMode || (effectiveCount === 0 && !runActive)) return null
   return (
     <>
+      {effectiveCount > 0 && (
+        <SelectAllMatchingBanner
+          selectionMode={selectionMode}
+          pickedCount={count}
+          effectiveCount={effectiveCount}
+          selectAllMatching={selectAllMatching}
+          onEnterFilterMode={enterFilterMode}
+          onExit={exitFilterMode}
+        />
+      )}
       {/* room under the content: the bar is fixed to the viewport bottom */}
       <div aria-hidden="true" className="h-[calc(5rem+env(safe-area-inset-bottom))]" />
       <BulkActionBar
@@ -51,7 +75,9 @@ export function BulkBar({ actions }: { actions: ComponentProps<typeof BulkAction
         selectionMode={selectionMode}
         kinds={kinds}
         actions={actions}
+        selectAllMatching={selectAllMatching ?? null}
         onClear={clear}
+        onUndo={onUndo}
         onRunActiveChange={setRunActive}
       />
     </>

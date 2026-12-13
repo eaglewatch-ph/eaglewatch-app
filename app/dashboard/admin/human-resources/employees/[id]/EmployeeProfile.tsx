@@ -9,6 +9,8 @@ import EmployeeSearchBar from './EmployeeSearchBar'
 import NonConformingTagsTable, { type TagRow } from '@/app/dashboard/admin/non-conforming-tags/NonConformingTagsTable'
 import { StatusChip } from '@/components/ui/status-chip'
 import { Panel } from '@/components/ui/panel'
+import { EmptyState } from '@/components/ui/empty-state'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { isOverdue } from '@/lib/non-conforming-tags'
 import { formatTravelClaim } from '@/lib/accessibility/travel-capture'
 // Type-only: the module is `server-only` (service-role reader) and `import type`
@@ -61,6 +63,7 @@ import { Button } from '@/components/ui/button'
 import { TAP_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
 import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import { EditHistoryServedContext } from './EmployeeEditHistory'
+import { TABS, SERVER_TABS, SERVER_TAB_SLUG, normalizeTabParam } from './profile-tabs'
 
 /** An auth account that can log in as this employee (employees.user_id /
  *  linked_user_ids → profiles). Plain data — safe across the RSC boundary. */
@@ -89,62 +92,7 @@ export type ClaimCandidate = {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Emp = Record<string, any>
 
-// "Supervisor Profile" is a placeholder slot — its label is swapped to
-// "SA Profile" at render time when the employee is a Security Assistant.
-// The content is the same (shared supervisor_profiles table), only the
-// tab name changes for clarity.
-const TABS = [
-  'Overview',
-  'Guard Profiling',
-  'Detailed History per Employment',
-  'Personal',
-  'Employment',
-  'Supervisor Profile',
-  'Training',
-  'Movement History',
-  'Site History',
-  'Duty History',
-  'Duty Pattern',
-  'Deviations',
-  'Work Experience',
-  'Appraisals',
-  'Background Investigation',
-  'Uniform Releases',
-  'Discipline Information',
-  'Offenses & Warnings',
-  'AWOL',
-  'Accessibility',
-  'Documents & Expiries',
-  // Memorandums stays a placeholder per the Batch 6e plan note —
-  // Group A/B/C of the memorandums expansion is a separate workstream.
-  'Memorandums',
-  'Other',
-]
-
 const SUPERVISOR_ONLY_TABS = new Set(['Supervisor Profile'])
-
-// Tabs whose content is loaded by the server (heavy data fetch). Clicking
-// these tabs pushes `?tab=<slug>` to the URL so the parent page.tsx can
-// fetch the data; the rest of the tabs swap content with pure client state
-// (instant, no network). The slug is also accepted as `?tab=Deviations`
-// (display label) for backwards-compat with old links.
-const SERVER_TABS = new Set(['Deviations', 'Duty Pattern', 'Movement History', 'Site History', 'Duty History', 'Discipline Information', 'Offenses & Warnings', 'Work Experience', 'Appraisals', 'Background Investigation', 'Uniform Releases', 'Documents & Expiries', 'AWOL', 'Accessibility'])
-const SERVER_TAB_SLUG: Record<string, string> = {
-  'Deviations': 'deviations',
-  'Duty Pattern': 'duty-pattern',
-  'Movement History': 'movement-history',
-  'Site History': 'site-history',
-  'Duty History': 'duty-history',
-  'Discipline Information': 'discipline-information',
-  'Work Experience': 'work-experience',
-  'Appraisals': 'appraisals',
-  'Background Investigation': 'background-investigation',
-  'Uniform Releases': 'uniform-releases',
-  'Documents & Expiries': 'documents',
-  'AWOL': 'awol-cases',
-  'Offenses & Warnings': 'offenses',
-  'Accessibility': 'accessibility',
-}
 
 function tabLabel(tab: string, employeeType: string | null | undefined): string {
   if (tab === 'Supervisor Profile') {
@@ -162,27 +110,6 @@ function fmtCertDate(iso: string): string {
   })
 }
 
-// Normalize a `?tab=` value into a canonical display label that matches an
-// entry in TABS. Accepts both spaced display labels ("Duty Pattern") and
-// slug forms ("duty-pattern", "duty_pattern", "deviations"). Returns null
-// when the value doesn't match anything.
-function normalizeTabParam(value: string | null): string | null {
-  if (!value) return null
-  const lower = value.toLowerCase().replace(/[\s_]+/g, '-')
-  for (const tab of TABS) {
-    if (tab.toLowerCase() === value.toLowerCase()) return tab
-    if (tab.toLowerCase().replace(/\s+/g, '-') === lower) return tab
-  }
-  // Some tabs use an explicit slug that isn't just the space-dashed label
-  // (e.g. 'Documents & Expiries' → 'documents'); resolve those via the map so
-  // deep-links / refreshes on ?tab=<slug> activate the right tab.
-  for (const [label, slug] of Object.entries(SERVER_TAB_SLUG)) {
-    if (slug === lower) return label
-  }
-  return null
-}
-
-
 function StatusBadge({ status, noticeSequence }: { status: string; noticeSequence?: number | null }) {
   return <EmployeeStatusPill status={status} size="md" noticeSequence={noticeSequence ?? undefined} />
 }
@@ -190,7 +117,7 @@ function StatusBadge({ status, noticeSequence }: { status: string; noticeSequenc
 
 function SectionCard({ title, children, onEdit, action, badge, titleHref }: { title: string; children: React.ReactNode; onEdit?: () => void; action?: React.ReactNode; badge?: React.ReactNode; titleHref?: string }) {
   const editButton = onEdit && (
-    <button type="button" onClick={onEdit} aria-label={`Edit ${title}`} className={cn(TAP_ICON_MD, 'inline-flex items-center justify-center text-xs text-gray-400 hover:text-gray-600')}>
+    <button type="button" onClick={onEdit} aria-label={`Edit ${title}`} className={cn(TAP_ICON_MD, 'inline-flex items-center justify-center text-xs text-muted-foreground hover:text-foreground')}>
       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
         <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
       </svg>
@@ -950,7 +877,7 @@ function isPhoneish(value: string): boolean {
   return (value.match(/\d/g)?.length ?? 0) >= 7
 }
 
-function PersonalTab({ emp, dependents, contacts, today }: { emp: Emp; dependents: any[]; contacts: any[]; today: string }) {
+function PersonalTab({ emp, dependents, contacts, dependentsFailed, contactsFailed, today }: { emp: Emp; dependents: any[]; contacts: any[]; dependentsFailed: boolean; contactsFailed: boolean; today: string }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div className="space-y-4">
@@ -981,7 +908,9 @@ function PersonalTab({ emp, dependents, contacts, today }: { emp: Emp; dependent
         </SectionCard>
 
         <SectionCard title="Contact">
-          {contacts.length > 0 ? (
+          {contactsFailed ? (
+            <LoadFailedAlert what="the contact numbers" />
+          ) : contacts.length > 0 ? (
             <DataTable
               headers={['Type', 'Value']}
               rows={contacts.map((c: any) => [
@@ -1017,10 +946,14 @@ function PersonalTab({ emp, dependents, contacts, today }: { emp: Emp; dependent
         </SectionCard>
 
         <SectionCard title="Dependents">
-          <DataTable
-            headers={['Name', 'Relation', 'Birth Date']}
-            rows={dependents.map((d: any) => [d.name, d.relation ?? '—', formatDate(d.birth_date)])}
-          />
+          {dependentsFailed ? (
+            <LoadFailedAlert what="the dependents" />
+          ) : (
+            <DataTable
+              headers={['Name', 'Relation', 'Birth Date']}
+              rows={dependents.map((d: any) => [d.name, d.relation ?? '—', formatDate(d.birth_date)])}
+            />
+          )}
         </SectionCard>
       </div>
     </div>
@@ -1154,9 +1087,9 @@ function EmploymentTab({
 
 function PlaceholderTab({ name }: { name: string }) {
   return (
-    <div className="bg-white rounded-lg border border-gray-200 p-8 text-center text-gray-400 text-sm">
-      {name} — Coming soon
-    </div>
+    <Panel>
+      <EmptyState kind="nothing-yet" message={`${name} are coming soon.`} />
+    </Panel>
   )
 }
 
@@ -1245,6 +1178,7 @@ function EnrollmentSyncNote({
 // (training enrollments, recert summary, per-module certifications).
 function TrainingTab({
   trainings,
+  trainingFailed = false,
   recert,
   certifications,
   curriculumCerts,
@@ -1256,6 +1190,8 @@ function TrainingTab({
   /** One entry per enrollment — a client-track guard is enrolled in that
    *  curriculum AND in New Guard Onboarding, so this is a list, not one row. */
   trainings?: TrainingEnrollmentSummary[]
+  /** The enrollment read failed: show an alert, never "Not enrolled in training". */
+  trainingFailed?: boolean
   recert?: EmployeeRecertSummary | null
   certifications?: GuardCertificationRow[]
   curriculumCerts?: { curriculumId: string; name: string; completedAt: string }[]
@@ -1274,7 +1210,9 @@ function TrainingTab({
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div className="space-y-4">
         <SectionCard title="Onboarding">
-          {enrollments.length === 0 ? (
+          {trainingFailed ? (
+            <LoadFailedAlert what="the training enrollments" />
+          ) : enrollments.length === 0 ? (
             <>
               <p className="text-sm text-gray-500">Not enrolled in training.</p>
               <EnrollmentSyncNote
@@ -1443,6 +1381,8 @@ export default function EmployeeProfile({
   rosterHref = null,
   dependents,
   contacts,
+  dependentsFailed = false,
+  contactsFailed = false,
   employmentHistory,
   lastReport,
   nonConformingTags = [],
@@ -1460,6 +1400,7 @@ export default function EmployeeProfile({
   supervisorComplianceStats = null,
   initialTab = null,
   lastAction = null,
+  lastActionFailed = false,
   lastEdit = null,
   editHistoryPanel = null,
   currentAoMovementId = null,
@@ -1484,6 +1425,7 @@ export default function EmployeeProfile({
   accessibilityPanel = null,
   offensesPanel = null,
   disciplineCases12mo = 0,
+  disciplineCases12moFailed = false,
   episodes = [],
   reclassifications = [],
   priorEmployment = [],
@@ -1499,6 +1441,7 @@ export default function EmployeeProfile({
   claimCandidates = [],
   arrivalOverlay = null,
   trainings = [],
+  trainingFailed = false,
   recert = null,
   certifications = [],
   curriculumCerts,
@@ -1533,6 +1476,9 @@ export default function EmployeeProfile({
   rosterHref?: string | null
   dependents: any[]
   contacts: any[]
+  /** The dependents / contacts read failed: the Personal tab shows an alert instead of an empty table. */
+  dependentsFailed?: boolean
+  contactsFailed?: boolean
   employmentHistory: Emp[]
   lastReport: LastReport
   nonConformingTags?: TagRow[]
@@ -1563,6 +1509,8 @@ export default function EmployeeProfile({
   initialTab?: string | null
   /** Most recent guard movement / request, forwarded to ProfileHeaderCard. */
   lastAction?: { kind: 'movement' | 'request'; label: string; at: string } | null
+  /** The "Last action" read failed (null alone means "none yet"). */
+  lastActionFailed?: boolean
   /** "Last edited by" header line (#2746); null renders nothing. */
   lastEdit?: LastEdit | null
   /** Server-rendered Edit history panel, shown at the end of the Overview tab for every employee type. */
@@ -1622,6 +1570,8 @@ export default function EmployeeProfile({
   headChip?: HeadChipInfo | null
   /** Number of acknowledged discipline-case RBTDs in the past 12 months. Only shown when > 0. */
   disciplineCases12mo?: number
+  /** The 12-month discipline count read failed (0 alone means "no cases"). */
+  disciplineCases12moFailed?: boolean
   /** Employment episodes for the timeline UI (loaded server-side from
    *  `employee_employment_episodes`, joined across person_group_id). */
   episodes?: EpisodeWithContext[]
@@ -1667,6 +1617,8 @@ export default function EmployeeProfile({
   /** Training enrollments read from `v_training_required_complete` — ONE PER
    *  ENROLLMENT (a client-track guard has two). Empty = not enrolled. */
   trainings?: TrainingEnrollmentSummary[]
+  /** The enrollment read failed: the Training tab shows an alert, never "Not enrolled". */
+  trainingFailed?: boolean
   /** Per-guard recurring re-certification summary (latest cert date + due
    *  state). Null/omitted = no completed module cycles → chip hidden. */
   recert?: EmployeeRecertSummary | null
@@ -1746,8 +1698,8 @@ export default function EmployeeProfile({
       <BreadcrumbName value={emp.id} label={emp.full_name} />
 
       {/* Page label + persistent employee search */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 mb-4 border-b border-gray-200">
-        <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 mb-4 border-b">
+        <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
           Employee Profile
         </h2>
         <EmployeeSearchBar currentId={emp.id} />
@@ -1790,6 +1742,12 @@ export default function EmployeeProfile({
           canFileMovement={canFileMovement}
           nowMs={nowMs}
         />
+        {/* The header hides the discipline chip at 0 and the last-action line when null, so a failed read must say so itself. */}
+        {(lastActionFailed || disciplineCases12moFailed) && (
+          <div className="mt-2">
+            <LoadFailedAlert what={lastActionFailed && disciplineCases12moFailed ? 'the last action and discipline count' : lastActionFailed ? 'the last action' : 'the discipline count'} />
+          </div>
+        )}
         <ActionShortcutBar
           shortcuts={[
             {
@@ -1877,7 +1835,7 @@ export default function EmployeeProfile({
           `?tab=<slug>` to the URL (parent server component refetches);
           everything else uses plain client state. No tab does a full
           route swap. */}
-      <div className="border-b border-gray-200 mb-4 overflow-x-auto">
+      <div className="border-b mb-4 overflow-x-auto">
         <div className="flex gap-0 min-w-max">
           {visibleTabs.map((tab) => {
             const isActive = activeTab === tab
@@ -1886,7 +1844,7 @@ export default function EmployeeProfile({
               'px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors',
               isActive
                 ? 'border-green-600 text-green-700 bg-green-50'
-                : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50',
+                : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-muted',
             )
             const onClick = () => {
               if (SERVER_TABS.has(tab)) {
@@ -1933,7 +1891,7 @@ export default function EmployeeProfile({
       {activeTab === 'Overview' && <EditHistoryServedContext.Provider value={editHistoryServed}><OverviewTab emp={emp} detachmentName={detachmentName} employmentHistory={employmentHistory} episodes={episodes} lastReport={lastReport} nonConformingTags={nonConformingTags} nonConformingTagsFailed={nonConformingTagsFailed} disciplineSummary={disciplineSummary} profileFacts={profileFacts} tabHref={(slug) => buildServerTabHref(pathname, searchParams, slug)} linkedAccounts={linkedAccounts} claimCandidates={claimCandidates} canEditHr={canEditHr} isSuperAdmin={isSuperAdmin} editHistoryPanel={editHistoryPanel} today={today} nowMs={nowMs} /></EditHistoryServedContext.Provider>}
       {activeTab === 'Guard Profiling' && <GuardProfilingTab emp={emp} detachmentName={detachmentName} disciplineSummary={disciplineSummary} profileFacts={profileFacts} priorEmployment={priorEmployment} headerExperience={headerExperience} tabHref={(slug) => buildServerTabHref(pathname, searchParams, slug)} employmentHref={employmentTabHref} today={today} />}
       {activeTab === 'Detailed History per Employment' && <DetailedHistoryTab emp={emp} profileFacts={profileFacts} tabHref={(slug) => buildServerTabHref(pathname, searchParams, slug)} today={today} />}
-      {activeTab === 'Personal' && <PersonalTab emp={emp} dependents={dependents} contacts={contacts} today={today} />}
+      {activeTab === 'Personal' && <PersonalTab emp={emp} dependents={dependents} contacts={contacts} dependentsFailed={dependentsFailed} contactsFailed={contactsFailed} today={today} />}
       {activeTab === 'Employment' && (
         <EmploymentTab
           emp={emp}
@@ -1976,6 +1934,7 @@ export default function EmployeeProfile({
       {activeTab === 'Training' && (
         <TrainingTab
           trainings={trainings}
+          trainingFailed={trainingFailed}
           recert={recert}
           certifications={certifications}
           curriculumCerts={curriculumCerts}
@@ -2009,7 +1968,7 @@ export default function EmployeeProfile({
       {activeTab === 'AWOL' && (awolPanel ?? <PanelLoading name="AWOL" />)}
       {activeTab === 'Accessibility' && (accessibilityPanel ?? <PanelLoading name="Accessibility" />)}
       {activeTab === 'Memorandums' && <PlaceholderTab name="Memorandums" />}
-      {activeTab === 'Other' && <PlaceholderTab name="Other" />}
+      {activeTab === 'Other' && <PlaceholderTab name="Other records" />}
 
       {canFileRequest && emp.detachment_id && userId && (
         <FileRequestShortcut

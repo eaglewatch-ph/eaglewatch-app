@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { searchEmployees, type EmployeeSearchResult } from '@/lib/employee-search'
+import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
 
@@ -80,6 +81,12 @@ export default function EmployeeSearchBar({
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    // type="search" makes the browser clear the text on Escape; keep the old behaviour (only close the list).
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      setOpen(false)
+      return
+    }
     if (!open || results.length === 0) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -91,8 +98,6 @@ export default function EmployeeSearchBar({
       e.preventDefault()
       const pick = results[activeIdx]
       if (pick) go(pick.id)
-    } else if (e.key === 'Escape') {
-      setOpen(false)
     }
   }
 
@@ -100,7 +105,8 @@ export default function EmployeeSearchBar({
     <div ref={wrapRef} className="relative w-full sm:w-80 md:w-96">
       <div className="relative">
         <svg
-          className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none"
+          className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
+          aria-hidden="true"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -108,8 +114,8 @@ export default function EmployeeSearchBar({
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" />
         </svg>
-        <input
-          type="text"
+        <Input
+          type="search"
           value={q}
           onChange={(e) => {
             setQ(e.target.value)
@@ -118,7 +124,8 @@ export default function EmployeeSearchBar({
           onFocus={() => q && setOpen(true)}
           onKeyDown={onKeyDown}
           placeholder="Search by guard code, name, or detachment…"
-          className={cn(TAP_MD, 'w-full pl-9 pr-9 py-2 text-base md:text-sm border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500')}
+          aria-label="Search employees by guard code, name, or detachment"
+          className={cn(TAP_MD, 'w-full pl-9 pr-9 bg-card [&::-webkit-search-cancel-button]:appearance-none')}
         />
         {q && (
           <button
@@ -127,10 +134,10 @@ export default function EmployeeSearchBar({
               setQ('')
               setOpen(false)
             }}
-            className={cn(TAP_ICON_MD, 'absolute right-2 top-1/2 -translate-y-1/2 flex items-center justify-center text-gray-400 hover:text-gray-600')}
+            className={cn(TAP_ICON_MD, 'absolute right-2 top-1/2 -translate-y-1/2 flex items-center justify-center text-muted-foreground hover:text-foreground')}
             aria-label="Clear"
           >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
@@ -138,31 +145,31 @@ export default function EmployeeSearchBar({
       </div>
 
       {open && q.trim().length >= MIN_QUERY_LEN && (
-        <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg overflow-hidden">
+        <div className="absolute z-30 left-0 right-0 mt-1 bg-card border rounded-lg shadow-lg overflow-hidden">
           {loading ? (
-            <p className="px-4 py-3 text-sm text-gray-400">Searching…</p>
+            <p className="px-4 py-3 text-sm text-muted-foreground">Searching…</p>
           ) : results.length === 0 ? (
-            <p className="px-4 py-3 text-sm text-gray-400">No matching employees.</p>
+            <p className="px-4 py-3 text-sm text-muted-foreground">No matching employees.</p>
           ) : (
-            <ul className="max-h-80 overflow-y-auto divide-y divide-gray-50">
+            <ul className="max-h-80 overflow-y-auto divide-y">
               {results.map((r, i) => (
                 <li key={r.id}>
                   <button
                     type="button"
                     onMouseEnter={() => setActiveIdx(i)}
                     onClick={() => go(r.id)}
-                    className={cn(TAP_MD, 'w-full text-left px-4 py-2 hover:bg-gray-50', i === activeIdx && 'bg-blue-50')}
+                    className={cn(TAP_MD, 'w-full text-left px-4 py-2 hover:bg-muted', i === activeIdx && 'bg-info-bg')}
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-gray-900 truncate">
+                        <p className="text-sm font-medium text-foreground break-words">
                           {r.full_name || '—'}
                         </p>
-                        <p className="text-xs text-gray-500 truncate">
+                        <p className="text-xs text-muted-foreground break-words">
                           {r.detachment_name || 'No detachment'}
                         </p>
                       </div>
-                      <span className="font-mono text-xs text-gray-600 flex-shrink-0">
+                      <span className="font-mono text-xs text-muted-foreground flex-shrink-0">
                         {r.guard_code || '—'}
                       </span>
                     </div>

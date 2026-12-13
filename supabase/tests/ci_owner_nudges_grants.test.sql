@@ -1,4 +1,4 @@
--- Proof for migration 20270212100000_ci_owner_nudges: public.ci_owner_nudges (the Nudge owner log on critical incidents) is read and
+-- Proof for migration 20270214120000_ci_owner_nudges: public.ci_owner_nudges (the Nudge owner log on critical incidents) is read and
 -- written only by server actions after an admin gate, so it is service_role only. Executed as the real session roles (`set local role`)
 -- against the fully replayed schema. Run by `supabase test db`.
 --   catalog: RLS on, no policy, PUBLIC / anon / authenticated hold nothing (table or column level)

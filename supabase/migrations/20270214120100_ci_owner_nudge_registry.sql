@@ -1,4 +1,4 @@
--- 20270212100100_ci_owner_nudge_registry.sql
+-- 20270214120100_ci_owner_nudge_registry.sql
 -- Registry kind for the Critical Incidents "Nudge owner": an admin reminds the OWNER of an unresolved incident (assigned_to, else the
 -- filer when nobody owns it). source=personal -> one row for that one person, in-app + email. Mandatory: it is an action-required
 -- reminder from an admin, like the discipline nudge. Routed like critical_incident.assigned: the caller names the single recipient

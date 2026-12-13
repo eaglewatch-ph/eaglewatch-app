@@ -1,4 +1,4 @@
--- 20270212100000_ci_owner_nudges.sql
+-- 20270214120000_ci_owner_nudges.sql
 -- Log of "Nudge owner" reminders an admin sent on an UNRESOLVED critical incident. It powers the per-incident 12 h cooldown and the
 -- "Nudged 3h ago" chip. Same job as discipline_case_nudges (20260629120100), but nothing here is read from a signed-in session:
 -- the nudge action and the page loaders read and write it with the service role after their own admin gate.

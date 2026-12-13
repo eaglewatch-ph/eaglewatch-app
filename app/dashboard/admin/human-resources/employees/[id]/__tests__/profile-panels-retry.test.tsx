@@ -44,6 +44,17 @@ describe('EmployeeProfile failed reads', () => {
     renderIt('Personal')
     expect(screen.queryByRole('alert')).toBeNull()
   })
+  // Failure caught: an empty dependents read drawing a headed table with nothing under it (the old "No records" row), which also hid
+  // that a dependent WAS on file once the list had rows.
+  it('allow: an empty dependents list reads as a sentence with no table; a dependent is listed', () => {
+    renderIt('Personal')
+    expect(screen.getByText('No dependents on file.')).toBeTruthy()
+    expect(screen.queryByText('Birth date')).toBeNull()
+    cleanup()
+    renderIt('Personal', { dependents: [{ id: 'd1', name: 'Sample Dependent', relation: 'Child', birth_date: '2015-03-02' }] })
+    expect(screen.queryByText('No dependents on file.')).toBeNull()
+    expect(screen.getAllByText('Sample Dependent').length).toBeGreaterThan(0)
+  })
   it('deny: a failed enrollment read does not say "Not enrolled in training"', () => {
     renderIt('Training', { trainingFailed: true })
     expect(screen.getByText("Couldn't load the training enrollments")).toBeTruthy()

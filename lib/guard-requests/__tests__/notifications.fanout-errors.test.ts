@@ -9,6 +9,10 @@ type Res = { data: unknown; error: { code?: string; message?: string } | null }
 const m = vi.hoisted(() => ({
   res: {} as Record<string, Res>,
   inserts: [] as Array<Array<Record<string, unknown>>>,
+  claimed: new Set<string>(),            // guard_request_notice_claims keys already taken (the table, as far as these tests see it)
+  releasedClaims: [] as string[],        // keys deleted from the claims table
+  lastUpsert: [] as Array<Record<string, unknown>>,
+  sendEmail: vi.fn(),
   dispatch: vi.fn(),
   kindDisabled: vi.fn(async () => false),
   consoleError: vi.fn(),
@@ -23,6 +27,14 @@ vi.mock('@/lib/supabase/admin', () => ({
           table === 'employees' ? (calls.includes('not') ? 'coguards' : 'subject')
           : table === 'profiles' ? (calls.includes('overlaps') ? 'admins' : 'profiles')
           : table
+        if (label === 'guard_request_notice_claims') {
+          if (m.res[label]) return m.res[label]
+          if (calls.includes('delete')) return { data: null, error: null }
+          // upsert ... ignoreDuplicates, returning only the keys this call newly took
+          const won = m.lastUpsert.map((r) => r.claim_key as string).filter((k) => !m.claimed.has(k))
+          for (const k of won) m.claimed.add(k)
+          return { data: won.map((claim_key) => ({ claim_key })), error: null }
+        }
         if (m.res[label]) return m.res[label]
         if (label === 'notifications') {
           const last = m.inserts[m.inserts.length - 1] ?? []
@@ -43,6 +55,8 @@ vi.mock('@/lib/supabase/admin', () => ({
           return (...args: unknown[]) => {
             calls.push(String(prop))
             if (prop === 'insert') m.inserts.push(args[0] as Array<Record<string, unknown>>)
+            if (prop === 'upsert') m.lastUpsert = args[0] as Array<Record<string, unknown>>
+            if (prop === 'in' && calls.includes('delete')) m.releasedClaims.push(...(args[1] as string[]))
             return chain
           }
         },
@@ -51,7 +65,7 @@ vi.mock('@/lib/supabase/admin', () => ({
     },
   }),
 }))
-vi.mock('@/lib/notifications/email', () => ({ sendEmail: vi.fn() }))
+vi.mock('@/lib/notifications/email', () => ({ sendEmail: (...a: unknown[]) => m.sendEmail(...a) }))
 vi.mock('@/lib/notifications/email-log', () => ({ logEmailSend: vi.fn() }))
 vi.mock('@/lib/notifications/dispatch', () => ({
   resolveDispatch: (...a: unknown[]) => m.dispatch(...a),
@@ -70,6 +84,8 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(m.consoleError)
   m.res = {}
   m.inserts = []
+  m.claimed = new Set(); m.releasedClaims = []; m.lastUpsert = []
+  m.sendEmail.mockReset().mockResolvedValue({ ok: true })
   m.dispatch.mockImplementation(async () => ({ mode: 'legacy', channels: [], emailThrottleSeconds: null, emailFanoutCap: null }))
   m.kindDisabled.mockResolvedValue(false)
 })
@@ -152,6 +168,54 @@ describe('fanOutNotifications: success', () => {
     expect(r).toEqual({ inserted: 2, reason: 'sent' })
     expect(m.inserts).toHaveLength(1)
     expect(m.inserts[0].map((x) => x.recipient_id).sort()).toEqual(['u-admin', 'u-c1'])
+  })
+})
+
+describe('fanOutNotifications: once-only per event (eventKey, #2375)', () => {
+  const KEY = 'r-1|filed|2030-01-01T00:00:00Z'
+  // Failure caught: the nightly cron re-processed the same event (e.g. a licence-hold notice until it is marked) and every recipient got another inbox row and another email.
+  it('the same keyed event fanned out twice writes one inbox row and one email per recipient; the repeat resolves already_sent', async () => {
+    vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'true')
+    m.dispatch.mockImplementation(async () => ({ mode: 'legacy', channels: ['email'], emailThrottleSeconds: null, emailFanoutCap: null }))
+    m.res.profiles = { data: [{ id: 'u-admin', email: 'a@x.ph' }, { id: 'u-c1', email: 'c@x.ph' }], error: null }
+    const first = await fanOutNotifications(swap, 'filed', { eventKey: KEY })
+    const second = await fanOutNotifications(swap, 'filed', { eventKey: KEY })
+    expect(first).toEqual({ inserted: 2, reason: 'sent' })
+    expect(second).toEqual({ inserted: 0, reason: 'already_sent' })
+    expect(m.inserts).toHaveLength(1)
+    expect(m.sendEmail).toHaveBeenCalledTimes(2)
+    expect(m.sendEmail.mock.calls[0][0].idempotencyKey).toMatch(/^guard_request:r-1\|filed\|2030-01-01T00:00:00Z:/)
+    vi.unstubAllEnvs()
+  })
+  it('a different event key (a new approval episode) is a new notice and goes out again', async () => {
+    await fanOutNotifications(swap, 'filed', { eventKey: KEY })
+    expect(await fanOutNotifications(swap, 'filed', { eventKey: 'r-1|filed|2030-02-02T00:00:00Z' })).toEqual({ inserted: 2, reason: 'sent' })
+  })
+  it('no eventKey: no claim is taken and a repeat sends again (today\'s behaviour for callers without a stable event)', async () => {
+    await fanOutNotifications(swap, 'filed'); await fanOutNotifications(swap, 'filed')
+    expect(m.inserts).toHaveLength(2)
+    expect(m.claimed.size).toBe(0)
+  })
+  // Failure caught: claims were taken and then the notifications insert errored; with the claims kept, the retry saw "already sent" and the notice was lost for good.
+  it('a notifications insert that errors releases the claims just taken, so the retry sends', async () => {
+    m.res.notifications = { data: null, error: { code: '42501' } }
+    await expect(fanOutNotifications(swap, 'filed', { eventKey: KEY })).rejects.toThrow('guard request notification insert failed')
+    expect(m.lastUpsert).toHaveLength(2)
+    expect(m.releasedClaims.sort()).toEqual(m.lastUpsert.map((r) => r.claim_key as string).sort())
+    m.claimed.clear(); delete m.res.notifications
+    expect(await fanOutNotifications(swap, 'filed', { eventKey: KEY })).toEqual({ inserted: 2, reason: 'sent' })
+  })
+  // Failure caught: the code deployed before the migration; a missing claims table must not stop guard-request notices.
+  it('a missing claims table (42P01) keeps today\'s behaviour: the notice is sent without the once-only guard', async () => {
+    m.res.guard_request_notice_claims = { data: null, error: { code: '42P01' } }
+    expect(await fanOutNotifications(swap, 'filed', { eventKey: KEY })).toEqual({ inserted: 2, reason: 'sent' })
+    expect(m.consoleError).toHaveBeenCalledWith('[guard-requests] notice claims table is missing; sending without the once-only guard')
+  })
+  it('any other claim error throws (the caller counts and retries) and writes nothing', async () => {
+    m.res.guard_request_notice_claims = { data: null, error: { code: 'XX000', message: 'SECRET-CLAIM' } }
+    await expect(fanOutNotifications(swap, 'filed', { eventKey: KEY })).rejects.toThrow('guard request notification lookup failed')
+    expect(m.inserts).toEqual([])
+    expect(JSON.stringify(m.consoleError.mock.calls)).not.toContain('SECRET')
   })
 })
 

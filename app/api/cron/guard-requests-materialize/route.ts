@@ -76,6 +76,23 @@ type RequestRow = {
   start_date: string
   end_date: string | null
   status: RequestStatus
+  /** The approval episode and the materialized movement: they identify an event instance for the once-only notice key. */
+  approved_at: string | null
+  materialized_movement_id: string | null
+}
+
+/** A stable id of ONE event instance for fanOutNotifications' once-only claim: request + event + the episode that identifies it (the movement for
+ *  `materialized`, else the approval time; a re-approval or a new movement is a new notice). Per-event extras keep two instances of one episode
+ *  apart (the closed target store, the guard status, the end date). No episode value, no key: behaviour unchanged. */
+function eventKeyFor(ev: MaterializeEventRow, req: RequestRow): string | undefined {
+  const episode = ev.out_event === 'materialized' ? (req.materialized_movement_id ?? req.approved_at) : req.approved_at
+  if (!episode) return undefined
+  const extra =
+    ev.out_event === 'blocked_store_closed' ? req.admin_assigned_detachment_id
+    : ev.out_event === 'blocked' ? ev.out_guard_status
+    : ev.out_event === 'auto_returned' ? req.end_date
+    : null
+  return [req.id, ev.out_event, episode, ...(extra ? [extra] : [])].join('|')
 }
 
 // ---- stuck transfers -------------------------------------------------------------------------------------------------------------------
@@ -265,7 +282,7 @@ export const GET = withCronHealth(guardRequestsMaterialize, async (sb) => {
   const requests: RequestRow[] = await selectAllInChunks<RequestRow>(ids, (chunk) =>
     sb
       .from('guard_requests')
-      .select('id, request_type, subject_guard_id, filing_supervisor_id, detachment_id, admin_assigned_detachment_id, start_date, end_date, status')
+      .select('id, request_type, subject_guard_id, filing_supervisor_id, detachment_id, admin_assigned_detachment_id, start_date, end_date, status, approved_at, materialized_movement_id')
       .in('id', chunk),
   )
   const byId = new Map(requests.map((r) => [r.id, r]))
@@ -323,7 +340,11 @@ export const GET = withCronHealth(guardRequestsMaterialize, async (sb) => {
       const isLicence = ev.out_event === 'blocked_licence' || ev.out_event === 'blocked_licence_return'
       // A licence notice stamps delivery: a failed registry or recipient read must THROW (retried next run), never resolve to a smaller audience that
       // would read as delivered (same as the stuck-transfer leg, #2322).
-      const res = await fanOutNotifications(req, EVENT_FOR[ev.out_event], isLicence ? { extraPayload, strictAudience: true } : { extraPayload })
+      // eventKey: a repeat of this event (the nightly re-run of a licence-hold notice, a re-processed event) writes no second inbox row and sends no second email.
+      const eventKey = eventKeyFor(ev, req)
+      const res = await fanOutNotifications(req, EVENT_FOR[ev.out_event], {
+        extraPayload, ...(isLicence ? { strictAudience: true } : {}), ...(eventKey ? { eventKey } : {}),
+      })
       // "sent" with 0 rows proves nothing went out: leave that licence notice unmarked so the next run sends it again.
       if (isLicence && !(res && res.reason === 'sent' && res.inserted === 0)) {
         licenceDelivered.add(ev.out_request_id)

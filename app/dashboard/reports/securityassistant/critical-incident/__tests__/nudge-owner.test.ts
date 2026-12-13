@@ -60,6 +60,11 @@ vi.mock('@/lib/supabase/admin', () => ({
         const c: Record<string, unknown> = {}
         for (const m of ['select', 'is', 'order', 'limit']) c[m] = () => c
         c.eq = (_col: string, v: string) => { eqId = v; return c }
+        // The email fan-out reads profiles (email) and preferences by id list; no preference rows = opted in by default.
+        c.in = async (_col: string, ids: string[]) => ({
+          data: table === 'profiles' ? ids.map((id) => h.profiles[id]).filter(Boolean) : [],
+          error: null,
+        })
         c.maybeSingle = async () => {
           if (table === 'sa_critical_incidents') return { data: h.incident, error: null }
           if (table === 'profiles') return { data: (eqId && h.profiles[eqId]) || null, error: null }
@@ -97,7 +102,7 @@ beforeEach(() => {
   h.incident = incident()
   h.profiles = {
     'admin-1': { id: 'admin-1', full_name: 'Demo Admin', status: 'active' },
-    'owner-1': { id: 'owner-1', status: 'active' },
+    'owner-1': { id: 'owner-1', status: 'active', email: 'owner@eaglewatch.test' },
     'filer-1': { id: 'filer-1', status: 'active' },
   }
   h.channels = ['in_app']
@@ -143,6 +148,14 @@ describe('nudgeCiOwner', () => {
     expect(await nudgeCiOwner('inc-1')).toEqual({ ok: false, error: 'The owner of this incident changed just now. Refresh the page and nudge again.' })
     h.rpcOutcome = 'resolved'
     expect(await nudgeCiOwner('inc-1')).toEqual({ ok: false, error: 'Only unresolved incidents can be nudged.' })
+  })
+
+  it('emails the owner exactly once after a committed nudge when the email channel is on', async () => {
+    h.channels = ['in_app', 'email']
+    const res = await nudgeCiOwner('inc-1')
+    expect(res.ok).toBe(true)
+    expect(h.sendEmail).toHaveBeenCalledTimes(1)
+    expect(h.sendEmail.mock.calls[0][0]).toMatchObject({ to: 'owner@eaglewatch.test' })
   })
 
   it('reports a failed commit and sends no email for it', async () => {

@@ -1547,9 +1547,7 @@ exist). **Rollback** (short-lived: TS 5.9 already ran at 96% of its heap): set
 rollback itself no longer fits its heap, the lever is splitting the program (3
 ways), not a bigger heap. The report line is now `tsc (TS 7): peak RSS N MB,
 MemAvailable at start N MB, estimated headroom N MB` (a warning below 1,500 MB;
-an estimate, not a pass verdict). Until two nightly samples completed, the
-nightly also runs the TS 5.9 compiler on the same commit
-(`TS5-PARITY completed:clean|MISMATCH|not-completed:*` in the job summary).
+an estimate, not a pass verdict).
 
 The step runs `tsc --diagnostics` and hands the output to
 `scripts/tsc-memory-report.mjs`, so **every run's job summary shows

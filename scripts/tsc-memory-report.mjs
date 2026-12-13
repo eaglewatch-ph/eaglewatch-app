@@ -9,7 +9,7 @@
 //
 // Prints a ::warning:: / ::error:: annotation when the heap is nearly full or ran
 // out, and appends one line to the job summary. ALWAYS exits 0: the type-check's
-// own exit code is the verdict, and a reporting bug must never fail or mask it. It also writes `compiler=ts5|ts7` to $GITHUB_OUTPUT.
+// own exit code is the verdict, and a reporting bug must never fail or mask it.
 // Why: scripts/lib/tsc-memory.mjs.
 
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
@@ -21,8 +21,6 @@ try {
   const read = (/** @type {string | undefined} */ f) => (f && existsSync(f) ? readFileSync(f, 'utf8') : '')
   const time = parseTimeV(read(timeFile))
   const compiler = selectedCompiler(process.env)
-  // The compiler this step REALLY ran, for later steps' `if:` (the TS 5.9 parity sample must not follow a rollback run).
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `compiler=${compiler}\n`)
   const verdict = memoryVerdict({
     log: readFileSync(file, 'utf8'),
     exitCode: Number(code),

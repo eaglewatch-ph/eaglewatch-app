@@ -227,26 +227,3 @@ export function annotation(v) {
   const escProp = (s) => esc(s).replace(/:/g, '%3A').replace(/,/g, '%2C')
   return `::${v.level} title=${escProp(v.title)}::${esc(v.message)}`
 }
-
-/**
- * Classify one TS 5.9 PARITY SAMPLE (the temporary nightly step, #2992) that ran after TS 7 passed on the SAME commit.
- * Only a TS 5.9 type error with `error TS` lines is a MISMATCH (a diagnostic TS 7 missed); an install problem, a kill, an OOM or a
- * run with no result is never one. `not-completed:oom` means the TS 5.9 rollback no longer fits its heap.
- * @param {{ log: string, exitCode: number, versionOk: boolean }} o
- * @returns {{ marker: string, fail: boolean, warn: string | null }}
- */
-export function classifyParity({ log, exitCode, versionOk }) {
-  if (!versionOk) return { marker: 'TS5-PARITY not-completed:install', fail: false, warn: 'TS 5.9 parity sample: node_modules/typescript is not 5.9.x or its launcher failed' }
-  // A clean sample needs the diagnostics summary the step asks for: an empty log with exit 0 is no evidence the compiler ran.
-  // 124 = `timeout` ended the run (the step's own time budget): a slow runner is an incomplete sample, never a mismatch.
-  if (exitCode === 124) return { marker: 'TS5-PARITY not-completed:timeout', fail: false, warn: 'TS 5.9 parity sample hit its time limit (exit 124): not counted as a completed sample' }
-  if (exitCode === 0) {
-    if (!hasDiagnosticsSummary(log)) return { marker: 'TS5-PARITY not-completed:other', fail: false, warn: 'TS 5.9 parity sample exited 0 but printed no diagnostics summary: not counted as a completed sample' }
-    return { marker: 'TS5-PARITY completed:clean', fail: false, warn: null }
-  }
-  if (isHeapOOM(log, exitCode) || exitCode === 137 || (!hasTypeErrors(log) && !hasDiagnosticsSummary(log))) {
-    return { marker: 'TS5-PARITY not-completed:oom', fail: false, warn: 'TS 5.9 fallback no longer fits: the parity sample ran out of memory or was killed (exit ' + exitCode + '). The rollback compiler is not usable as-is; the next lever is splitting the program, not a bigger heap.' }
-  }
-  if ((exitCode === 1 || exitCode === 2) && hasTypeErrors(log)) return { marker: 'TS5-PARITY completed:MISMATCH', fail: true, warn: 'TS 5.9 reports type errors on a commit where TS 7 passed: a diagnostic TS 7 missed' }
-  return { marker: 'TS5-PARITY not-completed:other', fail: false, warn: `TS 5.9 parity sample ended with exit ${exitCode} and no usable result` }
-}

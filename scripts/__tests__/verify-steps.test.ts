@@ -625,45 +625,6 @@ describe('type-check compiler selection', () => {
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 
-  // Catches (R1-B3): the documented rollback (TYPECHECK_COMPILER=ts5 on the tsc7 step) leaves that step's id and success outcome
-  // unchanged, so the parity sample would compare TS 5.9 with itself and count it as parity evidence.
-  it('the tsc7 step exports the compiler it really ran, and the parity sample requires ts7 from it', () => {
-    const out = mkdtempSync(join(tmpdir(), 'tc-output-'))
-    try {
-      const log = join(out, 'tsc.log')
-      writeFileSync(log, 'Memory used:    4523282K\nTotal time:       23.340s\n')
-      for (const [env, expected] of [[{}, 'compiler=ts7'], [{ TYPECHECK_COMPILER: 'ts5' }, 'compiler=ts5']] as const) {
-        const file = join(out, `out-${expected}`)
-        const r = spawnSync(process.execPath, ['scripts/tsc-memory-report.mjs', log, '0'], {
-          encoding: 'utf8', env: { ...process.env, TYPECHECK_COMPILER: '', ...env, GITHUB_OUTPUT: file, GITHUB_STEP_SUMMARY: '' },
-        })
-        expect(r.status, r.stderr).toBe(0)
-        expect(readFileSync(file, 'utf8').trim()).toBe(expected)
-      }
-    } finally { rmSync(out, { recursive: true, force: true }) }
-    const parity = /- name: TS 5\.9 parity sample[\s\S]*?\n      - name: /.exec(checksYml)?.[0] ?? ''
-    expect(parity).toMatch(/\bif:.*steps\.tsc7\.outputs\.compiler == 'ts7'/)
-  })
-
-  // Catches (R1-B4, R1-B5): an 8-minute step timeout cancelling the parity step before its classifier ran, and a full TS 5.9
-  // compile running on an already-expired sample.
-  it('the parity sample checks its expiry first and bounds the TS 5.9 compile below the step timeout', () => {
-    const parity = /- name: TS 5\.9 parity sample[\s\S]*?\n      - name: /.exec(checksYml)?.[0] ?? ''
-    const expiry = parity.indexOf('ts5-parity-sample.mjs --check-expiry')
-    const compile = parity.indexOf('npm run typecheck')
-    expect(expiry).toBeGreaterThan(-1)
-    expect(compile).toBeGreaterThan(expiry)
-    const budget = /timeout (\d+) npm run typecheck/.exec(parity)
-    expect(budget, 'the TS 5.9 compile must run under `timeout`').toBeTruthy()
-    const stepMinutes = Number(/timeout-minutes:\s*(\d+)/.exec(parity)?.[1])
-    expect(Number(budget![1])).toBeLessThan(stepMinutes * 60)
-    const check = (day: string) => spawnSync(process.execPath, ['scripts/ts5-parity-sample.mjs', '--check-expiry', day], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } })
-    expect(check('2026-12-25').status).toBe(0)
-    const expired = check('2026-12-26')
-    expect(expired.status).toBe(3)
-    expect(expired.stdout).toMatch(/TS5-PARITY expired/)
-  })
-
   // The installed binaries, through the real entry point and EXPLICIT selectors, in a throw-away queue dir so it never joins the
   // machine's real heavy-check queue. Catches: the alias hijacking the wrong binary, a rollback that secretly runs TS 7, and the
   // unqualified command ignoring TYPECHECK_COMPILER.

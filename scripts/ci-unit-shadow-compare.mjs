@@ -27,7 +27,9 @@ export const RESULTS_ARTIFACT = /^unit-results-a(\d+)-shard-(\d+)$/
  * listed artifact cannot be downloaded or parsed; a null is read the same way) are injected.
  * An attempt is judged when it has any plan/results artifact; a run with none at all is one not-applicable pair at its latest attempt. A listed
  * artifact that cannot be read makes the pair inconclusive with `retry: true` (a rate limit or an outage is transient and must not settle the
- * pair); an artifact that is simply absent on a finished attempt is final (nothing will appear later).
+ * pair); an artifact that is simply absent on a finished attempt is final (nothing will appear later). A run whose listed artifacts are ALL expired
+ * gets its not-applicable pair marked `artifactsExpired: true` (no evidence is left to read): mergePairs then keeps any previous pair of that run
+ * instead of overwriting it. A run that never had artifacts is not marked.
  * @param {{ id: number, html_url?: string, created_at?: string, run_attempt?: number }[]} runs
  */
 export async function collectPairs(runs, { listArtifacts, fetchJson, shardCount = SHARDS }) {
@@ -51,6 +53,7 @@ export async function collectPairs(runs, { listArtifacts, fetchJson, shardCount 
       else entry.shards[Number(rm[2])] = a
       attempts.set(attempt, entry)
     }
+    const artifactsExpired = attempts.size === 0 && arts.length > 0 && arts.every((a) => a.expired)
     if (attempts.size === 0) attempts.set(run.run_attempt ?? 1, { shards: {} })
     // Results of a LATER attempt of this run (the same head), fetched only when an earlier attempt shows a miss: a rerun that passes the file
     // proves the failure was a flake. A later artifact that cannot be read is NOT counted as unreadable: the miss stays (the pair's own evidence is
@@ -119,6 +122,7 @@ export async function collectPairs(runs, { listArtifacts, fetchJson, shardCount 
         attempt,
         url: run.html_url ? `${run.html_url}/attempts/${attempt}` : null,
         createdAt: run.created_at ?? null,
+        ...(artifactsExpired ? { artifactsExpired: true } : {}),
         ...(unreadable
           ? { ...compared, verdict: 'inconclusive', kind: null, retry: true, reason: `${unreadable} listed artifact(s) could not be downloaded or parsed (retried tomorrow)`, misses: [], collectionFailures: [] }
           : compared),

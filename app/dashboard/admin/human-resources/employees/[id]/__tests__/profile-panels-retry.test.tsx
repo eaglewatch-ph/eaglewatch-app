@@ -98,6 +98,11 @@ describe('getLastAction', () => {
     const r = await getLastAction(fakeDb({ guard_movement_reports: movement, guard_requests: request }), 'e1')
     expect(r).toMatchObject({ failed: false, action: { kind: 'request', at: '2026-11-12T01:00:00Z' } })
   })
+  it('allow: both reads fine, the movement is newer: the movement wins, no flag', async () => {
+    const newerMovement = ok({ movement_type: 'pull_out', created_at: '2026-11-13T01:00:00Z' })
+    const r = await getLastAction(fakeDb({ guard_movement_reports: newerMovement, guard_requests: request }), 'e1')
+    expect(r).toMatchObject({ failed: false, action: { kind: 'movement', at: '2026-11-13T01:00:00Z' } })
+  })
   it('allow: both reads fine and empty: no action, no flag', async () => {
     const r = await getLastAction(fakeDb({ guard_movement_reports: ok(null), guard_requests: ok(null) }), 'e1')
     expect(r).toEqual({ action: null, failed: false })

@@ -234,8 +234,9 @@ describe('createEmployee submission key', () => {
 describe('createEmployee resent form: duplicate pre-check order', () => {
   const KEY = '0f0f0f0f-1111-4222-8333-444444444444'
   const DUPE = [{ id: 'emp-1', full_name: 'Test Guard', employee_type: 'guard' }]
-  const resend = (key: string | undefined = KEY) => {
+  const resend = (key: string | undefined = KEY, extra: Record<string, string> = {}) => {
     const fd = form(key)
+    for (const [k, v] of Object.entries(extra)) fd.set(k, v)
     fd.delete('force_create')
     fd.set('email', 'resent.guard@example.invalid')
     return createEmployee({}, fd).then(
@@ -249,16 +250,28 @@ describe('createEmployee resent form: duplicate pre-check order', () => {
     m.findByEmail.mockResolvedValue(DUPE)
   })
 
-  it('a claimed key skips the duplicate lookup and lands on the replayed record, v3 called with the same key', async () => {
+  it('a claimed key skips the duplicate lookup and the closed-store check, lands on the replayed record, v3 called with the same key', async () => {
     m.claimed.mockResolvedValue({ data: true, error: null })
     m.rpc.mockResolvedValue(replayed)
-    const err = await resend()
+    const err = await resend(KEY, { detachment_id: 'det-1', status: 'on_duty' })
     expect(err).toBeInstanceOf(Redirected)
     expect((err as Redirected).url).toBe(PROFILE)
     expect(m.claimed).toHaveBeenCalledWith({ p_submission_id: KEY })
     expect(m.findByEmail).not.toHaveBeenCalled()
     expect(m.rpc).toHaveBeenCalledTimes(1)
+    expect(m.rpc.mock.calls[0][0]).toBe('hr_create_employee_v3')   // no gm_closed_store_conflict
     expect((m.rpc.mock.calls[0][1] as { p_submission_id: unknown }).p_submission_id).toBe(KEY)
+  })
+
+  // Failure caught: the first send committing between the claim lookup and the duplicate reads, so the resend returned the duplicate warning for its own employee.
+  it('a claim that turns true after the first lookup (the first send committed meanwhile) is re-asked before the warning and replays instead', async () => {
+    m.claimed.mockResolvedValueOnce({ data: false, error: null }).mockResolvedValueOnce({ data: true, error: null })
+    m.rpc.mockResolvedValue(replayed)
+    const err = await resend()
+    expect(err).toBeInstanceOf(Redirected)
+    expect((err as Redirected).url).toBe(PROFILE)
+    expect(m.claimed).toHaveBeenCalledTimes(2)
+    expect(m.rpc).toHaveBeenCalledTimes(1)
   })
 
   it('an unclaimed key still gets the duplicate warning and never reaches v3', async () => {

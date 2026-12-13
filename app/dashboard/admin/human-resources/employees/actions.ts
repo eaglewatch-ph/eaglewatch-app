@@ -96,15 +96,17 @@ export async function createEmployee(
   // A resent form whose first send committed (reply lost) must reach hr_create_employee_v3, which replays the committed create: the duplicate and closed-store pre-checks below would find the
   // employee that send just created (same name / email) and answer with a warning instead. The claim table is unreadable to every role, so a DEFINER lookup says whether THIS editor already committed
   // under this key. Only a key the form sent counts (a fresh fallback key is never claimed). A failed lookup changes nothing: the pre-checks run as before, the save is never failed by the lookup.
-  let alreadyClaimed = false
-  if (formKey) {
+  // The lookup and the pre-check reads are separate requests, so a first send can commit between them: the same question is asked again before a warning is returned (below).
+  const claimedNow = async (): Promise<boolean> => {
+    if (!formKey) return false
     try {
       const { data: claimed, error: claimError } = await (supabase as any).rpc('hr_employee_create_submission_claimed', { p_submission_id: formKey })
-      alreadyClaimed = !claimError && claimed === true
+      return !claimError && claimed === true
     } catch {
-      alreadyClaimed = false
+      return false
     }
   }
+  let alreadyClaimed = await claimedNow()
   const force = formData.get('force_create') === 'on'
   if (!force && !alreadyClaimed) {
     const norm = normalizeName(fields.full_name)
@@ -149,7 +151,7 @@ export async function createEmployee(
       seenDupe.add(r.id)
       return true
     })
-    if (dupes.length > 0) {
+    if (dupes.length > 0 && !(alreadyClaimed = await claimedNow())) {
       const d = dupes[0]
       // PR12: warn when the matched record's prior stint ended in permanent
       // AWOL. Advisory — a flag-read failure must not block employee creation.
@@ -177,7 +179,7 @@ export async function createEmployee(
         newStatus: fields.status,
         newDet: fields.detachment_id,
       })
-  if (closedStoreError) return { error: closedStoreError }
+  if (closedStoreError && !(alreadyClaimed = await claimedNow())) return { error: closedStoreError }
 
   // The insert is ONE atomic RPC (hr_create_employee_v3, which wraps v2): the employee row AND, when a detachment is set and the status is not permanent-out, its `new_guard` movement commit in the same
   // transaction (a failure of either writes neither, so a retry never duplicates the employee). Expired-licence duty block: a posted row for a person whose security licence is expired / has

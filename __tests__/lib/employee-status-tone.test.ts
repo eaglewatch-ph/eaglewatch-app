@@ -35,4 +35,16 @@ describe('employee-status-tone', () => {
     expect(new Set(fills).size).toBe(fills.length)
     for (const f of fills) expect(f).toMatch(/^bg-/)
   })
+
+  it('pins each tone to its literal fill and spot-checks key statuses (a swapped pair of fills fails)', () => {
+    expect(STATUS_TONE_DOT_CLASS).toEqual({
+      success: 'bg-success-solid',
+      warning: 'bg-warning-icon',
+      danger: 'bg-danger-fg',
+      info: 'bg-info-fg',
+      neutral: 'bg-muted-foreground',
+    })
+    expect(employeeStatusDotClass('on_duty')).toBe('bg-success-solid')
+    expect(employeeStatusDotClass('awol_confirmed')).toBe('bg-danger-fg')
+  })
 })

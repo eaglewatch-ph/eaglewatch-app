@@ -45,7 +45,7 @@ function normalizeName(s: string | null | undefined): string {
 export async function createEmployee(
   _prevState: { error?: string; licenceBlocked?: LicenceBlocked },
   formData: FormData
-): Promise<{ error?: string; licenceBlocked?: LicenceBlocked }> {
+): Promise<{ error?: string; field?: EmployeeFormField; licenceBlocked?: LicenceBlocked }> {
   // requireAdmin() is the role-check; requireSectionEdit is the CLASSIFICATION
   // axis on top of it. Neither is sufficient alone — requireSectionEdit returns
   // { ok: true } for every non-admin (its doc: "the action's own role-check is
@@ -65,7 +65,7 @@ export async function createEmployee(
 
   const fields = parseEmployee(formData)
   if (!fields.first_name || !fields.last_name) {
-    return { error: 'First name and last name are required.' }
+    return { error: 'First name and last name are required.', field: fields.first_name ? 'last_name' : 'first_name' }
   }
   // Position is `required` in the browser on create, but a server action is its
   // own POST endpoint — re-check it here, where it cannot be skipped. There is
@@ -76,9 +76,9 @@ export async function createEmployee(
     submitted: fields.position,
     stored: null,
   })
-  if (posErrorOnCreate) return { error: posErrorOnCreate }
+  if (posErrorOnCreate) return { error: posErrorOnCreate, field: 'position' }
   if (!fields.position) {
-    return { error: 'Position is required — it decides which portal, picker and headcount the record appears in.' }
+    return { error: 'Position is required — it decides which portal, picker and headcount the record appears in.', field: 'position' }
   }
   await mergeLinkedProfileEmail(supabase, fields)
 
@@ -210,7 +210,7 @@ export async function createEmployee(
     p_application: fromApplication,
   })
 
-  if (error) return { error: friendlyEmployeeError(error, fields.guard_code) }
+  if (error) return { error: friendlyEmployeeError(error, fields.guard_code), ...fieldOfEmployeeError(error) }
   const createdReply = (created ?? {}) as { status?: string; id?: string; employee_status?: string | null; detachment_id?: string | null; replayed?: boolean; licence_state?: string; reason?: string; state?: string; licence_expiry_date?: string | null; can_override?: boolean }
   if (createdReply.status === 'licence_blocked') {
     const state = (createdReply.state ?? createdReply.licence_state) === 'missing' ? 'missing' : 'expired'
@@ -324,7 +324,7 @@ export async function updateEmployee(
   id: string,
   _prevState: { error?: string; licenceBlocked?: LicenceBlocked },
   formData: FormData
-): Promise<{ error?: string; licenceBlocked?: LicenceBlocked; linksVersion?: number; links?: SavedLinks }> {
+): Promise<{ error?: string; field?: EmployeeFormField; licenceBlocked?: LicenceBlocked; linksVersion?: number; links?: SavedLinks }> {
   // See createEmployee for why this pairing and this section key.
   await requireAdmin()
   const gate = await requireSectionEdit('human-resources')
@@ -540,7 +540,7 @@ export async function updateEmployee(
   // A save that carries only a status / store change has no plain columns left to write (the builder above is lazy: never awaited, never sent).
   const { data: updatedRows, error } = Object.keys(updateData).length > 0 ? await updateQuery : { data: null, error: null }
 
-  if (error) return { error: friendlyEmployeeError(error, fields.guard_code) }
+  if (error) return { error: friendlyEmployeeError(error, fields.guard_code), ...fieldOfEmployeeError(error) }
   if (positionCas && !(updatedRows as unknown[] | null)?.length) {
     return { error: POSITION_RECORD_CHANGED_MESSAGE }
   }
@@ -850,6 +850,13 @@ async function licenceCheckBlocks(
     return null
   }
   return pre.check.enforced
+}
+
+/** The form field a save error belongs to, so the form can show it under that field (the top banner still carries it). */
+export type EmployeeFormField = 'first_name' | 'last_name' | 'position' | 'guard_code'
+
+function fieldOfEmployeeError(error: { code?: string; message: string }): { field?: EmployeeFormField } {
+  return error.code === '23505' && error.message.includes('employees_guard_code_unique') ? { field: 'guard_code' } : {}
 }
 
 function friendlyEmployeeError(

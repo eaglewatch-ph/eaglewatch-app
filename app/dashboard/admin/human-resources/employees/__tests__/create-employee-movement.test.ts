@@ -117,8 +117,15 @@ describe('createEmployee atomic create', () => {
     expect(m.movementInsert).not.toHaveBeenCalled()
   })
 
+  // Failure: without `field` the form cannot put the clash under the Guard code input, so the admin reads a banner on another tab.
+  it('a guard-code clash names the guard_code field next to the friendly text', async () => {
+    m.rpc.mockResolvedValue({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "employees_guard_code_unique" (Juan Dela Cruz)' } })
+    const result = await createEmployee({}, form())
+    expect(result).toEqual({ error: 'Guard code is already in use by another employee.', field: 'guard_code' })
+    expect(m.redirect).not.toHaveBeenCalled()
+  })
+
   it.each([
-    ['23505', 'duplicate key value violates unique constraint "employees_guard_code_unique" (Juan Dela Cruz)', 'Guard code is already in use by another employee.'],
     ['42501', 'permission denied for function hr_create_employee_v3 (Juan Dela Cruz)', 'Could not save the employee. Please try again.'],
   ])('a %s error returns the friendly text, never redirects and never leaks the database text', async (code, message, friendly) => {
     m.rpc.mockResolvedValue({ data: null, error: { code, message } })

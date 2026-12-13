@@ -59,6 +59,14 @@ describe('shouldIgnoreShortcutKey', () => {
     expect(shouldIgnoreShortcutKey(e, { ignoreModals: false })).toBe(false)
   })
 
+  it('ownModalSelector: the surface\'s own dialog does not block, a dialog over it still does', () => {
+    document.body.innerHTML = '<div role="dialog" data-state="open" data-slot="own"></div>'
+    const own = { ownModalSelector: '[data-slot="own"]' }
+    expect(shouldIgnoreShortcutKey(key({ key: 'ArrowRight' }), own)).toBe(false)
+    document.body.insertAdjacentHTML('beforeend', '<div role="dialog" aria-modal="true"></div>')
+    expect(shouldIgnoreShortcutKey(key({ key: 'ArrowRight' }), own)).toBe(true)
+  })
+
   it('a bare role="dialog" banner, or a closed Radix dialog, is not a modal', () => {
     document.body.innerHTML = '<div role="dialog"></div><div role="dialog" data-state="closed"></div>'
     expect(shouldIgnoreShortcutKey(key({ key: 'j' }))).toBe(false)

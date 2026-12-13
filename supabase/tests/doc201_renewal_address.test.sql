@@ -606,7 +606,7 @@ reset role;
 select ok((select claim_id is null and applied_claim_id = pg_temp.cid(1) from public.doc201_renewal_submissions where id = pg_temp.sid(8)),
   'A9. ... and the row is unchanged (claim consumed, this attempt''s applied id intact)');
 
--- ---- U. one history row per address decision (20270215100000_audit_log_one_address_decision.sql) ---------------------------
+-- ---- U. one history row per address decision (20270215100100_audit_log_one_address_decision.sql) ---------------------------
 -- Failure this block catches: two near-simultaneous decision calls both write a history row for one decision (finishAddress' check-then-insert
 -- on audit_log lets both through). Rows are inserted as the privileged connection, as the service-role client does; the ids are synthetic text.
 select lives_ok($$ insert into public.audit_log (action, resource_type, resource_id) values ('doc201_renewal.address_decision', 'doc201_renewal_submissions', 'pgtap-ra-dec-a') $$,

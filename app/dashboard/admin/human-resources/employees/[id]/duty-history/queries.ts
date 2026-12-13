@@ -57,18 +57,24 @@ export async function loadDutyHistory(guardId: string, year: number): Promise<Du
         .eq('guard_id', guardId)
         .order('work_date', { ascending: false })
         .order('id', { ascending: true })),
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (supabase as any)
-      .from('dtr_entries')
-      .select(`
-        work_date, status, is_undertime,
-        detachment:detachments!detachment_id(id, name, client:clients(name))
-      `)
-      .eq('guard_id', guardId)
-      .gte('work_date', first)
-      .lte('work_date', last)
-      .order('work_date', { ascending: true })
-      .limit(400),
+    // The year's day rows, paged: a guard with two entries on some days passes 400 rows, and a .limit(400) dropped the year's last days.
+    fetchAllRows<{
+      work_date: string
+      status: string | null
+      is_undertime: boolean | null
+      detachment: { id?: string; name?: string; client?: { name?: string } | null } | null
+    }>(() =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (supabase as any)
+        .from('dtr_entries')
+        .select(`
+          work_date, status, is_undertime,
+          detachment:detachments!detachment_id(id, name, client:clients(name))
+        `)
+        .eq('guard_id', guardId)
+        .gte('work_date', first)
+        .lte('work_date', last)
+        .order('work_date', { ascending: true })),
     // Unbounded on date for the same reason as the duty dates above: a leave
     // that starts in December covers days in January. Mirrors the filter
     // DutyPatternPanel uses so the two tabs cannot disagree.
@@ -80,17 +86,11 @@ export async function loadDutyHistory(guardId: string, year: number): Promise<Du
       .in('movement_type', REST_CREDITING_LEAVE_TYPES as unknown as string[])
       .eq('review_status', 'acknowledged'),
   ])
-  if (dayRows.error) throw dayRows.error
   if (leaveRes.error) throw leaveRes.error
 
   const detByDay: Record<string, DetMeta | null> = {}
   const dtrRows: DtrDayRow[] = []
-  for (const r of (dayRows.data ?? []) as Array<{
-    work_date: string
-    status: string | null
-    is_undertime: boolean | null
-    detachment: { id?: string; name?: string; client?: { name?: string } | null } | null
-  }>) {
+  for (const r of dayRows) {
     dtrRows.push({ work_date: r.work_date, status: r.status, is_undertime: r.is_undertime })
     detByDay[r.work_date] = r.detachment && r.detachment.id && r.detachment.name
       ? { id: r.detachment.id, name: r.detachment.name, clientName: r.detachment.client?.name ?? null }

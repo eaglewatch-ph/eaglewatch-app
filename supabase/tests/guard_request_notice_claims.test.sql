@@ -1,6 +1,6 @@
 -- Proof for migration 20270216100000_guard_request_notice_claims: public.guard_request_notice_claims is internal once-only bookkeeping, service_role only.
 -- Executed as the real session roles (`set local role`) against the fully replayed schema. Run by `supabase test db`.
---   catalog: RLS on, no policy, PUBLIC / anon / authenticated hold nothing (table or column level); service_role holds exactly SELECT, INSERT, DELETE
+--   catalog: RLS on, no policy, PUBLIC / anon / authenticated hold nothing (table or column level); service_role holds exactly SELECT, INSERT (no DELETE)
 --   allow  : service_role inserts and reads a claim; a duplicate key is ignored by ON CONFLICT DO NOTHING; guard_request_claim_notices claims + writes
 --            the inbox rows in one call, and a second call with the same keys writes no inbox row
 --   deny   : authenticated and anon can neither select nor insert (42501 at the grant, not an RLS filter) nor execute the function

@@ -108,4 +108,19 @@ describe('KioskStation lesson open errors', () => {
     expect(m.toastError).not.toHaveBeenCalled()
     expect(tabs[0].close).toHaveBeenCalled()
   })
+
+  // Failure caught: the same overlap, but the older request RETURNS { ok:false } late: the not-ok branch toasted a stale error over the opened lesson.
+  it('does not toast for an older request that returns not-ok after a newer tap succeeded', async () => {
+    let resolveOlder!: (v: unknown) => void
+    m.lessonMediaUrl
+      .mockImplementationOnce(() => new Promise((res) => { resolveOlder = res }))
+      .mockResolvedValueOnce({ ok: true, data: { url: 'https://example.test/lesson-b' } })
+    const [openA, openB] = await openLessonList()
+    await act(async () => { fireEvent.click(openA) })
+    await act(async () => { fireEvent.click(openB) })
+    expect(tabs[1].location.href).toBe('https://example.test/lesson-b')
+    await act(async () => { resolveOlder({ ok: false, error: RAW }) })
+    expect(m.toastError).not.toHaveBeenCalled()
+    expect(tabs[0].close).toHaveBeenCalled()
+  })
 })

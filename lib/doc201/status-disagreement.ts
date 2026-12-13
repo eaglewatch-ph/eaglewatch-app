@@ -27,7 +27,7 @@ export function hrExitStatusKey(fileStatus: string | null | undefined): Inactive
 /** A later own row replaces the kept one unless the kept one is an exit row and the
  *  later row is neither an exit row nor shows the guard's given name: a different
  *  person who only shares the surname must not hide the guard's exit. */
-function replacesKeptRow(prev: Doc201ParsedRow, row: Doc201ParsedRow, appFullName: string): boolean {
+function replacesKeptRow(prev: Doc201ParsedRow, row: Doc201ParsedRow, appFullName: string | null): boolean {
   return !hrExitStatusKey(prev.fileStatus) || !!hrExitStatusKey(row.fileStatus) || hasGivenNameEvidence(row.name, appFullName)
 }
 

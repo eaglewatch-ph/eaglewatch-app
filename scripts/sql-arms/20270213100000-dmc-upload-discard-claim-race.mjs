@@ -13,6 +13,10 @@
 //   CONTROL: the lock removed from the claim. s2 does not wait, reads no row (s1's is uncommitted), records a tombstone and answers TRUE: the cleanup would delete a live PDF.
 // RACE B (claim first). s1 claims PATH (TRUE) and holds; s2 (a save of the same path) is seen waiting on s1, then must be refused 22023 once the tombstone commits: no sheet is saved.
 //   CONTROL: the lock removed from the three writers. s2 does not wait, does not see the uncommitted tombstone and saves: a live sheet points at a claimed (deleted) file.
+// RACE C (claim first, raw path UPDATE; issue #83, PR #74 item R3-S1). A sheet already holds PDF. s1 claims PDF2 (TRUE) and holds; s2 (service_role) re-points the sheet at PDF2
+//   with a plain UPDATE, which only the dmc_documents_guard_pdf_path trigger guards. s2 is seen waiting on s1, then is refused 22023 once the tombstone commits: the sheet keeps PDF.
+//   The pgTAP case for this branch sees a tombstone committed in its own transaction, so it stays green without the trigger's lock; only this overlap shows the lock matters.
+//   CONTROL: the lock removed from the trigger. s2 does not wait, misses the uncommitted tombstone and moves the sheet onto a path the cleanup then deletes.
 // ORDER (static, R2-S1). In the migrated database, each writer's body (pg_get_functiondef) has its lock before its isolation check and its tombstone check: a lock moved below the
 //   tombstone read keeps the lock string (the WRITER_LOCK count above) and every sequential test green, yet lets a writer read before the claim commits and then save.
 //   CONTROL: per writer, the migration with that writer's lock moved below its tombstone check; the arm must fail.
@@ -25,7 +29,10 @@ if (MIG.split(CLAIM_LOCK).length !== 2) throw new Error('control: the claim lock
 if (MIG.split(WRITER_LOCK).length !== 4) throw new Error('control: the three writer locks were not found, the control would be vacuous')
 const MIG_NO_CLAIM_LOCK = MIG.replace(CLAIM_LOCK, () => '')
 const MIG_NO_WRITER_LOCK = MIG.split(WRITER_LOCK).join('')
-if (MIG_NO_CLAIM_LOCK === MIG || MIG_NO_WRITER_LOCK === MIG) throw new Error('control: a lock was not removed, the control would be vacuous')
+const TRIGGER_LOCK = "    PERFORM pg_advisory_xact_lock(hashtextextended('dmc-upload:' || NEW.pdf_path, 0));\n"
+if (MIG.split(TRIGGER_LOCK).length !== 2) throw new Error('control: the trigger lock was not found exactly once, the control would be vacuous')
+const MIG_NO_TRIGGER_LOCK = MIG.replace(TRIGGER_LOCK, () => '')
+if (MIG_NO_CLAIM_LOCK === MIG || MIG_NO_WRITER_LOCK === MIG || MIG_NO_TRIGGER_LOCK === MIG) throw new Error('control: a lock was not removed, the control would be vacuous')
 
 // the tombstone block of a writer, and a writer's body start: the ORDER controls move the lock below the former, inside the latter
 const TOMB_BLOCK = "    IF EXISTS (SELECT 1 FROM public.dmc_discarded_uploads u WHERE u.path = p_pdf_path) THEN\n      RAISE EXCEPTION 'invalid input' USING ERRCODE = '22023';\n    END IF;\n"
@@ -45,6 +52,7 @@ const DET = 'd8d8d8d8-0000-4000-8000-000000000001'
 const BATCH = 'b8b8b8b8-0000-4000-8000-000000000001'
 const PERIOD = 'P1'
 const PDF = `${DET}/${PERIOD}/payroll/unsigned-1.pdf`
+const PDF2 = `${DET}/${PERIOD}/payroll/unsigned-2.pdf`
 
 const fixture = `
 CREATE SCHEMA IF NOT EXISTS auth;
@@ -64,6 +72,8 @@ CREATE SCHEMA IF NOT EXISTS storage;
 CREATE TABLE storage.objects (bucket_id text, name text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE public.race_results (session text, outcome text);
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+-- as on Supabase: the runner's service_role is a plain NOLOGIN role, and race C's trigger runs as service_role (INVOKER) against the RLS-on, policy-less tombstone table
+ALTER ROLE service_role BYPASSRLS;
 GRANT USAGE ON SCHEMA public TO service_role;
 INSERT INTO public.profiles (id, status, roles) VALUES ('${ADMIN}', 'active', ARRAY['super_admin']);
 INSERT INTO public.detachments (id, client_id, batch_id) VALUES ('${DET}', '${CLIENT}', '${BATCH}');
@@ -106,7 +116,8 @@ END $g$;`
 const SAVE = `SELECT set_config('race.sub', '${ADMIN}', false);
 INSERT INTO public.race_results (session, outcome)
 SELECT 'SESSION', 'saved' FROM public.dmc_insert_generated_sheet('${DET}', '${CLIENT}', '${PERIOD}', 'payroll', '2026-09-01', '2026-09-15', '${BATCH}', '${PDF}', 'P', NULL, '7', '{}'::jsonb);`
-const CLAIM = `SET ROLE service_role; INSERT INTO public.race_results (session, outcome) SELECT 'SESSION', public.dmc_claim_upload_discard('${PDF}')::text; RESET ROLE;`
+const claimOf = (path) => `SET ROLE service_role; INSERT INTO public.race_results (session, outcome) SELECT 'SESSION', public.dmc_claim_upload_discard('${path}')::text; RESET ROLE;`
+const CLAIM = claimOf(PDF)
 
 // race A: s1 saves and holds; s2 claims
 const raceA = { s1: `BEGIN; ${SAVE.replace('SESSION', 's1')} ${WAIT_S2_BLOCKED} COMMIT;`, s2: `${gate('dmc_documents')}\n${CLAIM.replace('SESSION', 's2')}` }
@@ -133,6 +144,27 @@ ${assert(`(SELECT outcome FROM public.race_results WHERE session = 's1') = 'true
 ${assert(`(SELECT outcome FROM public.race_results WHERE session = 's2') = 'refused'`, 'race B: a save queued behind a committing claim of its path must be refused')}
 ${assert(`(SELECT count(*) FROM public.dmc_documents) = 0`, 'race B: no sheet may be saved at a path the app claimed for discard')}
 ${assert(`(SELECT count(*) FROM public.dmc_discarded_uploads) = 1`, 'race B: the tombstone must be recorded')}`
+
+// race C: a sheet already at PDF (written after the migration, so its trigger is in place); s1 claims PDF2 and holds; s2 re-points the sheet at PDF2 with a raw UPDATE as
+// service_role and records a refusal (22023) instead of dying
+const sheetAtPdf = `INSERT INTO public.dmc_documents (detachment_id, client_id, period_code, period_type, pdf_path, batch_id) VALUES ('${DET}', '${CLIENT}', '${PERIOD}', 'payroll', '${PDF}', '${BATCH}');`
+const s2Repoint = `${gate('dmc_discarded_uploads')}
+SET ROLE service_role;
+DO $x$ BEGIN
+  UPDATE public.dmc_documents SET pdf_path = '${PDF2}' WHERE pdf_path = '${PDF}';
+  INSERT INTO public.race_results (session, outcome) VALUES ('s2', 'moved');
+EXCEPTION WHEN sqlstate '22023' THEN
+  INSERT INTO public.race_results (session, outcome) VALUES ('s2', 'refused');
+END $x$;
+RESET ROLE;`
+const raceC = { s1: `BEGIN; ${claimOf(PDF2).replace('SESSION', 's1')} ${WAIT_S2_BLOCKED} COMMIT;`, s2: s2Repoint }
+const raceCNoLock = { s1: `BEGIN; ${claimOf(PDF2).replace('SESSION', 's1')} ${WAIT_S2_DONE} COMMIT;`, s2: s2Repoint }
+const checkC = `
+${assert(`(SELECT outcome FROM public.race_results WHERE session = 's1') = 'true'`, 'race C: s1 must claim the new path')}
+${assert(`(SELECT outcome FROM public.race_results WHERE session = 's2') = 'refused'`, 'race C: a path update queued behind a committing claim of its new path must be refused')}
+${assert(`(SELECT count(*) FROM public.dmc_documents WHERE pdf_path = '${PDF}') = 1`, 'race C: the sheet must keep its original path')}
+${assert(`(SELECT count(*) FROM public.dmc_documents WHERE pdf_path = '${PDF2}') = 0`, 'race C: no sheet may point at the claimed path')}
+${assert(`(SELECT count(*) FROM public.dmc_discarded_uploads WHERE path = '${PDF2}') = 1`, 'race C: the tombstone must be recorded')}`
 
 // ORDER: positions of the first lock call, isolation check and tombstone read in each writer's definition (the definition carries the migrated body, comments included, none of which
 // spells these tokens); every one must exist and the lock must be first
@@ -169,6 +201,11 @@ RESET ROLE;`,
     { name: 'RACE B CONTROL: without the lock in the writers the save does not wait, misses the uncommitted tombstone and saves (proves the arm bites)',
       payload: MIG_NO_WRITER_LOCK, race: raceBNoLock, check: checkB,
       expectError: 'a save queued behind a committing claim of its path must be refused' },
+    { name: 'RACE C: a service-role UPDATE re-pointing a sheet at a path being claimed is seen waiting, then refused 22023 once the tombstone commits; the sheet keeps its path',
+      inject: sheetAtPdf, race: raceC, check: checkC, expect: 'pass' },
+    { name: 'RACE C CONTROL: without the lock in the pdf_path trigger the UPDATE does not wait, misses the uncommitted tombstone and moves the sheet (proves the arm bites)',
+      payload: MIG_NO_TRIGGER_LOCK, inject: sheetAtPdf, race: raceCNoLock, check: checkC,
+      expectError: 'a path update queued behind a committing claim of its new path must be refused' },
     { name: 'ORDER: in all three writers the advisory lock comes before the isolation check and the tombstone check', check: orderCheck, expect: 'pass' },
     ...WRITERS.map((fn) => ({
       name: `ORDER CONTROL: with the lock of ${fn} moved below its tombstone check the arm fails (proves the arm bites)`,

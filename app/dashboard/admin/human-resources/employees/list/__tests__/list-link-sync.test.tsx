@@ -27,6 +27,10 @@ const props = {
   activeFilters: [], sortRaw: null, cohort: 'guards', tierCounts: [], grandTotal: 1, detachments: [], statuses: [], bulkEligibleMatching: 1, countsFailed: false,
 }
 const renderList = () => render(<EmployeesListClient {...(props as unknown as React.ComponentProps<typeof EmployeesListClient>)} />)
+// jsdom has no matchMedia: stub the 767px phone query that useIsMobile reads.
+const setPhone = (phone: boolean) => {
+  window.matchMedia = ((query: string) => ({ matches: phone, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as unknown as typeof window.matchMedia
+}
 const applied = (call: unknown[]) => { const sp = new URLSearchParams(); (call[0] as (sp: URLSearchParams) => void)(sp); return sp }
 
 describe('EmployeesListClient: URL-backed state', () => {
@@ -59,12 +63,27 @@ describe('EmployeesListClient: URL-backed state', () => {
     expect(sp.has('row')).toBe(false)
   })
 
-  // ResponsiveTable shows expandedRow only in the desktop table; the phone card's Details must carry the panel itself.
-  it('phone card Details holds the activity panel and the ranked-search label once the row is open', () => {
+  // ResponsiveTable renders the phone cards AND the desktop table (CSS hides one). An open row must mount the panel in the visible layout only:
+  // two mounts run getEmployeePanelData twice and leave aria-controls pointing at the hidden copy's id.
+  it.each([
+    ['phone', true, 'dl'],
+    ['desktop', false, 'tr'],
+  ])('an open row mounts the activity panel once, in the %s layout', (_name, phone, within) => {
+    setPhone(phone)
     nav.row = 'e1'
     const { container } = renderList()
-    const dl = container.querySelector('dl')
-    expect(dl?.textContent).toContain('activity panel e1')
-    expect(container.querySelector('[data-search-region]')).not.toBeNull()
+    expect(screen.getAllByText('activity panel e1')).toHaveLength(1)
+    expect(container.querySelectorAll('#employee-details-e1')).toHaveLength(1)
+    expect(container.querySelector(within === 'dl' ? 'dl' : 'tbody')?.textContent).toContain('activity panel e1')
+  })
+
+  // The phone card must also carry the ranked-search label and earlier codes; the desktop name cell has them too, so look inside the card only.
+  it('phone card holds the ranked-search label and prior employment codes', () => {
+    setPhone(true)
+    nav.row = 'e1'
+    const { container } = renderList()
+    const card = container.querySelector('dl')!.closest('.md\\:hidden')!
+    expect(card.querySelector('[data-search-region]')).not.toBeNull()
+    expect(card.textContent).toContain('Prior employment codes')
   })
 })

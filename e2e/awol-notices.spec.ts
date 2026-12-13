@@ -85,7 +85,8 @@ test.describe('AWOL notices', () => {
   test('employee masterlist renders the (Nth) pill consumer path', async ({ page }) => {
     await page.goto('/dashboard/admin/human-resources/employees/list')
     // The seeded AWOL guard row is present (proves the pill-consumer query/render runs).
-    await expect(page.getByText('E2E AWOL Guard').first()).toBeVisible({ timeout: 30_000 })
+    // Scoped to the table: the hidden phone cards print the name too, ahead of the table.
+    await expect(page.locator('table').getByText('E2E AWOL Guard').first()).toBeVisible({ timeout: 30_000 })
   })
 
   test('resolved page lists closed cases with outcome', async ({ page }) => {

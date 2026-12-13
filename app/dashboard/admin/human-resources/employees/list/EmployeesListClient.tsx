@@ -5,9 +5,10 @@
 // Guard Requests list: every column shows, there is no column picker, saved view or Cards / Table switch, and there are no swipe or keyboard shortcuts.
 // The page heading (with Add Employee and Export) and the load-failed alerts belong to page.tsx. This file owns the bulk Apply Movement dialog and its undo.
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useUrlParams } from '@/lib/use-url-params'
+import { useIsMobile } from '@/lib/use-is-mobile'
 import BulkSelectToggle from '@/components/admin/queue-page/BulkSelectToggle'
 import { BulkSelectionProvider } from '@/components/admin/queue-page/BulkSelectionContext'
 import PaginationFooter from '@/components/admin/queue-page/PaginationFooter'
@@ -155,10 +156,16 @@ export default function EmployeesListClient(props: Props) {
     recount: (f: Parameters<typeof recountEmployeeBulkFilter>[0]) => recountEmployeeBulkFilter(f),
   }
 
+  // ResponsiveTable renders the phone cards and the desktop table and hides one with CSS, so an open row's panel mounts in the visible layout
+  // only (one fetch, one id). `useIsMobile` starts false before mount: wait one effect so a phone with a shared ?row= link never mounts the desktop copy first.
+  const isPhone = useIsMobile()
+  const [layoutKnown, setLayoutKnown] = useState(false)
+  useEffect(() => setLayoutKnown(true), [])
   const panel = useCallback((r: { id: string; guard_code: string | null }) => <EmployeeExpandedPanel id={r.id} guardCode={r.guard_code} />, [])
+  const phonePanel = useCallback((r: { id: string; guard_code: string | null }) => (layoutKnown && isPhone ? panel(r) : null), [layoutKnown, isPhone, panel])
   const columns = useMemo(
-    () => employeeColumnsFor({ canEdit: props.canEdit, canFileMovement: props.canFileMovement, sort, onSort, bulk: bulkMode && canBulk, grouped: props.grouped, expanded, onToggle, panel }),
-    [props.canEdit, props.canFileMovement, sort, onSort, bulkMode, canBulk, props.grouped, expanded, onToggle, panel],
+    () => employeeColumnsFor({ canEdit: props.canEdit, canFileMovement: props.canFileMovement, sort, onSort, bulk: bulkMode && canBulk, grouped: props.grouped, expanded, onToggle, panel: phonePanel }),
+    [props.canEdit, props.canFileMovement, sort, onSort, bulkMode, canBulk, props.grouped, expanded, onToggle, phonePanel],
   )
   const filtersActive = props.activeFilters.length > 0
 
@@ -235,7 +242,7 @@ export default function EmployeesListClient(props: Props) {
                     tableMinWidth="1300px"
                     // The ranked search mutes a Permanently Inactive match; its region labels ("Exact code match", the terminal divider) sit in the name cell.
                     rowClassName={(r) => (r.searchMuted ? 'opacity-60' : '')}
-                    expandedRow={(r) => (expanded.has(r.id) ? <div id={detailsId(r.id)}>{panel(r)}</div> : null)}
+                    expandedRow={(r) => (expanded.has(r.id) && layoutKnown && !isPhone ? <div id={detailsId(r.id)}>{panel(r)}</div> : null)}
                     emptyState={filtersActive
                       ? <EmptyState kind="no-match" message="No employees match these filters." onClearFilters={clearFilters} />
                       : <EmptyState kind="nothing-yet" message="No employees here." />}

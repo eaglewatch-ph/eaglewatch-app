@@ -193,9 +193,13 @@ export function employeeColumnsFor(o: EmployeeColumnOpts): RTColumn<EmployeeRow>
       render: (r) => <ExperienceCell row={r} />,
     },
     // Desktop: a toggle that opens the row's panel under it. Phone: the panel itself, inside the card's Details (mounted only while open, so it fetches once opened).
+    // `o.panel` returns null outside the phone layout, so the hidden card never holds a second copy of the panel (or its id).
     {
       id: 'details', label: 'Details', cardLabel: 'Recent activity',
-      cardRender: (r) => (o.expanded.has(r.id) ? <div id={detailsId(r.id)}>{o.panel(r)}</div> : null),
+      cardRender: (r) => {
+        const panel = o.expanded.has(r.id) ? o.panel(r) : null
+        return panel ? <div id={detailsId(r.id)}>{panel}</div> : null
+      },
       render: (r) => {
         const open = o.expanded.has(r.id)
         return (

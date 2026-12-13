@@ -51,6 +51,7 @@ import { loadRehireFlags, isRehireContext } from '@/lib/awol/rehire-flag'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { loadProfileNames } from '@/lib/profiles/profile-names'
 import OffensesTab from './offenses/OffensesTab'
+import { serverTabSlugFromParam } from './profile-tabs'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { listEmployeeOffenses } from './offenses/queries'
 import { getDisciplineSummary } from '@/lib/employee-profile/discipline-summary'
@@ -630,7 +631,7 @@ export default async function EmployeeProfilePage({
   // variant (?tab=duty-pattern). Tabs use client state for instant switching
   // among the other 10 in-place panels; these two go through `?tab=` because
   // their data load lives on the server.
-  const tabParam = (sp.tab ?? '').toLowerCase().replace(/[\s_]+/g, '-')
+  const tabParam = serverTabSlugFromParam(sp.tab)
   const isDeviationsTab = tabParam === 'deviations'
   const isDutyPatternTab = tabParam === 'duty-pattern'
   const isMovementHistoryTab = tabParam === 'movement-history'

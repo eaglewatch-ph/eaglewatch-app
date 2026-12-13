@@ -61,6 +61,7 @@ import { Button } from '@/components/ui/button'
 import { TAP_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
 import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import { EditHistoryServedContext } from './EmployeeEditHistory'
+import { TABS, SERVER_TABS, SERVER_TAB_SLUG, normalizeTabParam } from './profile-tabs'
 
 /** An auth account that can log in as this employee (employees.user_id /
  *  linked_user_ids → profiles). Plain data — safe across the RSC boundary. */
@@ -89,62 +90,7 @@ export type ClaimCandidate = {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Emp = Record<string, any>
 
-// "Supervisor Profile" is a placeholder slot — its label is swapped to
-// "SA Profile" at render time when the employee is a Security Assistant.
-// The content is the same (shared supervisor_profiles table), only the
-// tab name changes for clarity.
-const TABS = [
-  'Overview',
-  'Guard Profiling',
-  'Detailed History per Employment',
-  'Personal',
-  'Employment',
-  'Supervisor Profile',
-  'Training',
-  'Movement History',
-  'Site History',
-  'Duty History',
-  'Duty Pattern',
-  'Deviations',
-  'Work Experience',
-  'Appraisals',
-  'Background Investigation',
-  'Uniform Releases',
-  'Discipline Information',
-  'Offenses & Warnings',
-  'AWOL',
-  'Accessibility',
-  'Documents & Expiries',
-  // Memorandums stays a placeholder per the Batch 6e plan note —
-  // Group A/B/C of the memorandums expansion is a separate workstream.
-  'Memorandums',
-  'Other',
-]
-
 const SUPERVISOR_ONLY_TABS = new Set(['Supervisor Profile'])
-
-// Tabs whose content is loaded by the server (heavy data fetch). Clicking
-// these tabs pushes `?tab=<slug>` to the URL so the parent page.tsx can
-// fetch the data; the rest of the tabs swap content with pure client state
-// (instant, no network). The slug is also accepted as `?tab=Deviations`
-// (display label) for backwards-compat with old links.
-const SERVER_TABS = new Set(['Deviations', 'Duty Pattern', 'Movement History', 'Site History', 'Duty History', 'Discipline Information', 'Offenses & Warnings', 'Work Experience', 'Appraisals', 'Background Investigation', 'Uniform Releases', 'Documents & Expiries', 'AWOL', 'Accessibility'])
-const SERVER_TAB_SLUG: Record<string, string> = {
-  'Deviations': 'deviations',
-  'Duty Pattern': 'duty-pattern',
-  'Movement History': 'movement-history',
-  'Site History': 'site-history',
-  'Duty History': 'duty-history',
-  'Discipline Information': 'discipline-information',
-  'Work Experience': 'work-experience',
-  'Appraisals': 'appraisals',
-  'Background Investigation': 'background-investigation',
-  'Uniform Releases': 'uniform-releases',
-  'Documents & Expiries': 'documents',
-  'AWOL': 'awol-cases',
-  'Offenses & Warnings': 'offenses',
-  'Accessibility': 'accessibility',
-}
 
 function tabLabel(tab: string, employeeType: string | null | undefined): string {
   if (tab === 'Supervisor Profile') {
@@ -161,27 +107,6 @@ function fmtCertDate(iso: string): string {
     year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Manila',
   })
 }
-
-// Normalize a `?tab=` value into a canonical display label that matches an
-// entry in TABS. Accepts both spaced display labels ("Duty Pattern") and
-// slug forms ("duty-pattern", "duty_pattern", "deviations"). Returns null
-// when the value doesn't match anything.
-function normalizeTabParam(value: string | null): string | null {
-  if (!value) return null
-  const lower = value.toLowerCase().replace(/[\s_]+/g, '-')
-  for (const tab of TABS) {
-    if (tab.toLowerCase() === value.toLowerCase()) return tab
-    if (tab.toLowerCase().replace(/\s+/g, '-') === lower) return tab
-  }
-  // Some tabs use an explicit slug that isn't just the space-dashed label
-  // (e.g. 'Documents & Expiries' → 'documents'); resolve those via the map so
-  // deep-links / refreshes on ?tab=<slug> activate the right tab.
-  for (const [label, slug] of Object.entries(SERVER_TAB_SLUG)) {
-    if (slug === lower) return label
-  }
-  return null
-}
-
 
 function StatusBadge({ status, noticeSequence }: { status: string; noticeSequence?: number | null }) {
   return <EmployeeStatusPill status={status} size="md" noticeSequence={noticeSequence ?? undefined} />

@@ -59,6 +59,12 @@ const withBundleAnalyzer = withBundleAnalyzerFactory({
 });
 
 const nextConfig: NextConfig = {
+  // exceljs's pinned unzipper 0.12 lazily requires an uninstalled
+  // @aws-sdk/client-s3, which Turbopack cannot resolve when bundling; loaded
+  // from node_modules at runtime that require never runs. Server-only: the one
+  // client importer (lib/export-xlsx.ts via NonComplianceDashboard) gets
+  // exceljs's prebuilt browser bundle and is unaffected.
+  serverExternalPackages: ['exceljs'],
   images: {
     remotePatterns: [
       {

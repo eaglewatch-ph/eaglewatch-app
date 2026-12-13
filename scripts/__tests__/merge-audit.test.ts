@@ -481,7 +481,7 @@ function queueGh(w: World, base?: (args: string[]) => Res) {
 }
 
 type VerdictArgs = { read: unknown; readArtifact: (a: { repo: string; id: string; name: string }) => string; repo: string; url: string; queueSha: string; pr: number; head: string; expect: { check: string } }
-function auditQueue(w: World, o: { number?: number; queue?: Row | null; base?: (args: string[]) => Res; verdict?: (a: VerdictArgs) => { ok: boolean; reason?: string } } = {}) {
+function auditQueue(w: World, o: { number?: number; queue?: Row | null; base?: (args: string[]) => Res; sleepSync?: (ms: number) => void; verdict?: (a: VerdictArgs) => { ok: boolean; reason?: string } } = {}) {
   const { gh, calls } = queueGh(w, o.base)
   const lines: string[] = []
   const io = { log: (...x: unknown[]) => lines.push(x.join(' ')), warn: (...x: unknown[]) => lines.push(x.join(' ')), error: (...x: unknown[]) => lines.push(x.join(' ')) }
@@ -493,7 +493,7 @@ function auditQueue(w: World, o: { number?: number; queue?: Row | null; base?: (
     fetchArtifactZip: () => Buffer.from('zip'),
     ...(o.queue ?? {}),
   }
-  const res = runMergeAudit({ prNumber: String(o.number ?? 77), gh, sleepSync: () => {}, io, queue })
+  const res = runMergeAudit({ prNumber: String(o.number ?? 77), gh, sleepSync: o.sleepSync ?? (() => {}), io, queue })
   return { ...res, text: lines.join('\n'), calls, verdicts }
 }
 
@@ -652,6 +652,35 @@ describe('runMergeAudit — a merge-queue merge is judged on its own queue commi
     expect(text.outcome).toBe('unaudited')
   })
 
+  // A single 503 on the artifact download used to leave the PR unaudited with no retry (the direct-merge path retries an unreadable check list once).
+  it('a queue read that fails once is retried once after a pause: clean when the second try answers, unaudited only when it fails again', () => {
+    const readsArtifact = (a: VerdictArgs) => {
+      try {
+        JSON.parse(a.readArtifact({ repo: 'o/r', id: '55', name: 'n' }))
+        return { ok: true }
+      } catch (e) {
+        return { ok: false, reason: `the queue verdict could not be verified (${String((e as Error).message)})` }
+      }
+    }
+    let fetches = 0
+    const sleeps: number[] = []
+    const flaky = auditQueue(goodWorld(), {
+      queue: { fetchArtifactZip: () => { if (fetches++ === 0) throw new Error('HTTP 503'); return Buffer.from('zip') } },
+      verdict: readsArtifact,
+      sleepSync: (ms) => sleeps.push(ms),
+    })
+    expect(flaky.outcome).toBe('clean')
+    expect(sleeps).toEqual([5_000])
+    const always: number[] = []
+    const down = auditQueue(goodWorld(), {
+      queue: { fetchArtifactZip: () => { throw new Error('HTTP 503') } },
+      verdict: readsArtifact,
+      sleepSync: (ms) => always.push(ms),
+    })
+    expect(down.outcome).toBe('unaudited')
+    expect(always).toEqual([5_000])
+  })
+
   it('a gh read the verdict checker needs failing ⇒ unaudited', () => {
     const r = auditQueue(goodWorld(), {
       verdict: (a) => {
@@ -772,6 +801,18 @@ describe('runMergeAudit — a merge-queue merge is judged on its own queue commi
     const res = runMergeAudit({ prNumber: '77', gh, sleepSync: () => {}, io: { log() {}, warn() {}, error() {} } })
     expect(res.outcome).toBe('clean')
     expect(calls.some((c) => c.includes('graphql'))).toBe(false)
+  })
+
+  // The CLI passes `queue` for every merged PR, so one transient failure of the queue-events read used to file a blind-audit issue with no second try.
+  it('the queue-events read failing once is retried once after a pause: the audit proceeds', () => {
+    const w = goodWorld()
+    const rows = w.events[77]
+    let reads = 0
+    Object.defineProperty(w.events, 77, { get: () => (reads++ === 0 ? fail('HTTP 502: Bad Gateway') : rows) })
+    const sleeps: number[] = []
+    const r = auditQueue(w, { sleepSync: (ms) => sleeps.push(ms) })
+    expect(r.outcome).toBe('clean')
+    expect(sleeps).toEqual([5_000])
   })
 
   it('unreadable queue records are unaudited, never clean or bypassed', () => {

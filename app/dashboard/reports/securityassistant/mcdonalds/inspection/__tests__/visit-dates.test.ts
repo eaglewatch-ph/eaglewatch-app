@@ -10,7 +10,7 @@ const updated: Record<string, unknown>[] = []
 const removed: [string, string[]][] = []
 // every [bucket, key] the action uploaded through the SA's own client
 const uploads: [string, string][] = []
-// every select(...).maybeSingle() read with the .eq filters it carried: the pre-insert probe has ONE (client id), the post-conflict read two
+// every select(...).maybeSingle() read with the .eq filters it carried: the pre-insert probe and the post-conflict read are both scoped to client id + submitter
 const reads: [string, unknown][][] = []
 // the store-check reads: which tables were read, and the .order() columns the client lookup carried (earliest row by created_at, id)
 const storeReads: string[] = []
@@ -79,7 +79,12 @@ vi.mock('@/lib/supabase/server', () => ({
             eq: (c: string, v: unknown) => { filters.push([c, v]); return q },
             maybeSingle: async () => {
               reads.push([...filters])
-              return filters.length >= 2 ? { data: s.mine ?? null, error: s.readError ?? null } : { data: s.probeRow ?? null, error: s.probeError ?? null }
+              // s.rows: rows visible to this caller (the SELECT policy admits more than the submitter's own); s.racedRows appear only once the insert ran
+              const post = inserted.length > 0
+              const pool = [...((s.rows as Record<string, unknown>[]) ?? []), ...(post ? ((s.racedRows as Record<string, unknown>[]) ?? []) : [])]
+              const hit = pool.find((r) => filters.every(([c, v]) => r[c] === v))
+              if (hit) return { data: hit, error: null }
+              return post ? { data: s.mine ?? null, error: s.readError ?? null } : { data: s.probeRow ?? null, error: s.probeError ?? null }
             },
             is: () => ({ single: async () => ({ data: s.stored ?? null }) }),
           }
@@ -97,7 +102,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { revalidatePath } from 'next/cache'
-import { MSG_FILING_CHECK_FAILED, MSG_CLIENT_NOT_SET_UP, MSG_STORE_NOT_OURS_MCDO, MSG_VISIT_ALREADY_FILED, MSG_VISIT_EDIT_COLLIDES } from '@/lib/sa-inspections/visit-fields'
+import { MSG_CLIENT_ID_USED, MSG_FILING_CHECK_FAILED, MSG_CLIENT_NOT_SET_UP, MSG_STORE_NOT_OURS_MCDO, MSG_VISIT_ALREADY_FILED, MSG_VISIT_EDIT_COLLIDES } from '@/lib/sa-inspections/visit-fields'
 import { submitSAInspectionSP, updateSAInspectionSP } from '../actions'
 
 const SUCCESS = { digest: expect.stringContaining('?flash=sa_insp_sp_mcdo_submitted') }
@@ -249,7 +254,7 @@ describe('submitSAInspectionSP (McDonald\'s) — visit dates', () => {
     s.insertError = VISIT_INDEX_23505
     await submit(DATED)
     expect(reads).toEqual([
-      [['client_submission_id', 'c1']],
+      [['client_submission_id', 'c1'], ['submitted_by', 'u1']],
       [['client_submission_id', 'c1'], ['submitted_by', 'u1']],
     ])
   })
@@ -258,6 +263,38 @@ describe('submitSAInspectionSP (McDonald\'s) — visit dates', () => {
     s.insertError = VISIT_INDEX_23505; s.mine = { id: 'i1' }
     await expect(submit(DATED)).rejects.toMatchObject(SUCCESS)
     expect(revalidatePath).toHaveBeenCalled()
+  })
+
+  // Failure caught: a row filed by SOMEONE ELSE (visible through the wider SELECT policy) holding this client id short-circuiting the
+  // probe to the success redirect, so a queued offline item clears though this caller's filing never saved.
+  it('a visible row filed by someone else with the same client id does not short-circuit: this filing is inserted', async () => {
+    s.rows = [{ id: 'x1', client_submission_id: 'c1', submitted_by: 'someone-else' }]
+    await expect(submit(DATED)).rejects.toMatchObject(SUCCESS)
+    expect(inserted).toHaveLength(1)
+  })
+  it('this caller\'s own row with the same client id is a replay: success redirect, nothing inserted', async () => {
+    s.rows = [{ id: 'i1', client_submission_id: 'c1', submitted_by: 'u1' }]
+    await expect(submit(DATED)).rejects.toMatchObject(SUCCESS)
+    expect(inserted).toHaveLength(0)
+  })
+
+  // Failure caught: a client-id unique conflict against another submitter's row (it appeared after the probe) redirecting to success.
+  const CLIENT_ID_23505 = { code: '23505', message: 'duplicate key value violates unique constraint "x_client_submission_id_key"', details: 'Key (client_submission_id)=(c1) already exists.' }
+  it('a client-id unique conflict for another submitter\'s row: permanent refusal, no retryAfter, no redirect, nothing revalidated', async () => {
+    s.insertError = CLIENT_ID_23505; s.racedRows = [{ id: 'x1', client_submission_id: 'c1', submitted_by: 'someone-else' }]
+    const r = await submit(DATED)
+    expect(r).toEqual({ error: MSG_CLIENT_ID_USED })
+    expect(r).not.toHaveProperty('retryAfter')
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+  it('a client-id unique conflict for this caller\'s own row is a success redirect', async () => {
+    s.insertError = CLIENT_ID_23505; s.racedRows = [{ id: 'i1', client_submission_id: 'c1', submitted_by: 'u1' }]
+    await expect(submit(DATED)).rejects.toMatchObject(SUCCESS)
+    expect(revalidatePath).toHaveBeenCalled()
+  })
+  it('a client-id unique conflict whose own-row read fails is retryable', async () => {
+    s.insertError = CLIENT_ID_23505; s.readError = { message: 'boom' }
+    expect(await submit(DATED)).toEqual({ error: MSG_FILING_CHECK_FAILED, retryAfter: 30 })
   })
 
   // Failure caught: an unreadable answer turning a queued item that may already be saved into a permanent failure.

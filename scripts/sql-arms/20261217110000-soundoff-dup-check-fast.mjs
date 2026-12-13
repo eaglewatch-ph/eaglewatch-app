@@ -12,6 +12,9 @@ import fs from 'node:fs'
 const PREV_GROUPS = fs.readFileSync('supabase/migrations/20261019121950_soundoff_dup_groups_lost_reason.sql', 'utf8')
 const PREV_COUNT = fs.readFileSync('supabase/migrations/20260928170000_soundoff_duplicates_atomic_delete.sql', 'utf8')
 const payload = fs.readFileSync('supabase/migrations/20261217110000_soundoff_dup_check_fast.sql', 'utf8')
+// 20270210100300 replaces only the groups body with a one-pass fold; its arms apply it AFTER this payload and reuse the same check
+// (the old-world snapshots, so the new list must equal the old one row for row, including the jsonb element order).
+const ONE_PASS = fs.readFileSync('supabase/migrations/20270210100300_soundoff_dup_groups_one_pass.sql', 'utf8')
 const previousGroups = PREV_GROUPS.slice(PREV_GROUPS.indexOf('create or replace function public.soundoff_duplicate_groups'))
 if (!previousGroups.includes('grant execute')) throw new Error('could not slice the previous groups function from 20261019121950')
 const countStart = PREV_COUNT.indexOf('create function public.soundoff_duplicate_count')
@@ -241,6 +244,15 @@ export default {
     arm({ name: 'idempotent-repeat', payload: payload + '\n' + payload, expect: 'pass' }),
     // FIDELITY: no payload -> the old world must fail the check (the helper and the index do not exist yet).
     arm({ name: 'pre-fix-no-helper', payload: '', expectError: 'soundoff_duplicate_group_keys' }),
+
+    // ---- 20270210100300 one-pass groups: same output as the per-group sub-select (check = snapshots taken from the OLD list) ----
+    arm({ name: 'one-pass-groups-parity', payload: payload + '\n' + ONE_PASS, expect: 'pass' }),
+    arm({ name: 'one-pass-groups-idempotent-repeat', payload: payload + '\n' + ONE_PASS + '\n' + ONE_PASS, expect: 'pass' }),
+    // Failure caught: a member lost from a group's soundoffs (jsonb array shorter than the old one).
+    arm({ name: 'control-one-pass-drops-first-member', payload: payload + '\n' + mutateNth(ONE_PASS, 'join public.guard_soundoffs r on r.id = u.id', 'join public.guard_soundoffs r on r.id = u.id and u.id <> g.ids[1]', 1, 'one-pass-drop'), expectError: 'differs from the old list' }),
+    // Failure caught: element order inside a group (k8 has the earlier row on the HIGHER uuid, so id order != time order).
+    arm({ name: 'control-one-pass-order-by-id-only', payload: payload + '\n' + mutateNth(ONE_PASS, 'order by r.submitted_at, r.id) as soundoffs', 'order by r.id) as soundoffs', 1, 'one-pass-order'), expectError: 'differs from the old list' }),
+    arm({ name: 'control-one-pass-sa-detachment-leaks', payload: payload + '\n' + mutateNth(ONE_PASS, "'detachment_id', null,", "'detachment_id', r.sa_id,", 1, 'one-pass-sa-det'), expectError: 'differs from the old list' }),
 
     // ---- F3 mutation controls: each one must FAIL ---------------------------------------------------------------------
     arm({ name: 'control-count-calls-helper-null', payload: mutate(payload, COUNT_BODY, 'select count(*)::integer from public.soundoff_duplicate_group_keys(NULL)', 'count-null'), expectError: 'count(21600) drifted' }),

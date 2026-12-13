@@ -48,6 +48,7 @@ import { actionFailureText, failedText } from '@/lib/ui/failure-text'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { openPendingTab, openSignedUrl } from '@/lib/ui/new-tab-fallback'
 
 const PAGE_SIZE = 15
 
@@ -727,11 +728,11 @@ export default function ActiveNoticesClient({
     })
   }
 
-  function openSigned(row: ActiveRow, get: () => Promise<string | null>, failure: string) {
+  function openSigned(row: ActiveRow, get: () => Promise<string | null>, failure: string, noun: 'letter' | 'proof') {
     runRowAction(row.id, async () => {
-      const url = await get()
-      if (url) window.open(url, '_blank')
-      else toast.error(failure)
+      // The tab opens inside the click, before the signing call: after the await the click's user-activation may be spent and the tab dropped.
+      const tab = openPendingTab()
+      try { tab.show(await get(), failure, noun) } finally { tab.cancel() }
     })
   }
 
@@ -747,13 +748,13 @@ export default function ActiveNoticesClient({
         fileInputRef.current?.click()
         return
       case 'viewLetter':
-        if (notice?.pdfPath) openSigned(row, () => getSignedLetterUrl(notice.pdfPath!), 'Could not retrieve the letter. Try again.')
+        if (notice?.pdfPath) openSigned(row, () => getSignedLetterUrl(notice.pdfPath!), 'Could not retrieve the letter. Try again.', 'letter')
         return
       case 'viewRemailLetter':
-        if (notice?.remailPdfPath) openSigned(row, () => getSignedLetterUrl(notice.remailPdfPath!), 'Could not retrieve the letter. Try again.')
+        if (notice?.remailPdfPath) openSigned(row, () => getSignedLetterUrl(notice.remailPdfPath!), 'Could not retrieve the letter. Try again.', 'letter')
         return
       case 'viewProof':
-        if (notice?.proofPath) openSigned(row, () => getNoticeProofUrl(notice.proofPath!), 'Could not retrieve the proof. Try again.')
+        if (notice?.proofPath) openSigned(row, () => getNoticeProofUrl(notice.proofPath!), 'Could not retrieve the proof. Try again.', 'proof')
         return
     }
     if (!noticeId) return
@@ -763,7 +764,8 @@ export default function ActiveNoticesClient({
           const res = await regenerateNoticeFromSnapshot(noticeId)
           if (!res.ok) { toast.error(res.error); return }
           toast.success('Letter regenerated from the saved address snapshot.')
-          if (res.data.url) window.open(res.data.url, '_blank')
+          // The letter is already saved: a missing link is a preview problem, so don't invite a second regeneration.
+          openSignedUrl(res.data.url, 'The letter was regenerated, but its preview could not be opened. Open it from View letter.')
         })
         return
       case 'queueRemail': mutate(row, () => queueNoticeRemail(noticeId)); return

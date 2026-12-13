@@ -6,7 +6,7 @@
 // dot colour comes from the shared status-pill palette.
 
 import { MOVEMENT_LABEL } from '@/lib/movements/labels'
-import { statusPillColors } from '@/lib/status-pill-colors'
+import { employeeStatusDotClass } from '@/lib/employee-status-tone'
 
 export type TimelineEvent = {
   iso: string                      // YYYY-MM-DD
@@ -33,9 +33,9 @@ function dayOfYearPct(iso: string, year: number): number {
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
 
-// The dot's solid fill = the shared status-pill dot colour for this movement.
+// The dot's solid fill = the solid fill of the badge tone for this movement.
 function dotBg(kind: string): string {
-  return statusPillColors(kind).dot
+  return employeeStatusDotClass(kind)
 }
 
 export default function EventTimeline({ year, events }: Props) {

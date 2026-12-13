@@ -16,6 +16,7 @@ import { loadStatusSince } from '@/lib/movements/tracker-data'
 import NewMovementButton from '../tracker/NewMovementButton'
 import NewGuardsLoadFailed from './NewGuardsLoadFailed'
 import { latestReportForStage } from './stage-report'
+import { newerPendingForRecord } from '@/lib/movements/newer-pending-report'
 
 export const metadata = { title: 'New Guards' }
 
@@ -48,7 +49,7 @@ export default async function NewGuardsPage({
   let employees: any[]
   let detachments: { id: string; name: string }[]
   let reportByGuard: Map<string, any>
-  let pendingByGuard: Map<string, { id: string; review_status: string; movement_type: string }>
+  let pendingByGuard: Map<string, { id: string; review_status: string; movement_type: string; created_at: string }>
   let piiByGuard: Map<string, { contact_number?: string | null }>
   let statusSince: Map<string, string>
   try {
@@ -100,13 +101,14 @@ export default async function NewGuardsPage({
     // current status (so the row reflects their current stage, not a stale one).
     reportByGuard = latestReportForStage(allReports, empStatusById)
 
-    // A guard with no acknowledged report for the stage may still have one waiting for review: its row says so and links to it.
-    const noAckIds = guardIds.filter((id) => !reportByGuard.has(id))
-    const pendingReports = await selectAllInChunks<{ id: string; guard_id: string; review_status: string; movement_type: string }>(
+    // A guard with no acknowledged report for the stage may still have one waiting for review: its row says so and links to it. A guard whose
+    // shown record is a FLAGGED one is looked up too: a report filed after the flag may be waiting (the flagged record stays the row's record).
+    const noAckIds = guardIds.filter((id) => !reportByGuard.has(id) || reportByGuard.get(id)?.review_status === 'flagged')
+    const pendingReports = await selectAllInChunks<{ id: string; guard_id: string; review_status: string; movement_type: string; created_at: string }>(
       noAckIds,
       (chunk) => (supabase as any)
         .from('guard_movement_reports')
-        .select('id, guard_id, review_status, movement_type')
+        .select('id, guard_id, review_status, movement_type, created_at')
         .in('review_status', ['pending', 'needs_review'])
         .in('movement_type', NEW_GUARD_STATUSES as readonly string[])
         .in('guard_id', chunk)
@@ -181,7 +183,7 @@ export default async function NewGuardsPage({
       guard_photo_url: e.photo_url ?? null,
       guard_contact_number: piiByGuard.get(e.id)?.contact_number ?? null,
       detachment_id:   detachmentId,
-      pending_report:  r ? null : (pendingByGuard.get(e.id) ?? null),
+      pending_report:  r ? newerPendingForRecord(r, pendingByGuard.get(e.id)) : (pendingByGuard.get(e.id) ?? null),
       out_since:       statusSince.get(e.id) ?? null,
       detachment_name: detachmentId ? (detName.get(detachmentId) ?? '—') : '—',
       effective_date:  r?.effective_date ?? '',

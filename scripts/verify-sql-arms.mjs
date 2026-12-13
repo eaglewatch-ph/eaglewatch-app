@@ -26,7 +26,7 @@
 //   node scripts/verify-sql-arms.mjs scripts/sql-arms/<name>.mjs [--keep] [--attempt-id <32 hex>]
 //   node scripts/verify-sql-arms.mjs --all          # every spec, one after another
 //   node scripts/verify-sql-arms.mjs --all --skip-frozen --base <ref>   # …except frozen proofs whose inputs did not change
-//   node scripts/verify-sql-arms.mjs --all --shard 2/6   # only the 2nd of 6 balanced shards (CI; scripts/lib/sql-arms-shard.mjs)
+//   node scripts/verify-sql-arms.mjs --all --shard 2/8   # only the 2nd of 8 balanced shards (CI; scripts/lib/sql-arms-shard.mjs)
 //                                                        # (combines with --skip-frozen: the split is over every spec)
 //   node scripts/verify-sql-arms.mjs --cached [--base <ref>]   # a hand-run through the local result cache (below); alone, no other flag
 //

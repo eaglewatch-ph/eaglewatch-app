@@ -478,7 +478,10 @@ export default function RenewalsQueueClient({
   const [reopening, setReopening] = useState<RenewalQueueRow | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   // Which row's scan is opening or downloading (drives its button label and the Action menu's busy state).
-  const [scanBusy, setScanBusy] = useState<{ id: string; kind: 'view' | 'download' } | null>(null)
+  // `token` is the busy owner: each scan request takes its own, and only the request that still owns the state may clear it. A row id is not enough:
+  // Review A, B, A again leaves two requests for row A, and the first one's late answer would otherwise clear the second's Opening….
+  const [scanBusy, setScanBusy] = useState<{ id: string; kind: 'view' | 'download'; token: number } | null>(null)
+  const scanBusySeq = useRef(0)
   // Which scan-open request is the latest: opening a scan (Review / View) or another row's Edit / Decide bumps it, so a slower scan answer that lands
   // after that must not seed or open anything (it would put one guard's expiry and number into another row's open dialog).
   const scanRequest = useRef(0)
@@ -646,7 +649,8 @@ export default function RenewalsQueueClient({
   async function onPreview(row: RenewalQueueRow) {
     const request = ++scanRequest.current
     ensureAddress(row)
-    setScanBusy({ id: row.id, kind: 'view' })
+    const busyToken = ++scanBusySeq.current
+    setScanBusy({ id: row.id, kind: 'view', token: busyToken })
     try {
       const res = await getDocumentSignedUrl(row.employeeId, row.filePath)
       if (noteServerReached()) void safeRefresh() // a read wrote nothing: only a refresh an earlier rejected call owed
@@ -661,11 +665,12 @@ export default function RenewalsQueueClient({
       addBreadcrumbLazy('action.rejected', 'renewals:view-scan')
       markScan(row.id, 'unavailable')
       setMessage(actionFailureText(e, loadFailedText('the scan')))
-    } finally { setScanBusy((cur) => (cur?.id === row.id ? null : cur)) } // clears only this row's busy state: a superseded answer must not clear the newer row's Opening…
+    } finally { setScanBusy((cur) => (cur?.token === busyToken ? null : cur)) } // clears only its own busy state: a superseded answer must not clear a newer request's Opening… (same row or not)
   }
 
   async function onDownload(row: RenewalQueueRow) {
-    setScanBusy({ id: row.id, kind: 'download' })
+    const busyToken = ++scanBusySeq.current
+    setScanBusy({ id: row.id, kind: 'download', token: busyToken })
     try {
       const res = await getDocumentSignedUrl(row.employeeId, row.filePath, { download: row.fileName ?? true })
       if (noteServerReached()) void safeRefresh() // as in onPreview
@@ -675,7 +680,7 @@ export default function RenewalsQueueClient({
       if (isNextRedirect(e)) return
       addBreadcrumbLazy('action.rejected', 'renewals:download-scan')
       setMessage(actionFailureText(e, loadFailedText('the scan')))
-    } finally { setScanBusy(null) }
+    } finally { setScanBusy((cur) => (cur?.token === busyToken ? null : cur)) } // as in onPreview: never clears a newer request's busy state
   }
 
   function onApprove(row: RenewalQueueRow, corrected?: string, correctedNum?: string, address?: AddressDecisionInput, addressCheck?: ApproverCheckInput) {

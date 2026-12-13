@@ -1,0 +1,14 @@
+# Security updates only: version-update PRs are off (limit 0). The group below
+# bundles every npm security fix into one PR instead of one PR per advisory.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"

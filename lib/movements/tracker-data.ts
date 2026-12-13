@@ -14,6 +14,7 @@ import { EMPLOYEE_OUT_GUARD_TRACKER_STATUSES } from '@/lib/employee-statuses'
 import { ALL_TRACKER_MOVEMENTS } from '@/app/dashboard/admin/deployment/guard-movement/tracker/categories'
 import { statusOnlyRow, type OutGuardEmployee } from '@/app/dashboard/admin/deployment/guard-movement/tracker/status-only-row'
 import { ADMIN_TIER_ROLES } from '@/lib/roles'
+import { newerPendingForRecord } from './newer-pending-report'
 
 const OVERDUE_VIEW_COLS = 'id, effective_date, expected_return, movement_type, review_status, notes, reviewer_notes, reviewer_id, reviewed_at, created_at, updated_at, edited_by, detachment_id, guard_id, submitted_by'
 
@@ -206,25 +207,26 @@ export async function loadOutGuards(
   // A status-only guard with a filed-but-unreviewed report is NOT "missing a
   // record" (#2608). Latest pending/needs_review tracker report per guard.
   // Skipped in lean mode (the dashboard card never renders it).
+  // A guard whose shown record is a FLAGGED one is looked up too (it stays the row's record): a report filed after the flag may be waiting.
   const movementGuardIds = new Set(movementMap.keys())
-  const statusOnlyIds = lean ? [] : outGuardIds.filter((id) => !movementGuardIds.has(id))
-  const pendingRows = await strictChunks<{ id: string; guard_id: string; review_status: string; movement_type: string }>(
+  const statusOnlyIds = lean ? [] : outGuardIds.filter((id) => !movementGuardIds.has(id) || movementMap.get(id)?.review_status === 'flagged')
+  const pendingRows = await strictChunks<{ id: string; guard_id: string; review_status: string; movement_type: string; created_at: string }>(
     'pending_reports',
-    () => selectAllInChunks<{ id: string; guard_id: string; review_status: string; movement_type: string }>(
+    () => selectAllInChunks<{ id: string; guard_id: string; review_status: string; movement_type: string; created_at: string }>(
       statusOnlyIds,
       (chunk) => supabase
         .from('guard_movement_reports')
-        .select('id, guard_id, review_status, movement_type')
+        .select('id, guard_id, review_status, movement_type, created_at')
         .in('review_status', ['pending', 'needs_review'])
         .in('movement_type', ALL_TRACKER_MOVEMENTS as readonly string[])
         .in('guard_id', chunk)
         .order('created_at', { ascending: false }),
     ),
   )
-  const pendingByGuard = new Map<string, { id: string; review_status: string; movement_type: string }>()
+  const pendingByGuard = new Map<string, { id: string; review_status: string; movement_type: string; created_at: string }>()
   for (const p of pendingRows) {
     if (p.guard_id && !pendingByGuard.has(p.guard_id)) {
-      pendingByGuard.set(p.guard_id, { id: p.id, review_status: p.review_status, movement_type: p.movement_type })
+      pendingByGuard.set(p.guard_id, { id: p.id, review_status: p.review_status, movement_type: p.movement_type, created_at: p.created_at })
     }
   }
 
@@ -276,6 +278,7 @@ export async function loadOutGuards(
     const outSince = outSinceByGuard.get(e.id) ?? null
     const r = movementMap.get(e.id)
     if (r) {
+      const newerPending = newerPendingForRecord(r, pendingByGuard.get(e.id))
       return {
         id:              r.id,
         movement_type:   r.movement_type,
@@ -311,6 +314,8 @@ export async function loadOutGuards(
         days_overdue:       null,
         is_status_only: false,
         out_since: outSince,
+        // Only a flagged record ever carries one (a report filed after the flag, still waiting): see newerPendingForRecord.
+        ...(newerPending ? { pending_report: newerPending } : {}),
       } satisfies Row
     } else {
       // Status-only: synthesize a Row from employees.status. id='' suppresses

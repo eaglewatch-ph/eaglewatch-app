@@ -28,6 +28,7 @@ import { actionFailureText, failedText } from '@/lib/ui/failure-text'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 import ResolvedRowActions, {
   canFileDiscipline, RESOLVED_BASE_PATH, type OnRowAction, type RowActionKind,
 } from './ResolvedRowActions'
@@ -327,11 +328,11 @@ export default function ResolvedNoticesClient({
     })
   }
 
-  function openSigned(row: ResolvedRow, get: () => Promise<string | null>, failure: string) {
+  function openSigned(row: ResolvedRow, get: () => Promise<string | null>, failure: string, noun: 'letter' | 'proof') {
     runRowAction(row.id, async () => {
-      const url = await get()
-      if (url) window.open(url, '_blank')
-      else toast.error(failure)
+      // The tab opens inside the click, before the signing call: after the await the click's user-activation may be spent and the tab dropped.
+      const tab = openPendingTab()
+      try { tab.show(await get(), failure, noun) } finally { tab.cancel() }
     })
   }
 
@@ -347,10 +348,10 @@ export default function ResolvedNoticesClient({
         fileInputRef.current?.click()
         return
       case 'viewLetter':
-        if (notice?.pdfPath) openSigned(row, () => getSignedLetterUrl(notice.pdfPath!), 'Could not retrieve the letter. Try again.')
+        if (notice?.pdfPath) openSigned(row, () => getSignedLetterUrl(notice.pdfPath!), 'Could not retrieve the letter. Try again.', 'letter')
         return
       case 'viewProof':
-        if (notice?.proofPath) openSigned(row, () => getNoticeProofUrl(notice.proofPath!), 'Could not retrieve the proof. Try again.')
+        if (notice?.proofPath) openSigned(row, () => getNoticeProofUrl(notice.proofPath!), 'Could not retrieve the proof. Try again.', 'proof')
         return
     }
   }

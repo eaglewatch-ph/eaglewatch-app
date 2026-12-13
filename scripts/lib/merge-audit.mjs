@@ -30,7 +30,7 @@ function why(res) {
 // `RemovedFromMergeQueueEvent` (reason merged) whose beforeCommit is the merge commit. A PR that was dequeued and then
 // merged directly has no such event and is audited as a direct merge, exactly as before.
 //
-// Everything below fails closed: a read that cannot answer is `unaudited` (QueueBlind), and evidence that is missing,
+// Everything below fails closed: a read that cannot answer is `unaudited` (QueueBlind; the queue audit is retried once after a pause first), and evidence that is missing,
 // red, from the wrong workflow/event/sha, or newer than `merged_at` is `bypassed`.
 const QUEUE_REQUIRED_CHECKS = ['Typecheck + Vitest', 'Static guards', 'Queue gate']
 const QUEUE_STATUS_CONTEXTS = [
@@ -252,9 +252,14 @@ function auditQueueEvidence({ gh, queue, pr, qSha, parentSha, reviewOn, io }) {
   return { reasons, warnings }
 }
 
-/** The audit of a queue merge: evidence on its own queue commit Q. Same result shape as the direct audit, plus `warnings`. */
-function auditQueueMerge({ gh, queue, pr, prNumber, mergeOid, io, unaudited }) {
-  try {
+/**
+ * The audit of a queue merge: evidence on its own queue commit Q. Same result shape as the direct audit, plus `warnings`.
+ * Retried once, as the direct audit's check read is: a QueueBlind (a 503 on an artifact download, a rate-limited read) is often transient, so the whole
+ * audit runs a second time after a pause and only a second QueueBlind is `unaudited`.
+ */
+function auditQueueMerge({ gh, queue, pr, prNumber, mergeOid, io, unaudited, sleepSync }) {
+  let headerLogged = false
+  const attempt = () => {
     const parentRead = gh(['api', `repos/{owner}/{repo}/commits/${mergeOid}`, '--jq', '.parents[0].sha'])
     const parentSha = parentRead.ok ? String(parentRead.out ?? '').trim() : ''
     if (!SHA_RE.test(parentSha)) {
@@ -263,8 +268,11 @@ function auditQueueMerge({ gh, queue, pr, prNumber, mergeOid, io, unaudited }) {
     // The Cross-model review is owed per the policy of main just before the merge, exactly as for a direct merge.
     const policy = reviewCheckAt(gh, parentSha)
     if (!policy.known) throw new QueueBlind(`Could not tell whether the Cross-model review was owed when PR #${prNumber} merged: ${policy.detail}`)
-    io.log(`PR #${pr.number} — ${pr.title}`)
-    io.log(`  merged by the merge queue as ${mergeOid.slice(0, 8)}; review check in force: ${policy.on ? 'on' : 'off'} (${parentSha.slice(0, 8)})`)
+    if (!headerLogged) {
+      headerLogged = true
+      io.log(`PR #${pr.number} — ${pr.title}`)
+      io.log(`  merged by the merge queue as ${mergeOid.slice(0, 8)}; review check in force: ${policy.on ? 'on' : 'off'} (${parentSha.slice(0, 8)})`)
+    }
     const { reasons, warnings } = auditQueueEvidence({ gh, queue, pr, qSha: mergeOid, parentSha, reviewOn: policy.on, io })
     for (const w of warnings) io.warn(`WARNING  ${w}`)
     if (reasons.length === 0) {
@@ -280,6 +288,15 @@ function auditQueueMerge({ gh, queue, pr, prNumber, mergeOid, io, unaudited }) {
     ].join('\n')
     io.log(`\nBYPASS DETECTED\n${detail}`)
     return { outcome: 'bypassed', outputs: { bypassed: 'true', unaudited: 'false', summary: `PR #${pr.number} merged without green guards`, detail }, warnings }
+  }
+  try {
+    try {
+      return attempt()
+    } catch (e) {
+      if (!(e instanceof QueueBlind)) throw e
+      sleepSync(5_000)
+      return attempt()
+    }
   } catch (e) {
     if (e instanceof QueueBlind) return unaudited(`${e.message}\nAn unreadable queue commit is not evidence of a bypass.`)
     throw e
@@ -329,7 +346,16 @@ export function runMergeAudit({ prNumber, gh, sleepSync = () => {}, io = console
   const queueMergeOid = String(pr.mergeCommit?.oid ?? '')
   if (queue && SHA_RE.test(queueMergeOid)) {
     try {
-      if (isQueueMerge(gh, prNumber, queueMergeOid) === 'queue') return auditQueueMerge({ gh, queue, pr, prNumber, mergeOid: queueMergeOid, io, unaudited })
+      // the detection read is retried once like the queue reads below (auditQueueMerge retries its own): one transient failure must not file a blind-audit issue
+      let detected
+      try {
+        detected = isQueueMerge(gh, prNumber, queueMergeOid)
+      } catch (e) {
+        if (!(e instanceof QueueBlind)) throw e
+        sleepSync(5_000)
+        detected = isQueueMerge(gh, prNumber, queueMergeOid)
+      }
+      if (detected === 'queue') return auditQueueMerge({ gh, queue, pr, prNumber, mergeOid: queueMergeOid, io, unaudited, sleepSync })
     } catch (e) {
       if (e instanceof QueueBlind) return unaudited(`${e.message}\nAn unreadable queue record is not evidence of a bypass.`)
       throw e

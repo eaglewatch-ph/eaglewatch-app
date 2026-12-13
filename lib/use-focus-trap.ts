@@ -115,7 +115,8 @@ export function useFocusTrap(active: boolean, ref: React.RefObject<HTMLElement |
       const el = document.activeElement as HTMLElement | null
       const inside = !!el && container!.contains(el)
       if (e.shiftKey) {
-        if (el === first || !inside) {
+        // The container itself can hold focus (tabIndex -1, e.g. after a click on its heading): Shift+Tab from it would leave the dialog backwards.
+        if (el === first || el === container || !inside) {
           e.preventDefault()
           last.focus()
         }

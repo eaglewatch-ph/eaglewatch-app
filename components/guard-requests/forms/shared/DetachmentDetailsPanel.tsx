@@ -5,8 +5,8 @@ import { useEffect, useState } from 'react'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
 import { actionFailureText, failedText } from '@/lib/ui/failure-text'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { Button } from '@/components/ui/button'
 import { TAP_SM } from '@/lib/ui/tap-target'
-import { cn } from '@/lib/utils'
 import {
   fetchDetachmentSnapshot,
   fetchCoincidingRequests,
@@ -80,24 +80,20 @@ export default function DetachmentDetailsPanel({
   }, [detachmentId, startDate, endDate, subjectGuardId, retryTick])
 
   if (loading) {
-    return <div className="text-xs text-slate-400 italic">Loading detachment context…</div>
+    return <div className="text-xs text-muted-foreground italic">Loading detachment context…</div>
   }
   if (error) {
     return (
       <div className="space-y-2">
-        <p className="text-xs text-rose-600">{error}</p>
-        <button
-          type="button"
-          onClick={() => setRetryTick((t) => t + 1)}
-          className={cn('rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50', TAP_SM)}
-        >
+        <p className="text-xs text-danger-fg">{error}</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => setRetryTick((t) => t + 1)} className={TAP_SM}>
           Try again
-        </button>
+        </Button>
       </div>
     )
   }
   if (!data) {
-    return <div className="text-xs text-slate-400 italic">No detachment context available.</div>
+    return <div className="text-xs text-muted-foreground italic">No detachment context available.</div>
   }
 
   const { snap, coinciding } = data
@@ -106,7 +102,7 @@ export default function DetachmentDetailsPanel({
   if (snap.kind === 'pooled') {
     return (
       <div className="space-y-3 text-sm">
-        <div className="text-xs text-slate-600 px-3 py-2 bg-slate-50 border border-slate-200 rounded-md">
+        <div className="text-xs text-muted-foreground px-3 py-2 bg-muted border rounded-md">
           Pooled with {snap.mainName} — the staffing projection is on the main detachment.
         </div>
         {coincidingBlock(coinciding)}
@@ -117,7 +113,7 @@ export default function DetachmentDetailsPanel({
   if (snap.kind === 'unavailable') {
     return (
       <div className="space-y-3 text-sm">
-        <div className="text-xs text-slate-500 italic">
+        <div className="text-xs text-muted-foreground italic">
           No staffing snapshot for this date yet — projections are unavailable.
         </div>
         {coincidingBlock(coinciding)}
@@ -138,7 +134,7 @@ export default function DetachmentDetailsPanel({
   return (
     <div className="space-y-3 text-sm">
       {snap.poolLabel && (
-        <div className="text-[10px] uppercase tracking-wide font-bold text-slate-500">{snap.poolLabel}</div>
+        <div className="text-xs uppercase tracking-wide font-bold text-muted-foreground">{snap.poolLabel}</div>
       )}
       <div className="grid grid-cols-2 gap-2">
         <Tile label="On Day-off" value={String(snap.cushion)} tone={snap.cushion > 0 ? 'good' : 'neutral'} />
@@ -151,8 +147,8 @@ export default function DetachmentDetailsPanel({
       {coincidingBlock(coinciding)}
 
       {!hideProjection && (
-        <div className="rounded-md border border-amber-200 bg-amber-50/60 p-3">
-          <div className="text-[10px] uppercase tracking-wide font-bold text-amber-700 mb-2">⚠ If this request is approved</div>
+        <div className="rounded-md border border-warning-border bg-warning-surface p-3">
+          <div className="text-xs uppercase tracking-wide font-bold text-warning-fg-strong mb-2">⚠ If this request is approved</div>
           <div className="space-y-1 text-xs">
             <Row label="Expected lacking regulars" value={String(projLackReg)} />
             <Row label="Expected lacking relievers" value={noRatio ? '—' : String(projLackRlvr)} />
@@ -167,17 +163,17 @@ export default function DetachmentDetailsPanel({
 function coincidingBlock(coinciding: CoincidingList) {
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-wide font-bold text-slate-500 mb-1">Already filed for these dates</div>
+      <div className="text-xs uppercase tracking-wide font-bold text-muted-foreground mb-1">Already filed for these dates</div>
       {coinciding.length === 0 ? (
-        <div className="text-xs text-slate-400 italic">No coinciding requests.</div>
+        <div className="text-xs text-muted-foreground italic">No coinciding requests.</div>
       ) : (
         <ul className="space-y-1">
           {coinciding.map((c: CoincidingRow) => (
-            <li key={c.id} className="text-xs px-2 py-1 bg-amber-50 border-l-2 border-amber-300 rounded">
-              <strong className="text-slate-800">{embeddedFullName(c.employees) ?? '—'}</strong>
+            <li key={c.id} className="text-xs px-2 py-1 bg-warning-surface border-l-2 border-warning-border rounded">
+              <strong className="text-foreground">{embeddedFullName(c.employees) ?? '—'}</strong>
               {' · '}{c.request_type.replace('_', ' ')} {c.start_date}
               {c.end_date && c.end_date !== c.start_date ? `–${c.end_date}` : ''}
-              {' · '}<span className="text-amber-700 font-medium">{c.status}</span>
+              {' · '}<span className="text-warning-fg font-medium">{c.status}</span>
             </li>
           ))}
         </ul>
@@ -206,25 +202,25 @@ function embeddedFullName(emp: EmbeddedEmployee): string | null {
 
 function Tile({ label, value, sub, tone = 'neutral' }: { label: string; value: string; sub?: string; tone?: 'good' | 'warn' | 'bad' | 'neutral' }) {
   const tones = {
-    good: 'text-emerald-700',
-    warn: 'text-amber-700',
-    bad: 'text-rose-700',
-    neutral: 'text-slate-900',
+    good: 'text-success-fg',
+    warn: 'text-warning-fg',
+    bad: 'text-danger-fg',
+    neutral: 'text-foreground',
   } as const
   return (
-    <div className="px-3 py-2 bg-white border border-slate-200 rounded-md">
-      <div className="text-[10px] uppercase tracking-wide font-bold text-slate-500">{label}</div>
+    <div className="px-3 py-2 bg-card border rounded-md">
+      <div className="text-xs uppercase tracking-wide font-bold text-muted-foreground">{label}</div>
       <div className={`text-base font-bold ${tones[tone]}`}>{value}</div>
-      {sub && <div className="text-[10px] text-slate-400 mt-0.5">{sub}</div>}
+      {sub && <div className="text-xs text-muted-foreground mt-0.5">{sub}</div>}
     </div>
   )
 }
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex justify-between border-t border-amber-100 first:border-t-0 pt-1 first:pt-0">
-      <span className="text-slate-700">{label}</span>
-      <span className="font-bold text-amber-700">{value}</span>
+    <div className="flex justify-between border-t border-warning-border first:border-t-0 pt-1 first:pt-0">
+      <span className="text-foreground">{label}</span>
+      <span className="font-bold text-warning-fg">{value}</span>
     </div>
   )
 }

@@ -150,6 +150,15 @@ describe('<MovementMobileCardList> trimmed card', () => {
     expect(within(art).getByRole('button', { name: 'Details' })).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('an editor on Out Guards still sees the waiting-report link on a flagged record, beside Mark returned', () => {
+    // Catches: the editor's "Mark returned" main button hiding the link to a newer report waiting for review (mobile cards only).
+    const rec = { id: 'm1', is_status_only: false, movement_type: 'assignment_order', review_status: 'acknowledged', effective_date: '2026-09-10', expected_return: '2026-09-14', out_since: null, pending_report: { id: 'r1', review_status: 'pending', movement_type: 'on_sick_leave' } } as Partial<Row>
+    card(rec, 'out-guards', { onChipClick: vi.fn() })
+    const art = screen.getByRole('article', { name: 'Juan Dela Cruz' })
+    expect(within(art).getByRole('link', { name: 'Report waiting for review' })).toHaveAttribute('href', '/dashboard/admin/deployment/guard-movement/r1')
+    expect(within(art).getByRole('button', { name: 'Mark returned' })).toBeInTheDocument()
+  })
+
   it('the select checkbox appears only in select mode, and only on bulk-selectable rows', () => {
     // Catches: a checkbox on every phone card all the time (clutter) or on a row bulk actions cannot act on.
     const toggle = vi.fn()

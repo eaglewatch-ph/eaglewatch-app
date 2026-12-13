@@ -131,6 +131,7 @@ describe('transitionMovement AO cancel — one open back-to-duty request per gua
   it('another open RBTD → the commit carries no linked, the cancel succeeds with the not-reversed follow-up', async () => {
     queueAoCancelWithLinkedRbtd()
     mocks.otherOpen = { data: [{ id: 'rbtd-2' }], error: null }
+    mocks.rpcReply = { status: 'committed', linked: 'skipped' } // what the database answers when the one-open index refuses the walk-back
     const r = await transitionMovement(cancelAo)
     expect(r).toMatchObject({ ok: true })
     expect((r as { followUp?: string }).followUp).toContain(FOLLOW_UP_RBTD_NOT_REVERSED)
@@ -141,6 +142,7 @@ describe('transitionMovement AO cancel — one open back-to-duty request per gua
   it('a failed lookup behaves the same (never assumes none)', async () => {
     queueAoCancelWithLinkedRbtd()
     mocks.otherOpen = { data: null, error: { message: 'boom' } }
+    mocks.rpcReply = { status: 'committed', linked: 'skipped' }
     const r = await transitionMovement(cancelAo)
     expect(r).toMatchObject({ ok: true })
     expect((r as { followUp?: string }).followUp).toContain(FOLLOW_UP_RBTD_NOT_REVERSED)

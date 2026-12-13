@@ -28,6 +28,7 @@ vi.mock('@/lib/auth', () => ({
   requireSupervisorOrAdmin: vi.fn(async () => { if (h.accessThrows) throw new Error('Forbidden'); return h.access }),
 }))
 vi.mock('@/lib/admin-rbac/require', () => ({
+  INACTIVE_ACCOUNT_ERROR: 'Your account is not active.',
   requireSectionEdit: vi.fn(async (k: string) => { h.sectionCalls.push(k); return h.sectionEdit }),
 }))
 vi.mock('@/lib/dar-scope', () => ({
@@ -186,6 +187,20 @@ describe('resolveDarConflict', () => {
     expect(await resolveDarConflict(INPUT)).toEqual({ error: 'Could not resolve this cell. Try again.' })
     expect(errSpy).toHaveBeenCalled()
     expect(h.rpcCalls).toHaveLength(1)
+  })
+
+  // #3250: the RPC judges the actor's authority itself; a role / classification / coverage change after the app's own checks reaches the user as the matching sentence, never as a stale cell and never audited
+  it.each([
+    ['manhour', 'Read-only access for your classification'],
+    ['inactive', 'Your account is not active.'],
+    ['coverage', 'You can only resolve days you can amend in the DAR.'],
+    [undefined, 'You can only resolve days you can amend in the DAR.'],
+  ])('6c: dtr_resolve_not_authorised with hint %s -> its own sentence, not stale, no audit', async (hint, sentence) => {
+    h.rpcResults = [{ data: null, error: { code: '42501', message: 'dtr_resolve_not_authorised', hint } }]
+    expect(await resolveDarConflict(INPUT)).toEqual({ error: sentence })
+    expect(h.rpcCalls).toHaveLength(1)
+    expect(h.audits).toHaveLength(0)
+    expect(errSpy).not.toHaveBeenCalled()
   })
 
   it('7: P0001 passes its plain-English message through verbatim', async () => {

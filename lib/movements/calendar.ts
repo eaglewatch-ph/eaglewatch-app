@@ -7,7 +7,7 @@
 import { MOVEMENT_LABEL } from '@/lib/movements/labels'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { REQUIRES_END } from '@/lib/movements/payload'
-import { statusPillColors } from '@/lib/status-pill-colors'
+import { employeeStatusDotClass } from '@/lib/employee-status-tone'
 import type { CalendarBar } from '@/components/admin/queue-page/types'
 
 /** Subset of the movement Row the calendar helpers need. */
@@ -104,7 +104,7 @@ export function buildCalendarBars(
       startIso: r.effective_date < windowStart ? windowStart : r.effective_date,
       endIso: rawEnd > windowEnd ? windowEnd : rawEnd,
       label,
-      toneClass: statusPillColors(r.movement_type).dot,
+      toneClass: employeeStatusDotClass(r.movement_type),
       priority: isDuration ? 0 : 1,
       tooltip: `${r.guard_name} · ${label} · ${fmtShortDate(r.effective_date)}${
         isDuration ? ` → ${fmtShortDate(r.expected_return as string)}` : ''

@@ -17,19 +17,17 @@ export type RequestRowActionItem = {
 // Friendly labels per transition target.
 const TRANSITION_LABEL: Record<RequestTransitionTarget, string> = {
   approved: 'Approve',
-  flagged: 'Flag',
+  flagged: 'Send back for changes',
   cancelled: 'Cancel',
-  pending: 'Move to Pending',
+  pending: 'Return to Pending',
 }
 
-/** Single source of truth for a transition button/menu-item label. The
- *  `pending` target branches on the row's *current* status — flagged rows
- *  "un-flag", every other source status (e.g. approved) gets the generic
- *  pending label. Consumed by both the row-action menu below and
+/** Single source of truth for a transition button/menu-item label (words table 2026-12-11: "Send back for changes", "Return to Pending").
+ *  Consumed by the Guard Requests list, the row-action menu below and
  *  GuardRequestExpandedPanel's RequestStatusActions so a label rename can't
- *  drift between the two surfaces. */
-export function requestTransitionLabel(to: RequestTransitionTarget, fromStatus: string): string {
-  if (to === 'pending') return fromStatus === 'flagged' ? 'Un-flag (return to Pending)' : TRANSITION_LABEL.pending
+ *  drift between the surfaces. `fromStatus` is kept for callers that pass the
+ *  row's current status; the words no longer depend on it. */
+export function requestTransitionLabel(to: RequestTransitionTarget, _fromStatus?: string): string {
   return TRANSITION_LABEL[to] ?? to
 }
 

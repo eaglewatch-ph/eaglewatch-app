@@ -30,6 +30,7 @@ import GroupChip from '@/components/store-groups/GroupChip'
 import type { DmcDayCell as DayCell, DmcGuardRow as GuardRow, DmcDetachmentBlock as DetachmentBlock, DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isOwnDtrCell } from '@/lib/dtr/own-record-text'
 
 type PayrollPeriod = { id: string; start: string; end: string }
 
@@ -50,6 +51,12 @@ export interface ViewerContext {
   userId: string
   isAdmin: boolean
   saDetachmentIds: string[]
+  /**
+   * The viewer's own employee ids (canonical uuids, plain strings across the RSC boundary; [] for an admin). A non-admin's cell on one of these gets no write buttons:
+   * the server refuses them (#3259). A failed server lookup is [] (buttons shown, the server refuses).
+   * All three pages that mount this table pass it (loaded by viewerOwnEmployeeIds).
+   */
+  ownEmployeeIds?: string[]
 }
 
 interface Props {
@@ -306,7 +313,7 @@ export default function DtrPivotTable({
     return () => clearTimeout(t)
   }, [search])
   const [editTarget, setEditTarget] = useState<
-    | { mode: 'edit'; entryId: string; detachmentId: string; storeId: string | null; timeIn: string | null; timeOut: string | null; editedAt: string | null; rev: number | null; guardName: string; workDate: string; currentHours: number | null; currentStatus: string; currentShift: 'DS' | 'NS' | null; currentConfirmed: boolean; currentManuallyEdited: boolean }
+    | { mode: 'edit'; entryId: string; guardId: string; detachmentId: string; storeId: string | null; timeIn: string | null; timeOut: string | null; editedAt: string | null; rev: number | null; guardName: string; workDate: string; currentHours: number | null; currentStatus: string; currentShift: 'DS' | 'NS' | null; currentConfirmed: boolean; currentManuallyEdited: boolean }
     | { mode: 'create'; guardId: string; guardName: string; detachmentId: string; workDate: string }
     | null
   >(null)
@@ -515,7 +522,9 @@ export default function DtrPivotTable({
       if (cell?.darConflict?.open) {
         setConflictTarget({
           view: cell.darConflict, guardName: guard.guardName, detachmentName: darBlock.detachmentName,
-          canResolve: canAmend && canResolveConflicts && cell.darConflict.blocked === null, darHref: href,
+          canResolve: canAmend && canResolveConflicts && cell.darConflict.blocked === null,
+          // The server refuses a resolve on the viewer's own record (OWN_DMC_RESOLVE_REFUSED): the panel shows the reason instead of the buttons.
+          ownRecord: isOwnDtrCell(viewer, guard.guardId), darHref: href,
         })
         return
       }
@@ -576,6 +585,7 @@ export default function DtrPivotTable({
     setEditTarget({
       mode: 'edit',
       entryId: cell.entryId,
+      guardId: guard.guardId,
       detachmentId,
       storeId: cell.storeId,
       timeIn: cell.timeIn,
@@ -653,6 +663,7 @@ export default function DtrPivotTable({
           target={editTarget}
           revalidatePath={revalidatePath}
           onClose={handleModalClose}
+          ownRecord={isOwnDtrCell(viewer, editTarget.guardId)}
         />
       )}
       {cardTarget && (

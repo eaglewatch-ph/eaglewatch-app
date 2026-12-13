@@ -185,6 +185,16 @@ function MovementMobileCard({ row, actionProps, today, selectMode }: { row: Row;
 
       <p className="text-xs text-gray-600">{fact}</p>
 
+      {/* A flagged record with a newer report still waiting for review (never set on any other record row): its own link, beside the main button (the desktop table does the same). */}
+      {!noRecord && row.pending_report && (
+        <a
+          href={`${actionProps.basePath}/${row.pending_report.id}`}
+          className={cn('inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800 hover:underline', TAP_ALWAYS)}
+        >
+          Report waiting for review
+        </a>
+      )}
+
       {/* The menu items portal out of the card but their clicks still bubble to it through the React tree: they must not toggle Details. */}
       <div onClick={(e) => e.stopPropagation()}>
         <MovementRowActions

@@ -353,6 +353,13 @@ export default function TrackerSection({
                         {noRecord && r.pending_report && (
                           <div className="mt-1 inline-block rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">Report waiting for review</div>
                         )}
+                        {!noRecord && r.pending_report && (
+                          <div>
+                            <Link href={`${BASE}/${r.pending_report.id}`} className={cn(TAP_MD, 'mt-1 inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800 hover:underline')}>
+                              Report waiting for review
+                            </Link>
+                          </div>
+                        )}
                         {r.open_awol_case && (
                           <div className="mt-1">
                             <Link href={r.open_awol_case.href} className={cn(TAP_MD, 'inline-flex items-center text-xs font-semibold text-violet-700 hover:underline')}>

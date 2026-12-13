@@ -17,6 +17,8 @@ import { EMPLOYEE_TIERS } from '@/lib/employees/tiers'
 import { serializeEmployeeFilter, buildEmployeeFilterSummary, type EmployeeListFilter, type EmployeeCohort } from '@/lib/employees/list-filter'
 import { STATUS_LABELS } from '@/lib/employees'
 import EmployeeExpandedPanel from './EmployeeExpandedPanel'
+import type { ListSection } from './section-result'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import BulkMovementDialog from './BulkMovementDialog'
 import { bulkApplyEmployeeMovement, bulkUndoEmployeeMovement, bulkUndoEmployeeMovementWithoutStore, recountEmployeeBulkFilter, type BulkApplyInput } from './bulk-actions'
 import { exportEmployeeRows } from '../export-actions'
@@ -28,12 +30,7 @@ import { useBulkUndoRunner } from '@/components/admin/movements/useBulkUndoRunne
 import { employeeRegionLabels } from './search-region-labels'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
-type SectionData = {
-  sectionId: string
-  rows: EmployeeRow[]
-  totalRows: number
-  page: number
-}
+type SectionData = ListSection
 
 type Props = {
   sections: SectionData[]
@@ -52,7 +49,12 @@ type Props = {
   exportParams: Record<string, string | undefined>
   exportFilename: string
   exportColumns: CsvColumnDef<ExportRow>[]
-  bulkEligibleMatching: number
+  /** Null = the count read failed: the "Select all N matching" offer is hidden (picking rows on the page still works). */
+  bulkEligibleMatching: number | null
+  /** The status-counts read failed: tier chip counts and the "of N" total are hidden, not shown as 0. */
+  countsFailed: boolean
+  /** The detachment read failed: the picker would be empty, so the page says so. */
+  detachmentsFailed: boolean
   sortRaw: string | null
   /** Which workforce is on screen. 'office' switches off the guard tier
    *  vocabulary wholesale — see the note on isOffice below. */
@@ -146,6 +148,7 @@ export default function EmployeesListClient(props: Props) {
       taxonomy: tax,
       rows: s.rows,
       totalRows: s.totalRows,
+      loadFailed: s.loadFailed,
       page: s.page,
       perPage: props.perPage,
       prevHref: s.page > 1 ? hrefForPage(s.sectionId, s.page - 1) : null,
@@ -161,7 +164,7 @@ export default function EmployeesListClient(props: Props) {
   const isOffice = props.cohort === 'office'
   const typePills = (props.grouped || isOffice)
     ? undefined
-    : props.tierCounts.map((t) => ({ id: t.id, label: t.label, count: t.count }))
+    : props.tierCounts.map((t) => ({ id: t.id, label: t.label, count: props.countsFailed ? undefined : t.count }))
 
   // One "Apply Movement" bulk action. customConfirm → the shell calls onBulk
   // directly (both modes); onBulk opens our dialog and resolves the shell's
@@ -173,7 +176,7 @@ export default function EmployeesListClient(props: Props) {
     onBulk: (selection: BulkSelection): Promise<BulkResult> => {
       const count = selection.mode === 'ids'
         ? selection.ids.length
-        : Math.max(0, props.bulkEligibleMatching - selection.excludedIds.length)
+        : Math.max(0, (props.bulkEligibleMatching ?? 0) - selection.excludedIds.length)
       setDialogSel({ selection, count })
       return new Promise<BulkResult>((resolve) => { resolverRef.current = resolve })
     },
@@ -184,7 +187,8 @@ export default function EmployeesListClient(props: Props) {
   const bulkActions: BulkActionConfig | undefined = (props.canFileMovement && !isOffice) ? {
     enabled: true,
     actions: [applyAction],
-    selectAllMatching: {
+    // No offer when the eligible count failed to load: "Select all 0 matching" would be false.
+    selectAllMatching: props.bulkEligibleMatching === null ? undefined : {
       totalMatching: props.bulkEligibleMatching,
       filter: serializedFilter,
       filterSummary,
@@ -225,7 +229,8 @@ export default function EmployeesListClient(props: Props) {
       activeFilters: props.activeFilters,
       clearAllHref: pathname,
       noun: 'employee',
-      grandTotal: props.grandTotal,
+      grandTotal: props.countsFailed ? undefined : props.grandTotal,
+      incomplete: props.sections.some((s) => s.loadFailed) || undefined,
     },
     bulkActions,
     // Ranked-search regions: "Exact code match" label, terminal divider and
@@ -326,6 +331,8 @@ export default function EmployeesListClient(props: Props) {
 
   return (
     <>
+      {props.countsFailed && <LoadFailedAlert what="the employee counts" />}
+      {props.detachmentsFailed && <LoadFailedAlert what="the detachment list" />}
       {props.rankFallbackHint && (
         <p role="status" className="text-sm text-gray-600">{props.rankFallbackHint}</p>
       )}

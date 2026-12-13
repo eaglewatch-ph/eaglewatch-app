@@ -663,8 +663,8 @@ describe('REAL REPO — registrations and workflows agree', () => {
     const run = (b: string) => docsOnlySkipProblems(EXPECTED_CHECKS, new Map([[`${wfDir}/checks.yml`, b]])).join('\n')
     // un-gate the Vitest step
     const vitest = body.replace(
-      "if: ${{ matrix.part == 'unit' && steps.decide.outputs.run != 'false' && !cancelled() }}\n        #\n        # --shard=N/2",
-      "if: ${{ matrix.part == 'unit' && !cancelled() }}\n        #\n        # --shard=N/2",
+      "if: ${{ matrix.part == 'unit' && steps.decide.outputs.run != 'false' && !cancelled() }}\n        #\n        # --shard=N/4",
+      "if: ${{ matrix.part == 'unit' && !cancelled() }}\n        #\n        # --shard=N/4",
     )
     expect(vitest).not.toBe(body)
     expect(run(vitest)).toMatch(/not gated on/)
@@ -750,8 +750,8 @@ describe('REAL REPO — registrations and workflows agree', () => {
 
   it('the matrix has exactly one tsc + lints leg and the Vitest shards; every leg has its own cap; the typecheck leg is the lower one', () => {
     const legs = matrixLegs(jobBlock('unit'))
-    expect(legs.map((x) => x.check)).toEqual(['Typecheck + lints', 'Vitest (shard 1/2)', 'Vitest (shard 2/2)'])
-    expect(legs.map((x) => x.part)).toEqual(['lints', 'unit', 'unit'])
+    expect(legs.map((x) => x.check)).toEqual(['Typecheck + lints', 'Vitest (shard 1/4)', 'Vitest (shard 2/4)', 'Vitest (shard 3/4)', 'Vitest (shard 4/4)'])
+    expect(legs.map((x) => x.part)).toEqual(['lints', 'unit', 'unit', 'unit', 'unit'])
     for (const x of legs) expect(Number(x.timeout), x.check).toBeGreaterThan(0)
     expect(legs.find((x) => x.part === 'lints')!.shard).toBeUndefined()
     expect(Number(legs[0].timeout)).toBeLessThan(Number(legs[1].timeout))
@@ -793,7 +793,7 @@ describe('REAL REPO — registrations and workflows agree', () => {
     // the shard command differs from before only by the PR-only reporter variable
     const tests = codeOf(steps.find((x) => x.name === 'Run unit tests')!.text)
     expect(tests).toMatch(/SHADOW_ARGS: \$\{\{ github\.event_name == 'pull_request' && format\(.*\) \|\| '' \}\}/)
-    expect(tests).toMatch(/run: npm run test:run -- --maxWorkers=100% --shard=\$\{\{ matrix\.shard \}\}\/2 \$SHADOW_ARGS\n/)
+    expect(tests).toMatch(/run: npm run test:run -- --maxWorkers=100% --shard=\$\{\{ matrix\.shard \}\}\/4 \$SHADOW_ARGS\n/)
     expect(tests).toContain('--reporter=default --reporter=github-actions --reporter=json')
   })
 

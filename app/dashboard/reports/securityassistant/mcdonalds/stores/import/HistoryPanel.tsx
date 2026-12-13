@@ -9,6 +9,7 @@ import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import type { ImportHistoryRow } from '@/lib/mcdo-stores/import/history'
+import { downloadSignedUrl } from '@/lib/ui/new-tab-fallback'
 
 const STATUS_STYLES: Record<string, string> = {
   committed: 'bg-green-100 text-green-700 border-green-200',
@@ -43,10 +44,15 @@ export default function HistoryPanel({ rows, canEdit = false }: {
 
   async function openFile(id: string) {
     setBusyId(id); setError(null)
-    const res = await getImportFileUrl(id)
-    setBusyId(null)
-    if ('error' in res) setError(res.error)
-    else window.open(res.url, '_blank', 'noopener')
+    try {
+      const res = await getImportFileUrl(id)
+      setBusyId(null)
+      // The saved source is a spreadsheet the browser downloads, not shows: download in this page (a pending tab would stay open and empty beside it).
+      if ('error' in res) setError(res.error)
+      else downloadSignedUrl(res.url, 'Could not open the file. Try again.')
+    } finally {
+      setBusyId(null)
+    }
   }
 
   async function doRevert(id: string) {

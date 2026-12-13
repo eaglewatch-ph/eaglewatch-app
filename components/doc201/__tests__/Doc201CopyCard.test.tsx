@@ -242,7 +242,8 @@ describe('LESC upload, delivery, mismatch, history', () => {
 
 describe('Previous scans (n)', () => {
   it('lists version / expiry, uploaded, replaced on/by and reason; View opens the signed URL', async () => {
-    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const tab = { closed: false, close: vi.fn(), location: { href: '' } }
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
     renderCard({ scans: [scan()] })
     const list = screen.getByLabelText('Previous scans')
     expect(list.textContent).toContain('Expiry')
@@ -251,16 +252,21 @@ describe('Previous scans (n)', () => {
     expect(list.textContent).toContain('Replaced by a renewal')
     fireEvent.click(within(list).getByRole('button', { name: 'View' }))
     await waitFor(() => expect(m.viewUrl).toHaveBeenCalledWith(1))
-    expect(open).toHaveBeenCalledWith('https://signed.example/x', '_blank', 'noopener,noreferrer')
+    // The tab opens inside the click (before the signing call), then is pointed at the signed URL.
+    await waitFor(() => expect(tab.location.href).toBe('https://signed.example/x'))
+    expect(open).toHaveBeenCalledTimes(1)
     open.mockRestore()
   })
   it('a missing file toasts "File no longer available" and opens nothing', async () => {
     m.viewUrl.mockResolvedValue({ error: 'File no longer available' })
-    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const tab = { closed: false, close: vi.fn(), location: { href: '' } }
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
     renderCard({ scans: [scan()] })
     fireEvent.click(screen.getByRole('button', { name: 'View' }))
     await waitFor(() => expect(m.toast.error).toHaveBeenCalledWith('File no longer available'))
-    expect(open).not.toHaveBeenCalled()
+    // The tab opened in the click is closed again and never pointed anywhere.
+    await waitFor(() => expect(tab.close).toHaveBeenCalledTimes(1))
+    expect(tab.location.href).toBe('')
     open.mockRestore()
   })
   it('Remove confirms first, then purges once and repaints once', async () => {

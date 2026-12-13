@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { TRUST_FILES, firstDigest, findPass, passDigest } from '../sql-arms-ci-pass-key.mjs'
+import { TRUST_FILES, firstDigest, findPass, memoApi, passDigest } from '../sql-arms-ci-pass-key.mjs'
 
 // The CI pass lookup (scripts/sql-arms-ci-pass-key.mjs). A shard is skipped on a hit, so the digest must move with every
 // dependency byte and nothing else, any doubt must yield no skip, and a hit must rest only on GitHub's record of a real run.
@@ -252,6 +252,39 @@ describe('findPass', () => {
       expect(await findPass({ ...base, ...bad, api })).toMatchObject({ hit: false })
       expect(calls).toEqual([])
     }
+  })
+
+  // Failure caught: every shard re-listing the same runs and jobs (8 shards x ~11 requests) would blow the lookup job's timeout.
+  it('a multi-shard lookup over memoApi lists the runs and each run\'s jobs once, with unchanged per-shard verdicts', async () => {
+    const jobFor = (id: number, shard: number, conclusion: string, armsStep: string) => ({
+      id, name: `SQL arms (shard ${shard}/3)`, conclusion, run_attempt: 1, labels: ['ubicloud-standard-2-ubuntu-2404'],
+      steps: [{ name: "SQL arms (this shard's specs, frozen proofs skipped when unchanged)", conclusion: armsStep }],
+    })
+    const runs = [{ ...goodRun, id: 6 }, { ...goodRun, id: 5 }]
+    const jobsByRun: Record<number, object[]> = {
+      6: [jobFor(61, 1, 'failure', 'failure'), jobFor(62, 2, 'success', 'success')],
+      5: [jobFor(51, 1, 'success', 'success'), jobFor(52, 2, 'success', 'success'), jobFor(53, 3, 'success', 'success')],
+    }
+    const calls: string[] = []
+    const raw = async (p: string) => {
+      calls.push(p)
+      if (p.startsWith('/actions/workflows/')) return { workflow_runs: runs }
+      const m = p.match(/^\/actions\/runs\/(\d+)\/jobs/)
+      if (m) return { total_count: jobsByRun[Number(m[1])].length, jobs: jobsByRun[Number(m[1])] }
+      if (p.endsWith('/logs')) return `x sql-arms-ci-pass-key: digest ${D} (9 files)\n`
+      if (p.startsWith('/contents/')) return { sha: blobs[p.slice('/contents/'.length, p.indexOf('?ref='))] }
+      throw new Error(`unexpected ${p}`)
+    }
+    const api = memoApi(raw)
+    const verdicts = []
+    for (const shard of [1, 2, 3]) verdicts.push(await findPass({ ...base, shard, api }))
+    // shard 1 failed on this digest (revoked, though run 5 was green); shards 2 and 3 hit on their own green jobs
+    expect(verdicts[0]).toEqual({ hit: false, why: 'run 6 attempt 1 failed on this digest' })
+    expect(verdicts[1]).toMatchObject({ hit: true, proof: expect.stringContaining('run 6 job 62') })
+    expect(verdicts[2]).toMatchObject({ hit: true, proof: expect.stringContaining('run 5 job 53') })
+    expect(calls.filter((c) => c.startsWith('/actions/workflows/'))).toHaveLength(1)
+    expect(calls.filter((c) => c.startsWith('/actions/runs/'))).toHaveLength(2) // once per run, not once per shard
+    expect(new Set(calls).size).toBe(calls.length) // nothing at all fetched twice
   })
 
   it('an API error propagates (the CLI turns it into a miss)', async () => {

@@ -8,6 +8,7 @@ import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import EmployeeSearchBar from './EmployeeSearchBar'
 import NonConformingTagsTable, { type TagRow } from '@/app/dashboard/admin/non-conforming-tags/NonConformingTagsTable'
 import { StatusChip } from '@/components/ui/status-chip'
+import { Panel } from '@/components/ui/panel'
 import { isOverdue } from '@/lib/non-conforming-tags'
 import { formatTravelClaim } from '@/lib/accessibility/travel-capture'
 // Type-only: the module is `server-only` (service-role reader) and `import type`
@@ -188,13 +189,18 @@ function StatusBadge({ status, noticeSequence }: { status: string; noticeSequenc
 
 
 function SectionCard({ title, children, onEdit, action, badge, titleHref }: { title: string; children: React.ReactNode; onEdit?: () => void; action?: React.ReactNode; badge?: React.ReactNode; titleHref?: string }) {
+  const editButton = onEdit && (
+    <button type="button" onClick={onEdit} aria-label={`Edit ${title}`} className={cn(TAP_ICON_MD, 'inline-flex items-center justify-center text-xs text-gray-400 hover:text-gray-600')}>
+      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+      </svg>
+    </button>
+  )
   return (
-    <div className="bg-white rounded-lg border border-gray-200">
-      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-gray-100">
-        <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-1.5 min-w-0">
-          <svg className="w-4 h-4 text-green-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
+    <Panel
+      titleAs="h3"
+      title={
+        <span className="inline-flex min-w-0 items-center gap-1.5">
           {titleHref ? (
             <Link href={titleHref} className={cn(TAP_MD, 'inline-flex items-center hover:text-blue-600 hover:underline truncate')}>
               {title}
@@ -203,18 +209,12 @@ function SectionCard({ title, children, onEdit, action, badge, titleHref }: { ti
             title
           )}
           {badge}
-        </h3>
-        {action}
-        {onEdit && (
-          <button onClick={onEdit} className={cn(TAP_ICON_MD, 'inline-flex items-center justify-center text-xs text-gray-400 hover:text-gray-600')}>
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-            </svg>
-          </button>
-        )}
-      </div>
-      <div className="px-4 py-3">{children}</div>
-    </div>
+        </span>
+      }
+      actions={(action || editButton) ? <>{action}{editButton}</> : undefined}
+    >
+      {children}
+    </Panel>
   )
 }
 

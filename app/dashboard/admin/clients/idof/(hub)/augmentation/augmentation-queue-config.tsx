@@ -98,8 +98,8 @@ export const TRANSITIONS_REQUIRING_REASON = new Set<string>(['rejected'])
 export const TRANSITIONS_WITH_OPTIONAL_REASON = new Set<string>()
 
 // ── Small domain badges (report_kind / shift) ───────────────────────────────
-// Deliberately not EmployeeStatusPill — that component's color map
-// (lib/status-pill-colors.ts) is tuned for employee/movement statuses, not
+// Deliberately not EmployeeStatusPill — that component's tone map
+// (lib/employee-status-tone.ts) is tuned for employee/movement statuses, not
 // this domain's report_kind/shift concepts.
 function KindBadge({ kind }: { kind: AugmentationQueueRow['report_kind'] }) {
   const isAugmentation = kind === 'augmentation'

@@ -54,13 +54,13 @@ export default function GuardDetailsPanel({
   }, [guardId, requestType])
 
   if (loading) {
-    return <div className="text-xs text-slate-400 italic">Loading guard details…</div>
+    return <div className="text-xs text-muted-foreground italic">Loading guard details…</div>
   }
   if (error) {
-    return <div className="text-xs text-rose-600">{error}</div>
+    return <div className="text-xs text-danger-fg">{error}</div>
   }
   if (!d) {
-    return <div className="text-xs text-slate-400 italic">No guard details available.</div>
+    return <div className="text-xs text-muted-foreground italic">No guard details available.</div>
   }
 
   const years = Math.floor(d.tenureMonths / 12)
@@ -69,14 +69,14 @@ export default function GuardDetailsPanel({
 
   return (
     <div className="space-y-3 text-sm">
-      <div className="px-3 py-2 bg-white border border-slate-200 rounded-md">
-        <div className="text-[10px] uppercase tracking-wide font-bold text-slate-500">Tenure</div>
+      <div className="px-3 py-2 bg-card border rounded-md">
+        <div className="text-xs uppercase tracking-wide font-bold text-muted-foreground">Tenure</div>
         <div className="text-sm font-semibold">{tenure}</div>
-        <div className="text-[10px] text-slate-400">Hired {d.hireDate ?? '—'}</div>
+        <div className="text-xs text-muted-foreground">Hired {d.hireDate ?? '—'}</div>
       </div>
 
       <div>
-        <div className="text-[10px] uppercase tracking-wide font-bold text-slate-500 mb-1">Past {requestType.replace('_', ' ')} count</div>
+        <div className="text-xs uppercase tracking-wide font-bold text-muted-foreground mb-1">Past {requestType.replace('_', ' ')} count</div>
         <div className="grid grid-cols-3 gap-2">
           <Count label="3 mo"  value={d.pastCounts.last3mo} />
           <Count label="6 mo"  value={d.pastCounts.last6mo} />
@@ -89,9 +89,9 @@ export default function GuardDetailsPanel({
 
 function Count({ label, value }: { label: string; value: number }) {
   return (
-    <div className="text-center px-2 py-2 bg-white border border-slate-200 rounded-md">
-      <div className="text-lg font-bold text-slate-900 leading-none">{value}</div>
-      <div className="text-[10px] uppercase tracking-wide text-slate-500 mt-1">{label}</div>
+    <div className="text-center px-2 py-2 bg-card border rounded-md">
+      <div className="text-lg font-bold text-foreground leading-none">{value}</div>
+      <div className="text-xs uppercase tracking-wide text-muted-foreground mt-1">{label}</div>
     </div>
   )
 }

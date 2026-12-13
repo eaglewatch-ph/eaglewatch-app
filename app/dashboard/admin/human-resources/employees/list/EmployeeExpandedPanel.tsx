@@ -6,26 +6,20 @@ import { getEmployeePanelData, type EmployeePanelData } from './panel-data'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
+import { Panel } from '@/components/ui/panel'
+import { StatusChip, type StatusTone } from '@/components/ui/status-chip'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { PhtDate } from '@/components/datetime/PhtDate'
 
 function Skeleton() {
   return (
     <div className="animate-pulse space-y-3 p-4">
       <div className="grid grid-cols-2 gap-4">
-        <div className="h-20 bg-gray-100 rounded" />
-        <div className="h-20 bg-gray-100 rounded" />
+        <div className="h-20 rounded bg-muted" />
+        <div className="h-20 rounded bg-muted" />
       </div>
     </div>
   )
-}
-
-function ActivityDot({ status }: { status: string }) {
-  const cls =
-    status === 'flagged' ? 'bg-red-500' :
-    status === 'needs_review' ? 'bg-orange-400' :
-    status === 'pending' ? 'bg-yellow-400' :
-    status === 'approved' || status === 'acknowledged' ? 'bg-green-400' :
-    'bg-gray-300'
-  return <span className={`inline-block w-2 h-2 rounded-full flex-shrink-0 ${cls}`} />
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -40,11 +34,11 @@ const STATUS_LABEL: Record<string, string> = {
   back_to_duty: 'Back to duty',
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-PH', {
-    timeZone: 'Asia/Manila',
-    month: 'short', day: 'numeric', year: 'numeric',
-  })
+function statusTone(status: string): StatusTone {
+  if (status === 'flagged') return 'danger'
+  if (status === 'needs_review' || status === 'pending') return 'warning'
+  if (status === 'approved' || status === 'acknowledged') return 'success'
+  return 'neutral'
 }
 
 export default function EmployeeExpandedPanel({
@@ -56,6 +50,8 @@ export default function EmployeeExpandedPanel({
 }) {
   const [data, setData] = useState<EmployeePanelData | null>(null)
   const [loading, setLoading] = useState(true)
+  // Bumped by Retry: re-runs the fetch for this row only.
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -67,70 +63,66 @@ export default function EmployeeExpandedPanel({
       .then((d) => { if (!cancelled && d !== undefined) { setData(d); setLoading(false) } })
       .catch(() => { if (!cancelled) { setData(null); setLoading(false) } })
     return () => { cancelled = true }
-  }, [id])
+  }, [id, attempt])
 
   if (loading) return <Skeleton />
-  if (!data) return <p className="p-4 text-sm text-gray-400">Failed to load panel data.</p>
+  if (!data) {
+    return (
+      <div className="p-4">
+        <LoadFailedAlert what="this employee's recent activity" onRetry={() => setAttempt((n) => n + 1)} />
+      </div>
+    )
+  }
 
   const allClear = data.pendingMovements === 0 && data.flaggedMovements === 0 && data.pendingRequests === 0
   const totalMovements = data.pendingMovements + data.flaggedMovements
-  const movTone = data.flaggedMovements > 0 ? 'bg-red-100 text-red-700' : data.pendingMovements > 0 ? 'bg-yellow-100 text-yellow-700' : 'bg-gray-100 text-gray-500'
-  const reqTone = data.pendingRequests > 0 ? 'bg-yellow-100 text-yellow-700' : 'bg-gray-100 text-gray-500'
+  const movTone: StatusTone = data.flaggedMovements > 0 ? 'danger' : data.pendingMovements > 0 ? 'warning' : 'neutral'
+  const reqTone: StatusTone = data.pendingRequests > 0 ? 'warning' : 'neutral'
   const qParam = guardCode ? `?q=${encodeURIComponent(guardCode)}` : ''
+  const linkClass = cn(TAP_MD, 'inline-flex items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-sm font-medium hover:bg-muted')
 
   return (
-    <div className="border-t border-gray-100 bg-gray-50 px-4 py-4 space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {/* Needs attention */}
-        <div className={`rounded-lg border p-3 ${allClear ? 'bg-green-50 border-green-200' : 'bg-amber-50 border-amber-200'}`}>
-          <p className="text-[10px] uppercase tracking-wide text-gray-400 font-semibold mb-2">Needs attention</p>
+    <div className="space-y-4 border-t bg-muted px-4 py-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Panel title="Needs attention" titleAs="h3">
           {allClear ? (
-            <p className="text-sm font-medium text-green-700">✓ All clear</p>
+            <StatusChip tone="success">All clear</StatusChip>
           ) : (
-            <ul className="space-y-0.5 text-sm text-amber-800">
+            <ul className="space-y-0.5 text-sm">
               {data.pendingMovements > 0 && <li>{data.pendingMovements} pending movement{data.pendingMovements !== 1 ? 's' : ''}</li>}
-              {data.flaggedMovements > 0 && <li className="text-red-700">{data.flaggedMovements} flagged movement{data.flaggedMovements !== 1 ? 's' : ''}</li>}
+              {data.flaggedMovements > 0 && <li className="text-danger-fg">{data.flaggedMovements} flagged movement{data.flaggedMovements !== 1 ? 's' : ''}</li>}
               {data.pendingRequests > 0 && <li>{data.pendingRequests} pending request{data.pendingRequests !== 1 ? 's' : ''}</li>}
             </ul>
           )}
-        </div>
+        </Panel>
 
-        {/* Recent activity */}
-        <div className="bg-white rounded-lg border border-gray-200 p-3">
-          <p className="text-[10px] uppercase tracking-wide text-gray-400 font-semibold mb-2">Recent activity</p>
+        <Panel title="Recent activity" titleAs="h3">
           {data.recentActivity.length === 0 ? (
-            <p className="text-sm text-gray-400">No recent activity</p>
+            <p className="text-sm text-muted-foreground">No recent activity</p>
           ) : (
             <ul className="space-y-1.5">
               {data.recentActivity.map((item) => (
-                <li key={item.id} className="flex items-center gap-2 text-sm">
-                  <ActivityDot status={item.status} />
-                  <span className="text-gray-700">{item.type}</span>
-                  <span className="text-gray-400 text-xs">·</span>
-                  <span className="text-gray-500 text-xs">{STATUS_LABEL[item.status] ?? item.status}</span>
-                  <span className="ml-auto text-[11px] text-gray-400 whitespace-nowrap">{formatDate(item.date)}</span>
+                <li key={item.id} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="min-w-0 break-words">{item.type}</span>
+                  <StatusChip tone={statusTone(item.status)} icon={item.status === 'needs_review' ? 'attention' : undefined}>
+                    {STATUS_LABEL[item.status] ?? item.status}
+                  </StatusChip>
+                  <PhtDate instant={item.date} className="ml-auto whitespace-nowrap text-xs text-muted-foreground" />
                 </li>
               ))}
             </ul>
           )}
-        </div>
+        </Panel>
       </div>
 
       {/* Action bar */}
       <div className="flex flex-wrap items-center gap-2">
-        <Link
-          href={`/dashboard/admin/deployment/guard-movement${qParam}`}
-          className={cn(TAP_MD, `inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${movTone}`)}
-        >
-          Movements <span className={`rounded-full px-1.5 text-xs font-bold ${movTone}`}>{totalMovements}</span> →
+        <Link href={`/dashboard/admin/deployment/guard-movement${qParam}`} className={linkClass}>
+          Movements <StatusChip tone={movTone}>{totalMovements}</StatusChip>
         </Link>
-        <Link
-          href={`/dashboard/admin/deployment/guard-request${qParam}`}
-          className={cn(TAP_MD, `inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${reqTone}`)}
-        >
-          Guard Requests <span className={`rounded-full px-1.5 text-xs font-bold ${reqTone}`}>{data.pendingRequests}</span> →
+        <Link href={`/dashboard/admin/deployment/guard-request${qParam}`} className={linkClass}>
+          Guard requests <StatusChip tone={reqTone}>{data.pendingRequests}</StatusChip>
         </Link>
-        <span className="ml-auto text-[11px] text-gray-400">Profile → name link · Edit → Actions ▾ on the row</span>
       </div>
     </div>
   )

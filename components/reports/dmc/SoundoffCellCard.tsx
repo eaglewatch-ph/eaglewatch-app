@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useState, useTransition } from 'react'
+import { useEffect, useId, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import LostPhotoNote, { type PhotoLostReason } from '@/components/reports/LostPhotoNote'
@@ -28,6 +28,9 @@ import ReusedPhotoBadge from './ReusedPhotoBadge'
 import type { SoundoffSummary, DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
 import type { DtrCellSoundoffsInput } from '@/lib/dmc/soundoff-summary-action'
 import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
+import { OWN_DTR_RECORD_NOTICE, isOwnDtrCell } from '@/lib/dtr/own-record-text'
+import { SOUNDOFF_SELF_BACKFILL_REFUSED_MESSAGE } from '@/lib/soundoff/own-site-scope'
+import { isTopFocusTrap, useFocusTrap } from '@/lib/use-focus-trap'
 export type { SoundoffSummary }
 
 /** Which page's server gate loadDtrCellSoundoffs applies (see lib/dmc/soundoff-summary-action.ts). */
@@ -40,6 +43,8 @@ export type ViewerContext = {
   userId: string
   isAdmin: boolean
   saDetachmentIds: string[]
+  /** The viewer's own employee ids (canonical uuids; [] for an admin or when the lookup failed): the DTR cell of such a guard gets no write buttons (#3259). */
+  ownEmployeeIds?: string[]
 }
 
 // Card target shape, in one of two modes:
@@ -261,6 +266,26 @@ export default function SoundoffCellCard({
   const [isPending, startTransition] = useTransition()
   // A failed load asks the grid to repaint on close (a sound-off deleted elsewhere cannot be fixed by Retry).
   const closeRefresh = dirty || remote.phase === 'error'
+  // Dialog landmarks, focus trap and Escape follow DarConflictPanel: Escape takes the same path as the Close button, is ignored while a write is in flight,
+  // and is ignored when it already dismissed a delete confirmation above this card (those are not traps, so e.defaultPrevented says so).
+  const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useFocusTrap(true, dialogRef)
+  const pendingRef = useRef(isPending)
+  const closeRef = useRef<() => void>(() => {})
+  useEffect(() => {
+    pendingRef.current = isPending
+    closeRef.current = () => onClose(closeRefresh)
+  })
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented || pendingRef.current) return
+      if (!isTopFocusTrap(dialogRef.current)) return
+      closeRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   // Two independent confirms. The sound-off id is captured when Delete is clicked (not read from
   // the active tab at confirm time) and kept after close so the copy never blanks mid-animation.
   const [deleteSoundoffOpen, setDeleteSoundoffOpen] = useState(false)
@@ -272,7 +297,9 @@ export default function SoundoffCellCard({
   // decide which buttons render. When `viewer` isn't passed (legacy callers)
   // we permit the actions and let the server reject if needed.
   const isSAForThisDetachment = !!viewer && viewer.saDetachmentIds.includes(target.detachmentId)
-  const canCreate = !viewer || viewer.isAdmin || isSAForThisDetachment
+  // #3259: the server refuses add / edit / confirm / unconfirm / delete on a DTR cell of the viewer's own employee record (a non-admin), so those buttons are not shown.
+  const ownRecord = isOwnDtrCell(viewer, target.guardId)
+  const canCreate = (!viewer || viewer.isAdmin || isSAForThisDetachment) && !ownRecord
   function canMutate(s: SoundoffSummary): boolean {
     if (!viewer) return true
     if (viewer.isAdmin) return true
@@ -433,14 +460,15 @@ export default function SoundoffCellCard({
       onClick={() => onClose(closeRefresh)}
     >
       <div
-        className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto"
+        ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
+        className="bg-white outline-none rounded-xl shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="px-6 py-4 border-b border-gray-200">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-gray-900">{target.guardName}</h2>
+              <h2 id={titleId} className="text-lg font-semibold text-gray-900">{target.guardName}</h2>
               <p className="text-sm text-gray-500 mt-0.5">
                 {target.workDate} · {target.detachmentName}
               </p>
@@ -502,6 +530,7 @@ export default function SoundoffCellCard({
             <PendingTab
               type={activeTab}
               canCreate={canCreate}
+              ownRecord={ownRecord}
               creating={creating}
               hours={hours}
               setHours={setHours}
@@ -573,7 +602,10 @@ export default function SoundoffCellCard({
                 Edit in DAR
               </Link>
             )}
-            {!hideDtrFooter && target.entryId && !target.confirmed && (
+            {!hideDtrFooter && target.entryId && ownRecord && (
+              <p className="text-xs text-muted-foreground self-center">{OWN_DTR_RECORD_NOTICE}</p>
+            )}
+            {!hideDtrFooter && target.entryId && !ownRecord && !target.confirmed && (
               <button
                 type="button"
                 disabled={isPending}
@@ -592,7 +624,7 @@ export default function SoundoffCellCard({
                 Confirm
               </button>
             )}
-            {!hideDtrFooter && target.entryId && target.confirmed && (
+            {!hideDtrFooter && target.entryId && !ownRecord && target.confirmed && (
               <button
                 type="button"
                 disabled={isPending}
@@ -611,7 +643,7 @@ export default function SoundoffCellCard({
                 Unconfirm
               </button>
             )}
-            {!hideDtrFooter && target.entryId && target.manuallyEdited && !target.darOwned && (
+            {!hideDtrFooter && target.entryId && !ownRecord && target.manuallyEdited && !target.darOwned && (
               <button
                 type="button"
                 disabled={isPending}
@@ -940,6 +972,7 @@ function SoundoffPanel({
 function PendingTab({
   type,
   canCreate,
+  ownRecord,
   creating,
   hours, setHours,
   shift, setShift,
@@ -953,6 +986,8 @@ function PendingTab({
 }: {
   type: 'start' | 'end'
   canCreate: boolean
+  /** The viewer's own record: Create is hidden, so say why (the DTR footer notice does not render on the Sound-off pages). */
+  ownRecord: boolean
   creating: boolean
   hours: string
   setHours: (v: string) => void
@@ -974,6 +1009,10 @@ function PendingTab({
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         ⚠ {label} not yet submitted. The guard hasn&apos;t filed this side of the session.
       </div>
+
+      {!creating && ownRecord && (
+        <p className="text-xs text-muted-foreground">{SOUNDOFF_SELF_BACKFILL_REFUSED_MESSAGE}</p>
+      )}
 
       {!creating && canCreate && (
         <div>

@@ -163,7 +163,7 @@ export default function RequestsRecordsTable({
                         <tr
                           id={`req-row-${r.id}`}
                           className={cn(
-                            `group hover:bg-gray-50 align-top cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${isExpanded ? 'bg-blue-50/30' : ''}`,
+                            `group hover:bg-gray-50 align-top cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50 ${isExpanded ? 'bg-blue-50/30' : ''}`,
                             TAP_ROW_MD
                           )}
                           tabIndex={0}
@@ -254,18 +254,6 @@ export default function RequestsRecordsTable({
                                   <RolePill name={r.submitted_by_name} isAdmin={!!r.submitted_by_admin} />
                                 </div>
                               </div>
-                              {r.updated_at && r.updated_at !== r.filed_at && (
-                                <div className="pt-1.5 border-t border-gray-100">
-                                  <div className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Edited</div>
-                                  <div className="leading-tight whitespace-nowrap"><PhtDateTime value={r.updated_at} preset="medium" /></div>
-                                  {r.edited_by_name && (
-                                    <div className="flex items-center gap-1.5 mt-0.5">
-                                      <span className="text-[11px] text-gray-600 line-clamp-1">{r.edited_by_name}</span>
-                                      <RolePill name={r.edited_by_name} isAdmin={!!r.edited_by_is_admin} />
-                                    </div>
-                                  )}
-                                </div>
-                              )}
                             </div>
                           </td>
 
@@ -383,7 +371,7 @@ function RequestCard({
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded((v) => !v) }
         }}
         className={cn(
-          'flex items-start gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 rounded',
+          'flex items-start gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 rounded',
           TAP_MD
         )}
       >

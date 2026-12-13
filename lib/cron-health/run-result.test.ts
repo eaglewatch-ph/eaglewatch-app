@@ -17,6 +17,8 @@ const h = vi.hoisted(() => ({
   honorRange: true,
   runs: [] as unknown[],
   settings: new Map<string, string>(),
+  // what the DTR flag queue's backlog read reports as stuck (EW #70); null = healthy
+  dtrStuck: null as { errors: number; firstSqlstate: string | null } | null,
   notify: vi.fn(async (_input: unknown) => ({ inAppExpected: true, inAppRowId: 'r1', emailSent: false })),
 }))
 
@@ -67,7 +69,7 @@ vi.mock('@/lib/supabase/admin', () => ({
     },
   }),
 }))
-vi.mock('./backlog', () => ({ readBacklogSuffix: async () => '' }))
+vi.mock('./backlog', () => ({ readBacklog: async (kind: string) => ({ suffix: '', stuck: kind === 'dtr-flags-queue' ? h.dtrStuck : null }) }))
 vi.mock('@/lib/notifications/admin-notify', () => ({ notifyAdmins: (i: unknown) => h.notify(i) }))
 vi.mock('@/lib/notifications/registry', () => ({ getNotificationMeta: async () => ({ enabled: false }) }))
 
@@ -119,6 +121,7 @@ beforeEach(() => {
   h.honorRange = true
   h.runs = [run(RUN_START), run(RUN_START - 86_400_000)]
   h.settings = new Map()
+  h.dtrStuck = null
   h.notify.mockClear()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -473,3 +476,29 @@ describe('watchdog: fire, dedup, clear on recovery', () => {
     expect(h.notify).not.toHaveBeenCalled()
   })
 })
+
+describe('watchdog: a DTR flag queue key that fails every time (EW #70)', () => {
+  const drainState = () => h.settings.get('cron.health.dtr-flags-drain.alert_state')
+
+  it('every drain run SUCCEEDED but a site-day keeps failing: ONE alert with the error code, none on the next pass, a recovery notice once the key succeeds', async () => {
+    // FAILS IF the queue is not read into the verdict: pg_cron records every run as succeeded, so the drain stays green while a site-day keeps stale flags
+    h.resultRows = []
+    h.dtrStuck = { errors: 1, firstSqlstate: 'P0001' }
+    const first = await runCronHealthWatchdog(fakeClient())
+    expect(first.fired).toBe(1)
+    const sent = h.notify.mock.calls.map((c) => c[0] as { title: string; body: string }).filter((m) => m.title.startsWith('DTR flag queue drain'))
+    expect(sent).toHaveLength(1)
+    expect(sent[0].title).toBe('DTR flag queue drain: 1 site-day keeps failing the flag recompute (first error code P0001); its flags stay stale')
+    expect(drainState()).toBe('failing')
+
+    expect((await runCronHealthWatchdog(fakeClient())).fired).toBe(0)
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    // the key succeeded (no failing key left): the episode clears by itself
+    h.dtrStuck = null
+    expect((await runCronHealthWatchdog(fakeClient())).cleared).toBe(1)
+    expect(h.notify.mock.calls.map((c) => (c[0] as { title: string }).title)).toContain('✓ DTR flag queue drain recovered')
+    expect(drainState()).toBe('ok')
+  })
+})
+

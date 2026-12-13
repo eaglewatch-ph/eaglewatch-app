@@ -1,8 +1,8 @@
 // app/dashboard/admin/deployment/guard-request/page.tsx
 //
 // Server component. Reads URL params, fetches per-status pages in parallel,
-// computes SLA metrics, and hands a typed config + sections payload to
-// QueuePageShell via the GuardRequestClient wrapper. All filtering / sorting
+// computes SLA metrics, and hands the sections payload to the GuardRequestClient
+// list (one Panel per status, like the Accessibility lists). All filtering / sorting
 // state lives in the URL so navigation is shareable.
 //
 // Server component. Three URL-driven tabs share this route:
@@ -11,9 +11,13 @@
 //   - ?tab=all              — full history, no cutoff
 //   - ?tab=calendar         — per-guard horizon grid (approved requests only)
 //
-// Tabs nav is rendered above the shell content; filter params (q/type/det/
+// The heading and tabs sit above every tab; filter params (q/type/det/days/
 // per_page) are preserved across tab switches; per-status pagination
 // (*_page) resets on tab change.
+//
+// A failed section / metric read is never shown as zero: a section whose
+// read failed gets a LoadFailedAlert (and loadFailed on its list section),
+// a failed metric tile is "unavailable".
 //
 // Search strategy: when `q` is present we swap the employees embed to
 // `!inner` so PostgREST's `referencedTable` filter actually narrows parent
@@ -21,11 +25,11 @@
 // payload; the parent row still appears). Rows with a null subject_guard_id
 // are data anomalies and would never match a name search anyway.
 
+import type { ReactNode } from 'react'
 import { redirect } from 'next/navigation'
-import { resolvePageDefaultRedirect } from '@/lib/queue-views/page-defaults'
 import { headers } from 'next/headers'
 import { requireAdmin } from '@/lib/auth'
-import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import { createClient } from '@/lib/supabase/server'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { tokenizeEmployeeSearch } from '@/lib/employee-search-tokens'
@@ -40,9 +44,13 @@ import { applyRequestSort } from '@/lib/guard-requests/sort'
 export const dynamic = 'force-dynamic'
 import { getQueueMetrics } from '@/lib/guard-requests/queries'
 import GuardRequestClient from './GuardRequestClient'
-import GuardRequestTabsNav from './GuardRequestTabsNav'
 import CalendarBranch from './CalendarBranch'
-import QuickFileNewButton from '@/components/quick-file/QuickFileNewButton'
+import { GuardRequestNewButton, GuardRequestExportButton } from './GuardRequestHeadingActions'
+import { cn } from '@/lib/utils'
+import { WIDE_PAGE } from '@/lib/ui/page-width'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LinkTabs } from '@/components/ui/link-tabs'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import {
   REQUEST_STATUS_TAXONOMY,
   buildGuardRequestMetrics,
@@ -52,13 +60,27 @@ import {
 import type { RequestStatus } from '@/lib/guard-requests/types'
 import { approvalSnapshotOf } from '@/lib/guard-requests/approval-snapshot'
 import type { StatusTaxonomyEntry } from '@/components/admin/queue-page/types'
-import { getRequestNow } from '@/lib/datetime/request-now'
+import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { ADMIN_TIER_ROLES } from '@/lib/roles'
 
 export const metadata = { title: 'Guard Requests' }
 
 
 const ALL_STATUSES: RequestStatus[] = ['pending', 'flagged', 'approved', 'cancelled']
+
+const TABS = [
+  { id: 'queue', label: 'Queue' },
+  { id: 'all', label: 'All Requests' },
+  { id: 'calendar', label: 'Calendar' },
+] as const
+
+// Plain-English section names for the "Couldn't load …" alerts.
+const SECTION_WHAT: Record<RequestStatus, string> = {
+  pending: 'the pending requests',
+  flagged: 'the flagged requests',
+  approved: 'the approved requests',
+  cancelled: 'the cancelled requests',
+}
 
 const PER_PAGE_OPTIONS = [5, 10, 25, 50, 100] as const
 
@@ -114,11 +136,12 @@ export default async function GuardRequestPage({
   // means every viewer here is an admin, so canEditSection is the right
   // narrowing (no non-admin pass-through case to preserve). Mirrors
   // guard-movement/tracker/page.tsx.
-  const canEdit = canEditSection(await getAdminAccess(), 'deployment')
+  const access = await getAdminAccess()
+  const canEdit = canEditSection(access, 'deployment')
+  // The guard's name links to the HR profile only for a viewer who can open it (a deployment-only admin would just bounce).
+  const canViewEmployees = canViewSection(access, 'human-resources')
 
   const sp = await searchParams
-  const __defaultQuery = await resolvePageDefaultRedirect('guard-request', sp as Record<string, string | string[] | undefined>)
-  if (__defaultQuery) redirect(`/dashboard/admin/deployment/guard-request?${__defaultQuery}`)
 
   // Tab routing — three views on the same route, differentiated by ?tab=.
   // Invalid values clamp to 'queue' (the default).
@@ -131,24 +154,43 @@ export default async function GuardRequestPage({
   // Detachment filter — shared by calendar and queue/all tabs.
   const detachmentId = sp.det?.trim() || null
 
+  // The filters ride along from tab to tab (a tab switch keeps the search, type, detachment, horizon and page size); the per-status
+  // page params do not (each tab pages from the start).
+  const carry = new URLSearchParams()
+  for (const k of ['q', 'type', 'det', 'days', 'per_page'] as const) {
+    const v = sp[k]
+    if (v) carry.set(k, v)
+  }
+  const frame = (children: ReactNode) => (
+    <div className={cn(WIDE_PAGE, 'space-y-4 py-4 sm:py-6')}>
+      <PageHeading
+        title="Guard Requests"
+        caption="Leave, day-off and transfer requests filed for guards."
+        action={<GuardRequestNewButton canEdit={canEdit} />}
+        secondary={tab === 'calendar' ? undefined : <GuardRequestExportButton exportParams={{ tab: sp.tab, q: sp.q, type: sp.type, det: sp.det }} today={getRequestTodayPHT()} />}
+      />
+      <LinkTabs
+        label="Guard Request tabs"
+        current={tab}
+        items={TABS.map((t) => {
+          const params = new URLSearchParams(carry)
+          params.set('tab', t.id)
+          return { id: t.id, label: t.label, href: `?${params.toString()}` }
+        })}
+      />
+      {children}
+    </div>
+  )
+
   // Calendar branch: per-guard horizon grid showing approved requests.
   if (tab === 'calendar') {
     const daysAhead = Math.min(60, Math.max(7, Number(sp.days) || 30))
-    return (
-      <div className="px-6 py-6">
-        <nav className="text-xs text-gray-500 mb-2">
-          Deployment › <strong>Guard Request</strong>
-        </nav>
-        <div className="space-y-3">
-          <GuardRequestTabsNav active={tab} searchParams={sp as Record<string, string | undefined>} />
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="text-xl font-semibold text-gray-900">Guard Requests</h1>
-            <QuickFileNewButton kind="request" audience="admin" label="New Request" lockKind={!canEdit} />
-          </div>
-          <CalendarBranch detachmentId={detachmentId} daysAhead={daysAhead} />
-        </div>
-      </div>
-    )
+    return frame(<CalendarBranch
+        detachmentId={detachmentId}
+        daysAhead={daysAhead}
+        type={sp.type || null}
+        carry={{ ...(sp.q ? { q: sp.q } : {}), ...(sp.per_page ? { per_page: sp.per_page } : {}) }}
+      />)
   }
 
   // Viewport-aware per_page default. Mobile gets 5; desktop gets 10. Once the
@@ -245,6 +287,34 @@ export default async function GuardRequestPage({
         .eq('status', 'approved')
         .gte('approved_at', sevenDaysAgo),
     ])
+
+  const resByStatus = { pending: pendingRes, flagged: flaggedRes, approved: approvedRes, cancelled: cancelledRes }
+
+  // A page number beyond the last row answers 416 (PGRST103): not a failed read, and Retry could never fix it. Go back to
+  // the first page of that section, keeping every other filter.
+  for (const status of ALL_STATUSES) {
+    const res = resByStatus[status]
+    // 416 only answers when the offset is beyond the count; an offset equal to the count (the last row of the page left
+    // the section) is an empty success, so that case recovers the same way.
+    const pastEnd = res.error?.code === 'PGRST103' || (!res.error && (res.data ?? []).length === 0)
+    if (pastEnd && pageByStatus[status] > 1) {
+      const back = new URLSearchParams()
+      for (const [k, v] of Object.entries(sp)) if (v && k !== `${status}_page`) back.set(k, v)
+      redirect(`/dashboard/admin/deployment/guard-request?${back.toString()}`)
+    }
+  }
+
+  // A failed read is never "0 requests": the section is marked failed and says so.
+  const failedByStatus: Record<RequestStatus, boolean> = {
+    pending:   !!pendingRes.error,
+    flagged:   !!flaggedRes.error,
+    approved:  !!approvedRes.error,
+    cancelled: !!cancelledRes.error,
+  }
+  for (const status of ALL_STATUSES) {
+    if (failedByStatus[status]) console.error('[guard-request-queue] section read failed', { status, error: resByStatus[status].error })
+  }
+  if (approvedWeekRes.error) console.error('[guard-request-queue] approved-this-week count failed', approvedWeekRes.error)
 
   const countByStatus: Record<RequestStatus, number> = {
     pending:   pendingRes.count ?? 0,
@@ -346,8 +416,6 @@ export default async function GuardRequestPage({
         attachment_count:   attachments,
         submitted_by_name:  submitterName,
         submitted_by_admin: submitterAdmin,
-        edited_by_name:     null,
-        edited_by_is_admin: false,
         approval_snapshot:  approvalSnapshotOf(r),
       } satisfies GuardRequestQueueRow
     })
@@ -357,41 +425,37 @@ export default async function GuardRequestPage({
     taxonomy:  TAXONOMY_BY_STATUS[status],
     rows:      mapRows(status),
     totalRows: countByStatus[status],
+    loadFailed: failedByStatus[status],
     page:      pageByStatus[status],
     perPage,
   }))
 
   const metrics = buildGuardRequestMetrics({
-    pendingCount:      queueMetrics.open_count,
-    oldestPendingDays: queueMetrics.oldest_pending_days,
-    approvedThisWeek:  approvedWeekRes.count ?? 0,
+    pendingCount:      queueMetrics ? queueMetrics.open_count : null,
+    oldestPendingDays: queueMetrics ? queueMetrics.oldest_pending_days : null,
+    approvedThisWeek:  approvedWeekRes.error || approvedWeekRes.count == null ? null : approvedWeekRes.count,
   })
 
-  // ── CSV export params (full filtered list) ───────────────────────────────
-  // Export rows are fetched on demand (click) via a server action, not eagerly
-  // serialized into every page render. Mirror the loader's filter keys.
-  const exportParams = { tab: sp.tab, q: sp.q, type: sp.type, det: sp.det }
-
-  return (
-    <div className="px-6 py-6">
-      <nav className="text-xs text-gray-500 mb-2">
-        Deployment › <strong>Guard Request</strong>
-      </nav>
-
-      <div className="space-y-3">
-        <GuardRequestTabsNav active={tab} searchParams={sp as Record<string, string | undefined>} />
-        <GuardRequestClient
-          sections={sections}
-          metrics={metrics}
-          initialQ={searchTerm}
-          initialType={sp.type ?? null}
-          initialDetachment={detachmentId}
-          perPage={perPage}
-          exportParams={exportParams}
-          sortRaw={sp.sort ?? null}
-          canEdit={canEdit}
-        />
-      </div>
-    </div>
+  return frame(
+    <div className="space-y-3">
+      {tab === 'queue' && (
+        <p className="text-sm text-muted-foreground">Approved and cancelled: last 30 days. Pending and flagged show at any age.</p>
+      )}
+      {ALL_STATUSES.filter((status) => failedByStatus[status]).map((status) => (
+        <LoadFailedAlert key={status} what={SECTION_WHAT[status]} />
+      ))}
+      <GuardRequestClient
+        key={tab}
+        sections={sections}
+        metrics={metrics}
+        initialQ={searchTerm}
+        initialType={sp.type ?? null}
+        initialDetachment={detachmentId}
+        perPage={perPage}
+        sortRaw={sp.sort ?? null}
+        canEdit={canEdit}
+        canViewEmployees={canViewEmployees}
+      />
+    </div>,
   )
 }

@@ -5,6 +5,7 @@ import DutyMonitorClient from './DutyMonitorClient'
 import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import { buildSoundoffPageData } from '../../_shared/soundoff-page-data'
 import { getSaActionableDetachmentIds } from '@/lib/dtr-scope'
+import { viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
 import { resolveSoundoffHeadView } from '../../_shared/soundoff-head-view'
 import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -54,13 +55,15 @@ export default async function GuardDutyMonitorPage({
     userId: user.id, clientName: 'McDonalds', isSA, isAdminTier, mineParam: params.mine,
   })
 
-  const [data, saScopeIds, adminAccess] = await Promise.all([
+  const [data, saScopeIds, adminAccess, ownEmployeeIds] = await Promise.all([
     buildSoundoffPageData({
       supabase, clientName: 'McDonalds', userId: user.id, isAdmin: isAdminTier, isSA, dateStr,
       headClientIds: headClients, restrictToDetachmentIds: ownDetachmentIds,
     }),
     isAdminTier ? Promise.resolve<string[]>([]) : getSaActionableDetachmentIds(supabase, user.id, false).then((r) => r ?? []),
     isAdminTier ? getAdminAccess() : Promise.resolve(null),
+    // Their own employee ids: the card hides Create Start / End of Duty on their own row (the server refuses it).
+    viewerOwnEmployeeIds(user.id, isAdminTier),
   ])
   // Scope (admin tier || SA assignment) and classification are different
   // axes — mixed form since this page also admits SAs/supervisors, who hold
@@ -87,6 +90,7 @@ export default async function GuardDutyMonitorPage({
         canEditMasterLists={canEditMasterLists}
         userId={user.id}
         saDetachmentIds={saScopeIds}
+        ownEmployeeIds={ownEmployeeIds}
         unmatchedSoundoffs={data.unmatchedSoundoffs}
         hiddenActiveNoIdof={data.hiddenActiveNoIdof}
         canEditGroups={canEditGroups}

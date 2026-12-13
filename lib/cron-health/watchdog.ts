@@ -99,7 +99,9 @@ export async function runCronHealthWatchdog(
       // open episode (the cron DID run) and can never fire or be persisted
       // as alert_state (AlertState stays 4-value).
       const alertVerdict = r.verdict === 'degraded' ? 'ok' : r.verdict
-      const { action, newState } = decideAlertAction(prev, alertVerdict)
+      // A reading that proves the failure but could not be read this pass (backlog / run result) is UNKNOWN, not healthy: it holds an open episode
+      // (no "recovered", state untouched, so the escalation pass still sees it as open) instead of clearing it.
+      const { action, newState } = decideAlertAction(prev, alertVerdict, { unreadable: r.causeUnreadable === true })
       const retry = parseAlertRetry(kv.get(retryKey))
       const retryMarkerPresent = (kv.get(retryKey) ?? '') !== ''
       if (action === 'none') {

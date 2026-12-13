@@ -7,6 +7,7 @@ import { parseStaleHours, parseFailStreak } from './settings'
 import { summarizePgCronRuns, type PgCronRunRow, type PgCronSummary } from './pgcron'
 import { isSlowRun } from './duration'
 import { readBacklog, type BacklogRead } from './backlog'
+import { isMissingObjectCode } from './db-error'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { partialFailureOf, partialFailureTextFor, runResultRange, RUN_RESULT_READ_LIMIT, type PartialFailure, type RunResultRow } from './run-result'
@@ -84,7 +85,7 @@ export async function readCronHealth(supabase: SupabaseClient): Promise<CronHeal
     }),
   )
 
-  const runResults = await readRunResults(pgSummaries)
+  const { results: runResults, unreadable: runResultsUnreadable } = await readRunResults(pgSummaries)
   // Row-level backlog (D4): only entries that declare one, read through the service-role client (the RPCs are service-role only). readBacklog never throws, so this can never fail the page.
   // Read BEFORE the reports are built: a stuck queue (EW #70) feeds the same partial-failure path as a run result, so it decides the verdict, not only the Detail text.
   const backlogs = new Map<string, BacklogRead>()
@@ -92,7 +93,7 @@ export async function readCronHealth(supabase: SupabaseClient): Promise<CronHeal
     if (c.backlog) backlogs.set(c.key, await readBacklog(c.backlog))
   }))
   const nowMs = Date.now()
-  const reports = MONITORED_CRONS.map((c) => buildReport(c, map, pgSummaries, pgScheduled, nowMs, runResults, backlogs.get(c.key)?.stuck ?? null))
+  const reports = MONITORED_CRONS.map((c) => buildReport(c, map, pgSummaries, pgScheduled, nowMs, runResults, backlogs.get(c.key)?.stuck ?? null, backlogs.get(c.key)?.unreadable === true, runResultsUnreadable))
   for (const r of reports) {
     const b = backlogs.get(r.cron.key)
     if (b) r.detail = `${r.detail} ${b.suffix}`
@@ -110,19 +111,23 @@ const RUN_RESULT_COLUMNS = 'job_name, run_started_at, run_finished_at, returned,
  *  (b) public.cron_run_results: the job's single latest-call row (PK job_name). It is what a run that started BEFORE the history migration left, and what any
  *      call still writes first; the window rule in partialFailureOf decides whether it counts.
  *  Service-role client (neither table admits a session role). Fail-open per source: a read error or a missing table drops that source only, a job without a
- *  succeeded window is not read at all, and the job is assessed as before. Never throws; constant logs. */
-async function readRunResults(pg: Map<string, PgCronSummary>): Promise<Map<string, RunResultRow[]>> {
+ *  succeeded window is not read at all, and the job is assessed as before. Never throws; constant logs.
+ *  `unreadable` names the jobs (by job name) whose read FAILED (an error or a throw, not "no rows" and not a missing table): their absence of a partial failure proves nothing,
+ *  so the watchdog holds an open episode for them. */
+async function readRunResults(pg: Map<string, PgCronSummary>): Promise<{ results: Map<string, RunResultRow[]>; unreadable: Set<string> }> {
   const out = new Map<string, RunResultRow[]>()
+  const unreadable = new Set<string>()
   const jobs = MONITORED_CRONS.flatMap((c) => {
     if (c.mode !== 'pg_cron' || !c.runResult) return []
     const window = pg.get(c.key)?.lastSucceededWindow ?? null
     return window ? [{ jobName: c.jobName, range: runResultRange(window) }] : []
   })
-  if (jobs.length === 0) return out
+  if (jobs.length === 0) return { results: out, unreadable }
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any
     await Promise.all(jobs.map(async ({ jobName, range }) => {
+      let failed = false
       const history = async (): Promise<RunResultRow[] | null> => {
         try {
           const { data, error } = await admin
@@ -135,11 +140,13 @@ async function readRunResults(pg: Map<string, PgCronSummary>): Promise<Map<strin
             .order('run_started_at', { ascending: false })
             .limit(RUN_RESULT_READ_LIMIT)
           if (error) {
+            if (!isMissingObjectCode(error)) failed = true
             console.warn('[cron-health] cron_run_result_history read failed; its partial failures are not reported')
             return null
           }
           return (data ?? []) as RunResultRow[]
         } catch {
+          failed = true
           console.warn('[cron-health] cron_run_result_history read threw; its partial failures are not reported')
           return null
         }
@@ -148,23 +155,27 @@ async function readRunResults(pg: Map<string, PgCronSummary>): Promise<Map<strin
         try {
           const { data, error } = await admin.from('cron_run_results').select(RUN_RESULT_COLUMNS).eq('job_name', jobName).maybeSingle()
           if (error) {
+            if (!isMissingObjectCode(error)) failed = true
             console.warn('[cron-health] cron_run_results read failed; its partial failure is not reported')
             return null
           }
           return data ? [data as RunResultRow] : []
         } catch {
+          failed = true
           console.warn('[cron-health] cron_run_results read threw; its partial failure is not reported')
           return null
         }
       }
       const [fromHistory, fromLatest] = await Promise.all([history(), latest()])
+      if (failed) unreadable.add(jobName)
       if (fromHistory === null && fromLatest === null) return
       out.set(jobName, [...(fromHistory ?? []), ...(fromLatest ?? [])])
     }))
   } catch {
+    for (const { jobName } of jobs) unreadable.add(jobName)
     console.warn('[cron-health] run result read threw; partial failures are not reported')
   }
-  return out
+  return { results: out, unreadable }
 }
 
 function buildReport(
@@ -175,6 +186,8 @@ function buildReport(
   nowMs: number,
   runResults: Map<string, RunResultRow[]> = new Map(),
   backlogStuck: PartialFailure | null = null,
+  backlogUnreadable = false,
+  runResultsUnreadable: Set<string> = new Set(),
 ): CronHealthReport {
   const staleHours = parseStaleHours(map.get(c.staleHoursKey), c.defaultStaleHours)
   const failStreak = parseFailStreak(map.get(c.failStreakKey), c.defaultFailStreak)
@@ -193,6 +206,7 @@ function buildReport(
   let lastDurationMs: number | null
   let durationBaselineMs: number | null
   let partialFailure: PartialFailure | null = null
+  let causeUnreadable = false
 
   if (c.mode === 'heartbeat') {
     lastCronAt = map.get(c.heartbeatKey) ?? null
@@ -217,8 +231,13 @@ function buildReport(
     consecutiveFailures = s.consecutiveFailures
     lastDurationMs = s.lastDurationMs
     durationBaselineMs = s.baselineDurationMs
-    if (c.runResult) partialFailure = partialFailureOf(runResults.get(c.jobName), s.lastSucceededWindow)
+    if (c.runResult) {
+      partialFailure = partialFailureOf(runResults.get(c.jobName), s.lastSucceededWindow)
+      if (runResultsUnreadable.has(c.jobName)) causeUnreadable = true
+    }
   }
+  // only a backlog that can report stuck (the DTR flag queue) can cause the verdict; the renewal-scans count is informational, so its unreadable count must not hold an episode
+  if (c.backlog === 'dtr-flags-queue' && backlogUnreadable) causeUnreadable = true
 
   // a stuck backlog counts like a partial failure of the newest run (a run result, when it reported one, keeps its own wording)
   if (backlogStuck && !partialFailure) partialFailure = backlogStuck
@@ -244,5 +263,5 @@ function buildReport(
     detail = lastError || 'Last run completed with issues'
   }
 
-  return { cron: c, verdict, lastCronAt, lastSuccessAt, lastStatus, lastError, consecutiveFailures, staleHours, failStreak, scheduled, detail, lastDurationMs, slow, partialFailure }
+  return { cron: c, verdict, lastCronAt, lastSuccessAt, lastStatus, lastError, consecutiveFailures, staleHours, failStreak, scheduled, detail, lastDurationMs, slow, partialFailure, causeUnreadable }
 }

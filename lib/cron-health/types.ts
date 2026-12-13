@@ -130,4 +130,6 @@ export type CronHealthReport = {
   slow: boolean
   /** Set when the newest succeeded run reported per-guard errors in its run result (the verdict is then `failing`). */
   partialFailure?: { errors: number; firstSqlstate: string | null } | null
+  /** True when the row's backlog or run-result read FAILED this pass (not "nothing there"): an `ok` verdict then proves nothing, so the watchdog holds an open episode. */
+  causeUnreadable?: boolean
 }

@@ -57,7 +57,7 @@ const DRIVER = [
   'def touch(url, key, run_id):',
   '    calls["touch"] += 1',
   '@contextlib.contextmanager',
-  'def tracked(url, key, apply, export_day=None):',
+  'def tracked(url, key, apply, export_day=None, accept_run_id=None):',
   '    yield 7',
   'r = m.r',
   'r.http_get = http_get',
@@ -173,6 +173,12 @@ describe('the chunked runner re-checks each later chunk against a fresh DB read 
     expect(r.calls.rpc).toEqual([['10000'], ['20001']])
     expect(r.calls.touch).toBe(0)
     expect(dropped(r.out)).toEqual([])
+    // bug caught: a multi-chunk preview shows low phone / civil-status counts with no hint (a dry-run chunk cannot see an earlier one); said next to the counts (twice) and once more before the end
+    expect(r.out.split('may be low when the sheet is split into chunks').length - 1).toBe(3)
+  })
+
+  it('an apply prints no preview-counts warning', () => {
+    expect(run([A(), Q()], [[], [emp('14600', TAVOLO)]], true).out).not.toContain('may be low when the sheet is split into chunks')
   })
 
   it('three chunks: one re-read before each later chunk (3 reads in all), the first chunk never', () => {
@@ -229,7 +235,7 @@ describe('the pre-run pass is chunk-aware, in a dry run too (layer 1 through the
 
 describe('a codeless row is admitted only by a NON-placeholder employee of that name (review round 2: the RPC never name-matches a DMC placeholder)', () => {
   const codeless = () => ({ guard_code: null, name: 'Placeholder, Open', status: 'on_duty', birth_date: null, prev_codes: [] as string[] })
-  // failure caught: the name preflight read every employee, so a row whose only namesake is a placeholder was sent; the RPC then inserted a new person
+  // bug caught: the name preflight read every employee, so a row whose only namesake is a placeholder was sent; the RPC then inserted a new person
   // (correct) but the run log never listed the row as an unknown codeless row for HR
   it('skips and reports a codeless row whose name only a placeholder holds, like any other unknown codeless row', () => {
     const r = run([codeless()], [[]], false, 1, [{ full_name: 'Placeholder, Open', is_placeholder: true }])
@@ -244,7 +250,7 @@ describe('a codeless row is admitted only by a NON-placeholder employee of that 
     expect(r.out).not.toContain('SKIPPED')
   })
 
-  // failure caught: a placeholder promoted by assigning a guard code (flag still true) is a real guard; the runner skipped its codeless sheet row as unmatched while the RPC would match it
+  // bug caught: a placeholder promoted by assigning a guard code (flag still true) is a real guard; the runner skipped its codeless sheet row as unmatched while the RPC would match it
   it('admits it when the namesake is a placeholder that holds a guard code (a real guard)', () => {
     const r = run([codeless()], [[]], false, 1, [{ full_name: 'Placeholder, Open', is_placeholder: true, guard_code: 'G-77' }])
     expect(r.calls.rpc).toEqual([['']])
@@ -264,7 +270,7 @@ describe('the 2026-11-24 runner and report generator refuse bad input up front',
     throw new Error('expected a non-zero exit')
   }
 
-  // failure caught: `--apply --chunk -1` ran zero batches, yet opened and closed the tracked import run OK (stale-leave sweep
+  // bug caught: `--apply --chunk -1` ran zero batches, yet opened and closed the tracked import run OK (stale-leave sweep
   // included) and exited 0, recording the export day as imported with nothing sent
   it('rejects a non-positive --chunk with a usage error before the import run opens', () => {
     const code = [
@@ -283,7 +289,7 @@ describe('the 2026-11-24 runner and report generator refuse bad input up front',
     expect(r.stderr).toContain('--chunk must be a positive integer')
   })
 
-  // failure caught: a stale $RESEED_SHEET pointing at another round's export made the generator write the canonical
+  // bug caught: a stale $RESEED_SHEET pointing at another round's export made the generator write the canonical
   // 2026-11-24 "APPLIED (LIVE)" report from that sheet's names plus this round's hard-coded figures
   it('the generator refuses a sheet that is not dated 2026-11-24, before reading it or writing a report', () => {
     const dir = mkdtempSync(join(tmpdir(), 'reseed-gen-'))

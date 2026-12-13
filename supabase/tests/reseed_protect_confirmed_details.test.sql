@@ -881,7 +881,7 @@ select ok((select p.prosecdef and p.prosrc like '%FOR NO KEY UPDATE%' from pg_pr
 
 -- R1-B8: run creation takes the apply-wide advisory lock before it inserts, so a newer run cannot open between an apply's last newer-run check and its movement stamps
 -- (one transaction cannot show the wait: asserted on the function text, as the retry-rule tests of the parity file do for the import function)
-select ok((select p.prosrc ~ 'pg_advisory_xact_lock\(hashtext\(''roster_import_apply''\)\).*INSERT INTO public\.roster_import_runs' from pg_proc p where p.oid = 'public.begin_roster_import_run()'::regprocedure),
+select ok((select p.prosrc ~ 'pg_advisory_xact_lock\(hashtext\(''roster_import_apply''\)\).*INSERT INTO public\.roster_import_runs' from pg_proc p where p.oid = 'public.begin_roster_import_run(bigint)'::regprocedure),
   'R1-B8: begin_roster_import_run takes the roster-import apply lock before inserting the run');
 
 -- ---- 7. privileges of the two new tables and the helpers ------------------------------------------------------------------------

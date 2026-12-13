@@ -12,7 +12,7 @@
 -- (begin_roster_import_run reads clock_timestamp(), fixtures read now()) never decides a result.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(362);
+select plan(388);
 
 -- ---- fixtures: a person (an app user who types text), a client + detachment, guards ----
 insert into auth.users (id, email, aud, role) values
@@ -70,7 +70,7 @@ select is((select count(*)::int from pg_proc where pronamespace = 'public'::regn
   'exactly one of each function: begin, finish, touch and the recorder (no stale overload next to a replaced signature)');
 select is((select p.prosecdef::text || ' ' || coalesce(p.proconfig::text, '') || ' ' || p.proacl::text from pg_proc p where p.oid = 'public.roster_import_movement_record()'::regprocedure),
   'true {search_path=public} {postgres=X/postgres,service_role=X/postgres}', 'the recorder keeps SECURITY DEFINER, its pinned search_path and its service_role-only ACL');
-select is((select p.prosecdef::text || ' ' || coalesce(p.proconfig::text, '') || ' ' || p.proacl::text from pg_proc p where p.oid = 'public.begin_roster_import_run()'::regprocedure),
+select is((select p.prosecdef::text || ' ' || coalesce(p.proconfig::text, '') || ' ' || p.proacl::text from pg_proc p where p.oid = 'public.begin_roster_import_run(bigint)'::regprocedure),
   'true {search_path=public} {postgres=X/postgres,service_role=X/postgres}', 'begin keeps SECURITY DEFINER, its pinned search_path and its service_role-only ACL');
 select is((select p.prosecdef::text || ' ' || coalesce(p.proconfig::text, '') || ' ' || p.proacl::text from pg_proc p where p.oid = 'public.finish_roster_import_run(bigint,boolean)'::regprocedure),
   'true {search_path=public} {postgres=X/postgres,service_role=X/postgres}', 'finish keeps SECURITY DEFINER, its pinned search_path and its service_role-only ACL');
@@ -239,7 +239,8 @@ select pg_temp.link_to(940005, now() - interval '8 hours', 1);
 select pg_temp.link_to(940006, now() - interval '8 hours', 2);
 insert into t_rir select 'before_' || run_id, r::text from public.roster_import_runs r where run_id in (940001, 940004, 940007, 940008);
 
-insert into t_rir select 'begin1', public.begin_roster_import_run()::text;
+-- 940008 (the highest id) is a legacy not-ok run: the start check refuses to open on it unless it is accepted by id (this section is about the idle close, not that check)
+insert into t_rir select 'begin1', public.begin_roster_import_run(940008)::text;
 
 select is((select r.finished_at is null and r.ok and not r.closed_stale from public.roster_import_runs r where r.run_id = 940001), true,
   'begin leaves an open run alone when it was touched 5 h 59 min ago, however old its start is (idle rule: a long run that keeps touching is alive)');
@@ -1594,6 +1595,66 @@ select lives_ok($$ select count(*) from public._import_return_candidates() $$, '
 select lives_ok($$ select count(*) from public._import_returns_without_link() $$, 'service_role can read the postcondition subject');
 reset role;
 select set_config('request.jwt.claims', '', true);
+
+-- ============================================================================================================
+-- 10. begin_roster_import_run(p_accept_run_id): an apply may not start on a previous run that did not finish ok, unless that run is accepted by id
+--     (20270216100100; a run that died after a chunk committed and stayed open must not let a retry overwrite what guards confirmed)
+-- ============================================================================================================
+-- "Previous run" = the highest run_id, so the fixtures below take ids above everything used so far. A refused call raises SQLSTATE EWI01 and opens nothing.
+delete from public.roster_import_movements;
+delete from public.roster_import_runs;
+
+-- 10a. no earlier run: opens
+select lives_ok($$ insert into t_rir select 'sc1', public.begin_roster_import_run()::text $$, 'start check: with no earlier run begin opens a run');
+select is((select count(*)::int from public.roster_import_runs), 1, 'start check: and exactly one run exists');
+
+-- 10b. earlier run finished ok: opens (with and without an accept id that is not needed)
+insert into public.roster_import_runs (run_id, run_day, started_at, finished_at, ok) overriding system value
+  values (990001, '2026-12-01', now() - interval '3 hours', now() - interval '2 hours', true);
+select lives_ok($$ insert into t_rir select 'sc2', public.begin_roster_import_run()::text $$, 'start check: an earlier run that finished ok lets begin open a run');
+select lives_ok($$ insert into t_rir select 'sc2b', public.begin_roster_import_run(990001)::text $$, 'start check: accepting a run that finished ok is harmless');
+select is((select count(*)::int from public.roster_import_runs), 4, 'start check: both of those opened a run (1 + fixture + 2)');
+
+-- 10c. earlier run finished NOT ok: refused, with its id and state in the message; nothing is opened
+insert into public.roster_import_runs (run_id, run_day, started_at, finished_at, ok) overriding system value
+  values (990002, '2026-12-01', now() - interval '3 hours', now() - interval '2 hours', false);
+select throws_ok($$ select public.begin_roster_import_run() $$, 'EWI01', null, 'start check: an earlier run that finished not ok refuses begin (SQLSTATE EWI01)');
+select throws_like($$ select public.begin_roster_import_run() $$, '%#990002 finished but not ok%', 'start check: the refusal names the run and says it finished not ok');
+select throws_like($$ select public.begin_roster_import_run(NULL) $$, '%#990002 finished but not ok%', 'start check: an explicit NULL accept id refuses the same');
+select is((select count(*)::int from public.roster_import_runs), 5, 'start check: a refused begin opens nothing');
+-- 10d. the same run accepted by its id: opens
+select lives_ok($$ insert into t_rir select 'sc3', public.begin_roster_import_run(990002)::text $$, 'start check: the same run accepted by its id lets begin open a run');
+select is((select count(*)::int from public.roster_import_runs), 6, 'start check: and that run was opened');
+
+-- 10e. earlier run still open and fresh (ok = true): refused; the accept id of that run opens
+insert into public.roster_import_runs (run_id, run_day, started_at, last_activity_at, ok) overriding system value
+  values (990003, '2026-12-02', now() - interval '1 hour', now() - interval '10 minutes', true);
+select throws_like($$ select public.begin_roster_import_run() $$, '%#990003 did not finish: it is still open%', 'start check: an open run (ok still true) refuses begin and is named as open');
+select is((select (finished_at is null and ok and not closed_stale)::text from public.roster_import_runs where run_id = 990003), 'true', 'start check: the refusal leaves the open run exactly as it was');
+select lives_ok($$ insert into t_rir select 'sc4', public.begin_roster_import_run(990003)::text $$, 'start check: the open run accepted by its id lets begin open a run');
+select is((select (finished_at is null and ok and not closed_stale)::text from public.roster_import_runs where run_id = 990003), 'true', 'start check: accepting a fresh open run does not close it');
+
+-- 10f. earlier run idle for more than 6 h: the idle close would apply, and the run is still a refusal; the refusal rolls the close back, an accepted begin keeps it
+insert into public.roster_import_runs (run_id, run_day, started_at, last_activity_at, ok) overriding system value
+  values (990004, '2026-12-03', now() - interval '10 hours', now() - interval '7 hours', true);
+select throws_like($$ select public.begin_roster_import_run() $$, '%#990004 did not finish: it is still open or went quiet for more than 6 hours%', 'start check: a run closed as stale by this begin refuses it');
+select is((select (finished_at is null and ok and not closed_stale)::text from public.roster_import_runs where run_id = 990004), 'true', 'start check: the refused begin rolled its idle close back');
+select lives_ok($$ insert into t_rir select 'sc5', public.begin_roster_import_run(990004)::text $$, 'start check: the stale run accepted by its id lets begin open a run');
+select is((select (finished_at is not null and not ok and closed_stale)::text from public.roster_import_runs where run_id = 990004), 'true', 'start check: and the accepted begin closed it as stale and not ok, as before');
+
+-- 10g. an accept id that is not the blocking run is refused (another run, an old one, one that does not exist)
+insert into public.roster_import_runs (run_id, run_day, started_at, finished_at, ok) overriding system value
+  values (990005, '2026-12-04', now() - interval '3 hours', now() - interval '2 hours', false);
+select throws_ok($$ select public.begin_roster_import_run(990004) $$, 'EWI01', null, 'start check: accepting an older run does not accept the blocking one');
+select throws_ok($$ select public.begin_roster_import_run(987654321) $$, 'EWI01', null, 'start check: accepting a run id that does not exist is refused');
+select throws_like($$ select public.begin_roster_import_run(990004) $$, '%#990005 finished but not ok%', 'start check: and the message still names the blocking run');
+select is((select count(*)::int from public.roster_import_runs where run_id > 990005 or run_id < 990001), 6, 'start check: none of the refusals opened a run');
+select lives_ok($$ insert into t_rir select 'sc6', public.begin_roster_import_run(990005)::text $$, 'start check: the blocking run accepted by its id opens');
+
+-- 10h. the grants of the new signature (the old zero-argument function is gone)
+select is((select count(*)::int from pg_proc where proname = 'begin_roster_import_run' and pronamespace = 'public'::regnamespace), 1, 'start check: exactly one begin_roster_import_run exists');
+select ok(not has_function_privilege('anon', 'public.begin_roster_import_run(bigint)', 'EXECUTE') and not has_function_privilege('authenticated', 'public.begin_roster_import_run(bigint)', 'EXECUTE')
+          and has_function_privilege('service_role', 'public.begin_roster_import_run(bigint)', 'EXECUTE'), 'start check: only service_role can EXECUTE begin_roster_import_run(bigint)');
 
 select * from finish();
 rollback;

@@ -17,6 +17,10 @@ finish can reinstate it (Deployment Statistics PR 3, D5 / R3 / F3).
 KEEP THIS WRAPPER when copy-bumping the runner for the next round: scripts/reseed_round.py refuses a
 newest runner that does not use it.
 
+Start check (20270216100100): begin_roster_import_run refuses (SQLSTATE EWI01) while the previous run (highest run id) is unfinished or
+not ok, unless the runner passes that run's id as p_accept_run_id (`--accept-run N`; accept_run_id= here). The refusal is an ImportRunError
+whose plain message names the run and the flag. KEEP the flag wiring when copy-bumping the runner.
+
 Failure rules:
   * the functions do not exist yet (HTTP 404 / PostgREST PGRST202; the migration reaches production
     only after its PR merges): print one warning and carry on without a run;
@@ -72,6 +76,18 @@ RETRY_DELAYS = (1.0, 3.0, 9.0)
 MISSING_WARNING = ("import-run tracking not available yet — the statistics will infer this run "
                    "from its movements")
 EXPORT_DAY_MISSING_WARNING = "export day NOT recorded — the window ends on the run day"
+
+
+PREVIEW_DETAIL_COUNTS_NOTE = ("NOTE: the phone / civil-status change counts in this preview may be low when the sheet is split into chunks "
+                              "(a dry-run chunk cannot see an earlier dry-run chunk's rows); the apply decides per guard across all chunks")
+
+
+def preview_detail_counts_note(apply: bool, chunk_count: int) -> Optional[str]:
+    """One warning line for a DRY RUN whose sheet goes in more than one chunk, else None. A dry-run chunk writes nothing, so it cannot see
+    what an earlier chunk would have changed; the phone and civil-status counts of the preview can therefore read low."""
+    if apply or chunk_count <= 1:
+        return None
+    return PREVIEW_DETAIL_COUNTS_NOTE
 
 
 def export_day_missing_warning(export_day: str) -> str:
@@ -146,20 +162,49 @@ def _post_with_retry(url: str, key: str, name: str, body: dict, post: Post,
     post(url, key, name, body)
 
 
+START_REFUSED_CODE = "EWI01"  # the SQLSTATE begin_roster_import_run raises when the previous run did not finish ok (20270216100100)
+_START_REFUSED_RUN = re.compile(r"previous import run #(\d+)")
+
+
+def start_refused_message(body: str) -> Optional[str]:
+    """The operator's message when begin_roster_import_run refused to start on a previous run that is unfinished or not ok, else None.
+    The database names the blocking run; the message says to check it and to run again accepting it by id."""
+    if START_REFUSED_CODE not in body:
+        return None
+    m = _START_REFUSED_RUN.search(body)
+    if not m:
+        return ("the previous import run did not finish ok, so no new import was started. Check that run, then run again with "
+                "--accept-run <its run id>")
+    n = m.group(1)
+    return (f"the previous import run #{n} did not finish ok (still open, went quiet, or ended not ok), so no new import was started. "
+            f"Check run #{n} (what it already changed); if it is safe to carry on, run again with --accept-run {n}")
+
+
 def begin_roster_import_run(url: str, key: str, apply: bool,
-                            post: Post = post_rpc, say: Callable[[str], None] = print) -> Optional[int]:
+                            post: Post = post_rpc, say: Callable[[str], None] = print,
+                            accept_run_id: Optional[int] = None) -> Optional[int]:
     """Open a run. -> run_id, or None when there is none (dry run, or the function is not deployed yet).
 
+    accept_run_id: the previous run the operator has checked and accepts (--accept-run N); sent as p_accept_run_id only when set.
+    The database refuses to open a run on a previous run that is unfinished or not ok unless it is named here.
     Raises ImportRunError on any other failure: the caller must stop before applying a chunk.
     """
     if not apply:
         return None
     try:
-        out = post(url, key, BEGIN_RPC, {})
+        out = post(url, key, BEGIN_RPC, {} if accept_run_id is None else {"p_accept_run_id": accept_run_id})
     except RpcHttpError as e:
         if e.is_missing_function():
+            if accept_run_id is not None:
+                # The old zero-argument function (or a stale schema cache) cannot take the acceptance: never drop it silently.
+                raise ImportRunError(
+                    f"--accept-run {accept_run_id} was not applied: the database does not know the start check that takes it yet "
+                    "(migration not live, or its schema cache is not refreshed). Nothing was imported; try again once it is live") from None
             say(f"WARNING: {MISSING_WARNING}")
             return None
+        refused = start_refused_message(e.body)
+        if refused:
+            raise ImportRunError(refused) from None
         raise ImportRunError(f"{BEGIN_RPC} failed ({e})") from None
     if isinstance(out, bool) or not isinstance(out, int):
         raise ImportRunError(f"{BEGIN_RPC} returned {out!r}, expected a run id")
@@ -322,7 +367,8 @@ def refresh_stats_after_import(url: str, key: str, import_day: Optional[date] = 
 def tracked_import_run(url: str, key: str, apply: bool,
                        post: Post = post_rpc, say: Callable[[str], None] = print,
                        sleep: Callable[[float], None] = time.sleep,
-                       export_day: Optional[str] = None, refresh_stats: bool = True) -> Iterator[Optional[int]]:
+                       export_day: Optional[str] = None, refresh_stats: bool = True,
+                       accept_run_id: Optional[int] = None) -> Iterator[Optional[int]]:
     """Open a run before the block, close it after, whatever happens inside. The run is closed as
     FAILED when the block raised (any BaseException: a chunk error, sys.exit, Ctrl-C), as successful
     when it ran to the end. The original exception always surfaces.
@@ -331,9 +377,10 @@ def tracked_import_run(url: str, key: str, apply: bool,
     set_roster_import_export_day. A real error closes the run as FAILED and raises ImportRunError before the block
     runs (so before any chunk); a missing function warns once and carries on. A dry run only says what it would record.
     After a successful close of an ok run the statistics are refreshed (refresh_stats_after_import, never fatal);
-    refresh_stats=False is for the self-tests that only look at begin / finish."""
+    refresh_stats=False is for the self-tests that only look at begin / finish.
+    accept_run_id: sent to begin_roster_import_run (the runner's --accept-run N)."""
     import_day = today_pht()  # the day the import ran (PHT), fixed now so a run that crosses midnight refreshes the same range
-    run_id = begin_roster_import_run(url, key, apply, post, say)
+    run_id = begin_roster_import_run(url, key, apply, post, say, accept_run_id)
     if export_day is not None:
         if not apply:
             say(f"export day {export_day} would be recorded for this run (dry run: nothing is recorded)")
@@ -434,6 +481,55 @@ def self_test() -> int:
           calls == [(BEGIN_RPC, {}), (FINISH_RPC, {"p_run_id": 123, "p_ok": True})])
     check("apply prints the run id once opened and once closed",
           lines == ["import run #123 opened", "import run #123 closed"])
+
+    # --- accept id: sent only when set; the start refusal reads as an operator message
+    post, calls = fake(11)
+    begin_roster_import_run("u", "k", True, post, collect()[1])
+    check("begin without an accept id sends an empty body", calls == [(BEGIN_RPC, {})])
+    post, calls = fake(12)
+    begin_roster_import_run("u", "k", True, post, collect()[1], accept_run_id=77)
+    check("begin with an accept id sends p_accept_run_id", calls == [(BEGIN_RPC, {"p_accept_run_id": 77})])
+    post, calls = fake(13, None)
+    with tracked_import_run("u", "k", True, post, collect()[1], refresh_stats=False, accept_run_id=78):
+        pass
+    check("tracked_import_run passes the accept id to begin", calls[0] == (BEGIN_RPC, {"p_accept_run_id": 78}))
+    post, calls = fake(13, None)
+    with tracked_import_run("u", "k", False, post, collect()[1], accept_run_id=78):
+        pass
+    check("a dry run ignores the accept id (no HTTP)", calls == [])
+    refusal = RpcHttpError(400, '{"code":"EWI01","message":"roster import not started: the previous import run #4242 finished but not ok; '
+                                'it must finish ok, or be accepted by its id","hint":"Check that run first"}')
+    post, calls = fake(refusal)
+    ran = []
+    msg = ""
+    try:
+        with tracked_import_run("u", "k", True, post, collect()[1]):
+            ran.append("block")
+    except ImportRunError as e:
+        msg = str(e)
+    check("a start refusal is fatal before the block and never calls finish", ran == [] and [c[0] for c in calls] == [BEGIN_RPC])
+    check("a start refusal names the run and the --accept-run flag in plain words",
+          "run #4242" in msg and "--accept-run 4242" in msg and "EWI01" not in msg and "HTTP" not in msg)
+    check("an error that is not the start refusal keeps the generic text",
+          start_refused_message('{"code":"P0001","message":"previous import run #5"}') is None)
+
+    # --- --accept-run against a database that lacks the new start check: refuse, never drop the acceptance
+    post, calls = fake(RpcHttpError(404, '{"code":"PGRST202","message":"Could not find the function"}'))
+    lines, say = collect()
+    ran = []
+    msg = ""
+    try:
+        with tracked_import_run("u", "k", True, post, say, accept_run_id=77):
+            ran.append("block")
+    except ImportRunError as e:
+        msg = str(e)
+    check("--accept-run with a missing start function stops before the block, with no warning-and-carry-on",
+          ran == [] and "--accept-run 77" in msg and lines == [] and [c[0] for c in calls] == [BEGIN_RPC])
+
+    # --- preview warning: only a dry run over more than one chunk
+    check("preview note: a dry run over several chunks gets the line", preview_detail_counts_note(False, 3) == PREVIEW_DETAIL_COUNTS_NOTE)
+    check("preview note: a dry run over one chunk gets none", preview_detail_counts_note(False, 1) is None)
+    check("preview note: an apply gets none", preview_detail_counts_note(True, 3) is None)
 
     # --- the function is not deployed yet: one warning, carry on, nothing to close
     for label, err in (("404", RpcHttpError(404, "")),

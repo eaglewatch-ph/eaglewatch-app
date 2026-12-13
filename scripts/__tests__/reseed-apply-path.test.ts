@@ -120,7 +120,7 @@ describe('roster reseed — the newest runner records the import run', () => {
   it('wraps the chunk loop and the stale-leave sweep in tracked_import_run, apply-only', () => {
     expect(block, `${runner.file} lost its \`with import_run.tracked_import_run(...)\` block`).not.toBeNull()
     const b = block!
-    expect(b.lines[b.start]).toMatch(/tracked_import_run\(url, key, args\.apply, export_day=EXPORT_DAY\)/)
+    expect(b.lines[b.start]).toMatch(/tracked_import_run\(url, key, args\.apply, export_day=EXPORT_DAY, accept_run_id=args\.accept_run\)/)
     const inside = b.lines.slice(b.start + 1, b.end + 1).join('\n')
     expect(inside).toContain('r.call_rpc(url, key, batch, args.apply, export_day=EXPORT_DAY, import_run_id=run_id)')
     expect(inside).toMatch(/\n\s+run_stale_leave_sweep\(url, key, args\.apply\)/)
@@ -173,7 +173,7 @@ describe('roster reseed — the newest runner touches the run and reports the re
   const touchCall = /\n(\s+)if args\.apply:\n(?:\s+#[^\n]*\n)*\s+import_run\.touch_roster_import_run\(url, key, run_id\)\n/.exec(inside)
 
   it('binds the run id from tracked_import_run', () => {
-    expect(block.lines[block.start]).toMatch(/tracked_import_run\(url, key, args\.apply, export_day=EXPORT_DAY\) as run_id:\s*$/)
+    expect(block.lines[block.start]).toMatch(/tracked_import_run\(url, key, args\.apply, export_day=EXPORT_DAY, accept_run_id=args\.accept_run\) as run_id:\s*$/)
   })
 
   it('touches the run once per committed APPLY chunk: right after the chunk call, inside the chunk loop, apply-only', () => {

@@ -50,6 +50,12 @@ earlier chunk of THIS sheet creates or re-codes counts as a holder for the later
 prev_code_sheet). On --apply the chunk loop also re-reads the employees before every chunk after the first and re-runs the guard on
 that chunk's rows (recheck_batch), which catches another writer and any effect the simulation modelled wrongly (a mismatch is printed
 as a WARNING line naming only the code). KEEP BOTH when copy-bumping.
+
+Since 20270216100100 an --apply does not start while the previous import run is unfinished or not ok: the database refuses, and the runner
+stops before any chunk with a message naming that run. After checking it, `--accept-run N` (apply only) names that run and the apply goes on.
+KEEP `--accept-run` and `accept_run_id=args.accept_run` on tracked_import_run when copy-bumping. A dry run whose sheet goes in more than one chunk
+prints import_run.preview_detail_counts_note next to the phone / civil-status counts and again before it ends (a dry-run chunk cannot see an
+earlier dry-run chunk's rows, so those two counts may read low): KEEP the three prints when copy-bumping.
 """
 from __future__ import annotations
 
@@ -218,9 +224,15 @@ def main() -> int:
     add_sheet_args(ap, report=False)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--chunk", type=int, default=CHUNK)
+    ap.add_argument("--accept-run", type=int, metavar="N",
+                    help="apply only: accept previous import run N (unfinished or not ok) after checking it, and start anyway. KEEP when copy-bumping.")
     args = ap.parse_args()
     if args.chunk < 1:
         ap.error("--chunk must be a positive integer")
+    if args.accept_run is not None and not args.apply:
+        ap.error("--accept-run only applies together with --apply")
+    if args.accept_run is not None and args.accept_run < 1:
+        ap.error("--accept-run must be a run number (a positive integer)")
     r.XLSX_PATH = require_sheet(args.sheet)
     # The export day comes from this file's name; the sheet must carry the same date (reseed_round forces it too), or the
     # window would end on a day the sheet does not belong to. Refuse before anything is read or written.
@@ -336,6 +348,8 @@ def main() -> int:
     unconfirmed_moves = r.list_unconfirmed_alias_moves(rows, dets, url, key)
 
     payload = [r._row_to_json(x) for x in rows]
+    # A dry-run chunk cannot see an earlier dry-run chunk's rows, so the phone / civil-status counts of a multi-chunk preview may read low. KEEP when copy-bumping.
+    preview_note = import_run.preview_detail_counts_note(args.apply, -(-len(payload) // args.chunk))
 
     mode = "APPLY (LIVE)" if args.apply else "DRY RUN"
     print(f"[{mode}] rows={len(payload)} chunk={args.chunk}  "
@@ -361,7 +375,7 @@ def main() -> int:
     # raises ImportRunError here, before any chunk is applied (handled under __main__ below).
     lic_mismatch = False
     code_components = build_code_components(payload)  # #2956: one key per guard in the kept / licence lists below
-    with import_run.tracked_import_run(url, key, args.apply, export_day=EXPORT_DAY) as run_id:
+    with import_run.tracked_import_run(url, key, args.apply, export_day=EXPORT_DAY, accept_run_id=args.accept_run) as run_id:
         match = defaultdict(int)
         changes = defaultdict(int)
         code_supp = 0
@@ -471,6 +485,8 @@ def main() -> int:
         for k in order:
             if k in changes:
                 print(f"  {k:24} {changes[k]}")
+        if preview_note:
+            print(f"  {preview_note}")
 
         # EVERY transition, largest first (ties by name, so the order is stable): the round's ship
         # report copies this table, and a top-N cut lost 12 single-guard transitions in round 22.
@@ -543,6 +559,8 @@ def main() -> int:
               + ("" if args.apply else " (a pair split across chunks is counted on apply only)"))
         if prot_codes:
             print(f"  e.g. {', '.join(prot_codes[:12])}")
+        if preview_note:
+            print(f"  {preview_note}")
 
         # 20270117110500 (owner ruling 2026-12-02): a status the app changed AFTER the sheet's export day stays; the sheet never overwrites it.
         print("\n=== CHANGED IN THE APP AFTER THE SHEET WAS EXPORTED — KEPT AS THE APP HAS IT ===")
@@ -584,6 +602,8 @@ def main() -> int:
         run_stale_leave_sweep(url, key, args.apply)
 
     if not args.apply:
+        if preview_note:
+            print(f"\n{preview_note}")
         print("\nDRY RUN only — no rows modified.")
     return 2 if lic_mismatch else 0
 

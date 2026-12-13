@@ -496,6 +496,20 @@ export const z = mk({ key: 'z', schedule: '0 * * * *' })`
     expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
   })
 
+  it('an alias of a wrapper that overrides the schedule is reported too', () => {
+    // Catches: the conflict check reading only the alias's one-line span, so the
+    // wrapper's own schedule behind `const alias = mk` is never compared.
+    const src = `
+function mk(cfg: { key: string; schedule: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+const alias = mk
+export const z = alias({ key: 'z', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper alias — ambiguous`])
+  })
+
   it('a wrapper call whose key is not a literal is reported loudly, never dropped', () => {
     const src = `
 function mk(key: string) {

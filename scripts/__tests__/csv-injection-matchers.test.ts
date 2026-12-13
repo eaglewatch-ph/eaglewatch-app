@@ -374,6 +374,23 @@ export function setKey(ids: string[]) {
     expect(rules('app/x/route.ts', prose)).toEqual([])
   })
 
+  it('a string literal right after return/case/else does not hide a live join', () => {
+    // Catches: `return 'https://x/' + cells.join(',')` read as a line comment from
+    // the URL's `//`, and `return 'Total,' + nums.join(',')` swallowed by a fake string.
+    const url = `const T = 'text/csv'\nexport function f(cells: string[]) {\n  return 'https://x/' + cells.join(',')\n}\n`
+    expect(rules('app/x/route.ts', url)).toEqual(['B'])
+    const total = `const T = 'text/csv'\nexport function f(nums: string[]) {\n  return 'Total,' + nums.join(',')\n}\n`
+    expect(rules('app/x/route.ts', total)).toEqual(['B'])
+  })
+
+  it('a quote inside a regex literal does not blank the join that follows', () => {
+    // Catches: the `"` in `/[",\\n]/` opening a fake string that runs to the end of
+    // the file, so the hand-rolled writer's join below it is never reported.
+    const src = `const T = 'text/csv'\nfunction needsQuoting(v: string) { return /[",\\n]/.test(v) }\nexport function rowsToCsv(rows: string[][]) {\n  return rows.map((r) => r.join(',')).join('\\n')\n}\n`
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+    expect(blankCommentsAndStrings(src)).toContain('r.join(')
+  })
+
   it('a join(\',\') that appears only in a comment or string is not a site', () => {
     const src = `const T = 'text/csv'\n// docs: rows.join(',') is wrong\nexport const m = "a.join(',')"\n`
     expect(rules('app/x/route.ts', src)).toEqual([])

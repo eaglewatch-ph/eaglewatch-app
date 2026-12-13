@@ -233,6 +233,28 @@ export function resolveDefiners(src) {
   return definers
 }
 
+/** Spans of every alias/wrapper between `definer` and the base definers: the
+ *  definer's own span, then (breadth-first) each known definer that span names
+ *  or aliases. Null when the chain cannot be walked (a cycle or a missing
+ *  span), so the caller fails closed. */
+function definerChainSpans(src, definer, definers) {
+  const spans = []
+  const seen = new Set([definer])
+  const queue = [definer]
+  while (queue.length) {
+    const name = queue.shift()
+    const span = topLevelSpan(src, name)
+    if (!span) return null
+    spans.push(span)
+    for (const d of definers.keys()) {
+      if (seen.has(d) || !new RegExp(`\\b${d}\\b`).test(span)) continue
+      seen.add(d)
+      if (!BASE_DEFINERS[d]) queue.push(d)
+    }
+  }
+  return spans
+}
+
 /** Parse every call of `defineHeartbeatCron` / `definePgCron` — or of a
  *  same-file alias/wrapper of them (`resolveDefiners`) — in `src`.
  *  Pure: takes registry.ts source text, returns entries + problems — no
@@ -259,7 +281,7 @@ export function parseCronCalls(src) {
     const parenOpen = m.index + m[0].length - 1 // index of the `(`
     const braceAt = /^\s*\{/.exec(src.slice(parenOpen + 1))
     let body
-    let wrapperBody = ''
+    let spans = []
     if (braceAt) {
       const open = parenOpen + 1 + braceAt[0].length - 1
       const close = matchingBrace(src, open)
@@ -269,26 +291,31 @@ export function parseCronCalls(src) {
       }
       body = src.slice(open + 1, close)
       // A wrapper's config may hold only some fields; the rest live in its body.
-      if (!BASE_DEFINERS[definer]) wrapperBody = topLevelSpan(src, definer)
+      if (!BASE_DEFINERS[definer]) spans = definerChainSpans(src, definer, definers)
     } else if (BASE_DEFINERS[definer]) {
       problems.push(`registry.ts: could not find a balanced {...}) for const ${constName} — unbalanced braces`)
       continue
     } else {
       const callEnd = src.indexOf(')', parenOpen)
       body = callEnd === -1 ? '' : src.slice(parenOpen + 1, callEnd)
-      wrapperBody = topLevelSpan(src, definer)
+      spans = definerChainSpans(src, definer, definers)
     }
-    // The wrapper body is read after the caller's, and the first literal wins:
-    // a wrapper that sets its own key/schedule would silently override the
-    // caller's. Fail closed when both sides spell a different literal.
-    if (wrapperBody) {
-      const c = parseKeySchedule(body)
-      const w = parseKeySchedule(wrapperBody)
-      if ((c.key && w.key && c.key !== w.key) || (c.schedule && w.schedule && c.schedule !== w.schedule)) {
+    // The wrapper chain is read after the caller's, and the first literal wins:
+    // a wrapper (or a wrapper behind an alias) that sets its own key/schedule
+    // would silently override the caller's. Fail closed when the chain cannot
+    // be walked, or when any two spans spell a different literal.
+    if (!spans) {
+      problems.push(`registry.ts: could not resolve the wrapper chain of ${definer} for const ${constName}`)
+      continue
+    }
+    if (spans.length) {
+      const parsed = [body, ...spans].map(parseKeySchedule)
+      const distinct = (field) => new Set(parsed.map((p) => p[field]).filter(Boolean)).size > 1
+      if (distinct('key') || distinct('schedule')) {
         problems.push(`registry.ts: key/schedule of const ${constName} differ between the call and wrapper ${definer} — ambiguous`)
         continue
       }
-      body += '\n' + wrapperBody
+      body += '\n' + spans.join('\n')
     }
     const { key, schedule } = parseKeySchedule(body)
     if (!key || !schedule) {

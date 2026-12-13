@@ -151,7 +151,32 @@ function opensString(src, i) {
   let k = i - 1
   while (k >= 0 && /\s/.test(src[k])) k--
   if (k < 0) return true
-  return '=(,[{:?+&|;>!*'.includes(src[k])
+  if ('=(,[{:?+&|;>!*'.includes(src[k])) return true
+  // An expression keyword ends in a letter, but an expression starts right after
+  // it: `return 'https://x/' + cells.join(',')`.
+  const word = /\w+$/.exec(src.slice(Math.max(0, k - 10), k + 1))
+  return word !== null && EXPR_KEYWORDS.has(word[0])
+}
+
+const EXPR_KEYWORDS = new Set([
+  'return', 'case', 'typeof', 'else', 'throw', 'yield', 'await', 'default',
+  'in', 'of', 'void', 'delete', 'new',
+])
+
+/** Index after the regex literal opening at `i` (a `/`), or -1 if the line
+ *  ends before an unescaped closing `/` (then it was a division). Honours
+ *  `[...]` classes, where an unescaped `/` does not close the literal. */
+function regexEnd(src, i) {
+  let inClass = false
+  for (let k = i + 1; k < src.length; k++) {
+    const c = src[k]
+    if (c === '\n') return -1
+    if (c === '\\') { k++; continue }
+    if (c === '[') inClass = true
+    else if (c === ']') inClass = false
+    else if (c === '/' && !inClass) return k + 1
+  }
+  return -1
 }
 
 /**
@@ -213,6 +238,9 @@ function blankCommentsAndStrings(src) {
             k++
             break
           }
+          // '…' and "…" cannot span lines: one misread quote must never blank
+          // past its own line.
+          if (quote !== '`' && src[k] === '\n') break
           if (out[k] !== '\n') out[k] = ' '
           k++
         }
@@ -232,6 +260,15 @@ function blankCommentsAndStrings(src) {
           k++
         }
         i = k
+      } else if (c === '/' && opensString(src, i)) {
+        // A regex literal: its quotes must not open a fake string.
+        const end = regexEnd(src, i)
+        if (end === -1) {
+          i++
+        } else {
+          for (let k = i; k < end; k++) out[k] = ' '
+          i = end
+        }
       } else {
         i++
       }

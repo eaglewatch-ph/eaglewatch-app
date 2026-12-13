@@ -61,3 +61,4 @@ full record.
 - 2026-12-13 · #103 · A resent new-employee form lands on the saved record instead of the duplicate warning · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1303 runs (425 high)
 - 2026-12-13 · #109 · AWOL address export: read home addresses only for guards that make it into the file · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1303 runs (425 high)
 - 2026-12-13 · #105 · Movements: a reopened back-to-duty request no longer shows a false 'not reversed' warning · risk low · rounds 4 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1305 runs (427 high)
+- 2026-12-13 · #41 · DMC refused save keeps a shared PDF; AWOL Active export searches before the 5,000-row cut · risk high · rounds 4 · arbiter 4 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1307 runs (427 high)

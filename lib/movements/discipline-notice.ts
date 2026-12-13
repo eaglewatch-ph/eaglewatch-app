@@ -7,7 +7,9 @@
 // Protocol (one deliverer at a time per row), the shape of lib/mcdo-stores/import/notice-outbox.ts:
 //   claim   ONE conditional UPDATE sets a fresh token + claimed_at on a row that is owed and unclaimed, or whose claim is older than 15 minutes, and returns the row.
 //   send    (a notice already in the inbox for the movement counts as delivered) fireMovementNotification with the row's own guard / detachment / submitted_by / violation count (admin client: the cron has no session).
-//   finish  success => ONE token-checked UPDATE stamps discipline_notice_sent_at and clears the claim. Failure => the claim is released, the row stays owed.
+//   finish  success => ONE token-checked UPDATE stamps discipline_notice_sent_at and clears the claim. Failure => the claim is released, the row stays owed and backs off: the same UPDATE adds one to
+//           discipline_notice_attempts and sets discipline_notice_next_attempt_at (15 min, doubling, capped at 2 h; migration 20270215100200). The cron sweep reads only rows that are due, so rows
+//           that keep failing cannot spend every run's start budget and hide a deliverable row filed after them. The two kicks call deliverDisciplineNotice directly and ignore the back-off.
 // Delivery is AT-LEAST-ONCE (owner decision 2026-12-07 for the McDo notices): a worker that dies between the inbox insert and the stamp may repeat the inbox copy once, after the lease.
 // A row still owed 24 hours after it was filed is given up (stamped, counted as abandoned so the run reports degraded), as email-retry abandons a queued email after 24 h.
 // Nothing here throws. Logs: constant messages, `{ op, code }` only (h14).
@@ -24,7 +26,14 @@ export const DISCIPLINE_NOTICE_LEASE_MS = 15 * 60_000
 export const DISCIPLINE_NOTICE_SWEEP_MIN_AGE_MS = 2 * 60_000
 /** A row still owed this long after it was filed is given up. */
 export const DISCIPLINE_NOTICE_GIVE_UP_AFTER_MS = 24 * 60 * 60_000
+/** After a failed delivery the sweep leaves the row alone this long; every further failure doubles it. */
+export const DISCIPLINE_NOTICE_BACKOFF_BASE_MS = 15 * 60_000
+/** The back-off never grows past this. */
+export const DISCIPLINE_NOTICE_BACKOFF_MAX_MS = 2 * 60 * 60_000
 const SWEEP_LIMIT = 20
+
+/** How long the sweep leaves a row alone after its `attempts`-th failed delivery (1 = the first). */
+const backoffMs = (attempts: number) => Math.min(DISCIPLINE_NOTICE_BACKOFF_BASE_MS * 2 ** Math.min(Math.max(attempts, 1) - 1, 10), DISCIPLINE_NOTICE_BACKOFF_MAX_MS)
 
 export type DisciplineNoticeOutcome = 'sent' | 'not_owed' | 'failed' | 'lost'
 
@@ -49,11 +58,11 @@ export async function deliverDisciplineNotice(admin: Admin, movementId: string, 
   const rows = () => (admin as any).from(TABLE)
 
   // 1. claim
-  let row: { id: string; guard_id: string; detachment_id: string | null; movement_type: string; submitted_by: string | null; rbtd_violation_count: number | null } | undefined
+  let row: { id: string; guard_id: string; detachment_id: string | null; movement_type: string; submitted_by: string | null; rbtd_violation_count: number | null; discipline_notice_attempts: number | null } | undefined
   try {
     const { data, error } = await owed(rows().update({ discipline_notice_claim: token, discipline_notice_claimed_at: iso(now()) }).eq('id', movementId))
       .or(`discipline_notice_claim.is.null,discipline_notice_claimed_at.lt.${iso(now() - DISCIPLINE_NOTICE_LEASE_MS)}`)
-      .select('id, guard_id, detachment_id, movement_type, submitted_by, rbtd_violation_count')
+      .select('id, guard_id, detachment_id, movement_type, submitted_by, rbtd_violation_count, discipline_notice_attempts')
     if (error) {
       console.error('[discipline-notice] claim failed', { op: 'claim', code: codeOf(error) })
       return 'failed'
@@ -64,11 +73,15 @@ export async function deliverDisciplineNotice(admin: Admin, movementId: string, 
     return 'failed'
   }
   if (!row) return 'not_owed'
+  const failedBefore = Number(row.discipline_notice_attempts ?? 0)
 
-  /** Give the claim back (the row stays owed). A failed release is harmless: the lease runs out. */
+  /** Give the claim back (the row stays owed) and record the failed attempt with its back-off. A failed release is harmless: the lease runs out. */
   const release = async () => {
+    const attempts = failedBefore + 1
     try {
-      const { error } = await rows().update({ discipline_notice_claim: null, discipline_notice_claimed_at: null }).eq('id', movementId).eq('discipline_notice_claim', token)
+      const { error } = await rows()
+        .update({ discipline_notice_claim: null, discipline_notice_claimed_at: null, discipline_notice_attempts: attempts, discipline_notice_next_attempt_at: iso(now() + backoffMs(attempts)) })
+        .eq('id', movementId).eq('discipline_notice_claim', token)
       if (error) console.error('[discipline-notice] release failed', { op: 'release', code: codeOf(error) })
     } catch (e) {
       console.error('[discipline-notice] release failed', { op: 'release', code: codeOf(e) })
@@ -135,19 +148,23 @@ export type DisciplineNoticeSweepResult = {
   /** Owed rows this run looked at (older than the minimum age, younger than the give-up age). */
   scanned: number
   sent: number
-  /** Rows whose delivery failed this run (they stay owed and are retried). */
+  /** Rows whose delivery failed this run (they stay owed and are retried after their back-off). */
   failed: number
   /** Rows given up this run (owed for more than 24 h). */
   abandoned: number
+  /** Owed rows (any age) whose next attempt is still in the future: they are not read this run and are retried when due. */
+  waiting: number
+  /** True when the count of waiting rows could not be read (set only then). */
+  waitingUnknown?: true
 }
 
-/** Deliver every owed notice older than 2 minutes, oldest first, and give up the ones owed for more than 24 h (the discipline-notice-sweep cron). One failing row never stops the
+/** Deliver every owed notice older than 2 minutes that is due (never tried first, then retries whose back-off is over), oldest first, and give up the ones owed for more than 24 h (the discipline-notice-sweep cron). One failing row never stops the
  *  others. Throws only when the owed rows cannot be read at all (a failed run on Cron health); a row that failed or was given up is reported in the result, never thrown. */
 export async function sweepDisciplineNotices(admin: Admin, opts: DisciplineNoticeOpts & { limit?: number; startRowsUntil?: number } = {}): Promise<DisciplineNoticeSweepResult> {
   const now = opts.now ?? Date.now
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rows = () => (admin as any).from(TABLE)
-  const result: DisciplineNoticeSweepResult = { scanned: 0, sent: 0, failed: 0, abandoned: 0 }
+  const result: DisciplineNoticeSweepResult = { scanned: 0, sent: 0, failed: 0, abandoned: 0, waiting: 0 }
 
   // 1. give up what has been owed too long (one statement; a claim does not matter: the 24 h are over)
   {
@@ -163,29 +180,49 @@ export async function sweepDisciplineNotices(admin: Admin, opts: DisciplineNotic
     }
   }
 
-  // 2. deliver the rest, oldest first, batch after batch (keyset on created_at, id) while the start budget lasts: rows that keep failing stay owed but are passed over
-  //    within this run, so they cannot hide the rows filed after them.
+  // 2. deliver the rest, oldest first, in two passes: rows never tried (next attempt NULL) first, then the retries that are due. Within a pass, batch after batch (keyset on created_at, id)
+  //    while the start budget lasts. Rows whose delivery was unsuccessful stay owed and are passed over within this run (the cursor) and across runs (their back-off). Never-tried rows
+  //    go first so that no number of older retries can use up the run's start budget ahead of a notice that has not been attempted yet.
   const batch = opts.limit ?? SWEEP_LIMIT
-  let cursor: { created_at: string; id: string } | null = null
-  for (;;) {
-    let q = owed(rows().select('id, created_at')).lte('created_at', iso(now() - DISCIPLINE_NOTICE_SWEEP_MIN_AGE_MS))
-    if (cursor) q = q.or(`created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`)
-    const { data, error } = await q.order('created_at', { ascending: true }).order('id', { ascending: true }).limit(batch)
+  const passes: ((q: any) => any)[] = [   // eslint-disable-line @typescript-eslint/no-explicit-any
+    (q) => q.is('discipline_notice_next_attempt_at', null),
+    (q) => q.lte('discipline_notice_next_attempt_at', iso(now())),
+  ]
+  let budgetSpent = false
+  for (const pass of passes) {
+    let cursor: { created_at: string; id: string } | null = null
+    while (!budgetSpent) {
+      let q = pass(owed(rows().select('id, created_at'))).lte('created_at', iso(now() - DISCIPLINE_NOTICE_SWEEP_MIN_AGE_MS))
+      if (cursor) q = q.or(`created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`)
+      const { data, error } = await q.order('created_at', { ascending: true }).order('id', { ascending: true }).limit(batch)
+      if (error) {
+        console.error('[discipline-notice] owed read failed', { op: 'sweep_read', code: codeOf(error) })
+        throw new Error('discipline notice read failed')
+      }
+      const page = (Array.isArray(data) ? data : []) as { id: string; created_at: string }[]
+      for (const r of page) {
+        if (opts.startRowsUntil !== undefined && now() > opts.startRowsUntil) { budgetSpent = true; break }
+        result.scanned += 1
+        const outcome = await deliverDisciplineNotice(admin, r.id, opts)
+        if (outcome === 'sent') result.sent += 1
+        else if (outcome === 'failed') result.failed += 1
+        // 'not_owed' / 'lost': another deliverer has it (or it was stamped since the read): nothing to count
+      }
+      if (budgetSpent || page.length < batch) break
+      cursor = { created_at: page[page.length - 1].created_at, id: page[page.length - 1].id }
+    }
+  }
+
+  // 3. the owed rows still waiting out a back-off, so the run can say so (Cron health reads only the newest run, and a waiting row is not read above)
+  try {
+    const { count, error } = await owed(rows().select('id', { count: 'exact', head: true })).gt('discipline_notice_next_attempt_at', iso(now()))
     if (error) {
-      console.error('[discipline-notice] owed read failed', { op: 'sweep_read', code: codeOf(error) })
-      throw new Error('discipline notice read failed')
-    }
-    const page = (Array.isArray(data) ? data : []) as { id: string; created_at: string }[]
-    for (const r of page) {
-      if (opts.startRowsUntil !== undefined && now() > opts.startRowsUntil) return result
-      result.scanned += 1
-      const outcome = await deliverDisciplineNotice(admin, r.id, opts)
-      if (outcome === 'sent') result.sent += 1
-      else if (outcome === 'failed') result.failed += 1
-      // 'not_owed' / 'lost': another deliverer has it (or it was stamped since the read): nothing to count
-    }
-    if (page.length < batch) break
-    cursor = { created_at: page[page.length - 1].created_at, id: page[page.length - 1].id }
+      console.error('[discipline-notice] waiting count failed', { op: 'waiting_count', code: codeOf(error) })
+      result.waitingUnknown = true   // an unreadable count must not read as "nothing waiting": the run reports degraded
+    } else result.waiting = count ?? 0
+  } catch (e) {
+    console.error('[discipline-notice] waiting count failed', { op: 'waiting_count', code: codeOf(e) })
+    result.waitingUnknown = true
   }
   return result
 }

@@ -24,6 +24,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 
 type Props = {
   tab: 'inquiries' | 'applications'
@@ -147,11 +148,12 @@ export default function WebsiteLeadsClient({
 
   const openDoc = useCallback(
     async (applicationId: string, path: string) => {
-      const r = await getApplicantDocumentSignedUrl(applicationId, path)
-      if (r.ok) {
-        window.open(r.data.url, '_blank', 'noopener,noreferrer')
-      }
-      return r
+      const tab = openPendingTab() // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker)
+      try {
+        const r = await getApplicantDocumentSignedUrl(applicationId, path)
+        if (r.ok) tab.show(r.data.url, 'Could not open the file. Try again.', 'file')
+        return r
+      } finally { tab.cancel() }
     },
     [],
   )

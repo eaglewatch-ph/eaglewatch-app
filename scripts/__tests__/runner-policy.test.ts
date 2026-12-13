@@ -234,6 +234,12 @@ describe('rule 4 — census (the scan is not blind)', () => {
     const repo = replaceIn(cleanRepo(), 'e2e.yml', routedExpression('BROWSER'), 'ubuntu-latest')
     expect(runnerPolicyFindings(repo).join('\n')).toMatch(/e2e\.yml.*e2e.*not routed/)
   })
+  it('flags a routed job that no RUNNER_GROUPS list names (ci:runner --requeue would skip it)', () => {
+    const repo = replaceIn(cleanRepo(), 'checks.yml', '\njobs:\n', `\njobs:\n  extra:${routedJob('LIGHT')}\n`)
+    const findings = runnerPolicyFindings(repo)
+    expect(findings).toHaveLength(1)
+    expect(findings[0]).toMatch(/checks\.yml job 'extra'.*LIGHT.*not listed.*RUNNER_GROUPS\.LIGHT/)
+  })
   it('flags a required-hosted job that was routed', () => {
     const repo = replaceIn(cleanRepo(), 'claude.yml', 'runs-on: ubuntu-latest', `runs-on: ${routedExpression('LIGHT')}`)
     expect(runnerPolicyFindings(repo).join('\n')).toMatch(/claude\.yml.*claude.*must stay/)

@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { outsideDaysFromRows, type PriorEmploymentRow } from '@/lib/experience/prior'
 import { DAYS_PER_YEAR, OUTSIDE_YEARS_DISPLAY_MIN } from '@/lib/experience/constants'
 import PriorEmploymentRowView from '@/components/admin/profile/PriorEmploymentRowView'
+import ConfirmDeleteButton from '../_shared/ConfirmDeleteButton'
 import { createPriorEmployment, updatePriorEmployment, deletePriorEmployment } from './actions'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -45,31 +46,18 @@ function DeleteRowButton({ employeeId, id, disabled }: {
   /** True while a sibling create/update is in flight — freeze destructive triggers. */
   disabled: boolean
 }) {
-  const [pending, startTransition] = useTransition()
-  const [confirming, setConfirming] = useState(false)
-  if (!confirming) {
-    return (
-      <button type="button" onClick={() => setConfirming(true)} disabled={disabled}
-              className={cn('inline-flex items-center text-xs text-red-600 hover:underline disabled:opacity-50', TAP_MD)}>Delete</button>
-    )
-  }
   return (
-    <span className="inline-flex items-center gap-2 text-xs">
-      <span className="text-gray-600">Sure?</span>
-      <button type="button" disabled={pending || disabled}
-        onClick={() => startTransition(async () => {
-          const fd = new FormData()
-          fd.set('employee_id', employeeId)
-          fd.set('id', id)
-          const res = await deletePriorEmployment(fd)
-          if (!res.ok) { toast.error(res.error); setConfirming(false) }
-          // The server action already revalidatePath()s both routes; Next
-          // applies the revalidated tree from the action response itself,
-          // no router.refresh() needed.
-        })}
-        className={cn('inline-flex items-center text-red-600 hover:underline disabled:opacity-50', TAP_MD)}>{pending ? 'Deleting…' : 'Yes'}</button>
-      <button type="button" onClick={() => setConfirming(false)} className={cn('inline-flex items-center text-gray-500 hover:underline', TAP_MD)}>No</button>
-    </span>
+    <ConfirmDeleteButton
+      what="this previous employment"
+      disabled={disabled}
+      action={() => {
+        const fd = new FormData()
+        fd.set('employee_id', employeeId)
+        fd.set('id', id)
+        // The server action already revalidatePath()s both routes; Next applies the revalidated tree itself.
+        return deletePriorEmployment(fd)
+      }}
+    />
   )
 }
 

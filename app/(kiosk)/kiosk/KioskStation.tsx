@@ -1,5 +1,6 @@
 'use client'
-import { useState, useTransition, useEffect, useCallback } from 'react'
+import { useState, useTransition, useEffect, useCallback, useRef } from 'react'
+import { toast } from 'sonner'
 import EmployeePicker from '@/components/pickers/EmployeePicker'
 import { Button } from '@/components/ui/button'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
@@ -16,6 +17,12 @@ import {
 } from './actions'
 import { getKioskModules, type KioskModule } from './loader-actions'
 import type { ExamDrawResult, ExamSubmitResult } from '@/types/training'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import { actionFailureText } from '@/lib/ui/failure-text'
+
+const LESSON_OPEN_FAILED = 'Could not open the lesson. Try again.'
 
 // EmployeePicker.onChange passes EmployeeSearchResult | null
 // EmployeeSearchResult has: id, full_name, guard_code, photo_url, status, detachment_id, detachment_name, position
@@ -110,6 +117,8 @@ function KioskSessionBody({ sessionId }: { sessionId: string }) {
   const [examResult, setExamResult] = useState<ExamSubmitResult | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const [pending, start] = useTransition()
+  // Newest Open tap wins: an older, slower request that fails after a newer tap must not toast over a lesson that opened.
+  const playSeq = useRef(0)
 
   const reload = useCallback(() => {
     start(async () => {
@@ -126,10 +135,18 @@ function KioskSessionBody({ sessionId }: { sessionId: string }) {
   useEffect(() => { reload() }, [reload])
 
   async function play(lessonId: string) {
-    const r = await kioskLessonMediaUrl(sessionId, lessonId)
-    if (r.ok && r.data) {
-      window.open(r.data.url, '_blank', 'noopener')
-    }
+    const seq = ++playSeq.current
+    const tab = openPendingTab() // inside the tap, before the signing call (a late window.open is dropped by the pop-up blocker)
+    try {
+      const r = await kioskLessonMediaUrl(sessionId, lessonId)
+      if (r.ok && r.data) tab.show(r.data.url, LESSON_OPEN_FAILED, 'file')
+      else if (seq === playSeq.current) toast.error(LESSON_OPEN_FAILED) // fixed text, never r.error
+    } catch (e) {
+      if (isNextRedirect(e)) return
+      // Read-only call: nothing may have landed, so no recovery refresh; fixed text only (Rule S).
+      addBreadcrumbLazy('action.rejected', 'kiosk:lesson-media')
+      if (seq === playSeq.current) toast.error(actionFailureText(e, LESSON_OPEN_FAILED))
+    } finally { tab.cancel() }
   }
 
   function complete(lessonId: string, isAck: boolean) {

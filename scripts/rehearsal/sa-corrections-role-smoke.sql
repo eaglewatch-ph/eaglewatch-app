@@ -3,8 +3,8 @@
 -- SA payroll PR 4a + 4a-2: real-role smoke of the corrections schema + RPCs (Migration A + B + C: C = trash_sa_soundoffs_guarded).
 -- SA sound-off guards (2026-10-20): a final section ("D-a" rows 1-25, "D-b" rows 26-31) rehearses migration D-a (the insert guard as the SA's own
 -- login, the settled-period freeze with the txid-bound owner override, the locked edit / trash-own functions as service_role, their closed
--- EXECUTE) and migration D-b (a session client holds no UPDATE / DELETE on sa_soundoffs). It cleans the target SA's rows and links the SA login
--- to the settled SA INSIDE the transaction (rolled back). A database without D-a, or still holding the D-b privileges (the pre-deploy
+-- EXECUTE) and migration D-b (a session client holds no UPDATE / DELETE on sa_soundoffs). It cleans the target SA's rows and files row 7 as the settled SA's
+-- own login (a login no employee holds is linked to it INSIDE the transaction when it has none; rolled back). A database without D-a, or still holding the D-b privileges (the pre-deploy
 -- rehearsal), prints GAP lines. Rows 11 and 12a switch to the privilege-denial expectation once D-b is applied.
 -- M1 (2026-10-29, 20261029100000): a final-but-one section ("M1" rows) rehearses apply_sa_soundoff_correction_adjusted (approve a request at a DIFFERENT time)
 -- and the reviewer_proposed_at CHECK as service_role / authenticated / anon, in a nested sub-transaction that is rolled back. A database without M1
@@ -26,7 +26,11 @@
 -- never inserts a user, profile, employee, period or DMC: on production it uses real rows, on the private replay
 -- stack (see scripts/rehearsal/sa-corrections-role-smoke-replay-fixtures.sql) it uses the throwaway ones loaded
 -- there. The ONLY writes are inside this transaction and are rolled back by the final RAISE:
---   * the migration owner links ONE donor login to the chosen SA (employees.linked_user_ids), to build fixture (b);
+--   * the migration owner links ONE donor login to the chosen SA (employees.linked_user_ids), to build fixture (b). One login may sit in at most ONE employee
+--     (trg_employees_one_holder_per_account, account_already_linked), so the donor is first taken out of any employee that holds it (production: every admin has
+--     one; a donor that holds none is preferred; the replay's does), in a sub-block that turns a busy lock into a GAP;
+--   * row 7 files as the settled SA's OWN login (no link written). When that SA has no active non-admin 'sa' login, a login that NO employee holds is linked
+--     to it inside the transaction; with neither, rows 7 and 19 print GAP;
 --   * the migration owner seeds a few Start rows (and the RPCs/INSERTs below add rows / corrections around them).
 -- Run it BEFORE the migrations (it then fails fast: "relation does not exist") only as a negative check; the real
 -- runs are (1) after all three files were executed in the SAME rehearsal transaction and (2) after the apply.
@@ -34,7 +38,7 @@
 -- Fixtures (admin-tier = admin, super_admin, department_manager; "linked" = employees.user_id or linked_user_ids):
 --   (a) v_admin       active, has the 'admin' role + an admin-tier role, NOT linked to v_sa      -> real apply / revert, RLS reads
 --                     (prod: every admin has an employee record of their own, so "linked to no employee" never exists there)
---   (b) v_donor       a SECOND such profile; linked to v_sa INSIDE the transaction (linked variant) -> own_record
+--   (b) v_donor       a SECOND such profile; taken out of any employee holding it, then linked to v_sa INSIDE the transaction -> own_record
 --       v_prim        (optional) an admin-tier login that is the PRIMARY user_id of an employee   -> own_record (primary variant)
 --   (c) v_sa_user     active 'sa' login, no admin-tier role, employees.user_id of v_sa            -> forbidden; own-row RLS
 --   (d) v_other       active 'sa' login, no admin-tier role, unrelated to v_sa                     -> forbidden; RLS sees 0 rows
@@ -81,7 +85,8 @@ DECLARE
   v_admin  uuid;  v_donor uuid;  v_prim uuid;  v_prim_sa uuid;
   v_sa     uuid;  v_sa_user uuid; v_other uuid;
   v_start  date;  v_end date;    v_seed timestamptz;
-  v_settled_sa uuid;  v_settled_ts timestamptz;  v_settled_by uuid;
+  v_settled_sa uuid;  v_settled_ts timestamptz;  v_settled_by uuid;  v_settled_login uuid;   -- v_settled_login: the settled SA's own SA login (primary or linked; else a free one linked to it in the txn), rows 7 / 19
+  v_settled_login_busy boolean := false;   -- the free login's profile (or the settled SA's row) was locked by another transaction when linking it: rows 7 / 19 GAP
   v_settled_why text;   -- set by row 0f when the settled SA's payroll lock is busy: v_settled_* are then NULL and every settled-period GAP names this reason
   v_prim_why text;      -- set by row 0f when the primary-admin SA's lock is busy: v_prim / v_prim_sa are then NULL and the 5c / 19e / 19g GAPs name this reason
   v_lk uuid;  v_lock_what text;  v_is_settled boolean;  v_is_prim boolean;
@@ -133,8 +138,8 @@ BEGIN
            WHERE p.status = 'active' AND 'admin' = ANY (p.roles) AND p.roles && v_tier
              AND NOT EXISTS (SELECT 1 FROM public.employees e
                               WHERE e.id = v_sa AND (e.user_id = p.id OR p.id = ANY (e.linked_user_ids)))
-           ORDER BY p.id LIMIT 2) q;
-  v_admin := v_adm[1];  v_donor := v_adm[2];
+           ORDER BY p.id LIMIT 1) q;
+  v_admin := v_adm[1];
 
   IF v_sa IS NOT NULL THEN
     SELECT e.user_id INTO v_other
@@ -149,6 +154,13 @@ BEGIN
      WHERE e.id <> v_sa AND p.status = 'active' AND p.roles && v_tier
      ORDER BY e.id LIMIT 1;
   END IF;
+  -- the donor (fixture (b)): a SECOND admin-tier login, not v_admin, not v_prim (its employee keeps it), not linked to v_sa; one that no employee holds is preferred
+  -- (nothing to take out of an employee first, see row 0b)
+  SELECT p.id INTO v_donor FROM public.profiles p
+   WHERE p.status = 'active' AND 'admin' = ANY (p.roles) AND p.roles && v_tier
+     AND p.id IS DISTINCT FROM v_admin AND p.id IS DISTINCT FROM v_prim
+     AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.id = v_sa AND (e.user_id = p.id OR p.id = ANY (e.linked_user_ids)))
+   ORDER BY EXISTS (SELECT 1 FROM public.employees h WHERE h.user_id = p.id OR p.id = ANY (h.linked_user_ids)), p.id LIMIT 1;
 
   SELECT d.sa_id, ((q.start_date + 3)::timestamp + interval '3 hours 17 minutes 41 seconds') AT TIME ZONE 'UTC', e.user_id, coalesce(q.period_code, q.start_date::text)
     INTO v_settled_sa, v_settled_ts, v_settled_by, v_settled_code
@@ -157,7 +169,12 @@ BEGIN
     JOIN public.employees e ON e.id = d.sa_id
    WHERE extract(day FROM q.start_date) IN (1, 16) AND q.start_date >= date '2026-05-01'
      AND (d.submitted_at IS NOT NULL OR d.review_status <> 'pending')
-   ORDER BY q.start_date DESC, d.sa_id LIMIT 1;
+     AND d.sa_id IS DISTINCT FROM v_sa   -- never the target SA itself (rows 7 / 19 need a settled SA distinct from it)
+   -- an SA with an active non-admin sa login of its own (primary or linked) first, whatever its period: rows 7 / 19 act as that login (the free-login fallback
+   -- below finds none on production), so an older settled SA with a login beats a newer one without; then the latest period, then the lowest sa_id
+   ORDER BY EXISTS (SELECT 1 FROM public.profiles p WHERE p.status = 'active' AND 'sa' = ANY (p.roles) AND NOT (p.roles && v_tier)
+                       AND (p.id = e.user_id OR p.id = ANY (e.linked_user_ids))) DESC,
+            q.start_date DESC, d.sa_id LIMIT 1;
   v_settled_by := coalesce(v_settled_by, v_admin);
 
   -- ============ 0a-0e: preconditions (asserted, not assumed) =========================================
@@ -185,7 +202,7 @@ BEGIN
   -- each only when it exists and is distinct from the others.
   --   phase 1: the per-SA advisory locks of all of them, in ASCENDING id order (the order of the only multi-SA locker, soundoff_delete_quick_repeats);
   --   phase 2: the employees ROW lock of every SA a top-level statement updates or FK-checks, ascending by id, each at the level its statements need:
-  --     FOR NO KEY UPDATE for v_sa (0b links the donor login to it) and v_settled_sa (D-a links the target's login to it): the level of those UPDATEs;
+  --     FOR NO KEY UPDATE for v_sa (0b links the donor login to it) and v_settled_sa (D-a may link a login no employee holds to it): the level of those UPDATEs;
   --     FOR KEY SHARE for v_prim_sa (row 5c only INSERTs sa_soundoffs / corrections rows for it; the FK check on employees(v_prim_sa) takes FOR KEY SHARE,
   --     which a FOR UPDATE / DELETE / key-column-UPDATE holder blocks). An SA that is two of them is probed once, at the stronger level (NO KEY UPDATE).
   --     A row lock held by a writer that takes no advisory lock (an edit of the employee record, or gm_file_movement's / gm_commit_transition's FOR UPDATE on
@@ -255,12 +272,22 @@ BEGIN
   END IF;
 
   IF v_donor IS NOT NULL THEN
-    UPDATE public.employees SET linked_user_ids = array_append(coalesce(linked_user_ids, ARRAY[]::uuid[]), v_donor) WHERE id = v_sa;   -- fixture (b), rolled back
+    BEGIN
+      -- one login, one employee (trg_employees_one_holder_per_account): take the donor out of any employee that holds it (rolled back; a no-op when none does)
+      UPDATE public.employees SET user_id = CASE WHEN user_id = v_donor THEN NULL ELSE user_id END,
+                                  linked_user_ids = array_remove(linked_user_ids, v_donor)
+       WHERE user_id = v_donor OR v_donor = ANY (linked_user_ids);
+      UPDATE public.employees SET linked_user_ids = array_append(coalesce(linked_user_ids, ARRAY[]::uuid[]), v_donor) WHERE id = v_sa;   -- fixture (b), rolled back
+    EXCEPTION WHEN lock_not_available THEN
+      v_donor := NULL;   -- the donor's own employee row is held by another transaction: no donor, the GAP below names it
+    END;
+  END IF;
+  IF v_donor IS NOT NULL THEN
     v_ok := EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = v_donor AND p.roles && v_tier)
             AND EXISTS (SELECT 1 FROM public.employees e WHERE e.id = v_sa AND v_donor = ANY (e.linked_user_ids));
     v_names := v_names || '0b fixture precondition (b): an admin-tier login linked to the target SA (built inside the transaction)'::text;  v_oks := v_oks || v_ok;
   ELSE
-    v_gaps := v_gaps + 1;  v_gapl := v_gapl || ('GAP: 0b - no second unrelated admin-tier login -> rows 5, 15b not run')::text;
+    v_gaps := v_gaps + 1;  v_gapl := v_gapl || ('GAP: 0b - no second unrelated admin-tier login (or the employee holding it is locked by another transaction) -> rows 5, 15b not run')::text;
   END IF;
   IF v_other IS NOT NULL THEN
     v_ok := EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = v_other AND p.status = 'active' AND 'sa' = ANY (p.roles) AND NOT (p.roles && v_tier))
@@ -902,10 +929,30 @@ BEGIN
     PERFORM set_config('eaglewatch.sa_settled_override', txid_current()::text, true);
     UPDATE public.sa_soundoffs SET deleted_at = now(), deleted_by = v_admin WHERE sa_id = v_sa AND deleted_at IS NULL;
     PERFORM set_config('eaglewatch.sa_settled_override', '', true);
-    -- the settled SA's record is made reachable for the SA login (linked inside the transaction), so the insert trigger treats it as the caller's own
+    -- rows 7 / 19 act as the settled SA's OWN login, so the insert trigger treats its record as the caller's own: its primary login, else an active non-admin
+    -- 'sa' login linked to it (linked_user_ids counts as its own to the insert guard and sa_soundoff_write_actor). One login may sit in at most ONE employee
+    -- (account_already_linked), so the target SA's login is never linked here. No own SA login: a login that NO employee holds is linked to the settled SA
+    -- inside the transaction (a busy profile or employee row there = GAP, never an abort); with neither, rows 7 / 19 print GAP.
+    v_settled_login := NULL;
+    v_settled_login_busy := false;
     IF v_settled_sa IS NOT NULL AND v_settled_sa <> v_sa THEN
-      UPDATE public.employees SET linked_user_ids = array_append(coalesce(linked_user_ids, ARRAY[]::uuid[]), v_sa_user)
-       WHERE id = v_settled_sa AND NOT (v_sa_user = ANY (coalesce(linked_user_ids, ARRAY[]::uuid[])));
+      SELECT p.id INTO v_settled_login
+        FROM public.employees e JOIN public.profiles p ON p.id = e.user_id OR p.id = ANY (e.linked_user_ids)
+       WHERE e.id = v_settled_sa AND p.status = 'active' AND 'sa' = ANY (p.roles) AND NOT (p.roles && v_tier)
+       ORDER BY (p.id = e.user_id) DESC, p.id LIMIT 1;
+      IF v_settled_login IS NULL THEN
+        SELECT p.id INTO v_settled_login FROM public.profiles p
+         WHERE p.status = 'active' AND 'sa' = ANY (p.roles) AND NOT (p.roles && v_tier) AND p.id <> v_sa_user
+           AND NOT EXISTS (SELECT 1 FROM public.employees h WHERE h.user_id = p.id OR p.id = ANY (h.linked_user_ids))
+         ORDER BY p.id LIMIT 1;
+        IF v_settled_login IS NOT NULL THEN
+          BEGIN
+            UPDATE public.employees SET linked_user_ids = array_append(coalesce(linked_user_ids, ARRAY[]::uuid[]), v_settled_login) WHERE id = v_settled_sa;
+          EXCEPTION WHEN lock_not_available THEN   -- the trigger locks the login's profile too, which row 0f does not pre-lock
+            v_settled_login := NULL;  v_settled_login_busy := true;
+          END;
+        END IF;
+      END IF;
     END IF;
     FOR rec IN
       SELECT * FROM (VALUES
@@ -916,8 +963,8 @@ BEGIN
         (4,  'D-a authenticated (SA): the End closing the open Start is admitted',                  'authenticated', v_sa_user::text, format(v_fn, v_sa, v_sa_user, 'on_duty', 'DS', 'end', v_t1 + interval '20 seconds'),      NULL, NULL, NULL, 1, v_now_open),
         (5,  'D-a authenticated (SA): an End with no open Start -> sa_end_start_changed',           'authenticated', v_sa_user::text, format(v_fn, v_sa, v_sa_user, 'on_duty', 'DS', 'end', v_t1 + interval '30 seconds'),      'P0001', 'sa_end_start_changed', NULL, NULL, v_now_open),
         (6,  'D-a authenticated (SA): a day-off with no open Start is admitted',                    'authenticated', v_sa_user::text, format(v_fn, v_sa, v_sa_user, 'day_off', NULL, 'day_off', v_t1 + interval '40 seconds'),  NULL, NULL, NULL, 1, v_now_open),
-        (7,  'D-a authenticated (SA): a Start inside a Manila-settled period -> sa_settled_window with the period code in DETAIL', 'authenticated', v_sa_user::text,
-             format(v_fn, v_settled_sa, v_sa_user, 'on_duty', 'DS', 'start', v_settled_ts),                                                                                                                       'P0001', 'sa_settled_window', 'any', NULL, v_settled_sa IS NOT NULL AND v_settled_sa <> v_sa),
+        (7,  'D-a authenticated (SA): a Start inside a Manila-settled period -> sa_settled_window with the period code in DETAIL', 'authenticated', v_settled_login::text,
+             format(v_fn, v_settled_sa, v_settled_login, 'on_duty', 'DS', 'start', v_settled_ts),                                                                                                                       'P0001', 'sa_settled_window', 'any', NULL, v_settled_login IS NOT NULL),
         -- ---- D-a: the freeze (any role) and the txid-bound owner override ----
         (8,  'D-a owner: seed a live Start inside the settled period (no JWT: the insert guard does not check it)', 'postgres', NULL::text, format(v_fn, v_settled_sa, v_settled_by, 'on_duty', 'DS', 'start', v_settled_ts), NULL, NULL, NULL, 1, v_settled_sa IS NOT NULL AND v_settled_sa <> v_sa),
         (9,  'D-a service_role: UPDATE submitted_at of a settled-period row -> sa_settled_window',   'service_role', NULL, format('UPDATE public.sa_soundoffs SET submitted_at = submitted_at + interval ''1 minute'' WHERE sa_id = %L AND submitted_at = %L AND deleted_at IS NULL', v_settled_sa, v_settled_ts), 'P0001', 'sa_settled_window', 'any', NULL, v_settled_sa IS NOT NULL AND v_settled_sa <> v_sa),
@@ -935,7 +982,7 @@ BEGIN
                     v_sa_user, v_sa, v_sa, v_t1), NULL, NULL, 'edited', NULL, v_now_open),
         (19, 'D-a service_role: edit_sa_soundoff_guarded on the settled-period row -> submitted_window', 'service_role', NULL,
              format('SELECT (public.edit_sa_soundoff_guarded(%L, s.id, public.sa_soundoff_edit_version(s), public.sa_soundoff_fingerprint(%L, ARRAY[s.submitted_at]), ARRAY[s.submitted_at], ''on_duty'', ''start'', ''NS'', NULL))->>''status'' FROM public.sa_soundoffs s WHERE s.sa_id = %L AND s.submitted_at = %L AND s.deleted_at IS NULL',
-                    v_sa_user, v_settled_sa, v_settled_sa, v_settled_ts), NULL, NULL, 'submitted_window', NULL, v_settled_sa IS NOT NULL AND v_settled_sa <> v_sa),
+                    v_settled_login, v_settled_sa, v_settled_sa, v_settled_ts), NULL, NULL, 'submitted_window', NULL, v_settled_login IS NOT NULL),
         (20, 'D-a service_role: trash_own_sa_soundoffs_guarded (self, the day-off) -> trashed', 'service_role', NULL,
              format('SELECT (public.trash_own_sa_soundoffs_guarded(%L, %L, ARRAY[s.id], public.sa_soundoff_fingerprint(%L, ARRAY[s.submitted_at]), ARRAY[s.submitted_at]))->>''status'' FROM public.sa_soundoffs s WHERE s.sa_id = %L AND s.type = ''day_off'' AND s.submitted_at = %L AND s.deleted_at IS NULL',
                     v_sa_user, v_sa, v_sa, v_sa, v_t1 + interval '40 seconds'), NULL, NULL, 'trashed', NULL, v_now_open),
@@ -958,6 +1005,8 @@ BEGIN
       IF NOT rec.runnable THEN
         IF rec.nm NOT LIKE 'D-b %' THEN
           v_gaps := v_gaps + 1;  v_gapl := v_gapl || (('GAP: row ' || split_part(rec.nm, ' ', 1) || ' ' || rec.ord || ': ' || CASE WHEN rec.ord IN (1, 2, 3, 4, 5, 6, 18, 20) AND NOT v_now_open THEN 'the SA''s Manila payroll period at the filing instant (now) is settled'
+                                                                                                  WHEN rec.ord IN (7, 19) AND v_settled_sa IS NOT NULL AND v_settled_sa <> v_sa AND v_settled_login IS NULL THEN CASE WHEN v_settled_login_busy THEN 'a login that no employee holds could not be linked to the settled-period SA: its profile (or the SA''s employees row) was held by another transaction for more than 3 s (lock_timeout, 55P03); rerun at a quiet time'
+                                                                                                       ELSE 'the settled-period SA has no active non-admin sa login of its own (primary or linked) and no login that no employee holds exists to link to it' END
                                                                                                   ELSE coalesce(v_settled_why, 'no settled-period SA (distinct from the target SA) in this database') END || ', not run'))::text;
         END IF;
         CONTINUE;

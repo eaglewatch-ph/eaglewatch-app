@@ -22,6 +22,7 @@ const m = vi.hoisted(() => ({
   voteUpdated: false,
   voteNeq: [] as Array<[string, unknown]>,    // .neq() filters the vote UPDATE carried (the atomic "did it change" compare)
   gate: vi.fn(async () => ({ allowed: true })),
+  sectionEdit: vi.fn(async (_section: string): Promise<{ ok: true } | { ok: false; error: string }> => ({ ok: true })),
   voteError: null as { code?: string; message?: string } | null,
   nowError: null as { code?: string; message?: string } | null,   // the error of the vote re-read AFTER a 0-row UPDATE (#2276)
   voteStatus: undefined as number | undefined,   // the HTTP status the vote UPDATE reply carried
@@ -38,6 +39,7 @@ vi.mock('@/lib/auth', () => ({
   requireSupervisorOrAdmin: vi.fn(async () => ({ isAdmin: m.isAdmin })),
   assertDetachmentAccess: vi.fn(async () => true),
 }))
+vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: (section: string) => m.sectionEdit(section) }))
 vi.mock('@/lib/rate-limit/wrap', () => ({ gate: m.gate, rateLimitError: vi.fn(() => ({ message: 'rate limited' })) }))
 vi.mock('../notifications', () => ({ fanOutNotifications: m.fanOut, COGUARD_EXCLUDED_STATUS_IN_LIST: '(x)' }))
 vi.mock('@/lib/supabase/admin', () => ({
@@ -92,7 +94,7 @@ vi.mock('@/lib/supabase/server', () => ({
   }),
 }))
 
-import { cancelRequest, reviseRequest, submitGuardRequest, voteOnRequest } from '../actions'
+import { cancelRequest, reviseRequest, submitGuardRequest, unapproveRequest, voteOnRequest } from '../actions'
 import {
   ALREADY_MOVED_MESSAGE, REQUEST_BUSY_MESSAGE, REQUEST_CHANGED_MESSAGE, VOTE_MAYBE_SAVED_MESSAGE, VOTE_READ_FAILED_MESSAGE,
 } from '../status-transitions'
@@ -127,6 +129,7 @@ beforeEach(() => {
   m.voteAfter = undefined
   m.voteUpdated = false
   m.gate.mockResolvedValue({ allowed: true })
+  m.sectionEdit.mockResolvedValue({ ok: true })
   m.voteError = null
   m.voteStatus = undefined
   m.nowError = null
@@ -256,6 +259,61 @@ describe('cancelRequest: a non-admin owner of a materialized request', () => {
     expect(r).toEqual({ ok: false, error: ALREADY_MOVED_MESSAGE })
     expect(m.rpcCalls).toEqual([])
     expect(m.tables.filter((t) => t !== 'guard_requests')).toEqual([])
+  })
+})
+
+// h13: the classification axis on top of the role. A read-only Deployment admin could call these actions directly and cancel a request or undo an
+// approval (deleting a started movement) although the page hides the buttons.
+describe('cancelRequest / unapproveRequest: the Deployment edit gate', () => {
+  const READ_ONLY = 'Read-only access for your classification'
+  beforeEach(() => { m.sectionEdit.mockResolvedValue({ ok: false, error: READ_ONLY }) })
+  const allowEditor = () => m.sectionEdit.mockResolvedValue({ ok: true })
+
+  it('a read-only Deployment admin is refused cancelling: nothing is read or written', async () => {
+    m.isAdmin = true; m.user = 'admin-1'
+    expect(await cancelRequest({ request_id: 'req-1' })).toEqual({ ok: false, error: READ_ONLY })
+    expect(m.sectionEdit).toHaveBeenCalledWith('deployment')
+    expect(m.tables).toEqual([])
+    expect(m.rpcCalls).toEqual([])
+  })
+
+  it('a read-only Deployment admin is refused undoing an approval: nothing is read or written', async () => {
+    m.isAdmin = true; m.user = 'admin-1'; m.existing = existing({ status: 'approved' })
+    expect(await unapproveRequest({ request_id: 'req-1' })).toEqual({ ok: false, error: READ_ONLY })
+    expect(m.sectionEdit).toHaveBeenCalledWith('deployment')
+    expect(m.tables).toEqual([])
+    expect(m.rpcCalls).toEqual([])
+  })
+
+  it('a Deployment editor cancels', async () => {
+    allowEditor(); m.isAdmin = true; m.user = 'admin-1'
+    const r = await cancelRequest({ request_id: 'req-1' })
+    expect(r.ok).toBe(true)
+    expect(writesTo('guard_request_transition')).toHaveLength(1)
+  })
+
+  // Catches the restricted-admin cancel of a request the admin filed themselves being stamped 'supervisor': the write trigger refuses that stamp from a restricted admin.
+  it('an admin who filed the request cancels it stamped cancelled_actor_role admin, not supervisor', async () => {
+    allowEditor(); m.isAdmin = true; m.user = 'sup-1'   // sup-1 is also the filing_supervisor_id
+    const r = await cancelRequest({ request_id: 'req-1' })
+    expect(r.ok).toBe(true)
+    const args = writesTo('guard_request_transition')[0].args as { p_update: Record<string, unknown>; p_audit: Record<string, unknown> }
+    expect(args.p_update.cancelled_actor_role).toBe('admin')
+    expect(args.p_audit.actor_role).toBe('admin')
+  })
+
+  it('a Deployment editor undoes an approval', async () => {
+    allowEditor(); m.isAdmin = true; m.user = 'admin-1'; m.existing = existing({ status: 'approved' })
+    const r = await unapproveRequest({ request_id: 'req-1' })
+    expect(r.ok).toBe(true)
+    expect(writesTo('guard_request_transition')).toHaveLength(1)
+  })
+
+  it('the filing supervisor (not an admin) cancels their own request without the Deployment gate', async () => {
+    const r = await cancelRequest({ request_id: 'req-1' })   // m.user = sup-1 = filing_supervisor_id, m.isAdmin = false
+    expect(r.ok).toBe(true)
+    expect(m.sectionEdit).not.toHaveBeenCalled()
+    expect(writesTo('guard_request_transition')).toHaveLength(1)
   })
 })
 

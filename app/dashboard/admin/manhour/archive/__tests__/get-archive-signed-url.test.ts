@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   views: new Set<string>(),
   row: null as { bucket: string | null; file_path: string | null } | null,
   signed: [] as [string, string][],
+  opts: [] as unknown[],
 }))
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => undefined }))
@@ -23,7 +24,7 @@ vi.mock('@/lib/supabase/admin', () => ({
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: h.row, error: null }) }) }) }),
     storage: {
       from: (bucket: string) => ({
-        createSignedUrl: async (path: string) => { h.signed.push([bucket, path]); return { data: { signedUrl: `https://signed.invalid/${bucket}/${path}` }, error: null } },
+        createSignedUrl: async (path: string, _ttl?: number, opts?: unknown) => { h.signed.push([bucket, path]); h.opts.push(opts); return { data: { signedUrl: `https://signed.invalid/${bucket}/${path}` }, error: null } },
       }),
     },
   }),
@@ -38,6 +39,7 @@ beforeEach(() => {
   h.views = new Set(['manhour'])
   h.row = null
   h.signed = []
+  h.opts = []
 })
 
 describe('getArchiveSignedUrl: DMC rows follow the manhour-dmc view right', () => {
@@ -66,5 +68,21 @@ describe('getArchiveSignedUrl: DMC rows follow the manhour-dmc view right', () =
     const r = await getArchiveSignedUrl('row-2')
     expect(r.ok).toBe(true)
     expect(h.signed).toEqual([['manhour-documents', 'det/dmc/x-a.pdf']])
+  })
+})
+
+describe('getArchiveSignedUrl: spreadsheets are signed as attachments', () => {
+  // Failure caught: the table downloads a spreadsheet by navigating this page to its URL; a sheet stored with a text/plain type (uploads keep the
+  // supplied MIME type) rendered inline and replaced the archive page. A PDF keeps the inline response its in-page preview needs.
+  it.each(['det/dmc/x-a.xlsx', 'det/dmc/x-a.XLS'])('signs %s with download: true', async (file_path) => {
+    h.row = { bucket: 'manhour-documents', file_path }
+    expect((await getArchiveSignedUrl('row-3')).ok).toBe(true)
+    expect(h.opts).toEqual([{ download: true }])
+  })
+
+  it('signs a PDF without the download option (inline preview)', async () => {
+    h.row = { bucket: 'manhour-documents', file_path: 'det/dmc/x-a.pdf' }
+    expect((await getArchiveSignedUrl('row-4')).ok).toBe(true)
+    expect(h.opts).toEqual([undefined])
   })
 })

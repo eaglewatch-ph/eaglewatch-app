@@ -130,3 +130,18 @@ describe('DetachmentMapView — pin changes', () => {
     expect(getDetachmentMapPins).toHaveBeenCalledTimes(2)
   })
 })
+
+// DetachmentsClient drops the pin cache when a server refresh lands and bumps pinsReloadSignal; a mounted map must reload on that signal.
+describe('DetachmentMapView — server page refresh', () => {
+  it('refetches when the reload signal is bumped', async () => {
+    getDetachmentMapPins.mockResolvedValue(result(1))
+    searchParams = new URLSearchParams(ALL)
+    const view = render(<DetachmentMapView serializedFilter={ALL} canEdit={false} pinsReloadSignal={0} />)
+    await flush()
+    expect(getDetachmentMapPins).toHaveBeenCalledTimes(1)
+    clearPinCache() // what DetachmentsClient does before bumping the signal
+    view.rerender(<DetachmentMapView serializedFilter={ALL} canEdit={false} pinsReloadSignal={1} />)
+    await flush()
+    expect(getDetachmentMapPins).toHaveBeenCalledTimes(2)
+  })
+})

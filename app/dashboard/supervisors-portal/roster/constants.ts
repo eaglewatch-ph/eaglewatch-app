@@ -2,7 +2,7 @@ import { MOVEMENT_LABEL } from '@/lib/movements/labels'
 import { EMPLOYEE_OUT_GUARD_TRACKER_STATUSES } from '@/lib/employee-statuses'
 
 // Note: the old saturated STATUS_COLORS map lived here. Employee/movement status
-// colours now come from the shared soft-pill palette in `lib/status-pill-colors.ts`
+// colours now come from the tone map in `lib/employee-status-tone.ts`
 // (rendered by `components/status/EmployeeStatusPill.tsx`). Labels still live below.
 
 const STATUS_DISPLAY_OVERRIDES: Record<string, string> = {

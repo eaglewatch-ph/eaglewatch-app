@@ -15,7 +15,7 @@
 //     leave the JSON short or empty), and a shard that was RED without one failed row (Vitest's JSON success flag counts failed rows only, so an
 //     unhandled rejection or a crashed worker leaves every row 'passed'); the workflow writes each shard's own `Run unit tests` step outcome
 //     into its JSON as `ciOutcome`, and a shard without it is inconclusive too. Collection failures outside an affected plan, failed files outside it in an inconclusive pair, and red shards
-//     with no failed file are listed with their run link (a miss candidate must not shrink to a count).
+//     with no failed file (also those of the readable shards when another shard is missing or unusable) are listed with their run link (a miss candidate must not shrink to a count).
 //   - NOT-APPLICABLE: no plan and no results at all (a docs-only PR skips the suite; a run from before the shadow existed).
 // Complete pairs are reported as affected-candidate (the plan says `affected`: only these can show a miss) or full-fallback (the plan said
 // `full`) SEPARATELY, per plannerVersion: a planner change restarts the count toward the activation bar of TARGET_PAIRS complete
@@ -55,7 +55,7 @@ function repoRoot(names, plan) {
 
 /**
  * One shard's Vitest JSON (`--reporter=json`) -> per-file outcomes, or a reason string when it is not usable.
- * @returns {{ files: { name: string, failed: boolean, collectionFailure: boolean, executedPass: boolean }[], ciOutcome: string | null } | string} ciOutcome: the shard's own
+ * @returns {{ files: { name: string, failed: boolean, collectionFailure: boolean, executedPass: boolean, failedIds: string[], passedIds: string[], unpassedIds: string[] }[], ciOutcome: string | null } | string} ciOutcome: the shard's own
  *   `Run unit tests` step outcome as the workflow recorded it ('success' | 'failure'), null when absent
  */
 export function parseVitestJson(input) {
@@ -75,7 +75,13 @@ export function parseVitestJson(input) {
     const failedTest = asserts.some((a) => a?.status === 'failed')
     const failed = r.status === 'failed' || failedTest
     const executedPass = r.status === 'passed' && !failed && asserts.some((a) => a?.status === 'passed')
-    files.push({ name: r.name, failed, collectionFailure: r.status === 'failed' && asserts.length === 0, executedPass })
+    // a test's identity inside its file: the full title, else ancestors + title
+    const id = (a) => (typeof a?.fullName === 'string' ? a.fullName : [...(Array.isArray(a?.ancestorTitles) ? a.ancestorTitles : []), a?.title ?? ''].join(' '))
+    files.push({
+      name: r.name, failed, collectionFailure: r.status === 'failed' && asserts.length === 0, executedPass,
+      failedIds: asserts.filter((a) => a?.status === 'failed').map(id), passedIds: asserts.filter((a) => a?.status === 'passed').map(id),
+      unpassedIds: asserts.filter((a) => a?.status !== 'passed').map(id),
+    })
   }
   return { files, ciOutcome: typeof json.ciOutcome === 'string' ? json.ciOutcome : null }
 }
@@ -136,11 +142,12 @@ export function comparePair({ plan, shards, runId, attempt, later = [], shardCou
     }
     if (parsed.ciOutcome === 'failure' && !parsed.files.some((f) => f.failed)) red.push(`shard ${s}/${shardCount}`)
   }
-  if (firstReason) return inconclusive(firstReason)
   const rel = relative()
   const collection = files.filter((f) => f.collectionFailure).map((f) => rel(f.name)).sort()
-  const total = new Set(files.map((f) => rel(f.name))).size
   const outside = plan.mode === 'affected' ? collection.filter((t) => !plan.tests.includes(t)) : []
+  // a missing or unusable shard keeps its reason, but the readable shards' collection failures and red shards are miss candidates too: carried, not dropped
+  if (firstReason) return inconclusive(firstReason, { collectionFailures: collection, collectionOutsidePlan: outside, redWithoutFailedFile: red })
+  const total = new Set(files.map((f) => rel(f.name))).size
   if (collection.length) return inconclusive(`${collection.length} test file(s) failed to collect`, { collectionFailures: collection, collectionOutsidePlan: outside, redWithoutFailedFile: red, total })
   if (red.length) return inconclusive(`${red.join(' and ')} failed with no failed test file (an unhandled error or a crashed worker)`, { redWithoutFailedFile: red, total })
   // the two reports must hold the plan's whole test universe: a worker or setup failure can leave the JSON short, even empty
@@ -161,6 +168,22 @@ export function comparePair({ plan, shards, runId, attempt, later = [], shardCou
   // Any later attempt that READABLY and genuinely passed a file makes its failure a flake (order-independent: a later failure does not undo it, so the
   // same artifacts give the same verdict read in one night or across two, and mergePairs can stay one-way). A pass needs a shard whose own step outcome
   // is recorded and consistent (a red shard with no failed row proves nothing), and a row that is 'passed' with at least one passed assertion and none failed.
+  // A file is flaky only if EVERY test that failed in the original run passed on the rerun: a rerun that skipped or dropped the failed test and passed a
+  // sibling proves nothing about it, so the file stays a miss. (A failed file with no failed test row, e.g. an afterAll error, falls back to the file-level pass.)
+  // Test ids are not unique (an it.each without a placeholder repeats a title), so ids are COUNTED: an id counts as cleared only if every rerun assertion with
+  // that id passed and the rerun passed as many as the original run had in total (passed + unpassed: failed, skipped, todo): a duplicate omitted from the rerun keeps the miss.
+  const countIds = (ids, into = new Map()) => {
+    for (const x of ids) into.set(x, (into.get(x) ?? 0) + 1)
+    return into
+  }
+  const failedIdsOf = new Map()
+  for (const f of files) {
+    if (!f.failed) continue
+    const failedN = countIds(f.failedIds)
+    const totals = failedIdsOf.get(rel(f.name)) ?? new Map()
+    for (const id of failedN.keys()) totals.set(id, (totals.get(id) ?? 0) + f.passedIds.filter((x) => x === id).length + f.unpassedIds.filter((x) => x === id).length)
+    failedIdsOf.set(rel(f.name), totals)
+  }
   const laterPassed = new Set()
   for (const l of later) {
     for (let s = 1; s <= shardCount; s++) {
@@ -168,7 +191,12 @@ export function comparePair({ plan, shards, runId, attempt, later = [], shardCou
       const parsed = parseVitestJson(l.shards[s])
       if (typeof parsed === 'string') continue
       if (parsed.ciOutcome !== 'success' && !(parsed.ciOutcome === 'failure' && parsed.files.some((f) => f.failed))) continue
-      for (const f of parsed.files) if (f.executedPass) laterPassed.add(rel(f.name))
+      for (const f of parsed.files) {
+        if (!f.executedPass) continue
+        const passedN = countIds(f.passedIds)
+        const unpassedN = countIds(f.unpassedIds)
+        if ([...(failedIdsOf.get(rel(f.name)) ?? [])].every(([id, n]) => (passedN.get(id) ?? 0) >= n && !unpassedN.has(id))) laterPassed.add(rel(f.name))
+      }
     }
   }
   const flaky = failedUnplanned.filter((t) => laterPassed.has(t))
@@ -180,12 +208,19 @@ export function comparePair({ plan, shards, runId, attempt, later = [], shardCou
 /**
  * Pairs keyed by `runId:attempt`; a pair already settled is kept, a new one or one flagged `retry` (artifacts listed but unreadable: a transient
  * download failure) is replaced by the fresh, and so is one whose misses a rerun has since turned into flakes. An inconclusive pair WITHOUT `retry` (an artifact absent on a finished attempt) never changes.
+ * A fresh pair flagged `artifactsExpired` (every listed artifact of the run expired: it holds no evidence) never replaces a previous pair: the old record
+ * (its failedOutsidePlan, collection failures, red shards) is kept and its `retry` flag cleared and its "(retried tomorrow)" reason reworded to say it is not retried, as are the `retry` flags of the run's other previous pairs
+ * (a rerun's fresh pair has another key), so the run stops being refetched. With no previous pair at its key it is recorded as any other.
  */
 export function mergePairs(previous, fresh) {
   const byKey = new Map()
   for (const p of previous ?? []) byKey.set(p.key, p)
   for (const p of fresh ?? []) {
     const old = byKey.get(p.key)
+    if (p.artifactsExpired === true) {
+      for (const [k, o] of byKey) if (o.runId === p.runId && o.retry === true) byKey.set(k, { ...o, retry: false, reason: String(o.reason ?? '').replace(/\(retried tomorrow\)$/, '(its artifacts have expired; not retried)') })
+      if (old) continue
+    }
     // a settled pair holding a miss is replaced by a fresh one that reclassified part of it as flaky (a rerun passed the file)
     const reclassified = (old?.misses?.length ?? 0) > 0 && (p.flaky?.length ?? 0) > 0 && p.misses.length < old.misses.length
     if (!old || old.retry === true || reclassified) byKey.set(p.key, p)

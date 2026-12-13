@@ -886,7 +886,7 @@ export const getImportFileUrl = withRateLimit(null, async (
   if (!filePath) return { error: 'No source file was saved for this import.' }
   // file_path is stored as `${BUCKET}/${path}`; createSignedUrl wants the path within the bucket.
   const inBucket = filePath.startsWith(`${BUCKET}/`) ? filePath.slice(BUCKET.length + 1) : filePath
-  const { data, error } = await admin.storage.from(BUCKET).createSignedUrl(inBucket, 600)
+  const { data, error } = await admin.storage.from(BUCKET).createSignedUrl(inBucket, 600, { download: true }) // attachment: the page downloads it in place (a .csv could otherwise render and replace the app page)
   if (error || !data?.signedUrl) return { error: 'Could not generate a download link.' }
   return { ok: true, url: data.signedUrl }
 })

@@ -5,7 +5,7 @@
 // canViewLetters is true.
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { openSignedUrl } from '@/lib/ui/new-tab-fallback'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 import { getSignedLetterUrl } from '@/app/dashboard/admin/deployment/awol-notices/batch/actions'
 import { getNoticeProofUrl } from '@/app/dashboard/admin/deployment/awol-notices/actions'
 import { cn } from '@/lib/utils'
@@ -25,12 +25,14 @@ export default function NoticePdfLink({
   async function open() {
     if (loading) return
     setLoading(true)
+    const tab = openPendingTab() // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker)
     try {
       const url = kind === 'proof' ? await getNoticeProofUrl(path) : await getSignedLetterUrl(path)
-      openSignedUrl(url, 'That file is not available.', kind)
+      tab.show(url, 'That file is not available.', kind)
     } catch (e) {
       toast.error(actionFailureText(e, 'Could not open the file.'))
     } finally {
+      tab.cancel()
       setLoading(false)
     }
   }

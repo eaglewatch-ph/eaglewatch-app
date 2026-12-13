@@ -258,6 +258,34 @@ describe('revokeOfflineResource', () => {
       expect(await getRow('thing')).toBeUndefined() // the older save never became readable
     })
 
+    // Catches: a fenced save (seq 1), then a fenced denial (seq 2) that a later failed write turns into a fence, with an UNFENCED renewal (seq 3, another
+    // tab) landing in between: the renewed row kept seq 1, so fence 2 hid a row that is newer than the denial and the offline copy vanished for no reason.
+    it.each([
+      ['a 304 renewal', { status: 304 as const }, 'e1'],
+      ['a 200 with new content', { status: 200 as const, payload: { userId: 'A', label: 'renewed' }, etag: 'e2' }, 'e2'],
+    ])('an unfenced %s (seq 3) after a fenced save stays readable when the seq-2 denial later raises fence 2', async (_n, answer, etag) => {
+      expect(await mod.runOrderedSeed<P>('thing', { fetch: async () => ok('saved', 'e1'), fence: true })).toBe('applied') // seq 1
+      expect((await rowOf('thing'))?.seq).toBe(1)
+      const tabX = await freshModule()
+      const slowDenial = deferred<void>()
+      const x = tabX.runOrderedSeed<P>('thing', {
+        fetch: async () => {
+          await slowDenial.promise
+          state.failNext = 2 // the denial's commit aborts twice: it fails closed with fence 2
+          return denied
+        },
+        onDenied,
+        fence: true,
+      }) // seq 2
+      await tick()
+      expect(await mod.runOrderedSeed<P>('thing', { fetch: async () => answer })).toBe(answer.status === 304 ? 'renewed' : 'applied') // seq 3, no fence option
+      expect((await rowOf('thing'))?.seq).toBe(3)
+      slowDenial.resolve()
+      expect(await x).toBe('failed')
+      expect(storedFence()).toBe(2)
+      expect((await mod.readAdmittedRecord<P>('thing'))?.etag).toBe(etag)
+    })
+
     it('the fence is held in memory when the storage write fails, and still hides the record in this tab', async () => {
       await mod.runOrderedSeed<P>('thing', { fetch: async () => ok('one', 'e1'), fence: true })
       vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {

@@ -51,6 +51,7 @@ import { RecertHeaderChip, TrainingTabBadge, type RecertSummaryProp } from './Re
 import { applyFilterOverrides, tabLinkOverrides } from './filter-params'
 import { TAP_MD, TAP_ICON_ALWAYS } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
+import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 
 type Row = {
   id: string
@@ -277,13 +278,13 @@ export default function ExpiringFilesClient(props: Props) {
   async function openFile(employeeId: string, filePath: string, id: string) {
     if (signingId) return
     setSigningId(id)
+    const tab = openPendingTab() // inside the click, before the signing call (a late window.open is dropped by the pop-up blocker)
     try {
       const res = await getDocumentSignedUrl(employeeId, filePath)
       // The server answered; nothing was written, so only a refresh an earlier rejected delete owed is run.
       if (noteServerReached()) void safeRefresh()
-      // NOTE: the `window` prop below shadows the global; use `globalThis.open`.
       if (res.ok && res.data) {
-        globalThis.open(res.data.url, '_blank', 'noopener,noreferrer')
+        tab.show(res.data.url, 'Could not open the file.', 'file')
       } else {
         toast.error(res.ok ? 'Could not open the file.' : res.error)
       }
@@ -291,6 +292,7 @@ export default function ExpiringFilesClient(props: Props) {
       if (isNextRedirect(e)) return // navigating away — no toast
       toast.error(actionFailureText(e, 'Could not open the file. Please try again.'))
     } finally {
+      tab.cancel()
       setSigningId(null)
     }
   }

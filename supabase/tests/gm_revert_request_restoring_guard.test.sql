@@ -255,9 +255,9 @@ select is((select reply->>'reason' from t_r where k = 'fp_two'), 'link_ambiguous
 select is(pg_temp.snap(18), (select v from t_s0 where k = 'b18'), 'link_ambiguous: nothing written');
 select is((select coalesce(reply->>'status', reply::text) from t_r where k = 'adjud'), 'restored', 'a super-admin adjudicated link restores');
 select is((select coalesce(reply->>'status', reply::text) from t_r where k = 'filer'), 'restored', 'a Deployment-editor FILER cancelling their own request restores');
-select is((select actor_role || ':' || actor_id::text from public.guard_request_audit where request_id = pg_temp.q(20)), 'supervisor:a8a8a8a8-0000-4000-8000-0000000000a1',
-          'admin-tier filer: the audit row is the derived supervisor role with the caller as actor (catches a sent role)');
-select is((select cancelled_actor_role from public.guard_requests where id = pg_temp.q(20)), 'supervisor', 'the request carries the derived cancelled_actor_role');
+select is((select actor_role || ':' || actor_id::text from public.guard_request_audit where request_id = pg_temp.q(20)), 'admin:a8a8a8a8-0000-4000-8000-0000000000a1',
+          'Deployment-editor filer: the audit row is the admin role (owner decision 2026-12-13) with the caller as actor (catches a sent role)');
+select is((select cancelled_actor_role from public.guard_requests where id = pg_temp.q(20)), 'admin', 'the request carries the admin cancelled_actor_role');
 select is((select reply->>'sqlstate' from t_r where k = 'link_rewrite'), '42501', 'file B: a session cannot rewrite materialized_movement_id (G5)');
 select is((select count(*)::int from public.guard_requests where id = pg_temp.q(21) and materialized_movement_id is not null), 1, 'the refused link rewrite left the link');
 

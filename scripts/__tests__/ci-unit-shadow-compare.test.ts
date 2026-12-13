@@ -136,6 +136,20 @@ describe('comparePair', () => {
     expect(both).toMatchObject({ verdict: 'inconclusive', collectionFailures: ['lib/a.test.ts'], redWithoutFailedFile: ['shard 2/2'] })
   })
 
+  // A missing shard used to return before the readable shard's collection failures and red-without-failed-file status were read, so a miss
+  // candidate in the shard that did upload fell off the report.
+  it('a missing shard does not hide the readable shard\'s unplanned collection failure or its red-without-failed-file status', () => {
+    const p = plan('affected', ['lib/a.test.ts'], { counts: { universe: 3 } })
+    const collect = comparePair({ plan: p, shards: { 1: null, 2: shard(file('app/x.test.ts', 'failed', true)) } })
+    expect(collect).toMatchObject({ verdict: 'inconclusive', collectionFailures: ['app/x.test.ts'], collectionOutsidePlan: ['app/x.test.ts'] })
+    expect(collect.reason).toMatch(/shard 1\/2 are missing/)
+    const planned = comparePair({ plan: p, shards: { 1: null, 2: shard(file('lib/a.test.ts', 'failed', true)) } })
+    expect(planned).toMatchObject({ collectionFailures: ['lib/a.test.ts'], collectionOutsidePlan: [] })
+    const red = comparePair({ plan: p, shards: { 1: null, 2: redShard(file('lib/z.test.ts')) } })
+    expect(red).toMatchObject({ verdict: 'inconclusive', redWithoutFailedFile: ['shard 2/2'] })
+    expect(red.reason).toMatch(/shard 1\/2 are missing/)
+  })
+
   it('finds the repo root from the plan tests when the workspace is not recorded', () => {
     const r = comparePair({
       plan: plan('affected', ['lib/a.test.ts'], { meta: { runId: 77, runAttempt: 1 }, counts: { universe: 2 } }),
@@ -235,6 +249,58 @@ describe('collectPairs: a plan is paired with the SAME run attempt only', () => 
         expect(p).toMatchObject({ misses: ['app/layout-text.test.ts'], flaky: [] })
       }
     })
+    // Catches: a file moved from misses to flaky because the rerun passed a SIBLING test while the test that failed was skipped or absent (it never passed).
+    it('a rerun that skipped the originally failed test and passed a sibling does not clear the miss; passing the failed test does', async () => {
+      const row = (a: string, b: string) => ({
+        name: `${WS}/app/layout-text.test.ts`,
+        status: 'passed',
+        assertionResults: [{ status: a, title: 'A', fullName: 'layout A' }, { status: b, title: 'B', fullName: 'layout B' }],
+      })
+      const attempt1 = {
+        name: `${WS}/app/layout-text.test.ts`,
+        status: 'failed',
+        assertionResults: [{ status: 'failed', title: 'A', fullName: 'layout A' }, { status: 'passed', title: 'B', fullName: 'layout B' }],
+      }
+      const files: Record<number, unknown> = { 1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 3 } }), 2: shard(file('lib/a.test.ts'), attempt1 as never), 3: shard(file('lib/z.test.ts')) }
+      const rerun = async (r: unknown) => {
+        files[4] = r
+        const pairs = await collectPairs([{ ...run, run_attempt: 2 }], {
+          listArtifacts: async () => [art(1, 'unit-plan-a1'), art(2, 'unit-results-a1-shard-1'), art(3, 'unit-results-a1-shard-2'), art(4, 'unit-results-a2-shard-1')],
+          fetchJson: async (_id: number, a: { id: number }) => files[a.id] ?? null,
+        })
+        return pairs.find((p) => p.key === '77:1')!
+      }
+      expect(await rerun(shard(file('lib/a.test.ts'), row('skipped', 'passed') as never))).toMatchObject({ misses: ['app/layout-text.test.ts'], flaky: [] })
+      expect(await rerun(shard(file('lib/a.test.ts'), { ...row('passed', 'passed'), assertionResults: [{ status: 'passed', title: 'B', fullName: 'layout B' }] } as never))).toMatchObject({ misses: ['app/layout-text.test.ts'], flaky: [] })
+      expect(await rerun(shard(file('lib/a.test.ts'), row('passed', 'passed') as never))).toMatchObject({ misses: [], flaky: ['app/layout-text.test.ts'] })
+    })
+    // Catches: two same-titled cases (an it.each without a placeholder) where one failed, the rerun skipped it and its namesake passed: a membership check cleared the miss (R1-B1).
+    it('two assertions sharing a fullName: a rerun that skipped one of them does not clear the miss; passing both does', async () => {
+      const row = (fileStatus: string, first: string) => ({
+        name: `${WS}/app/layout-text.test.ts`,
+        status: fileStatus,
+        assertionResults: [{ status: first, title: 'dup', fullName: 'layout dup' }, { status: 'passed', title: 'dup', fullName: 'layout dup' }],
+      })
+      const attempt1 = row('failed', 'failed')
+      const rerunRow = (first: string) => row('passed', first)
+      const files: Record<number, unknown> = { 1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 3 } }), 2: shard(file('lib/a.test.ts'), attempt1 as never), 3: shard(file('lib/z.test.ts')) }
+      const rerun = async (r: unknown) => {
+        files[4] = r
+        const pairs = await collectPairs([{ ...run, run_attempt: 2 }], {
+          listArtifacts: async () => [art(1, 'unit-plan-a1'), art(2, 'unit-results-a1-shard-1'), art(3, 'unit-results-a1-shard-2'), art(4, 'unit-results-a2-shard-1')],
+          fetchJson: async (_id: number, a: { id: number }) => files[a.id] ?? null,
+        })
+        return pairs.find((p) => p.key === '77:1')!
+      }
+      expect(await rerun(shard(file('lib/a.test.ts'), rerunRow('skipped') as never))).toMatchObject({ misses: ['app/layout-text.test.ts'], flaky: [] })
+      expect(await rerun(shard(file('lib/a.test.ts'), rerunRow('passed') as never))).toMatchObject({ misses: [], flaky: ['app/layout-text.test.ts'] })
+      // the failed duplicate is OMITTED from the rerun (no skipped entry), only its passing namesake ran: one pass < the two occurrences of the original run
+      const omitted = { ...rerunRow('passed'), assertionResults: [{ status: 'passed', title: 'dup', fullName: 'layout dup' }] }
+      expect(await rerun(shard(file('lib/a.test.ts'), omitted as never))).toMatchObject({ misses: ['app/layout-text.test.ts'], flaky: [] })
+      // original run: one 'dup' failed and one was SKIPPED (two occurrences in total). The rerun omits the failed one and passes the formerly skipped one: still a miss
+      files[2] = shard(file('lib/a.test.ts'), { ...attempt1, assertionResults: [{ status: 'failed', title: 'dup', fullName: 'layout dup' }, { status: 'skipped', title: 'dup', fullName: 'layout dup' }] } as never)
+      expect(await rerun(shard(file('lib/a.test.ts'), omitted as never))).toMatchObject({ misses: ['app/layout-text.test.ts'], flaky: [] })
+    })
     // Catches: a red rerun shard with no failed row (a crashed worker) whose rows all read 'passed' clearing the miss (R1-F1).
     it('a rerun shard that is red with no failed row, or lacks its step outcome, does not clear the miss', async () => {
       const noOutcome = { testResults: [file('lib/a.test.ts'), file('app/layout-text.test.ts')] }
@@ -298,9 +364,79 @@ describe('collectPairs: a plan is paired with the SAME run attempt only', () => 
     expect(pairs[0]).toMatchObject({ key: '77:2', verdict: 'inconclusive', retry: true, failedOutsidePlan: ['app/x.test.ts'] })
   })
 
+  // The retry override blanked collectionOutsidePlan and redWithoutFailedFile too, so a permanently corrupt artifact kept a readable shard's unplanned
+  // collection failure and red status off the report.
+  it('an unreadable artifact keeps the readable shard\'s unplanned collection failure and red status in the retry record', async () => {
+    const files: Record<string, unknown> = {
+      1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 3 }, meta: { runId: 77, runAttempt: 2, workspace: WS } }),
+      2: shard(file('app/x.test.ts', 'failed', true)),
+      4: redShard(file('lib/z.test.ts')),
+    }
+    const list = async () => [art(1, 'unit-plan-a2'), art(2, 'unit-results-a2-shard-1'), art(3, 'unit-results-a2-shard-2')]
+    const broken = (bad: number) => async (_id: number, a: { id: number }) => {
+      if (a.id === bad) throw new Error('truncated JSON')
+      return files[a.id === 3 ? 4 : a.id]
+    }
+    const collect = await collectPairs([run], { listArtifacts: list, fetchJson: broken(3) })
+    expect(collect[0]).toMatchObject({ key: '77:2', verdict: 'inconclusive', retry: true, misses: [], collectionFailures: [], collectionOutsidePlan: ['app/x.test.ts'] })
+    const red = await collectPairs([run], { listArtifacts: list, fetchJson: broken(2) })
+    expect(red[0]).toMatchObject({ retry: true, redWithoutFailedFile: ['shard 2/2'] })
+  })
+
+  // A run of a workflow with more shards than this comparer expects would read as a complete pair while a shard's failures sit in an artifact nobody opens.
+  it('a results artifact of a shard beyond the expected count makes the pair inconclusive (not retried), keeping the comparison\'s misses as triage items', async () => {
+    const files: Record<string, unknown> = {
+      1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 3 }, meta: { runId: 77, runAttempt: 2, workspace: WS } }),
+      2: shard(file('lib/a.test.ts')),
+      3: shard(file('app/x.test.ts', 'failed')),
+      4: shard(),
+      5: shard(file('lib/y.test.ts')),
+    }
+    const names = ['unit-plan-a2', 'unit-results-a2-shard-1', 'unit-results-a2-shard-2', 'unit-results-a2-shard-3', 'unit-results-a2-shard-4', 'unit-results-a2-shard-5']
+    const pairs = await collectPairsN([run], {
+      shardCount: 4,
+      listArtifacts: async () => names.map((n, i) => art(i + 1, n)),
+      fetchJson: async (_id: number, a: { id: number }) => files[a.id] ?? null,
+    })
+    expect(pairs[0]).toMatchObject({ key: '77:2', verdict: 'inconclusive', kind: null, misses: [], failedOutsidePlan: ['app/x.test.ts'] })
+    expect(pairs[0].reason).toMatch(/shard 5\b.*expected 4 shards/)
+    expect((pairs[0] as { retry?: boolean }).retry).toBeUndefined()
+  })
+
+  // A failed unplanned file that a rerun cleared (flaky) vanished from every report list once the extra shard made the pair inconclusive.
+  it('a rerun-cleared unplanned file stays listed for triage when a shard beyond the expected count makes the pair inconclusive', async () => {
+    const files: Record<string, unknown> = {
+      1: plan('affected', ['lib/a.test.ts'], { counts: { universe: 4 } }),
+      2: shard(file('lib/a.test.ts')),
+      3: shard(file('app/x.test.ts', 'failed')),
+      4: shard(file('lib/z.test.ts')),
+      5: shard(file('lib/w.test.ts')),
+      6: shard(file('lib/y.test.ts')),
+      7: shard(file('app/x.test.ts')),
+    }
+    const names = ['unit-plan-a1', 'unit-results-a1-shard-1', 'unit-results-a1-shard-2', 'unit-results-a1-shard-3', 'unit-results-a1-shard-4', 'unit-results-a1-shard-5', 'unit-results-a2-shard-1']
+    const pairs = await collectPairsN([run], {
+      shardCount: 4,
+      listArtifacts: async () => names.map((n, i) => art(i + 1, n)),
+      fetchJson: async (_id: number, a: { id: number }) => files[a.id] ?? null,
+    })
+    expect(pairs.find((p) => p.key === '77:1')).toMatchObject({ verdict: 'inconclusive', kind: null, misses: [], flaky: [], failedOutsidePlan: ['app/x.test.ts'] })
+  })
+
   it('a run with no artifacts is one not-applicable pair', async () => {
     const pairs = await collectPairs([run], { listArtifacts: async () => [], fetchJson: async () => null })
     expect(pairs.map((p) => [p.key, p.verdict])).toEqual([['77:2', 'not-applicable']])
+    expect(pairs[0]).not.toHaveProperty('artifactsExpired')
+  })
+
+  // Catches: a retry pair with failedOutsidePlan erased when the run's artifacts expire (the fresh pair has no evidence, and mergePairs could not tell it from a run that never had any).
+  it('a run whose listed artifacts are all expired is marked artifactsExpired; a partly expired run is judged on what is readable', async () => {
+    const gone = (id: number, name: string) => ({ id, name, expired: true })
+    const allGone = await collectPairs([run], { listArtifacts: async () => [gone(1, 'unit-plan-a2'), gone(2, 'unit-results-a2-shard-1')], fetchJson: async () => null })
+    expect(allGone).toHaveLength(1)
+    expect(allGone[0]).toMatchObject({ key: '77:2', verdict: 'not-applicable', artifactsExpired: true })
+    const partly = await collectPairs([run], { listArtifacts: async () => [gone(1, 'unit-plan-a2'), art(2, 'unit-results-a2-shard-1')], fetchJson: async () => shard(file('lib/a.test.ts')) })
+    expect(partly[0]).not.toHaveProperty('artifactsExpired')
   })
 })
 
@@ -355,6 +491,23 @@ describe('buildReport', () => {
     expect(merged.find((p) => p.key === '1:1')?.selected).toBe(10)
     expect(merged.find((p) => p.key === '2:1')?.verdict).toBe('complete')
     expect(merged.find((p) => p.key === '3:1')?.verdict).toBe('inconclusive')
+  })
+
+  // Catches: a retry pair holding failedOutsidePlan overwritten by an evidence-free not-applicable pair once its artifacts expire (the triage list vanishes and the run is refetched forever).
+  it('a retry pair with failedOutsidePlan is erased when the run\'s artifacts expire', () => {
+    const old = pair('7:1', { verdict: 'inconclusive', kind: null, retry: true, reason: '1 listed artifact(s) could not be downloaded or parsed (retried tomorrow)', failedOutsidePlan: ['app/x.test.ts'] })
+    const expired = pair('7:1', { verdict: 'not-applicable', kind: null, artifactsExpired: true, failedOutsidePlan: [] })
+    const merged = mergePairs([old], [expired])
+    expect(merged).toHaveLength(1)
+    expect(merged[0]).toMatchObject({ verdict: 'inconclusive', failedOutsidePlan: ['app/x.test.ts'] })
+    expect(merged[0].retry).not.toBe(true)
+    expect(merged[0].reason).toBe('1 listed artifact(s) could not be downloaded or parsed (its artifacts have expired; not retried)')
+    // a rerun's expired-only pair is at a newer attempt key: the earlier attempt's retry flag is cleared too, or the run stays refetched
+    const rerun = mergePairs([old], [pair('7:2', { verdict: 'not-applicable', kind: null, artifactsExpired: true })])
+    expect(rerun.find((p) => p.key === '7:1')).toMatchObject({ failedOutsidePlan: ['app/x.test.ts'] })
+    expect(rerun.find((p) => p.key === '7:1')?.retry).not.toBe(true)
+    // nothing previous at that key: recorded as today
+    expect(mergePairs([], [expired])[0]).toMatchObject({ key: '7:1', verdict: 'not-applicable' })
   })
 
   // R1-B4: the 90-day cutoff dropped a miss with the ordinary pairs, so an unchanged planner that once missed a failing test could show 150

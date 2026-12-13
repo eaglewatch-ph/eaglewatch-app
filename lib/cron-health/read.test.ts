@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 const adminRpc = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: adminRpc }) }))
+const adminFrom = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: adminRpc, from: adminFrom }) }))
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readCronHealth } from './read'
-import { ddoAutomation, processNotificationEmails, cronDarCheckDeadlines, renewalScanSweep } from './registry'
+import { ddoAutomation, processNotificationEmails, cronDarCheckDeadlines, renewalScanSweep, dtrFlagsDrain, borrowedAutoReturn } from './registry'
 
 /** Minimal fake Supabase client for readCronHealth: app_settings select-in
  *  chain resolving {data,error}; the two pg_cron RPCs resolve from opts. */
@@ -143,10 +144,15 @@ describe('readCronHealth', () => {
   })
 })
 
+// each backlog RPC answers in its own shape (the renewal sweep's count, the DTR flag queue's health)
+const RENEWAL = { data: [{ pending: 3, due_now: 1, oldest: '2026-10-05T01:00:00Z' }], error: null }
+const QUEUE_OK = { data: [{ pending: 0, oldest: null, failing_keys: 0, first_sqlstate: null }], error: null }
+const answer = (renewal: unknown, queue: unknown) => adminRpc.mockImplementation(async (fn: string) => (fn === 'renewal_sweep_backlog' ? renewal : queue))
+
 describe('readCronHealth — renewal sweep backlog (D4)', () => {
   beforeEach(() => {
     adminRpc.mockReset()
-    adminRpc.mockResolvedValue({ data: [{ pending: 3, due_now: 1, oldest: '2026-10-05T01:00:00Z' }], error: null })
+    answer(RENEWAL, QUEUE_OK)
   })
   const sweep = (reports: Awaited<ReturnType<typeof readCronHealth>>) => reports.find((r) => r.cron.key === renewalScanSweep.key)!
 
@@ -156,14 +162,19 @@ describe('readCronHealth — renewal sweep backlog (D4)', () => {
     expect(adminRpc).toHaveBeenCalledWith('renewal_sweep_backlog')
   })
   it('appends "· none pending" when nothing is pending', async () => {
-    adminRpc.mockResolvedValue({ data: [{ pending: 0, due_now: 0, oldest: null }], error: null })
+    answer({ data: [{ pending: 0, due_now: 0, oldest: null }], error: null }, QUEUE_OK)
     expect(sweep(await readCronHealth(fakeClient({ rows: [] }))).detail).toBe('Healthy · none pending')
   })
   it('appends "· backlog count unavailable" on an RPC error and still returns every row', async () => {
-    adminRpc.mockResolvedValue({ data: null, error: { message: 'boom' } })
+    answer({ data: null, error: { message: 'boom' } }, QUEUE_OK)
     const reports = await readCronHealth(fakeClient({ rows: [] }))
     expect(sweep(reports).detail).toBe('Healthy · backlog count unavailable')
     expect(reports.length).toBeGreaterThan(30)
+  })
+  it('an unreadable renewal count never holds an episode (informational backlog: it cannot cause the verdict)', async () => {
+    // FAILS IF the renewal row sets causeUnreadable: a recovered renewal sweep alert would be held open for as long as its count RPC errors
+    answer({ data: null, error: { message: 'boom' } }, QUEUE_OK)
+    expect(sweep(await readCronHealth(fakeClient({ rows: [] }))).causeUnreadable).toBe(false)
   })
   it('a throwing admin client does not fail the read', async () => {
     adminRpc.mockImplementation(() => { throw new Error('boom') })
@@ -175,10 +186,98 @@ describe('readCronHealth — renewal sweep backlog (D4)', () => {
     expect(r.verdict).toBe('stale')
     expect(r.detail).toMatch(/^No run in \d+h \(threshold \d+h\) · 3 scans pending sweep \(1 due tonight\)$/)
   })
-  it('every other row is unchanged and only ONE backlog RPC is made', async () => {
+  it('every other row is unchanged and each declared backlog is read exactly once', async () => {
     const reports = await readCronHealth(fakeClient({ rows: [] }))
-    const others = reports.filter((r) => r.cron.key !== renewalScanSweep.key)
-    expect(others.every((r) => !r.detail.includes('pending sweep') && !r.detail.includes('backlog'))).toBe(true)
-    expect(adminRpc).toHaveBeenCalledTimes(1)
+    const others = reports.filter((r) => r.cron.key !== renewalScanSweep.key && r.cron.key !== dtrFlagsDrain.key)
+    expect(others.every((r) => !r.detail.includes('pending sweep') && !r.detail.includes('backlog') && !r.detail.includes('queued'))).toBe(true)
+    expect(adminRpc.mock.calls.map((c) => c[0]).sort()).toEqual(['dtr_flags_queue_health', 'renewal_sweep_backlog'])
+  })
+})
+
+describe('readCronHealth — DTR flag queue (EW #70)', () => {
+  beforeEach(() => { adminRpc.mockReset(); answer(RENEWAL, QUEUE_OK) })
+  const drain = (reports: Awaited<ReturnType<typeof readCronHealth>>) => reports.find((r) => r.cron.key === dtrFlagsDrain.key)!
+  const minuteAgo = () => new Date(Date.now() - 60_000).toISOString()
+  // the drain's pg_cron runs ALL succeeded (the job returns normally even when a key errors every time)
+  const succeededRuns = () => [0, 1, 2].map((m) => ({ status: 'succeeded', start_time: new Date(Date.now() - (m + 1) * 60_000).toISOString(), end_time: new Date(Date.now() - (m + 1) * 60_000 + 500).toISOString(), return_message: '1' }))
+  const live = { meta: { present: true, active: true, schedule: '* * * * *' }, runs: succeededRuns() }
+
+  it('every run succeeded but a site-date errored 3 times in a row: the row is failing, with the code in the Detail (the reported bug)', async () => {
+    // FAILS IF the queue is not read into the verdict: the row stays green while a site-day keeps stale flags for as long as the error lasts
+    answer(RENEWAL, { data: [{ pending: 1, oldest: minuteAgo(), failing_keys: 1, first_sqlstate: 'P0001' }], error: null })
+    const r = drain(await readCronHealth(fakeClient({ rows: [], ...live })))
+    expect(r.verdict).toBe('failing')
+    expect(r.detail).toBe('1 site-day keeps failing the flag recompute (first error code P0001); its flags stay stale · 1 queued')
+  })
+  it('an old ticket with no failing key is failing too (the job stopped or the queue never drains)', async () => {
+    answer(RENEWAL, { data: [{ pending: 5, oldest: new Date(Date.now() - 3 * 3600_000).toISOString(), failing_keys: 0, first_sqlstate: null }], error: null })
+    const r = drain(await readCronHealth(fakeClient({ rows: [], ...live })))
+    expect(r.verdict).toBe('failing')
+    expect(r.detail).toMatch(/^the oldest queued flag recompute is more than 2 hours old; flags stay stale until the queue drains · 5 queued$/)
+  })
+  it('a busy but healthy queue stays ok with "· N queued"; once the key succeeds (failing_keys 0) the alert clears by itself', async () => {
+    answer(RENEWAL, { data: [{ pending: 7, oldest: minuteAgo(), failing_keys: 0, first_sqlstate: null }], error: null })
+    const r = drain(await readCronHealth(fakeClient({ rows: [], ...live })))
+    expect(r.verdict).toBe('ok')
+    expect(r.detail).toBe('Healthy · 7 queued')
+  })
+  it('an unreadable queue never raises an alert (fail-open, as for a run result)', async () => {
+    answer(RENEWAL, { data: null, error: { message: 'boom' } })
+    const r = drain(await readCronHealth(fakeClient({ rows: [], ...live })))
+    expect(r.verdict).toBe('ok')
+    expect(r.detail).toBe('Healthy · backlog count unavailable')
+    // ...but it is flagged unreadable, so the watchdog holds an open episode instead of reporting "recovered" (#82)
+    expect(r.causeUnreadable).toBe(true)
+  })
+  it('a missing queue function is not unreadable (rolled-back migration: no queue, so recovery may clear)', async () => {
+    answer(RENEWAL, { data: null, error: { code: 'PGRST202', message: 'x' } })
+    expect(drain(await readCronHealth(fakeClient({ rows: [], ...live }))).causeUnreadable).toBe(false)
+  })
+  it('a readable queue is not unreadable, and a row without a backlog never is', async () => {
+    const reports = await readCronHealth(fakeClient({ rows: [], ...live }))
+    expect(drain(reports).causeUnreadable).toBe(false)
+    expect(reports.find((r) => r.cron.key === processNotificationEmails.key)?.causeUnreadable).toBe(false)
+  })
+  it('an unscheduled job is still `missing` whatever the queue says (missing beats the stuck queue)', async () => {
+    answer(RENEWAL, { data: [{ pending: 1, oldest: minuteAgo(), failing_keys: 2, first_sqlstate: 'P0001' }], error: null })
+    const r = drain(await readCronHealth(fakeClient({ rows: [], meta: { present: false, active: false, schedule: null }, runs: succeededRuns() })))
+    expect(r.verdict).toBe('missing')
+  })
+})
+
+// Issue #82: a run result that cannot be read proves nothing, so it must be told apart from "no rows" and from a missing table.
+describe('readCronHealth — unreadable run results (#82)', () => {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+  const live = {
+    meta: { present: true, active: true, schedule: '0 1 * * *' },
+    runs: [{ status: 'succeeded', start_time: ago(60_000), end_time: ago(59_000), return_message: null }],
+  }
+  const job = (reports: Awaited<ReturnType<typeof readCronHealth>>) => reports.find((r) => r.cron.key === borrowedAutoReturn.key)!
+  // both run-result tables answer the same thing (chain methods all return the chain; awaiting it or maybeSingle() resolves)
+  const tables = (answer: { data: unknown; error: unknown } | 'throw') => adminFrom.mockImplementation(() => {
+    if (answer === 'throw') throw new Error('network abort')
+    const q: Record<string, unknown> = { maybeSingle: async () => answer, then: (res: (v: unknown) => unknown) => res(answer) }
+    for (const m of ['select', 'eq', 'gte', 'lte', 'gt', 'order', 'limit']) q[m] = () => q
+    return q
+  })
+  beforeEach(() => { adminRpc.mockReset(); adminFrom.mockReset(); answer(RENEWAL, QUEUE_OK) })
+
+  it('a read error is unreadable', async () => {
+    tables({ data: null, error: { code: '57014', message: 'timeout' } })
+    expect(job(await readCronHealth(fakeClient({ rows: [], ...live }))).causeUnreadable).toBe(true)
+  })
+  it('a throw is unreadable', async () => {
+    tables('throw')
+    expect(job(await readCronHealth(fakeClient({ rows: [], ...live }))).causeUnreadable).toBe(true)
+  })
+  it('a missing table (42P01 / PGRST205) is not unreadable', async () => {
+    tables({ data: null, error: { code: '42P01', message: 'x' } })
+    expect(job(await readCronHealth(fakeClient({ rows: [], ...live }))).causeUnreadable).toBe(false)
+    tables({ data: null, error: { code: 'PGRST205', message: 'x' } })
+    expect(job(await readCronHealth(fakeClient({ rows: [], ...live }))).causeUnreadable).toBe(false)
+  })
+  it('no rows is readable, not unreadable', async () => {
+    tables({ data: [], error: null })
+    expect(job(await readCronHealth(fakeClient({ rows: [], ...live }))).causeUnreadable).toBe(false)
   })
 })

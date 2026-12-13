@@ -53,7 +53,7 @@ vi.mock('@/lib/supabase/server', () => ({
         return { select: () => q }
       }
       return {
-        select: () => ({ eq: () => ({ maybeSingle: async () => { calls.push('probe'); return { data: s.existingRow ?? null } } }) }),
+        select: () => { const q = { eq: () => q, maybeSingle: async () => { calls.push('probe'); return { data: s.existingRow ?? null } } }; return q },
         insert: () => { calls.push('insert'); return Promise.resolve({ error: null }) },
       }
     },

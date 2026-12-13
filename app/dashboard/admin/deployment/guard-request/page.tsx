@@ -1,8 +1,8 @@
 // app/dashboard/admin/deployment/guard-request/page.tsx
 //
 // Server component. Reads URL params, fetches per-status pages in parallel,
-// computes SLA metrics, and hands a typed config + sections payload to
-// QueuePageShell via the GuardRequestClient wrapper. All filtering / sorting
+// computes SLA metrics, and hands the sections payload to the GuardRequestClient
+// list (one Panel per status, like the Accessibility lists). All filtering / sorting
 // state lives in the URL so navigation is shareable.
 //
 // Server component. Three URL-driven tabs share this route:
@@ -16,7 +16,7 @@
 // (*_page) resets on tab change.
 //
 // A failed section / metric read is never shown as zero: a section whose
-// read failed gets a LoadFailedAlert (and loadFailed on its shell section),
+// read failed gets a LoadFailedAlert (and loadFailed on its list section),
 // a failed metric tile is "unavailable".
 //
 // Search strategy: when `q` is present we swap the employees embed to
@@ -27,10 +27,9 @@
 
 import type { ReactNode } from 'react'
 import { redirect } from 'next/navigation'
-import { resolvePageDefaultRedirect } from '@/lib/queue-views/page-defaults'
 import { headers } from 'next/headers'
 import { requireAdmin } from '@/lib/auth'
-import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import { createClient } from '@/lib/supabase/server'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { tokenizeEmployeeSearch } from '@/lib/employee-search-tokens'
@@ -137,11 +136,12 @@ export default async function GuardRequestPage({
   // means every viewer here is an admin, so canEditSection is the right
   // narrowing (no non-admin pass-through case to preserve). Mirrors
   // guard-movement/tracker/page.tsx.
-  const canEdit = canEditSection(await getAdminAccess(), 'deployment')
+  const access = await getAdminAccess()
+  const canEdit = canEditSection(access, 'deployment')
+  // The guard's name links to the HR profile only for a viewer who can open it (a deployment-only admin would just bounce).
+  const canViewEmployees = canViewSection(access, 'human-resources')
 
   const sp = await searchParams
-  const __defaultQuery = await resolvePageDefaultRedirect('guard-request', sp as Record<string, string | string[] | undefined>)
-  if (__defaultQuery) redirect(`/dashboard/admin/deployment/guard-request?${__defaultQuery}`)
 
   // Tab routing — three views on the same route, differentiated by ?tab=.
   // Invalid values clamp to 'queue' (the default).
@@ -416,8 +416,6 @@ export default async function GuardRequestPage({
         attachment_count:   attachments,
         submitted_by_name:  submitterName,
         submitted_by_admin: submitterAdmin,
-        edited_by_name:     null,
-        edited_by_is_admin: false,
         approval_snapshot:  approvalSnapshotOf(r),
       } satisfies GuardRequestQueueRow
     })
@@ -456,6 +454,7 @@ export default async function GuardRequestPage({
         perPage={perPage}
         sortRaw={sp.sort ?? null}
         canEdit={canEdit}
+        canViewEmployees={canViewEmployees}
       />
     </div>,
   )

@@ -3,8 +3,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('server-only', () => ({}))
-vi.mock('./read', () => ({ readCronHealth: async () => [] }))
-vi.mock('./registry', () => ({ MONITORED_CRONS: [] }))
+const readCronHealth = vi.fn()
+vi.mock('./read', () => ({ readCronHealth: (...a: unknown[]) => readCronHealth(...a) }))
+// Mutable: empty for the escalation tests below, holds one job in the episode-hold tests.
+const MONITORED = vi.hoisted((): unknown[] => [])
+vi.mock('./registry', () => ({ MONITORED_CRONS: MONITORED }))
 vi.mock('./settings', () => ({ parseEscalationHours: () => 24, ESCALATION_HOURS_KEY: 'k', isSnoozedUntil: () => false }))
 vi.mock('./escalation', async (orig) => ({
   ...(await orig<typeof import('./escalation')>()),
@@ -42,6 +45,7 @@ import { runCronHealthWatchdog } from './watchdog'
 beforeEach(() => {
   vi.clearAllMocks()
   stampError = null
+  readCronHealth.mockResolvedValue([])
   rpc.mockResolvedValue({ data: null, error: MISSING_FN })
   notifyAdmins.mockResolvedValue({ inAppExpected: true, inAppRowId: 'row-1', emailSent: true })
 })
@@ -101,8 +105,9 @@ describe('runCronHealthWatchdog: escalation delivery before the stamp (#2208)', 
     expect(rpc).toHaveBeenCalledTimes(1)
     expect(stamp).toHaveBeenCalledTimes(1)
   })
-  it('group stamp function fails for another reason: counted as a failed stamp, no per-row fallback', async () => {
-    rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'permission denied' } })
+  // 42P01 / PGRST205 (a missing TABLE) must not count as the missing stamp FUNCTION: they would send the stamp to the non-atomic per-row fallback (PR #94 R1-B1).
+  it.each(['42501', '42P01', 'PGRST205'])('group stamp function fails for another reason (%s): counted as a failed stamp, no per-row fallback', async (code) => {
+    rpc.mockResolvedValue({ data: null, error: { code, message: 'stamp failed' } })
     const out = await runCronHealthWatchdog(sb)
     expect(out).toMatchObject({ escalated: 0, errors: ['escalation:job1'] })
     expect(stamp).not.toHaveBeenCalled()
@@ -112,5 +117,76 @@ describe('runCronHealthWatchdog: escalation delivery before the stamp (#2208)', 
     const out = await runCronHealthWatchdog(sb)
     expect(out).toMatchObject({ escalated: 0, errors: ['escalation:job1'] })
     expect(JSON.stringify(out)).not.toContain('secret detail')
+  })
+})
+
+// Issue #82: a reading that cannot be read must neither close an open episode nor open a new one.
+describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', () => {
+  const cron = {
+    key: 'job1', label: 'Job one',
+    alertStateKey: 'k.state', enabledKey: 'k.enabled', channelsKey: 'k.channels', audienceKey: 'k.audience',
+    snoozeUntilKey: 'k.snooze', lastAlertAtKey: 'k.lastAlertAt', lastFiredAtKey: 'k.lastFiredAt', firstSeenAtKey: 'k.firstSeen',
+  }
+  const report = (over: Record<string, unknown>) => ({
+    cron, verdict: 'ok', consecutiveFailures: 0, failStreak: 3, lastError: null, detail: '', partialFailure: null, causeUnreadable: false, ...over,
+  })
+  const stuck = report({ verdict: 'failing', partialFailure: { errors: 1, firstSqlstate: 'P0001' } })
+  const unreadable = report({ verdict: 'ok', causeUnreadable: true })
+
+  // An in-memory app_settings so the episode state really persists between passes.
+  const store = new Map<string, string>()
+  const statefulSb = {
+    rpc: (...a: unknown[]) => rpc(...a),
+    from: (t: string) => {
+      if (t !== 'app_settings') return (sb as unknown as { from: (t: string) => unknown }).from(t)
+      let keys: string[] = []
+      let eqKey: string | null = null
+      const q: Record<string, unknown> = {
+        select: () => q,
+        in: (_c: string, k: string[]) => { keys = k; return q },
+        eq: (_c: string, k: string) => { eqKey = k; return q },
+        maybeSingle: async () => ({ data: eqKey && store.has(eqKey) ? { value: store.get(eqKey) } : null }),
+        then: (res: (v: unknown) => unknown) => res({ data: keys.filter((k) => store.has(k)).map((k) => ({ key: k, value: store.get(k) })), error: null }),
+        upsert: async (rows: { key: string; value: string } | { key: string; value: string }[]) => {
+          for (const r of Array.isArray(rows) ? rows : [rows]) store.set(r.key, r.value)
+          return { error: null }
+        },
+      }
+      return q
+    },
+  } as never
+  const alertCalls = (kind: string) => notifyAdmins.mock.calls.filter((c) => (c[0] as { type: string }).type === kind).map((c) => c[0] as { title: string })
+
+  beforeEach(() => { store.clear(); MONITORED.length = 0; MONITORED.push(cron) })
+
+  it('fire, then an unreadable read, then a readable stuck read: one alert, no false "recovered", no second fire', async () => {
+    readCronHealth.mockResolvedValueOnce([stuck])
+    expect(await runCronHealthWatchdog(statefulSb)).toMatchObject({ fired: 1, cleared: 0 })
+    expect(store.get('k.state')).toBe('failing')
+
+    // the proving reading is unreadable this pass: nothing is sent and the episode stays open
+    readCronHealth.mockResolvedValueOnce([unreadable])
+    expect(await runCronHealthWatchdog(statefulSb)).toMatchObject({ fired: 0, cleared: 0 })
+    expect(store.get('k.state')).toBe('failing')
+    expect(alertCalls('cron.health_alert')).toHaveLength(1)
+
+    // readable and still stuck: the same episode, so no second alert
+    readCronHealth.mockResolvedValueOnce([stuck])
+    expect(await runCronHealthWatchdog(statefulSb)).toMatchObject({ fired: 0, cleared: 0 })
+    expect(alertCalls('cron.health_alert')).toHaveLength(1)
+  })
+
+  it('a held episode is still an active problem for the escalation pass (not skipped as recovered)', async () => {
+    store.set('k.state', 'failing')
+    readCronHealth.mockResolvedValueOnce([unreadable])
+    await runCronHealthWatchdog(statefulSb)
+    expect(alertCalls('cron.health_escalation')).toHaveLength(1)
+  })
+
+  it('a readable ok reading still clears the episode and sends "recovered"', async () => {
+    store.set('k.state', 'failing')
+    readCronHealth.mockResolvedValueOnce([report({ verdict: 'ok' })])
+    expect(await runCronHealthWatchdog(statefulSb)).toMatchObject({ fired: 0, cleared: 1 })
+    expect(store.get('k.state')).toBe('ok')
   })
 })

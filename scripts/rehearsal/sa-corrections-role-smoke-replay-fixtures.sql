@@ -18,6 +18,11 @@
 --   f105 SA-2 login     (sa)              primary login of employee e105        -> fixture (d)
 --   f106 admin C        (admin, inactive) a real INACTIVE admin-tier login           -> row 6b (forbidden)
 --   e106 SA-3 (no login)                                                        -> the settled-DMC SA
+--   f107 SA free login  (sa)              held by NO employee (one login, one employee: trg_employees_one_holder_per_account)
+--                                                                               -> linked to e106 INSIDE the 4a smoke's transaction, so row 7 can file as the settled SA's login;
+--                                                                                  the requests smoke links it to the target SA as its "linked login".
+--                                       It is deliberately not e106's primary login: with one e106 would become an eligible SA (the on-duty fixture relies on
+--                                       e104 / e105 being the only eligible ones), and it joins no employee, so no SA pick (sa_pick, v_other) can choose it.
 -- Periods: twin rows for every 1st/16th window May-Sep 2026 (as production). e106 has a SETTLED DMC for 2026-09-16..30.
 BEGIN;   -- atomic: a failed guard (or any failed statement) leaves NOTHING behind, even under plain psql -f
 DO $guard$
@@ -33,7 +38,8 @@ INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-00000000f103', 'smoke-admin-sa@example.test'),
   ('00000000-0000-0000-0000-00000000f104', 'smoke-sa-1@example.test'),
   ('00000000-0000-0000-0000-00000000f105', 'smoke-sa-2@example.test'),
-  ('00000000-0000-0000-0000-00000000f106', 'smoke-admin-c@example.test');
+  ('00000000-0000-0000-0000-00000000f106', 'smoke-admin-c@example.test'),
+  ('00000000-0000-0000-0000-00000000f107', 'smoke-sa-free@example.test');
 -- the new-user trigger created a pending profile for each; make them real
 UPDATE public.profiles SET status = 'active', roles = ARRAY['admin']                       WHERE id = '00000000-0000-0000-0000-00000000f101';
 UPDATE public.profiles SET status = 'active', roles = ARRAY['admin', 'department_manager'] WHERE id = '00000000-0000-0000-0000-00000000f102';
@@ -41,6 +47,7 @@ UPDATE public.profiles SET status = 'active', roles = ARRAY['admin', 'sa']      
 UPDATE public.profiles SET status = 'active', roles = ARRAY['sa']                          WHERE id = '00000000-0000-0000-0000-00000000f104';
 UPDATE public.profiles SET status = 'active', roles = ARRAY['sa']                          WHERE id = '00000000-0000-0000-0000-00000000f105';
 UPDATE public.profiles SET status = 'inactive', roles = ARRAY['admin']                     WHERE id = '00000000-0000-0000-0000-00000000f106';
+UPDATE public.profiles SET status = 'active', roles = ARRAY['sa']                          WHERE id = '00000000-0000-0000-0000-00000000f107';
 
 INSERT INTO public.employees (id, employee_type, user_id) VALUES
   ('00000000-0000-0000-0000-00000000e103', 'sa', '00000000-0000-0000-0000-00000000f103'),

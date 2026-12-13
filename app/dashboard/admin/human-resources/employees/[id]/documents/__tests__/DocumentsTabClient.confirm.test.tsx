@@ -183,7 +183,8 @@ describe('DocumentsTabClient delete confirmation', () => {
   })
 
   it('a successful View file after an unreachable rejected delete runs the refresh the delete owed', async () => {
-    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const tab = { closed: false, close: vi.fn(), location: { href: '' } }
+    const open = vi.spyOn(window, 'open').mockImplementation(() => tab as unknown as Window)
     ping.setReachable(false)
     deleteDocumentRecord.mockRejectedValueOnce(new Error('Failed to find Server Action'))
     render(<DocumentsTabClient employeeId="e1" today="2026-10-07" documentTypes={types as never} records={[{ ...rec('r1', 't1', 'P-111'), file_path: 'e1/a.pdf' }]} audit={[]} canEdit />)
@@ -196,7 +197,8 @@ describe('DocumentsTabClient delete confirmation', () => {
     ping.setReachable(true)
     getDocumentSignedUrl.mockResolvedValueOnce({ ok: true, data: { url: 'https://example.test/a.pdf' } })
     await clickWhenEnabled(() => screen.getByRole('button', { name: 'View file' }))
-    await waitFor(() => expect(open).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(tab.location.href).toBe('https://example.test/a.pdf'))
+    expect(open).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
     open.mockRestore()
   })

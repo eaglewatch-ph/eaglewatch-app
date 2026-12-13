@@ -55,6 +55,8 @@ vi.mock('@/lib/supabase/server', () => ({
     from: (table: string) => chain(table, () => { state.sessionDmcReads += 1; return state.sessionDmcDoc }),
   }),
 }))
+// The own-employee lookup (the viewer's own DTR cells) is irrelevant here and would read through the mocked service-role client.
+vi.mock('@/lib/dtr/own-record', () => ({ viewerOwnEmployeeIds: async () => [] }))
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     from: (table: string) => chain(table, (eqs, select) => {

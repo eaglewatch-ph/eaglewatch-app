@@ -115,6 +115,15 @@ export function runnerPolicyFindings(workflowsByFile) {
       else if (got !== group) out.push(`${file} job '${job}': routed through ${got}, expected ${group}`)
     }
   }
+  // The other direction: a routed job that no group lists is invisible to `ci:runner -- hosted all
+  // --requeue`, so in a managed-runner outage its queued runs stay stuck. A job listed under a
+  // DIFFERENT group is already reported above as "routed through X, expected Y".
+  const listedAnywhere = new Set(Object.values(RUNNER_GROUPS).flatMap((g) => g.jobs.map(({ file, job }) => `${file}#${job}`)))
+  for (const [key, group] of routedJobs) {
+    if (listedAnywhere.has(key)) continue
+    const [file, job] = key.split('#')
+    out.push(`${file} job '${job}': routed through ${group} but not listed — add { file: '${file}', job: '${job}' } to RUNNER_GROUPS.${group}.jobs in scripts/lib/runner-groups.mjs (else ci:runner --requeue skips it)`)
+  }
   for (const { file, job } of REQUIRED_HOSTED) {
     const j = docs.get(file)?.jobs?.[job]
     if (!j) { out.push(`${file} job '${job}': missing — REQUIRED_HOSTED names it`); continue }

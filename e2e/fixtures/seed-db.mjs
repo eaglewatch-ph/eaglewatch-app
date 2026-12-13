@@ -167,10 +167,6 @@ const APPLY_STORE_SFX = 'b7'
 const terrDetId = (suffix) => `e2e0de70-0000-4000-8000-0000000000${suffix}`
 const terrStoreId = (suffix) => `e2e05702-0000-4000-8000-0000000000${suffix}`
 
-// Fixed id for the persistent PENDING guard request that keeps the Sprint 10
-// swipe-to-act Guard Requests smoke gate populated (see section 5c below).
-const SWIPE_FIXTURE_REQUEST_ID = 'e2e0a402-0000-4000-8000-0000000000f1'
-
 // Fixed ids for the persistent published+required training module (section 7).
 // Both training dashboards fall back to an empty state until one exists.
 const TRAINING_MODULE_ID = 'e2e0a403-0000-4000-8000-000000000001'
@@ -530,33 +526,6 @@ async function main() {
     { detachment_id: DETACHMENT_ID, snapshot_date: snapshotDate, req_reg_gds: 1, on_duty_count: 1, gd_weekly_reduction: 0 },
     { detachment_id: NCR_DETACHMENT_ID, snapshot_date: snapshotDate, req_reg_gds: 4, on_duty_count: 1, gd_weekly_reduction: 0 },
   ], 'detachment_id,snapshot_date')
-
-  // 5c. A persistent PENDING guard request so the Sprint 10 swipe-to-act smoke
-  //     gate (e2e/sprint10/swipe-to-act.spec.ts) always finds at least one
-  //     mobile card on the Guard Requests queue, independent of the per-test
-  //     rows the guard-requests specs create + tear down. Fixed id → idempotent;
-  //     a non-pending status was avoided so it renders in the default queue view.
-  //     Safe against the dedicated specs: bulk-approve selects rows by explicit
-  //     id ("Select row <id>") and no spec asserts a total/empty-state count, so
-  //     an extra pending row is inert. start_date is relative-to-today.
-  //     created_at is refreshed on every run: the queue tab and its export only
-  //     list rows created in the last 30 days, and a long-lived stack would
-  //     otherwise keep the first-insert timestamp and age the row out. upsert()
-  //     now does this for every fixture row; the explicit value stays as the
-  //     documentation of why this row needs it.
-  const swipeReqTomorrow = new Date(nowPHT.getTime() + 24 * 3600 * 1000).toISOString().slice(0, 10)
-  await upsert('guard_requests', [
-    {
-      id: SWIPE_FIXTURE_REQUEST_ID,
-      request_type: 'vacation_leave', status: 'pending',
-      subject_guard_id: GUARD_ID, filing_supervisor_id: supervisorUserId,
-      detachment_id: DETACHMENT_ID,
-      start_date: swipeReqTomorrow, end_date: swipeReqTomorrow,
-      date_submitted: snapshotDate, reason: 'E2E swipe-gate fixture',
-      supervisor_recommendation: 'yes',
-      created_at: nowIso,
-    },
-  ], 'id')
 
   // 6. AWOL fixture for the awol-notices spec: an OPEN confirmed case at notice
   //    sequence 2 (the PR1 mirror trigger sets employees.awol_notice_sequence),

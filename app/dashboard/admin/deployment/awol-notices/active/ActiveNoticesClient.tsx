@@ -48,7 +48,7 @@ import { actionFailureText, failedText } from '@/lib/ui/failure-text'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
-import { openSignedUrl } from '@/lib/ui/new-tab-fallback'
+import { openPendingTab, openSignedUrl } from '@/lib/ui/new-tab-fallback'
 
 const PAGE_SIZE = 15
 
@@ -730,7 +730,9 @@ export default function ActiveNoticesClient({
 
   function openSigned(row: ActiveRow, get: () => Promise<string | null>, failure: string, noun: 'letter' | 'proof') {
     runRowAction(row.id, async () => {
-      openSignedUrl(await get(), failure, noun)
+      // The tab opens inside the click, before the signing call: after the await the click's user-activation may be spent and the tab dropped.
+      const tab = openPendingTab()
+      try { tab.show(await get(), failure, noun) } finally { tab.cancel() }
     })
   }
 

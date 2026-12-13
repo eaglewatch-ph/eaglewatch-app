@@ -127,6 +127,8 @@ interface Props {
   // Detachment IDs the viewer can request changes on (their SA assignments).
   // Empty for the admin tier (they use userIsAdminTier instead).
   saDetachmentIds?: string[]
+  // The viewer's own employee ids (canonical uuids, loaded by viewerOwnEmployeeIds; [] for the admin tier): the card hides the Create buttons the server refuses on their own record.
+  ownEmployeeIds?: string[]
   // Sound-offs filed today at stores the grid doesn't render (terminated /
   // no-IDOF) and a count of active stores hidden only for a missing IDOF.
   unmatchedSoundoffs?: UnmatchedSoundoff[]
@@ -189,7 +191,7 @@ function fmtDate(iso: string) {
   return new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', timeZone: 'Asia/Manila' })
 }
 
-export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, today, dateValue, isAdmin, userIsAdminTier, canEditMasterLists, userId, saDetachmentIds = [], unmatchedSoundoffs = [], hiddenActiveNoIdof = [], canEditGroups, scopeToggle, reusedPhotoIds }: Props) {
+export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, today, dateValue, isAdmin, userIsAdminTier, canEditMasterLists, userId, saDetachmentIds = [], ownEmployeeIds = [], unmatchedSoundoffs = [], hiddenActiveNoIdof = [], canEditGroups, scopeToggle, reusedPhotoIds }: Props) {
   const editableScope = useMemo(() => new Set(saDetachmentIds), [saDetachmentIds])
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null)
   // The admin tier can edit any detachment's shift times directly; everyone
@@ -364,7 +366,7 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
           // Without `viewer` the card permits every action and leaves the refusal to the server. editGuardSoundoffWithReason now also admits a
           // covering supervisor inside the cover window (batch C), so the card must be told who is looking: admin tier, or an SA / supervisor
           // at their OWN sites (saDetachmentIds = getSaActionableDetachmentIds — never coverage), or the row's own reporter.
-          viewer={{ userId, isAdmin: userIsAdminTier, saDetachmentIds }}
+          viewer={{ userId, isAdmin: userIsAdminTier, saDetachmentIds, ownEmployeeIds }}
         />
         </ReusedPhotoIdsProvider>
       )}

@@ -87,3 +87,4 @@ full record.
 - 2026-12-13 · #144 · Employee form: pickers that can't load say so, all accounts listed, red named delete (EWDS E6) · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1465 runs (469 high)
 - 2026-12-13 · #145 · No repeat texts or emails after a retry; sweep health test · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1466 runs (469 high)
 - 2026-12-13 · #146 · Wrong data on screen: six fixes (bulk errors, leading zeros, retry version, bad date, clash cap, portal period label) · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 3) · blocked · Codex 7d: 1469 runs (470 high)
+- 2026-12-13 · #147 · Roster import: the one-command import can accept a checked unfinished run, and gives the right next step · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1471 runs (472 high)

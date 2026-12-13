@@ -49,6 +49,17 @@
 //     brace-matches forward, then asserts the next non-whitespace character
 //     is the call's closing `)` (reporting a problem, not silence, if not).
 //
+//   * A cron declared through a same-file alias/wrapper of the definers
+//     (`const def = definePgCron; export const x = def({...})`) or as a
+//     literal annotated `: PgCronCron` / `: MonitoredCron` never matched the
+//     two head patterns, so it was absent from `entries` and the "is it in
+//     MONITORED_CRONS" check never saw it. FIXED: `resolveDefiners` resolves
+//     aliases/wrappers to a fixpoint, the literal head accepts every cron
+//     annotation, `findUnrecognisedCronConsts` fails CLOSED on any top-level
+//     const holding both `key:` and `schedule:` that no parser attempted, and
+//     `analyzeRegistry` also checks the reverse direction (every
+//     MONITORED_CRONS member maps to a parsed cron).
+//
 // One trap was left alone because it already fails LOUD, not silently:
 // `KEY_RE`/`SCHEDULE_RE` only accept single-quoted strings — a double-quoted
 // or backtick key/schedule simply fails to parse, which surfaces as an
@@ -69,12 +80,21 @@
 // affect nesting depth) but otherwise grep-grade — no TS parser, no new
 // dependency.
 
-/** `export const foo = define(Heartbeat|Pg)Cron({` — only the HEAD; the
- *  matching `{...}` is found by brace-matching from here, not by regex. */
-export const CALL_HEAD_RE = /export const (\w+) = define(Heartbeat|Pg)Cron\(\{/g
+/** The two canonical definers and the mode each produces. Same-file aliases
+ *  and wrappers are resolved on top of these (see `resolveDefiners`). */
+export const BASE_DEFINERS = { defineHeartbeatCron: 'heartbeat', definePgCron: 'pg_cron' }
 
-/** `export const foo: HeartbeatCron = {` — only the HEAD; see CALL_HEAD_RE. */
-export const LITERAL_HEAD_RE = /export const (\w+): HeartbeatCron = \{/g
+/** `export const foo = <definer>(` — only the HEAD, for any definer name in
+ *  `names` (the canonical two plus resolved aliases/wrappers). The `(` that
+ *  follows is the call's; the config `{...}` is found by brace-matching. */
+export function buildCallHeadRe(names) {
+  const alt = [...names].map((n) => n.replace(/[$]/g, '\\$')).join('|')
+  return new RegExp(`^(?:export\\s+)?const\\s+(\\w+)(?:\\s*:\\s*[\\w<>\\[\\]| ]+?)?\\s*=\\s*(${alt})\\s*\\(`, 'gm')
+}
+
+/** `export const foo: HeartbeatCron = {` (also `PgCronCron` / `MonitoredCron`)
+ *  — only the HEAD; the matching `{...}` is found by brace-matching. */
+export const LITERAL_HEAD_RE = /^(?:export\s+)?const\s+(\w+)\s*:\s*(HeartbeatCron|PgCronCron|MonitoredCron)\s*=\s*\{/gm
 
 /** `MONITORED_CRONS: MonitoredCron[] = [` — only the HEAD; the matching
  *  `[...]` is found by bracket-matching from here. */
@@ -153,48 +173,131 @@ function parseKeySchedule(body) {
   }
 }
 
-/** Parse every `defineHeartbeatCron` / `definePgCron` call in `src`.
+/** Column-0 declaration/comment starts: the span of a top-level const runs
+ *  from its own line to the next line matching this. */
+const TOP_LEVEL_START_RE = /^(?:export\s|const\s|let\s|var\s|function\s|async\s+function\s|type\s|interface\s|import\s|\/\*|\/\/)/
+
+/** Slice of `src` covering the top-level function/const named `name` (up to
+ *  the next column-0 declaration or comment), or '' when not found. */
+function topLevelSpan(src, name) {
+  const lines = src.split('\n')
+  const head = new RegExp(`^(?:export\\s+)?(?:async\\s+)?(?:const|function)\\s+${name}\\b`)
+  const start = lines.findIndex((l) => head.test(l))
+  if (start === -1) return ''
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    if (TOP_LEVEL_START_RE.test(lines[i])) { end = i; break }
+  }
+  return lines.slice(start, end).join('\n')
+}
+
+/** Resolve the names that behave like `defineHeartbeatCron` / `definePgCron`
+ *  in this file, to a fixpoint:
+ *    - an alias   `const def = definePgCron`            (not a call)
+ *    - a wrapper  `function mk(..) { return definePgCron({..}) }` or
+ *                 `const mk = (..) => definePgCron({..})`
+ *  Returns Map<name, mode> including the two canonical definers. */
+export function resolveDefiners(src) {
+  const definers = new Map(Object.entries(BASE_DEFINERS))
+  const declRe = /^(?:export\s+)?(?:async\s+)?(?:(?:const|let)\s+(\w+)|function\s+(\w+))/gm
+  const names = []
+  for (let m; (m = declRe.exec(src)); ) names.push(m[1] ?? m[2])
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const name of names) {
+      if (definers.has(name)) continue
+      const span = topLevelSpan(src, name)
+      if (!span) continue
+      // Alias: `const name = <definer>` with no call parenthesis.
+      const alias = new RegExp(`^(?:export\\s+)?(?:const|let)\\s+${name}\\s*(?::[^=]+)?=\\s*(\\w+)\\s*(?:;|$)`, 'm').exec(span)
+      if (alias && definers.has(alias[1])) {
+        definers.set(name, definers.get(alias[1]))
+        changed = true
+        continue
+      }
+      // Wrapper: its own span calls a known definer. The `{ key..}` of a
+      // `const x = definePgCron({..})` registry entry is NOT a wrapper, so a
+      // span only counts when `name` is a function / arrow function.
+      const isFn = new RegExp(`^(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b`, 'm').test(span)
+        || new RegExp(`^(?:export\\s+)?const\\s+${name}\\s*(?::[^=]+)?=\\s*(?:async\\s*)?(?:\\([^)]*\\)|\\w+)\\s*(?::[^=]+)?=>`, 'm').test(span)
+      if (!isFn) continue
+      for (const [d, mode] of [...definers]) {
+        if (new RegExp(`\\b${d}\\s*\\(`).test(span)) {
+          definers.set(name, mode)
+          changed = true
+          break
+        }
+      }
+    }
+  }
+  return definers
+}
+
+/** Parse every call of `defineHeartbeatCron` / `definePgCron` — or of a
+ *  same-file alias/wrapper of them (`resolveDefiners`) — in `src`.
  *  Pure: takes registry.ts source text, returns entries + problems — no
- *  filesystem, no vercel.json.
+ *  filesystem, no vercel.json. `attempted` lists every const a parser tried
+ *  (parsed or reported), for the unrecognised-const backstop in
+ *  `analyzeRegistry`.
  *
  *  Finds each call's HEAD by regex, then brace-matches forward from the
  *  opening `{` to find the true end of the config object — this is what
  *  makes it correct on a nested object/call value where a naive lazy regex
- *  would truncate (see the header docblock). */
+ *  would truncate (see the header docblock). A wrapper called with plain
+ *  arguments (`mk('foo')`) has no `{` config: key/schedule are read from the
+ *  call's arguments, then from the wrapper's own body. */
 export function parseCronCalls(src) {
   const entries = []
   const problems = []
-  // Fresh RegExp per call: CALL_HEAD_RE is /g and stateful (lastIndex), and
-  // this module's exports are shared across every caller/test in the process.
-  const re = new RegExp(CALL_HEAD_RE.source, CALL_HEAD_RE.flags)
+  const attempted = []
+  const definers = resolveDefiners(src)
+  const re = buildCallHeadRe(definers.keys())
   for (let m; (m = re.exec(src)); ) {
-    const [, constName, kind] = m
-    const open = m.index + m[0].length - 1 // index of the `{`
-    const close = matchingBrace(src, open)
-    if (close === -1 || !nextNonSpaceIsCloseParen(src, close + 1)) {
+    const [, constName, definer] = m
+    const mode = definers.get(definer)
+    attempted.push(constName)
+    const parenOpen = m.index + m[0].length - 1 // index of the `(`
+    const braceAt = /^\s*\{/.exec(src.slice(parenOpen + 1))
+    let body
+    if (braceAt) {
+      const open = parenOpen + 1 + braceAt[0].length - 1
+      const close = matchingBrace(src, open)
+      if (close === -1 || !nextNonSpaceIsCloseParen(src, close + 1)) {
+        problems.push(`registry.ts: could not find a balanced {...}) for const ${constName} — unbalanced braces`)
+        continue
+      }
+      body = src.slice(open + 1, close)
+      // A wrapper's config may hold only some fields; the rest live in its body.
+      if (!BASE_DEFINERS[definer]) body += '\n' + topLevelSpan(src, definer)
+    } else if (BASE_DEFINERS[definer]) {
       problems.push(`registry.ts: could not find a balanced {...}) for const ${constName} — unbalanced braces`)
       continue
+    } else {
+      const callEnd = src.indexOf(')', parenOpen)
+      body = (callEnd === -1 ? '' : src.slice(parenOpen + 1, callEnd)) + '\n' + topLevelSpan(src, definer)
     }
-    const body = src.slice(open + 1, close)
     const { key, schedule } = parseKeySchedule(body)
     if (!key || !schedule) {
       problems.push(`registry.ts: could not parse key/schedule for const ${constName}`)
       continue
     }
-    entries.push({ constName, mode: kind === 'Pg' ? 'pg_cron' : 'heartbeat', key, schedule })
+    entries.push({ constName, mode, key, schedule })
   }
-  return { entries, problems }
+  return { entries, problems, attempted }
 }
 
-/** Parse every hand-written `: HeartbeatCron = { ... }` literal in `src`.
- *  Brace-matches forward from the opening `{` (see the header docblock) so
- *  the closing brace's indentation is irrelevant. */
+/** Parse every hand-written `: HeartbeatCron = { ... }` literal in `src`
+ *  (also annotated `PgCronCron` / `MonitoredCron`). Brace-matches forward
+ *  from the opening `{` (see the header docblock) so the closing brace's
+ *  indentation is irrelevant. */
 export function parseHandWrittenLiterals(src) {
   const entries = []
   const problems = []
+  const attempted = []
   const re = new RegExp(LITERAL_HEAD_RE.source, LITERAL_HEAD_RE.flags)
   for (let m; (m = re.exec(src)); ) {
-    const [, constName] = m
+    const [, constName, annotation] = m
+    attempted.push(constName)
     const open = m.index + m[0].length - 1 // index of the `{`
     const close = matchingBrace(src, open)
     if (close === -1) {
@@ -207,9 +310,45 @@ export function parseHandWrittenLiterals(src) {
       problems.push(`registry.ts: could not parse key/schedule for hand-written const ${constName}`)
       continue
     }
-    entries.push({ constName, mode: 'heartbeat', key, schedule })
+    let mode = annotation === 'PgCronCron' ? 'pg_cron' : 'heartbeat'
+    if (annotation === 'MonitoredCron') {
+      const declared = /\bmode:\s*'(heartbeat|pg_cron)'/.exec(body)?.[1]
+      if (!declared) {
+        problems.push(`registry.ts: could not parse mode for hand-written const ${constName}`)
+        continue
+      }
+      mode = declared
+    }
+    entries.push({ constName, mode, key, schedule })
   }
-  return { entries, problems }
+  return { entries, problems, attempted }
+}
+
+/** Fail-CLOSED backstop: every top-level const whose text holds both a
+ *  `key:` and a `schedule:` field but that NO parser above attempted. A cron
+ *  declared in a shape the parsers don't know (a `satisfies` literal, a
+ *  factory in another file, ...) would otherwise vanish from `entries` and
+ *  never reach the MONITORED_CRONS membership check. */
+export function findUnrecognisedCronConsts(src, attempted) {
+  const seen = new Set(attempted)
+  const problems = []
+  const lines = src.split('\n')
+  const head = /^(?:export\s+)?(?:const|let|var)\s+(\w+)/
+  for (let i = 0; i < lines.length; i++) {
+    const m = head.exec(lines[i])
+    if (!m) continue
+    let end = lines.length
+    for (let j = i + 1; j < lines.length; j++) {
+      if (TOP_LEVEL_START_RE.test(lines[j])) { end = j; break }
+    }
+    const span = lines.slice(i, end).join('\n')
+    if (/\bkey\s*:/.test(span) && /\bschedule\s*:/.test(span) && !seen.has(m[1])) {
+      problems.push(
+        `registry.ts: const ${m[1]} holds both 'key:' and 'schedule:' but no cron parser recognised it — it would be silently unmonitored. Declare it with defineHeartbeatCron/definePgCron (or a ': HeartbeatCron' / ': PgCronCron' literal), or teach the guard this shape`,
+      )
+    }
+  }
+  return problems
 }
 
 /** Parse the `MONITORED_CRONS` array into a Set of member identifiers.
@@ -255,10 +394,11 @@ export function matchVercelCronPath(cronPath) {
 export function analyzeRegistry(registrySrc) {
   const problems = []
 
-  const { entries: callEntries, problems: callProblems } = parseCronCalls(registrySrc)
-  const { entries: literalEntries, problems: literalProblems } = parseHandWrittenLiterals(registrySrc)
+  const { entries: callEntries, problems: callProblems, attempted: callAttempted } = parseCronCalls(registrySrc)
+  const { entries: literalEntries, problems: literalProblems, attempted: literalAttempted } = parseHandWrittenLiterals(registrySrc)
   const entries = [...callEntries, ...literalEntries]
   problems.push(...callProblems, ...literalProblems)
+  problems.push(...findUnrecognisedCronConsts(registrySrc, [...callAttempted, ...literalAttempted]))
 
   // The one thing standing between this guard and total silence: if every
   // parser above stops matching (a registry.ts rewrite changes the shape),
@@ -275,6 +415,16 @@ export function analyzeRegistry(registrySrc) {
       if (!listed.has(e.constName)) {
         problems.push(
           `registry.ts: const ${e.constName} ('${e.key}') is defined but NOT in MONITORED_CRONS — it is silently unmonitored`,
+        )
+      }
+    }
+    // Reverse direction: a member that maps to no cron the parsers saw (a
+    // typo, a stale name, or a shape the guard does not recognise).
+    const known = new Set([...callAttempted, ...literalAttempted])
+    for (const name of listed) {
+      if (!known.has(name)) {
+        problems.push(
+          `registry.ts: MONITORED_CRONS lists '${name}' but no cron const named ${name} was parsed from this file — a stale/misspelled name or a shape the guard does not recognise`,
         )
       }
     }

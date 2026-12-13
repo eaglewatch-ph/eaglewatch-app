@@ -41,7 +41,9 @@
 
 import { describe, it, expect } from 'vitest'
 import {
-  CALL_HEAD_RE,
+  buildCallHeadRe,
+  resolveDefiners,
+  findUnrecognisedCronConsts,
   LITERAL_HEAD_RE,
   MONITORED_ARRAY_HEAD_RE,
   KEY_RE,
@@ -427,12 +429,145 @@ describe('crossCheck', () => {
 })
 
 describe('regex source sanity (documents the shapes above operate on)', () => {
-  it('CALL_HEAD_RE / LITERAL_HEAD_RE / MONITORED_ARRAY_HEAD_RE are the exact patterns this test pins', () => {
+  it('buildCallHeadRe / LITERAL_HEAD_RE / MONITORED_ARRAY_HEAD_RE are the exact patterns this test pins', () => {
     // If any of these ever change, the tests above are testing stale
     // behaviour — this is a tripwire, not a real assertion about semantics.
-    expect(CALL_HEAD_RE.source).toContain('define(Heartbeat|Pg)Cron')
-    expect(LITERAL_HEAD_RE.source).toContain(': HeartbeatCron')
+    expect(buildCallHeadRe(['defineHeartbeatCron', 'definePgCron']).source).toContain('defineHeartbeatCron|definePgCron')
+    expect(LITERAL_HEAD_RE.source).toContain('HeartbeatCron|PgCronCron|MonitoredCron')
     expect(MONITORED_ARRAY_HEAD_RE.source).toContain('MONITORED_CRONS')
     expect(VERCEL_CRON_PATH_RE.source).toBe('^\\/api\\/cron\\/([^/]+)$')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Fail-open shapes: a cron declared through a same-file alias/wrapper or an
+// annotated literal other than `: HeartbeatCron` used to be dropped from the
+// parse, so the "is it in MONITORED_CRONS" check never saw it and lint:crons
+// printed OK for an unmonitored job.
+// ---------------------------------------------------------------------------
+describe('same-file aliases and wrappers of the definers', () => {
+  const cfg = (k: string) => `{ key: '${k}', label: 'L', schedule: '0 * * * *' }`
+
+  it('an alias of definePgCron is parsed, so an unlisted alias-declared cron is flagged', () => {
+    // Catches: `const def = definePgCron; export const x = def({...})` vanishing
+    // from entries, leaving x silently out of MONITORED_CRONS with a green guard.
+    const src = `
+const def = definePgCron
+export const x = def(${cfg('x')})
+export const MONITORED_CRONS: MonitoredCron[] = [
+]`
+    const { problems } = analyzeRegistry(src)
+    expect(problems).toContain(`registry.ts: const x ('x') is defined but NOT in MONITORED_CRONS — it is silently unmonitored`)
+    expect(parseCronCalls(src).entries).toEqual([{ constName: 'x', mode: 'pg_cron', key: 'x', schedule: '0 * * * *' }])
+  })
+
+  it('aliases of aliases resolve to a fixpoint (order independent)', () => {
+    const src = `
+const second = first
+const first = defineHeartbeatCron
+export const y = second(${cfg('y')})`
+    expect(resolveDefiners(src).get('second')).toBe('heartbeat')
+    expect(parseCronCalls(src).entries.map((e) => e.constName)).toEqual(['y'])
+  })
+
+  it('a function wrapper that returns definePgCron(...) is a definer', () => {
+    // Catches: a wrapper-declared cron being dropped from entries (green guard,
+    // unmonitored job). The schedule lives in the wrapper body, the key in the call.
+    const src = `
+function mk(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '0 * * * *' })
+}
+export const z = mk({ key: 'z' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'z', mode: 'pg_cron', key: 'z', schedule: '0 * * * *' }])
+  })
+
+  it('a wrapper call whose key is not a literal is reported loudly, never dropped', () => {
+    const src = `
+function mk(key: string) {
+  return definePgCron({ key, label: 'L', schedule: '0 * * * *' })
+}
+export const z = mk('z')`
+    expect(parseCronCalls(src).problems).toEqual(['registry.ts: could not parse key/schedule for const z'])
+  })
+
+  it('an arrow-function wrapper taking a config object is a definer too', () => {
+    const src = `
+const mk = (cfg: Input) => defineHeartbeatCron({ ...cfg, defaultStaleHours: 2 })
+export const w = mk(${cfg('w')})`
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'w', mode: 'heartbeat', key: 'w', schedule: '0 * * * *' }])
+  })
+
+  it('a registry entry that merely calls a definer is not mistaken for a wrapper', () => {
+    const src = `export const a = defineHeartbeatCron(${cfg('a')})\nexport const b = a`
+    expect([...resolveDefiners(src).keys()].sort()).toEqual(['defineHeartbeatCron', 'definePgCron'])
+  })
+})
+
+describe('annotated hand-written literals', () => {
+  it('parses a `: PgCronCron = {` literal as pg_cron (used to vanish: only `: HeartbeatCron` matched)', () => {
+    const src = `export const p: PgCronCron = {\n  key: 'p',\n  schedule: '5 * * * *',\n}`
+    expect(parseHandWrittenLiterals(src).entries).toEqual([{ constName: 'p', mode: 'pg_cron', key: 'p', schedule: '5 * * * *' }])
+  })
+
+  it('parses a `: MonitoredCron = {` literal using its declared mode, and reports a missing mode', () => {
+    const ok = `export const m: MonitoredCron = { key: 'm', schedule: '5 * * * *', mode: 'heartbeat' }`
+    expect(parseHandWrittenLiterals(ok).entries).toEqual([{ constName: 'm', mode: 'heartbeat', key: 'm', schedule: '5 * * * *' }])
+    const bad = `export const m: MonitoredCron = { key: 'm', schedule: '5 * * * *' }`
+    expect(parseHandWrittenLiterals(bad).problems).toEqual(['registry.ts: could not parse mode for hand-written const m'])
+  })
+
+  it('an unlisted `: PgCronCron` literal is flagged by analyzeRegistry', () => {
+    const src = `
+export const p: PgCronCron = { key: 'p', schedule: '5 * * * *' }
+export const MONITORED_CRONS: MonitoredCron[] = [
+]`
+    expect(analyzeRegistry(src).problems).toContain(
+      `registry.ts: const p ('p') is defined but NOT in MONITORED_CRONS — it is silently unmonitored`,
+    )
+  })
+})
+
+describe('fail-closed backstop and reverse membership check', () => {
+  it('flags a top-level const holding key: and schedule: that no parser recognised', () => {
+    // Catches: a shape the parsers do not know (`satisfies`) being invisible.
+    const src = `
+export const odd = { key: 'odd', schedule: '0 * * * *' } satisfies HeartbeatCron
+export const MONITORED_CRONS: MonitoredCron[] = [
+  odd,
+]`
+    const { problems } = analyzeRegistry(src)
+    expect(problems.some((p) => p.includes('const odd holds both') && p.includes('no cron parser recognised'))).toBe(true)
+  })
+
+  it('does not double-report a const a parser already attempted and reported', () => {
+    const src = `export const foo = defineHeartbeatCron({ key: "foo", schedule: '0 * * * *' })`
+    expect(findUnrecognisedCronConsts(src, ['foo'])).toEqual([])
+  })
+
+  it('ignores consts that have only one of key:/schedule:, and comments mentioning them', () => {
+    const src = `
+// a doc comment: key: 'x', schedule: 'y'
+export const other = { key: 'k' }
+export const third = { schedule: 's' }`
+    expect(findUnrecognisedCronConsts(src, [])).toEqual([])
+  })
+
+  it('flags a MONITORED_CRONS member that is not a defined cron (stale or misspelled)', () => {
+    // Catches: a typo/stale name in the array passing the guard because only
+    // defined -> listed was ever checked.
+    const src = `
+export const real = defineHeartbeatCron({ key: 'real', schedule: '0 * * * *' })
+export const MONITORED_CRONS: MonitoredCron[] = [
+  real,
+  ghost,
+]`
+    const { problems } = analyzeRegistry(src)
+    expect(problems).toEqual([
+      `registry.ts: MONITORED_CRONS lists 'ghost' but no cron const named ghost was parsed from this file — a stale/misspelled name or a shape the guard does not recognise`,
+    ])
   })
 })

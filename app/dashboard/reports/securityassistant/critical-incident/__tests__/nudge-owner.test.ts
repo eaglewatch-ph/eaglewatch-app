@@ -2,10 +2,14 @@
 // service-role client. Each case names the production failure it would catch:
 //   - non-admin       → an SA / supervisor could email the case owner on an admin's behalf
 //   - resolved        → a closed case keeps pinging its owner
-//   - cooldown        → one click-happy admin floods the same owner with reminders
+//   - cooldown        → one click-happy admin (or two at once) floods the same owner with reminders; the database step is the authority
 //   - owner → filer   → the reminder goes to the wrong person (or to the filer while an owner exists)
+//   - audience edited → a registry audience swaps the recipient, so the log names someone who never got the reminder
+//   - commit refused  → a "sent" confirmation (or an email) for a reminder that was never committed
 //   - nobody to nudge → a "sent" confirmation for a reminder nobody received
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+const NOW = new Date('2027-01-15T04:00:00.000Z')
 
 type Row = Record<string, unknown>
 const h = vi.hoisted(() => ({
@@ -15,9 +19,13 @@ const h = vi.hoisted(() => ({
   metaEnabled: true,
   incident: null as Row | null,
   profiles: {} as Record<string, Row>,
-  lastNudge: null as Row | null,
-  inserts: [] as { table: string; rows: unknown }[],
+  channels: ['in_app'] as string[],
+  dispatch: { mode: 'legacy' } as Row,
+  rpcOutcome: 'won' as string,
+  rpcError: null as Row | null,
+  rpcCalls: [] as { fn: string; args: Row }[],
   adminReads: 0,
+  sendEmail: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({
@@ -37,10 +45,10 @@ vi.mock('@/lib/audit-log', () => ({
   AUDIT_ACTIONS: { critical_incident: { nudge: 'critical_incident.nudge' } },
 }))
 vi.mock('@/lib/notifications/registry', () => ({
-  getNotificationMeta: async () => ({ enabled: h.metaEnabled, channels: ['in_app'] }),
+  getNotificationMeta: async () => ({ enabled: h.metaEnabled, channels: h.channels }),
 }))
-vi.mock('@/lib/notifications/dispatch', () => ({ resolveDispatch: async () => ({ mode: 'legacy' }) }))
-vi.mock('@/lib/notifications/email', () => ({ sendEmail: vi.fn() }))
+vi.mock('@/lib/notifications/dispatch', () => ({ resolveDispatch: async () => h.dispatch }))
+vi.mock('@/lib/notifications/email', () => ({ sendEmail: h.sendEmail }))
 vi.mock('@/lib/notifications/email-log', () => ({ logEmailSend: vi.fn() }))
 vi.mock('@/lib/notifications/fanout-cap', () => ({ fanoutCapExceeded: () => false, logCappedBlast: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({
@@ -55,11 +63,14 @@ vi.mock('@/lib/supabase/admin', () => ({
         c.maybeSingle = async () => {
           if (table === 'sa_critical_incidents') return { data: h.incident, error: null }
           if (table === 'profiles') return { data: (eqId && h.profiles[eqId]) || null, error: null }
-          if (table === 'ci_owner_nudges') return { data: h.lastNudge, error: null }
           return { data: null, error: null }
         }
-        c.insert = async (rows: unknown) => { h.inserts.push({ table, rows }); return { error: null } }
         return c
+      },
+      rpc: async (fn: string, args: Row) => {
+        h.rpcCalls.push({ fn, args })
+        if (h.rpcError) return { data: null, error: h.rpcError }
+        return { data: [{ outcome: h.rpcOutcome, nudged_at: NOW.toISOString() }], error: null }
       },
     }
   },
@@ -67,8 +78,6 @@ vi.mock('@/lib/supabase/admin', () => ({
 
 import { nudgeCiOwner } from '../nudge-actions'
 
-const NOW = new Date('2027-01-15T04:00:00.000Z')
-const hoursAgo = (n: number) => new Date(NOW.getTime() - n * 3_600_000).toISOString()
 
 function incident(over: Row = {}): Row {
   return {
@@ -76,8 +85,7 @@ function incident(over: Row = {}): Row {
     assigned_to: 'owner-1', submitted_by: 'filer-1', detachments: { name: 'Demo Site' }, ...over,
   }
 }
-const notificationInserts = () => h.inserts.filter((i) => i.table === 'notifications')
-const logInserts = () => h.inserts.filter((i) => i.table === 'ci_owner_nudges')
+const commits = () => h.rpcCalls.filter((c) => c.fn === 'ci_commit_owner_nudge')
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -92,8 +100,12 @@ beforeEach(() => {
     'owner-1': { id: 'owner-1', status: 'active' },
     'filer-1': { id: 'filer-1', status: 'active' },
   }
-  h.lastNudge = null
-  h.inserts = []
+  h.channels = ['in_app']
+  h.dispatch = { mode: 'legacy' }
+  h.rpcOutcome = 'won'
+  h.rpcError = null
+  h.rpcCalls = []
+  h.sendEmail.mockClear()
   h.adminReads = 0
 })
 afterEach(() => { vi.useRealTimers() })
@@ -104,52 +116,76 @@ describe('nudgeCiOwner', () => {
     const res = await nudgeCiOwner('inc-1')
     expect(res).toEqual({ ok: false, error: 'Only an admin can nudge the owner of an incident.' })
     expect(h.adminReads).toBe(0)
-    expect(h.inserts).toEqual([])
+    expect(h.rpcCalls).toEqual([])
   })
 
-  it('refuses a resolved incident, with nothing sent or logged', async () => {
+  it('refuses a resolved incident, with nothing committed', async () => {
     h.incident = incident({ status: 'resolved' })
     const res = await nudgeCiOwner('inc-1')
     expect(res).toEqual({ ok: false, error: 'Only unresolved incidents can be nudged.' })
-    expect(h.inserts).toEqual([])
+    expect(h.rpcCalls).toEqual([])
   })
 
-  it('refuses a second nudge inside the 12 h cooldown, and allows one after it', async () => {
-    h.lastNudge = { nudged_at: hoursAgo(3) }
+  it('commits a nudge only through the database step, with the 12 h cooldown, and reports the cooldown refusal', async () => {
+    h.rpcOutcome = 'cooldown'
     const refused = await nudgeCiOwner('inc-1')
     expect(refused).toEqual({ ok: false, error: 'Already nudged in the last 12h.' })
-    expect(h.inserts).toEqual([])
+    expect(commits()).toHaveLength(1)
+    expect(commits()[0].args).toMatchObject({ p_incident_id: 'inc-1', p_cooldown_hours: 12, p_kind: 'critical_incident.nudge' })
 
-    h.lastNudge = { nudged_at: hoursAgo(13) }
+    h.rpcOutcome = 'won'
     const allowed = await nudgeCiOwner('inc-1')
     expect(allowed).toEqual({ ok: true, nudgedAt: NOW.toISOString() })
-    expect(notificationInserts()).toHaveLength(1)
   })
 
-  it('nudges the owner when there is one, and logs the nudge', async () => {
+  it('tells the admin to refresh when the case changed or resolved between the read and the commit', async () => {
+    h.rpcOutcome = 'changed'
+    expect(await nudgeCiOwner('inc-1')).toEqual({ ok: false, error: 'The owner of this incident changed just now. Refresh the page and nudge again.' })
+    h.rpcOutcome = 'resolved'
+    expect(await nudgeCiOwner('inc-1')).toEqual({ ok: false, error: 'Only unresolved incidents can be nudged.' })
+  })
+
+  it('reports a failed commit and sends no email for it', async () => {
+    h.channels = ['in_app', 'email']
+    h.rpcError = { message: 'boom' }
+    const res = await nudgeCiOwner('inc-1')
+    expect(res).toEqual({ ok: false, error: 'Could not send the nudge. Please try again.' })
+    expect(h.sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('nudges the owner when there is one, with the actor and incident in the payload', async () => {
     const res = await nudgeCiOwner('inc-1')
     expect(res.ok).toBe(true)
-    const rows = notificationInserts()[0].rows as Row[]
-    expect(rows.map((r) => r.recipient_id)).toEqual(['owner-1'])
-    expect(rows[0]).toMatchObject({ kind: 'critical_incident.nudge', payload: { ciId: 'inc-1', actor_full_name: 'Demo Admin' } })
-    expect(logInserts()[0].rows).toMatchObject({ critical_incident_id: 'inc-1', nudged_by: 'admin-1', recipient_id: 'owner-1' })
+    expect(commits()).toHaveLength(1)
+    expect(commits()[0].args).toMatchObject({
+      p_nudged_by: 'admin-1',
+      p_recipient_id: 'owner-1',
+      p_payload: { ciId: 'inc-1', actor_full_name: 'Demo Admin' },
+    })
   })
 
   it('falls back to the filer when nobody owns the incident', async () => {
     h.incident = incident({ assigned_to: null })
     const res = await nudgeCiOwner('inc-1')
     expect(res.ok).toBe(true)
-    expect((notificationInserts()[0].rows as Row[]).map((r) => r.recipient_id)).toEqual(['filer-1'])
-    expect(logInserts()[0].rows).toMatchObject({ recipient_id: 'filer-1' })
+    expect(commits()[0].args).toMatchObject({ p_recipient_id: 'filer-1' })
   })
 
-  it('says so when there is nobody active to nudge, and sends nothing', async () => {
+  it('targets only the intended owner even when the registry audience resolves to someone else', async () => {
+    h.dispatch = { mode: 'registry', recipientIds: ['someone-else', 'another-admin'] }
+    const res = await nudgeCiOwner('inc-1')
+    expect(res.ok).toBe(true)
+    expect(commits()).toHaveLength(1)
+    expect(commits()[0].args).toMatchObject({ p_recipient_id: 'owner-1' })
+  })
+
+  it('says so when there is nobody active to nudge, and commits nothing', async () => {
     h.incident = incident({ assigned_to: null })
     h.profiles['filer-1'] = { id: 'filer-1', status: 'inactive' }
     const res = await nudgeCiOwner('inc-1')
     expect(res.ok).toBe(false)
     expect(res.ok === false && res.error).toMatch(/nobody to nudge/i)
-    expect(h.inserts).toEqual([])
+    expect(h.rpcCalls).toEqual([])
   })
 
   it('tells the admin to reassign when the owner is no longer active, instead of the generic "nobody" text', async () => {
@@ -159,6 +195,6 @@ describe('nudgeCiOwner', () => {
       ok: false,
       error: 'The owner of this incident no longer has an active account. Reassign the case, then nudge the new owner.',
     })
-    expect(h.inserts).toEqual([])
+    expect(h.rpcCalls).toEqual([])
   })
 })

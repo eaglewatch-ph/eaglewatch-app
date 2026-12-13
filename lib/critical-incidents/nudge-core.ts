@@ -6,7 +6,7 @@ import { logEmailSend } from '@/lib/notifications/email-log'
 import { fanoutCapExceeded, logCappedBlast } from '@/lib/notifications/fanout-cap'
 import type { EmailContent } from '@/lib/notifications/templates'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
-import { canNudge, CI_NUDGE_THROTTLE_HOURS } from './nudge-throttle'
+import { CI_NUDGE_THROTTLE_HOURS } from './nudge-throttle'
 
 export const CI_NUDGE_KIND = 'critical_incident.nudge'
 export const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'
@@ -18,13 +18,21 @@ export type CiNudgeFacts = {
   site: string | null
 }
 
+/** What ci_commit_owner_nudge answers when it refuses (the case changed between our read and its lock, or a nudge landed first). */
+const COMMIT_REFUSALS: Record<string, string> = {
+  gone: 'Incident not found.',
+  resolved: 'Only unresolved incidents can be nudged.',
+  changed: 'The owner of this incident changed just now. Refresh the page and nudge again.',
+  cooldown: `Already nudged in the last ${CI_NUDGE_THROTTLE_HOURS}h.`,
+}
+
 export type CiNudgeCoreResult =
   | { ok: true; facts: CiNudgeFacts; recipientIds: string[] }
   | { ok: false; error: string }
 
-/** In-app side of one nudge: validate (visible, unresolved, someone active to nudge, cooldown), insert one `notifications` row per
- *  recipient, log to ci_owner_nudges. NO email. The recipient is the case owner (assigned_to), else the filer (submitted_by).
- *  `sb` is the service-role client; the caller has already gated the actor as an admin. */
+/** In-app side of one nudge: validate (visible, unresolved, someone active to nudge), then commit one `notifications` row for that
+ *  person and the ci_owner_nudges log row in one transaction (ci_commit_owner_nudge, which also enforces the cooldown). NO email.
+ *  The recipient is the case owner (assigned_to), else the filer (submitted_by). `sb` is the service-role client; the caller has already gated the actor as an admin. */
 export async function nudgeCiOwnerCore(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,
@@ -61,55 +69,40 @@ export async function nudgeCiOwnerCore(
     return { ok: false, error: 'There is nobody to nudge: this incident has no active owner, and no active person who filed it.' }
   }
 
-  const { data: last, error: lastErr } = await sb
-    .from('ci_owner_nudges')
-    .select('nudged_at')
-    .eq('critical_incident_id', args.incidentId)
-    .order('nudged_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  if (lastErr) {
-    console.error('[ci-nudge] cooldown read failed', { id: args.incidentId, error: lastErr })
-    return { ok: false, error: 'Could not check the nudge cooldown. Please try again.' }
-  }
-  if (!canNudge(last?.nudged_at ?? null, args.nowISO, CI_NUDGE_THROTTLE_HOURS)) {
-    return { ok: false, error: `Already nudged in the last ${CI_NUDGE_THROTTLE_HOURS}h.` }
-  }
-
+  // The registry is consulted for the on/off switch only. WHO is reminded is fixed here (the owner, else the filer): an audience edited in
+  // Notification Settings must never swap the person, or the log would name someone who never got the reminder.
   const d = await resolveDispatch('personal', CI_NUDGE_KIND, { assigneeUserId: recipientId }, 'critical-incident')
   if (d.mode === 'skip') return { ok: false, error: 'Owner nudges are currently turned off in Notification Settings.' }
-  const recipientIds = d.mode === 'registry' && d.recipientIds.length > 0 ? d.recipientIds : [recipientId]
 
   const site = (Array.isArray(inc.detachments) ? inc.detachments[0] : inc.detachments)?.name ?? null
-  const rows = recipientIds.map((rid: string) => ({
-    recipient_id: rid,
-    kind: CI_NUDGE_KIND,
-    payload: {
-      ciId: inc.id,
-      ref: inc.incident_ref ?? null,
-      type: inc.incident_type ?? null,
-      risk: inc.risk_category ?? null,
-      site,
-      actor_user_id: args.actorUserId,
-      actor_full_name: args.actorName,
-    },
-  }))
-  const { error: insErr } = await sb.from('notifications').insert(rows)
-  if (insErr) {
-    console.error('[ci-nudge] notification insert failed', { id: args.incidentId, error: insErr })
+  const payload = {
+    ciId: inc.id,
+    ref: inc.incident_ref ?? null,
+    type: inc.incident_type ?? null,
+    risk: inc.risk_category ?? null,
+    site,
+    actor_user_id: args.actorUserId,
+    actor_full_name: args.actorName,
+  }
+  // One database step decides and commits the nudge: it locks the incident, re-checks it (still unresolved, same owner, outside the
+  // cooldown) and writes the notification and the log row together. Concurrent admins are serialized there, and a failed commit sends
+  // nothing, so the caller emails only after a 'won' outcome.
+  const { data: committed, error: commitErr } = await sb.rpc('ci_commit_owner_nudge', {
+    p_incident_id: inc.id,
+    p_nudged_by: args.actorUserId,
+    p_recipient_id: recipientId,
+    p_cooldown_hours: CI_NUDGE_THROTTLE_HOURS,
+    p_kind: CI_NUDGE_KIND,
+    p_payload: payload,
+  })
+  if (commitErr) {
+    console.error('[ci-nudge] commit failed', { id: args.incidentId, error: commitErr })
     return { ok: false, error: 'Could not send the nudge. Please try again.' }
   }
+  const outcome: string | undefined = (Array.isArray(committed) ? committed[0] : committed)?.outcome
+  if (outcome !== 'won') return { ok: false, error: COMMIT_REFUSALS[outcome ?? ''] ?? 'Could not send the nudge. Please try again.' }
 
-  // The reminder is already out, so a failed log write is reported, not returned as a failure: the cooldown just will not hold for this one.
-  const { error: logErr } = await sb.from('ci_owner_nudges').insert({
-    critical_incident_id: inc.id,
-    nudged_by: args.actorUserId,
-    recipient_id: recipientId,
-    nudged_at: args.nowISO,
-  })
-  if (logErr) console.error('[ci-nudge] nudge log insert failed', { id: args.incidentId, error: logErr })
-
-  return { ok: true, facts: { incidentId: inc.id, ref: inc.incident_ref ?? null, type: inc.incident_type ?? null, site }, recipientIds }
+  return { ok: true, facts: { incidentId: inc.id, ref: inc.incident_ref ?? null, type: inc.incident_type ?? null, site }, recipientIds: [recipientId] }
 }
 
 /** Email each recipient (profiles + channel_email prefs; skip no-address / opted-out). Best-effort: swallows every error so a mail

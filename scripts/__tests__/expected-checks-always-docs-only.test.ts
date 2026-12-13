@@ -759,7 +759,7 @@ describe('REAL REPO — registrations and workflows agree', () => {
 
   it('tsc and every lint step are lints-leg-only; Run unit tests is Vitest-legs-only; every step after decide keeps the decide gate', () => {
     const steps = stepBlocks(jobBlock('unit'))
-    const names = ['tsc --noEmit', 'react-hooks lint', 'datetime-join lint', 'native-confirm guard', 'bare-act guard', 'use-server exports guard', 'e2e fixture guard', 'raw error text guard (client)', 'raw database error guard (server actions)', 'EWDS drift guard (no growth)', 'safe-refresh guard', 'signed-out-catch guard', 'action-authz guard', 'push-revalidate guard', 'page-cover-keys guard', 'status-write call-sites guard', 'TS 5.9 parity sample (temporary)', 'Unit plan (shadow)', 'Upload the unit plan (shadow)']
+    const names = ['tsc --noEmit', 'react-hooks lint', 'datetime-join lint', 'native-confirm guard', 'bare-act guard', 'use-server exports guard', 'e2e fixture guard', 'raw error text guard (client)', 'raw database error guard (server actions)', 'EWDS drift guard (no growth)', 'safe-refresh guard', 'signed-out-catch guard', 'action-authz guard', 'push-revalidate guard', 'page-cover-keys guard', 'status-write call-sites guard', 'Unit plan (shadow)', 'Upload the unit plan (shadow)']
     for (const n of names) {
       const st = steps.find((x) => x.name === n)
       expect(st, n).toBeDefined()

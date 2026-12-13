@@ -570,31 +570,6 @@ jobs:
           node scripts/tsc-memory-report.mjs "$RUNNER_TEMP/tsc.log" "$status" "$RUNNER_TEMP/tsc.time" "$RUNNER_TEMP/memavail.start"
           exit "$status"
 
-      # TEMPORARY (#2992), removed in a small follow-up PR once two `TS5-PARITY completed:*` lines exist (or the expiry in
-      # scripts/ts5-parity-sample.mjs reports): the TS 5.9 PARITY SAMPLE. TS 7 is the only type gate, so on the nightly, after it
-      # PASSED on this commit, the TS 5.9 rollback runs on the SAME commit. Nightlies on an unchanged main skip (`decide`), and those are
-      # not samples. A TS 5.9 type error TS 7 missed fails the leg (the existing tripwire opens the issue); an OOM / install problem is
-      # a visible warning, never a mismatch. No blanket continue-on-error: the script's exit status is the verdict.
-      - name: TS 5.9 parity sample (temporary)
-        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && github.event_name == 'schedule' && steps.tsc7.outcome == 'success' && steps.tsc7.outputs.compiler == 'ts7' && !cancelled() }}
-        timeout-minutes: 8
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-          TYPECHECK_COMPILER: ts5
-        run: |
-          set +e -o pipefail
-          # Expired? Decide BEFORE the (~2.5 minute) TS 5.9 compile, not after it.
-          node scripts/ts5-parity-sample.mjs --check-expiry
-          if [ "$?" -eq 3 ]; then exit 0; fi
-          node node_modules/typescript/bin/tsc --version | grep -q '^Version 5\.9\.'
-          version_status=$?
-          # `timeout` (exit 124, the whole process group) ends a slow run BEFORE the step's 8-minute limit does, so the classifier
-          # below still runs and reports it as an incomplete sample instead of the step being cancelled with no marker.
-          timeout 420 npm run typecheck -- --diagnostics 2>&1 | tee "$RUNNER_TEMP/tsc5.log"
-          status=${PIPESTATUS[0]}
-          node scripts/tsc-memory-report.mjs "$RUNNER_TEMP/tsc5.log" "$status"
-          node scripts/ts5-parity-sample.mjs "$RUNNER_TEMP/tsc5.log" "$status" "$version_status"
-
       - name: react-hooks lint
         # rules-of-hooks + exhaustive-deps only (eslint.config.mjs). Pre-existing
         # exhaustive-deps violations are bulk-suppressed in

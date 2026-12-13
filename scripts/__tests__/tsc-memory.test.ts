@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { annotation, classifyParity, heapLimitMB, isHeapOOM, memoryVerdict, parseMemAvailableKb, parseMemoryUsedMB, parseTimeV } from '../lib/tsc-memory.mjs'
+import { annotation, heapLimitMB, isHeapOOM, memoryVerdict, parseMemAvailableKb, parseMemoryUsedMB, parseTimeV } from '../lib/tsc-memory.mjs'
 
 // The two log shapes below are real: a `tsc --noEmit --diagnostics` tail from
 // 2026-10-06, and the OOM tail of run 37293914087 (2026-10-05).
@@ -182,29 +182,5 @@ describe('memoryVerdict ladder (TS 7)', () => {
     const v = memoryVerdict({ log: DIAG_TAIL, exitCode: 0, nodeOptions: LIMIT_6144, compiler: 'ts5', telemetry: { peakRssKb: mb(3500), memAvailableAtStartKb: null } })
     expect(v.level).toBe('ok')
     expect(v.summary).toBe('tsc heap: 2943 MB of 6144 MB (48%), peak RSS 3500 MB')
-  })
-})
-
-// The nightly TS 5.9 parity sample must open the broken-main issue ONLY for a real TS 5.9 diagnostic that TS 7 missed.
-describe('classifyParity', () => {
-  const v = (log: string, exitCode: number, versionOk = true) => classifyParity({ log, exitCode, versionOk })
-  it('a TS 5.9 type error is the only MISMATCH (fails the leg); exit 0 is clean', () => {
-    expect(v('lib/x.ts(1,1): error TS2322: nope\nTotal time: 60s', 2)).toMatchObject({ marker: 'TS5-PARITY completed:MISMATCH', fail: true })
-    expect(v('Total time: 60s', 0)).toMatchObject({ marker: 'TS5-PARITY completed:clean', fail: false })
-  })
-  // Catches (R1-B4): the TS 5.9 sample killed by `timeout` (exit 124) reported as an OOM ("no longer fits") or as a mismatch.
-  it('exit 124 (the sample hit its time limit) is not-completed:timeout, never a mismatch or an OOM', () => {
-    expect(v('', 124)).toMatchObject({ marker: 'TS5-PARITY not-completed:timeout', fail: false })
-    expect(v('lib/x.ts(1,1): error TS2322: nope\n', 124)).toMatchObject({ marker: 'TS5-PARITY not-completed:timeout', fail: false })
-  })
-  // Catches (R1-S2): an empty or truncated log with exit 0 counted as one of the two completed samples the removal rule waits for.
-  it('exit 0 without the diagnostics summary is not a completed sample', () => {
-    for (const log of ['', 'some npm banner\n']) expect(v(log, 0)).toMatchObject({ marker: 'TS5-PARITY not-completed:other', fail: false })
-  })
-  it('an OOM, a kill and a missing install are reported and never a mismatch', () => {
-    for (const r of [v(OOM_TAIL, 134), v('', 137), v('', 1), v('', 2, false)]) expect(r.fail).toBe(false)
-    expect(v(OOM_TAIL, 134).marker).toBe('TS5-PARITY not-completed:oom')
-    expect(v(OOM_TAIL, 134).warn).toMatch(/no longer fits/)
-    expect(v('', 2, false).marker).toBe('TS5-PARITY not-completed:install')
   })
 })

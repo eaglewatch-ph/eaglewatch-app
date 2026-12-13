@@ -111,23 +111,24 @@ across the bank are legitimately unchanged for this reason.
 
 **Do not use the admin exam-import textarea on this curriculum without reading this.**
 
-`/dashboard/admin/training` → module → exam import box calls `importExam`
-(`app/dashboard/admin/training/actions.ts:233`). To change one word it re-imports the whole
-bank, and it **deletes every question row then re-inserts** (`actions.ts:264`). On this
-curriculum that has four consequences:
+`/dashboard/admin/training` → module → exam import box calls `importExam`. To change one word
+it re-imports the whole bank. In one transaction it **retires** every existing question (the
+rows are kept, not deleted) and inserts the pasted ones as new rows. Past attempts therefore
+still grade and show answer review, because the old question IDs still exist. On this
+curriculum it still has three consequences:
 
-1. **Every question gets a new UUID.** `training_exam_attempts.drawn_question_ids` and
-   `.answers` are plain jsonb holding those UUIDs with **no foreign key**
-   (`20260608120000_training_exam_attempts_and_draw.sql:13-14`). Nothing cascades and nothing
-   errors — the 155 recorded attempts simply end up pointing at IDs that no longer exist, so
-   their answer review silently goes blank. This is the failure mode to avoid.
-2. **Positions get renumbered 0-based.** The importer writes `position: i` from `0`
-   (`actions.ts:266`); this bank is stored **1-based** because it was seeded directly by
-   service role, not through the importer. A re-import shifts every position by one.
+1. **Every pasted question gets a new UUID.** The retired questions are no longer drawn for
+   new attempts, so a pure wording change becomes a whole new bank. Prefer the targeted
+   `UPDATE` below, which keeps the same IDs.
+2. **Positions restart at 0.** The importer numbers the new questions from `0`; this bank is
+   stored **1-based** because it was seeded directly by service role, not through the
+   importer. A re-import shifts every position by one.
 3. **`hint` and `explanation` survive only if re-pasted.** They are parsed from optional
-   `Hint:` / `Explanation:` lines. Anything not in the paste is dropped to `null`.
-4. **The delete is not transactional.** If the insert fails, the bank is already empty
-   (the action says so in its own error string).
+   `Hint:` / `Explanation:` lines. Anything not in the paste is dropped to `null` on the new
+   questions.
+
+If the import does not finish, the transaction rolls back and the existing bank is left as it
+was.
 
 ### The safe path — targeted in-place `UPDATE`
 

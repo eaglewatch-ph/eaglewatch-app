@@ -1,13 +1,13 @@
 // Solid colour square for the movement-type / status dropdowns and form
-// legends. The square colour is the SAME as the soft status pill's dot, pulled
-// from the single shared map (`lib/status-pill-colors.ts`), so the picker
-// preview always matches the pill the row will render.
+// legends. The square colour is the solid fill of the status badge's tone,
+// from the single tone map (`lib/employee-status-tone.ts`), so the picker
+// preview always matches the badge the row will render.
 
-import { statusPillColors } from '@/lib/status-pill-colors'
+import { employeeStatusDotClass } from '@/lib/employee-status-tone'
 
-/** `bg-*` class for a movement-type / status swatch — the shared pill dot colour. */
+/** `bg-*` class for a movement-type / status swatch — the badge tone's solid fill. */
 export function movementSwatchBg(value: string | null | undefined): string {
-  return statusPillColors(value).dot
+  return employeeStatusDotClass(value)
 }
 
 export function MovementSwatch({

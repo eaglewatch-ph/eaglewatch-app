@@ -1452,7 +1452,6 @@
   "lib/roles.ts": 2,
   "lib/sa-other/format.ts": 6,
   "lib/sa-payroll/source-style.ts": 4,
-  "lib/status-pill-colors.ts": 34,
   "lib/store-shifts/delta-cell.ts": 1,
   "lib/ui/table-styles.ts": 1
 }

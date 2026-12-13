@@ -17,7 +17,7 @@ import YearTabStrip from '@/components/admin/profile/YearTabStrip'
 import EventTimeline from '@/components/admin/profile/EventTimeline'
 import { listMovementHistoryYears, listMovementHistoryEvents } from './queries'
 import { MOVEMENT_LABEL } from '@/lib/movements/labels'
-import { statusPillColors } from '@/lib/status-pill-colors'
+import { employeeStatusDotClass } from '@/lib/employee-status-tone'
 import DisciplineCasePill from '@/components/movements/DisciplineCasePill'
 import SystemFiledBadge from '@/components/movements/SystemFiledBadge'
 import { systemFiledBadgeCopy } from '@/lib/movements/system-filed-copy'
@@ -55,7 +55,7 @@ export default async function MovementHistoryTab({ guardId, selectedYear, hrefFo
     startIso: e.iso.slice(-2),
     endIso: e.iso.slice(-2),
     label: `${MOVEMENT_LABEL[e.kind] ?? e.kind} · ${e.iso}`,
-    toneClass: statusPillColors(e.kind).dot,
+    toneClass: employeeStatusDotClass(e.kind),
   }))
 
   if (events.length === 0 && years.length === 0) {

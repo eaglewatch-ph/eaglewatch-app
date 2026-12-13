@@ -10,7 +10,8 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(14);
 
-insert into public.training_modules (id, title, status) values ('a1a1a1a1-0000-4000-8000-0000000000e1', 'pgTAP import module', 'draft');
+insert into public.training_curricula (id, key, name) values ('a0a0a0a0-0000-4000-8000-0000000000e1', 'pgtap-import-exam', 'pgTAP import curriculum');
+insert into public.training_modules (id, curriculum_id, title, status) values ('a1a1a1a1-0000-4000-8000-0000000000e1', 'a0a0a0a0-0000-4000-8000-0000000000e1', 'pgTAP import module', 'draft');
 insert into public.training_exams (id, module_id, pass_pct, draw_count) values ('a2a2a2a2-0000-4000-8000-0000000000e1', 'a1a1a1a1-0000-4000-8000-0000000000e1', 70, 2);
 insert into public.training_exam_questions (id, exam_id, position, stem, options, correct_key) values
   ('a3a3a3a3-0000-4000-8000-0000000000e1', 'a2a2a2a2-0000-4000-8000-0000000000e1', 0, 'old one', '[{"key":"A","text":"a"}]', 'A'),

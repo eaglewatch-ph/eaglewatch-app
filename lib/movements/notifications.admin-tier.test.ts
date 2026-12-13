@@ -13,6 +13,7 @@ vi.mock('@/lib/notifications/email', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/lib/notifications/email-log', () => ({ logEmailSend: vi.fn() }))
 vi.mock('@/lib/notifications/supervisor-notify', () => ({ notifySupervisors: vi.fn() }))
 
+import { createClient } from '@/lib/supabase/server'
 import { fireMovementNotification, fireFilerMovementNotification } from './notifications'
 
 beforeEach(() => {
@@ -41,6 +42,25 @@ describe('fireMovementNotification admin pool (legacy path)', () => {
     await fireMovementNotification('movement_discipline_case_filed', ctx)
     const recipients = (db.inserts.notifications as { recipient_id: string }[]).map((r) => r.recipient_id).sort()
     expect(recipients).toEqual(['u-admin', 'u-dm', 'u-super'])
+  })
+})
+
+// The discipline-notice outbox (lib/movements/discipline-notice.ts) stamps a row "sent" only when this resolves true, and its cron has no request session.
+describe('fireMovementNotification result and client (the outbox contract)', () => {
+  // Catches a swallowed insert error reading as success: the outbox would stamp a notice that was never written and it would be lost for good.
+  it('resolves false when the inbox insert fails, true when it is written', async () => {
+    expect(await fireMovementNotification('movement_discipline_case_filed', ctx)).toBe(true)
+    const real = db.client.from
+    db.client.from = ((t: string) => (t === 'notifications' ? { insert: async () => ({ error: { code: 'XX000' } }) } : real(t))) as typeof real
+    expect(await fireMovementNotification('movement_discipline_case_filed', ctx)).toBe(false)
+  })
+
+  // Catches the sweep failing under cron: with no cookies the session client cannot be built, so the reads must run on the client the caller passes.
+  it('reads with the client it is given and never builds a session client', async () => {
+    vi.mocked(createClient).mockClear()
+    expect(await fireMovementNotification('movement_discipline_case_filed', ctx, { client: db.client })).toBe(true)
+    expect(createClient).not.toHaveBeenCalled()
+    expect((db.inserts.notifications as unknown[]).length).toBe(3)
   })
 })
 

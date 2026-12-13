@@ -54,3 +54,4 @@ full record.
 - 2026-12-13 · #98 · Kiosk: a lesson that fails to load shows a try-again message · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1277 runs (420 high)
 - 2026-12-13 · #97 · Movement colour dots match the five-colour status badges · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1277 runs (420 high)
 - 2026-12-13 · #100 · AWOL Addresses page: read every open case, not the first 1,000 · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1279 runs (420 high)
+- 2026-12-13 · #102 · Employees list: test that a half-loaded cohort filter always says it failed · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1285 runs (422 high)

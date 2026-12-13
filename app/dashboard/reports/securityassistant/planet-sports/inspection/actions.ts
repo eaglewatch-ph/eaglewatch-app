@@ -15,7 +15,7 @@ import { gateInspectionFiling, gateInspectionEdit } from '@/lib/reports/filing-g
 import { recordFilingFromForm, inspectionRef } from '@/lib/ai-grammar/record-filing'
 import { INSPECTION_NARRATIVE_FIELDS } from '@/lib/ai-grammar/config'
 import { todayPHT, addDaysPHT } from '@/lib/datetime/pht'
-import { readVisitFields, checkNewVisit, checkDmcOpenDetailed, checkEditVisit, visitDbErrorMessage, MSG_PERIOD_CHECK_FAILED, MSG_FILING_CHECK_FAILED, MSG_CLIENT_NOT_SET_UP, MSG_STORE_NOT_OURS_PS, spInspectionClient, storeClientDbErrorMessage, MSG_VISIT_ALREADY_FILED, MSG_VISIT_EDIT_COLLIDES } from '@/lib/sa-inspections/visit-fields'
+import { readVisitFields, checkNewVisit, checkDmcOpenDetailed, checkEditVisit, visitDbErrorMessage, MSG_PERIOD_CHECK_FAILED, MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, MSG_CLIENT_NOT_SET_UP, MSG_STORE_NOT_OURS_PS, spInspectionClient, storeClientDbErrorMessage, MSG_VISIT_ALREADY_FILED, MSG_VISIT_EDIT_COLLIDES } from '@/lib/sa-inspections/visit-fields'
 import { DMC_RETRY_AFTER_SECS } from '@/lib/sa-inspections/det-actions'
 import { INSPECTION_LIST_PATH } from '@/lib/soundoff/soundoff-inspection-routes'
 
@@ -152,7 +152,7 @@ export async function submitSAInspectionSP(
     gateInspectionFiling('sa_inspections_planet_sports_sp'),
     clientSubmissionId
       ? supabase
-          .from('sa_inspections_planet_sports_sp').select('id').eq('client_submission_id', clientSubmissionId).maybeSingle()
+          .from('sa_inspections_planet_sports_sp').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
           .then((r: { data: { id: string } | null; error?: unknown }) => ({ data: r.data, failed: Boolean(r.error) }))
       : Promise.resolve({ data: null, failed: false }),
   ])
@@ -246,9 +246,19 @@ export async function submitSAInspectionSP(
     : await insertQuery
 
   if (error) {
+    // Success ONLY if the row holding this client id is this caller's own (the SELECT policy also admits linked accounts / supervisors /
+    // admins, so a row merely visible to the caller is not proof THIS filing saved). An unreadable answer is retryable; no own row is a
+    // permanent refusal (no retryAfter: the replay shows a failed item and keeps the draft).
     if (isDuplicateClientSubmission(error)) {
-      revalidatePath(LIST_PATH)
-      redirect(`${LIST_PATH}?flash=sa_insp_sp_ps_submitted`)
+      if (!clientSubmissionId) return { error: MSG_CLIENT_ID_USED }
+      const { data: own, error: ownReadError } = await supabase
+        .from('sa_inspections_planet_sports_sp').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
+      if (ownReadError) return { error: MSG_FILING_CHECK_FAILED, retryAfter: 30 }
+      if (own) {
+        revalidatePath(LIST_PATH)
+        redirect(`${LIST_PATH}?flash=sa_insp_sp_ps_submitted`)
+      }
+      return { error: MSG_CLIENT_ID_USED }
     }
     // The visit index (#2429): this SA's live inspection of this store at these exact times already exists. Success ONLY if that row is
     // this submission (the index fired before the client_submission_id one in a race with itself); otherwise a refusal the SA must see.

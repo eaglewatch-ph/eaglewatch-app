@@ -14,7 +14,7 @@ import { isAdminRole, activeRolesOf } from '@/lib/roles'
 import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { todayPHT } from '@/lib/datetime/pht'
 import { prepareDetEdit, prepareDetSubmit, type DetExisting } from '@/lib/sa-inspections/det-actions'
-import { MSG_FILING_CHECK_FAILED, MSG_VISIT_ALREADY_FILED, MSG_VISIT_EDIT_COLLIDES, visitDbErrorMessage } from '@/lib/sa-inspections/visit-fields'
+import { MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, MSG_VISIT_ALREADY_FILED, MSG_VISIT_EDIT_COLLIDES, visitDbErrorMessage } from '@/lib/sa-inspections/visit-fields'
 
 const LIST_PATH = INSPECTION_LIST_PATH.planet_sports_det
 
@@ -63,7 +63,7 @@ export async function submitSAInspectionDet(
     findEmployeeIdForUserRead(supabase, user.id),
     clientSubmissionId
       ? supabase
-          .from('sa_inspections_planet_sports_det').select('id').eq('client_submission_id', clientSubmissionId).maybeSingle()
+          .from('sa_inspections_planet_sports_det').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
           .then((r: { data: { id: string } | null }) => r.data)
       : Promise.resolve(null),
     supabase.from('profiles').select('roles, status').eq('id', user.id).maybeSingle<{ roles: string[]; status: string }>(),
@@ -143,9 +143,19 @@ export async function submitSAInspectionDet(
   if (error) {
     // A racing replay (same client_submission_id) hit the idempotency index → the
     // report already exists; treat as success. Any other 23505 is a real failure.
+    // Success ONLY if the row holding this client id is this caller's own (the SELECT policy also admits linked accounts / supervisors /
+    // admins, so a row merely visible to the caller is not proof THIS filing saved). An unreadable answer is retryable; no own row is a
+    // permanent refusal (no retryAfter: the replay shows a failed item and keeps the draft).
     if (isDuplicateClientSubmission(error)) {
-      revalidatePath(LIST_PATH)
-      redirect(`${LIST_PATH}?flash=sa_insp_det_ps_submitted`)
+      if (!clientSubmissionId) return { error: MSG_CLIENT_ID_USED }
+      const { data: own, error: ownReadError } = await supabase
+        .from('sa_inspections_planet_sports_det').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
+      if (ownReadError) return { error: MSG_FILING_CHECK_FAILED, retryAfter: 30 }
+      if (own) {
+        revalidatePath(LIST_PATH)
+        redirect(`${LIST_PATH}?flash=sa_insp_det_ps_submitted`)
+      }
+      return { error: MSG_CLIENT_ID_USED }
     }
     // The visit index (#2327): this SA's live inspection of this site at these exact times already exists. Success ONLY if that row is
     // this submission (the index fired before the client_submission_id one in a race with itself); otherwise a refusal the SA must see.
@@ -153,7 +163,7 @@ export async function submitSAInspectionDet(
     // permanent failure), a zero-row answer is permanent with no retryAfter (the replay shows a failed item and keeps the draft).
     if (isDuplicateVisit(error)) {
       if (!clientSubmissionId) return { error: MSG_VISIT_ALREADY_FILED }
-      const { data: mine, error: readError } = await supabase.from('sa_inspections_planet_sports_det').select('id').eq('client_submission_id', clientSubmissionId).maybeSingle()
+      const { data: mine, error: readError } = await supabase.from('sa_inspections_planet_sports_det').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
       if (readError) return { error: MSG_FILING_CHECK_FAILED, retryAfter: 30 }
       if (mine) {
         revalidatePath(LIST_PATH)

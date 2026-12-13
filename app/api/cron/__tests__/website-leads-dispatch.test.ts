@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // website-leads-dispatch x the per-recipient email retry queue (#2288): how a partly-accepted lead alert is stamped and queued.
 
 const h = vi.hoisted(() => ({
-  sendEmail: vi.fn(), enqueue: vi.fn(), stamps: [] as string[], leadCreatedAt: '' as string,
+  sendEmail: vi.fn(), enqueue: vi.fn(), sendSms: vi.fn(), stamps: [] as string[], leadCreatedAt: '' as string,
+  smsRecipient: '' as string, smsedAt: null as string | null, smsStampError: null as unknown,
 }))
 
 vi.mock('server-only', () => ({}))
@@ -14,19 +15,28 @@ vi.mock('@/lib/notifications/email-retry', () => ({ enqueueEmailRetry: h.enqueue
 vi.mock('@/lib/notifications/email-recipients', () => ({ audienceEmailsForKind: async () => ['a@x.ph', 'b@x.ph'] }))
 vi.mock('@/lib/notifications/registry', () => ({ getNotificationMeta: async () => ({ email_fanout_cap: null }) }))
 vi.mock('@/lib/notifications/fanout-cap', () => ({ fanoutCapExceeded: () => false, logCappedBlast: async () => {} }))
-vi.mock('@/lib/sms/send', () => ({ sendSms: async () => ({ ok: false }) }))
+vi.mock('@/lib/sms/send', () => ({ sendSms: h.sendSms }))
 
 function fakeSb() {
   return {
     from: (table: string) => {
       const q: Record<string, unknown> = {}
       let op = 'select'
+      let payload: Record<string, unknown> = {}
       for (const m of ['select', 'is', 'order', 'in']) q[m] = () => q
-      q.update = () => { op = 'update'; return q }
-      q.maybeSingle = async () => ({ data: null, error: null })
-      q.eq = (_c: string, id: string) => { if (op === 'update' && table === 'website_applications') h.stamps.push(id); return q }
+      q.update = (p: Record<string, unknown>) => { op = 'update'; payload = p; return q }
+      q.maybeSingle = async () => ({ data: table === 'app_settings' && h.smsRecipient ? { value: h.smsRecipient } : null, error: null })
+      q.eq = (_c: string, id: string) => {
+        if (op === 'update' && 'alert_smsed_at' in payload) {
+          if (h.smsStampError) return Promise.resolve({ error: h.smsStampError })
+          h.smsedAt = payload.alert_smsed_at as string
+          return q
+        }
+        if (op === 'update' && table === 'website_applications') h.stamps.push(id)
+        return q
+      }
       q.limit = async () => table === 'website_applications'
-        ? { data: [{ id: 'app-1', created_at: h.leadCreatedAt, full_name: 'Test Applicant', mobile: '0000', position: 'Guard', experience: '', meta: {} }], error: null }
+        ? { data: [{ id: 'app-1', created_at: h.leadCreatedAt, full_name: 'Test Applicant', mobile: '0000', position: 'Guard', experience: '', meta: {}, alert_smsed_at: h.smsedAt }], error: null }
         : { data: [], error: null }
       // registry read resolves on the awaited .in()
       if (table === 'notification_registry') {
@@ -43,6 +53,8 @@ const run = async () => (GET as unknown as () => Promise<Record<string, unknown>
 beforeEach(() => {
   vi.clearAllMocks()
   h.stamps = []
+  h.smsRecipient = ''; h.smsedAt = null; h.smsStampError = null
+  h.sendSms.mockResolvedValue({ ok: true })
   h.leadCreatedAt = new Date(Date.now() - 5 * 60_000).toISOString()
   vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'true')
   vi.stubEnv('RESEND_API_KEY', 're_test_synthetic')
@@ -79,5 +91,43 @@ describe('website-leads-dispatch partial send', () => {
     const res = await run()
     expect(h.stamps).toEqual([])
     expect(res).toMatchObject({ sent: 0, failed: 1 })
+  })
+})
+
+describe('website-leads-dispatch lead SMS (#3117)', () => {
+  beforeEach(() => { h.smsRecipient = '+10000000000' })
+  // Failure caught: the retry-queue insert for a partly-accepted lead was refused, the lead was left unstamped and the run moved on without the SMS;
+  // if the lead then went stale the SMS was never attempted. The SMS has its own stamp, so it fires once per fresh lead whatever the email did.
+  it('a refused retry-queue insert still sends the SMS once; the next run does not send it again', async () => {
+    h.enqueue.mockResolvedValue(false)
+    await run()
+    expect(h.sendSms).toHaveBeenCalledTimes(1)
+    expect(h.smsedAt).not.toBeNull()
+    await run()   // the lead is still unstamped for email (it retries), but its SMS is stamped
+    expect(h.sendSms).toHaveBeenCalledTimes(1)
+  })
+  // Failure caught: when every email send was unsuccessful the lead's SMS never fired at all.
+  it('every email send unsuccessful: the SMS still goes out, once', async () => {
+    h.sendEmail.mockResolvedValue({ ok: false, error: 'Resend 500: boom' })
+    await run(); await run()
+    expect(h.sendSms).toHaveBeenCalledTimes(1)
+  })
+  // Failure caught: a normal accepted email re-sent the SMS on a later run of the same lead.
+  it('an accepted email sends the SMS once', async () => {
+    h.sendEmail.mockResolvedValue({ ok: true })
+    await run(); await run()
+    expect(h.sendSms).toHaveBeenCalledTimes(1)
+  })
+  // Failure caught: a lead past the instant window got a late "new lead" SMS.
+  it('a stale lead gets no SMS', async () => {
+    h.leadCreatedAt = new Date(Date.now() - 3 * 60 * 60_000).toISOString()
+    await run()
+    expect(h.sendSms).not.toHaveBeenCalled()
+  })
+  // Failure caught: the SMS stamp's own error was ignored, so a lost stamp went unnoticed.
+  it('a stamp the database refused is logged with a constant message', async () => {
+    h.smsStampError = { code: 'XX000' }
+    await run()
+    expect(console.error).toHaveBeenCalledWith('[leads-dispatch] sms stamp was refused', expect.objectContaining({ id: 'app-1' }))
   })
 })

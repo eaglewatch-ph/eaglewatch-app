@@ -39,9 +39,9 @@ const BATCH = 50
 
 const FUNNELS: { funnel: LeadFunnel; table: string; regKey: string; cols: string }[] = [
   { funnel: 'inquiry', table: 'website_inquiries', regKey: 'website.new_inquiry',
-    cols: 'id, created_at, company, contact_person, num_guards, site_details, meta' },
+    cols: 'id, created_at, company, contact_person, num_guards, site_details, meta, alert_smsed_at' },
   { funnel: 'application', table: 'website_applications', regKey: 'website.new_application',
-    cols: 'id, created_at, full_name, mobile, position, experience, meta' },
+    cols: 'id, created_at, full_name, mobile, position, experience, meta, alert_smsed_at' },
 ]
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -81,14 +81,19 @@ export const GET = withCronHealth(websiteLeadsDispatch, async (sb) => {
 
   // SMS is a separate channel from email — the email volume controls (cap,
   // throttle) are explicitly email-only scope (spec) and must never gate it.
-  // Called for every fresh lead regardless of how its email fared (sent,
-  // capped, or throttle-suppressed) so a busy email day never silently drops
-  // the SMS ping too. Idempotent: only stamps alert_smsed_at on a successful
-  // send, same as the original sent-only inline block.
-  async function fireLeadSms(table: string, id: string, funnel: LeadFunnel, subject: string): Promise<void> {
-    if (!smsRecipient) return
+  // Called ONCE per fresh lead on every email outcome (sent, partial with a
+  // refused retry-queue insert, capped, suppressed, all sends unsuccessful) so
+  // a busy or broken email day never silently drops the SMS ping too, and a
+  // lead that later goes stale is not left without it. It has its own stamp:
+  // a lead whose alert_smsed_at is already set is never texted again, however
+  // often its email leg re-runs (#3117).
+  async function fireLeadSms(table: string, row: { id: string; alert_smsed_at?: string | null }, funnel: LeadFunnel, subject: string): Promise<void> {
+    if (!smsRecipient || row.alert_smsed_at) return
     const smsRes = await sendSms({ to: smsRecipient, body: `New ${funnel}: ${subject}`.slice(0, 150) })
-    if (smsRes.ok) { await sb.from(table).update({ alert_smsed_at: nowIso }).eq('id', id); sms++ }
+    if (!smsRes.ok) return
+    sms++
+    const { error: stampErr } = await sb.from(table).update({ alert_smsed_at: nowIso }).eq('id', row.id)
+    if (stampErr) console.error('[leads-dispatch] sms stamp was refused', { id: row.id, error: stampErr })
   }
 
   for (const f of FUNNELS) {
@@ -143,7 +148,7 @@ export const GET = withCronHealth(websiteLeadsDispatch, async (sb) => {
         // SMS still fires for this fresh lead (separate channel, PR scope).
         await logCappedBlast('admin', f.regKey, recipients.length, subject)
         await sb.from(f.table).update({ alert_emailed_at: nowIso }).eq('id', r.id)
-        await fireLeadSms(f.table, r.id, f.funnel, subject)
+        await fireLeadSms(f.table, r, f.funnel, subject)
         capped++; continue
       }
       const sendArgs: SendEmailArgs[] = recipients.map((to) => ({
@@ -183,12 +188,14 @@ export const GET = withCronHealth(websiteLeadsDispatch, async (sb) => {
           // recipients who already got it a no-op at the provider.
           console.error('[leads-dispatch] retry queue insert failed — lead left unstamped', { id: r.id })
           failed++
+          // The SMS is its own channel with its own stamp: it does not wait for the email retry.
+          await fireLeadSms(f.table, r, f.funnel, subject)
           continue
         }
         await sb.from(f.table).update({ alert_emailed_at: nowIso }).eq('id', r.id)
         sent++
         // Dormant SMS ping (no-op until provider + recipient configured).
-        await fireLeadSms(f.table, r.id, f.funnel, subject)
+        await fireLeadSms(f.table, r, f.funnel, subject)
       } else if (outcome === 'suppressed') {
         await sb.from(f.table).update({ alert_emailed_at: nowIso }).eq('id', r.id)
         // 'suppressed' covers every deliberate drop sendEmail reports —
@@ -196,10 +203,12 @@ export const GET = withCronHealth(websiteLeadsDispatch, async (sb) => {
         // "throttled" (a pause day would be misattributed in the summary).
         console.log('[leads-dispatch] all sends suppressed (throttle/pause) — stamped', r.id)
         // Email-only suppression: SMS still fires for this fresh lead (separate channel).
-        await fireLeadSms(f.table, r.id, f.funnel, subject)
+        await fireLeadSms(f.table, r, f.funnel, subject)
         suppressed++
       } else {
         console.error('[leads-dispatch] send failed', { id: r.id, error: results.find((x) => !x.ok && 'error' in x)?.error })
+        // No email went out: the fresh lead is still texted (once, own stamp), since the email retries may never land before it goes stale.
+        await fireLeadSms(f.table, r, f.funnel, subject)
         const attempts = Number((r.meta?.alert_email_attempts as number | undefined) ?? 0) + 1
         if (attempts >= MAX_ATTEMPTS) {
           console.error('[leads-dispatch] gave up after max attempts', { id: r.id })

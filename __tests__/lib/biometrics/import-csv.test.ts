@@ -333,8 +333,9 @@ function zipOf(files: Record<string, string>): Uint8Array {
 }
 const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const SHEET_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
-function workbookZip(sheetData: string, workbookPr = ''): Uint8Array {
+function workbookZip(sheetData: string, workbookPr = '', styles?: string): Uint8Array {
   return zipOf({
+    ...(styles === undefined ? {} : { 'xl/styles.xml': `<?xml version="1.0"?><styleSheet xmlns="${SHEET_NS}">${styles}</styleSheet>` }),
     'xl/workbook.xml': `<?xml version="1.0"?><workbook xmlns="${SHEET_NS}" xmlns:r="${REL_NS}">${workbookPr}<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL_NS}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
     'xl/worksheets/sheet1.xml': `<?xml version="1.0"?><worksheet xmlns="${SHEET_NS}"><sheetData>${sheetData}</sheetData></worksheet>`,
@@ -473,5 +474,43 @@ describe('stored-cell cap (R1-F2)', () => {
   it('a cell written twice counts once', () => {
     const dup = '<row r="1"><c r="A1"><v>1</v></c><c r="A1"><v>2</v></c></row>'
     expect(readXlsxRows(Buffer.from(workbookZip(dup)), { maxRows: 10, maxColumns: 10, maxCells: 1 }).rows).toEqual([[2]])
+  })
+})
+
+// What Excel displayed for a numeric User ID depends on the cell's number format (styles.xml). A format that cannot be resolved
+// must be refused (shownText null), never read as General: "123" would match a different guard than the "00123" on screen.
+describe('readXlsxRows shownText: number formats resolved from styles.xml', () => {
+  const limits = { maxRows: 100, maxColumns: 30, maxCells: 1000 }
+  const sheet = (s?: number) => `<row r="1">${inline('A1', 'User ID')}</row><row r="2"><c r="A2"${s === undefined ? '' : ` s="${s}"`}><v>123</v></c></row>`
+  const shown = (xfs: string, s?: number, numFmts = '') =>
+    readXlsxRows(Buffer.from(workbookZip(sheet(s), '', `${numFmts}<cellXfs count="2">${xfs}</cellXfs>`)), limits).shownText(1, 0)
+  const xf = (id: string) => `<xf numFmtId="${id}"/>`
+  const ZEROS = '<numFmts count="1"><numFmt numFmtId="164" formatCode="00000"/></numFmts>'
+
+  it('a custom format id with no numFmt definition is refused (null), not read as General', () => {
+    expect(shown(`${xf('0')}${xf('164')}`, 1)).toBeNull()
+  })
+
+  it('an unparsable numFmtId is refused (null), not read as General', () => {
+    expect(shown(`${xf('0')}${xf('x1')}`, 1)).toBeNull()
+  })
+
+  it('a format code longer than Excel\'s 255 characters is refused (null) without being formatted', () => {
+    const long = '<numFmts count="1"><numFmt numFmtId="164" formatCode="' + '*a'.repeat(200) + '0"/></numFmts>'
+    expect(shown(`${xf('0')}${xf('164')}`, 1, long)).toBeNull()
+  })
+
+  it('a cell with no style uses the first cell format: a "00000" there reads 00123', () => {
+    expect(shown(`${xf('164')}${xf('0')}`, undefined, ZEROS)).toBe('00123')
+  })
+
+  it('a workbook with no styles part, or an unformatted first style, stays General (use the cell as is)', () => {
+    const noStyles = readXlsxRows(Buffer.from(workbookZip(sheet())), limits).shownText(1, 0)
+    expect(noStyles).toBeUndefined()
+    expect(shown(`${xf('0')}${xf('164')}`, undefined, ZEROS)).toBeUndefined()
+  })
+
+  it('a defined "00000" format on a styled cell still reads 00123', () => {
+    expect(shown(`${xf('0')}${xf('164')}`, 1, ZEROS)).toBe('00123')
   })
 })

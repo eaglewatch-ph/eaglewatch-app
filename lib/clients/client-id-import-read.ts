@@ -534,8 +534,9 @@ function readSheet(xml: string, limits: SheetLimits): { ws: XLSX.WorkSheet; shar
       cell = { t: 's', v: text }
     }
     if (f) cell.f = ''
-    // The style index (xf) of a number: readXlsxRows maps it to a number format when a caller asks for the text Excel showed.
-    if (cell.t === 'n' && hasValue && style > 0) cell.s = style
+    // The style index (xf) of a number (0 included: a cell with no style uses the FIRST xf): readXlsxRows maps it to a number
+    // format when a caller asks for the text Excel showed.
+    if (cell.t === 'n' && hasValue) cell.s = style
     if (type !== 's' || !hasValue) shared.delete(key)
     ws[key] = cell
     return false
@@ -679,12 +680,14 @@ function readSharedStrings(xml: string, wanted: Set<number>, last: number): Map<
 export type SheetLimits = { maxRows: number; maxColumns: number; maxCells: number }
 const DEFAULT_LIMITS: SheetLimits = { maxRows: MAX_SCAN_ROWS, maxColumns: MAX_COLUMNS, maxCells: MAX_SCAN_ROWS * MAX_COLUMNS }
 
-// Per cell style (xf index): the built-in format id (0 = General), or the custom format code.
-type NumberFormats = (number | string)[]
+// Per cell style (xf index): the built-in format id (0 = General), the custom format code, or null when the format cannot be
+// resolved from the file (an id that is neither defined nor built in, an unparsable id, an over-long code).
+type NumberFormats = (number | string | null)[]
 const MAX_XFS = 64_000   // Excel's own limit on cell formats
+const MAX_FORMAT_CODE = 255   // Excel's own limit on one format code: a longer one is hostile, and SSF re-scans it per cell
 // styles.xml, scanned once: <numFmts> (custom codes by id), then the <cellXfs> list in order (<cellStyleXfs> is not the cell's).
 function readNumberFormats(xml: string): NumberFormats {
-  const custom = new Map<number, string>(), ids: number[] = []
+  const custom = new Map<number, string>(), ids: (number | null)[] = []
   let inXfs = false
   for (const sc = new XmlScanner(xml); sc.next();) {
     if (sc.kind === CLOSE) { if (inXfs && sc.is('cellXfs')) break; continue }
@@ -693,9 +696,16 @@ function readNumberFormats(xml: string): NumberFormats {
       const id = parsePositive(sc.attr('numFmtId') ?? '', 5), code = sc.attr('formatCode')
       if (id !== null && code !== undefined && custom.size < MAX_XFS) custom.set(id, code)
     } else if (sc.is('cellXfs')) inXfs = sc.kind === OPEN
-    else if (inXfs && sc.is('xf') && ids.length < MAX_XFS) ids.push(parsePositive(sc.attr('numFmtId') ?? '0', 5) ?? 0)
+    else if (inXfs && sc.is('xf') && ids.length < MAX_XFS) ids.push(parsePositive(sc.attr('numFmtId') ?? '0', 5))
   }
-  return ids.map((id) => custom.get(id) ?? id)
+  const builtIn = XLSX.SSF.get_table()
+  return ids.map((id) => {
+    if (id === null) return null
+    const code = custom.get(id)
+    if (code !== undefined) return code.length <= MAX_FORMAT_CODE ? code : null
+    // SheetJS formats an id it does not know as General without a word: only an id it really has is trusted.
+    return builtIn[id] !== undefined ? id : null
+  })
 }
 
 type SheetRead = { sheets: string[]; chosen: string; ws: XLSX.WorkSheet }
@@ -1000,9 +1010,10 @@ export function readXlsxRows(
     const cell = ws[XLSX.utils.encode_cell({ r: sheetRows[row], c: range.s.c + col })] as XLSX.CellObject | undefined
     if (!cell || cell.t !== 'n' || typeof cell.v !== 'number') return undefined
     const style = typeof cell.s === 'number' ? cell.s : 0
-    if (style === 0) return undefined
     const format = numberFormats()?.[style]
-    if (format === undefined) return null
+    // No styles part or no first xf: an unstyled cell is General. A styled one whose format is missing is unknown.
+    if (format === undefined) return style === 0 ? undefined : null
+    if (format === null) return null
     if (format === 0) return undefined
     try {
       const shown = XLSX.SSF.format(format, cell.v)

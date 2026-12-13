@@ -512,7 +512,7 @@ export default function CriticalIncidentDetail({
                 ccRaw={notificationCc}
                 bccRaw={notificationBcc}
                 groups={recipientPrefs}
-                className={`px-3 py-1.5 border-gray-300 font-medium rounded-lg transition-colors ${TAP_ALWAYS}`}
+                className={`px-3 py-1.5 font-medium rounded-lg transition-colors ${TAP_ALWAYS}`}
               />
             )}
             {isAdmin && !isEditing && incident.status === 'unresolved' && (

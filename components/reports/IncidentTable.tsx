@@ -503,7 +503,7 @@ export default function IncidentTable({
                             <button
                               type="button"
                               onClick={() => onPreview(inc.id)}
-                              className={cn(TAP_MD, 'inline-flex items-center gap-1 text-xs text-gray-500 hover:text-blue-600 transition-colors font-medium')}
+                              className={cn(TAP_MD, 'inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-link transition-colors font-medium')}
                             >
                               Preview email
                             </button>

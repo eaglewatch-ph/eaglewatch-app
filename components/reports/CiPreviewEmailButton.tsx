@@ -30,7 +30,7 @@ export default function CiPreviewEmailButton({
         type="button"
         onClick={() => setOpen(true)}
         title="See the email exactly as it would be sent, without sending it"
-        className={cn(TAP_MD, 'px-2 py-1 text-xs rounded-md border border-gray-200 text-gray-600 hover:bg-gray-50', className)}
+        className={cn(TAP_MD, 'px-2 py-1 text-xs rounded-md border border-border text-muted-foreground hover:bg-muted', className)}
       >
         Preview email
       </button>

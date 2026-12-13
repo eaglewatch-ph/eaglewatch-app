@@ -7,7 +7,9 @@
 // Protocol (one deliverer at a time per row), the shape of lib/mcdo-stores/import/notice-outbox.ts:
 //   claim   ONE conditional UPDATE sets a fresh token + claimed_at on a row that is owed and unclaimed, or whose claim is older than 15 minutes, and returns the row.
 //   send    (a notice already in the inbox for the movement counts as delivered) fireMovementNotification with the row's own guard / detachment / submitted_by / violation count (admin client: the cron has no session).
-//   finish  success => ONE token-checked UPDATE stamps discipline_notice_sent_at and clears the claim. Failure => the claim is released, the row stays owed.
+//   finish  success => ONE token-checked UPDATE stamps discipline_notice_sent_at and clears the claim. Failure => the claim is released, the row stays owed and backs off: the same UPDATE adds one to
+//           discipline_notice_attempts and sets discipline_notice_next_attempt_at (15 min, doubling, capped at 2 h; migration 20270215100200). The cron sweep reads only rows that are due, so rows
+//           that keep failing cannot spend every run's start budget and hide a deliverable row filed after them. The two kicks call deliverDisciplineNotice directly and ignore the back-off.
 // Delivery is AT-LEAST-ONCE (owner decision 2026-12-07 for the McDo notices): a worker that dies between the inbox insert and the stamp may repeat the inbox copy once, after the lease.
 // A row still owed 24 hours after it was filed is given up (stamped, counted as abandoned so the run reports degraded), as email-retry abandons a queued email after 24 h.
 // Nothing here throws. Logs: constant messages, `{ op, code }` only (h14).
@@ -24,7 +26,14 @@ export const DISCIPLINE_NOTICE_LEASE_MS = 15 * 60_000
 export const DISCIPLINE_NOTICE_SWEEP_MIN_AGE_MS = 2 * 60_000
 /** A row still owed this long after it was filed is given up. */
 export const DISCIPLINE_NOTICE_GIVE_UP_AFTER_MS = 24 * 60 * 60_000
+/** After a failed delivery the sweep leaves the row alone this long; every further failure doubles it. */
+export const DISCIPLINE_NOTICE_BACKOFF_BASE_MS = 15 * 60_000
+/** The back-off never grows past this. */
+export const DISCIPLINE_NOTICE_BACKOFF_MAX_MS = 2 * 60 * 60_000
 const SWEEP_LIMIT = 20
+
+/** How long the sweep leaves a row alone after its `attempts`-th failed delivery (1 = the first). */
+const backoffMs = (attempts: number) => Math.min(DISCIPLINE_NOTICE_BACKOFF_BASE_MS * 2 ** Math.min(Math.max(attempts, 1) - 1, 10), DISCIPLINE_NOTICE_BACKOFF_MAX_MS)
 
 export type DisciplineNoticeOutcome = 'sent' | 'not_owed' | 'failed' | 'lost'
 
@@ -49,11 +58,11 @@ export async function deliverDisciplineNotice(admin: Admin, movementId: string, 
   const rows = () => (admin as any).from(TABLE)
 
   // 1. claim
-  let row: { id: string; guard_id: string; detachment_id: string | null; movement_type: string; submitted_by: string | null; rbtd_violation_count: number | null } | undefined
+  let row: { id: string; guard_id: string; detachment_id: string | null; movement_type: string; submitted_by: string | null; rbtd_violation_count: number | null; discipline_notice_attempts: number | null } | undefined
   try {
     const { data, error } = await owed(rows().update({ discipline_notice_claim: token, discipline_notice_claimed_at: iso(now()) }).eq('id', movementId))
       .or(`discipline_notice_claim.is.null,discipline_notice_claimed_at.lt.${iso(now() - DISCIPLINE_NOTICE_LEASE_MS)}`)
-      .select('id, guard_id, detachment_id, movement_type, submitted_by, rbtd_violation_count')
+      .select('id, guard_id, detachment_id, movement_type, submitted_by, rbtd_violation_count, discipline_notice_attempts')
     if (error) {
       console.error('[discipline-notice] claim failed', { op: 'claim', code: codeOf(error) })
       return 'failed'
@@ -64,11 +73,15 @@ export async function deliverDisciplineNotice(admin: Admin, movementId: string, 
     return 'failed'
   }
   if (!row) return 'not_owed'
+  const failedBefore = Number(row.discipline_notice_attempts ?? 0)
 
-  /** Give the claim back (the row stays owed). A failed release is harmless: the lease runs out. */
+  /** Give the claim back (the row stays owed) and record the failed attempt with its back-off. A failed release is harmless: the lease runs out. */
   const release = async () => {
+    const attempts = failedBefore + 1
     try {
-      const { error } = await rows().update({ discipline_notice_claim: null, discipline_notice_claimed_at: null }).eq('id', movementId).eq('discipline_notice_claim', token)
+      const { error } = await rows()
+        .update({ discipline_notice_claim: null, discipline_notice_claimed_at: null, discipline_notice_attempts: attempts, discipline_notice_next_attempt_at: iso(now() + backoffMs(attempts)) })
+        .eq('id', movementId).eq('discipline_notice_claim', token)
       if (error) console.error('[discipline-notice] release failed', { op: 'release', code: codeOf(error) })
     } catch (e) {
       console.error('[discipline-notice] release failed', { op: 'release', code: codeOf(e) })
@@ -135,13 +148,13 @@ export type DisciplineNoticeSweepResult = {
   /** Owed rows this run looked at (older than the minimum age, younger than the give-up age). */
   scanned: number
   sent: number
-  /** Rows whose delivery failed this run (they stay owed and are retried). */
+  /** Rows whose delivery failed this run (they stay owed and are retried after their back-off). */
   failed: number
   /** Rows given up this run (owed for more than 24 h). */
   abandoned: number
 }
 
-/** Deliver every owed notice older than 2 minutes, oldest first, and give up the ones owed for more than 24 h (the discipline-notice-sweep cron). One failing row never stops the
+/** Deliver every owed notice older than 2 minutes that is due (not backed off), oldest first, and give up the ones owed for more than 24 h (the discipline-notice-sweep cron). One failing row never stops the
  *  others. Throws only when the owed rows cannot be read at all (a failed run on Cron health); a row that failed or was given up is reported in the result, never thrown. */
 export async function sweepDisciplineNotices(admin: Admin, opts: DisciplineNoticeOpts & { limit?: number; startRowsUntil?: number } = {}): Promise<DisciplineNoticeSweepResult> {
   const now = opts.now ?? Date.now
@@ -164,12 +177,17 @@ export async function sweepDisciplineNotices(admin: Admin, opts: DisciplineNotic
   }
 
   // 2. deliver the rest, oldest first, batch after batch (keyset on created_at, id) while the start budget lasts: rows that keep failing stay owed but are passed over
-  //    within this run, so they cannot hide the rows filed after them.
+  //    within this run (the cursor) and across runs (their back-off), so they cannot hide the rows filed after them.
   const batch = opts.limit ?? SWEEP_LIMIT
   let cursor: { created_at: string; id: string } | null = null
   for (;;) {
     let q = owed(rows().select('id, created_at')).lte('created_at', iso(now() - DISCIPLINE_NOTICE_SWEEP_MIN_AGE_MS))
-    if (cursor) q = q.or(`created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`)
+    // due = never failed (NULL) or its back-off is over. ONE .or() holds both conditions as and(or(due), or(cursor)): two .or() calls would be two `or=` URL parameters, and the logic of a repeated
+    // parameter is not something to rely on.
+    const due = `discipline_notice_next_attempt_at.is.null,discipline_notice_next_attempt_at.lte.${iso(now())}`
+    q = cursor
+      ? q.or(`and(or(${due}),or(created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})))`)
+      : q.or(due)
     const { data, error } = await q.order('created_at', { ascending: true }).order('id', { ascending: true }).limit(batch)
     if (error) {
       console.error('[discipline-notice] owed read failed', { op: 'sweep_read', code: codeOf(error) })

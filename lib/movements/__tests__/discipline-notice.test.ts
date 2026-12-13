@@ -10,11 +10,35 @@ vi.mock('server-only', () => ({}))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('../notifications', () => ({ fireMovementNotification: send }))
 
-import { deliverDisciplineNotice, sweepDisciplineNotices, DISCIPLINE_NOTICE_LEASE_MS } from '../discipline-notice'
+import { deliverDisciplineNotice, sweepDisciplineNotices, DISCIPLINE_NOTICE_LEASE_MS, DISCIPLINE_NOTICE_BACKOFF_BASE_MS, DISCIPLINE_NOTICE_BACKOFF_MAX_MS } from '../discipline-notice'
 
 const NOW = Date.parse('2027-02-15T10:00:00.000Z')
 const ago = (ms: number) => new Date(NOW - ms).toISOString()
 const MIN = 60_000
+
+type Pred = (r: Row) => boolean
+function splitTop(s: string): string[] {
+  const parts: string[] = []; let depth = 0; let cur = ''
+  for (const ch of s) {
+    if (ch === '(') depth++
+    if (ch === ')') depth--
+    if (ch === ',' && depth === 0) { parts.push(cur); cur = '' } else cur += ch
+  }
+  parts.push(cur)
+  return parts
+}
+// A PostgREST logic tree: the items of `or(...)` / the top level are OR'd, the items of `and(...)` AND'd; a leaf is `col.op.value`.
+function parseItems(s: string, mode: 'and' | 'or'): Pred {
+  const preds = splitTop(s).map((x) => x.trim()).map((it): Pred => {
+    const g = /^(and|or)\((.*)\)$/.exec(it)
+    if (g) return parseItems(g[2], g[1] as 'and' | 'or')
+    const m = /^([a-z_]+)\.(is|eq|lt|lte|gt|gte)\.(.+)$/.exec(it)
+    if (!m) throw new Error('unparseable filter: ' + it)
+    const [, c, op, v] = m
+    return (r) => op === 'is' ? r[c] == null : op === 'eq' ? r[c] === v : op === 'lt' ? r[c] < v : op === 'lte' ? r[c] <= v : op === 'gt' ? r[c] > v : r[c] >= v
+  })
+  return (r) => (mode === 'and' ? preds.every((p) => p(r)) : preds.some((p) => p(r)))
+}
 
 function makeDb(rows: Row[]) {
   const fake = { rows, failStamp: false, failRead: false, failInbox: false, inbox: [] as string[] }   // inbox: movement ids that already have a notifications row
@@ -29,11 +53,8 @@ function makeDb(rows: Row[]) {
     b.is = (c: string) => { f.push((r) => r[c] == null); return b }
     b.lt = (c: string, v: string) => { f.push((r) => r[c] < v); return b }
     b.lte = (c: string, v: string) => { f.push((r) => r[c] <= v); return b }
-    b.or = (s: string) => {
-      const ks = /^created_at\.gt\.(.+),and\(created_at\.eq\.(.+),id\.gt\.(.+)\)$/.exec(s)
-      if (ks) { f.push((r) => r.created_at > ks[1] || (r.created_at === ks[2] && r.id > ks[3])); return b }
-      const lim = /discipline_notice_claimed_at\.lt\.(.+)$/.exec(s)![1]; f.push((r) => r.discipline_notice_claim == null || r.discipline_notice_claimed_at < lim); return b
-    }
+    // .or() takes a PostgREST logic tree: leaves `col.op.value`, groups `and(...)` / `or(...)`, nested to any depth. Evaluate it for real so a wrongly built filter string fails here.
+    b.or = (s: string) => { const t = parseItems(s, 'or'); f.push((r) => t(r)); return b }
     b.order = () => { order = true; return b }
     b.limit = (n: number) => { limit = n; return b }
     const run = () => {
@@ -69,7 +90,8 @@ function makeDb(rows: Row[]) {
 
 const owed = (id: string, over: Row = {}): Row => ({
   id, guard_id: 'g-' + id, detachment_id: 'd-1', movement_type: 'request_back_to_duty', rbtd_is_discipline_case: true, rbtd_violation_count: 2,
-  submitted_by: 'u-sup', created_at: ago(5 * MIN), discipline_notice_sent_at: null, discipline_notice_claim: null, discipline_notice_claimed_at: null, ...over,
+  submitted_by: 'u-sup', created_at: ago(5 * MIN), discipline_notice_sent_at: null, discipline_notice_claim: null, discipline_notice_claimed_at: null,
+  discipline_notice_attempts: 0, discipline_notice_next_attempt_at: null, ...over,
 })
 const opts = { now: () => NOW }
 
@@ -104,6 +126,30 @@ describe('deliverDisciplineNotice', () => {
     expect(fake.rows[0].discipline_notice_claim).toBeNull()
     send.mockResolvedValue(true)
     expect(await deliverDisciplineNotice(admin, 'm1', opts)).toBe('sent')
+  })
+
+  // Catches a failed delivery leaving no trace on the row: the sweep would retry it first on every run (#118) and could not tell a row that failed once from one that failed ten times.
+  it('a failed send records the back-off: attempts + 1 and a next attempt in the future, doubling and capped', async () => {
+    send.mockResolvedValue(false)
+    const { fake, admin } = makeDb([owed('m1')])
+    let t = NOW
+    const o = { now: () => t }
+    const expected = [DISCIPLINE_NOTICE_BACKOFF_BASE_MS, 2 * DISCIPLINE_NOTICE_BACKOFF_BASE_MS, 4 * DISCIPLINE_NOTICE_BACKOFF_BASE_MS, DISCIPLINE_NOTICE_BACKOFF_MAX_MS, DISCIPLINE_NOTICE_BACKOFF_MAX_MS]
+    for (const [i, delay] of expected.entries()) {
+      expect(await deliverDisciplineNotice(admin, 'm1', o)).toBe('failed')
+      expect(fake.rows[0].discipline_notice_attempts).toBe(i + 1)
+      expect(fake.rows[0].discipline_notice_next_attempt_at).toBe(new Date(t + delay).toISOString())
+      expect(fake.rows[0].discipline_notice_claim).toBeNull()
+      t += delay
+    }
+    expect(DISCIPLINE_NOTICE_BACKOFF_MAX_MS).toBe(2 * 60 * MIN)
+  })
+
+  // Catches the back-off being applied to the live paths: the submit kick and the guard-retry kick call this function directly and must still deliver a row the sweep is holding back.
+  it('a direct delivery ignores the back-off', async () => {
+    const { fake, admin } = makeDb([owed('m1', { discipline_notice_attempts: 3, discipline_notice_next_attempt_at: new Date(NOW + 60 * MIN).toISOString() })])
+    expect(await deliverDisciplineNotice(admin, 'm1', opts)).toBe('sent')
+    expect(fake.rows[0].discipline_notice_sent_at).not.toBeNull()
   })
 
   // Same catch for a send that throws instead of reporting false.
@@ -208,6 +254,36 @@ describe('sweepDisciplineNotices', () => {
     const res = await sweepDisciplineNotices(admin, opts)
     expect(res).toEqual({ scanned: 21, sent: 1, failed: 20, abandoned: 0 })
     expect(fake.rows.find((r) => r.id === 'later')!.discipline_notice_sent_at).not.toBeNull()
+  })
+
+  // Catches (#118) the same oldest rows being retried first on every run: 21+ older rows that keep failing slowly spend each run's start budget, and a deliverable row filed after them
+  // is never attempted before its 24 h give-up. With the persisted back-off, rows that failed are skipped until due, so the later row is reached within a few runs.
+  it('rows backed off after a failure are skipped, so a later deliverable row is reached across runs', async () => {
+    const stuck = Array.from({ length: 24 }, (_, i) => owed('s' + String(i).padStart(2, '0'), { created_at: ago((90 - i) * MIN) }))
+    const { fake, admin } = makeDb([...stuck, owed('later', { created_at: ago(5 * MIN) })])
+    let t = NOW
+    // every attempt on a stuck row takes 5 s; a run may START rows for 40 s, so it gets through 9 rows
+    send.mockImplementation(async (_k, ctx) => { if (ctx.movementId === 'later') return true; t += 5_000; return false })
+    for (let run = 0; run < 12 && fake.rows.find((r) => r.id === 'later')!.discipline_notice_sent_at === null; run++) {
+      await sweepDisciplineNotices(admin, { now: () => t, startRowsUntil: t + 40_000 })
+      t += 15 * MIN   // the cron period
+    }
+    expect(fake.rows.find((r) => r.id === 'later')!.discipline_notice_sent_at).not.toBeNull()
+    expect(t - NOW).toBeLessThan(4 * 60 * MIN)   // far inside the 24 h give-up
+  })
+
+  // Catches the due filter and the keyset cursor being built into a filter that ORs instead of ANDs: a backed-off row would come back on the next page, or a due row behind the cursor would repeat.
+  it('a row whose next attempt is in the future is not read, a due or never-failed row is', async () => {
+    const future = new Date(NOW + 10 * MIN).toISOString()
+    const { admin } = makeDb([
+      owed('held', { created_at: ago(30 * MIN), discipline_notice_next_attempt_at: future }),
+      owed('due', { created_at: ago(20 * MIN), discipline_notice_next_attempt_at: new Date(NOW - MIN).toISOString() }),
+      owed('fresh', { created_at: ago(10 * MIN) }),
+    ])
+    // batch of 1 forces the keyset cursor to combine with the due filter on the second page
+    const res = await sweepDisciplineNotices(admin, { ...opts, limit: 1 })
+    expect(res).toEqual({ scanned: 2, sent: 2, failed: 0, abandoned: 0 })
+    expect(send.mock.calls.map((c) => c[1].movementId)).toEqual(['due', 'fresh'])
   })
 
   // Catches an unreadable outbox reading as "nothing owed": the run must fail, not report green.

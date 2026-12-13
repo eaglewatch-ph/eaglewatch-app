@@ -143,27 +143,27 @@ describe('updateEmployee — position and employee_type', () => {
   it('refuses a guard → supervisor title change with the Change-role text and writes nothing', async () => {
     m.snapshot = { ...m.snapshot, position: 'Security Guard', employee_type: 'guard' }
     const res = await updateEmployee('emp-1', {}, form({ position: 'Supervisor' }))
-    expect(res).toEqual({ error: CROSS })
+    expect(res).toEqual({ error: CROSS, field: 'position' })
     expect(employeeUpdate()).toBeUndefined()
   })
 
   it('refuses a supervisor → Security Assistant title change', async () => {
     m.snapshot = { ...m.snapshot, position: 'Supervisor', employee_type: 'supervisor' }
     const res = await updateEmployee('emp-1', {}, form({ position: 'Security Assistant' }))
-    expect(res).toEqual({ error: CROSS })
+    expect(res).toEqual({ error: CROSS, field: 'position' })
     expect(employeeUpdate()).toBeUndefined()
   })
 
   it('refuses an office ↔ field position change with explicit text', async () => {
     m.snapshot = { ...m.snapshot, position: 'Security Guard', employee_type: 'guard' }
     const res = await updateEmployee('emp-1', {}, form({ position: 'Administrator' }))
-    expect(res).toEqual({ error: OFFICE_FIELD })
+    expect(res).toEqual({ error: OFFICE_FIELD, field: 'position' })
     expect(employeeUpdate()).toBeUndefined()
 
     m.calls = []
     m.snapshot = { ...m.snapshot, position: 'Administrator', employee_type: 'office' }
     const back = await updateEmployee('emp-1', {}, form({ position: 'Security Guard' }))
-    expect(back).toEqual({ error: OFFICE_FIELD })
+    expect(back).toEqual({ error: OFFICE_FIELD, field: 'position' })
     expect(employeeUpdate()).toBeUndefined()
   })
 

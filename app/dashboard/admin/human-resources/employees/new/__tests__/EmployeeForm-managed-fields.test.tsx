@@ -487,4 +487,18 @@ describe('EmployeeForm field-bound save error', () => {
     const under = document.getElementById(input.getAttribute('aria-describedby')!)
     expect(under?.textContent).toBe(text)
   })
+
+  // Failure caught: the field's tab opened but its section was collapsed by the admin, so the sentence and focus stayed hidden.
+  it('also expands the field\'s section when the admin had collapsed it', async () => {
+    const action = vi.fn().mockResolvedValue({ error: 'Guard code "G-1" is already in use by another employee.', field: 'guard_code' })
+    const { form } = renderForm({ action, defaultValues: { id: 'e1', guard_code: 'G-1', position: 'Security Guard' } as Partial<Employee> })
+    fireEvent.click(screen.getByRole('button', { name: 'Personal Information' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Assignment Details' }))
+    const section = screen.getByRole('button', { name: 'Personal Information', expanded: false })
+    expect(section).toBeTruthy()
+
+    fireEvent.submit(form)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Personal Information' }).getAttribute('aria-expanded')).toBe('true'))
+  })
 })

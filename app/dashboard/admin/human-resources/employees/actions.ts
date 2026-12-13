@@ -442,7 +442,7 @@ export async function updateEmployee(
     submitted: fields.position,
     stored: (currentRow as { position: string | null }).position,
   })
-  if (posError) return { error: posError }
+  if (posError) return { error: posError, field: 'position' }
 
   // The edit form no longer carries detachment_id: a move is a Guard Movement (it files the record and the posting together). A post that
   // still names a DIFFERENT detachment (a form opened before this change, or a hand-built post) would move the guard through
@@ -481,7 +481,7 @@ export async function updateEmployee(
     storedPosition: storedRow.position,
     storedType: storedRow.employee_type,
   })
-  if (positionDecision.kind === 'refuse') return { error: positionDecision.error }
+  if (positionDecision.kind === 'refuse') return { error: positionDecision.error, field: 'position' }
   if (positionDecision.kind === 'omit') delete updateData.position
 
   if (postedLinksVersion !== null) updateData.links_version = postedLinksVersion

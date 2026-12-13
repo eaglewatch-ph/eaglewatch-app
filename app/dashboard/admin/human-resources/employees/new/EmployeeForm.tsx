@@ -411,6 +411,9 @@ export default function EmployeeForm({
     if (!state.field || !state.error) return
     const field = state.field
     setActiveTab(FIELD_TAB[field])
+    // A collapsed section hides its fields even on the active tab: open it too, or the message and focus stay out of sight.
+    if (FIELD_TAB[field] === 'personal') setPersonalOpen(true)
+    else setAssignmentOpen(true)
     setValidationHint(null)
     requestAnimationFrame(() => document.getElementById(FIELD_ID[field])?.focus())
   }, [state])

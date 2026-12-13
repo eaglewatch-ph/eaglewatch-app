@@ -57,3 +57,4 @@ full record.
 - 2026-12-13 · #102 · Employees list: test that a half-loaded cohort filter always says it failed · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1285 runs (422 high)
 - 2026-12-13 · #99 · Keep a retried shadow pair's evidence when its run's artifacts expire · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1290 runs (424 high)
 - 2026-12-13 · #101 · Count a resent inspection as saved only when it is the filer's own · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1291 runs (424 high)
+- 2026-12-13 · #108 · Search boxes keep typed text when the trimmed search comes back · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1301 runs (425 high)

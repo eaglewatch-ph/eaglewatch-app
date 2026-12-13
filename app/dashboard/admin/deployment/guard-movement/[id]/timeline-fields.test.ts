@@ -15,7 +15,7 @@ describe('timelineVisibleFields', () => {
     expect(timelineVisibleFields(['updated_at', 'edited_by', 'notes'], { includeReviewStatus: true })).toEqual(['notes'])
   })
   it('drops the discipline-notice outbox columns (a delivery stamp is not a timeline event)', () => {
-    expect(timelineVisibleFields(['discipline_notice_sent_at', 'discipline_notice_claim', 'discipline_notice_claimed_at', 'notes'])).toEqual(['notes'])
+    expect(timelineVisibleFields(['discipline_notice_sent_at', 'discipline_notice_claim', 'discipline_notice_claimed_at', 'discipline_notice_attempts', 'discipline_notice_next_attempt_at', 'notes'])).toEqual(['notes'])
   })
   it('returns [] when only suppressed fields changed', () => {
     expect(timelineVisibleFields(['review_status', 'updated_at'])).toEqual([])

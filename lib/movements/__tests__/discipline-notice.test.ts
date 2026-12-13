@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // The discipline-case notice outbox (#3416): a committed request_back_to_duty with rbtd_is_discipline_case = true and discipline_notice_sent_at NULL owes the admins one notice.
-// The in-memory client below stands in for the service-role client on guard_movement_reports (eq, is, lt, lte, or, order, limit, select, update).
+// The in-memory client below stands in for the service-role client on guard_movement_reports (eq, is, lt, lte, gt, or, order, limit, select incl. head counts, update).
 
 type Row = Record<string, any>
 const { send } = vi.hoisted(() => ({ send: vi.fn<(kind: string, ctx: Record<string, unknown>, opts?: unknown) => Promise<boolean>>() }))
@@ -48,7 +48,9 @@ function makeDb(rows: Row[]) {
     let order = false; let tokenChecked = false
     const b: Record<string, any> = {}
     b.update = (p: Row) => { op = 'update'; payload = p; return b }
-    b.select = () => b
+    let head = false
+    b.select = (_cols?: string, o?: { head?: boolean }) => { if (o?.head) head = true; return b }
+    b.gt = (c: string, v: string) => { f.push((r) => r[c] > v); return b }
     b.eq = (c: string, v: unknown) => { if (c === 'discipline_notice_claim') tokenChecked = true; f.push((r) => r[c] === v); return b }
     b.is = (c: string) => { f.push((r) => r[c] == null); return b }
     b.lt = (c: string, v: string) => { f.push((r) => r[c] < v); return b }
@@ -65,6 +67,7 @@ function makeDb(rows: Row[]) {
       }
       let matched = fake.rows.filter((r) => f.every((p) => p(r)))
       if (order) matched = [...matched].sort((x, y) => (x.created_at + x.id < y.created_at + y.id ? -1 : 1))
+      if (head) return { data: null, count: matched.length, error: null }
       matched = matched.slice(0, limit)
       if (op === 'update') for (const r of matched) Object.assign(r, payload)
       return { data: structuredClone(matched), error: null }
@@ -105,13 +108,13 @@ describe('a committed discipline-case request whose submit reply was lost (#3416
   it('the sweep delivers its notice once, with the row\'s own fields, and stamps it', async () => {
     const { fake, admin } = makeDb([owed('m1')])
     const res = await sweepDisciplineNotices(admin, opts)
-    expect(res).toEqual({ scanned: 1, sent: 1, failed: 0, abandoned: 0 })
+    expect(res).toEqual({ scanned: 1, sent: 1, failed: 0, abandoned: 0, waiting: 0 })
     expect(send).toHaveBeenCalledExactlyOnceWith('movement_discipline_case_filed',
       { movementId: 'm1', guardId: 'g-m1', detachmentId: 'd-1', movementType: 'request_back_to_duty', actorUserId: 'u-sup', violationCount: 2 }, { client: admin })
     expect(fake.rows[0].discipline_notice_sent_at).toBe(new Date(NOW).toISOString())
     expect(fake.rows[0].discipline_notice_claim).toBeNull()
     // and the next run finds nothing owed
-    expect(await sweepDisciplineNotices(admin, opts)).toEqual({ scanned: 0, sent: 0, failed: 0, abandoned: 0 })
+    expect(await sweepDisciplineNotices(admin, opts)).toEqual({ scanned: 0, sent: 0, failed: 0, abandoned: 0, waiting: 0 })
     expect(send).toHaveBeenCalledTimes(1)
   })
 })
@@ -223,7 +226,7 @@ describe('sweepDisciplineNotices', () => {
   // Catches the sweep racing the submit that is still delivering the notice it just filed.
   it('leaves a row filed less than two minutes ago to the live path', async () => {
     const { admin } = makeDb([owed('m1', { created_at: ago(MIN) })])
-    expect(await sweepDisciplineNotices(admin, opts)).toEqual({ scanned: 0, sent: 0, failed: 0, abandoned: 0 })
+    expect(await sweepDisciplineNotices(admin, opts)).toEqual({ scanned: 0, sent: 0, failed: 0, abandoned: 0, waiting: 0 })
     expect(send).not.toHaveBeenCalled()
   })
 
@@ -231,7 +234,7 @@ describe('sweepDisciplineNotices', () => {
   it('gives up a row owed for more than 24 hours, sends nothing for it, and counts it', async () => {
     const { fake, admin } = makeDb([owed('old', { created_at: ago(25 * 60 * MIN) }), owed('m2')])
     const res = await sweepDisciplineNotices(admin, opts)
-    expect(res).toEqual({ scanned: 1, sent: 1, failed: 0, abandoned: 1 })
+    expect(res).toEqual({ scanned: 1, sent: 1, failed: 0, abandoned: 1, waiting: 0 })
     expect(send).toHaveBeenCalledExactlyOnceWith('movement_discipline_case_filed', expect.objectContaining({ movementId: 'm2' }), expect.anything())
     expect(fake.rows.find((r) => r.id === 'old')!.discipline_notice_sent_at).not.toBeNull()
   })
@@ -241,7 +244,7 @@ describe('sweepDisciplineNotices', () => {
     send.mockImplementation(async (_k, ctx) => ctx.movementId !== 'm1')
     const { fake, admin } = makeDb([owed('m1'), owed('m2', { created_at: ago(4 * MIN) })])
     const res = await sweepDisciplineNotices(admin, opts)
-    expect(res).toEqual({ scanned: 2, sent: 1, failed: 1, abandoned: 0 })
+    expect(res).toEqual({ scanned: 2, sent: 1, failed: 1, abandoned: 0, waiting: 1 })
     expect(fake.rows.find((r) => r.id === 'm1')!.discipline_notice_sent_at).toBeNull()
     expect(fake.rows.find((r) => r.id === 'm2')!.discipline_notice_sent_at).not.toBeNull()
   })
@@ -252,7 +255,7 @@ describe('sweepDisciplineNotices', () => {
     const { fake, admin } = makeDb([...stuck, owed('later', { created_at: ago(5 * MIN) })])
     send.mockImplementation(async (_k, ctx) => ctx.movementId === 'later')
     const res = await sweepDisciplineNotices(admin, opts)
-    expect(res).toEqual({ scanned: 21, sent: 1, failed: 20, abandoned: 0 })
+    expect(res).toEqual({ scanned: 21, sent: 1, failed: 20, abandoned: 0, waiting: 20 })
     expect(fake.rows.find((r) => r.id === 'later')!.discipline_notice_sent_at).not.toBeNull()
   })
 
@@ -272,18 +275,39 @@ describe('sweepDisciplineNotices', () => {
     expect(t - NOW).toBeLessThan(4 * 60 * MIN)   // far inside the 24 h give-up
   })
 
-  // Catches the due filter and the keyset cursor being built into a filter that ORs instead of ANDs: a backed-off row would come back on the next page, or a due row behind the cursor would repeat.
-  it('a row whose next attempt is in the future is not read, a due or never-failed row is', async () => {
+  // Catches the due filter being lost on a page after the cursor (a backed-off row sitting after the cursor would be read and retried early), or the cursor repeating a row.
+  it('a row whose next attempt is in the future is not read, even after the cursor; a due or never-tried row is', async () => {
     const future = new Date(NOW + 10 * MIN).toISOString()
+    const past = new Date(NOW - MIN).toISOString()
     const { admin } = makeDb([
-      owed('held', { created_at: ago(30 * MIN), discipline_notice_next_attempt_at: future }),
-      owed('due', { created_at: ago(20 * MIN), discipline_notice_next_attempt_at: new Date(NOW - MIN).toISOString() }),
+      owed('held1', { created_at: ago(30 * MIN), discipline_notice_next_attempt_at: future }),
+      owed('due1', { created_at: ago(20 * MIN), discipline_notice_next_attempt_at: past }),
+      owed('held2', { created_at: ago(15 * MIN), discipline_notice_next_attempt_at: future }),
+      owed('due2', { created_at: ago(12 * MIN), discipline_notice_next_attempt_at: past }),
       owed('fresh', { created_at: ago(10 * MIN) }),
     ])
-    // batch of 1 forces the keyset cursor to combine with the due filter on the second page
+    // a batch of 1 forces the keyset cursor onto every page after the first
     const res = await sweepDisciplineNotices(admin, { ...opts, limit: 1 })
-    expect(res).toEqual({ scanned: 2, sent: 2, failed: 0, abandoned: 0 })
-    expect(send.mock.calls.map((c) => c[1].movementId)).toEqual(['due', 'fresh'])
+    expect(res).toEqual({ scanned: 3, sent: 3, failed: 0, abandoned: 0, waiting: 2 })
+    expect(send.mock.calls.map((c) => c[1].movementId)).toEqual(['fresh', 'due1', 'due2'])
+  })
+
+  // Catches (#118) rows that are due for a retry using up the start budget ahead of a notice that has never been tried: with enough older retries every run would end before reaching it.
+  it('rows never tried are delivered before due retries, whatever their age', async () => {
+    const past = new Date(NOW - MIN).toISOString()
+    const retries = Array.from({ length: 5 }, (_, i) => owed('r' + i, { created_at: ago((60 - i) * MIN), discipline_notice_attempts: 1, discipline_notice_next_attempt_at: past }))
+    const { fake, admin } = makeDb([...retries, owed('newer', { created_at: ago(5 * MIN) })])
+    let t = NOW
+    send.mockImplementation(async (_k, ctx) => { if (ctx.movementId === 'newer') return true; t += 5_000; return false })
+    // the start budget allows exactly one row to be started
+    await sweepDisciplineNotices(admin, { now: () => t, startRowsUntil: NOW })
+    expect(fake.rows.find((r) => r.id === 'newer')!.discipline_notice_sent_at).not.toBeNull()
+  })
+
+  // Catches Cron health reading Healthy while notices wait out a back-off: the run must report how many owed rows are waiting for a retry.
+  it('reports the owed rows that are waiting for a retry', async () => {
+    const { admin } = makeDb([owed('held', { discipline_notice_attempts: 2, discipline_notice_next_attempt_at: new Date(NOW + 10 * MIN).toISOString() })])
+    expect(await sweepDisciplineNotices(admin, opts)).toEqual({ scanned: 0, sent: 0, failed: 0, abandoned: 0, waiting: 1 })
   })
 
   // Catches an unreadable outbox reading as "nothing owed": the run must fail, not report green.

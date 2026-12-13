@@ -59,8 +59,8 @@ BEGIN
 END
 $function$;
 REVOKE ALL ON FUNCTION public.guard_movement_reports_discipline_notice_guard() FROM PUBLIC, anon, authenticated, service_role;
-DROP TRIGGER IF EXISTS guard_movement_reports_discipline_notice_guard ON public.guard_movement_reports;
-CREATE TRIGGER guard_movement_reports_discipline_notice_guard BEFORE INSERT OR UPDATE OF discipline_notice_sent_at, discipline_notice_claim, discipline_notice_claimed_at, discipline_notice_attempts, discipline_notice_next_attempt_at ON public.guard_movement_reports
+-- CREATE OR REPLACE TRIGGER (no top-level DROP: the file is applied verbatim) swaps in the new column list.
+CREATE OR REPLACE TRIGGER guard_movement_reports_discipline_notice_guard BEFORE INSERT OR UPDATE OF discipline_notice_sent_at, discipline_notice_claim, discipline_notice_claimed_at, discipline_notice_attempts, discipline_notice_next_attempt_at ON public.guard_movement_reports
   FOR EACH ROW EXECUTE FUNCTION public.guard_movement_reports_discipline_notice_guard();
 
 -- replay-ok: reads the catalog only (pg_attribute, pg_attrdef, pg_trigger, pg_proc, pg_index); no table rows are counted.

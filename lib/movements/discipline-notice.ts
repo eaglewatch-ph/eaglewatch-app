@@ -152,15 +152,17 @@ export type DisciplineNoticeSweepResult = {
   failed: number
   /** Rows given up this run (owed for more than 24 h). */
   abandoned: number
+  /** Owed rows (any age) whose next attempt is still in the future: they are not read this run and are retried when due. */
+  waiting: number
 }
 
-/** Deliver every owed notice older than 2 minutes that is due (not backed off), oldest first, and give up the ones owed for more than 24 h (the discipline-notice-sweep cron). One failing row never stops the
+/** Deliver every owed notice older than 2 minutes that is due (never tried first, then retries whose back-off is over), oldest first, and give up the ones owed for more than 24 h (the discipline-notice-sweep cron). One failing row never stops the
  *  others. Throws only when the owed rows cannot be read at all (a failed run on Cron health); a row that failed or was given up is reported in the result, never thrown. */
 export async function sweepDisciplineNotices(admin: Admin, opts: DisciplineNoticeOpts & { limit?: number; startRowsUntil?: number } = {}): Promise<DisciplineNoticeSweepResult> {
   const now = opts.now ?? Date.now
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rows = () => (admin as any).from(TABLE)
-  const result: DisciplineNoticeSweepResult = { scanned: 0, sent: 0, failed: 0, abandoned: 0 }
+  const result: DisciplineNoticeSweepResult = { scanned: 0, sent: 0, failed: 0, abandoned: 0, waiting: 0 }
 
   // 1. give up what has been owed too long (one statement; a claim does not matter: the 24 h are over)
   {
@@ -176,34 +178,46 @@ export async function sweepDisciplineNotices(admin: Admin, opts: DisciplineNotic
     }
   }
 
-  // 2. deliver the rest, oldest first, batch after batch (keyset on created_at, id) while the start budget lasts: rows that keep failing stay owed but are passed over
-  //    within this run (the cursor) and across runs (their back-off), so they cannot hide the rows filed after them.
+  // 2. deliver the rest, oldest first, in two passes: rows never tried (next attempt NULL) first, then the retries that are due. Within a pass, batch after batch (keyset on created_at, id)
+  //    while the start budget lasts. Rows whose delivery was unsuccessful stay owed and are passed over within this run (the cursor) and across runs (their back-off). Never-tried rows
+  //    go first so that no number of older retries can use up the run's start budget ahead of a notice that has not been attempted yet.
   const batch = opts.limit ?? SWEEP_LIMIT
-  let cursor: { created_at: string; id: string } | null = null
-  for (;;) {
-    let q = owed(rows().select('id, created_at')).lte('created_at', iso(now() - DISCIPLINE_NOTICE_SWEEP_MIN_AGE_MS))
-    // due = never failed (NULL) or its back-off is over. ONE .or() holds both conditions as and(or(due), or(cursor)): two .or() calls would be two `or=` URL parameters, and the logic of a repeated
-    // parameter is not something to rely on.
-    const due = `discipline_notice_next_attempt_at.is.null,discipline_notice_next_attempt_at.lte.${iso(now())}`
-    q = cursor
-      ? q.or(`and(or(${due}),or(created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})))`)
-      : q.or(due)
-    const { data, error } = await q.order('created_at', { ascending: true }).order('id', { ascending: true }).limit(batch)
-    if (error) {
-      console.error('[discipline-notice] owed read failed', { op: 'sweep_read', code: codeOf(error) })
-      throw new Error('discipline notice read failed')
+  const passes: ((q: any) => any)[] = [   // eslint-disable-line @typescript-eslint/no-explicit-any
+    (q) => q.is('discipline_notice_next_attempt_at', null),
+    (q) => q.lte('discipline_notice_next_attempt_at', iso(now())),
+  ]
+  let budgetSpent = false
+  for (const pass of passes) {
+    let cursor: { created_at: string; id: string } | null = null
+    while (!budgetSpent) {
+      let q = pass(owed(rows().select('id, created_at'))).lte('created_at', iso(now() - DISCIPLINE_NOTICE_SWEEP_MIN_AGE_MS))
+      if (cursor) q = q.or(`created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`)
+      const { data, error } = await q.order('created_at', { ascending: true }).order('id', { ascending: true }).limit(batch)
+      if (error) {
+        console.error('[discipline-notice] owed read failed', { op: 'sweep_read', code: codeOf(error) })
+        throw new Error('discipline notice read failed')
+      }
+      const page = (Array.isArray(data) ? data : []) as { id: string; created_at: string }[]
+      for (const r of page) {
+        if (opts.startRowsUntil !== undefined && now() > opts.startRowsUntil) { budgetSpent = true; break }
+        result.scanned += 1
+        const outcome = await deliverDisciplineNotice(admin, r.id, opts)
+        if (outcome === 'sent') result.sent += 1
+        else if (outcome === 'failed') result.failed += 1
+        // 'not_owed' / 'lost': another deliverer has it (or it was stamped since the read): nothing to count
+      }
+      if (budgetSpent || page.length < batch) break
+      cursor = { created_at: page[page.length - 1].created_at, id: page[page.length - 1].id }
     }
-    const page = (Array.isArray(data) ? data : []) as { id: string; created_at: string }[]
-    for (const r of page) {
-      if (opts.startRowsUntil !== undefined && now() > opts.startRowsUntil) return result
-      result.scanned += 1
-      const outcome = await deliverDisciplineNotice(admin, r.id, opts)
-      if (outcome === 'sent') result.sent += 1
-      else if (outcome === 'failed') result.failed += 1
-      // 'not_owed' / 'lost': another deliverer has it (or it was stamped since the read): nothing to count
-    }
-    if (page.length < batch) break
-    cursor = { created_at: page[page.length - 1].created_at, id: page[page.length - 1].id }
+  }
+
+  // 3. the owed rows still waiting out a back-off, so the run can say so (Cron health reads only the newest run, and a waiting row is not read above)
+  try {
+    const { count, error } = await owed(rows().select('id', { count: 'exact', head: true })).gt('discipline_notice_next_attempt_at', iso(now()))
+    if (error) console.error('[discipline-notice] waiting count failed', { op: 'waiting_count', code: codeOf(error) })
+    else result.waiting = count ?? 0
+  } catch (e) {
+    console.error('[discipline-notice] waiting count failed', { op: 'waiting_count', code: codeOf(e) })
   }
   return result
 }

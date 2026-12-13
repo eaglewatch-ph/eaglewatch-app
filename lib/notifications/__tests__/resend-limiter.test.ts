@@ -142,6 +142,24 @@ describe('fetchResendWithRetry', () => {
     await assertion
     expect(fetchMock).not.toHaveBeenCalled()
   })
+  // Failure caught (R1-B7): with the pacing gate backed up, a send close to its deadline reserved a slot and slept for seconds before finding out it was too late (holding the slot too).
+  it('notAfter earlier than the next free slot: no slot is reserved, nothing sleeps, no provider call', async () => {
+    for (let i = 0; i < 48; i += 1) void acquireResendSlot()   // the gate is booked ~6 s ahead
+    const fetchMock = vi.fn(async () => resendResponse(200))
+    vi.stubGlobal('fetch', fetchMock)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' }, { notAfter: Date.now() + 5_000 })
+    const assertion = expect(p).rejects.toThrow(/deadline/)
+    await vi.advanceTimersByTimeAsync(0)   // settles without any timer advancing
+    await assertion
+    expect(fetchMock).not.toHaveBeenCalled()
+    // the refused send left no slot behind: the next caller gets the slot right after the 48 booked ones (48 x 125 ms), not one gap later
+    const start = Date.now()
+    let granted = -1
+    const next = acquireResendSlot().then(() => { granted = Date.now() - start })
+    await vi.advanceTimersByTimeAsync(6_000)
+    await next
+    expect(granted).toBe(6_000)
+  })
   it('attemptTimeoutMs gives each provider fetch an abort signal at the stated length', async () => {
     const fetchMock = vi.fn(async () => resendResponse(200))
     vi.stubGlobal('fetch', fetchMock)

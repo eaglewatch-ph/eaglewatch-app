@@ -40,13 +40,16 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 // budget — Resend's limit is per API key, not per code path.
 let nextSlotAt = 0
 
-/** Reserve the next send slot and wait until it arrives. */
-export async function acquireResendSlot(): Promise<void> {
+/** Reserve the next send slot and wait until it arrives. With `notAfter`, a slot that would start at or after it is NOT reserved and nothing sleeps:
+ *  resolves false (the caller is too late); resolves true once a slot is held. */
+export async function acquireResendSlot(notAfter?: number): Promise<boolean> {
   const now = Date.now()
   const slot = Math.max(now, nextSlotAt)
+  if (notAfter !== undefined && slot >= notAfter) return false
   nextSlotAt = slot + MIN_GAP_MS
   const wait = slot - now
   if (wait > 0) await sleep(wait)
+  return true
 }
 
 /** Test-only: reset the pacing gate so tests don't inherit earlier slots. */
@@ -90,8 +93,8 @@ export async function fetchResendWithRetry(
   let response: Response | undefined
   let attempt = 1
   for (;;) {
-    await acquireResendSlot()
-    if (notAfter !== undefined && Date.now() >= notAfter) {
+    const slotHeld = await acquireResendSlot(notAfter)
+    if (!slotHeld || (notAfter !== undefined && Date.now() >= notAfter)) {
       if (response) return response
       throw new Error('Email send deadline passed before the provider call')
     }

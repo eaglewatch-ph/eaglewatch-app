@@ -11,7 +11,7 @@ import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 const action = vi.fn()
 const trigger = () => screen.getByRole('button', { name: 'Delete employee' })
 const open = async () => {
-  render(<DeleteButton action={action} />)
+  render(<DeleteButton action={action} name="Test Guard" />)
   fireEvent.click(trigger())
   await dialog()
 }
@@ -28,7 +28,8 @@ describe('Employee DeleteButton confirmation', () => {
   it('opens an in-app alertdialog, never window.confirm, and does nothing yet', async () => {
     await open()
     const dlg = screen.getByRole('alertdialog')
-    expect(dlg).toHaveTextContent('Delete this employee?')
+    // Failure: a bare "Delete this employee?" lets an admin who opened the wrong record confirm without noticing who goes.
+    expect(dlg).toHaveTextContent('Delete Test Guard?')
     expect(dlg).toHaveTextContent('This cannot be undone.')
     expect(window.confirm).not.toHaveBeenCalled()
     expect(action).not.toHaveBeenCalled()

@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react'
 import { Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
+import { Button } from '@/components/ui/button'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { actionFailureText, failedText } from '@/lib/ui/failure-text'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -15,9 +16,16 @@ export const DELETE_REDACTED_TEXT =
 
 interface DeleteButtonProps {
   action: () => void | Promise<void>
+  /** The person's name, so the confirm says who is about to be deleted. A plain string across the server boundary. */
+  name: string | null
 }
 
-export default function DeleteButton({ action }: DeleteButtonProps) {
+/** "Delete <name>?", so the confirm names the person; a record with no name falls back to the generic wording. */
+function deleteTitle(name: string | null): string {
+  return `Delete ${name?.trim() || 'this employee'}?`
+}
+
+export default function DeleteButton({ action, name }: DeleteButtonProps) {
   const [open, setOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
 
@@ -44,20 +52,22 @@ export default function DeleteButton({ action }: DeleteButtonProps) {
 
   return (
     <>
-      <button
+      <Button
         type="button"
+        variant="outline"
         disabled={isPending}
         onClick={() => setOpen(true)}
-        className={cn(TAP_MD, 'inline-flex items-center gap-2 rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-600 hover:border-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50')}
+        className={cn(TAP_MD, 'text-danger-fg hover:text-danger-fg')}
       >
         <Trash2 aria-hidden className="size-4" />
         {isPending ? 'Deleting…' : 'Delete employee'}
-      </button>
+      </Button>
       <ConfirmActionDialog
         open={open}
         onOpenChange={setOpen}
-        title="Delete this employee?"
-        description="This cannot be undone."
+        title={deleteTitle(name)}
+        description="Their employee record is removed. This cannot be undone."
+        confirmVariant="destructive"
         confirmLabel="Delete"
         pendingLabel="Deleting…"
         pending={isPending}

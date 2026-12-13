@@ -151,7 +151,7 @@ describe('IncidentViewSheet status wrapper (StatusActions action)', () => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetSafeRefresh() })
 
 // ArrowLeft/Right step the sheet to the neighbouring incident. A dialog opened OVER the sheet
-// (email preview, status confirm, resend form) must suspend that: stepping unmounts the dialog
+// (email preview, also opened from the inline resend form; status confirm; share link) must suspend that: stepping unmounts the dialog
 // and loses the half-finished action. The sheet itself being an open dialog must NOT suspend it.
 describe('IncidentViewSheet arrow navigation vs nested dialogs', () => {
   afterEach(() => { document.querySelectorAll('[data-test-nested]').forEach((n) => n.remove()) })
@@ -166,7 +166,7 @@ describe('IncidentViewSheet arrow navigation vs nested dialogs', () => {
 
   it.each([
     ['a hand-rolled aria-modal dialog (email preview / status confirm)', '<div role="dialog" aria-modal="true"></div>'],
-    ['an open Radix dialog (resend form)', '<div role="dialog" data-state="open"></div>'],
+    ['an open Radix dialog (share link)', '<div role="dialog" data-state="open"></div>'],
   ])('%s over the sheet: arrow keys do NOT step to another incident (it would unmount the dialog)', async (_n, html) => {
     const { onNavigate } = await mount()
     const host = document.body.appendChild(document.createElement('div'))

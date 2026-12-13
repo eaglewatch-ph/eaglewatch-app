@@ -257,7 +257,7 @@ function IncidentSheetBody({
   // character keys, so they work with single-key shortcuts off. Ignore modifier
   // combos (Shift included) and keystrokes aimed at a form field. This surface IS
   // a dialog, so its own SheetContent is exempt from the open-modal check, but a
-  // dialog opened OVER it (email preview, status confirm, resend form) suspends
+  // dialog opened OVER it (email preview, also opened from the inline resend form; status confirm; share link) suspends
   // stepping: moving would unmount that dialog. Menu / already-handled stay off.
   // The body is re-keyed by row.id, so prevId/nextId stay fresh.
   useEffect(() => {

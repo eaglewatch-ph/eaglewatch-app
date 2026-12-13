@@ -142,16 +142,86 @@ describe('fetchResendWithRetry', () => {
     await assertion
     expect(fetchMock).not.toHaveBeenCalled()
   })
-  it('attemptTimeoutMs gives each provider fetch an abort signal; without it the init is passed untouched', async () => {
+  // Failure caught (R1-B7): with the pacing gate backed up, a send close to its deadline reserved a slot and slept for seconds before finding out it was too late (holding the slot too).
+  it('notAfter earlier than the next free slot: no slot is reserved, nothing sleeps, no provider call', async () => {
+    for (let i = 0; i < 48; i += 1) void acquireResendSlot()   // the gate is booked ~6 s ahead
     const fetchMock = vi.fn(async () => resendResponse(200))
     vi.stubGlobal('fetch', fetchMock)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' }, { notAfter: Date.now() + 5_000 })
+    const assertion = expect(p).rejects.toThrow(/deadline/)
+    await vi.advanceTimersByTimeAsync(0)   // settles without any timer advancing
+    await assertion
+    expect(fetchMock).not.toHaveBeenCalled()
+    // the refused send left no slot behind: the next caller gets the slot right after the 48 booked ones (48 x 125 ms), not one gap later
+    const start = Date.now()
+    let granted = -1
+    const next = acquireResendSlot().then(() => { granted = Date.now() - start })
+    await vi.advanceTimersByTimeAsync(6_000)
+    await next
+    expect(granted).toBe(6_000)
+  })
+  it('attemptTimeoutMs gives each provider fetch an abort signal at the stated length', async () => {
+    const fetchMock = vi.fn(async () => resendResponse(200))
+    vi.stubGlobal('fetch', fetchMock)
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout')
     const p1 = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' }, { attemptTimeoutMs: 30_000 })
     await vi.advanceTimersByTimeAsync(0)
     await p1
     expect((fetchMock.mock.calls[0] as unknown[])[1]).toMatchObject({ signal: expect.any(AbortSignal) })
-    const p2 = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' })
-    await vi.advanceTimersByTimeAsync(200)
-    await p2
-    expect((fetchMock.mock.calls[1] as unknown[])[1]).toEqual({ method: 'POST' })
+    expect(timeoutSpy).toHaveBeenCalledWith(30_000)
+    timeoutSpy.mockRestore()
+  })
+
+  // #3208: a send with no bound of its own (every sendEmail caller) must not outlive a 60-s cron route.
+  it('no bounds: a Retry-After longer than the 10 s cap is not slept; the 429 comes back after ONE fetch', async () => {
+    const fetchMock = vi.fn(async () => resendResponse(429, '120'))
+    vi.stubGlobal('fetch', fetchMock)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await p).status).toBe(429)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+  it('no bounds: a Retry-After at the cap is still waited and retried', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(resendResponse(429, '10')).mockResolvedValueOnce(resendResponse(200))
+    vi.stubGlobal('fetch', fetchMock)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' })
+    await vi.advanceTimersByTimeAsync(10_500)
+    expect((await p).status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+  it('explicit notAfter: a Retry-After above the unbounded cap still sleeps when it fits before the deadline (incident path unchanged)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(resendResponse(429, '30')).mockResolvedValueOnce(resendResponse(200))
+    vi.stubGlobal('fetch', fetchMock)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' }, { notAfter: Date.now() + 120_000 })
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect((await p).status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+  it('no bounds: each provider fetch aborts after 20 s, so a hung connection cannot outlive the route', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      // A hung provider: only the abort signal ends this call.
+      return new Promise<Response>((_res, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('aborted'))))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const ac = new AbortController()
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(ac.signal)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' })
+    const assertion = expect(p).rejects.toThrow('aborted')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(timeoutSpy).toHaveBeenCalledWith(20_000)
+    ac.abort()
+    await assertion
+    timeoutSpy.mockRestore()
+  })
+  it('a deadline tighter than the default attempt timeout shortens the abort', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => resendResponse(200)))
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout')
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST' }, { notAfter: Date.now() + 5_000 })
+    await vi.advanceTimersByTimeAsync(0)
+    await p
+    const ms = timeoutSpy.mock.calls[0][0]
+    expect(ms).toBeLessThanOrEqual(5_000)
+    expect(ms).toBeGreaterThan(0)
+    timeoutSpy.mockRestore()
   })
 })

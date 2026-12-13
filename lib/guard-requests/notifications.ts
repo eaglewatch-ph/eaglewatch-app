@@ -12,6 +12,7 @@ import { logEmailSend } from '@/lib/notifications/email-log'
 import { buildEmailContent } from '@/lib/notifications/templates'
 import { resolveDispatch, isKindDisabled, type DispatchEmailPolicy } from '@/lib/notifications/dispatch'
 import { fanoutCapExceeded, logCappedBlast } from '@/lib/notifications/fanout-cap'
+import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { OPTIONAL_NOTIFICATIONS } from './types'
 import type { NotificationKind, RequestType, GuardRequestRow } from './types'
@@ -151,10 +152,11 @@ type NotificationRow = {
 }
 
 /** What a fan-out did. `inserted: 0` with a reason is a GENUINE nothing-to-send (no recipient resolved, the kind is disabled, every
- *  recipient opted out); a failed lookup or insert never resolves, it throws (see fanOutNotifications). */
+ *  recipient opted out, or `already_sent`: this keyed event was delivered by an earlier run); a failed lookup or insert never resolves,
+ *  it throws (see fanOutNotifications). */
 export type FanOutResult = {
   inserted: number
-  reason: 'sent' | 'no_recipients' | 'disabled' | 'opted_out'
+  reason: 'sent' | 'no_recipients' | 'disabled' | 'opted_out' | 'already_sent'
 }
 
 /** A fan-out step failed: a constant message, and the SQLSTATE only in the log (h14, h19) - never the database text. */
@@ -194,6 +196,11 @@ export async function fanOutNotifications(
     /** A caller that STAMPS delivery on the result (the stuck-transfer cron leg): a failed registry or recipient read THROWS (resolveDispatch strict) instead of
      *  resolving to a smaller or legacy audience that would read as "delivered", so its stamp stays NULL and the next run retries (#2322). */
     strictAudience?: boolean
+    /** A stable id of THIS event instance (request id + event + the episode value that identifies it). When set, each (recipient, kind) notice is
+     *  claimed once in guard_request_notice_claims: a repeat of the same event writes no second inbox row and sends no second email, and the
+     *  provider email carries a stable Idempotency-Key. It must CHANGE whenever a legitimately new notice is due; omit it when no stable instance
+     *  id is at hand (behaviour unchanged). */
+    eventKey?: string
   } = {},
 ): Promise<FanOutResult> {
   // Recipient resolution + the notification writes run as a SYSTEM operation,
@@ -367,17 +374,37 @@ export async function fanOutNotifications(
   const distinctKinds = [...new Set(filtered.map(r => r.kind))]
   const disabledKinds = new Set<string>()
   for (const k of distinctKinds) if (await isKindDisabled('personal', k)) disabledKinds.add(k)
-  const enabledRows = disabledKinds.size ? filtered.filter(r => !disabledKinds.has(r.kind)) : filtered
+  let enabledRows = disabledKinds.size ? filtered.filter(r => !disabledKinds.has(r.kind)) : filtered
   if (enabledRows.length === 0) return { inserted: 0, reason: 'disabled' }
 
-  // Insert + return ids so we can stamp email_sent_at on rows whose
-  // send succeeds (or whose recipient has no email). This keeps the
-  // cron-triggered processor from re-sending what we've already
-  // covered inline.
-  const { data: inserted, error: insertError } = await sb
-    .from('notifications')
-    .insert(enabledRows)
-    .select('id, recipient_id, kind')
+  // Insert + return ids so we can stamp email_sent_at on rows whose send succeeds (or whose recipient has no email). This keeps the
+  // cron-triggered processor from re-sending what we've already covered inline.
+  // Once-only per event (#2375): with an eventKey the claim and the inbox insert are ONE database call (guard_request_claim_notices), so a claim
+  // never outlives a missing inbox row; only the rows whose claim this call newly took are written, returned and emailed.
+  let inserted: { id: string; recipient_id: string; kind: string }[] | null = null
+  let insertError: { code?: unknown } | null = null
+  let guarded = false
+  if (ctx.eventKey) {
+    const claimRows = enabledRows.map((r) => ({ ...r, claim_key: `${ctx.eventKey}|${r.kind}|${r.recipient_id}` }))
+    const { data, error } = await sb.rpc('guard_request_claim_notices', { p_request_id: request.id, p_rows: claimRows })
+    if (error) {
+      // The migration may land after the code deploys: a missing function or table keeps today's behaviour (no once-only guard); anything else throws.
+      if (error.code === '42883' || error.code === 'PGRST202' || error.code === '42P01' || error.code === 'PGRST205') {
+        console.error('[guard-requests] notice claims table is missing; sending without the once-only guard')
+      } else insertError = error
+    } else {
+      guarded = true
+      inserted = (data ?? []) as { id: string; recipient_id: string; kind: string }[]
+      const won = new Set(inserted.map((r) => `${r.recipient_id}|${r.kind}`))
+      enabledRows = enabledRows.filter((r) => won.has(`${r.recipient_id}|${r.kind}`))
+      if (enabledRows.length === 0) return { inserted: 0, reason: 'already_sent' }
+    }
+  }
+  if (!guarded && !insertError) {
+    const res = await sb.from('notifications').insert(enabledRows).select('id, recipient_id, kind')
+    inserted = res.data
+    insertError = res.error
+  }
   if (insertError) {
     // The rows were NOT written: say so (callers count a throw), instead of resolving as if the notice had gone out.
     console.error('[guard-requests] notification insert failed', { code: typeof insertError.code === 'string' ? insertError.code : undefined })
@@ -385,7 +412,7 @@ export async function fanOutNotifications(
   }
 
   type InsertedRow = { id: string; recipient_id: string; kind: NotificationKind }
-  const insertedRows: InsertedRow[] = inserted ?? []
+  const insertedRows = (inserted ?? []) as InsertedRow[]
   const result: FanOutResult = { inserted: insertedRows.length, reason: 'sent' }
 
   // Email channel — fire-and-forget per row. The sendEmail helper
@@ -499,6 +526,8 @@ export async function fanOutNotifications(
         to, subject, html,
         log: { source: 'personal', kind: row.kind },
         throttle: { source: 'personal', kind: row.kind },
+        // A keyed event's provider key is stable across a repeat of the same event (the claim above already stops the repeat itself).
+        ...(ctx.eventKey ? { idempotencyKey: notificationIdempotencyKey(`guard_request:${ctx.eventKey}:${row.kind}`, row.recipient_id, subject, html, to) } : {}),
       })
         .then((res) => {
           if (res.ok && notifId) {

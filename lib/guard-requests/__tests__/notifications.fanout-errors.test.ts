@@ -9,6 +9,9 @@ type Res = { data: unknown; error: { code?: string; message?: string } | null }
 const m = vi.hoisted(() => ({
   res: {} as Record<string, Res>,
   inserts: [] as Array<Array<Record<string, unknown>>>,
+  claimed: new Set<string>(),            // guard_request_notice_claims keys already taken (the table, as far as these tests see it)
+  lastRpc: [] as Array<Record<string, unknown>>,   // the rows handed to guard_request_claim_notices
+  sendEmail: vi.fn(),
   dispatch: vi.fn(),
   kindDisabled: vi.fn(async () => false),
   consoleError: vi.fn(),
@@ -49,9 +52,19 @@ vi.mock('@/lib/supabase/admin', () => ({
       })
       return chain
     },
+    // guard_request_claim_notices: claims each key once and writes + returns the inbox rows only for the keys this call newly took
+    rpc: async (fn: string, args: { p_rows: Array<Record<string, unknown>> }) => {
+      if (fn !== 'guard_request_claim_notices') throw new Error('unexpected rpc ' + fn)
+      m.lastRpc = args.p_rows
+      if (m.res[fn]) return m.res[fn]
+      const won = args.p_rows.filter((r) => !m.claimed.has(r.claim_key as string))
+      for (const r of won) m.claimed.add(r.claim_key as string)
+      if (won.length > 0) m.inserts.push(won)
+      return { data: won.map((r, i) => ({ id: `n${i}`, recipient_id: r.recipient_id, kind: r.kind })), error: null }
+    },
   }),
 }))
-vi.mock('@/lib/notifications/email', () => ({ sendEmail: vi.fn() }))
+vi.mock('@/lib/notifications/email', () => ({ sendEmail: (...a: unknown[]) => m.sendEmail(...a) }))
 vi.mock('@/lib/notifications/email-log', () => ({ logEmailSend: vi.fn() }))
 vi.mock('@/lib/notifications/dispatch', () => ({
   resolveDispatch: (...a: unknown[]) => m.dispatch(...a),
@@ -70,6 +83,8 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(m.consoleError)
   m.res = {}
   m.inserts = []
+  m.claimed = new Set(); m.lastRpc = []
+  m.sendEmail.mockReset().mockResolvedValue({ ok: true })
   m.dispatch.mockImplementation(async () => ({ mode: 'legacy', channels: [], emailThrottleSeconds: null, emailFanoutCap: null }))
   m.kindDisabled.mockResolvedValue(false)
 })
@@ -152,6 +167,59 @@ describe('fanOutNotifications: success', () => {
     expect(r).toEqual({ inserted: 2, reason: 'sent' })
     expect(m.inserts).toHaveLength(1)
     expect(m.inserts[0].map((x) => x.recipient_id).sort()).toEqual(['u-admin', 'u-c1'])
+  })
+})
+
+describe('fanOutNotifications: once-only per event (eventKey, #2375)', () => {
+  const KEY = 'r-1|filed|2030-01-01T00:00:00Z'
+  // Failure caught: the nightly cron re-processed the same event (e.g. a licence-hold notice until it is marked) and every recipient got another inbox row and another email.
+  it('the same keyed event fanned out twice writes one inbox row and one email per recipient; the repeat resolves already_sent', async () => {
+    vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'true')
+    m.dispatch.mockImplementation(async () => ({ mode: 'legacy', channels: ['email'], emailThrottleSeconds: null, emailFanoutCap: null }))
+    m.res.profiles = { data: [{ id: 'u-admin', email: 'a@x.ph' }, { id: 'u-c1', email: 'c@x.ph' }], error: null }
+    const first = await fanOutNotifications(swap, 'filed', { eventKey: KEY })
+    const second = await fanOutNotifications(swap, 'filed', { eventKey: KEY })
+    expect(first).toEqual({ inserted: 2, reason: 'sent' })
+    expect(second).toEqual({ inserted: 0, reason: 'already_sent' })
+    expect(m.inserts).toHaveLength(1)
+    expect(m.sendEmail).toHaveBeenCalledTimes(2)
+    expect(m.sendEmail.mock.calls[0][0].idempotencyKey).toMatch(/^guard_request:r-1\|filed\|2030-01-01T00:00:00Z:/)
+    vi.unstubAllEnvs()
+  })
+  it('a different event key (a new approval episode) is a new notice and goes out again', async () => {
+    await fanOutNotifications(swap, 'filed', { eventKey: KEY })
+    expect(await fanOutNotifications(swap, 'filed', { eventKey: 'r-1|filed|2030-02-02T00:00:00Z' })).toEqual({ inserted: 2, reason: 'sent' })
+  })
+  it('no eventKey: no claim is taken and a repeat sends again (today\'s behaviour for callers without a stable event)', async () => {
+    await fanOutNotifications(swap, 'filed'); await fanOutNotifications(swap, 'filed')
+    expect(m.inserts).toHaveLength(2)
+    expect(m.claimed.size).toBe(0)
+  })
+  // Failure caught: the claim and the inbox insert were separate writes, so a claim could outlive an unwritten inbox row and the retry read "already sent".
+  // They are one database call now; an error from it throws (the caller counts and retries), nothing is returned as sent, and no email goes out.
+  it('an RPC error throws and nothing is stamped as sent: no email, no already_sent on the retry', async () => {
+    vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'true')
+    m.dispatch.mockImplementation(async () => ({ mode: 'legacy', channels: ['email'], emailThrottleSeconds: null, emailFanoutCap: null }))
+    m.res.guard_request_claim_notices = { data: null, error: { code: 'XX000', message: 'SECRET-RPC' } }
+    await expect(fanOutNotifications(swap, 'filed', { eventKey: KEY })).rejects.toThrow('guard request notification insert failed')
+    expect(m.sendEmail).not.toHaveBeenCalled()
+    expect(JSON.stringify(m.consoleError.mock.calls)).not.toContain('SECRET')
+    expect(m.claimed.size).toBe(0)
+    delete m.res.guard_request_claim_notices
+    expect(await fanOutNotifications(swap, 'filed', { eventKey: KEY })).toEqual({ inserted: 2, reason: 'sent' })
+    vi.unstubAllEnvs()
+  })
+  // Failure caught: the code deployed before the migration; a missing function or table must not stop guard-request notices.
+  it.each(['42883', 'PGRST202', '42P01', 'PGRST205'])('a missing claim function or table (%s) keeps today\'s behaviour: the notice is sent without the once-only guard', async (code) => {
+    m.res.guard_request_claim_notices = { data: null, error: { code } }
+    expect(await fanOutNotifications(swap, 'filed', { eventKey: KEY })).toEqual({ inserted: 2, reason: 'sent' })
+    expect(m.consoleError).toHaveBeenCalledWith('[guard-requests] notice claims table is missing; sending without the once-only guard')
+    expect(m.inserts).toHaveLength(1)
+  })
+  it('every claimed row reaches the RPC with its claim key and the notification columns', async () => {
+    await fanOutNotifications(swap, 'filed', { eventKey: KEY })
+    expect(m.lastRpc).toHaveLength(2)
+    expect(m.lastRpc.every((r) => String(r.claim_key).startsWith(KEY + '|') && r.related_request_id === 'r-1')).toBe(true)
   })
 })
 

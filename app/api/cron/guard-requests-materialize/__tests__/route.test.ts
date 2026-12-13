@@ -137,6 +137,51 @@ beforeEach(() => {
   vi.spyOn(Date, 'now').mockImplementation(() => m.now)
 })
 
+describe('guard-requests-materialize event keys (#2375)', () => {
+  const keyOf = (i = 0) => (m.fanOut.mock.calls[i][2] as { eventKey?: string }).eventKey
+  const events = (...evs: string[]) => { m.rpcResult = { data: evs.map((e) => ({ out_event: e, out_request_id: 'r1', out_guard_status: 'awol_unverified' })), error: null } }
+
+  // Failure caught: the nightly run re-processed the same event and every recipient got another inbox row and email; the key must still CHANGE for a new episode.
+  it('every fanned-out event carries a key of request id + event + its episode; a re-approval (new approved_at) and a new movement change it', async () => {
+    events('materialized', 'auto_returned', 'blocked', 'blocked_store_closed', 'blocked_licence', 'blocked_licence_return')
+    m.requests = [req({ materialized_movement_id: 'mv-1', end_date: '2026-11-20' })]
+    await run()
+    const keys = m.fanOut.mock.calls.map((_c, i) => keyOf(i) as string)
+    expect(keys).toHaveLength(6)
+    expect(new Set(keys).size).toBe(6)
+    for (const k of keys) expect(k.startsWith('r1|')).toBe(true)
+    expect(keys[0]).toBe('r1|materialized|mv-1')
+    expect(keys[4]).toContain(APPROVED_AT)
+
+    m.fanOut.mockClear()
+    events('blocked_licence')
+    m.requests = [req({ approved_at: '2026-11-05T00:00:00+00:00' })]
+    await run()
+    expect(keyOf()).not.toBe(keys[4])
+    expect(keyOf()).toBe('r1|blocked_licence|2026-11-05T00:00:00+00:00')
+  })
+  it('the same episode run twice produces the same key (what makes a repeat a no-op)', async () => {
+    events('blocked_licence')
+    m.requests = [req()]
+    await run(); await run()
+    expect(keyOf(0)).toBe(keyOf(1))
+  })
+  it('no episode value on the request: no key is passed (behaviour unchanged)', async () => {
+    events('blocked_licence')
+    m.requests = [req({ approved_at: null })]
+    await run()
+    expect(keyOf()).toBeUndefined()
+  })
+  // Failure caught: reading the new already_sent reason as "sent with 0 rows" left a delivered licence notice unmarked, so the SQL kept re-emitting it every night.
+  it('a licence notice whose fan-out resolves already_sent is marked delivered', async () => {
+    events('blocked_licence')
+    m.requests = [req()]
+    m.fanOut.mockResolvedValue({ inserted: 0, reason: 'already_sent' })
+    await run()
+    expect(m.rpcCalls.find((c) => c.name === 'guard_request_licence_hold_mark_notified')?.args).toEqual({ p_request_ids: ['r1'] })
+  })
+})
+
 describe('guard-requests-materialize route', () => {
   it('always passes p_emit_store_closed: true (a new app must never call the old argument-less shape)', async () => {
     await run()

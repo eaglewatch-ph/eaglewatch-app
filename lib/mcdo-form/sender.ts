@@ -155,7 +155,7 @@ export type SenderDeps = {
   classifyReceived?: (args: { limit: number; nowIso: string }, deps?: ClassifyDeps) => Promise<unknown>
   sweepHeld?: (args: { limit?: number; nowIso?: string }, deps?: ClassifyDeps) => Promise<unknown>
   /** Defaults to `sweepImportNotices` over `client`: delivers the notices committed McDo imports still owe (#3152). Throws one aggregated error when a row failed or is stuck. */
-  sweepImportNotices?: (args: { now: () => number; startItemsUntil: number }) => Promise<unknown>
+  sweepImportNotices?: (args: { now: () => number; startItemsUntil: number; sendNotAfter: number }) => Promise<unknown>
   askDeferredSuggestions?: (args: { nowIso?: string }, deps?: ClassifyDeps) => Promise<unknown>
   runDailyReconcile?: (args: { nowIso?: string; sinceIso?: string | null }, deps?: ReconcileDeps) => Promise<Partial<Pick<DailyReconcileResult, 'triggerErrors' | 'noticed' | 'windowStartIso' | 'windowEndIso'>> | void>
   /** Defaults to `runAiPresend` of ./ai-presend. */
@@ -1085,7 +1085,7 @@ export async function runSender(args: { nowIso: string; deadlineMs?: number; dep
    */
   async function runDeferred(): Promise<void> {
     // FIRST, on every tick: the import notices a committed import still owes (a lost Confirm answer or a stopped server). An item starts only while >= 20 s remain to the 60-s limit.
-    await step('import-notices', () => (deps.sweepImportNotices ?? ((a) => sweepImportNotices(client as never, a)))({ now: clock, startItemsUntil: deadlineAt - 10_000 }))
+    await step('import-notices', () => (deps.sweepImportNotices ?? ((a) => sweepImportNotices(client as never, a)))({ now: clock, startItemsUntil: deadlineAt - 10_000, sendNotAfter: deadlineAt - 5_000 }))
     await step('deferred', () => (deps.askDeferredSuggestions ?? askDeferredSuggestions)({ nowIso: args.nowIso }, classifyDeps))
   }
 

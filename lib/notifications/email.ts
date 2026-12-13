@@ -52,6 +52,10 @@ export type SendEmailArgs = {
    *  arg — deliberately NOT piggybacked on the optional `log` labels, so a caller
    *  omitting log can't silently bypass enforcement. */
   throttle?: { source: NotificationSource; kind: string }
+  /** Local epoch ms the whole send must end by (a cron route's limit minus a margin). No provider call starts at or after it and a
+   *  retry wait that would cross it is not slept: the send ends as an ordinary unsuccessful one (the caller's retry path takes it).
+   *  Omit for the default bounds (a wait above 10 s is not slept; each provider call aborts after 20 s). */
+  notAfter?: number
 }
 
 export type SendEmailResult =
@@ -130,9 +134,16 @@ export async function sendEmail(args: SendEmailArgs): Promise<SendEmailResult> {
     return { ok: false, error: 'Email paused (master switch)', suppressed: 'paused' }
   }
 
-  // Before the throttle claim, so a held send does not burn the recipient's throttle slot.
+  // The throttle is claimed FIRST: a send the recipient throttle refuses never reaches the daily-reserve admission, so it cannot
+  // hold the last in-flight slot and cause an eligible send to be dropped for nothing (#3110).
+  const throttle = await claimThrottle(args)
+  if (throttle.suppressed) return throttle.suppressed
+  const claimedThrottleKey = throttle.key
+
+  // A send held by the daily reserve gives the claim back, so a held send does not burn the recipient's throttle slot.
   const admission = await admitUnderDailyReserve(args)
   if (admission.held) {
+    if (claimedThrottleKey) await releaseEmailThrottle(claimedThrottleKey)
     if (process.env.NODE_ENV !== 'production') {
       console.log('[email stub] held (daily reserve)', { source: args.log?.source, kind: args.log?.kind })
     }
@@ -143,38 +154,34 @@ export async function sendEmail(args: SendEmailArgs): Promise<SendEmailResult> {
 
   // The reserved place is given back whichever way the send ends; an accepted send has already moved the count (noteEmailsAccepted).
   try {
-    return await deliverEmail(args, apiKey)
+    return await deliverEmail(args, apiKey, claimedThrottleKey)
   } finally {
     admission.release()
   }
 }
 
-/** The throttle claim and the provider call, after every gate has passed. */
-async function deliverEmail(args: SendEmailArgs, apiKey: string): Promise<SendEmailResult> {
-  // Tracks the claim key ONLY when claimEmailThrottle actually granted a slot
-  // (returned true), so the failure paths below know to release it. Note:
-  // fail-open (RPC error) also returns true and is tracked here — that's
-  // fine, since the claim row may not exist in that case and deleting a
-  // nonexistent row is a harmless no-op (see releaseEmailThrottle).
-  let claimedThrottleKey: string | null = null
-
-  if (args.throttle) {
-    const meta = await getNotificationMeta(args.throttle.source, args.throttle.kind)
-    const interval = meta.email_throttle_seconds
-    if (typeof interval === 'number' && interval > 0) {
-      const key = throttleClaimKey(args.throttle.source, args.throttle.kind, args.to)
-      const claimed = await claimEmailThrottle(key, interval)
-      if (!claimed) {
-        if (process.env.NODE_ENV !== 'production') {
-          console.log('[email stub] throttled', { source: args.throttle.source, kind: args.throttle.kind })
-        }
-        await logEmailSend({ ...args.log, to: args.to, subject: args.subject, status: 'suppressed', reason: 'throttled' })
-        return { ok: false, error: `Email throttled (min ${interval}s per recipient)`, suppressed: 'throttled' }
-      }
-      claimedThrottleKey = key
+/** The per-recipient throttle claim. `key` is set ONLY when claimEmailThrottle actually granted a slot (returned true), so the
+ *  later unsuccessful paths know to release it. Fail-open (RPC error) also returns true and is tracked: the claim row may not
+ *  exist then, and deleting a nonexistent row is a harmless no-op (see releaseEmailThrottle). */
+async function claimThrottle(args: SendEmailArgs): Promise<{ suppressed: SendEmailResult; key: null } | { suppressed: null; key: string | null }> {
+  if (!args.throttle) return { suppressed: null, key: null }
+  const meta = await getNotificationMeta(args.throttle.source, args.throttle.kind)
+  const interval = meta.email_throttle_seconds
+  if (typeof interval !== 'number' || interval <= 0) return { suppressed: null, key: null }
+  const key = throttleClaimKey(args.throttle.source, args.throttle.kind, args.to)
+  const claimed = await claimEmailThrottle(key, interval)
+  if (!claimed) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.log('[email stub] throttled', { source: args.throttle.source, kind: args.throttle.kind })
     }
+    await logEmailSend({ ...args.log, to: args.to, subject: args.subject, status: 'suppressed', reason: 'throttled' })
+    return { suppressed: { ok: false, error: `Email throttled (min ${interval}s per recipient)`, suppressed: 'throttled' }, key: null }
   }
+  return { suppressed: null, key }
+}
 
+/** The provider call, after every gate has passed and the throttle slot (if any) is held. */
+async function deliverEmail(args: SendEmailArgs, apiKey: string, claimedThrottleKey: string | null): Promise<SendEmailResult> {
   try {
     // Paced + 429-retried: bursts (Promise.all fan-outs, the ~106-email
     // digest) drain at a safe rate instead of tripping Resend's rate limit.
@@ -197,7 +204,7 @@ async function deliverEmail(args: SendEmailArgs, apiKey: string): Promise<SendEm
           ? { reply_to: args.replyTo }
           : {}),
       }),
-    })
+    }, args.notAfter === undefined ? undefined : { notAfter: args.notAfter })
     if (!response.ok) {
       const body = await response.text()
       // The body can echo the address, so only the status is logged; the email log row below keeps its error text.

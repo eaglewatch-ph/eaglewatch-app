@@ -78,6 +78,9 @@ export type AdminNotifyInput = {
    *  A partial success queues its failed recipients in both modes. Pick 'caller-retries' only after reading that the caller really re-sends;
    *  when unsure, 'queue'. */
   allFailed: 'queue' | 'caller-retries';
+  /** Local epoch ms every recipient's email must end by (a cron route's limit minus a margin); passed to each sendEmail as `notAfter`.
+   *  A send cut by it is an ordinary unsuccessful one, so `allFailed` decides what happens next. Omit for the default send bounds. */
+  notAfter?: number;
 };
 
 /** What notifyAdmins did for the in-app leg. Existing callers ignore it; cron
@@ -279,6 +282,7 @@ async function emailRecipients(
       idempotencyKey: input.idempotencyBase ? notificationIdempotencyKey(input.idempotencyBase, id, subject, html, to) : `notice:${randomUUID()}`,
       log: { source: 'admin', kind: input.type, resourceType: input.resourceType, resourceId: input.resourceId },
       throttle: { source: 'admin', kind: input.type },
+      ...(input.notAfter !== undefined ? { notAfter: input.notAfter } : {}),
     }
     try {
       const result = await sendEmail(args)

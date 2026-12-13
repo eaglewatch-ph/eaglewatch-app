@@ -29,6 +29,9 @@
 const MAX_RPS = Number(process.env.RESEND_MAX_RPS) || 8
 const MIN_GAP_MS = Math.ceil(1000 / MAX_RPS)
 const MAX_ATTEMPTS = 4
+// Defaults for a send that states no bound of its own (#3208): one provider reply must not outlive a 60-s cron route.
+const DEFAULT_MAX_WAIT_MS = 10_000
+const DEFAULT_ATTEMPT_TIMEOUT_MS = 20_000
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
@@ -37,13 +40,16 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 // budget — Resend's limit is per API key, not per code path.
 let nextSlotAt = 0
 
-/** Reserve the next send slot and wait until it arrives. */
-export async function acquireResendSlot(): Promise<void> {
+/** Reserve the next send slot and wait until it arrives. With `notAfter`, a slot that would start at or after it is NOT reserved and nothing sleeps:
+ *  resolves false (the caller is too late); resolves true once a slot is held. */
+export async function acquireResendSlot(notAfter?: number): Promise<boolean> {
   const now = Date.now()
   const slot = Math.max(now, nextSlotAt)
+  if (notAfter !== undefined && slot >= notAfter) return false
   nextSlotAt = slot + MIN_GAP_MS
   const wait = slot - now
   if (wait > 0) await sleep(wait)
+  return true
 }
 
 /** Test-only: reset the pacing gate so tests don't inherit earlier slots. */
@@ -60,12 +66,15 @@ function retryDelayMs(response: Response, attempt: number): number {
   return 1000 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250)
 }
 
-/** Optional bounds for a send that holds a lease (the Critical Incident send claim). Absent = today's behaviour. */
+/** Optional bounds for a send that holds a lease (the Critical Incident send claim) or must end before a route limit. A send with
+ *  NO `notAfter` still gets defaults: a single Retry-After / backoff wait above 10 s returns the last 429 instead of sleeping,
+ *  and each fetch aborts after 20 s unless `attemptTimeoutMs` says otherwise. */
 export type ResendBounds = {
   /** Local epoch ms. No provider attempt STARTS at or after it; a Retry-After sleep that would cross it returns the last 429
    *  instead (a failed send). Before the FIRST attempt there is no response to return, so that case throws. */
   notAfter?: number
-  /** Abort each provider fetch after this many ms (a hung connection must not outlive the lease). */
+  /** Abort each provider fetch after this many ms (a hung connection must not outlive the lease). Default 20 s, shortened to
+   *  the time left before `notAfter` when that is tighter. */
   attemptTimeoutMs?: number
 }
 
@@ -84,15 +93,16 @@ export async function fetchResendWithRetry(
   let response: Response | undefined
   let attempt = 1
   for (;;) {
-    await acquireResendSlot()
-    if (notAfter !== undefined && Date.now() >= notAfter) {
+    const slotHeld = await acquireResendSlot(notAfter)
+    if (!slotHeld || (notAfter !== undefined && Date.now() >= notAfter)) {
       if (response) return response
       throw new Error('Email send deadline passed before the provider call')
     }
-    response = await fetch(url, attemptTimeoutMs ? { ...init, signal: AbortSignal.timeout(attemptTimeoutMs) } : init)
+    const timeoutMs = attemptTimeoutMs ?? Math.max(1, Math.min(DEFAULT_ATTEMPT_TIMEOUT_MS, notAfter === undefined ? Infinity : notAfter - Date.now()))
+    response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
     if (response.status !== 429 || attempt >= MAX_ATTEMPTS) return response
     const delay = retryDelayMs(response, attempt)
-    if (notAfter !== undefined && Date.now() + delay >= notAfter) return response
+    if (notAfter !== undefined ? Date.now() + delay >= notAfter : delay > DEFAULT_MAX_WAIT_MS) return response
     await sleep(delay)
     attempt += 1
   }

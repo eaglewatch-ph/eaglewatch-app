@@ -81,6 +81,21 @@ describe('notice outbox through the real notifyAdmins', () => {
     expect(k3).not.toBe(k2)
   })
 
+  // Failure caught (#3208): an import-notice email slept on a slow provider past the 60-s cron route, so the run died before the item's progress write and the lease release.
+  // The sender hands the outbox a send deadline; every email of an item must carry it (a send cut by it is an ordinary unsuccessful one, parked by 'queue').
+  it('the send deadline of a pass reaches every email of an item as notAfter; without one no notAfter is set', async () => {
+    h.meta.mockResolvedValue({ enabled: true, channels: ['email'], audience: [{ t: 'all_admins' }], email_fanout_cap: null })
+    stage({ ...base, layoutSuspect: [{ sheet: 'Sheet 1', storeCount: 2 }] })
+    h.people = [{ id: 'a', email: 'a@x.ph' }, { id: 'b', email: 'b@x.ph' }]
+    h.resolveAudience.mockResolvedValue(['a', 'b'])
+    await deliverImportNotices(fake.admin, 'imp1', { now, sendNotAfter: T0 + 45_000 })
+    expect(h.sendEmail.mock.calls.map((c) => (c[0] as { notAfter?: number }).notAfter)).toEqual([T0 + 45_000, T0 + 45_000])
+    h.sendEmail.mockClear()
+    stage({ ...base, layoutSuspect: [{ sheet: 'Sheet 1', storeCount: 2 }] })
+    await deliverImportNotices(fake.admin, 'imp1', { now })
+    expect(h.sendEmail.mock.calls.every((c) => !('notAfter' in (c[0] as object)))).toBe(true)
+  })
+
   // Failure caught: an email-only kind whose every send failed was counted as delivered (no inbox copy to prove otherwise), so the notice was lost.
   // The notices send with allFailed 'queue' (#3107): a failed send the email-retry queue took is the queue's to deliver; here the queue insert fails too, so nobody holds the email.
   it('(R11) an email-only item with an eligible recipient, a failing provider and no queued copy is NOT delivered; the next sweep with the provider back delivers it once', async () => {

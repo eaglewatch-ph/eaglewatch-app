@@ -109,7 +109,7 @@ describe('deliverImportNotices', () => {
     expect((await deliverImportNotices(admin, 'imp1', { now })).outcome).toBe('done')
     expect(h.notifySupervisors).toHaveBeenCalledTimes(1)
     const arg = h.notifySupervisors.mock.calls[0]![0]
-    expect(arg).toMatchObject({ detachmentId: 'B', idempotencyBase: 'mcdo_import.notice:imp1:0:B' })
+    expect(arg).toMatchObject({ detachmentId: 'B', idempotencyBase: expect.stringMatching(/^mcdo_import\.notice:imp1:0:B:[0-9a-f]{8}$/) })
     expect(arg).not.toHaveProperty('restrictChannels')
     expect(rows[0]).toMatchObject({ notices_emailed: [], notices_sent_at: expect.any(String) })
   })

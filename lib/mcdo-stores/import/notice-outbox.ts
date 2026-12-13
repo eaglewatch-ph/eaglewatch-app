@@ -36,6 +36,9 @@ export type DeliverOpts = {
   now?: () => number
   /** An item is STARTED only while now() <= this (epoch ms). Omit = no time limit. */
   startItemsUntil?: number
+  /** Epoch ms every email of this pass must end by (the cron route's limit minus a margin), passed down as each send's `notAfter`: a slow provider reply
+   *  can then not outlive the route. A send cut by it is an ordinary unsuccessful one (parked by the notifier's 'queue' path). Omit = the default send bounds. */
+  sendNotAfter?: number
 }
 
 export type DeliverResult = {
@@ -123,6 +126,7 @@ export async function deliverImportNotices(admin: Admin, importId: string, opts:
     try {
       outcome = await renderNoticeItem(admin, notices, items[i], {
         idempotencyBase: `mcdo_import.notice:${importId}:${i}`,
+        ...(opts.sendNotAfter !== undefined ? { notAfter: opts.sendNotAfter } : {}),
         ...(emailed.has(i) && items[i].kind !== 'contact' ? { restrictChannels: ['in_app' as const] } : {}),
       })
     } catch (e) {

@@ -118,6 +118,8 @@ export function buildFooter(
   kind: NotificationKind | string,
   recipientId: string | null,
   appUrl: string,
+  /** Token signing time in ms (default now); see signUnsubscribeToken. */
+  issuedAt?: number,
 ): string {
   if (!recipientId) {
     // No recipient id => can't sign a personalised token. Fall back to
@@ -129,8 +131,8 @@ export function buildFooter(
   }
   const label = KIND_LABELS[kind as NotificationKind] ?? kind
   if (OPTIONAL_NOTIFICATIONS.has(kind as NotificationKind)) {
-    const tThis = signUnsubscribeToken(recipientId, kind as NotificationKind)
-    const tAll  = signUnsubscribeToken(recipientId, UNSUBSCRIBE_ALL)
+    const tThis = signUnsubscribeToken(recipientId, kind as NotificationKind, issuedAt)
+    const tAll  = signUnsubscribeToken(recipientId, UNSUBSCRIBE_ALL, issuedAt)
     const hrefThis = `${appUrl}/notifications/unsubscribe?t=${encodeURIComponent(tThis)}`
     const hrefAll  = `${appUrl}/notifications/unsubscribe?t=${encodeURIComponent(tAll)}`
     return footerHtml(
@@ -144,13 +146,6 @@ export function buildFooter(
     `This is a required Eaglewatch notification and cannot be turned off. ` +
       `<a href="${escape(appUrl)}/dashboard/settings" style="color:#1d4ed8;">View notification preferences</a>.`,
   )
-}
-
-/** The html with each one-click unsubscribe token blanked. The token is signed with the render time (signUnsubscribeToken), so two renders of the
- *  SAME optional-kind email differ only there: a provider idempotency key hashed over the raw html would never match between the inline send and the
- *  worker's re-send of it. Use this for the key's hash input only, never for the html that is sent. */
-export function stripUnsubscribeTokens(html: string): string {
-  return html.replace(/(\/notifications\/unsubscribe\?t=)[A-Za-z0-9_%-]+/g, '$1')
 }
 
 function wrap(
@@ -183,6 +178,8 @@ export function buildEmailContent(
   inboxUrl: string,
   recipientId: string | null = null,
   appUrl?: string,
+  /** Unsubscribe-token signing time in ms (default now): lets a re-send render the very same html as the first send. */
+  issuedAt?: number,
 ): EmailContent {
   const guard = request.guard_full_name ?? '(unnamed guard)'
   const type  = REQUEST_TYPE_LABEL[request.request_type]
@@ -196,7 +193,7 @@ export function buildEmailContent(
   if (!origin) {
     try { origin = new URL(inboxUrl).origin } catch { origin = 'https://ewiapp.eaglewatch.ph' }
   }
-  const footer = buildFooter(kind, recipientId, origin)
+  const footer = buildFooter(kind, recipientId, origin, issuedAt)
 
   switch (kind) {
     case 'vote_needed': {

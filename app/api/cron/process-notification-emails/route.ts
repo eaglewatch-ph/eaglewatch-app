@@ -23,7 +23,7 @@ import { sendEmail } from '@/lib/notifications/email'
 import { outboxOutcome } from '@/lib/notifications/outbox-outcome'
 import { logEmailSend } from '@/lib/notifications/email-log'
 import { emailableKindsForRows } from '@/lib/notifications/emailable-kinds'
-import { buildEmailContent, stripUnsubscribeTokens, type EmailTemplateRequest } from '@/lib/notifications/templates'
+import { buildEmailContent, type EmailTemplateRequest } from '@/lib/notifications/templates'
 import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
 import type { NotificationKind, GuardRequestRow } from '@/lib/guard-requests/types'
 
@@ -163,6 +163,10 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
       supervisor_full_name: null,
       admin_note: null,
     }
+    // A keyed row also stores the time its unsubscribe tokens were signed at; signing with it makes this html identical to the inline one.
+    const keyBase = typeof n.payload?.email_key_base === 'string' ? n.payload.email_key_base : ''
+    const signedAt = typeof n.payload?.email_signed_at === 'string' ? Date.parse(n.payload.email_signed_at) : NaN
+    const keyed = keyBase !== '' && Number.isFinite(signedAt)
     const { subject, html } = buildEmailContent(
       n.kind,
       n.payload ?? {},
@@ -170,19 +174,19 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
       inboxUrl,
       n.recipient_id,
       appUrl,
+      keyed ? signedAt : undefined,
     )
     // A row the inline fan-out wrote for a keyed event carries the base of the key its inline email used. Re-sending it under the same key (same
     // subject / html / address, so the same hash) lets the provider collapse the copy when the inline send was in fact accepted but its reply or
     // its email_sent_at stamp was lost. These two kinds render from the request type, end date and payload only, which the stored row and the
-    // joined request carry, so the render matches the inline one. A row without a base (the SQL cron RPC's rows) is sent without a key, as before.
-    const keyBase = typeof n.payload?.email_key_base === 'string' ? n.payload.email_key_base : ''
+    // joined request carry, so the render matches the inline one. A row without a base and signing time (the SQL cron RPC's rows) is sent without a key, as before.
     const result = await sendEmail({
       to: email,
       subject,
       html,
       log: { source: 'personal', kind: n.kind },
       throttle: { source: 'personal', kind: n.kind },
-      ...(keyBase ? { idempotencyKey: notificationIdempotencyKey(keyBase, n.recipient_id, subject, stripUnsubscribeTokens(html), email) } : {}),
+      ...(keyed ? { idempotencyKey: notificationIdempotencyKey(keyBase, n.recipient_id, subject, html, email) } : {}),
     })
     const outcome = outboxOutcome(result)
     if (outcome.bucket === 'sent') sent++

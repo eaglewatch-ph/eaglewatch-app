@@ -9,7 +9,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { sendEmail } from '@/lib/notifications/email'
 import { logEmailSend } from '@/lib/notifications/email-log'
-import { buildEmailContent, stripUnsubscribeTokens } from '@/lib/notifications/templates'
+import { buildEmailContent } from '@/lib/notifications/templates'
 import { resolveDispatch, isKindDisabled, type DispatchEmailPolicy } from '@/lib/notifications/dispatch'
 import { fanoutCapExceeded, logCappedBlast } from '@/lib/notifications/fanout-cap'
 import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
@@ -384,13 +384,16 @@ export async function fanOutNotifications(
   // cron-triggered processor from re-sending what we've already covered inline.
   // Once-only per event (#2375): with an eventKey the claim and the inbox insert are ONE database call (guard_request_claim_notices), so a claim
   // never outlives a missing inbox row; only the rows whose claim this call newly took are written, returned and emailed.
+  const signedAtIso = new Date().toISOString()
   let inserted: { id: string; recipient_id: string; kind: string }[] | null = null
   let insertError: { code?: unknown } | null = null
   let guarded = false
   if (ctx.eventKey) {
     // Each row remembers the base of its inline email's provider key, so the cron email worker can re-send an unstamped row (the inline response was
     // lost, or its email_sent_at stamp was refused) under the SAME key and let the provider collapse the copy (#140).
-    enabledRows = enabledRows.map((r) => ({ ...r, payload: { ...r.payload, email_key_base: emailKeyBase(ctx.eventKey as string, r.kind) } }))
+    // email_signed_at is the one time both sends sign the unsubscribe tokens with, so the re-sent html is identical and the provider (which rejects a
+    // reused key with a different body) collapses it instead of refusing it.
+    enabledRows = enabledRows.map((r) => ({ ...r, payload: { ...r.payload, email_key_base: emailKeyBase(ctx.eventKey as string, r.kind), email_signed_at: signedAtIso } }))
     const claimRows = enabledRows.map((r) => ({ ...r, claim_key: `${ctx.eventKey}|${r.kind}|${r.recipient_id}` }))
     const { data, error } = await sb.rpc('guard_request_claim_notices', { p_request_id: request.id, p_rows: claimRows })
     if (error) {
@@ -527,14 +530,14 @@ export async function fanOutNotifications(
         inboxUrl,
         row.recipient_id,
         appUrl,
+        ctx.eventKey ? Date.parse(signedAtIso) : undefined,
       )
       void sendEmail({
         to, subject, html,
         log: { source: 'personal', kind: row.kind },
         throttle: { source: 'personal', kind: row.kind },
         // A keyed event's provider key is stable across a repeat of the same event (the claim above already stops the repeat itself).
-        // The hash input leaves out the render-time unsubscribe token so the worker's re-render of the same email hashes the same.
-        ...(ctx.eventKey ? { idempotencyKey: notificationIdempotencyKey(emailKeyBase(ctx.eventKey, row.kind), row.recipient_id, subject, stripUnsubscribeTokens(html), to) } : {}),
+        ...(ctx.eventKey ? { idempotencyKey: notificationIdempotencyKey(emailKeyBase(ctx.eventKey, row.kind), row.recipient_id, subject, html, to) } : {}),
       })
         .then((res) => {
           if (res.ok && notifId) {

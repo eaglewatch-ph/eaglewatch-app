@@ -268,25 +268,32 @@ describe('process-notification-emails re-send of a keyed row (#140)', () => {
   it('the worker sends an unstamped keyed row under the SAME idempotency key the inline email used', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2030-01-05T00:00:00Z'))
     await fanOutNotifications(materialized, 'materialized', { eventKey: KEY, extraPayload: { movement_type: 'swap_day_off' } })
-    const inlineKey = m.sendEmail.mock.calls[0][0].idempotencyKey as string
+    const inline = m.sendEmail.mock.calls[0][0] as { idempotencyKey: string; subject: string; html: string }
+    const inlineKey = inline.idempotencyKey
+    expect(inline.html).toContain('/notifications/unsubscribe?t=')   // the optional kind's footer carries signed tokens
     expect(inlineKey).toMatch(/^guard_request:r-1\|materialized\|mv-1:request_materialized:/)
-    expect(m.lastRpc[0].payload).toMatchObject({ email_key_base: 'guard_request:r-1|materialized|mv-1:request_materialized' })
+    expect(m.lastRpc[0].payload).toMatchObject({ email_key_base: 'guard_request:r-1|materialized|mv-1:request_materialized', email_signed_at: '2030-01-05T00:00:00.000Z' })
 
     m.workerRows = [workerRow(m.lastRpc[0])]
     m.sendEmail.mockClear()
     vi.setSystemTime(new Date('2030-01-05T00:15:00Z'))   // the worker runs later: its unsubscribe token is signed at a different time
     await (GET as unknown as () => Promise<unknown>)()
     expect(m.sendEmail).toHaveBeenCalledTimes(1)
+    // The provider rejects a reused key whose body differs (409), leaving the row unstamped: the sent subject AND html must match the inline ones.
     expect(m.sendEmail.mock.calls[0][0].idempotencyKey).toBe(inlineKey)
+    expect(m.sendEmail.mock.calls[0][0].subject).toBe(inline.subject)
+    expect(m.sendEmail.mock.calls[0][0].html).toBe(inline.html)
   })
   // Failure caught: the same for the mandatory kind (static footer), so the key must not depend on the unsubscribe-token handling alone.
   it('the same holds for an auto-returned notice', async () => {
     await fanOutNotifications(materialized, 'auto_returned', { eventKey: 'r-1|auto_returned|ap-1', extraPayload: { request_type: 'swap_day_off' } })
-    const inlineKey = m.sendEmail.mock.calls[0][0].idempotencyKey as string
+    const inline = m.sendEmail.mock.calls[0][0] as { idempotencyKey: string; subject: string; html: string }
     m.workerRows = [workerRow(m.lastRpc[0])]
     m.sendEmail.mockClear()
     await (GET as unknown as () => Promise<unknown>)()
-    expect(m.sendEmail.mock.calls[0][0].idempotencyKey).toBe(inlineKey)
+    expect(m.sendEmail.mock.calls[0][0].idempotencyKey).toBe(inline.idempotencyKey)
+    expect(m.sendEmail.mock.calls[0][0].subject).toBe(inline.subject)
+    expect(m.sendEmail.mock.calls[0][0].html).toBe(inline.html)
   })
   // Failure caught: rows with no stored base (the SQL cron RPC's, or an unkeyed fan-out) gained a key or lost their send.
   it('a row without email_key_base is sent with no idempotency key, as before; an unkeyed fan-out stores none', async () => {

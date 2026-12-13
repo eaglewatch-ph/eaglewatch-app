@@ -387,4 +387,11 @@ describe('addresses export: the address read stops at the cap', () => {
     expect(csv).toContain('# Export limited to first 5000 rows')
     expect(dataLines(csv)).toHaveLength(5000)
   })
+
+  it('a q search reads addresses only for the guards whose name or code matches, not the rest of the block', async () => {
+    seedOpenCases(100)
+    const csv = await (await callAddresses('?tier=all&q=g-0004')).text()
+    expect(resolvedFilters.piiAsks.flat()).toEqual(Array.from({ length: 10 }, (_, i) => `emp-${40 + i}`))
+    expect(dataLines(csv)).toHaveLength(10)
+  })
 })

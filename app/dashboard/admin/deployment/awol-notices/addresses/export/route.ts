@@ -34,6 +34,24 @@ type ExportRow = {
   tier: string
 }
 
+// The fields of an open case (and its embeds) this route reads.
+type OpenCaseNotice = {
+  id: string
+  sequence: number
+  date_sent: string | null
+  delivery_status: string | null
+  returned_at: string | null
+  returned_resolution: QueueNotice['returnedResolution']
+}
+type OpenCase = {
+  employee_id: string | null
+  confirmed_at: string | null
+  current_notice_sequence: number | null
+  employees: { full_name?: string | null; guard_code?: string | null } | null
+  detachments: { name?: string | null } | null
+  awol_notices: OpenCaseNotice[] | null
+}
+
 // Raw header keys — MUST stay in sync with lib/awol/address-import.ts aliases.
 const COLUMNS: CsvColumn<ExportRow>[] = [
   { header: 'guard_code',          accessor: (r) => r.guard_code },
@@ -89,11 +107,8 @@ export async function GET(req: NextRequest) {
   // the same shared predicates the Addresses tab / page.tsx use, so the
   // Bounced filter chip exports exactly the rows it shows. Every case here is
   // open (`closed_at IS NULL`), so caseClosedAt is null.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const isBounced = (c: any): boolean => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const rawNotices: any[] = c.awol_notices ?? []
-    const qNotices: QueueNotice[] = rawNotices.map((x) => ({
+  const isBounced = (c: OpenCase): boolean => {
+    const qNotices: QueueNotice[] = (c.awol_notices ?? []).map((x) => ({
       id: x.id,
       sequence: x.sequence,
       dateSent: x.date_sent,
@@ -110,8 +125,7 @@ export async function GET(req: NextRequest) {
       returnedReason: null,
     }) !== null
   }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const matchesQ = (c: any): boolean => {
+  const matchesQ = (c: OpenCase): boolean => {
     if (!q) return true
     return String(c.employees?.full_name ?? '').toLowerCase().includes(q) || String(c.employees?.guard_code ?? '').toLowerCase().includes(q)
   }
@@ -123,8 +137,7 @@ export async function GET(req: NextRequest) {
   const rows: ExportRow[] = []
   let truncated = false
   walk: for (let start = 0; start < sorted.length; start += WALK_BLOCK) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const block = sorted.slice(start, start + WALK_BLOCK) as any[]
+    const block = sorted.slice(start, start + WALK_BLOCK) as unknown as OpenCase[]
     // Guards of this block not seen yet, first case per guard. Under tier=all / bounced the address does not decide who is exported (the notices and the name
     // do), so only guards that already match are read, and no more than the remaining capacity: the (MAX_ROWS + 1)th match is enough to mark the file
     // truncated and never needs its address.

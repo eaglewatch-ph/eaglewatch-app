@@ -82,3 +82,4 @@ full record.
 - 2026-12-13 · #127 · Training exams: re-import keeps past results; a double submit no longer scores twice · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1422 runs (460 high)
 - 2026-12-13 · #141 · Roster import: refuse to start after an unfinished or not-ok run; preview warns on split counts · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1435 runs (462 high)
 - 2026-12-13 · #135 · Email and alert sending: no repeat notices, no stalled jobs, no dropped alerts · risk high · rounds 4 · arbiter 4 (fix-verify 1, opus 3) · awaiting-owner-merge · Codex 7d: 1435 runs (462 high)
+- 2026-12-13 · #144 · Employee form: pickers that can't load say so, all accounts listed, red named delete (EWDS E6) · risk high · rounds 4 · arbiter 4 · blocked · Codex 7d: 1454 runs (465 high)

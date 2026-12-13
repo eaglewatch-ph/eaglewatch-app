@@ -7,7 +7,7 @@
 -- Synthetic fixtures only; everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(19);
+select plan(20);
 
 select ok((select relrowsecurity from pg_class where oid = 'public.guard_request_notice_claims'::regclass), 'RLS is enabled on guard_request_notice_claims');
 select is((select count(*)::int from pg_policies where schemaname = 'public' and tablename = 'guard_request_notice_claims'), 0, 'guard_request_notice_claims has no policy');
@@ -59,21 +59,27 @@ select is((select count(*)::int from public.guard_request_claim_notices('0000000
           0, 'a second call with the same claim keys writes no inbox row');
 select is((select count(*)::int from public.notifications where related_request_id = '00000000-0000-4000-8000-0000000000a1'), 2,
           'only the first call left inbox rows behind');
+-- one claim key repeated inside one p_rows writes one inbox row (one claim, one notice)
+select is((select count(*)::int from public.guard_request_claim_notices('00000000-0000-4000-8000-0000000000a1', $j$[
+             {"claim_key":"pgtap-event-3|vote_needed|u3","recipient_id":"00000000-0000-4000-8000-0000000000b3","kind":"vote_needed","related_request_id":"00000000-0000-4000-8000-0000000000a1","payload":{"event":"filed"}},
+             {"claim_key":"pgtap-event-3|vote_needed|u3","recipient_id":"00000000-0000-4000-8000-0000000000b3","kind":"vote_needed","related_request_id":"00000000-0000-4000-8000-0000000000a1","payload":{"event":"filed"}}
+           ]$j$::jsonb)),
+          1, 'a claim key repeated within one call writes a single inbox row');
 reset role;
 
 -- ---- deny: session roles ------------------------------------------------------------------------------------------------------------------
 set local role authenticated;
 select throws_ok($$ select 1 from public.guard_request_notice_claims $$, '42501', null, 'authenticated cannot select from guard_request_notice_claims');
-select throws_ok($ insert into public.guard_request_notice_claims (claim_key, request_id) values ('x', gen_random_uuid()) $,
+select throws_ok($$ insert into public.guard_request_notice_claims (claim_key, request_id) values ('x', gen_random_uuid()) $$,
                  '42501', null, 'authenticated cannot insert into guard_request_notice_claims');
-select throws_ok($ select * from public.guard_request_claim_notices(gen_random_uuid(), '[]'::jsonb) $,
+select throws_ok($$ select * from public.guard_request_claim_notices(gen_random_uuid(), '[]'::jsonb) $$,
                  '42501', null, 'authenticated cannot execute guard_request_claim_notices');
 reset role;
 set local role anon;
 select throws_ok($$ select 1 from public.guard_request_notice_claims $$, '42501', null, 'anon cannot select from guard_request_notice_claims');
-select throws_ok($ insert into public.guard_request_notice_claims (claim_key, request_id) values ('x', gen_random_uuid()) $,
+select throws_ok($$ insert into public.guard_request_notice_claims (claim_key, request_id) values ('x', gen_random_uuid()) $$,
                  '42501', null, 'anon cannot insert into guard_request_notice_claims');
-select throws_ok($ select * from public.guard_request_claim_notices(gen_random_uuid(), '[]'::jsonb) $,
+select throws_ok($$ select * from public.guard_request_claim_notices(gen_random_uuid(), '[]'::jsonb) $$,
                  '42501', null, 'anon cannot execute guard_request_claim_notices');
 reset role;
 

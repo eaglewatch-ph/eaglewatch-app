@@ -40,8 +40,9 @@ SECURITY INVOKER
 SET search_path = ''
 AS $f$
   WITH wanted AS (
-    SELECT r.claim_key, r.recipient_id, r.kind, r.related_request_id, r.related_guard_id, r.payload
+    SELECT DISTINCT ON (r.claim_key) r.claim_key, r.recipient_id, r.kind, r.related_request_id, r.related_guard_id, r.payload
     FROM jsonb_to_recordset(p_rows) AS r(claim_key text, recipient_id uuid, kind text, related_request_id uuid, related_guard_id uuid, payload jsonb)
+    ORDER BY r.claim_key
   ),
   won AS (
     INSERT INTO public.guard_request_notice_claims (claim_key, request_id)

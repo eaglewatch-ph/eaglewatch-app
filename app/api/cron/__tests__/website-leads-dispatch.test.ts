@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({
   sendEmail: vi.fn(), enqueue: vi.fn(), sendSms: vi.fn(), stamps: [] as string[], leadCreatedAt: '' as string,
   smsRecipient: '' as string, smsedAt: null as string | null, smsStampError: null as unknown,
+  // the database already holds a claim the lead snapshot does not show (another run got there first)
+  claimBlocked: false, releaseError: null as unknown,
+  claims: [] as Array<{ at: unknown; filters: Array<[string, unknown]> }>, releases: [] as Array<{ filters: Array<[string, unknown]> }>,
 }))
 
 vi.mock('server-only', () => ({}))
@@ -17,21 +20,44 @@ vi.mock('@/lib/notifications/registry', () => ({ getNotificationMeta: async () =
 vi.mock('@/lib/notifications/fanout-cap', () => ({ fanoutCapExceeded: () => false, logCappedBlast: async () => {} }))
 vi.mock('@/lib/sms/send', () => ({ sendSms: h.sendSms }))
 
+// The lead-SMS claim (alert_smsed_at set, guarded by IS NULL) and its release (set back to null, guarded by the claim time),
+// simulated as the database would answer them.
+function smsUpdate(payload: Record<string, unknown>) {
+  const filters: Array<[string, unknown]> = []
+  const isClaim = payload.alert_smsed_at !== null
+  if (isClaim) h.claims.push({ at: payload.alert_smsed_at, filters }); else h.releases.push({ filters })
+  const settle = () => {
+    if (isClaim) {
+      if (h.smsStampError) return { data: null, error: h.smsStampError }
+      if (h.claimBlocked || h.smsedAt !== null) return { data: [], error: null }
+      h.smsedAt = payload.alert_smsed_at as string
+      return { data: [{ id: 'app-1' }], error: null }
+    }
+    if (h.releaseError) return { error: h.releaseError }
+    if (filters.some(([c, v]) => c === 'alert_smsed_at' && v === h.smsedAt)) h.smsedAt = null
+    return { error: null }
+  }
+  const chain: Record<string, unknown> = {
+    eq: (c: string, v: unknown) => { filters.push([c, v]); return chain },
+    is: (c: string, v: unknown) => { filters.push([c, v]); return chain },
+    select: () => chain,
+    then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(settle()).then(res, rej),
+  }
+  return chain
+}
+
 function fakeSb() {
   return {
     from: (table: string) => {
       const q: Record<string, unknown> = {}
       let op = 'select'
-      let payload: Record<string, unknown> = {}
       for (const m of ['select', 'is', 'order', 'in']) q[m] = () => q
-      q.update = (p: Record<string, unknown>) => { op = 'update'; payload = p; return q }
+      q.update = (p: Record<string, unknown>) => {
+        if ('alert_smsed_at' in p) return smsUpdate(p)
+        op = 'update'; return q
+      }
       q.maybeSingle = async () => ({ data: table === 'app_settings' && h.smsRecipient ? { value: h.smsRecipient } : null, error: null })
       q.eq = (_c: string, id: string) => {
-        if (op === 'update' && 'alert_smsed_at' in payload) {
-          if (h.smsStampError) return Promise.resolve({ error: h.smsStampError })
-          h.smsedAt = payload.alert_smsed_at as string
-          return q
-        }
         if (op === 'update' && table === 'website_applications') h.stamps.push(id)
         return q
       }
@@ -54,6 +80,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   h.stamps = []
   h.smsRecipient = ''; h.smsedAt = null; h.smsStampError = null
+  h.claimBlocked = false; h.releaseError = null; h.claims = []; h.releases = []
   h.sendSms.mockResolvedValue({ ok: true })
   h.leadCreatedAt = new Date(Date.now() - 5 * 60_000).toISOString()
   vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'true')
@@ -129,5 +156,31 @@ describe('website-leads-dispatch lead SMS (#3117)', () => {
     h.smsStampError = { code: 'XX000' }
     await run()
     expect(console.error).toHaveBeenCalledWith('[leads-dispatch] sms stamp was refused', expect.objectContaining({ id: 'app-1' }))
+  })
+  // Failure caught (#139): two overlapping dispatch runs both saw alert_smsed_at null in their snapshot and both texted the lead.
+  it('a claim that gets no row back (another run holds it) sends no SMS', async () => {
+    h.claimBlocked = true
+    const res = await run()
+    expect(h.claims).toHaveLength(1)
+    expect(h.claims[0].filters).toContainEqual(['alert_smsed_at', null])
+    expect(h.sendSms).not.toHaveBeenCalled()
+    expect(res).toMatchObject({ sms: 0 })
+  })
+  // Failure caught (#139): an SMS the provider refused stayed claimed, so the lead was never texted at all.
+  it('an unsuccessful SMS gives the claim back, guarded by the claim time, and is not counted as sent', async () => {
+    h.sendSms.mockResolvedValue({ ok: false, error: 'provider down' })
+    const res = await run()
+    expect(h.releases).toHaveLength(1)
+    expect(h.releases[0].filters).toContainEqual(['alert_smsed_at', h.claims[0].at])
+    expect(h.releases[0].filters).toContainEqual(['id', 'app-1'])
+    expect(h.smsedAt).toBeNull()
+    expect(res).toMatchObject({ sms: 0 })
+  })
+  // Failure caught (#139): a release the database refused went unnoticed.
+  it('a refused release is logged with a constant message', async () => {
+    h.sendSms.mockResolvedValue({ ok: false, error: 'provider down' })
+    h.releaseError = { code: 'XX000' }
+    await run()
+    expect(console.error).toHaveBeenCalledWith('[leads-dispatch] sms claim release was refused', expect.objectContaining({ id: 'app-1' }))
   })
 })

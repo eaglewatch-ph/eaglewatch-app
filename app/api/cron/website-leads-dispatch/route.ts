@@ -8,7 +8,7 @@
 // silently so a flag-flip or outage never floods stale "new lead!" mail; the
 // digest still lists them); attempts cap (give up after 4); per-funnel registry
 // kill-switch (enabled AND channels⊇email). SMS branch is dormant (no-op until
-// configured) but stamps alert_smsed_at on success. SMS is a SEPARATE channel
+// configured) but claims alert_smsed_at BEFORE sending (see fireLeadSms). SMS is a SEPARATE channel
 // from email (fireLeadSms below) — the email volume controls (fan-out cap,
 // per-recipient throttle) are email-only scope and must not gate it, so it
 // fires for every fresh lead regardless of whether that lead's email sent,
@@ -86,14 +86,26 @@ export const GET = withCronHealth(websiteLeadsDispatch, async (sb) => {
   // a busy or broken email day never silently drops the SMS ping too, and a
   // lead that later goes stale is not left without it. It has its own stamp:
   // a lead whose alert_smsed_at is already set is never texted again, however
-  // often its email leg re-runs (#3117).
+  // often its email leg re-runs (#3117). The stamp is a CLAIM taken before the
+  // send (UPDATE ... WHERE alert_smsed_at IS NULL, only a run that gets the row
+  // back texts), so two overlapping runs cannot both text one lead (#139). An
+  // unsuccessful send gives the claim back; if that release is itself refused
+  // the lead stays claimed and no later run retries its text (accepted: a missed
+  // ping is cheaper than a double one; the digest still lists the lead).
   async function fireLeadSms(table: string, row: { id: string; alert_smsed_at?: string | null }, funnel: LeadFunnel, subject: string): Promise<void> {
     if (!smsRecipient || row.alert_smsed_at) return
+    const { data: claimed, error: claimErr } = await sb.from(table).update({ alert_smsed_at: nowIso })
+      .eq('id', row.id).is('alert_smsed_at', null).select('id')
+    if (claimErr) { console.error('[leads-dispatch] sms stamp was refused', { id: row.id, error: claimErr }); return }
+    if (!claimed || claimed.length === 0) return
     const smsRes = await sendSms({ to: smsRecipient, body: `New ${funnel}: ${subject}`.slice(0, 150) })
-    if (!smsRes.ok) return
+    if (!smsRes.ok) {
+      const { error: releaseErr } = await sb.from(table).update({ alert_smsed_at: null })
+        .eq('id', row.id).eq('alert_smsed_at', nowIso)
+      if (releaseErr) console.error('[leads-dispatch] sms claim release was refused', { id: row.id, error: releaseErr })
+      return
+    }
     sms++
-    const { error: stampErr } = await sb.from(table).update({ alert_smsed_at: nowIso }).eq('id', row.id)
-    if (stampErr) console.error('[leads-dispatch] sms stamp was refused', { id: row.id, error: stampErr })
   }
 
   for (const f of FUNNELS) {

@@ -96,6 +96,8 @@ const resolvedFilters = vi.hoisted(() => ({
   ceilingHit: false,
   // Synthetic address fields by employee id; the stand-in address read answers only the ids it is asked for (empty = no guard has an address).
   pii: new Map<string, Record<string, string>>(),
+  // Every employee id the route asked the address read for, one array per call (reset per test that checks it).
+  piiAsks: [] as string[][],
 }))
 
 function builder(select: string) {
@@ -128,6 +130,7 @@ vi.mock('@/lib/employees/pii-lookup', async (importActual) => {
     loadEmployeePii: (...a: unknown[]) => {
       if (!resolvedFilters.pastGate) return (actual.loadEmployeePii as (...x: unknown[]) => unknown)(...a)
       const ids = a[0] as (string | null)[]
+      resolvedFilters.piiAsks.push(ids.filter((id): id is string => !!id))
       return new Map(ids.filter((id): id is string => !!id && resolvedFilters.pii.has(id)).map((id) => [id, resolvedFilters.pii.get(id)!]))
     },
   }
@@ -284,12 +287,32 @@ describe('addresses export: the 5,000-row cap counts exported rows, not open cas
     resolvedFilters.queries = []
     resolvedFilters.ceilingHit = false
     resolvedFilters.pii = new Map()
+    resolvedFilters.piiAsks = []
     h.getAdminAccess.mockResolvedValue({ isAdmin: true })
     h.canViewSection.mockReturnValue(true)
   })
 
   afterEach(() => {
     resolvedFilters.pastGate = false
+  })
+
+  // Failure caught: the export reads the home addresses (a service-role read) of guards it then discards, because the Bounced and name filters need no address.
+  it('tier=bounced asks the address read only for the bounced guard, never for the other open cases (issue #90)', async () => {
+    seedOpenCases(2500, [1500])
+    const csv = await (await callAddresses('?tier=bounced')).text()
+    const lines = dataLines(csv)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('G-01500')
+    expect(resolvedFilters.piiAsks.flat()).toEqual(['emp-1500'])
+  })
+
+  it('a q search asks the address read only for the guard it matches (issue #90)', async () => {
+    seedOpenCases(2500)
+    const csv = await (await callAddresses('?q=g-01500')).text()
+    const lines = dataLines(csv)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('G-01500')
+    expect(resolvedFilters.piiAsks.flat()).toEqual(['emp-1500'])
   })
 
   it('a complete-address guard whose case is past the first lookup block and past the 5,000th is exported under tier=complete, with no notice', async () => {

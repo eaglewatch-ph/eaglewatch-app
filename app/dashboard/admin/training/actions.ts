@@ -5,7 +5,6 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdminSectionEdit, requireSectionEdit, requireSectionView } from '@/lib/admin-rbac/require'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
-import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { parseQuestionImport } from '@/lib/training/question-import'
 import { validateModuleForPublish } from '@/lib/training/module-validation'
 import { audioExt, buildAudioPath, ALLOWED_AUDIO_EXTS } from '@/lib/training/audio-upload'
@@ -325,46 +324,24 @@ export async function importExam(input: {
   if (parsed.errors.length) return { ok: false, error: parsed.errors.join(' ') }
   if (parsed.questions.length === 0) return { ok: false, error: 'No questions found in the pasted text.' }
 
+  // ONE database call (training_import_exam): settings upsert, per-exam lock, old questions retired (never deleted:
+  // attempts keep drawn_question_ids and answer review looks questions up by id), new questions inserted. One
+  // transaction, so an error leaves the settings and the old bank untouched, and two imports run one after the other.
   const admin: any = createAdminClient()
-  const { data: exam, error: exErr } = await admin.from('training_exams').upsert({
-    module_id: input.moduleId, pass_pct: input.passPct, draw_count: input.drawCount,
-    attempts_before_alert: input.attemptsBeforeAlert, time_limit_seconds: input.timeLimitSeconds,
-    show_answers_policy: input.showAnswersPolicy,
-  }, { onConflict: 'module_id' }).select('id').single()
-  if (exErr) {
-    console.error('[training] import exam save failed', { moduleId: logId(input.moduleId), code: exErr.code })
-    return { ok: false, error: userFacingDbError(exErr, 'Could not save the exam settings. Please try again.') }
-  }
-
-  // Swap the bank without deleting anything. Attempts keep drawn_question_ids and grading / answer review look
-  // questions up by id, so a delete would blank past history and break attempts still in progress. Instead ONE
-  // upsert retires every current active question (full row, active=false) and adds the new ones (active=true,
-  // fresh id). A single statement is atomic: either the new bank is live and the old one retired, or nothing
-  // changed. The draw RPCs only pick active questions.
-  // fetchAllRows: a bank can exceed PostgREST's 1,000-row cap, and every active row must be retired.
-  let current: Record<string, unknown>[]
-  try {
-    current = await fetchAllRows<Record<string, unknown>>(() => admin.from('training_exam_questions')
-      .select('id, exam_id, position, stem, options, correct_key, explanation, hint, language, active')
-      .eq('exam_id', exam.id).eq('active', true).order('position', { ascending: true }))
-  } catch (e) {
-    console.error('[training] import exam read questions failed', { moduleId: logId(input.moduleId), code: (e as { code?: string }).code })
-    return { ok: false, error: 'Could not read the current questions, so nothing was imported. The previous questions are unchanged. Please try again.' }
-  }
-  const retired = current.map((r) => ({ ...r, active: false }))
-  const rows = parsed.questions.map((q, i) => ({
-    id: crypto.randomUUID(),
-    exam_id: exam.id, position: i, stem: q.stem, options: q.options,
-    correct_key: q.correctKey, explanation: q.explanation ?? null, hint: q.hint ?? null, language: 'en', active: true,
+  const questions = parsed.questions.map((q) => ({
+    stem: q.stem, options: q.options, correct_key: q.correctKey, explanation: q.explanation ?? null, hint: q.hint ?? null,
   }))
-  const { error: swapErr } = await admin.from('training_exam_questions')
-    .upsert([...retired, ...rows], { onConflict: 'id' })
-  if (swapErr) {
-    console.error('[training] import exam questions save failed', { moduleId: logId(input.moduleId), code: swapErr.code })
-    return { ok: false, error: 'Import did not save. The previous questions are unchanged. Please try again.' }
+  const { data: imported, error } = await admin.rpc('training_import_exam', {
+    p_module_id: input.moduleId, p_pass_pct: input.passPct, p_draw_count: input.drawCount,
+    p_attempts_before_alert: input.attemptsBeforeAlert, p_time_limit_seconds: input.timeLimitSeconds,
+    p_show_answers_policy: input.showAnswersPolicy, p_questions: questions,
+  })
+  if (error) {
+    console.error('[training] import exam save failed', { moduleId: logId(input.moduleId), code: error.code })
+    return { ok: false, error: 'Import did not save. The exam settings and the previous questions are unchanged. Please try again.' }
   }
 
-  return { ok: true, data: { imported: rows.length } }
+  return { ok: true, data: { imported: typeof imported === 'number' ? imported : questions.length } }
 }
 
 /** Toggle module status; publishing runs validateModuleForPublish first. */

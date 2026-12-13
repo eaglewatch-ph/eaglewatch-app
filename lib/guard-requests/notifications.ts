@@ -9,7 +9,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { sendEmail } from '@/lib/notifications/email'
 import { logEmailSend } from '@/lib/notifications/email-log'
-import { buildEmailContent } from '@/lib/notifications/templates'
+import { buildEmailContent, stripUnsubscribeTokens } from '@/lib/notifications/templates'
 import { resolveDispatch, isKindDisabled, type DispatchEmailPolicy } from '@/lib/notifications/dispatch'
 import { fanoutCapExceeded, logCappedBlast } from '@/lib/notifications/fanout-cap'
 import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
@@ -158,6 +158,9 @@ export type FanOutResult = {
   inserted: number
   reason: 'sent' | 'no_recipients' | 'disabled' | 'opted_out' | 'already_sent'
 }
+
+/** The base of a keyed event's provider Idempotency-Key for one kind; also stored on the inbox row (payload.email_key_base) for the email worker. */
+const emailKeyBase = (eventKey: string, kind: string): string => `guard_request:${eventKey}:${kind}`
 
 /** A fan-out step failed: a constant message, and the SQLSTATE only in the log (h14, h19) - never the database text. */
 function failFanOut(step: string, error: { code?: unknown } | null | undefined): never {
@@ -385,6 +388,9 @@ export async function fanOutNotifications(
   let insertError: { code?: unknown } | null = null
   let guarded = false
   if (ctx.eventKey) {
+    // Each row remembers the base of its inline email's provider key, so the cron email worker can re-send an unstamped row (the inline response was
+    // lost, or its email_sent_at stamp was refused) under the SAME key and let the provider collapse the copy (#140).
+    enabledRows = enabledRows.map((r) => ({ ...r, payload: { ...r.payload, email_key_base: emailKeyBase(ctx.eventKey as string, r.kind) } }))
     const claimRows = enabledRows.map((r) => ({ ...r, claim_key: `${ctx.eventKey}|${r.kind}|${r.recipient_id}` }))
     const { data, error } = await sb.rpc('guard_request_claim_notices', { p_request_id: request.id, p_rows: claimRows })
     if (error) {
@@ -527,7 +533,8 @@ export async function fanOutNotifications(
         log: { source: 'personal', kind: row.kind },
         throttle: { source: 'personal', kind: row.kind },
         // A keyed event's provider key is stable across a repeat of the same event (the claim above already stops the repeat itself).
-        ...(ctx.eventKey ? { idempotencyKey: notificationIdempotencyKey(`guard_request:${ctx.eventKey}:${row.kind}`, row.recipient_id, subject, html, to) } : {}),
+        // The hash input leaves out the render-time unsubscribe token so the worker's re-render of the same email hashes the same.
+        ...(ctx.eventKey ? { idempotencyKey: notificationIdempotencyKey(emailKeyBase(ctx.eventKey, row.kind), row.recipient_id, subject, stripUnsubscribeTokens(html), to) } : {}),
       })
         .then((res) => {
           if (res.ok && notifId) {

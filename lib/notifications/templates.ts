@@ -146,6 +146,13 @@ export function buildFooter(
   )
 }
 
+/** The html with each one-click unsubscribe token blanked. The token is signed with the render time (signUnsubscribeToken), so two renders of the
+ *  SAME optional-kind email differ only there: a provider idempotency key hashed over the raw html would never match between the inline send and the
+ *  worker's re-send of it. Use this for the key's hash input only, never for the html that is sent. */
+export function stripUnsubscribeTokens(html: string): string {
+  return html.replace(/(\/notifications\/unsubscribe\?t=)[A-Za-z0-9_%-]+/g, '$1')
+}
+
 function wrap(
   bodyParagraphs: string[],
   cta: { href: string; label: string },

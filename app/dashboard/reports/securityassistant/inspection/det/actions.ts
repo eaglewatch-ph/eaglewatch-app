@@ -156,7 +156,7 @@ export async function submitSAInspectionDet(
       if (!clientSubmissionId) return { error: MSG_CLIENT_ID_USED }
       const { data: own, error: ownReadError } = await supabase
         .from('sa_inspections_det').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
-      if (ownReadError) return { error: MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, retryAfter: 30 }
+      if (ownReadError) return { error: MSG_FILING_CHECK_FAILED, retryAfter: 30 }
       if (own) {
         revalidatePath(LIST_PATH)
         redirect(`${LIST_PATH}?flash=sa_insp_det_mcdo_submitted`)
@@ -170,7 +170,7 @@ export async function submitSAInspectionDet(
     if (isDuplicateVisit(error)) {
       if (!clientSubmissionId) return { error: MSG_VISIT_ALREADY_FILED }
       const { data: mine, error: readError } = await supabase.from('sa_inspections_det').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
-      if (readError) return { error: MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, retryAfter: 30 }
+      if (readError) return { error: MSG_FILING_CHECK_FAILED, retryAfter: 30 }
       if (mine) {
         revalidatePath(LIST_PATH)
         redirect(`${LIST_PATH}?flash=sa_insp_det_mcdo_submitted`)

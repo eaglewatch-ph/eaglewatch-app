@@ -106,7 +106,7 @@ async function storeRefusal(supabase: Awaited<ReturnType<typeof createClient>>, 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (supabase as any).from('detachments').select('client_id, status').eq('id', storeId).maybeSingle(),
   ])
-  if (clientRes.error || storeRes.error) return { error: MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, retryAfter: 30 }
+  if (clientRes.error || storeRes.error) return { error: MSG_FILING_CHECK_FAILED, retryAfter: 30 }
   const clientId = (clientRes.data as { id: string } | null)?.id
   if (!clientId) return { error: MSG_CLIENT_NOT_SET_UP }
   const store = storeRes.data as { client_id: string | null; status: string | null } | null
@@ -166,7 +166,7 @@ export async function submitSAInspectionSP(
   if (!g.ok && g.reason === 'unverified') return { error: g.error, retryAfter: g.retryAfter }
   // A failed probe never falls through to the store check: that could refuse a filing that is already saved (its store may have moved since).
   // Retryable, so a queued item that may be saved already is never failed for good.
-  if (existing.failed) return { error: MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, retryAfter: 30 }
+  if (existing.failed) return { error: MSG_FILING_CHECK_FAILED, retryAfter: 30 }
   if (existing.data) {
     revalidatePath(LIST_PATH)
     redirect(`${LIST_PATH}?flash=sa_insp_sp_ps_submitted`)
@@ -253,7 +253,7 @@ export async function submitSAInspectionSP(
       if (!clientSubmissionId) return { error: MSG_CLIENT_ID_USED }
       const { data: own, error: ownReadError } = await supabase
         .from('sa_inspections_planet_sports_sp').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
-      if (ownReadError) return { error: MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, retryAfter: 30 }
+      if (ownReadError) return { error: MSG_FILING_CHECK_FAILED, retryAfter: 30 }
       if (own) {
         revalidatePath(LIST_PATH)
         redirect(`${LIST_PATH}?flash=sa_insp_sp_ps_submitted`)
@@ -270,7 +270,7 @@ export async function submitSAInspectionSP(
       if (!clientSubmissionId) return { error: MSG_VISIT_ALREADY_FILED }
       const { data: mine, error: readError } = await supabase
         .from('sa_inspections_planet_sports_sp').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
-      if (readError) return { error: MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, retryAfter: 30 }
+      if (readError) return { error: MSG_FILING_CHECK_FAILED, retryAfter: 30 }
       if (mine) {
         revalidatePath(LIST_PATH)
         redirect(`${LIST_PATH}?flash=sa_insp_sp_ps_submitted`)

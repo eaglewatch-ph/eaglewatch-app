@@ -11,11 +11,9 @@ const h = vi.hoisted(() => ({
   renderDmcBuffer: vi.fn(),
   upload: vi.fn(async (): Promise<{ error: null | { message: string } }> => ({ error: null })),
   remove: vi.fn(async () => ({ error: null })),
-  // the service-role read of dmc_documents.pdf_path the upload cleanup makes before removing
-  refRead: { data: null as null | { id: string }, error: null as null | { message: string } },
-  // which table and which pdf_path that read asked for
-  refFrom: vi.fn(),
-  refEq: vi.fn(),
+  // the service-role dmc_claim_upload_discard call the upload cleanup makes before removing: true = the path is claimed, the file may go
+  claim: { data: true as null | boolean, error: null as null | { message: string } },
+  claimRpc: vi.fn(),
   refreshBeyondSupplement: vi.fn(),
   logAuditEvent: vi.fn(async () => {}),
   update: vi.fn(),
@@ -51,10 +49,9 @@ vi.mock('@/lib/supabase/server', () => ({
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     storage: { from: () => ({ upload: h.upload, remove: h.remove }) },
-    from: (table: string) => {
-      h.refFrom(table)
-      const q: any = { select: () => q, eq: (col: string, val: unknown) => { h.refEq(col, val); return q }, limit: () => q, maybeSingle: async () => h.refRead }
-      return q
+    rpc: (fn: string, args: unknown) => {
+      h.claimRpc(fn, args)
+      return Promise.resolve(h.claim)
     },
   }),
 }))
@@ -83,7 +80,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   state.periodType = 'beyond_12h'
   state.liError = null
-  h.refRead = { data: null, error: null }
+  h.claim = { data: true, error: null }
   h.canView.allowed = true
   h.canView.parent = true
   upload.mockResolvedValue({ error: null })
@@ -204,20 +201,29 @@ describe('regenerateDmc — render and upload come BEFORE the document is voided
     expect(r).toEqual({ ok: false, error: expect.stringContaining('replaced by a newer version') })
     expect(remove).toHaveBeenCalledTimes(1)
     expect(remove).toHaveBeenCalledWith([(upload.mock.calls[0] as unknown as [string])[0]])
-    // the reference read asked dmc_documents.pdf_path about that same uploaded key
-    expect(h.refFrom).toHaveBeenCalledWith('dmc_documents')
-    expect(h.refEq).toHaveBeenCalledWith('pdf_path', (upload.mock.calls[0] as unknown as [string])[0])
+    // the claim named that same uploaded key
+    expect(h.claimRpc).toHaveBeenCalledWith('dmc_claim_upload_discard', { p_path: (upload.mock.calls[0] as unknown as [string])[0] })
   })
 
-  // The failure caught: a stale refusal deletes the PDF when another call already committed a sheet row pointing at the same path.
-  it('a stale refusal keeps the upload when a sheet row already references that path, or the reference check fails', async () => {
+  // The failure caught: a stale refusal deletes the PDF when another call already committed a sheet row pointing at the same path
+  // (the database claim answers false then, and only a true answer may remove the file).
+  it('a stale refusal keeps the upload when the claim answers false (a sheet row references that path)', async () => {
     state.periodType = 'payroll'
     rpc.mockResolvedValue({ data: null, error: { code: 'EWD01', message: 'stale' } } as never)
-    h.refRead = { data: { id: 'other-doc' }, error: null }
+    h.claim = { data: false, error: null }
     const r = await regenerateDmc({ documentId: 'doc1', reason: 'why' })
     expect(r).toEqual({ ok: false, error: expect.stringContaining('replaced by a newer version') })
-    h.refRead = { data: null, error: { message: 'read failed' } }
+    expect(h.claimRpc).toHaveBeenCalledTimes(1)
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  // The failure caught: when the claim itself fails, guessing "unreferenced" deletes a committed sheet's PDF.
+  it('a stale refusal keeps the upload when the claim call fails', async () => {
+    state.periodType = 'payroll'
+    rpc.mockResolvedValue({ data: null, error: { code: 'EWD01', message: 'stale' } } as never)
+    h.claim = { data: null, error: { message: 'rpc failed' } }
     await regenerateDmc({ documentId: 'doc1', reason: 'why' })
+    expect(h.claimRpc).toHaveBeenCalledTimes(1)
     expect(remove).not.toHaveBeenCalled()
   })
 

@@ -80,3 +80,4 @@ full record.
 - 2026-12-13 · #134 · Employee profile tests: search list closes on Escape; last-action warns on a partial read · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1417 runs (458 high)
 - 2026-12-13 · #133 · Employee profile tabs: shared tables, badges and colours (EWDS E5) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1420 runs (459 high)
 - 2026-12-13 · #127 · Training exams: re-import keeps past results; a double submit no longer scores twice · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1422 runs (460 high)
+- 2026-12-13 · #141 · Roster import: refuse to start after an unfinished or not-ok run; preview warns on split counts · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1435 runs (462 high)

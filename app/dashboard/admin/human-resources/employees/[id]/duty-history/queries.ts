@@ -28,6 +28,7 @@ import { REST_CREDITING_LEAVE_TYPES, type LeaveMovement } from '@/lib/movements/
 import { buildPerDay, type DtrDayRow } from '@/lib/duty-history/per-day'
 import type { DtrPerDay, DetMeta } from '@/lib/duty-history/period-summary'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { readFailed } from '../read-status'
 
 export type DutyHistoryData = {
   perDay: DtrPerDay[]
@@ -57,7 +58,7 @@ export async function loadDutyHistory(guardId: string, year: number): Promise<Du
         .eq('guard_id', guardId)
         .order('work_date', { ascending: false })
         .order('id', { ascending: true })),
-    // The year's day rows, paged: a guard with two entries on some days passes 400 rows, and a .limit(400) dropped the year's last days.
+    // The year's day rows, paged: a failed page throws (never a silent short year). One row per guard and day, so a year is at most 366 rows.
     fetchAllRows<{
       work_date: string
       status: string | null
@@ -86,7 +87,7 @@ export async function loadDutyHistory(guardId: string, year: number): Promise<Du
       .in('movement_type', REST_CREDITING_LEAVE_TYPES as unknown as string[])
       .eq('review_status', 'acknowledged'),
   ])
-  if (leaveRes.error) throw leaveRes.error
+  if (readFailed(leaveRes)) throw leaveRes.error ?? new Error('leave read did not reach the server')
 
   const detByDay: Record<string, DetMeta | null> = {}
   const dtrRows: DtrDayRow[] = []

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // fanOutNotifications must never let a FAILED step look like "nothing to send" (Codex 6 / Fable 3): a notifications INSERT error and a read
 // error on the subject / admin / co-guard / prefs / profiles lookups THROW (so the cron route can count them and retry), a failing
@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   dispatch: vi.fn(),
   kindDisabled: vi.fn(async () => false),
   consoleError: vi.fn(),
+  workerRows: [] as Array<Record<string, unknown>>,   // the unstamped notifications the email worker reads
 }))
 
 vi.mock('@/lib/supabase/admin', () => ({
@@ -71,7 +72,30 @@ vi.mock('@/lib/notifications/dispatch', () => ({
   isKindDisabled: (...a: unknown[]) => m.kindDisabled(...(a as [])),
 }))
 
+// The email worker route, driven through the same sendEmail mock as the inline path (#140).
+vi.mock('@/lib/cron-health/registry', () => ({ processNotificationEmails: { key: 'process-notification-emails' } }))
+vi.mock('@/lib/cron-health/with-cron-health', () => ({ withCronHealth: (_c: unknown, handler: (sb: unknown) => unknown) => () => handler(workerSb()) }))
+vi.mock('@/lib/notifications/emailable-kinds', () => ({ emailableKindsForRows: async (kinds: string[]) => new Set(kinds) }))
+
+function workerSb() {
+  return {
+    from: (table: string) => {
+      const chain: unknown = new Proxy({}, {
+        get: (_, prop) => {
+          if (prop === 'then') {
+            const data = table === 'notifications' ? m.workerRows : table === 'profiles' ? [{ id: 'u-guard', email: 'g@x.ph' }] : null
+            return (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve({ data, error: null }).then(res, rej)
+          }
+          return () => chain
+        },
+      })
+      return chain
+    },
+  }
+}
+
 import { COGUARD_EXCLUDED_STATUS_IN_LIST, COGUARD_EXCLUDED_STATUSES, fanOutNotifications } from '../notifications'
+import { GET } from '@/app/api/cron/process-notification-emails/route'
 
 const swap = {
   id: 'r-1', request_type: 'swap_day_off', subject_guard_id: 'g-1', filing_supervisor_id: 'u-sup',
@@ -220,6 +244,67 @@ describe('fanOutNotifications: once-only per event (eventKey, #2375)', () => {
     await fanOutNotifications(swap, 'filed', { eventKey: KEY })
     expect(m.lastRpc).toHaveLength(2)
     expect(m.lastRpc.every((r) => String(r.claim_key).startsWith(KEY + '|') && r.related_request_id === 'r-1')).toBe(true)
+  })
+})
+
+describe('process-notification-emails re-send of a keyed row (#140)', () => {
+  const KEY = 'r-1|materialized|mv-1'
+  const materialized = { ...(swap as object), end_date: '2030-01-05' } as never
+  // The worker's row as the database would hold it: what the fan-out wrote, with the joined request (type, end date) and no stamp.
+  const workerRow = (written: Record<string, unknown>) => ({
+    id: 'n0', recipient_id: written.recipient_id, kind: written.kind, related_request_id: 'r-1', payload: written.payload, created_at: '2030-01-05T00:00:00Z',
+    guard_requests: { id: 'r-1', request_type: 'swap_day_off', start_date: '2030-01-01', end_date: '2030-01-05', status: 'approved', employees: { full_name: 'Test Guard' }, detachments: { name: 'Test Site' } },
+  })
+  beforeEach(() => {
+    vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'true'); vi.stubEnv('RESEND_API_KEY', 're_test_synthetic')
+    m.dispatch.mockImplementation(async () => ({ mode: 'legacy', channels: ['email'], emailThrottleSeconds: null, emailFanoutCap: null }))
+    m.res.profiles = { data: [{ id: 'u-guard', email: 'g@x.ph' }], error: null }
+    m.workerRows = []
+  })
+  afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers() })
+
+  // Failure caught: the inline email was accepted but its reply (or email_sent_at stamp) was lost; the worker re-sent the row under no key, or under a key
+  // whose hash differed (the optional kind's footer carries a time-signed unsubscribe token), so the provider could not collapse it and the guard got two copies.
+  it('the worker sends an unstamped keyed row under the SAME idempotency key the inline email used', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2030-01-05T00:00:00Z'))
+    await fanOutNotifications(materialized, 'materialized', { eventKey: KEY, extraPayload: { movement_type: 'swap_day_off' } })
+    const inline = m.sendEmail.mock.calls[0][0] as { idempotencyKey: string; subject: string; html: string }
+    const inlineKey = inline.idempotencyKey
+    expect(inline.html).toContain('/notifications/unsubscribe?t=')   // the optional kind's footer carries signed tokens
+    expect(inlineKey).toMatch(/^guard_request:r-1\|materialized\|mv-1:request_materialized:/)
+    expect(m.lastRpc[0].payload).toMatchObject({ email_key_base: 'guard_request:r-1|materialized|mv-1:request_materialized', email_signed_at: '2030-01-05T00:00:00.000Z' })
+
+    m.workerRows = [workerRow(m.lastRpc[0])]
+    m.sendEmail.mockClear()
+    vi.setSystemTime(new Date('2030-01-05T00:15:00Z'))   // the worker runs later: its unsubscribe token is signed at a different time
+    await (GET as unknown as () => Promise<unknown>)()
+    expect(m.sendEmail).toHaveBeenCalledTimes(1)
+    // The provider rejects a reused key whose body differs (409), leaving the row unstamped: the sent subject AND html must match the inline ones.
+    expect(m.sendEmail.mock.calls[0][0].idempotencyKey).toBe(inlineKey)
+    expect(m.sendEmail.mock.calls[0][0].subject).toBe(inline.subject)
+    expect(m.sendEmail.mock.calls[0][0].html).toBe(inline.html)
+  })
+  // Failure caught: the same for the mandatory kind (static footer), so the key must not depend on the unsubscribe-token handling alone.
+  it('the same holds for an auto-returned notice', async () => {
+    await fanOutNotifications(materialized, 'auto_returned', { eventKey: 'r-1|auto_returned|ap-1', extraPayload: { request_type: 'swap_day_off' } })
+    const inline = m.sendEmail.mock.calls[0][0] as { idempotencyKey: string; subject: string; html: string }
+    m.workerRows = [workerRow(m.lastRpc[0])]
+    m.sendEmail.mockClear()
+    await (GET as unknown as () => Promise<unknown>)()
+    expect(m.sendEmail.mock.calls[0][0].idempotencyKey).toBe(inline.idempotencyKey)
+    expect(m.sendEmail.mock.calls[0][0].subject).toBe(inline.subject)
+    expect(m.sendEmail.mock.calls[0][0].html).toBe(inline.html)
+  })
+  // Failure caught: rows with no stored base (the SQL cron RPC's, or an unkeyed fan-out) gained a key or lost their send.
+  it('a row without email_key_base is sent with no idempotency key, as before; an unkeyed fan-out stores none', async () => {
+    await fanOutNotifications(materialized, 'materialized', { extraPayload: { movement_type: 'swap_day_off' } })
+    expect(m.lastRpc).toEqual([])   // no claim without an eventKey
+    expect(m.inserts[0][0].payload).not.toHaveProperty('email_key_base')
+    m.workerRows = [workerRow(m.inserts[0][0])]
+    m.sendEmail.mockClear()
+    await (GET as unknown as () => Promise<unknown>)()
+    expect(m.sendEmail).toHaveBeenCalledTimes(1)
+    expect(m.sendEmail.mock.calls[0][0]).not.toHaveProperty('idempotencyKey')
   })
 })
 

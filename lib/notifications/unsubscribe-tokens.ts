@@ -61,8 +61,11 @@ export type UnsubscribeKindArg = NotificationKind | typeof ALL_TOKEN
 export function signUnsubscribeToken(
   userId: string,
   kindOrAll: UnsubscribeKindArg,
+  /** Signing time in ms; default now. A caller that must re-render an email byte for byte later passes the stored time (a past time only shortens the 90-day window by that gap). */
+  issuedAtMs?: number,
 ): string {
-  const issuedAt = Date.now()
+  // clock-render-ok: server-only module (imports 'server-only', so no client render reads it); the signing time is a server clock
+  const issuedAt = issuedAtMs ?? Date.now()
   const payload = `${userId}|${kindOrAll}|${issuedAt}`
   const sig = sign(payload)
   return b64urlEncode(`${payload}|${sig}`)

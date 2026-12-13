@@ -184,8 +184,9 @@ insert into public.guard_movement_reports (id, guard_id, detachment_id, movement
 select is((select run_id from public.roster_import_movements where movement_id = 'a7a7a7a7-0000-4000-8000-000000000401'), 910011::bigint,
   'fixture check: the stale-run movement is linked to S1 (the later start of the two open runs covering it)');
 
-insert into t_ris select 'begin1', public.begin_roster_import_run()::text;
-insert into t_ris select 'begin2', public.begin_roster_import_run()::text;
+-- 910013 (the highest id) is an open run the start check would refuse to open on; both begins accept it by id, as this section is about the idle close and run ids, not that check
+insert into t_ris select 'begin1', public.begin_roster_import_run(910013)::text;
+insert into t_ris select 'begin2', public.begin_roster_import_run(910013)::text;
 select ok((select v::bigint from t_ris where k = 'begin2') > (select v::bigint from t_ris where k = 'begin1'), 'begin_roster_import_run returns increasing run ids');
 select is((select r.source || '/' || coalesce(r.finished_at::text, 'open') || '/' || (r.run_day = (r.started_at at time zone 'Asia/Manila')::date)::text
              from public.roster_import_runs r where r.run_id = (select v::bigint from t_ris where k = 'begin1')), 'runner/open/true',
@@ -302,12 +303,12 @@ select is((select count(*)::int from public.roster_import_runs) + (select count(
 -- ============================================================================================================
 -- 7. grants: runs / movements / RPCs are service_role only
 -- ============================================================================================================
-select ok(not has_function_privilege('anon', 'public.begin_roster_import_run()', 'EXECUTE') and not has_function_privilege('authenticated', 'public.begin_roster_import_run()', 'EXECUTE')
-          and has_function_privilege('service_role', 'public.begin_roster_import_run()', 'EXECUTE'), 'begin_roster_import_run: EXECUTE for service_role only');
+select ok(not has_function_privilege('anon', 'public.begin_roster_import_run(bigint)', 'EXECUTE') and not has_function_privilege('authenticated', 'public.begin_roster_import_run(bigint)', 'EXECUTE')
+          and has_function_privilege('service_role', 'public.begin_roster_import_run(bigint)', 'EXECUTE'), 'begin_roster_import_run: EXECUTE for service_role only');
 select ok(not has_function_privilege('anon', 'public.finish_roster_import_run(bigint,boolean)', 'EXECUTE') and not has_function_privilege('authenticated', 'public.finish_roster_import_run(bigint,boolean)', 'EXECUTE')
           and has_function_privilege('service_role', 'public.finish_roster_import_run(bigint,boolean)', 'EXECUTE'), 'finish_roster_import_run: EXECUTE for service_role only');
 select ok((select bool_and(p.prosecdef and exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'))
-             from pg_proc p where p.oid in ('public.begin_roster_import_run()'::regprocedure, 'public.finish_roster_import_run(bigint,boolean)'::regprocedure)),
+             from pg_proc p where p.oid in ('public.begin_roster_import_run(bigint)'::regprocedure, 'public.finish_roster_import_run(bigint,boolean)'::regprocedure)),
   'both RPCs are SECURITY DEFINER with a pinned search_path');
 select ok(not has_table_privilege('anon', 'public.roster_import_runs', 'SELECT') and not has_table_privilege('authenticated', 'public.roster_import_runs', 'SELECT')
           and not has_table_privilege('authenticated', 'public.roster_import_runs', 'INSERT')

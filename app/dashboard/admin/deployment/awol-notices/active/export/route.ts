@@ -112,8 +112,18 @@ export async function GET(req: NextRequest) {
   // Reading hit the ceiling: the earliest cases may be missing, so fail rather than print a wrong file.
   if (read.truncated) return new Response(`Export failed: more than ${READ_CEILING} open cases`, { status: 500 })
   const sorted = sortByColumnNullsLastThenId(read.rows, 'last_duty_date')
-  const truncated = sorted.length > MAX_ROWS
-  const cases = truncated ? sorted.slice(0, MAX_ROWS) : sorted
+  // The search narrows the cases BEFORE the cut, so a match past the first MAX_ROWS is kept and the notice below reflects the searched count.
+  const matching = q
+    ? sorted.filter(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (c: any) =>
+          (c.employees?.full_name ?? '').toLowerCase().includes(q) ||
+          (c.employees?.guard_code ?? '').toLowerCase().includes(q) ||
+          (c.detachments?.name ?? '').toLowerCase().includes(q),
+      )
+    : sorted
+  const truncated = matching.length > MAX_ROWS
+  const cases = truncated ? matching.slice(0, MAX_ROWS) : matching
 
   const fmtDate = (d: string | null | undefined): string => (d ? String(d).slice(0, 10) : '')
   const agingDays = (d: string | null | undefined): number | '' =>
@@ -136,7 +146,7 @@ export async function GET(req: NextRequest) {
   )
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let rows: ExportRow[] = (cases ?? []).map((c: any) => {
+  const rows: ExportRow[] = (cases ?? []).map((c: any) => {
     const bySeq: Record<number, string> = {}
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rawNotices: any[] = c.awol_notices ?? []
@@ -185,15 +195,6 @@ export async function GET(req: NextRequest) {
       notice_4_date: bySeq[4] ?? '',
     }
   })
-
-  if (q) {
-    rows = rows.filter(
-      (r) =>
-        r.guard_name.toLowerCase().includes(q) ||
-        r.guard_code.toLowerCase().includes(q) ||
-        r.detachment.toLowerCase().includes(q),
-    )
-  }
 
   const csv = toCsv(COLUMNS, rows)
   const notice = truncated ? `# Export limited to first ${MAX_ROWS} rows — only the earliest ${MAX_ROWS} active cases by last duty date were kept; the later cases are not in this file.\r\n` : ''

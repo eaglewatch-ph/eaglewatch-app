@@ -765,6 +765,11 @@ export async function transitionMovement(
   // so the whole thing is one all-or-nothing RPC; employees.status is reverted by
   // the AO's own revert patch above, the walk-back only clears resulting_movement_id.
   let linked: LinkedReversal | null = null
+  // The preflight only PREDICTS the walk-back (gm_revert_movement derives and performs it itself, under lock): `linkedId` is the request the
+  // lookup found even when the preflight declined to build `linked`, `preflightWarns` is its "not reversed" guess. The committed
+  // outcome.linked decides which of the two is reported.
+  let linkedId: string | null = null
+  let preflightWarns = false
   if (args.toStatus === 'cancelled' && row.movement_type === 'assignment_order' && !recordOnlySent) {
     const { data: linkedRbtd, error: linkedErr } = await (supabase as any)
       .from('guard_movement_reports')
@@ -778,18 +783,19 @@ export async function transitionMovement(
         movementId: args.movementId,
         error: linkedErr,
       })
-      followUps.push(FOLLOW_UP_RBTD_NOT_REVERSED)
+      preflightWarns = true
     } else if (linkedRbtd?.id) {
+      linkedId = linkedRbtd.id
       if (await anotherOpenRbtd(supabase, linkedRbtd.guard_id, linkedRbtd.id)) {
         // Spec §9.5: the guard already has ANOTHER open back-to-duty request (or the look failed: never assume none). The cancel still
         // succeeds; the closed request is not reopened, because the database allows one open request per guard.
         console.error('[rbtd] AO cancelled; the guard has another open RBTD (or the check failed), the linked RBTD was not walked back.', { rbtdId: linkedRbtd.id })
-        followUps.push(FOLLOW_UP_RBTD_NOT_REVERSED)
+        preflightWarns = true
       } else if (!isAllowedMovementTransition(linkedRbtd.movement_type, 'back_to_duty', 'approved_back_to_duty')) {
         console.error('[rbtd] AO cancelled but the linked RBTD cannot be walked back — manual reconciliation needed.', {
           rbtdId: linkedRbtd.id,
         })
-        followUps.push(FOLLOW_UP_RBTD_NOT_REVERSED)
+        preflightWarns = true
       } else {
         // The walk-back's prior_status fallback is the guard's status AFTER the AO's revert: the planned patch when
         // there is one for the same guard, else the guard's current record.
@@ -1027,13 +1033,17 @@ export async function transitionMovement(
       leftAsIs: { status: recordOnlySent.state.status, reason: recordOnlySent.reason },
     }
   }
-  if (linked && (outcome.linked === 'not_found' || outcome.linked === 'skipped')) {
+  // The database's answer beats the preflight's guess: 'updated' means the request WAS walked back, whatever the preflight predicted. The RPC
+  // answers null when no linked request exists (never a warning), 'not_found' / 'skipped' when one existed and was not walked back.
+  const walkBackUnreversed = outcome.linked === 'not_found' || outcome.linked === 'skipped'
+  if (walkBackUnreversed) {
     // The walk-back matched no row (already moved on): the parent still committed.
     console.error('[rbtd] AO cancelled but the linked RBTD was no longer back_to_duty — manual reconciliation needed.', {
-      rbtdId: linked.id,
+      movementId: args.movementId,
+      ...(linkedId ? { rbtdId: linkedId } : {}),
     })
-    followUps.push(FOLLOW_UP_RBTD_NOT_REVERSED)
   }
+  if (outcome.linked !== 'updated' && (preflightWarns || walkBackUnreversed)) followUps.push(FOLLOW_UP_RBTD_NOT_REVERSED)
 
   // The guard is back WITHOUT a store: the admin confirmed it, or an exit undo restored a status with no store to name (the
   // lifecycle trigger cleared it on exit). Say so, because a store-less guard is otherwise easy to lose track of.
@@ -1062,13 +1072,18 @@ export async function transitionMovement(
     storeClosedUnassigned: outcome.kind === 'committed' ? (outcome.storeClosedUnassigned ?? null) : null,
     revalidate: args.revalidate,
   })
-  if (linked && outcome.linked === 'updated') {
+  if (outcome.linked === 'updated' && !linkedId) {
+    // The database walked a request back that the preflight never identified (its own lookup failed): the warning is dropped, but this
+    // request's audit / notification / revalidation cannot fire without its id.
+    console.error('[rbtd] AO cancelled; the walk-back committed but the linked RBTD was not identified, its post-commit event was skipped.', { movementId: args.movementId })
+  }
+  if (outcome.linked === 'updated' && linkedId) {
     firePostCommitEffects({
-      movementId: linked.id,
+      movementId: linkedId,
       fromStatus: 'back_to_duty',
       actualTo: 'approved_back_to_duty',
       actorId: args.actorId,
-      appliedToStatus: linked.update.applied_to_status ?? null,
+      appliedToStatus: linked?.update.applied_to_status ?? null,
       duplicateOf: null,
       storeClosedUnassigned: null,
       // Inherit the outer call's choice: a refreshing caller (the queue's

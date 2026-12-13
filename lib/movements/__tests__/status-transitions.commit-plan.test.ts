@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   reply: { status: 'committed', linked: 'updated' } as Record<string, unknown>,
   rpcError: null as { code?: string; message: string } | null,
   rpcHttp: 200,
+  openRbtdReadFails: false, // the "does the guard have another open back-to-duty request" list read answers an error
   dupOf: null as string | null,
   dupCalls: [] as unknown[][], // the arguments of every findDuplicateMovement call
   revalidatePath: vi.fn(),
@@ -26,9 +27,11 @@ vi.mock('@/lib/supabase/server', () => ({
     },
     from: (table: string) => {
       const b: Record<string, unknown> = {}
-      for (const k of ['select', 'eq', 'is', 'order', 'limit', 'in', 'not', 'neq', 'or']) b[k] = () => b
+      let openRbtdRead = false
+      for (const k of ['select', 'is', 'order', 'limit', 'in', 'not', 'neq', 'or']) b[k] = () => b
+      b.eq = (col: string, val: unknown) => { if (col === 'movement_type' && val === 'request_back_to_duty') openRbtdRead = true; return b }
       // an awaited LIST read (the revert's audit-history and newer-movement checks, #1752): no rows
-      b.then = (res: (v: unknown) => unknown) => res({ data: [], error: null })
+      b.then = (res: (v: unknown) => unknown) => res(openRbtdRead && m.openRbtdReadFails ? { data: null, error: { message: 'boom' } } : { data: [], error: null })
       b.maybeSingle = async () => {
         if (table === 'employees') {
           m.empReads += 1
@@ -97,6 +100,7 @@ beforeEach(() => {
   m.reply = { status: 'committed', linked: 'updated' }
   m.rpcError = null
   m.rpcHttp = 200
+  m.openRbtdReadFails = false
   m.dupOf = null
   m.dupCalls.length = 0
   m.rpcNames.length = 0
@@ -323,6 +327,26 @@ describe('transitionMovement → gm_commit_transition (end to end, scripted clie
     m.reply = { status: 'committed', linked: 'not_found' }
     const r = await transitionMovement(cancelAo)
     expect(r).toMatchObject({ ok: true, followUp: FOLLOW_UP_RBTD_NOT_REVERSED })
+    expect(vi.mocked(logAuditEvent).mock.calls.map((c) => c[0].resourceId)).toEqual(['ao-1'])
+  })
+
+  // Catches the preflight overruling the database: the open-request read failing makes the app skip building the walk-back, but gm_revert_movement derives and performs it itself, so when it
+  // answers 'updated' the guard IS back on its request: no "reconcile by hand" warning, and the request's own audit event still fires.
+  it('AO cancel, open-request read fails, the database walked the request back (linked updated): no warning, the linked audit event fires', async () => {
+    m.openRbtdReadFails = true
+    m.reportRows.push(aoRow, linkedRow())
+    const r = await transitionMovement(cancelAo)
+    expect(r).toMatchObject({ ok: true })
+    expect(r).not.toHaveProperty('followUp')
+    expect(vi.mocked(logAuditEvent).mock.calls.map((c) => c[0].resourceId)).toEqual(['ao-1', 'rbtd-1'])
+  })
+
+  it('AO cancel, open-request read fails, the database answers linked skipped: the warning is returned exactly once', async () => {
+    m.openRbtdReadFails = true
+    m.reportRows.push(aoRow, linkedRow())
+    m.reply = { status: 'committed', linked: 'skipped' }
+    const r = await transitionMovement(cancelAo)
+    expect((r as { followUp?: string }).followUp).toBe(FOLLOW_UP_RBTD_NOT_REVERSED)
     expect(vi.mocked(logAuditEvent).mock.calls.map((c) => c[0].resourceId)).toEqual(['ao-1'])
   })
 

@@ -283,7 +283,7 @@ export default function EditGuardSoundoffForm({
           <p className="text-sm font-medium text-amber-900">
             {divergence === 'extension' ? 'These hours are over the prescribed hours: a duty extension report is needed.' : 'These hours are under the prescribed hours: an undertime report is needed.'}
           </p>
-          <label className="block text-sm text-gray-700">
+          <label className="block text-sm text-foreground">
             Reason <span className="text-red-500">*</span>
             <textarea
               name={divergence === 'extension' ? 'extension_reason' : 'undertime_reason'}
@@ -293,9 +293,9 @@ export default function EditGuardSoundoffForm({
               className={inputCls}
             />
           </label>
-          <label className="block text-sm text-gray-700">
+          <label className="block text-sm text-foreground">
             Did your relief arrive?
-            <select name={divergence === 'extension' ? 'relief_arrived' : 'undertime_relief_arrived'} defaultValue="no" className={`w-full border border-gray-300 rounded-lg px-3 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_SELECT_ALWAYS}`}>
+            <select name={divergence === 'extension' ? 'relief_arrived' : 'undertime_relief_arrived'} defaultValue="no" className={`w-full border border rounded-lg px-3 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_SELECT_ALWAYS}`}>
               <option value="yes">Yes</option>
               <option value="no">No</option>
             </select>

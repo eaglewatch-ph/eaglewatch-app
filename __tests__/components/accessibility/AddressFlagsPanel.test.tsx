@@ -48,7 +48,7 @@ describe('AddressFlagsPanel footer', () => {
     const { container } = render(
       <AddressFlagsPanel
         view="cases" rows={rows} total={26} page={1} perPage={25}
-        prevHref={null} nextHref="?page=2" casesHref="?" needsHrHref="?view=needs-hr" contactsHref="?view=contacts" contactRows={[]} contactsCount={0} canEditContacts={false}
+        prevHref={null} nextHref="?page=2" casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" oldSiteRows={[]} oldSiteCount={0} canEditOldSite={false}
         casesCount={26} needsHrCount={0} loadFailed={false} cityOptions={[]} cityDegraded={false}
       />,
     )
@@ -67,7 +67,7 @@ describe('AddressFlagsPanel footer', () => {
     render(
       <AddressFlagsPanel
         view="cases" rows={[row(1), row(2)]} total={2} page={1} perPage={25}
-        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" contactsHref="?view=contacts" contactRows={[]} contactsCount={0} canEditContacts={false}
+        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" oldSiteRows={[]} oldSiteCount={0} canEditOldSite={false}
         casesCount={2} needsHrCount={0} loadFailed={false} cityOptions={[]} cityDegraded={false}
       />,
     )
@@ -89,11 +89,59 @@ describe('AddressFlagsPanel footer', () => {
     const { container } = render(
       <AddressFlagsPanel
         view="cases" rows={[]} total={0} page={1} perPage={25}
-        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" contactsHref="?view=contacts" contactRows={[]} contactsCount={0} canEditContacts={false}
+        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" oldSiteRows={[]} oldSiteCount={0} canEditOldSite={false}
         casesCount={null} needsHrCount={null} loadFailed cityOptions={[]} cityDegraded={false}
       />,
     )
     expect(screen.getByRole('alert')).toBeTruthy()
     expect(container.textContent).not.toMatch(/No rows match|No supervisor flag is waiting|Showing/)
+  })
+})
+
+describe('AddressFlagsPanel old site differences view', () => {
+  const base = { guardName: 'Guard 1', guardCode: 'G1', detachmentName: 'Site A', source: 'other' as const, sourceAt: null, exportDay: '2026-12-01', willKeep: false }
+  const oldSiteRows = [
+    { ...base, key: 'emp-1:contact', employeeId: 'emp-1', field: 'contact' as const, appValue: '09000000001', oldSiteValue: '09000000002' },
+    { ...base, key: 'emp-1:address', employeeId: 'emp-1', field: 'address' as const, appValue: '5 Old Road, Testville', oldSiteValue: '1 Test Street, Testville', willKeep: true },
+  ]
+  const mm = () => {
+    window.matchMedia = ((q: string) => ({
+      matches: false, media: q, onchange: null,
+      addEventListener: () => {}, removeEventListener: () => {},
+      addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia
+  }
+  const panel = (canEdit: boolean) => (
+    <AddressFlagsPanel
+      view="old-site" rows={[]} total={2} page={1} perPage={25}
+      prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" oldSiteRows={oldSiteRows} oldSiteCount={2} canEditOldSite={canEdit}
+      casesCount={0} needsHrCount={0} loadFailed={false} cityOptions={[]} cityDegraded={false} canViewEmployees
+    />
+  )
+  const openMenu = (who: string) => fireEvent.keyDown(screen.getAllByRole('button', { name: `Action ··· for ${who}` })[0], { key: 'Enter' })
+
+  // Catches: the heavy per-row "Use old site's ..." button coming back, or an address row offering a write that does not exist (the app's address is the newer one).
+  it('puts "Use old site\'s value" in the row menu of a contact row only, and never as a row button', () => {
+    mm()
+    render(panel(true))
+    expect(screen.queryByRole('button', { name: /Use the old site's number/ })).toBeNull()
+    openMenu('Guard 1, contact number')
+    expect(screen.getByRole('menuitem', { name: "Use old site's value" })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'Open profile' })).toBeTruthy()
+    cleanup()
+    mm()
+    render(panel(true))
+    openMenu('Guard 1, address')
+    expect(screen.queryByRole('menuitem', { name: "Use old site's value" })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Open profile' })).toBeTruthy()
+  })
+
+  // Catches: a read-only HR viewer being offered the write (the action and the database refuse it, but the menu must not invite it).
+  it('a viewer without the HR edit right gets no "Use old site\'s value"', () => {
+    mm()
+    render(panel(false))
+    openMenu('Guard 1, contact number')
+    expect(screen.queryByRole('menuitem', { name: "Use old site's value" })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Open profile' })).toBeTruthy()
   })
 })

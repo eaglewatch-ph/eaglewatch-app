@@ -10,12 +10,13 @@ import {
   soleConfiguredShift,
   type ShiftKey,
 } from '@/lib/soundoff/configured-shifts'
-import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS, TAP_SELECT_ALWAYS } from '@/lib/ui/tap-target'
 import { MIN_SOUNDOFF_HOURS, MAX_SOUNDOFF_HOURS, MAX_CORRECTION_HOURS } from '@/lib/soundoff/hours-range'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { PhtTime } from '@/components/datetime/PhtTime'
 import { classifyDivergence, prescribedForPick } from '@/lib/soundoff/prescribed'
 import EndReportFields from '@/components/reports/EndReportFields'
+import { REASON_CODES, REASON_LABELS, type ReasonCode } from '@/lib/dtr-reason'
 
 const TYPES = [
   { value: 'start',   label: 'Start of Duty' },
@@ -106,6 +107,8 @@ export default function EditGuardSoundoffForm({
   const [shift, setShift] = useState(initialShift)
   const [hours, setHours] = useState(initialHours != null ? String(initialHours) : '')
   const [endReason, setEndReason] = useState('')
+  const [correctionCode, setCorrectionCode] = useState<ReasonCode>('incorrect_soundoff_data')
+  const [correctionDetail, setCorrectionDetail] = useState('')
   // Tracked so the shift radios can show the picked store's duty windows and
   // warn when the shift being saved isn't one the store posts. Unlike the new-
   // sound-off form this never auto-selects: an edit already has a shift, and
@@ -123,6 +126,10 @@ export default function EditGuardSoundoffForm({
   const changedEnd = type === 'end' && windowEndsAt !== null
     && (shift !== loaded.shift || detachmentId !== loaded.detachmentId || hoursNum !== (loaded.hours ?? NaN))
   const divergence = changedEnd ? classifyDivergence(hoursNum, prescribedForPick(selectedDetachment, shift as ShiftKey | '')) : 'none'
+  // Admin mode: a type / hours / shift / store change of a row that is or becomes an End is a correction that records why (the same reason codes as the DMC card's Edit)
+  const endCorrection = canEditType && !readOnly && (type === 'end' || loaded.type === 'end')
+    && (type !== loaded.type || shift !== loaded.shift || detachmentId !== loaded.detachmentId
+      || (type === 'end' && !(hoursNum === (loaded.hours ?? NaN))))
   // Page has no layout switch (single-column edit form) → TAP_ALWAYS.
   const inputCls = `w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_ALWAYS}`
 
@@ -286,6 +293,42 @@ export default function EditGuardSoundoffForm({
         reason={endReason}
         onReasonChange={setEndReason}
       />
+      {endCorrection && (
+        <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 space-y-3">
+          <p className="text-sm font-medium text-gray-800">This changes an End of Duty: say why.</p>
+          <div>
+            <label htmlFor="edit-reason-code" className="block text-sm font-medium text-gray-700 mb-1">Reason</label>
+            <select
+              id="edit-reason-code"
+              name="edit_reason_code"
+              required
+              value={correctionCode}
+              title={REASON_LABELS[correctionCode]}
+              onChange={(e) => setCorrectionCode(e.target.value as ReasonCode)}
+              className={`w-full border border-gray-300 rounded-lg pl-3 pr-8 py-2 text-base md:text-sm text-ellipsis focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_SELECT_ALWAYS}`}
+            >
+              {REASON_CODES.map((code) => (
+                <option key={code} value={code}>{REASON_LABELS[code]}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="edit-reason-detail" className="block text-sm font-medium text-gray-700 mb-1">
+              Details {correctionCode === 'other' && <span className="text-red-600">*</span>}
+            </label>
+            <textarea
+              id="edit-reason-detail"
+              name="edit_reason_detail"
+              required={correctionCode === 'other'}
+              value={correctionDetail}
+              onChange={(e) => setCorrectionDetail(e.target.value)}
+              rows={2}
+              placeholder="Optional context for the edit"
+              className={inputCls}
+            />
+          </div>
+        </div>
+      )}
       </fieldset>
 
       {state?.error && (

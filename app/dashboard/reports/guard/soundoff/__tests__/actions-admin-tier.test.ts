@@ -65,6 +65,8 @@ function editForm(type: string, hours: string | null = type === 'end' ? '8' : nu
   fd.set('type', type)
   if (hours !== null) fd.set('hours_rendered', hours)
   fd.set('expected_shift', 'DS'); fd.set('expected_hours', ''); fd.set('expected_detachment_id', 'd1'); fd.set('expected_type', loadedType)
+  // The admin form's reason fields: a material End change needs one (#3342, Fable P1-1).
+  fd.set('edit_reason_code', 'incorrect_soundoff_data')
   return fd
 }
 

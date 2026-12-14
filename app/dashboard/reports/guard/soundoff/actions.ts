@@ -195,12 +195,10 @@ const END_LOCKED_MESSAGE = "This End of Duty can no longer be changed here. Ask 
 const OWN_RECORD_LOCKED_MESSAGE = "You can't change your own End of Duty. Ask another SA or admin."
 const END_REPORT_LINKED_MESSAGE = "This End of Duty already has a report. Ask your SA to correct it."
 const END_STORE_REQUIRED_MESSAGE = "Choose a store for this End of Duty."
-const REASON_REQUIRED_MESSAGE = "Add the reason for this correction. Use Edit on the DMC card, or give a reason in the form."
+const REASON_REQUIRED_MESSAGE = "Choose a reason for this correction."
 const END_REPORT_PENDING_MESSAGE = "Review the guard's pending report first, then correct the hours."
 const START_HAS_END_MESSAGE = "This Start of Duty has an End of Duty after it, so it can't be deleted here. Ask your SA."
 const END_REPORT_NEEDED_MESSAGE = "These hours need a duty extension or undertime report. Reload the page and try again."
-/** The fixed reason code the duplicates retag and a direct admin edit without a reason form send for a material End change (the database requires one). */
-const SOUNDOFF_SYSTEM_REASON_CODE: ReasonCode = 'duplicate_or_system_error'
 const SOUNDOFF_BUSY_RETRY = "The system was busy and your sound-off was not saved. Please try again."
 const BUSY_SQLSTATES = new Set(['57014', '55P03', '40P01'])
 /** SQLSTATE EWS02 / message open_start_exists: guard_soundoffs_open_start_check refused a guard's own Start while an earlier Start of theirs has no End. */
@@ -951,6 +949,15 @@ export async function updateGuardSoundoff(
     const round2 = (n: number | null) => (n === null || Number.isNaN(n) ? null : Math.round(Number(n) * 100) / 100)
     const endChanged = (record.type === 'end' || type === 'end')
       && (type !== record.type || shift !== record.shift || detachmentId !== record.detachment_id || round2(hoursRendered) !== round2(record.hours_rendered === null ? null : Number(record.hours_rendered)))
+    // A privileged (admin) material End change carries a reason from the form's reason fields: the database requires one, and a made-up code would put a false reason in the audit trail.
+    let editReason: { code: ReasonCode; detail: string | null } | null = null
+    if (isAdmin && endChanged) {
+      const code = ((formData.get('edit_reason_code') as string | null) ?? '').trim()
+      if (!(REASON_CODES as readonly string[]).includes(code)) return { status: 'error', error: REASON_REQUIRED_MESSAGE }
+      const detail = ((formData.get('edit_reason_detail') as string | null) ?? '').trim()
+      if (code === 'other' && !detail) return { status: 'error', error: 'Please describe the reason.' }
+      editReason = { code: code as ReasonCode, detail: detail || null }
+    }
     // An own in-window End edit whose new hours owe a duty extension / undertime report carries the guard's reason (the same form fields as the filing form); the database files the report.
     let endReport: { reason: string; relief: string } | null = null
     if (direct === 'own-report' && endChanged && type === 'end' && hoursRendered !== null && !Number.isNaN(hoursRendered) && detachmentId) {
@@ -971,8 +978,8 @@ export async function updateGuardSoundoff(
       hours_rendered: hoursRendered,
       // `type` is an admin-only key of the RPC; a non-admin's type is unchanged (refused above), so it is left out.
       ...(isAdmin ? { type } : {}),
-      // #3342: a privileged (non-own-report) End change carries a reason at the database boundary; the direct form has no reason field of its own, so it sends the fixed code
-      ...(isAdmin && endChanged ? { edit_reason_code: SOUNDOFF_SYSTEM_REASON_CODE } : {}),
+      // #3342: a privileged (non-own-report) End change carries its reason at the database boundary
+      ...(editReason ? { edit_reason_code: editReason.code, edit_reason_detail: editReason.detail } : {}),
       ...(endReport ? { end_report: endReport } : {}),
     }
     const res = await editGuardSoundoffLocked(admin, {

@@ -5,14 +5,15 @@
 -- WHY. See 20270217100000_link_replace_records_contact_confirmation.sql: the link now writes a row to employee_contact_confirmations; the import has to read it.
 --
 -- WHAT CHANGES. public._reseed_employees_run is edited IN PLACE on the live body (hot-function shape: read prosrc, bail when the edit is present, RAISE when an anchor is gone, assert the
--- byte delta, restate every SET and the signature defaults). Three hunks, all about the CONTACT number:
+-- byte delta, restate every SET and the signature defaults). Four hunks, all about the CONTACT number:
 --   (a) a second lateral join `k` next to the accessibility lateral `c`: the employee's newest employee_contact_confirmations.confirmed_at that is not in the future (<= clock_timestamp(),
 --       as `c` does for reports).
 --   (b) contact_protected tests GREATEST(c.last_at, k.confirmed_at) instead of c.last_at: the same sticky rule as before (owner 2026-11-23): the confirmation must come AFTER the export day
 --       the old site's value was first seen (>= the Manila midnight that ends contact_since), and the import's value must differ from the app's. A confirmation on or before that day, or none, protects nothing.
 --   (c) the comma-value branch (`contact_number = CASE ... THEN NULL`, the app holds "0917.., 0918.." and the old site's first number equals it) reads the same GREATEST.
--- Civil status is NOT touched: civil_protected, civil_owned and the `c` lateral stay accessibility-only. contact_owned / contact_blank (a field the run itself filled) stay as they were: they read
--- accessibility reports only, so a link confirmation never turns a run-filled number into "guard-confirmed" by itself.
+--   (d) contact_owned (a number this run itself filled, still the run's text) is released by GREATEST(c.last_at, k.confirmed_at) < contact_written_at, not by c.last_at alone: a link that
+--       stored a number after the run's write releases the run's ownership just as a newer guard report does, so a later chunk of the same run does not treat a confirmed number as blank.
+-- Civil status is NOT touched: civil_protected, civil_owned and the `c` lateral stay accessibility-only.
 -- Everything else (winner selection, since, the snapshot, counters and their output keys, both SET clauses, the signature, SECURITY DEFINER and the service-role-only ACL) is unchanged.
 --
 -- ROLLBACK. Re-apply the body of 20270124100500_reseed_dup_rows_keep_confirmed.sql (CREATE OR REPLACE, same signature, same REVOKE / GRANT below). No data to undo.
@@ -41,6 +42,8 @@ $anchor$ IN v_src) = 0
                                 AND c.last_at IS NOT NULL
                                 AND c.last_at >= (i.contact_since + 1)::timestamp AT TIME ZONE 'Asia/Manila'
 $anchor$ IN v_src) = 0
+     OR position($anchor$                              AND (c.last_at IS NULL OR c.last_at < r.contact_written_at), false) AS contact_owned,
+$anchor$ IN v_src) = 0
      OR position($anchor$       ORDER BY ar.submitted_at DESC, ar.id DESC
        LIMIT 1
     ) c ON true
@@ -67,6 +70,11 @@ $anchor$,
                                 AND GREATEST(c.last_at, k.confirmed_at) >= (i.contact_since + 1)::timestamp AT TIME ZONE 'Asia/Manila'
 $edit$);
   v_out := replace(v_out,
+    $anchor$                              AND (c.last_at IS NULL OR c.last_at < r.contact_written_at), false) AS contact_owned,
+$anchor$,
+    $edit$                              AND (GREATEST(c.last_at, k.confirmed_at) IS NULL OR GREATEST(c.last_at, k.confirmed_at) < r.contact_written_at), false) AS contact_owned,
+$edit$);
+  v_out := replace(v_out,
     $anchor$       ORDER BY ar.submitted_at DESC, ar.id DESC
        LIMIT 1
     ) c ON true
@@ -88,8 +96,8 @@ $edit$);
   IF v_out = v_src THEN
     RAISE EXCEPTION '_reseed_employees_run: the replacements were a no-op';
   END IF;
-  IF length(v_out) - length(v_src) <> 516 THEN
-    RAISE EXCEPTION '_reseed_employees_run: the edit changed % bytes, expected 516', length(v_out) - length(v_src);
+  IF length(v_out) - length(v_src) <> 568 THEN
+    RAISE EXCEPTION '_reseed_employees_run: the edit changed % bytes, expected 568', length(v_out) - length(v_src);
   END IF;
 
   -- CREATE OR REPLACE ... SET replaces the whole proconfig, and the argument defaults must be restated: every SET and default of the live function is carried.
@@ -121,6 +129,9 @@ BEGIN
   END IF;
   IF (length(v_src) - length(replace(v_src, 'GREATEST(c.last_at, k.confirmed_at) >= (i.contact_since + 1)', ''))) / length('GREATEST(c.last_at, k.confirmed_at) >= (i.contact_since + 1)') <> 2 THEN
     problems := problems || format('the contact protection (two places) does not read the confirmation time');
+  END IF;
+  IF position('GREATEST(c.last_at, k.confirmed_at) < r.contact_written_at' IN v_src) = 0 THEN
+    problems := problems || format('contact_owned does not read the confirmation time');
   END IF;
   IF position('c.last_at >= (i.civil_since + 1)::timestamp AT TIME ZONE ''Asia/Manila''' IN v_src) = 0 THEN
     problems := problems || format('the civil-status protection no longer reads the accessibility time alone');

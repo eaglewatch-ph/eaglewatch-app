@@ -271,6 +271,8 @@ describe('editGuardSoundoffWithReason — deny', () => {
   it.each([
     ['own_record_locked', "You can't change your own End of Duty. Ask another SA or admin."],
     ['end_report_pending', "Review the guard's pending report first, then correct the hours."],
+    // R1-B3: this card has no report fields, so "reload" is a dead end for an own End edit that now owes a report; the sentence names the page that asks
+    ['report_reason_missing', 'These hours need a duty extension or undertime report. Change them from Edit on this End of Duty in Sound-off History, where the report questions are asked.'],
   ])('the database status %s returns its fixed copy', async (status, copy) => {
     setup(ROW)
     const rpc = adminFake.client.rpc

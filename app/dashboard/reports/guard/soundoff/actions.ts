@@ -201,6 +201,7 @@ const REASON_REQUIRED_MESSAGE = "Choose a reason for this correction."
 const END_REPORT_PENDING_MESSAGE = "Review the guard's pending report first, then correct the hours."
 const START_HAS_END_MESSAGE = "This Start of Duty has an End of Duty after it, so it can't be deleted here. Ask your SA."
 const END_REPORT_NEEDED_MESSAGE = "These hours need a duty extension or undertime report. Reload the page and try again."
+const END_REPORT_NEEDED_ON_EDIT_PAGE_MESSAGE = "These hours need a duty extension or undertime report. Change them from Edit on this End of Duty in Sound-off History, where the report questions are asked."
 /** The fixed copy of an End edit status the database (or the app-side belt, lib/soundoff/end-edit-gate) refused with; null for ok. */
 const endEditStatusMessage = (st: EndEditStatus | 'unreadable'): string | null => {
   switch (st) {
@@ -1281,7 +1282,8 @@ export async function editGuardSoundoffWithReason(input: {
       case 'end_report_linked': return { status: 'error', error: END_REPORT_LINKED_MESSAGE }
       case 'end_report_pending': return { status: 'error', error: END_REPORT_PENDING_MESSAGE }
       case 'end_store_required': return { status: 'error', error: END_STORE_REQUIRED_MESSAGE }
-      case 'report_reason_missing': return { status: 'error', error: END_REPORT_NEEDED_MESSAGE }
+      // this card has no report fields (an own End edit inside its 30 minutes can reach it): a reload can never satisfy the database, so point at the End's own edit page
+      case 'report_reason_missing': return { status: 'error', error: END_REPORT_NEEDED_ON_EDIT_PAGE_MESSAGE }
       case 'reason_required': return { status: 'error', error: REASON_REQUIRED_MESSAGE }
       case 'gone': return { status: 'error', error: "This sound-off wasn't saved — it may have just been deleted. Refresh and try again." }
       case 'one-day-off': return { status: 'error', error: ONE_DAY_OFF_MESSAGE }

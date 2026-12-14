@@ -964,6 +964,52 @@ const READ_METHODS = new Set([
 ])
 
 /**
+ * Callback methods whose callback is handed the array itself as an extra argument, with
+ * the parameter count at which it is declared (`forEach((c, i, arr) => …)`; reduce: fourth).
+ */
+const ARRAY_ARG_ARITY = new Map([
+  ['forEach', 3], ['map', 3], ['filter', 3], ['some', 3], ['every', 3], ['find', 3],
+  ['findIndex', 3], ['findLast', 3], ['findLastIndex', 3], ['flatMap', 3],
+  ['reduce', 4], ['reduceRight', 4],
+])
+
+/**
+ * Can the callback (first argument, range [s, e)) of a `method(` call receive the array
+ * itself? Fail closed: only an inline arrow / `function` literal with a plain parameter
+ * list shorter than the array position is safe. A named function, a rest or unparsable
+ * parameter list, or a callback that declares the array parameter is not.
+ */
+function callbackSeesArray(b, s, e, method) {
+  const arity = ARRAY_ARG_ARITY.get(method)
+  let i = skipWsFwd(b, s)
+  if (/^async\s/.test(b.slice(i, i + 6))) i = skipWsFwd(b, i + 5)
+  let params
+  if (/^function\b/.test(b.slice(i, i + 9))) {
+    i = skipWsFwd(b, i + 8)
+    if (b[i] === '*') i = skipWsFwd(b, i + 1)
+    while (isWord(b[i])) i++
+    i = skipWsFwd(b, i)
+    if (b[i] !== '(') return true
+    const close = matchFwd(b, i)
+    if (close < 0 || close >= e) return true
+    params = [i + 1, close]
+  } else if (b[i] === '(') {
+    const close = matchFwd(b, i)
+    if (close < 0 || close >= e) return true
+    let j = skipWsFwd(b, close + 1)
+    if (b[j] === ':') j = b.indexOf('=>', j)
+    if (j < 0 || j >= e || !b.startsWith('=>', j)) return true
+    params = [i + 1, close]
+  } else if (isWord(b[i])) {
+    let j = i
+    while (isWord(b[j])) j++
+    return !b.startsWith('=>', skipWsFwd(b, j)) // a bare name is a reference to a function
+  } else return true
+  const list = splitTop(b, params[0], params[1]).filter(([ps, pe]) => b.slice(ps, pe).trim() !== '')
+  return list.length >= arity || list.some(([ps]) => b.startsWith('...', skipWsFwd(b, ps)))
+}
+
+/**
  * Is this use of the array binding `name` at `pos` one that keeps it inside the
  * analysis: a known read (`.join`, `.map`, `.length`, …), an index read, a spread,
  * the `of` target of a loop, or a `.push` / `.unshift` call (whose arguments the
@@ -974,7 +1020,17 @@ function arrayUseIsContained(b, pos, name) {
   const a = skipWsFwd(b, pos + name.length)
   if (b[a] === '[') return true
   const m = /^\??\.\s*([\w$]+)\s*(\(?)/.exec(b.slice(a, a + 40))
-  if (m) return READ_METHODS.has(m[1]) || ((m[1] === 'push' || m[1] === 'unshift') && m[2] === '(')
+  if (m) {
+    if (ARRAY_ARG_ARITY.has(m[1]) && m[2] === '(' && READ_METHODS.has(m[1])) {
+      // the callback may be handed the array itself (an alias whose writes are never analysed)
+      const open = a + m[0].length - 1
+      const close = matchFwd(b, open)
+      if (close < 0) return false
+      if (callbackSeesArray(b, open + 1, close, m[1])) return false
+      return true
+    }
+    return READ_METHODS.has(m[1]) || ((m[1] === 'push' || m[1] === 'unshift') && m[2] === '(')
+  }
   const k = skipWsBack(b, pos)
   if (k >= 3 && b.slice(k - 3, k) === '...') return true
   return /\bof$/.test(b.slice(Math.max(0, k - 3), k)) && b[a] === ')'

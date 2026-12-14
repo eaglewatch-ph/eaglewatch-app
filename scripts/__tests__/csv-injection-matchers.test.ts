@@ -743,6 +743,30 @@ export function bad(v: string, r: string) { return rowCells(v, r).join(',') }
     expect(rules('app/x/route.ts', f('(v) => // format cell\n { return v }'))).toEqual(['B'])
   })
 
+  it('#160: a callback that can receive the array itself is not a pure read', () => {
+    // Catches: `cells.forEach((c, i, arr) => { arr[i] = raw })` — the callback's array parameter
+    // is an alias whose raw write was never analysed, so an unescaped cell was joined as clean.
+    const h = (use: string) => csv(`
+export function f(a: string, raw: string) {
+  const cells: string[] = []
+  cells.push(escapeCsvCell(a))
+  ${use}
+  return cells.join(',')
+}
+`)
+    const mutate = 'function mutate(c: string, i: number, arr: string[]) { arr[i] = c }\n'
+    expect(rules('app/x/route.ts', h('cells.forEach((c, i, arr) => { arr[i] = raw })'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', h('cells.reduce((acc, c, i, arr) => { arr[i] = raw; return acc }, 0)'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', h('cells.map(function (c, i, arr) { arr[i] = raw; return c })'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', h('cells.forEach((...args) => { args[2][0] = raw })'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', mutate + h('cells.forEach(mutate)'))).toEqual(['B'])
+    // controls: a callback that declares at most the element and the index stays a pure read
+    expect(rules('app/x/route.ts', h('cells.map((c) => c.trim())'))).toEqual([])
+    expect(rules('app/x/route.ts', h('cells.forEach((c, i) => { void c; void i })'))).toEqual([])
+    expect(rules('app/x/route.ts', h('cells.reduce((acc, c, i) => acc + c.length + i, 0)'))).toEqual([])
+    expect(rules('app/x/route.ts', h('cells.some(async c => c === raw)'))).toEqual([])
+  })
+
   it('R3-B2: a concise arrow returning a string literal is read from its raw operand', () => {
     // Catches: `rows.map(() => 'n/a')` reported because the blanked string made the operand empty,
     // and `(v) => "x" + escapeCsvCell(v)` being judged from the `+` instead of the whole operand.

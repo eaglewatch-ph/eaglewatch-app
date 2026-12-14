@@ -286,7 +286,7 @@ select is((select max(total) from pg_temp.fld(pg_temp.u(11))) = (select count(*)
 select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), 3, 0)) || ',' || (select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) where code = 'ok'),
           '3,' || (select max(total_count)::text from public.accessibility_old_site_differences_list(pg_temp.u(11), 3, 0)), 'fields: a cut page carries the size of the whole list across the three fields');
 select is((select count(*)::int from (select (guard_code || field) k, count(*) from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) group by 1 having count(*) > 1) d), 0, 'fields: never two rows for one guard and field');
-select is((select string_agg(code, ',') from pg_temp.fld(pg_temp.u(14))), 'not_allowed', 'fields (deny): a guard account gets one not_allowed row');
+select is((select string_agg(l.code, ',') from public.accessibility_old_site_differences_list(pg_temp.u(14), null, 0) l), 'not_allowed', 'fields (deny): a guard account gets one not_allowed row');
 select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(14), null, 0) where code = 'ok'), 0, 'fields (deny): and no data');
 
 create function pg_temp.use_civil(p_actor uuid, n int, p_app text, p_old text) returns text language sql as $f$

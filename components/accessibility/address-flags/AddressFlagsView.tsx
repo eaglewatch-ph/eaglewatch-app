@@ -6,7 +6,7 @@ import { canEditSection, canViewSection, getAdminAccess } from '@/lib/admin-rbac
 import { createAdminClient } from '@/lib/supabase/admin'
 import { loadGuardCityOptions } from '@/app/(auth)/accessibility/new/load-cities'
 import { loadHrAddressList, type HrView } from '@/lib/accessibility/address-check/hr-loader'
-import { loadContactDiffList } from '@/lib/accessibility/contact-differs/loader'
+import { loadOldSiteDiffList } from '@/lib/accessibility/old-site-differences/loader'
 import type { FlagsView } from '@/lib/accessibility/config'
 import AddressFlagsPanel from './AddressFlagsPanel'
 
@@ -28,19 +28,19 @@ export default async function AddressFlagsView({ basePath, baseParams, view, pag
     return <p className="text-sm text-muted-foreground">Only an admin can see address flags.</p>
   }
   const admin = createAdminClient()
-  // The address views ('cases' | 'needs_hr') read the address list; the contacts view reads its own list. Each view's count is a one-row read of it.
+  // The address views ('cases' | 'needs_hr') read the address list; the old-site view reads its own list. Each view's count is a one-row read of it.
   const activeKey: HrView = view === 'needs-hr' ? 'needs_hr' : 'cases'
-  const addressView = view !== 'contacts'
+  const addressView = view !== 'old-site'
   const asked = parseInt(pageRaw ?? '1', 10)
   const wanted = Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_PAGE) : 1
   const pageAt = (p: number) => ({ limit: PER_PAGE, offset: (p - 1) * PER_PAGE })
   const one = { limit: 1, offset: 0 }
-  // `first` = the active address page, or (contacts view) the one-row cases read that gives the cases count.
-  const [first, casesOne, needsOne, contactsPage, cities] = await Promise.all([
+  // `first` = the active address page, or (old-site view) the one-row cases read that gives the cases count.
+  const [first, casesOne, needsOne, oldSitePage, cities] = await Promise.all([
     addressView ? loadHrAddressList(admin, access.userId, activeKey, pageAt(wanted)) : loadHrAddressList(admin, access.userId, 'cases', one),
     view === 'needs-hr' ? loadHrAddressList(admin, access.userId, 'cases', one) : null,
     view === 'needs-hr' ? null : loadHrAddressList(admin, access.userId, 'needs_hr', one),
-    loadContactDiffList(admin, access.userId, view === 'contacts' ? pageAt(wanted) : one),
+    loadOldSiteDiffList(admin, access.userId, view === 'old-site' ? pageAt(wanted) : one),
     loadGuardCityOptions(),
   ])
   // A page past the end comes back empty and without a total: read page 1 for the total, then the last page.
@@ -58,36 +58,36 @@ export default async function AddressFlagsView({ basePath, baseParams, view, pag
   }
   const hrefFor = (v: FlagsView, page: number): string => {
     const p = new URLSearchParams(baseParams)
-    if (v === 'needs-hr' || v === 'contacts') p.set('view', v)
+    if (v === 'needs-hr' || v === 'old-site') p.set('view', v)
     if (page > 1) p.set('page', String(page))
     const q = p.toString()
     return q ? `${basePath}?${q}` : basePath
   }
-  // The contacts view: a page past the end is read again from page 1 for the total, then the last page (as the address views above).
-  let contacts = contactsPage
-  let contactsPageNo = wanted
-  if (view === 'contacts' && 'ok' in contacts && contacts.rows.length === 0 && wanted > 1) {
-    const top = await loadContactDiffList(admin, access.userId, pageAt(1))
-    contactsPageNo = 1
-    contacts = top
+  // The old-site view: a page past the end is read again from page 1 for the total, then the last page (as the address views above).
+  let oldSite = oldSitePage
+  let oldSitePageNo = wanted
+  if (view === 'old-site' && 'ok' in oldSite && oldSite.rows.length === 0 && wanted > 1) {
+    const top = await loadOldSiteDiffList(admin, access.userId, pageAt(1))
+    oldSitePageNo = 1
+    oldSite = top
     if ('ok' in top && top.total !== null) {
-      contactsPageNo = Math.max(1, Math.ceil(top.total / PER_PAGE))
-      if (contactsPageNo > 1) contacts = await loadContactDiffList(admin, access.userId, pageAt(contactsPageNo))
+      oldSitePageNo = Math.max(1, Math.ceil(top.total / PER_PAGE))
+      if (oldSitePageNo > 1) oldSite = await loadOldSiteDiffList(admin, access.userId, pageAt(oldSitePageNo))
     }
   }
   const countOf = (r: { total: number | null } | { error: string } | null): number | null => (r === null || 'error' in r ? null : r.total ?? 0)
-  const shownPage = addressView ? page : contactsPageNo
-  const loadOk = addressView ? 'ok' in active : 'ok' in contacts
-  const total = countOf(addressView ? active : contacts) ?? 0
+  const shownPage = addressView ? page : oldSitePageNo
+  const loadOk = addressView ? 'ok' in active : 'ok' in oldSite
+  const total = countOf(addressView ? active : oldSite) ?? 0
   const maxPage = Math.max(1, Math.ceil(total / PER_PAGE))
   const casesCount = view === 'needs-hr' ? countOf(casesOne) : view === 'cases' ? countOf(active) : countOf(first)
   const needsHrCount = view === 'needs-hr' ? countOf(active) : countOf(needsOne)
-  const contactsCount = countOf(contacts)
+  const oldSiteCount = countOf(oldSite)
   return (
     <AddressFlagsPanel
       view={view}
       rows={addressView && 'ok' in active ? active.rows : []}
-      contactRows={view === 'contacts' && 'ok' in contacts ? contacts.rows : []}
+      oldSiteRows={view === 'old-site' && 'ok' in oldSite ? oldSite.rows : []}
       total={total}
       page={shownPage}
       perPage={PER_PAGE}
@@ -95,11 +95,11 @@ export default async function AddressFlagsView({ basePath, baseParams, view, pag
       nextHref={shownPage < maxPage ? hrefFor(view, shownPage + 1) : null}
       casesHref={hrefFor('cases', 1)}
       needsHrHref={hrefFor('needs-hr', 1)}
-      contactsHref={hrefFor('contacts', 1)}
+      oldSiteHref={hrefFor('old-site', 1)}
       casesCount={casesCount}
       needsHrCount={needsHrCount}
-      contactsCount={contactsCount}
-      canEditContacts={canEditSection(access, 'human-resources')}
+      oldSiteCount={oldSiteCount}
+      canEditOldSite={canEditSection(access, 'human-resources')}
       loadFailed={!loadOk}
       cityOptions={cities.options}
       cityDegraded={cities.degraded}

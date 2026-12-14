@@ -788,12 +788,15 @@ function functionReturns(b, text, s, e) {
       if (j < 0 || j >= e) return null
     }
     if (!b.startsWith('=>', j)) return null
-    const bs = skipWsFwd(text, j + 2) // raw text: a string operand is blank in `b`
-    if (b[bs] !== '{') {
+    // A block body's `{` is found in `b` (comments blanked: `=> /* x */ { … }`); only the
+    // concise operand is read from raw text, where a string operand is blank in `b`.
+    const bb = skipWsFwd(b, j + 2)
+    if (b[bb] === '{' && text[bb] === '{') open = bb
+    else {
+      const bs = skipWsFwd(text, j + 2)
       const end = exprEnd(b, bs, e, text)
       return end > bs ? [[bs, end]] : null
     }
-    open = bs
   }
   if (open < 0 || open >= e) return null
   const close = matchFwd(b, open)
@@ -961,6 +964,55 @@ const READ_METHODS = new Set([
 ])
 
 /**
+ * Callback methods whose callback is handed the array itself as an extra argument, with
+ * the parameter count at which it is declared (`forEach((c, i, arr) => …)`; reduce: fourth).
+ */
+const ARRAY_ARG_ARITY = new Map([
+  ['forEach', 3], ['map', 3], ['filter', 3], ['some', 3], ['every', 3], ['find', 3],
+  ['findIndex', 3], ['findLast', 3], ['findLastIndex', 3], ['flatMap', 3],
+  ['reduce', 4], ['reduceRight', 4],
+])
+
+/**
+ * Can the callback (first argument, range [s, e)) of a `method(` call receive the array
+ * itself? Fail closed: every `function` literal is uncontained (`arguments`, `this` and
+ * return types hide what it does with the array). Only a readable inline arrow whose plain
+ * parameter list is shorter than the array position qualifies; a named function, a rest or
+ * unparsable parameter list, or an arrow that declares the array parameter is uncontained.
+ */
+function callbackSeesArray(b, s, e, method) {
+  const arity = ARRAY_ARG_ARITY.get(method)
+  let i = skipWsFwd(b, s)
+  if (/^async\s/.test(b.slice(i, i + 6))) i = skipWsFwd(b, i + 5)
+  let params
+  // A `function` literal reaches the array through `arguments`, `this` or a return type that hides its
+  // body: unanalysable, so uncontained. Only an arrow with a readable parameter list stays contained.
+  if (/^function\b/.test(b.slice(i, i + 9))) return true
+  if (b[i] === '(') {
+    const close = matchFwd(b, i)
+    if (close < 0 || close >= e) return true
+    let j = skipWsFwd(b, close + 1)
+    if (b[j] === ':') j = b.indexOf('=>', j)
+    if (j < 0 || j >= e || !b.startsWith('=>', j)) return true
+    params = [i + 1, close]
+  } else if (isWord(b[i])) {
+    let j = i
+    while (isWord(b[j])) j++
+    return !b.startsWith('=>', skipWsFwd(b, j)) // a bare name is a reference to a function
+  } else return true
+  const list = splitTop(b, params[0], params[1]).filter(([ps, pe]) => b.slice(ps, pe).trim() !== '')
+  return list.length >= arity || list.some(([ps]) => b.startsWith('...', skipWsFwd(b, ps)))
+}
+
+/** Position of the `(` of a call starting at `from` (`(` or `?.(`, after blanked comments and
+ *  whitespace, no length limit), or -1 when what follows is not a call. */
+function callAfter(b, from) {
+  let j = skipWsFwd(b, from)
+  if (b[j] === '?' && b[j + 1] === '.') j = skipWsFwd(b, j + 2)
+  return b[j] === '(' ? j : -1
+}
+
+/**
  * Is this use of the array binding `name` at `pos` one that keeps it inside the
  * analysis: a known read (`.join`, `.map`, `.length`, …), an index read, a spread,
  * the `of` target of a loop, or a `.push` / `.unshift` call (whose arguments the
@@ -969,9 +1021,25 @@ const READ_METHODS = new Set([
  */
 function arrayUseIsContained(b, pos, name) {
   const a = skipWsFwd(b, pos + name.length)
-  if (b[a] === '[') return true
-  const m = /^\??\.\s*([\w$]+)\s*(\(?)/.exec(b.slice(a, a + 40))
-  if (m) return READ_METHODS.has(m[1]) || ((m[1] === 'push' || m[1] === 'unshift') && m[2] === '(')
+  if (b[a] === '[') {
+    // `cells['forEach'](cb)` / `cells[name]?.(cb)` calls a method by a computed name: its callback is unseen
+    const close = matchFwd(b, a)
+    return close >= 0 && callAfter(b, close + 1) < 0
+  }
+  const nameRe = /\??\.\s*([\w$]+)/y
+  nameRe.lastIndex = a
+  const m = nameRe.exec(b)
+  if (m) {
+    const open = callAfter(b, a + m[0].length)
+    if (ARRAY_ARG_ARITY.has(m[1]) && open >= 0 && READ_METHODS.has(m[1])) {
+      // the callback may be handed the array itself (an alias whose writes are never analysed)
+      const close = matchFwd(b, open)
+      if (close < 0) return false
+      if (callbackSeesArray(b, open + 1, close, m[1])) return false
+      return true
+    }
+    return READ_METHODS.has(m[1]) || ((m[1] === 'push' || m[1] === 'unshift') && open >= 0)
+  }
   const k = skipWsBack(b, pos)
   if (k >= 3 && b.slice(k - 3, k) === '...') return true
   return /\bof$/.test(b.slice(Math.max(0, k - 3), k)) && b[a] === ')'
@@ -1032,9 +1100,11 @@ function bindingEscaped(ctx, name, depth, mode) {
       // a write through the other name would never be seen here.
       if (!arrayUseIsContained(b, pos, name)) return false
       const a = skipWsFwd(b, pos + name.length)
-      const m = /^\??\.\s*(?:push|unshift)\s*\(/.exec(b.slice(a, a + 24))
-      if (!m) continue
-      const open = a + m[0].length - 1
+      const pushRe = /\??\.\s*(?:push|unshift)(?![\w$])/y
+      pushRe.lastIndex = a
+      const m = pushRe.exec(b)
+      const open = m ? callAfter(b, a + m[0].length) : -1
+      if (open < 0) continue
       const close = matchFwd(b, open)
       if (close < 0) return false
       if (!splitTop(b, open + 1, close).every(([s, e]) => elementSafe(ctx, s, e, depth + 1))) return false

@@ -103,3 +103,4 @@ full record.
 - 2026-12-14 · #164 · Employee history tabs: tests keep the "couldn't load" message from quietly disappearing · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1489 runs (472 high)
 - 2026-12-14 · #155 · Spreadsheet export check: each export line must show its own safety step (#130, #131, #142) · risk high · rounds 6 · arbiter 6 (fix-verify 4, opus 5) · awaiting-owner-merge · Codex 7d: 1491 runs (473 high)
 - 2026-12-14 · #156 · Export safety check: a helper name inside a text pattern no longer counts as escaping · risk low · rounds 6 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1453 runs (466 high)
+- 2026-12-14 · #163 · Account link: a replaced contact number survives the roster import; new Contact-differs list on the Flags tab · risk high · rounds 4 · arbiter 4 (opus 2) · awaiting-owner-merge · Codex 7d: 1451 runs (464 high)

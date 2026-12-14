@@ -712,7 +712,7 @@ function escapingHelpers(units, blankedText, text, lineOffsets) {
       const sets = escaperSets(blankedText, from, to, u.name, helpers)
       const holds = (judge) =>
         rets.every(([s, e]) =>
-          judge({ b: blankedText, text, from, to, joinIdx: s, judged: [s, e], escapers: sets.cell, arrayCalls: sets.array, seen: new Set() }, s, e, 0),
+          judge({ b: blankedText, text, from, to, joinIdx: s, judged: rets, escapers: sets.cell, arrayCalls: sets.array, seen: new Set() }, s, e, 0),
         )
       if (!helpers.cell.has(u.name) && holds(cellEscaped)) {
         helpers.cell.add(u.name)
@@ -788,7 +788,7 @@ function functionReturns(b, text, s, e) {
       if (j < 0 || j >= e) return null
     }
     if (!b.startsWith('=>', j)) return null
-    const bs = skipWsFwd(b, j + 2)
+    const bs = skipWsFwd(text, j + 2) // raw text: a string operand is blank in `b`
     if (b[bs] !== '{') {
       const end = exprEnd(b, bs, e, text)
       return end > bs ? [[bs, end]] : null
@@ -978,8 +978,12 @@ function bindingEscaped(ctx, name, depth, mode) {
     if (!exprEscaped(ctx, initS, initE, depth + 1)) return false
     for (const pos of occ) {
       if (pos === decl) continue
-      // The helper's own `return NAME` under judgement is the value, not an escaping use.
-      if (ctx.judged && pos >= ctx.judged[0] && pos < ctx.judged[1]) continue
+      // A helper's `return NAME` (the WHOLE operand of any of its returns, each judged on its
+      // own) is the value, not an escaping use; `return NAME.reverse(NAME.push(r))` is not.
+      if (ctx.judged?.some(([js, je]) => {
+        const [ts, te] = trimRange(b, js, je)
+        return pos === ts && pos + name.length === te
+      })) continue
       // The bare name must not escape the analysis (an alias, an argument, a return):
       // a write through the other name would never be seen here.
       if (!arrayUseIsContained(b, pos, name)) return false

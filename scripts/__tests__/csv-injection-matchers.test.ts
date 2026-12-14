@@ -702,4 +702,41 @@ export function g(rows: string[]) { return rows.map(cell).join(',') }
     const bare = csv(`export function f(rows: string[]) {\n  return rows.map((v) => { if (!v) return; return escapeCsvCell(v) }).join(',')\n}\n`)
     expect(rules('app/x/route.ts', bare)).toEqual(['B'])
   })
+
+  // ---- review round 3 (PR #155) -------------------------------------------------
+  it('R3-B1: a helper returning the same escaped local array from two returns is clean', () => {
+    // Catches: an early `return cells` plus a final `return cells` — each was judged as an
+    // escaping use of the other, so the helper never qualified.
+    const src = csv(`
+function rowCells(v: string, extra: string, short: boolean) {
+  const cells = [escapeCsvCell(v)]
+  if (short) return cells
+  cells.push(escapeCsvCell(extra))
+  return cells
+}
+export function ok(v: string, extra: string) { return rowCells(v, extra, false).join(',') }
+`)
+    expect(rules('app/x/route.ts', src)).toEqual([])
+  })
+
+  it('R3-F1: a raw push nested inside the returned expression is still checked', () => {
+    // Catches: `return cells.reverse(cells.push(r))` — the push runs before the reverse, so a
+    // raw `r` is joined; the return-operand exemption must cover only the bare returned name.
+    const src = csv(`
+function rowCells(v: string, r: string) {
+  const cells = [escapeCsvCell(v)]
+  return cells.reverse(cells.push(r))
+}
+export function bad(v: string, r: string) { return rowCells(v, r).join(',') }
+`)
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+  })
+
+  it('R3-B2: a concise arrow returning a string literal is read from its raw operand', () => {
+    // Catches: `rows.map(() => 'n/a')` reported because the blanked string made the operand empty,
+    // and `(v) => "x" + escapeCsvCell(v)` being judged from the `+` instead of the whole operand.
+    const f = (cb: string) => csv(`export function f(rows: string[]) {\n  return rows.map(${cb}).join(',')\n}\n`)
+    expect(rules('app/x/route.ts', f(`() => 'n/a'`))).toEqual([])
+    expect(rules('app/x/route.ts', f(`(v) => "x" + escapeCsvCell(v)`))).toEqual(['B'])
+  })
 })

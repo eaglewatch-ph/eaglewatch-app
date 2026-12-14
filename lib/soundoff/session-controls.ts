@@ -3,8 +3,9 @@
 // three renderers (table row, day-off row, mobile card) share.
 //
 // A session has one edit target per row, so a session whose Start and End carry DIFFERENT rights — or either is staff-derived
-// (own-site / cover) — shows Edit / Delete PER LEG (labelled Start / End); a session with one actionable leg, or two legs of the
-// same admin / own-report right, keeps today's single control (on the Start, else the End, else the Day-off).
+// (own-site / cover), or whose End is the viewer's own report (#3342: the own End has its own edit window and no Delete) —
+// shows Edit / Delete PER LEG (labelled Start / End); a session with one actionable leg, or two legs of the same admin right,
+// keeps today's single control (on the Start, else the End, else the Day-off).
 import type { SoundoffWriteRight } from '@/lib/soundoff/staff-write-access'
 
 export type LegRights = { edit: SoundoffWriteRight; delete: SoundoffWriteRight }

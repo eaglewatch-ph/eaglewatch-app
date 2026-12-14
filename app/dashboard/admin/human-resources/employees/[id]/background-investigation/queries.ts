@@ -1,5 +1,6 @@
 // app/dashboard/admin/human-resources/employees/[id]/background-investigation/queries.ts
 import { createClient } from '@/lib/supabase/server'
+import { readFailed } from '../read-status'
 import type { CharacterReference } from '@/lib/employee-profile/background-investigation'
 
 export type BackgroundInvestigation = {
@@ -23,10 +24,11 @@ export type BackgroundInvestigation = {
   created_by_name: string
 }
 
-export async function listBackgroundInvestigations(employeeId: string): Promise<BackgroundInvestigation[]> {
+/** `null` = the read failed (the tab shows an alert instead of a list); `[]` is a real "none on file". */
+export async function listBackgroundInvestigations(employeeId: string): Promise<BackgroundInvestigation[] | null> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('employee_background_investigations')
     .select(`
       id, nbi_clearance_date, nbi_clearance_number, nbi_expiry_date,
@@ -37,8 +39,8 @@ export async function listBackgroundInvestigations(employeeId: string): Promise<
     `)
     .eq('employee_id', employeeId)
     .order('created_at', { ascending: false })
-  if (error) throw error
-  return (data ?? []).map((r: Record<string, unknown>) => ({
+  if (readFailed(res) || !res.data) return null
+  return (res.data as Record<string, unknown>[]).map((r) => ({
     id: String(r.id),
     nbi_clearance_date: r.nbi_clearance_date ? String(r.nbi_clearance_date) : null,
     nbi_clearance_number: r.nbi_clearance_number ? String(r.nbi_clearance_number) : null,

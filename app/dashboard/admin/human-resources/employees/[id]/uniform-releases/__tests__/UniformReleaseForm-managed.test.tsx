@@ -2,7 +2,8 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 
-vi.mock('../actions', () => ({ createUniformRelease: vi.fn() }))
+const createRelease = vi.fn()
+vi.mock('../actions', () => ({ createUniformRelease: (...a: unknown[]) => createRelease(...a) }))
 const fetchList = vi.fn()
 vi.mock('@/lib/option-lists/actions', () => ({
   addOptionListValue: vi.fn(),
@@ -12,7 +13,8 @@ vi.mock('@/lib/option-lists/actions', () => ({
   fetchOptionListChanges: vi.fn(),
   fetchOptionList: (...a: unknown[]) => fetchList(...a),
 }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }) }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() } }))
 
 import UniformReleaseForm from '../UniformReleaseForm'
 
@@ -59,5 +61,23 @@ describe('UniformReleaseForm managed Item name picker', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect(trigger.closest('label')).toBeNull()
     expect(container.querySelector(`label[for="${trigger.id}"]`)).not.toBeNull()
+  })
+})
+
+// Failure caught: a save whose call rejected (network drop, deploy) left an unhandled rejection, no message and a form that never
+// told the user whether the record landed.
+describe('UniformReleaseForm rejected save', () => {
+  it('shows the fixed retry text and Save comes back (not stuck on "Saving…")', async () => {
+    fetchList.mockResolvedValue({ ok: true, options: [{ id: '1', label: 'Polo shirt', count: 5 }], perms: { canAdd: false, canManage: false } })
+    createRelease.mockRejectedValue(new Error('fetch failed: secret-host'))
+    const { container } = render(<UniformReleaseForm employeeId="emp-1" />)
+    await waitFor(() => expect(fetchList).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Item name' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Polo shirt/ }))
+    fireEvent.change(container.querySelector('input[name="issued_at"]') as HTMLInputElement, { target: { value: '2026-12-01' } })
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement)
+    expect(await screen.findByText('Save failed — check your connection and try again.')).toBeTruthy()
+    expect(screen.queryByText(/secret-host/)).toBeNull()
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false))
   })
 })

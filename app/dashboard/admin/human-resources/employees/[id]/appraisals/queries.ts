@@ -1,5 +1,6 @@
 // app/dashboard/admin/human-resources/employees/[id]/appraisals/queries.ts
 import { createClient } from '@/lib/supabase/server'
+import { readFailed } from '../read-status'
 
 export type Appraisal = {
   id: string
@@ -16,10 +17,11 @@ export type Appraisal = {
   created_by_name: string
 }
 
-export async function listAppraisals(employeeId: string): Promise<Appraisal[]> {
+/** `null` = the read failed (the tab shows an alert instead of a list); `[]` is a real "none on file". */
+export async function listAppraisals(employeeId: string): Promise<Appraisal[] | null> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('employee_appraisals')
     .select(`
       id, period_start, period_end, appraiser_name, overall_rating, criteria_scores,
@@ -28,8 +30,8 @@ export async function listAppraisals(employeeId: string): Promise<Appraisal[]> {
     `)
     .eq('employee_id', employeeId)
     .order('period_end', { ascending: false })
-  if (error) throw error
-  return (data ?? []).map((r: Record<string, unknown>) => ({
+  if (readFailed(res) || !res.data) return null
+  return (res.data as Record<string, unknown>[]).map((r) => ({
     id: String(r.id),
     period_start: String(r.period_start),
     period_end: String(r.period_end),

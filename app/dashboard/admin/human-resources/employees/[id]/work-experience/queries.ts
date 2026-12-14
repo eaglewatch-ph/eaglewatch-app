@@ -1,5 +1,6 @@
 // app/dashboard/admin/human-resources/employees/[id]/work-experience/queries.ts
 import { createClient } from '@/lib/supabase/server'
+import { readFailed } from '../read-status'
 
 export type WorkExperience = {
   id: string
@@ -15,10 +16,11 @@ export type WorkExperience = {
   created_by_name: string
 }
 
-export async function listWorkExperience(employeeId: string): Promise<WorkExperience[]> {
+/** `null` = the read failed (the tab shows an alert instead of a list); `[]` is a real "none on file". */
+export async function listWorkExperience(employeeId: string): Promise<WorkExperience[] | null> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('employee_work_experience')
     .select(`
       id, employer_name, position_title, location, start_date, end_date,
@@ -27,8 +29,8 @@ export async function listWorkExperience(employeeId: string): Promise<WorkExperi
     `)
     .eq('employee_id', employeeId)
     .order('start_date', { ascending: false, nullsFirst: false })
-  if (error) throw error
-  return (data ?? []).map((r: Record<string, unknown>) => ({
+  if (readFailed(res) || !res.data) return null
+  return (res.data as Record<string, unknown>[]).map((r) => ({
     id: String(r.id),
     employer_name: String(r.employer_name),
     position_title: r.position_title ? String(r.position_title) : null,

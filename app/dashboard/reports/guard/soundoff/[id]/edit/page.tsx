@@ -16,7 +16,7 @@ import { loadOwnEmployeeIds } from '@/lib/sa-payroll/own-employees'
 import { endEditAccess, endEditWindowEnd, type EndEditStatus } from '@/lib/soundoff/end-edit-window'
 import { getPrescribedHoursMatrix } from '@/lib/soundoff/prescribed-matrix-cache'
 import { getRequestNow } from '@/lib/datetime/request-now'
-import { phtDateOf } from '@/lib/datetime/pht'
+import { anchorFromSnapshot, loadGuardStartEndRows } from '@/lib/soundoff/edit-lock'
 
 // #3342: the fixed sentence shown when an End can no longer be changed from this form
 const END_LOCK_NOTES: Partial<Record<EndEditStatus, string>> = {
@@ -189,7 +189,10 @@ export default async function EditGuardSoundoffPage({
         endLock = access === 'ok' ? null : access
         if (endLock === null && direct === 'own-report') {
           windowEndsAt = new Date(endEditWindowEnd(submittedAtMs)).toISOString()
-          const matrix = await getPrescribedHoursMatrix(adminAny, phtDateOf(record.submitted_at))
+          // The prescribed hours are those of the End's ANCHORED work date (its open Start's day, as the action and the database judge it), not the End's own day: an overnight End can fall on the other side of a post's start / end date.
+          const anchor = anchorFromSnapshot(await loadGuardStartEndRows(admin, record.guard_id, record.submitted_at), record)
+          if (!anchor) endLock = 'end_locked'
+          const matrix = anchor ? await getPrescribedHoursMatrix(adminAny, anchor.workDate) : []
           const byDet = new Map<string, { DS: number | null; NS: number | null }>()
           for (const r of matrix) {
             const cur = byDet.get(r.detachment_id) ?? { DS: null, NS: null }
@@ -197,7 +200,7 @@ export default async function EditGuardSoundoffPage({
             else if (r.shift === 'NS') cur.NS = Number(r.hours)
             byDet.set(r.detachment_id, cur)
           }
-          formDetachments = detachments.map((d) => ({ ...d, prescribed_ds: byDet.get(d.id)?.DS ?? null, prescribed_ns: byDet.get(d.id)?.NS ?? null }))
+          if (anchor) formDetachments = detachments.map((d) => ({ ...d, prescribed_ds: byDet.get(d.id)?.DS ?? null, prescribed_ns: byDet.get(d.id)?.NS ?? null }))
         }
       }
     }

@@ -42,7 +42,7 @@
 -- A guard with no saved set keeps the snapshot's own since.
 --
 -- ROLLBACK. DROP FUNCTION public.accessibility_civil_use_old_site(uuid, uuid, text, text); DROP FUNCTION public.accessibility_old_site_differences_list(uuid, integer, integer);
--- DROP FUNCTION public._old_site_norm_text(text); then re-create accessibility_contact_differs_list from 20270217100200. No data to undo.
+-- DROP FUNCTION public._old_site_norm_text(text); then re-create accessibility_contact_differs_list from 20270217100200 (needed only if 20270218100100 was also applied). No data to undo.
 
 CREATE OR REPLACE FUNCTION public._old_site_norm_text(t text)
 RETURNS text
@@ -86,10 +86,13 @@ BEGIN
            s.export_day,
            -- the day the NEXT sheet would date the snapshot's value to, read as the importer reads it (20270124100500): the newest run's saved set of values with the day each was
            -- first seen, WHATEVER that run's status (an open or dead run counts). The value in it: that day. Not in it: the sheet would show it as a change and re-date it to its own
-           -- day, so NULL here (will_keep false). No saved set at all: the snapshot's own since.
+           -- day, so NULL here (will_keep false). The importer calls the guard CHANGED when ANY readable value of the sheet is missing from that set, so a value of the snapshot's own set that
+           -- the newest set lacks (a two-row sheet, the newer run saved only one of the pair) also gives NULL. No saved set at all: the snapshot's own since.
            CASE WHEN pcs.contact_seen IS NULL THEN COALESCE(s.contact_since, s.export_day)
+                WHEN EXISTS (SELECT 1 FROM jsonb_object_keys(s.contact_seen) AS k(v) WHERE (pcs.contact_seen ->> k.v) IS NULL) THEN NULL
                 ELSE (pcs.contact_seen ->> public._old_site_norm_phone(s.contact_number))::date END AS contact_next_since,
            CASE WHEN pvs.civil_seen IS NULL THEN COALESCE(s.civil_status_since, s.export_day)
+                WHEN EXISTS (SELECT 1 FROM jsonb_object_keys(s.civil_seen) AS k(v) WHERE (pvs.civil_seen ->> k.v) IS NULL) THEN NULL
                 ELSE (pvs.civil_seen ->> public._old_site_norm_civil(s.civil_status))::date END AS civil_next_since
       FROM public.old_site_guard_details s
       JOIN latest l ON l.run_id = s.import_run_id
@@ -308,7 +311,7 @@ REVOKE ALL ON FUNCTION public.accessibility_civil_use_old_site(uuid, uuid, text,
 GRANT EXECUTE ON FUNCTION public.accessibility_old_site_differences_list(uuid, integer, integer) TO service_role;
 GRANT EXECUTE ON FUNCTION public.accessibility_civil_use_old_site(uuid, uuid, text, text) TO service_role;
 
--- Postconditions (shape only, accumulated into one report): the new functions exist, are DEFINER with search_path '', closed to sessions, refuse an unknown actor; the old list is gone.
+-- Postconditions (shape only, accumulated into one report): the new functions exist, are DEFINER with search_path '', closed to sessions, refuse an unknown actor. The old contact list is dropped by 20270218100100 once the deploy is live, so it is still there after this file alone.
 -- replay-ok: shape assertions over the functions this file wrote, no target rows
 DO $verify$
 DECLARE

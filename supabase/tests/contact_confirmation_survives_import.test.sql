@@ -16,7 +16,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(102);
+select plan(105);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -310,6 +310,22 @@ select is(pg_temp.keep(41, 'contact'), true, 'will_keep: a guard confirmed after
 select is(pg_temp.keep(40, 'contact'), false, 'will_keep (contact): a newer run saw another number, so the next sheet''s number would re-date it and overwrite the guard''s (catches: a forecast read from the finished run alone saying kept)');
 select is(pg_temp.keep(43, 'civil_status'), true, 'will_keep: the guard''s report after the first sighting, no newer run: kept');
 select is(pg_temp.keep(42, 'civil_status'), false, 'will_keep (civil status): a newer run saw another value, so the next sheet''s value would re-date it and overwrite the guard''s (catches: a forecast read from the finished run alone saying kept)');
+-- two-value snapshot sets (the old site exported two rows for the guard): the newer run saved only one of the pair, so the next two-row sheet shows the other as new and re-dates both
+select pg_temp.mk5(44, 'married', '1 Test Street', 'Testville', 'married', '1 Test Street', 'Testville');
+select pg_temp.mk5(45, 'married', '1 Test Street', 'Testville', 'married', '1 Test Street', 'Testville');
+update public.employees set contact_number = '09000000144' where id in (pg_temp.eid(44), pg_temp.eid(45));
+update public.old_site_guard_details set contact_number = '09000000145',
+       contact_seen = jsonb_build_object(public._old_site_norm_phone('09000000145'), '2026-01-05', public._old_site_norm_phone('09000000146'), '2026-01-05'),
+       civil_status = 'single', civil_seen = jsonb_build_object('single', '2026-01-05', 'divorced', '2026-01-05')
+ where import_run_id = (select id from t_run) and employee_id in (pg_temp.eid(44), pg_temp.eid(45));
+insert into public.accessibility_reports (employee_id, submitted_by, submitted_at, had_changes, contact_number, civil_status)
+select pg_temp.eid(g), pg_temp.u(1), pg_temp.pht(pg_temp.d1(), interval '3 days'), false, '09000000144', 'married' from unnest(array[44, 45]) g;
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, export_day, contact_seen, civil_seen)
+values ((select id from t_run2), pg_temp.eid(44), '09000000145', 'single', pg_temp.d1() + 7,
+        jsonb_build_object(public._old_site_norm_phone('09000000145'), '2026-01-05'), jsonb_build_object('single', '2026-01-05'));
+select is(pg_temp.keep(45, 'contact') and pg_temp.keep(45, 'civil_status'), true, 'will_keep: a two-value snapshot set and no newer run: kept');
+select is(pg_temp.keep(44, 'contact'), false, 'will_keep (contact): the newer run saved only one of the snapshot''s two numbers: the next sheet re-dates both (catches: a forecast that checks only the winning number)');
+select is(pg_temp.keep(44, 'civil_status'), false, 'will_keep (civil status): the newer run saved only one of the snapshot''s two values: the next sheet re-dates both (catches: a forecast that checks only the winning value)');
 select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), 3, 0)) || ',' || (select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) where code = 'ok'),
           '3,' || (select max(total_count)::text from public.accessibility_old_site_differences_list(pg_temp.u(11), 3, 0)), 'fields: a cut page carries the size of the whole list across the three fields');
 select is((select count(*)::int from (select (guard_code || field) k, count(*) from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) group by 1 having count(*) > 1) d), 0, 'fields: never two rows for one guard and field');

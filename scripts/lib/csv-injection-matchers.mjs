@@ -36,20 +36,25 @@
 //     `joinIsEscaped`): a ternary whose every branch is, `.map(<escaper>)` (after
 //     skipping filter/slice/reverse/sort), an array literal whose every element is a
 //     constant / escaper call / escaped spread / identifier with an escaped binding,
-//     such an identifier (one declaration before the join, no writes, every push
-//     escaped), or a call to a same-file helper that escapes.
+//     such an identifier (one declaration before the join, no writes, no alias or
+//     argument use, every push escaped), or a call to a same-file helper whose every
+//     RETURN is an escaped array. A `.map(fn)` callback must itself return only escaped
+//     cells on every path (not merely mention an escaper), and a same-file cell helper
+//     is trusted on the same terms.
 //   * `\bname\b` made a parameter, local or `row.cell` property that merely shares a
 //     helper's name count as the helper (#131). Fixed: inside a unit an escaper name
 //     is evidence only when every use of it (not after a `.`) is a call or a
 //     `.map(NAME)` argument.
 //   * A star-led or `//`-led line inside a multi-line template literal marked the
 //     live `${rows.join(',')}` on it dead (#142). Fixed: a join is dead only when the
-//     raw-line test AND the blanker agree it is not code.
+//     raw-line test AND the blanker agree it is not code; a tagged template
+//     (a backtick after a word, `)` or `]`) opens a template like any other.
 //
 // Known limits (all fail-closed: reported, never silently passed): a value laundered
 // through a function parameter or an object property is not traced; a binding in a
 // different top-level unit, a nested helper function, a cast (`as T`), a `||`/`??`
-// fallback or a template-literal cell is not recognised; the parser is a bracket-
+// fallback, a template-literal cell, or an optional / generic call (`f?.(x)`,
+// `f<T>(x)`) is not recognised; the parser is a bracket-
 // matching heuristic, not a TypeScript AST. Mark a real non-CSV join with `csv-ok:`.
 //
 // The file-discovery loop (`git ls-files`), file reading, reporting and
@@ -174,6 +179,9 @@ function opensString(src, i) {
   while (k >= 0 && /\s/.test(src[k])) k--
   if (k < 0) return true
   if ('=(,[{:?+&|;>!*'.includes(src[k])) return true
+  // A backtick right after a word, `)` or `]` is a TAGGED template (`String.raw\`…\``,
+  // `tag(1)\`…\``): it opens a template, so its body is not code or comments.
+  if (src[i] === '`' && (/[\w$)\]]/.test(src[k]))) return true
   // An expression keyword ends in a letter, but an expression starts right after
   // it: `return 'https://x/' + cells.join(',')`.
   const word = /\w+$/.exec(src.slice(Math.max(0, k - 10), k + 1))
@@ -423,6 +431,9 @@ function parseChain(b, end) {
       if (o < 0) return null
       const k = skipWsBack(b, o)
       const before = b[k - 1]
+      // `fn?.(x)` / `fn<T>(x)`: an optional or generic call is not a grouping, and the
+      // callee is not parsed here, so it is not recognised (reported). An arrow `=>` is.
+      if (before === '.' || (before === '>' && b[k - 2] !== '=')) return null
       let isCall = false
       if (before === ')' || before === ']') isCall = true
       else if (isWord(before)) isCall = !NOT_CALLEE.has(b.slice(wordBack(b, k), k))
@@ -434,11 +445,18 @@ function parseChain(b, end) {
     if (c === ']') {
       const o = matchBack(b, i - 1)
       if (o < 0) return null
-      const before = b[o - 1]
-      const isIndex = before !== undefined && (isWord(before) || before === ')' || before === ']')
+      // Whitespace and `?.` may sit between an indexed value and its `[`; only a
+      // keyword (`return [a, b]`) or an operator before it makes it an array literal.
+      const k = skipWsBack(b, o)
+      const before = b[k - 1]
+      const optional = before === '.' && b[k - 2] === '?'
+      const isIndex =
+        optional ||
+        (before !== undefined &&
+          (before === ')' || before === ']' || (isWord(before) && (k === o || !NOT_CALLEE.has(b.slice(wordBack(b, k), k))))))
       rev.push({ t: isIndex ? 'index' : 'array', open: o, close: i - 1 })
       if (!isIndex) return { start: o, segs: rev.reverse() }
-      i = o
+      i = optional ? k - 2 : o
       continue
     }
     if (isWord(c)) {
@@ -631,6 +649,11 @@ function unambiguousEscapers(b, from, to, candidates) {
       if (precededByDot(b, m.index)) continue
       if (imports.some(([i0, i1]) => m.index >= i0 && m.index < i1)) continue
       any = true
+      // `function cell(…) {…}` nested in the unit declares a different `cell`.
+      if (/\bfunction\s*\*?\s*$/.test(b.slice(Math.max(from, m.index - 24), m.index))) {
+        ok = false
+        break
+      }
       const a = skipWsFwd(b, m.index + name.length)
       const isCall = b[a] === '('
       const isMapArg = /\.map\(\s*$/.test(b.slice(Math.max(from, m.index - 12), m.index)) && /^[,)]/.test(b.slice(a, a + 1))
@@ -651,22 +674,51 @@ function precededByDot(b, idx) {
 }
 
 /**
- * Same-file helpers that route through an escaper: a top-level unit that CALLS a
- * shared escaper name, or another escaping helper (`NAME(`, or `.map(NAME)`),
- * resolved to a fixpoint so helper-of-helper works. A name that is ambiguous
- * inside the unit (#131) or is the unit's own name does not count as evidence.
+ * Escaper names usable inside one unit: the shared names plus the same-file helpers
+ * found so far, minus the unit's own name and any name that is ambiguous in the unit
+ * (#131). `cell` names escape ONE cell (`NAME(x)`, `.map(NAME)`); `array` names return
+ * a whole escaped array (`NAME(x).join(',')`). The shared names count as both.
  */
-function escapingHelpers(units, blankedText, lineOffsets) {
-  const helpers = new Set()
+function escaperSets(b, from, to, ownName, helpers) {
+  const candidates = [...new Set([...SHARED_NAMES, ...helpers.cell, ...helpers.array])].filter((n) => n !== ownName)
+  const found = unambiguousEscapers(b, from, to, candidates)
+  const cell = new Set()
+  const array = new Set()
+  for (const n of found) {
+    if (SHARED_NAMES.includes(n) || helpers.cell.has(n)) cell.add(n)
+    if (SHARED_NAMES.includes(n) || helpers.array.has(n)) array.add(n)
+  }
+  return { cell, array }
+}
+
+/**
+ * Same-file helpers, trusted only for what they RETURN (not for mentioning an escaper
+ * somewhere in their body): a `cell` helper returns, on every path, an escaped cell
+ * or a constant; an `array` helper returns, on every path, an escaped array. Resolved
+ * to a fixpoint so helper-of-helper works. A function whose returns cannot be read
+ * (see `functionReturns`) is not a helper.
+ */
+function escapingHelpers(units, blankedText, text, lineOffsets) {
+  const helpers = { cell: new Set(), array: new Set() }
   const named = units.filter((u) => u.name)
   for (let changed = true; changed; ) {
     changed = false
     for (const u of named) {
-      if (helpers.has(u.name)) continue
+      if (helpers.cell.has(u.name) && helpers.array.has(u.name)) continue
       const { from, to } = unitSpan(u, lineOffsets, blankedText.length)
-      const candidates = [...SHARED_NAMES, ...helpers].filter((n) => n !== u.name)
-      if (unambiguousEscapers(blankedText, from, to, candidates).size > 0) {
-        helpers.add(u.name)
+      const rets = unitReturns(blankedText, from, to)
+      if (!rets) continue
+      const sets = escaperSets(blankedText, from, to, u.name, helpers)
+      const holds = (judge) =>
+        rets.every(([s, e]) =>
+          judge({ b: blankedText, text, from, to, joinIdx: s, escapers: sets.cell, arrayCalls: sets.array, seen: new Set() }, s, e, 0),
+        )
+      if (!helpers.cell.has(u.name) && holds(cellEscaped)) {
+        helpers.cell.add(u.name)
+        changed = true
+      }
+      if (!helpers.array.has(u.name) && holds(exprEscaped)) {
+        helpers.array.add(u.name)
         changed = true
       }
     }
@@ -674,17 +726,123 @@ function escapingHelpers(units, blankedText, lineOffsets) {
   return helpers
 }
 
+/**
+ * The returned expressions `[start, end)` of the function a top-level unit declares
+ * (`function f`, or `const f = <function expression | arrow>`), or null when the unit
+ * is not a function this code can read.
+ */
+function unitReturns(b, from, to) {
+  const head = /^(?:export\s+)?(?:default\s+)?/.exec(b.slice(from, from + 40))[0]
+  let i = from + head.length
+  if (/^(?:async\s+)?function\b/.test(b.slice(i, i + 20))) return functionReturns(b, i, to)
+  const m = /^(?:const|let|var)\s+[\w$]+/.exec(b.slice(i, i + 200))
+  if (!m) return null
+  for (i += m[0].length; i < to; i++) {
+    const c = b[i]
+    if (c === '(' || c === '[' || c === '{') {
+      const close = matchFwd(b, i)
+      if (close < 0) return null
+      i = close
+    } else if (c === ';') return null
+    else if (c === '=' && b[i + 1] !== '>' && b[i + 1] !== '=' && !'=!<>'.includes(b[i - 1])) {
+      return functionReturns(b, i + 1, to)
+    }
+  }
+  return null
+}
+
+/**
+ * Returned expressions of the function expression starting at `s` (bounded by `e`):
+ * `[async] function … { … }` or `[async] (params)|param [: type] => body`. A block body
+ * yields every `return` operand in it (nested functions included — stricter, never
+ * looser); a bare `return`, a comma expression, or no return at all is null.
+ */
+function functionReturns(b, s, e) {
+  let i = skipWsFwd(b, s)
+  if (/^async\s/.test(b.slice(i, i + 6))) i = skipWsFwd(b, i + 5)
+  let open = -1
+  if (/^function\b/.test(b.slice(i, i + 9))) {
+    i += 8
+    if (b[i] === '*') i++
+    i = skipWsFwd(b, i)
+    while (isWord(b[i])) i++
+    i = skipWsFwd(b, i)
+    if (b[i] !== '(') return null
+    const close = matchFwd(b, i)
+    if (close < 0) return null
+    open = b.indexOf('{', close)
+  } else {
+    let j
+    if (b[i] === '(') {
+      const close = matchFwd(b, i)
+      if (close < 0) return null
+      j = close + 1
+    } else if (isWord(b[i])) {
+      j = i
+      while (isWord(b[j])) j++
+    } else return null
+    j = skipWsFwd(b, j)
+    if (b[j] === ':') {
+      j = b.indexOf('=>', j)
+      if (j < 0 || j >= e) return null
+    }
+    if (!b.startsWith('=>', j)) return null
+    const bs = skipWsFwd(b, j + 2)
+    if (b[bs] !== '{') {
+      const end = exprEnd(b, bs, e)
+      return end > bs ? [[bs, end]] : null
+    }
+    open = bs
+  }
+  if (open < 0 || open >= e) return null
+  const close = matchFwd(b, open)
+  if (close < 0 || close > e) return null
+  const out = []
+  const re = /(?<![\w$.])return(?![\w$])/g
+  re.lastIndex = open + 1
+  for (let m; (m = re.exec(b)) && m.index < close; ) {
+    const st = m.index + m[0].length
+    const end = exprEnd(b, st, close)
+    const [ts, te] = trimRange(b, st, end)
+    if (te <= ts || b[skipWsFwd(b, end)] === ',') return null
+    out.push([st, end])
+  }
+  return out.length > 0 ? out : null
+}
+
 function unitSpan(u, lineOffsets, total) {
   return { from: lineOffsets[u.start], to: u.end < lineOffsets.length ? lineOffsets[u.end] : total }
 }
 
-function argNamesEscaper(ctx, s, e) {
-  if (ctx.escapers.size === 0) return false
-  const [ts, te] = trimRange(ctx.b, s, e)
+/**
+ * Is the `.map(…)` argument in [s, e) a function whose every returned value is an
+ * escaped cell? A bare escaper name, or an inline function whose returned expression
+ * (or each `return` of a block body) is a whole escaper call / constant (`cellEscaped`).
+ * Naming an escaper somewhere in the callback is not enough: the other branch may be raw.
+ */
+function callbackEscaped(ctx, s, e) {
+  const [ts, te] = trimRange(ctx.text, s, e) // raw text: a trailing string is blank in `b`
   const arg = ctx.b.slice(ts, te)
-  if (/^[\w$]+$/.test(arg) && ctx.escapers.has(arg)) return true
-  const re = new RegExp(`(?<![.\\w$])(?:${[...ctx.escapers].map(escapeRe).join('|')})\\s*\\(`)
-  return re.test(arg)
+  if (/^[\w$]+$/.test(arg)) return ctx.escapers.has(arg)
+  const rets = functionReturns(ctx.b, ts, te)
+  if (!rets) return false
+  return rets.every(([rs, re]) => cellEscaped({ ...ctx, joinIdx: rs }, rs, re, 1))
+}
+
+/** A single cell value: a ternary of cells, else a constant / whole escaper call / bound identifier. */
+function cellEscaped(ctx, s, e, depth) {
+  if (depth > MAX_DEPTH) return false
+  if (ctx.text.slice(s, e).trim() === '') return false
+  // Peel whole-expression parens, trimming on the raw text: a trailing string branch
+  // is blank in `b`, so trimming there would cut it off.
+  let [ps, pe] = trimRange(ctx.text, s, e)
+  while (ctx.b[ps] === '(' && matchFwd(ctx.b, ps) === pe - 1) {
+    ;[ps, pe] = trimRange(ctx.text, ps + 1, pe - 1)
+  }
+  const end = pe
+  const t = ps < pe ? findTernary(ctx.b, ps, end) : null
+  if (t) return cellEscaped(ctx, t.q + 1, t.colon, depth + 1) && cellEscaped(ctx, t.colon + 1, end, depth + 1)
+  return elementSafe(ctx, s, e, depth + 1)
 }
 
 function arrayEscaped(ctx, s, e, depth) {
@@ -730,11 +888,11 @@ function exprEscaped(ctx, s, e, depth) {
           k -= 2
           continue
         }
-        if (callee.name === 'map') return argNamesEscaper(ctx, seg.open + 1, seg.close)
+        if (callee.name === 'map') return callbackEscaped(ctx, seg.open + 1, seg.close)
         return false
       }
       // `rowCells(r).join(',')`: an input helper that returns escaped cells.
-      return callee.t === 'ident' && k - 1 === 0 && ctx.escapers.has(callee.name)
+      return callee.t === 'ident' && k - 1 === 0 && ctx.arrayCalls.has(callee.name)
     }
     if (k !== 0) return false
     if (seg.t === 'array') return arrayEscaped(ctx, seg.open + 1, seg.close, depth)
@@ -743,6 +901,30 @@ function exprEscaped(ctx, s, e, depth) {
     return false
   }
   return false
+}
+
+/** Array methods that only read (or reorder) the cells — a use of the array that cannot add one. */
+const READ_METHODS = new Set([
+  'join', 'map', 'filter', 'slice', 'reverse', 'sort', 'toSorted', 'toReversed', 'concat', 'forEach',
+  'some', 'every', 'includes', 'indexOf', 'lastIndexOf', 'at', 'find', 'findIndex', 'reduce', 'flatMap',
+  'flat', 'entries', 'keys', 'values', 'length', 'toString',
+])
+
+/**
+ * Is this use of the array binding `name` at `pos` one that keeps it inside the
+ * analysis: a known read (`.join`, `.map`, `.length`, …), an index read, a spread,
+ * the `of` target of a loop, or a `.push` / `.unshift` call (whose arguments the
+ * caller checks)? A bare name (`const alias = cells`, `f(cells)`, `return cells`,
+ * `cells.push.apply(…)`) lets something else write to it unseen.
+ */
+function arrayUseIsContained(b, pos, name) {
+  const a = skipWsFwd(b, pos + name.length)
+  if (b[a] === '[') return true
+  const m = /^\??\.\s*([\w$]+)\s*(\(?)/.exec(b.slice(a, a + 40))
+  if (m) return READ_METHODS.has(m[1]) || ((m[1] === 'push' || m[1] === 'unshift') && m[2] === '(')
+  const k = skipWsBack(b, pos)
+  if (k >= 3 && b.slice(k - 3, k) === '...') return true
+  return /\bof$/.test(b.slice(Math.max(0, k - 3), k)) && b[a] === ')'
 }
 
 /**
@@ -792,6 +974,10 @@ function bindingEscaped(ctx, name, depth, mode) {
     if (mode === 'element') return elementSafe(ctx, initS, initE, depth + 1)
     if (!exprEscaped(ctx, initS, initE, depth + 1)) return false
     for (const pos of occ) {
+      if (pos === decl) continue
+      // The bare name must not escape the analysis (an alias, an argument, a return):
+      // a write through the other name would never be seen here.
+      if (!arrayUseIsContained(b, pos, name)) return false
       const a = skipWsFwd(b, pos + name.length)
       const m = /^\??\.\s*(?:push|unshift)\s*\(/.exec(b.slice(a, a + 24))
       if (!m) continue
@@ -852,12 +1038,12 @@ function joinIsLive(text, blanked, index, ranges) {
  * Is the receiver of the `.join(',')` whose `.` sits at `dot` escaped?
  * `u` = { from, to } char span of the enclosing top-level unit (whole file if none).
  */
-function joinIsEscaped(text, blanked, dot, u, escapers) {
+function joinIsEscaped(text, blanked, dot, u, sets) {
   let end = dot
   if (blanked[end - 1] === '?') end-- // `?.join(`
   const chain = parseChain(blanked, end)
   if (!chain) return false
-  const ctx = { b: blanked, text, from: u.from, to: u.to, joinIdx: dot, escapers, seen: new Set() }
+  const ctx = { b: blanked, text, from: u.from, to: u.to, joinIdx: dot, escapers: sets.cell, arrayCalls: sets.array, seen: new Set() }
   return exprEscaped(ctx, chain.start, end, 0)
 }
 
@@ -930,7 +1116,7 @@ function analyzeSource(filePath, text) {
     const units = topLevelUnits(lines)
     const lineOffsets = []
     for (let off = 0, i = 0; i < lines.length; off += lines[i].length + 1, i++) lineOffsets.push(off)
-    const helpers = escapingHelpers(units, blanked, lineOffsets)
+    const helpers = escapingHelpers(units, blanked, text, lineOffsets)
     // Per-unit escaper names: shared + same-file helpers, minus any name the unit
     // also uses as a parameter/local/property (#131), and minus the unit's own name.
     const escapersByUnit = new Map()
@@ -938,8 +1124,7 @@ function analyzeSource(filePath, text) {
       if (!escapersByUnit.has(ui)) {
         const u = units[ui]
         const { from, to } = unitSpan(u, lineOffsets, text.length)
-        const candidates = [...SHARED_NAMES, ...helpers].filter((n) => n !== u.name)
-        escapersByUnit.set(ui, unambiguousEscapers(blanked, from, to, candidates))
+        escapersByUnit.set(ui, escaperSets(blanked, from, to, u.name, helpers))
       }
       return escapersByUnit.get(ui)
     }
@@ -951,7 +1136,7 @@ function analyzeSource(filePath, text) {
       const line = text.slice(0, b.index).split('\n').length
       const ui = units.findIndex((u) => line - 1 >= u.start && line - 1 < u.end)
       const span = ui === -1 ? { from: 0, to: text.length } : unitSpan(units[ui], lineOffsets, text.length)
-      const escapers = ui === -1 ? new Set() : escapersFor(ui)
+      const escapers = ui === -1 ? { cell: new Set(), array: new Set() } : escapersFor(ui)
       if (joinIsEscaped(text, blanked, b.index, span, escapers)) continue
       if (optedOutNear(lines, line)) continue
       violations.push({ path: filePath, line, rule: 'B', text: (lines[line - 1] ?? '').trim() })

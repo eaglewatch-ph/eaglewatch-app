@@ -567,4 +567,92 @@ export function l(rows: string[]) {
     const src = `const T = 'text/csv'\n/*\n * rows.join(',')\n */\n// rows.join(',')\nexport const x = 1\n`
     expect(rules('app/x/route.ts', src)).toEqual([])
   })
+
+  // ---- review round 1 (PR #155): fail-open holes in the per-join check ---------
+  it('R1-B1: optional / whitespace-separated indexed access is an index, not an array literal', () => {
+    // Catches: `rows?.[0].join(',')` / `rows [0].join(',')` read as the literal `[0]` and passed raw.
+    const f = (recv: string) => csv(`export function f(rows: string[][]) {\n  return ${recv}.join(',')\n}\n`)
+    expect(rules('app/x/route.ts', f('rows?.[0]'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', f('rows [0]'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', f('rows\n    [0]'))).toEqual(['B'])
+    // a real array literal after a keyword stays clean
+    expect(rules('app/x/route.ts', csv(`export function g(a: string) {\n  return [escapeCsvCell(a), 'x'].join(',')\n}\n`))).toEqual([])
+  })
+
+  it('R1-F1: an optional call or a generic call is not a grouping that only checks its argument', () => {
+    // Catches: `raw.concat?.(safeTail).join(',')` / `withExtras<string>(HEADER).join(',')` passing
+    // because only the parenthesised argument was validated.
+    const opt = csv(`export function f(raw: string[], a: string) {\n  const safeTail = [escapeCsvCell(a)]\n  return raw.concat?.(safeTail).join(',')\n}\n`)
+    expect(rules('app/x/route.ts', opt)).toEqual(['B'])
+    const gen = csv(`const HEADER = ['a', 'b']\nexport function g(withExtras: <T>(x: T[]) => T[]) {\n  return withExtras<string>(HEADER).join(',')\n}\n`)
+    expect(rules('app/x/route.ts', gen)).toEqual(['B'])
+  })
+
+  it('R1-B2: a map callback passes only when every returned branch is an escaper call or constant', () => {
+    // Catches: `rows.map(v => c ? escapeCsvCell(v) : v)` passing because one branch names the escaper.
+    const m = (cb: string) => csv(`export function f(rows: string[], c: boolean) {\n  return rows.map(${cb}).join(',')\n}\n`)
+    expect(rules('app/x/route.ts', m('(v) => escapeCsvCell(v)'))).toEqual([])
+    expect(rules('app/x/route.ts', m('(v) => c ? escapeCsvCell(v) : "n/a"'))).toEqual([])
+    expect(rules('app/x/route.ts', m('(v) => { const s = String(v); return escapeCsvCell(s) }'))).toEqual([])
+    expect(rules('app/x/route.ts', m('(v) => c ? escapeCsvCell(v) : v'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', m('(v) => escapeCsvCell(v) + v'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', m('(v) => { if (c) return v; return escapeCsvCell(v) }'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', m('(v) => { escapeCsvCell(v); return v }'))).toEqual(['B'])
+  })
+
+  it('R1-B3: a same-file helper is trusted only when what it returns is escaped', () => {
+    // Catches: `function rowCells(r) { return [escapeCsvCell(r.a), r.b] }` registered as an
+    // escaping helper because it calls an escaper somewhere, so its raw cell passes.
+    const arr = csv(`
+function rowCells(r: Row) { return [escapeCsvCell(r.a), r.b] }
+export function bad(r: Row) { return rowCells(r).join(',') }
+`)
+    expect(rules('app/x/route.ts', arr)).toEqual(['B'])
+    const cellHelper = csv(`
+function cell(v: string, c: boolean) { return c ? escapeCsvCell(v) : v }
+export function bad(rows: string[]) { return rows.map(cell).join(',') }
+export function bad2(a: string, b: string) { return [cell(a, true), b].join(',') }
+`)
+    expect(rules('app/x/route.ts', cellHelper)).toEqual(['B', 'B'])
+    const ok = csv(`
+function rowCells(r: Row) { return [escapeCsvCell(r.a), 'x'] }
+export function good(r: Row) { return rowCells(r).join(',') }
+`)
+    expect(rules('app/x/route.ts', ok)).toEqual([])
+  })
+
+  it('R1-B4: an array whose binding escapes through an alias or a call argument is not escaped', () => {
+    // Catches: `const alias = cells; alias.push(raw)` (and fill / push.apply) writing raw data
+    // that the push scan on the name `cells` never sees.
+    const f = (body: string) => csv(`export function f(a: string, raw: string) {\n  const cells: string[] = []\n${body}\n  return cells.join(',')\n}\n`)
+    expect(rules('app/x/route.ts', f(`  cells.push(escapeCsvCell(a))`))).toEqual([])
+    expect(rules('app/x/route.ts', f(`  const alias = cells\n  alias.push(raw)`))).toEqual(['B'])
+    expect(rules('app/x/route.ts', f(`  cells.fill(raw)`))).toEqual(['B'])
+    expect(rules('app/x/route.ts', f(`  cells.push.apply(cells, [raw])`))).toEqual(['B'])
+    expect(rules('app/x/route.ts', f(`  mutate(cells, raw)`))).toEqual(['B'])
+  })
+
+  it('R1-B5: a nested function declaration with the helper name shadows the helper', () => {
+    // Catches: `function cell(v) { return v }` inside the function counted as a call of the
+    // top-level escaping helper `cell`, so `rows.map(cell).join(',')` over raw data passes.
+    const src = csv(`
+function cell(v: string) { return escapeCsvCell(v) }
+export function bad(rows: string[]) {
+  function cell(v: string) { return v }
+  return rows.map(cell).join(',')
+}
+`)
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+  })
+
+  it('R1-B6: a tagged template literal is a template: its // and star-led lines are live', () => {
+    // Catches: the backtick after a tag (`String.raw\``) not opening a template, so a
+    // `// ${rows.join(',')}` line inside it was blanked as a comment.
+    const slash = `const T = 'text/csv'\nexport const out = (rows: string[]) => String.raw\`\n// \${rows.join(',')}\`\n`
+    expect(hits('app/x/route.ts', slash).map((x: any) => x.line)).toEqual([3])
+    const star = `const T = 'text/csv'\nexport const out = (rows: string[]) => String.raw\`\n/* header\n* \${rows.join(',')}\`\n`
+    expect(hits('app/x/route.ts', star).map((x: any) => x.line)).toEqual([4])
+    const call = `const T = 'text/csv'\nexport const out = (rows: string[]) => tag(1)\`\n// \${rows.join(',')}\`\n`
+    expect(hits('app/x/route.ts', call).map((x: any) => x.line)).toEqual([3])
+  })
 })

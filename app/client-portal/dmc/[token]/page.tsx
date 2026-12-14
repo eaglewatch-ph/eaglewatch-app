@@ -83,14 +83,15 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
     }),
   )
 
-  // The period is named by its dates, like the email that carried the link, never by the stored period_code (editor-typed free text).
+  // The period is named by its dates, like the email that carried the link, never by the stored period_code (editor-typed free text); only signed sheets feed the label, so one that turned pending since the first read cannot.
   if (withUrls.length === 0) {
     const signedDocs = await fetchAllRows<Record<string, unknown>>(() => admin
       .from('dmc_documents')
       .select('period_start, period_end')
       .eq('client_id', (tok as any).client_id)
       .eq('period_code', (tok as any).period_code)
-      .is('voided_at', null), 1000, { tiebreak: 'id' })
+      .is('voided_at', null)
+      .not('signed_at', 'is', null), 1000, { tiebreak: 'id' })
     const signedLabel = dmcPeriodLabelOf((signedDocs ?? []) as Array<{ period_start: string | null; period_end: string | null }>)
     return (
       <Shell title="Nothing to sign">

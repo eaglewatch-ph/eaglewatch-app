@@ -98,6 +98,19 @@ describe('EditGuardSoundoffForm own End window (#3342)', () => {
     fireEvent.change(container.querySelector('input[name="hours_rendered"]') as HTMLInputElement, { target: { value: '6' } })
     expect(container.querySelector('textarea[name="undertime_reason"]')).not.toBeNull()
   })
+
+  // R1-S1. Catches: a guard writing an extension explanation at 10 h, then changing to 6 h, and the required undertime question arriving already
+  // filled with that explanation (it satisfies `required` without the guard writing anything), and the drafts being lost when switching back.
+  it('keeps the extension and undertime explanations apart when the hours change direction', () => {
+    const { container } = render(<EditGuardSoundoffForm {...withPrescribed} windowEndsAt="2026-10-01T00:30:00.000Z" />)
+    const hours = container.querySelector('input[name="hours_rendered"]') as HTMLInputElement
+    fireEvent.change(hours, { target: { value: '10' } })
+    fireEvent.change(container.querySelector('textarea[name="extension_reason"]') as HTMLTextAreaElement, { target: { value: 'Relief was late' } })
+    fireEvent.change(hours, { target: { value: '6' } })
+    expect((container.querySelector('textarea[name="undertime_reason"]') as HTMLTextAreaElement).value).toBe('')
+    fireEvent.change(hours, { target: { value: '10' } })
+    expect((container.querySelector('textarea[name="extension_reason"]') as HTMLTextAreaElement).value).toBe('Relief was late')
+  })
 })
 
 describe('EditGuardSoundoffForm admin correction reason (#3342)', () => {

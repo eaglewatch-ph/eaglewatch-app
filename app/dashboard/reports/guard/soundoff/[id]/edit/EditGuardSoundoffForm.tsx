@@ -106,7 +106,9 @@ export default function EditGuardSoundoffForm({
   const [type, setType] = useState(initialType)
   const [shift, setShift] = useState(initialShift)
   const [hours, setHours] = useState(initialHours != null ? String(initialHours) : '')
-  const [endReason, setEndReason] = useState('')
+  // one draft per report kind, like the filing form: an extension explanation must not arrive pre-filled in an undertime question (or the reverse)
+  const [extensionReason, setExtensionReason] = useState('')
+  const [undertimeReason, setUndertimeReason] = useState('')
   const [correctionCode, setCorrectionCode] = useState<ReasonCode>('incorrect_soundoff_data')
   const [correctionDetail, setCorrectionDetail] = useState('')
   // Tracked so the shift radios can show the picked store's duty windows and
@@ -290,8 +292,8 @@ export default function EditGuardSoundoffForm({
       <EndReportFields
         kind={divergence}
         prescribedHours={prescribedForPick(selectedDetachment, shift as ShiftKey | '')}
-        reason={endReason}
-        onReasonChange={setEndReason}
+        reason={divergence === 'extension' ? extensionReason : undertimeReason}
+        onReasonChange={divergence === 'extension' ? setExtensionReason : setUndertimeReason}
       />
       {endCorrection && (
         <div className="rounded-lg border bg-muted px-4 py-3 space-y-3">

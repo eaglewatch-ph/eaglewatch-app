@@ -27,10 +27,35 @@
 //   * RULE B's "has an escaper" test was ONE file-wide boolean (any shared-escaper
 //     name anywhere in the file, any `csv-ok:` anywhere in the file), so one
 //     correct export silenced a second, hand-rolled `.join(',')` export in the
-//     same file. Fixed: RULE B now runs per `.join(',')` site, scoped to the
-//     enclosing top-level function plus the same-file helpers it references
-//     (resolved to a fixpoint), and the `csv-ok:` opt-out is per site (the
-//     site's line, or the comment block directly above it).
+//     same file. Fixed: RULE B now runs per `.join(',')` site and the `csv-ok:`
+//     opt-out is per site (the site's line, or the comment block directly above it).
+//   * The per-site test was still per top-level FUNCTION: `safe.map(escapeCsvCell)
+//     .join(',')` next to `raw.join(',')` in one function (or two nested handlers in
+//     one component) both passed. Fixed (#130): the evidence must belong to the
+//     individual join — its RECEIVER expression must be escaped (see
+//     `joinIsEscaped`): a ternary whose every branch is, `.map(<escaper>)` (after
+//     skipping filter/slice/reverse/sort), an array literal whose every element is a
+//     constant / escaper call / escaped spread / identifier with an escaped binding,
+//     such an identifier (one declaration before the join, no writes, no alias or
+//     argument use, every push escaped), or a call to a same-file helper whose every
+//     RETURN is an escaped array. A `.map(fn)` callback must itself return only escaped
+//     cells on every path (not merely mention an escaper), and a same-file cell helper
+//     is trusted on the same terms.
+//   * `\bname\b` made a parameter, local or `row.cell` property that merely shares a
+//     helper's name count as the helper (#131). Fixed: inside a unit an escaper name
+//     is evidence only when every use of it (not after a `.`) is a call or a
+//     `.map(NAME)` argument.
+//   * A star-led or `//`-led line inside a multi-line template literal marked the
+//     live `${rows.join(',')}` on it dead (#142). Fixed: a join is dead only when the
+//     raw-line test AND the blanker agree it is not code; a tagged template
+//     (a backtick after a word, `)` or `]`) opens a template like any other.
+//
+// Known limits (all fail-closed: reported, never silently passed): a value laundered
+// through a function parameter or an object property is not traced; a binding in a
+// different top-level unit, a nested helper function, a cast (`as T`), a `||`/`??`
+// fallback, a template-literal cell, or an optional / generic call (`f?.(x)`,
+// `f<T>(x)`) is not recognised; the parser is a bracket-
+// matching heuristic, not a TypeScript AST. Mark a real non-CSV join with `csv-ok:`.
 //
 // The file-discovery loop (`git ls-files`), file reading, reporting and
 // `process.exit` stay in the guard script.
@@ -55,8 +80,10 @@ const QUOTE_DOUBLE_RE = /replace\(\s*\/"\/g\s*,\s*['"]""['"]\s*,?\s*\)/
 
 /** Names of the canonical escapers/builders — importing any of these means a
  *  file is routing through the sanctioned path rather than hand-rolling one. */
-const SHARED_IMPORT_RE =
-  /\b(escapeCsvCell|toCsv|toCsvString|csvCell|buildStoresCsv|buildDiffCsv|escapeCsv)\b/
+const SHARED_NAMES = [
+  'escapeCsvCell', 'toCsv', 'toCsvString', 'csvCell', 'buildStoresCsv', 'buildDiffCsv', 'escapeCsv',
+]
+const SHARED_IMPORT_RE = new RegExp(`\\b(${SHARED_NAMES.join('|')})\\b`)
 
 /** A file emitting CSV: either the MIME type on a `Blob`/`Response`, or the
  *  shared `csvResponse(` helper. */
@@ -152,6 +179,9 @@ function opensString(src, i) {
   while (k >= 0 && /\s/.test(src[k])) k--
   if (k < 0) return true
   if ('=(,[{:?+&|;>!*'.includes(src[k])) return true
+  // A backtick right after a word, `)` or `]` is a TAGGED template (`String.raw\`…\``,
+  // `tag(1)\`…\``): it opens a template, so its body is not code or comments.
+  if (src[i] === '`' && (/[\w$)\]]/.test(src[k]))) return true
   // An expression keyword ends in a letter, but an expression starts right after
   // it: `return 'https://x/' + cells.join(',')`.
   const word = /\w+$/.exec(src.slice(Math.max(0, k - 10), k + 1))
@@ -167,55 +197,16 @@ const EXPR_KEYWORDS = new Set([
 ])
 
 /**
- * Does the `/` at `i` open a regex literal (rather than divide, or sit in JSX
- * prose)? Same previous-token idea as `opensString`, plus `>` for an arrow body
- * (`v => /x/.test(v)`). Callers have already ruled out `//` and `/*`.
- */
-function opensRegex(src, i) {
-  let k = i - 1
-  while (k >= 0 && /\s/.test(src[k])) k--
-  if (k < 0) return true
-  if ('=(,[{:?+&|;>!*'.includes(src[k])) return true
-  const word = /\w+$/.exec(src.slice(Math.max(0, k - 10), k + 1))
-  return word !== null && EXPR_KEYWORDS.has(word[0])
-}
-
-/**
- * Blank the regex literal that opens at `i` (body and flags kept as spaces) and
- * return the index after it. A literal that never closes on its own line was not
- * one: leave it untouched. Used ONLY for escaper-name detection, so a name that
- * appears inside a regex (`!/escapeCsvCell/.test(v)`) is not read as a call.
- */
-function blankRegex(src, out, i) {
-  let k = i + 1
-  let inClass = false
-  while (k < src.length && src[k] !== '\n') {
-    if (src[k] === '\\') k += 2
-    else {
-      if (src[k] === '[') inClass = true
-      else if (src[k] === ']') inClass = false
-      else if (src[k] === '/' && !inClass) break
-      k++
-    }
-  }
-  if (src[k] !== '/') return i + 1
-  k++
-  while (k < src.length && /[a-z]/.test(src[k])) k++
-  for (let m = i; m < k; m++) if (out[m] !== '\n') out[m] = ' '
-  return k
-}
-
-/**
  * Blank out `//` and `/* … *\/` comments AND the contents of real string /
  * template literals (JSX prose apostrophes left untouched via `opensString`),
  * preserving every byte offset and newline — so `SHARED_IMPORT_RE` only ever
  * sees code, never prose or a quoted example.
  *
- * Regex literals are blanked too: a name inside one is not a call. It is used
- * ONLY to look for shared-escaper names (and same-file helper
- * references). Whether a `.join(',')` site is live never depends on it: a
- * misread quote or slash can only hide an escaper name (a false positive), never
- * a join. See `joinIsLive`.
+ * It is the structural view for Rule B: escaper names, identifiers and brackets
+ * are read from it, never from raw text. A `.join(',')` site is dead only when
+ * this view AND the raw-line test in `joinIsLive` both agree it is not code, so a
+ * misread quote or slash here can only make a join live (a false positive), never
+ * hide one.
  *
  * String-aware for the same reason `stripComments` in `tap-target-matchers.mjs`
  * is: a naive scan for `/*`/`//` in raw bytes would misfire on either inside a
@@ -292,8 +283,6 @@ function blankCommentsAndStrings(src) {
           k++
         }
         i = k
-      } else if (c === '/' && opensRegex(src, i)) {
-        i = blankRegex(src, out, i)
       } else {
         i++
       }
@@ -327,31 +316,733 @@ function topLevelUnits(blankedLines) {
   return units
 }
 
+// ---------------------------------------------------------------------------
+// RULE B evidence: is THIS join's receiver expression escaped?
+//
+// Everything below works on two same-length views of the file: `blanked`
+// (comments and string contents spaces — used for structure: balanced brackets,
+// identifiers, calls) and `text` (raw — used only to recognise a literal element).
+// The design is FAIL-CLOSED: anything this code does not positively recognise is
+// "not escaped", so a wrong guess can only add a finding, never hide one.
+// ---------------------------------------------------------------------------
+
+const MAX_DEPTH = 6
+const WS = /\s/
+const isWord = (ch) => ch !== undefined && /[\w$]/.test(ch)
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Array methods that keep the cells themselves (filter/reorder/slice) — skipped
+ *  when looking at what a receiver chain ends in. */
+const PASS_THROUGH = new Set(['filter', 'slice', 'reverse', 'sort', 'toSorted', 'toReversed'])
+
+/** A word before `(` that makes the paren a grouping/condition, not a call. */
+const NOT_CALLEE = new Set([
+  'return', 'case', 'typeof', 'else', 'throw', 'yield', 'await', 'default', 'in', 'of',
+  'void', 'delete', 'if', 'while', 'for', 'switch', 'catch', 'with', 'do', 'instanceof', 'as',
+])
+
+/** An author-written constant: string, template WITHOUT interpolation, number, boolean, null. */
+const LITERAL_RE =
+  /^(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\$]|\\.|\$(?!\{))*`|[+-]?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|true|false|null)$/
+
+const ASSIGN_RE = /^(?:\*\*|\?\?|\|\||&&|>>>|>>|<<|[-+*/%&|^])?=(?![=>])/
+
+function skipWsBack(b, i) {
+  while (i > 0 && WS.test(b[i - 1])) i--
+  return i
+}
+function skipWsFwd(b, i) {
+  while (i < b.length && WS.test(b[i])) i++
+  return i
+}
+function wordBack(b, i) {
+  let j = i
+  while (j > 0 && isWord(b[j - 1])) j--
+  return j
+}
+
+/** Index of the opener matching the closer at `close` (all bracket kinds), or -1. */
+function matchBack(b, close) {
+  let depth = 0
+  for (let i = close; i >= 0; i--) {
+    const c = b[i]
+    if (c === ')' || c === ']' || c === '}') depth++
+    else if (c === '(' || c === '[' || c === '{') {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+/** Index of the closer matching the opener at `open`, or -1. */
+function matchFwd(b, open) {
+  let depth = 0
+  for (let i = open; i < b.length; i++) {
+    const c = b[i]
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+function trimRange(b, s, e) {
+  while (s < e && WS.test(b[s])) s++
+  while (e > s && WS.test(b[e - 1])) e--
+  return [s, e]
+}
+
+/** Split [s, e) at top-level commas. */
+function splitTop(b, s, e) {
+  const parts = []
+  let depth = 0
+  let from = s
+  for (let i = s; i < e; i++) {
+    const c = b[i]
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') depth--
+    else if (c === ',' && depth === 0) {
+      parts.push([from, i])
+      from = i + 1
+    }
+  }
+  parts.push([from, e])
+  return parts
+}
+
 /**
- * Which top-level units route through a shared escaper? A unit does if its
- * code names one directly, or references another same-file unit that does —
- * resolved to a fixpoint, so a helper-of-a-helper counts.
+ * Parse the member/call chain that ENDS at `end` (exclusive), walking backwards:
+ * identifiers, `.`/`?.`, balanced `(...)` and `[...]`. Returns
+ * `{ start, segs }` (segs in source order: primary first) or null when something
+ * unrecognisable (a string, a `}`, an operator) sits where a segment must be.
+ * A leading spread (`...x`) is not part of the chain.
  */
-function escapingUnits(units, blankedLines) {
-  const texts = units.map((u) => blankedLines.slice(u.start, u.end).join('\n'))
-  const escaping = new Set()
-  units.forEach((_, i) => { if (SHARED_IMPORT_RE.test(texts[i])) escaping.add(i) })
-  const named = units.map((u, i) => [u.name, i]).filter(([n]) => n)
-  for (let changed = true; changed; ) {
-    changed = false
-    for (let i = 0; i < units.length; i++) {
-      if (escaping.has(i)) continue
-      for (const [name, j] of named) {
-        if (j === i || !escaping.has(j)) continue
-        if (new RegExp(`\\b${name}\\b`).test(texts[i])) {
-          escaping.add(i)
-          changed = true
-          break
-        }
+function parseChain(b, end) {
+  const rev = []
+  let i = end
+  for (;;) {
+    i = skipWsBack(b, i)
+    const c = b[i - 1]
+    if (c === ')') {
+      const o = matchBack(b, i - 1)
+      if (o < 0) return null
+      const k = skipWsBack(b, o)
+      const before = b[k - 1]
+      // `fn?.(x)` / `fn<T>(x)`: an optional or generic call is not a grouping, and the
+      // callee is not parsed here, so it is not recognised (reported). An arrow `=>` is.
+      if (before === '.' || (before === '>' && b[k - 2] !== '=')) return null
+      let isCall = false
+      if (before === ')' || before === ']') isCall = true
+      else if (isWord(before)) isCall = !NOT_CALLEE.has(b.slice(wordBack(b, k), k))
+      rev.push({ t: isCall ? 'call' : 'group', open: o, close: i - 1 })
+      if (!isCall) return { start: o, segs: rev.reverse() }
+      i = o
+      continue
+    }
+    if (c === ']') {
+      const o = matchBack(b, i - 1)
+      if (o < 0) return null
+      // Whitespace and `?.` may sit between an indexed value and its `[`; only a
+      // keyword (`return [a, b]`) or an operator before it makes it an array literal.
+      const k = skipWsBack(b, o)
+      const before = b[k - 1]
+      const optional = before === '.' && b[k - 2] === '?'
+      const isIndex =
+        optional ||
+        (before !== undefined &&
+          (before === ')' || before === ']' || (isWord(before) && (k === o || !NOT_CALLEE.has(b.slice(wordBack(b, k), k))))))
+      rev.push({ t: isIndex ? 'index' : 'array', open: o, close: i - 1 })
+      if (!isIndex) return { start: o, segs: rev.reverse() }
+      i = optional ? k - 2 : o
+      continue
+    }
+    if (isWord(c)) {
+      const j = wordBack(b, i)
+      const name = b.slice(j, i)
+      const k = skipWsBack(b, j)
+      if (b[k - 1] === '.' && !(k >= 3 && b.slice(k - 3, k) === '...')) {
+        rev.push({ t: 'member', name })
+        i = k - 1
+        if (b[i - 1] === '?') i--
+        continue
+      }
+      rev.push({ t: 'ident', name, at: j })
+      return { start: j, segs: rev.reverse() }
+    }
+    return null
+  }
+}
+
+/** Top-level `c ? A : B` in [s, e): `{ q, colon }` or null. `?.` and `??` are not ternaries. */
+function findTernary(b, s, e) {
+  const isTernaryQ = (i) => {
+    if (b[i + 1] === '?') return null // `??` — caller skips both
+    if (b[i + 1] === '.' && !/\d/.test(b[i + 2] ?? '')) return false // `?.`
+    return true
+  }
+  let depth = 0
+  let q = -1
+  for (let i = s; i < e; i++) {
+    const c = b[i]
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') depth--
+    else if (depth === 0 && c === '?') {
+      const t = isTernaryQ(i)
+      if (t === null) i++
+      else if (t) {
+        q = i
+        break
       }
     }
   }
-  return escaping
+  if (q < 0) return null
+  depth = 0
+  let nested = 0
+  for (let i = q + 1; i < e; i++) {
+    const c = b[i]
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') depth--
+    else if (depth === 0 && c === '?') {
+      const t = isTernaryQ(i)
+      if (t === null) i++
+      else if (t) nested++
+    } else if (depth === 0 && c === ':') {
+      if (nested === 0) return { q, colon: i }
+      nested--
+    }
+  }
+  return null
+}
+
+/** Strip any number of whole-expression outer parens. */
+function stripParens(b, s, e) {
+  for (;;) {
+    ;[s, e] = trimRange(b, s, e)
+    if (b[s] === '(' && e - s >= 2 && matchFwd(b, s) === e - 1) {
+      s++
+      e--
+      continue
+    }
+    return [s, e]
+  }
+}
+
+/** Where does the initializer starting at `s` end? A `;`, a top-level `,`, a closer, or a
+ *  newline that no continuation (operator at either side of the break) bridges. */
+function exprEnd(b, s, limit, raw) {
+  let depth = 0
+  for (let i = s; i < limit; i++) {
+    const c = b[i]
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') {
+      if (depth === 0) return i
+      depth--
+    } else if (depth === 0) {
+      if (c === ';' || c === ',') return i
+      if (c === '\n') {
+        let p = i
+        // A blanked string is whitespace in `b` but a real operand: stop the walk at it (`raw`).
+        while (p > s && WS.test(b[p - 1]) && !(raw && /['"`]/.test(raw[p - 1]))) p--
+        if (p === s) continue // nothing yet: `const x =\n  [...]`
+        const n = skipWsFwd(b, i)
+        const prev = b[p - 1]
+        const next = b[n]
+        const rest = b.slice(n, n + 12)
+        if ('=+-*/%&|?:,<>!^~'.includes(prev)) continue
+        if (next !== undefined && '.?:+-*/%&|,=<>(['.includes(next)) continue
+        if (/^(?:as|satisfies|in|instanceof)\b/.test(rest)) continue
+        return i
+      }
+    }
+  }
+  return limit
+}
+
+/**
+ * Unmatched openers around `pos`, innermost first, walking out until the first `(`.
+ * Used to classify an occurrence as a parameter / destructuring target.
+ */
+function enclosingOpeners(b, pos, lower) {
+  const out = []
+  let depth = 0
+  for (let i = pos - 1; i >= lower; i--) {
+    const c = b[i]
+    if (c === ')' || c === ']' || c === '}') depth++
+    else if (c === '(' || c === '[' || c === '{') {
+      if (depth > 0) depth--
+      else {
+        out.push(i)
+        if (c === '(') break
+      }
+    }
+  }
+  return out
+}
+
+/** Is the occurrence at `pos` a write, a parameter, or a second declaration of `name`? */
+function isWriteLike(b, pos, name, lower) {
+  const end = pos + name.length
+  const a = skipWsFwd(b, end)
+  if (ASSIGN_RE.test(b.slice(a, a + 6))) return true
+  if (b.startsWith('=>', a)) return true
+  if (b[a] === '[') {
+    const c = matchFwd(b, a)
+    if (c >= 0 && ASSIGN_RE.test(b.slice(skipWsFwd(b, c + 1), skipWsFwd(b, c + 1) + 6))) return true
+  }
+  if (/^\??\.\s*(?:splice|fill|copyWithin)\s*\(/.test(b.slice(a, a + 24))) return true
+  const before = b.slice(Math.max(lower, pos - 24), pos)
+  if (/\bfor\s*\(\s*$/.test(before) && /^(?:of|in)\b/.test(b.slice(a, a + 3))) return true
+  for (const o of enclosingOpeners(b, pos, lower)) {
+    const open = b[o]
+    const p = skipWsBack(b, o)
+    const prev = b[p - 1]
+    if (open === '(') {
+      const kw = isWord(prev) ? b.slice(wordBack(b, p), p) : ''
+      if (kw === 'if' || kw === 'while' || kw === 'switch' || kw === 'with' || kw === 'for') return false
+      if (kw === 'catch') return true
+      const close = matchFwd(b, o)
+      if (close < 0) return true
+      let n = skipWsFwd(b, close + 1)
+      if (b[n] === ':') {
+        // `): ReturnType =>` / `): ReturnType {`
+        const m = /^:[\w\s<>[\]|&.,?'"$:()-]*?(?:=>|\{)/.exec(b.slice(n, n + 200))
+        return m !== null
+      }
+      return b.startsWith('=>', n) || b[n] === '{'
+    }
+    // `{` / `[`: a function/block body ends the search; a pattern followed by `=` is a write.
+    if (open === '{') {
+      const kw = isWord(prev) ? b.slice(wordBack(b, p), p) : ''
+      const isBody = prev === '>' || prev === ')' || (kw !== '' && !['const', 'let', 'var', 'return', 'in', 'of', 'typeof', 'yield', 'await'].includes(kw))
+      if (isBody) return false
+    }
+    const close = matchFwd(b, o)
+    if (close >= 0) {
+      const n = skipWsFwd(b, close + 1)
+      if (ASSIGN_RE.test(b.slice(n, n + 6))) return true
+    }
+  }
+  return false
+}
+
+/**
+ * #131 — an escaper NAME is evidence inside a unit only if EVERY occurrence there
+ * (not preceded by `.`) is a call `NAME(` or the bare argument of `.map(NAME)`.
+ * A parameter, local, destructured name or `row.cell` property that merely shares
+ * the helper's name makes the name ambiguous there, so it is not an escaper.
+ */
+function unambiguousEscapers(b, from, to, candidates) {
+  const found = new Set()
+  // An `import { name } from …` inside the span is the binding itself, not a use.
+  const imports = []
+  const importRe = /^[ \t]*import\b(?:[^\n{;]*\{[^}]*\}[^\n;]*|[^\n;{]*)\bfrom\b/gm
+  importRe.lastIndex = from
+  for (let m; (m = importRe.exec(b)) && m.index < to; ) imports.push([m.index, m.index + m[0].length])
+  for (const name of candidates) {
+    const re = new RegExp(`(?<![\\w$])${escapeRe(name)}(?![\\w$])`, 'g')
+    re.lastIndex = from
+    let any = false
+    let ok = true
+    for (let m; (m = re.exec(b)) && m.index < to; ) {
+      if (precededByDot(b, m.index)) continue
+      if (imports.some(([i0, i1]) => m.index >= i0 && m.index < i1)) continue
+      any = true
+      // `function cell(…) {…}` nested in the unit declares a different `cell`.
+      if (/\bfunction\s*\*?\s*$/.test(b.slice(Math.max(from, m.index - 24), m.index))) {
+        ok = false
+        break
+      }
+      const a = skipWsFwd(b, m.index + name.length)
+      const isCall = b[a] === '('
+      const isMapArg = /\.map\(\s*$/.test(b.slice(Math.max(from, m.index - 12), m.index)) && /^[,)]/.test(b.slice(a, a + 1))
+      if (!isCall && !isMapArg) {
+        ok = false
+        break
+      }
+    }
+    if (any && ok) found.add(name)
+  }
+  return found
+}
+
+/** Is the previous non-space character a member-access dot (a spread `...` is not one)? */
+function precededByDot(b, idx) {
+  const k = skipWsBack(b, idx)
+  return b[k - 1] === '.' && !(k >= 3 && b.slice(k - 3, k) === '...')
+}
+
+/**
+ * Escaper names usable inside one unit: the shared names plus the same-file helpers
+ * found so far, minus the unit's own name and any name that is ambiguous in the unit
+ * (#131). `cell` names escape ONE cell (`NAME(x)`, `.map(NAME)`); `array` names return
+ * a whole escaped array (`NAME(x).join(',')`). The shared names count as both.
+ */
+function escaperSets(b, from, to, ownName, helpers) {
+  const candidates = [...new Set([...SHARED_NAMES, ...helpers.cell, ...helpers.array])].filter((n) => n !== ownName)
+  const found = unambiguousEscapers(b, from, to, candidates)
+  const cell = new Set()
+  const array = new Set()
+  for (const n of found) {
+    if (SHARED_NAMES.includes(n) || helpers.cell.has(n)) cell.add(n)
+    if (SHARED_NAMES.includes(n) || helpers.array.has(n)) array.add(n)
+  }
+  return { cell, array }
+}
+
+/**
+ * Same-file helpers, trusted only for what they RETURN (not for mentioning an escaper
+ * somewhere in their body): a `cell` helper returns, on every path, an escaped cell
+ * or a constant; an `array` helper returns, on every path, an escaped array. Resolved
+ * to a fixpoint so helper-of-helper works. A function whose returns cannot be read
+ * (see `functionReturns`) is not a helper.
+ */
+function escapingHelpers(units, blankedText, text, lineOffsets) {
+  const helpers = { cell: new Set(), array: new Set() }
+  const named = units.filter((u) => u.name)
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const u of named) {
+      if (helpers.cell.has(u.name) && helpers.array.has(u.name)) continue
+      const { from, to } = unitSpan(u, lineOffsets, blankedText.length)
+      const rets = unitReturns(blankedText, text, from, to)
+      if (!rets) continue
+      const sets = escaperSets(blankedText, from, to, u.name, helpers)
+      const holds = (judge) =>
+        rets.every(([s, e]) =>
+          judge({ b: blankedText, text, from, to, joinIdx: s, judged: rets.filter((r) => r[2] !== false), escapers: sets.cell, arrayCalls: sets.array, seen: new Set() }, s, e, 0),
+        )
+      if (!helpers.cell.has(u.name) && holds(cellEscaped)) {
+        helpers.cell.add(u.name)
+        changed = true
+      }
+      if (!helpers.array.has(u.name) && holds(exprEscaped)) {
+        helpers.array.add(u.name)
+        changed = true
+      }
+    }
+  }
+  return helpers
+}
+
+/**
+ * The returned expressions `[start, end)` of the function a top-level unit declares
+ * (`function f`, or `const f = <function expression | arrow>`), or null when the unit
+ * is not a function this code can read.
+ */
+function unitReturns(b, text, from, to) {
+  const head = /^(?:export\s+)?(?:default\s+)?/.exec(b.slice(from, from + 40))[0]
+  let i = from + head.length
+  if (/^(?:async\s+)?function\b/.test(b.slice(i, i + 20))) return functionReturns(b, text, i, to)
+  const m = /^(?:const|let|var)\s+[\w$]+/.exec(b.slice(i, i + 200))
+  if (!m) return null
+  for (i += m[0].length; i < to; i++) {
+    const c = b[i]
+    if (c === '(' || c === '[' || c === '{') {
+      const close = matchFwd(b, i)
+      if (close < 0) return null
+      i = close
+    } else if (c === ';') return null
+    else if (c === '=' && b[i + 1] !== '>' && b[i + 1] !== '=' && !'=!<>'.includes(b[i - 1])) {
+      return functionReturns(b, text, i + 1, to)
+    }
+  }
+  return null
+}
+
+/**
+ * Returned expressions of the function expression starting at `s` (bounded by `e`):
+ * `[async] function … { … }` or `[async] (params)|param [: type] => body`. A block body
+ * yields every `return` operand in it (nested functions included — stricter, never
+ * looser); a bare `return`, a comma expression, or no return at all is null.
+ */
+function functionReturns(b, text, s, e) {
+  let i = skipWsFwd(b, s)
+  if (/^async\s/.test(b.slice(i, i + 6))) i = skipWsFwd(b, i + 5)
+  let open = -1
+  if (/^function\b/.test(b.slice(i, i + 9))) {
+    i += 8
+    if (b[i] === '*') i++
+    i = skipWsFwd(b, i)
+    while (isWord(b[i])) i++
+    i = skipWsFwd(b, i)
+    if (b[i] !== '(') return null
+    const close = matchFwd(b, i)
+    if (close < 0) return null
+    open = b.indexOf('{', close)
+  } else {
+    let j
+    if (b[i] === '(') {
+      const close = matchFwd(b, i)
+      if (close < 0) return null
+      j = close + 1
+    } else if (isWord(b[i])) {
+      j = i
+      while (isWord(b[j])) j++
+    } else return null
+    j = skipWsFwd(b, j)
+    if (b[j] === ':') {
+      j = b.indexOf('=>', j)
+      if (j < 0 || j >= e) return null
+    }
+    if (!b.startsWith('=>', j)) return null
+    const bs = skipWsFwd(text, j + 2) // raw text: a string operand is blank in `b`
+    if (b[bs] !== '{') {
+      const end = exprEnd(b, bs, e, text)
+      return end > bs ? [[bs, end]] : null
+    }
+    open = bs
+  }
+  if (open < 0 || open >= e) return null
+  const close = matchFwd(b, open)
+  if (close < 0 || close > e) return null
+  const out = []
+  const re = /(?<![\w$.])return(?![\w$])/g
+  re.lastIndex = open + 1
+  for (let m; (m = re.exec(b)) && m.index < close; ) {
+    const st = m.index + m[0].length
+    const end = exprEnd(b, st, close, text)
+    // Judge emptiness on the raw text: a string operand is blank in `b` (`return ''`).
+    const [rs, re2] = trimRange(text, st, end)
+    const [ts, te] = trimRange(b, st, end)
+    if (re2 <= rs || (te <= ts && !/^['"`]/.test(text[rs])) || b[skipWsFwd(b, end)] === ',') return null
+    out.push([st, end, isOwnReturn(b, open, m.index)])
+  }
+  return out.length > 0 ? out : null
+}
+
+/**
+ * Does the `return` at `at` belong to the function whose body opens at `open`, not to a
+ * function, arrow or method nested in it? Walks the unmatched `{` between them: each must
+ * be a control-flow block (`if/for/while/switch/catch/with (…) {`, `else/try/finally/do {`,
+ * or a bare block). Anything else, or anything unrecognised, counts as nested (fail closed).
+ */
+function isOwnReturn(b, open, at) {
+  let depth = 0
+  for (let i = at - 1; i > open; i--) {
+    const c = b[i]
+    if (c === ')' || c === ']' || c === '}') depth++
+    else if (c === '(' || c === '[' || c === '{') {
+      if (depth > 0) {
+        depth--
+        continue
+      }
+      if (c !== '{') return false
+      const p = skipWsBack(b, i)
+      const prev = b[p - 1]
+      if (prev === ')') {
+        const o = matchBack(b, p - 1)
+        const q = skipWsBack(b, o)
+        const kw = isWord(b[q - 1]) ? b.slice(wordBack(b, q), q) : ''
+        if (!['if', 'while', 'for', 'switch', 'catch', 'with'].includes(kw)) return false
+      } else if (isWord(prev)) {
+        if (!['else', 'try', 'finally', 'do', 'catch'].includes(b.slice(wordBack(b, p), p))) return false
+      } else if (prev !== undefined && !';{}'.includes(prev)) return false
+    }
+  }
+  return true
+}
+
+/**
+ * Is the occurrence at `pos` (identifier `name`) a LEAF operand of one of the returns —
+ * the whole operand, or after the same paren-stripping and ternary-arm walk
+ * `exprEscaped` does? A wider part of the range (`name.reverse(name.push(r))`) is not.
+ */
+function isReturnLeaf(b, ranges, pos, name) {
+  const leaf = (s, e) => {
+    ;[s, e] = stripParens(b, s, e)
+    const t = findTernary(b, s, e)
+    if (t) return leaf(t.q + 1, t.colon) || leaf(t.colon + 1, e)
+    return pos === s && pos + name.length === e
+  }
+  return ranges.some(([s, e]) => leaf(s, e))
+}
+
+function unitSpan(u, lineOffsets, total) {
+  return { from: lineOffsets[u.start], to: u.end < lineOffsets.length ? lineOffsets[u.end] : total }
+}
+
+/**
+ * Is the `.map(…)` argument in [s, e) a function whose every returned value is an
+ * escaped cell? A bare escaper name, or an inline function whose returned expression
+ * (or each `return` of a block body) is a whole escaper call / constant (`cellEscaped`).
+ * Naming an escaper somewhere in the callback is not enough: the other branch may be raw.
+ */
+function callbackEscaped(ctx, s, e) {
+  const [ts, te] = trimRange(ctx.text, s, e) // raw text: a trailing string is blank in `b`
+  const arg = ctx.b.slice(ts, te)
+  if (/^[\w$]+$/.test(arg)) return ctx.escapers.has(arg)
+  const rets = functionReturns(ctx.b, ctx.text, ts, te)
+  if (!rets) return false
+  return rets.every(([rs, re]) => cellEscaped({ ...ctx, joinIdx: rs }, rs, re, 1))
+}
+
+/** A single cell value: a ternary of cells, else a constant / whole escaper call / bound identifier. */
+function cellEscaped(ctx, s, e, depth) {
+  if (depth > MAX_DEPTH) return false
+  if (ctx.text.slice(s, e).trim() === '') return false
+  // Peel whole-expression parens, trimming on the raw text: a trailing string branch
+  // is blank in `b`, so trimming there would cut it off.
+  let [ps, pe] = trimRange(ctx.text, s, e)
+  while (ctx.b[ps] === '(' && matchFwd(ctx.b, ps) === pe - 1) {
+    ;[ps, pe] = trimRange(ctx.text, ps + 1, pe - 1)
+  }
+  const end = pe
+  const t = ps < pe ? findTernary(ctx.b, ps, end) : null
+  if (t) return cellEscaped(ctx, t.q + 1, t.colon, depth + 1) && cellEscaped(ctx, t.colon + 1, end, depth + 1)
+  return elementSafe(ctx, s, e, depth + 1)
+}
+
+function arrayEscaped(ctx, s, e, depth) {
+  return splitTop(ctx.b, s, e).every(([es, ee]) => elementSafe(ctx, es, ee, depth + 1))
+}
+
+/** One array element: a constant, a whole-element escaper call, `...escapedArray`, or a bound identifier. */
+function elementSafe(ctx, s, e, depth) {
+  if (depth > MAX_DEPTH) return false
+  const rawTrim = ctx.text.slice(s, e).trim()
+  if (rawTrim === '') return true // hole / trailing comma
+  if (LITERAL_RE.test(rawTrim)) return true
+  // A string or template that is not a pure literal (`'=' + x`, `${x}`) is never safe.
+  if (/^['"`]/.test(rawTrim)) return false
+  ;[s, e] = stripParens(ctx.b, s, e)
+  if (e <= s) return true // only strings/comments, all constants
+  if (ctx.b.startsWith('...', s)) return exprEscaped(ctx, s + 3, e, depth + 1)
+  const chain = parseChain(ctx.b, e)
+  if (!chain || chain.start !== s) return false
+  const { segs } = chain
+  if (segs.length === 2 && segs[0].t === 'ident' && segs[1].t === 'call') return ctx.escapers.has(segs[0].name)
+  if (segs.length === 1 && segs[0].t === 'ident') return bindingEscaped(ctx, segs[0].name, depth, 'element')
+  return false
+}
+
+/** Is the (array-valued) expression in [s, e) made only of escaped cells? */
+function exprEscaped(ctx, s, e, depth) {
+  if (depth > MAX_DEPTH) return false
+  ;[s, e] = stripParens(ctx.b, s, e)
+  if (e <= s) return false
+  const t = findTernary(ctx.b, s, e)
+  if (t) return exprEscaped(ctx, t.q + 1, t.colon, depth + 1) && exprEscaped(ctx, t.colon + 1, e, depth + 1)
+  const chain = parseChain(ctx.b, e)
+  if (!chain || chain.start !== s) return false
+  const { segs } = chain
+  for (let k = segs.length - 1; k >= 0; ) {
+    const seg = segs[k]
+    if (seg.t === 'call') {
+      const callee = segs[k - 1]
+      if (!callee) return false
+      if (callee.t === 'member') {
+        if (PASS_THROUGH.has(callee.name)) {
+          k -= 2
+          continue
+        }
+        if (callee.name === 'map') return callbackEscaped(ctx, seg.open + 1, seg.close)
+        return false
+      }
+      // `rowCells(r).join(',')`: an input helper that returns escaped cells.
+      return callee.t === 'ident' && k - 1 === 0 && ctx.arrayCalls.has(callee.name)
+    }
+    if (k !== 0) return false
+    if (seg.t === 'array') return arrayEscaped(ctx, seg.open + 1, seg.close, depth)
+    if (seg.t === 'group') return exprEscaped(ctx, seg.open + 1, seg.close, depth + 1)
+    if (seg.t === 'ident') return bindingEscaped(ctx, seg.name, depth, 'array')
+    return false
+  }
+  return false
+}
+
+/** Array methods that only read (or reorder) the cells — a use of the array that cannot add one. */
+const READ_METHODS = new Set([
+  'join', 'map', 'filter', 'slice', 'reverse', 'sort', 'toSorted', 'toReversed', 'concat', 'forEach',
+  'some', 'every', 'includes', 'indexOf', 'lastIndexOf', 'at', 'find', 'findIndex', 'reduce', 'flatMap',
+  'flat', 'entries', 'keys', 'values', 'length', 'toString',
+])
+
+/**
+ * Is this use of the array binding `name` at `pos` one that keeps it inside the
+ * analysis: a known read (`.join`, `.map`, `.length`, …), an index read, a spread,
+ * the `of` target of a loop, or a `.push` / `.unshift` call (whose arguments the
+ * caller checks)? A bare name (`const alias = cells`, `f(cells)`, `return cells`,
+ * `cells.push.apply(…)`) lets something else write to it unseen.
+ */
+function arrayUseIsContained(b, pos, name) {
+  const a = skipWsFwd(b, pos + name.length)
+  if (b[a] === '[') return true
+  const m = /^\??\.\s*([\w$]+)\s*(\(?)/.exec(b.slice(a, a + 40))
+  if (m) return READ_METHODS.has(m[1]) || ((m[1] === 'push' || m[1] === 'unshift') && m[2] === '(')
+  const k = skipWsBack(b, pos)
+  if (k >= 3 && b.slice(k - 3, k) === '...') return true
+  return /\bof$/.test(b.slice(Math.max(0, k - 3), k)) && b[a] === ')'
+}
+
+/**
+ * Identifier `name` used as the receiver (`mode: 'array'`) or as one element
+ * (`mode: 'element'`). Accepted only when it has exactly ONE declaration with an
+ * initializer, before the join, and nothing else in the unit writes it (assignment,
+ * indexed assignment, splice/fill, re-declaration, destructuring, parameter).
+ * An array binding must also have every `.push/.unshift` argument be a safe element.
+ */
+function bindingEscaped(ctx, name, depth, mode) {
+  const key = `${mode}:${name}`
+  if (ctx.seen.has(key)) return false
+  ctx.seen.add(key)
+  try {
+    const { b } = ctx
+    const re = new RegExp(`(?<![\\w$])${escapeRe(name)}(?![\\w$])`, 'g')
+    re.lastIndex = ctx.from
+    const occ = []
+    for (let m; (m = re.exec(b)) && m.index < ctx.to; ) {
+      if (!precededByDot(b, m.index)) occ.push(m.index)
+    }
+    let decl = -1
+    for (const pos of occ) {
+      if (/(?:^|[^\w$.])(?:const|let|var)\s+$/.test(b.slice(Math.max(ctx.from, pos - 16), pos))) {
+        if (decl >= 0) return false
+        decl = pos
+      } else if (isWriteLike(b, pos, name, ctx.from)) {
+        return false
+      }
+    }
+    if (decl < 0 || decl >= ctx.joinIdx) return false
+    // initializer: `= INIT`, with an optional `: type` annotation before the `=`
+    let i = skipWsFwd(b, decl + name.length)
+    if (b[i] === ':') {
+      let d = 0
+      for (i++; i < ctx.to; i++) {
+        const c = b[i]
+        if (c === '(' || c === '[' || c === '{') d++
+        else if (c === ')' || c === ']' || c === '}') d--
+        else if (c === ';' || d < 0) return false
+        else if (c === '=' && d === 0 && b[i + 1] !== '>' && b[i + 1] !== '=' && !'=!<>'.includes(b[i - 1])) break
+      }
+    }
+    if (b[i] !== '=' || b[i + 1] === '=' || b[i + 1] === '>') return false
+    const initS = i + 1
+    const initE = exprEnd(b, initS, ctx.to, ctx.text)
+    if (mode === 'element') return elementSafe(ctx, initS, initE, depth + 1)
+    if (!exprEscaped(ctx, initS, initE, depth + 1)) return false
+    for (const pos of occ) {
+      if (pos === decl) continue
+      // A helper's `return NAME` (a leaf operand of any of ITS OWN returns, each judged on its
+      // own) is the value, not an escaping use; `return NAME.reverse(NAME.push(r))` is not.
+      if (ctx.judged && isReturnLeaf(b, ctx.judged, pos, name)) continue
+      // The bare name must not escape the analysis (an alias, an argument, a return):
+      // a write through the other name would never be seen here.
+      if (!arrayUseIsContained(b, pos, name)) return false
+      const a = skipWsFwd(b, pos + name.length)
+      const m = /^\??\.\s*(?:push|unshift)\s*\(/.exec(b.slice(a, a + 24))
+      if (!m) continue
+      const open = a + m[0].length - 1
+      const close = matchFwd(b, open)
+      if (close < 0) return false
+      if (!splitTop(b, open + 1, close).every(([s, e]) => elementSafe(ctx, s, e, depth + 1))) return false
+    }
+    return true
+  } finally {
+    ctx.seen.delete(key)
+  }
 }
 
 /** Ranges [start, end) of `/* … *\/` blocks that open at the start of a line. */
@@ -369,22 +1060,44 @@ function blockCommentRanges(text) {
 }
 
 /**
- * Is the `.join(',')` at `index` live code? Decided WITHOUT string or regex
- * scanning, fail-closed: it is dead only when its line, up to the join, starts
- * (after whitespace) with `//`, or the join lies inside a `/* … *\/` block that
- * opens at the start of a line AND its own line starts with `*` or `/*`.
- * Anything else — JSX prose, a join inside a string, a trailing comment — counts as live, so a wrong guess can only add a
- * false positive (fixed with a reasoned per-site `csv-ok:`), never hide a join.
+ * Is the `.join(',')` at `index` live code? Fail-closed: it is dead only when BOTH
+ * independent readings agree it is not code —
+ *   1. the raw-line test: its line, up to the join, starts (after whitespace) with
+ *      `//`, or the join lies inside a `/* … *\/` block that opens at the start of
+ *      a line AND its own line starts with `*` or `/*`; and
+ *   2. `blankCommentsAndStrings` blanked the join (the `.join` at `index` is not
+ *      visible in `blanked`).
+ * Either reading alone can be fooled by a multi-line template literal
+ * (`` `/* header\n* ${rows.join(',')}` `` executes the join; the raw-line test calls
+ * it dead, the blanker keeps `${…}` code visible). A wrong guess by either side can
+ * only make a join live — a false positive fixed with a reasoned per-site `csv-ok:`.
  */
-function joinIsLive(text, index, ranges) {
+function joinIsLive(text, blanked, index, ranges) {
   const lineStart = text.lastIndexOf('\n', index - 1) + 1
   const before = text.slice(lineStart, index)
-  if (/^[ \t]*\/\//.test(before)) return false
-  // A raw `/*` line can sit inside a multi-line template literal, so being in a
-  // block range is not enough: the join's own line must also look like a comment
-  // line (`*` or `/*` first), else it stays live.
-  const inBlock = ranges.some(([from, to]) => index >= from && index < to)
-  return !(inBlock && /^[ \t]*\/?\*/.test(before))
+  let rawDead = /^[ \t]*\/\//.test(before)
+  if (!rawDead) {
+    // A raw `/*` line can sit inside a multi-line template literal, so being in a
+    // block range is not enough: the join's own line must also look like a comment
+    // line (`*` or `/*` first), else it stays live.
+    const inBlock = ranges.some(([from, to]) => index >= from && index < to)
+    rawDead = inBlock && /^[ \t]*\/?\*/.test(before)
+  }
+  if (!rawDead) return true
+  return blanked.startsWith('.join', index)
+}
+
+/**
+ * Is the receiver of the `.join(',')` whose `.` sits at `dot` escaped?
+ * `u` = { from, to } char span of the enclosing top-level unit (whole file if none).
+ */
+function joinIsEscaped(text, blanked, dot, u, sets) {
+  let end = dot
+  if (blanked[end - 1] === '?') end-- // `?.join(`
+  const chain = parseChain(blanked, end)
+  if (!chain) return false
+  const ctx = { b: blanked, text, from: u.from, to: u.to, joinIdx: dot, escapers: sets.cell, arrayCalls: sets.array, seen: new Set() }
+  return exprEscaped(ctx, chain.start, end, 0)
 }
 
 /**
@@ -396,12 +1109,19 @@ function joinIsLive(text, index, ranges) {
  *          file, and per-LINE `csv-ok:` opts a line out).
  * RULE B — the file emits CSV (a `text/csv` MIME or `csvResponse(`) and a
  *          literal `.join(',')` row-join site is not routed through a shared
- *          escaper. Evaluated PER SITE: the enclosing top-level function (or a
- *          same-file helper it references, to a fixpoint) must name a shared
- *          escaper, checked against comment/string-blanked text. A site is
- *          opted out by `csv-ok: <reason>` on its own line or in the comment
- *          block directly above it; a marker elsewhere in the file does not
- *          cover it.
+ *          escaper. Evaluated PER SITE, on the join's own RECEIVER expression
+ *          (`joinIsEscaped`), over comment/string-blanked text: a ternary whose
+ *          branches are all escaped; `….map(escaper)` (filter/slice/reverse/sort
+ *          skipped); an array literal of constants, whole `escaper(…)` calls, escaped
+ *          spreads and identifiers with an escaped binding; an identifier declared
+ *          once before the join with an escaped initializer, no write, and only
+ *          escaped `push`/`unshift` arguments; or a call to a same-file helper that
+ *          escapes (resolved to a fixpoint). An escaper name only counts in a unit
+ *          where every use of it is a call or `.map(NAME)` argument. Anything else —
+ *          including a value laundered through a function parameter or an object
+ *          property, which is not traced — is reported. A site is opted out by
+ *          `csv-ok: <reason>` on its own line or in the comment block directly above
+ *          it; a marker elsewhere in the file does not cover it.
  */
 function analyzeSource(filePath, text) {
   const violations = []
@@ -444,19 +1164,33 @@ function analyzeSource(filePath, text) {
 
   // RULE B
   if (CSV_OUTPUT_RE.test(text)) {
-    const blankedLines = blanked.split('\n')
     // Unit boundaries come from the RAW lines: a misread quote must not merge a
     // declaration into the unit above it (that could lend it an escaper).
     const units = topLevelUnits(lines)
-    const escaping = escapingUnits(units, blankedLines)
+    const lineOffsets = []
+    for (let off = 0, i = 0; i < lines.length; off += lines[i].length + 1, i++) lineOffsets.push(off)
+    const helpers = escapingHelpers(units, blanked, text, lineOffsets)
+    // Per-unit escaper names: shared + same-file helpers, minus any name the unit
+    // also uses as a parameter/local/property (#131), and minus the unit's own name.
+    const escapersByUnit = new Map()
+    const escapersFor = (ui) => {
+      if (!escapersByUnit.has(ui)) {
+        const u = units[ui]
+        const { from, to } = unitSpan(u, lineOffsets, text.length)
+        escapersByUnit.set(ui, escaperSets(blanked, from, to, u.name, helpers))
+      }
+      return escapersByUnit.get(ui)
+    }
     const comments = blockCommentRanges(text)
     const ruleB = new RegExp(ROW_JOIN_RE.source, 'g')
     let b
     while ((b = ruleB.exec(text)) !== null) {
-      if (!joinIsLive(text, b.index, comments)) continue
+      if (!joinIsLive(text, blanked, b.index, comments)) continue
       const line = text.slice(0, b.index).split('\n').length
-      const unit = units.findIndex((u) => line - 1 >= u.start && line - 1 < u.end)
-      if (unit !== -1 && escaping.has(unit)) continue
+      const ui = units.findIndex((u) => line - 1 >= u.start && line - 1 < u.end)
+      const span = ui === -1 ? { from: 0, to: text.length } : unitSpan(units[ui], lineOffsets, text.length)
+      const escapers = ui === -1 ? { cell: new Set(), array: new Set() } : escapersFor(ui)
+      if (joinIsEscaped(text, blanked, b.index, span, escapers)) continue
       if (optedOutNear(lines, line)) continue
       violations.push({ path: filePath, line, rule: 'B', text: (lines[line - 1] ?? '').trim() })
     }

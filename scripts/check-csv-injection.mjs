@@ -12,9 +12,11 @@
 //            `replace(/"/g, '""')` of a hand-rolled CSV escaper.
 //   RULE B — a file emits CSV (a `text/csv` MIME or `csvResponse(`) AND a
 //            `.join(',')` row-join site is not routed through a shared escaper.
-//            Checked PER SITE (enclosing top-level function + the same-file
-//            helpers it references), so one correct export cannot cover a
-//            second hand-rolled one in the same file.
+//            Checked PER SITE on the join's own input (its receiver expression,
+//            a binding it names, or a same-file escaping helper it calls), so
+//            one correct export cannot cover a second hand-rolled one in the
+//            same file or the same function. Shapes it cannot follow are
+//            reported, never passed (see csv-injection-matchers.mjs).
 //
 // EXEMPT:
 //   • lib/csv.ts — the canonical home of the escaper (the one allowed

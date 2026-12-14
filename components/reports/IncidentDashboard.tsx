@@ -1016,7 +1016,7 @@ export default function IncidentDashboard({ allRecords, totalIncidentCount, isEl
       })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bulkModal?.mode, bulkModal?.ids.join(',')])
+  }, [bulkModal?.mode, bulkModal?.ids.join(',')]) // csv-ok: effect dependency key, not a CSV row
 
   // Who each of the pending emails actually reaches, folded through the same
   // pure builder the send uses. Null until the lookup lands — a preview that

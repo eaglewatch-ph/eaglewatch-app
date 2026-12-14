@@ -50,7 +50,7 @@ import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { loadProfileNames } from '@/lib/profiles/profile-names'
 import OffensesTab from './offenses/OffensesTab'
 import { serverTabSlugFromParam } from './profile-tabs'
-import { readFailed } from './read-status'
+import { accessibilityStatusFailed, readFailed } from './read-status'
 import { getLastAction } from './last-action'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { listEmployeeOffenses } from './offenses/queries'
@@ -821,7 +821,7 @@ export default async function EmployeeProfilePage({
     const count = countRes.count
     // A failed read must not read as "Never confirmed · Overdue · 0 reports".
     // A head-count reply with no count is unavailable too (as in lib/accessibility/loader.ts), never a confirmed zero.
-    let statusFailed = readFailed(empRes) || readFailed(countRes) || countRes.count == null
+    let statusFailed = accessibilityStatusFailed(empRes, countRes)
     const userIds = [emp?.user_id, ...(emp?.linked_user_ids ?? [])].filter(Boolean)
     let lastAt: string | null = null
     if (userIds.length) {

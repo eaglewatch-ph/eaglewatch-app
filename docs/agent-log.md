@@ -94,3 +94,4 @@ full record.
 - 2026-12-14 · #152 · Employee history, accessibility and previous employment: failed loads say so, shared look (EWDS E7) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1472 runs (466 high)
 - 2026-12-14 · #152 · Employee history, accessibility and previous employment: failed loads say so, shared look (EWDS E7) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged · Codex 7d: 1478 runs (469 high)
 - 2026-12-14 · #154 · DMC history: signed copies of a redone sheet are listed again · risk medium · rounds 3 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1477 runs (469 high)
+- 2026-12-14 · #158 · Scheduled-jobs check: catch a wrapper's hidden schedule override and a regex that hides a call · risk medium · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 1481 runs (469 high)

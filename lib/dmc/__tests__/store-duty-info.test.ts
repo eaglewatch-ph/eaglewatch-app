@@ -53,4 +53,16 @@ describe('authorised manhours', () => {
     const d = storeDutyOnDate({ ...det, ds_count: 5, ns_count: 5 }, [idof(allDays(1, 0))], DATE)
     expect(d.manhoursText).toBe('1 DS × 12h = 12 manhours')
   })
+
+  it('uses the ledger line\'s own hours, not the window: a 10h post under a 12h window is 10 manhours, never 12', () => {
+    const d = storeDutyOnDate(det, [idof({ ...allDays(1, 0), hours_per_day: 10 })], DATE)
+    expect(d.manhoursTotal).toBe(10)
+    expect(d.manhoursText).toBe('1 DS (10h) = 10 manhours')
+  })
+
+  it('two DS posts at different rates are summed per line, not multiplied by one window length', () => {
+    const d = storeDutyOnDate(det, [idof({ id: 'a', ...allDays(1, 0), hours_per_day: 12 }), idof({ id: 'b', ...allDays(1, 0), hours_per_day: 8 })], DATE)
+    expect(d.manhoursTotal).toBe(20)
+    expect(d.manhoursText).toBe('2 DS (20h) = 20 manhours')
+  })
 })

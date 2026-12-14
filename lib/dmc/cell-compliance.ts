@@ -72,11 +72,14 @@ export function minutesAfterShiftStart(input: {
   if (Number.isNaN(startedMs) || !Number.isFinite(input.startH)) return null
   if (isNoonPhtAnchor(input.startedAt)) return null
   const dayStartMs = new Date(phtDayBoundsUtc(input.workDate).gteUtc).getTime()
-  const startMinute = Math.round(input.startH * 60)
-  const diffMs = startedMs - (dayStartMs + startMinute * 60000)
-  if (Math.abs(diffMs) > MAX_COMPARABLE_MINUTES * 60000) return null
+  // Whole-minute precision: the Start's PHT minute (seconds dropped, like its label) against the shift start's minute of the day. A
+  // derived night start can be 24+ (a DS window ending at midnight): the Start is keyed to its own PHT date, so reduce it to that date.
+  const startMinute = ((Math.round(input.startH * 60) % 1440) + 1440) % 1440
+  const startedMinuteMs = Math.floor(startedMs / 60000) * 60000
+  const diffMin = (startedMinuteMs - (dayStartMs + startMinute * 60000)) / 60000
+  if (Math.abs(diffMin) > MAX_COMPARABLE_MINUTES) return null
   return {
-    minutes: diffMs / 60000,
+    minutes: diffMin,
     startedLabel: clockLabel(phtMinuteOfDay(startedMs)),
     storeStartLabel: clockLabel(startMinute),
   }
@@ -101,7 +104,7 @@ export function computeCellViolations(input: {
     if (gap && gap.minutes > LATE_GRACE_MINUTES) {
       out.push({
         kind: 'late_start',
-        text: `Late by ${Math.ceil(gap.minutes)} min (started ${gap.startedLabel}, store start ${gap.storeStartLabel})`,
+        text: `Late by ${gap.minutes} min (started ${gap.startedLabel}, store start ${gap.storeStartLabel})`,
       })
     }
   }

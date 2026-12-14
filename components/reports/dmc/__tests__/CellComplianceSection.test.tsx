@@ -37,4 +37,20 @@ describe('CellComplianceSection', () => {
     expect(screen.getByRole('link', { name: 'UIR-1' })).toHaveAttribute('href', '/dashboard/reports/securityassistant/uir/u-1')
     expect(screen.getByText(/UIR lacking: 1 of 2 filed/)).toBeInTheDocument()
   })
+
+  it('does not print an all-clear violations line right above a UIR shortfall (it says sound-off violations only)', async () => {
+    load.mockResolvedValue({
+      ok: true,
+      data: {
+        duty: { ds: { range: '7AM-7PM', hours: 12, count: 1 }, ns: null, manhoursText: '1 DS × 12h = 12 manhours' },
+        ownShift: 'DS',
+        violations: [],
+        uir: { state: 'lacking', filed: 0, uirs: [] },
+      },
+    })
+    render(<CellComplianceSection {...props} />)
+    await waitFor(() => expect(screen.getByText(/UIR lacking: 0 of 2 filed/)).toBeInTheDocument())
+    expect(screen.queryByText('No violations on this date.')).toBeNull()
+    expect(screen.getByText('No sound-off violations on this date.')).toBeInTheDocument()
+  })
 })

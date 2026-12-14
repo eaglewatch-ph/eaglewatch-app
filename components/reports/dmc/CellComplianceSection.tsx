@@ -105,7 +105,7 @@ function Ready({ data }: { data: DtrCellCompliance }) {
       <div>
         <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground mb-1">Violations</h4>
         {violations.length === 0 ? (
-          <p className="text-muted-foreground">No violations on this date.</p>
+          <p className="text-muted-foreground">No sound-off violations on this date.</p>
         ) : (
           <ul className="space-y-1">
             {violations.map((v) => (

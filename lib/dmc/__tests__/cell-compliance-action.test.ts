@@ -118,4 +118,22 @@ describe('loadDtrCellCompliance', () => {
     if (!('ok' in r)) throw new Error('expected ok')
     expect(r.data.uir.state).toBe('not_required')
   })
+
+  it('derives the UIR verdict from the same single read as the count: 2 filed is ok even if another read still says lacking', async () => {
+    h.tables.v_uir_shortfall_daily = [{ uir_count: 2 }]
+    h.tables.v_uir_deviations = [{ kind: 'lacking' }]
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir.state).toBe('ok')
+    expect(r.data.uir.filed).toBe(2)
+    expect(h.fromTables).not.toContain('v_uir_deviations')
+  })
+
+  it('does not judge a Start filed for the other shift against the entry\'s shift window (no "Late by 710 min")', async () => {
+    h.tables.guard_soundoffs = [{ id: 's1', guard_id: GUARD, detachment_id: DET, type: 'start', submitted_at: '2026-10-05T18:50:00+08:00', shift: 'NS' }]
+    h.loadAnchors.mockResolvedValue([{ id: 's1', guard_id: GUARD, type: 'start', submitted_at: '2026-10-05T18:50:00+08:00' }])
+    const r = await loadDtrCellCompliance(input()) // the DTR entry says DS (7AM start)
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.violations.map((v) => v.kind)).not.toContain('late_start')
+  })
 })

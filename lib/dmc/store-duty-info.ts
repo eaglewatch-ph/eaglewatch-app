@@ -5,6 +5,9 @@
 //   windows   expectedShiftWindows (explicit duty_*_start/end win, else shift_cutoff_time + IDOF hours). It fabricates a default
 //             12 h window for a shift with no post, so every window shown is gated on a post (shiftHasPostForStore for the
 //             store-wide label, an authorised count > 0 for a given date).
+//   hours     where a permanent IDOF decides the store, the LEDGER's hours (authorizedHoursForDate: each line's own hours_per_day, so a
+//             10h line under a 12h window is 10h) plus the live temporary delta at the window length; a saved-count store has no
+//             rate, so its window hours are the only option.
 //   counts    CLAUDE.md invariant #3: countLedgerForStore (permanent IDOF rows decide; else the saved counts) + the live temporary
 //             delta, clamped per shift (authorizedGdsForDateWithTemp) - never a raw ds_count / ns_count.
 // `idofs` must be ALL the store's IDOF rows (permanent + temporary).
@@ -12,6 +15,7 @@ import type { IdofEntry } from '@/types/master-lists'
 import type { ShiftTimes } from '@/lib/dmc/shift-times-label'
 import {
   authorizedGdsForDateWithTemp,
+  authorizedHoursForDate,
   countLedgerForStore,
   expectedShiftWindows,
   fmtHrs,
@@ -64,7 +68,8 @@ export function storeShiftTimes(det: DutyDetachment, idofs: IdofEntry[], refDate
   return { ds: label('ds'), ns: label('ns') }
 }
 
-export type DutyShiftOnDate = { range: string; hours: number; count: number; startH: number }
+/** `hours` is the window length; `manhours` is the authorised total for the shift (ledger hours where an IDOF decides). */
+export type DutyShiftOnDate = { range: string; hours: number; count: number; startH: number; manhours: number }
 
 export type StoreDutyOnDate = {
   ds: DutyShiftOnDate | null
@@ -82,11 +87,16 @@ export function storeDutyOnDate(det: DutyDetachment, idofs: IdofEntry[], date: s
     idofCoversStore(idofs),
   )
   const windows = expectedShiftWindows(windowInput(det), idofs, { date })
+  const covered = idofCoversStore(idofs)
   const one = (shift: Shift): DutyShiftOnDate | null => {
-    const count = authorizedGdsForDateWithTemp(ledger, date, shift === 'ds' ? 'day' : 'night').effective
+    const auth = authorizedGdsForDateWithTemp(ledger, date, shift === 'ds' ? 'day' : 'night')
+    const count = auth.effective
     if (count <= 0) return null
     const w = windows[shift]
-    return { range: w.rangeLabel, hours: w.hours, count, startH: w.startH }
+    const manhours = covered
+      ? Math.max(0, authorizedHoursForDate(idofs, date, shift === 'ds' ? 'day' : 'night') + auth.temporary * w.hours)
+      : count * w.hours
+    return { range: w.rangeLabel, hours: w.hours, count, startH: w.startH, manhours }
   }
   const ds = one('ds')
   const ns = one('ns')
@@ -94,9 +104,14 @@ export function storeDutyOnDate(det: DutyDetachment, idofs: IdofEntry[], date: s
     ...(ds ? [{ label: 'DS', s: ds }] : []),
     ...(ns ? [{ label: 'NS', s: ns }] : []),
   ]
-  const total = parts.reduce((acc, p) => acc + p.s.count * p.s.hours, 0)
+  const total = parts.reduce((acc, p) => acc + p.s.manhours, 0)
+  // "2 DS × 12h" when every guard works the window, else the ledger total "2 DS (20h)" (10h lines, mixed IDOF rates).
+  const partText = (p: { label: string; s: DutyShiftOnDate }) =>
+    p.s.manhours === p.s.count * p.s.hours
+      ? `${p.s.count} ${p.label} × ${fmtHrs(p.s.hours)}h`
+      : `${p.s.count} ${p.label} (${fmtHrs(p.s.manhours)}h)`
   const manhoursText = parts.length === 0
     ? null
-    : `${parts.map((p) => `${p.s.count} ${p.label} × ${fmtHrs(p.s.hours)}h`).join(' + ')} = ${fmtHrs(total)} manhours`
+    : `${parts.map(partText).join(' + ')} = ${fmtHrs(total)} manhours`
   return { ds, ns, manhoursText, manhoursTotal: total }
 }

@@ -29,6 +29,18 @@ describe('late start (owner decision 2026-12-14: more than 15 min after the stor
     expect(kinds(run({ start: startAt('21:55'), window: ns }))).not.toContain('late_start')
   })
 
+  it('a derived night window starting at midnight (startH 24) still flags a 12:20 AM Start on the work date as 20 min late', () => {
+    expect(run({ start: startAt('00:20'), window: { startH: 24 } }).find((v) => v.kind === 'late_start')?.text)
+      .toBe('Late by 20 min (started 12:20 AM, store start 12:00 AM)')
+  })
+
+  it('compares at whole-minute precision: 06:15:30 is not late (labels show exactly 15), 06:16:20 reads 16 min, as its labels do', () => {
+    const at = (hms: string) => ({ submittedAt: `${DATE}T${hms}+08:00`, shift: null })
+    expect(kinds(run({ start: at('06:15:30') }))).not.toContain('late_start')
+    expect(run({ start: at('07:32:14'), window: { startH: 7 } }).find((v) => v.kind === 'late_start')?.text)
+      .toBe('Late by 32 min (started 7:32 AM, store start 7:00 AM)')
+  })
+
   it('a Start more than 12 h from the shift start is not comparable (no flag)', () => {
     expect(kinds(run({ start: startAt('20:00'), window: { startH: 6 } }))).not.toContain('late_start')
   })

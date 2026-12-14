@@ -256,6 +256,8 @@ export default function SoundoffCellCard({
   const tabNeedsDetails = !detailsLoaded && (dayOffMode ? has.dayOff : has[activeTab])
 
   const [editing, setEditing] = useState(false)
+  // Bumped when an edit keeps the card open: remounts the compliance section so its shift highlight / late flag re-read the saved shift.
+  const [complianceKey, setComplianceKey] = useState(0)
   const [creating, setCreating] = useState(false)
   const [hours, setHours] = useState<string>('')
   const [shift, setShift] = useState<'DS' | 'NS'>('DS')
@@ -451,7 +453,7 @@ export default function SoundoffCellCard({
       else if (res.warning) {
         setEditing(false); setWarning(res.warning); setDirty(true)
         // The card stays open: reload so it shows the saved values, not the pre-edit ones.
-        if (idTarget) remote.reload()
+        if (idTarget) { remote.reload(); setComplianceKey((n) => n + 1) }
       }
       else { setEditing(false); onClose(true) }
     })
@@ -595,7 +597,7 @@ export default function SoundoffCellCard({
         </div>
 
         {showCompliance && idTarget && (
-          <CellComplianceSection surface={idTarget.surface} detachmentId={idTarget.detachmentId} guardId={idTarget.guardId} date={idTarget.workDate} />
+          <CellComplianceSection key={complianceKey} surface={idTarget.surface} detachmentId={idTarget.detachmentId} guardId={idTarget.guardId} date={idTarget.workDate} />
         )}
 
         {/* Footer — DTR-cell-level actions (writes to dtr_entries, not soundoff).

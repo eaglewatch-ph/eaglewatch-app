@@ -61,18 +61,21 @@ function rows<T>(res: { data: unknown; error: unknown }): T[] {
   return (res.data ?? []) as T[]
 }
 
+/** A counted duty day is "lacking" under 2 UIRs: v_uir_deviations' own rule (`where s.uir_count < 2`, 20260622130001_uir_ci_soft_delete.sql:94-95). */
+const UIR_LACKING_BELOW = 2
+
 async function loadUir(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,
   p: { guardId: string; detachmentId: string; date: string },
 ): Promise<DtrCellUir> {
-  const [shortfall, lacking, dutyDay] = await Promise.all([
+  // The count and the verdict come from ONE read of v_uir_shortfall_daily (v_uir_deviations' lacking rows are that view's rows under
+  // UIR_LACKING_BELOW): two parallel reads could see different snapshots and print "1 filed, ok" or "2 filed, lacking".
+  const [shortfall, dutyDay] = await Promise.all([
     sb.from('v_uir_shortfall_daily').select('uir_count').eq('guard_id', p.guardId).eq('detachment_id', p.detachmentId).eq('report_date', p.date),
-    sb.from('v_uir_deviations').select('kind').eq('guard_id', p.guardId).eq('detachment_id', p.detachmentId).eq('deviation_date', p.date).eq('kind', 'lacking'),
     sb.from('v_uir_duty_day').select('uir_id').eq('guard_id', p.guardId).eq('duty_date', p.date).is('deleted_at', null).limit(50),
   ])
   const counted = rows<{ uir_count: number | null }>(shortfall)
-  const isLacking = rows<{ kind: string }>(lacking).length > 0
   const uirIds = rows<{ uir_id: string }>(dutyDay).map((r) => r.uir_id)
   const uirs = uirIds.length === 0
     ? []
@@ -81,7 +84,7 @@ async function loadUir(
       ).map((u) => ({ id: u.id, ref: u.uir_ref ?? null, status: u.review_status ?? 'pending' }))
   const filed = counted.length > 0 ? Number(counted[0].uir_count ?? 0) : uirs.length
 
-  if (counted.length > 0) return { state: isLacking ? 'lacking' : 'ok', filed, uirs }
+  if (counted.length > 0) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, uirs }
 
   // No counted duty day: either the store's client does not require UIRs on this date, or there is nothing owed (no start). The
   // switch is read from the same map the view joins (uir_required_since_map), not re-derived.
@@ -149,6 +152,8 @@ export async function loadDtrCellCompliance(input: DtrCellComplianceInput): Prom
     const shiftLabel = entry?.shift === 'NS' || entry?.shift === 'DS' ? entry.shift : (start?.shift === 'NS' || start?.shift === 'DS' ? start.shift : null)
     const duty = storeDutyOnDate(det, idofs, date)
     const ownWindow = shiftLabel ? shiftWindowIfPost(det, idofs, shiftLabel === 'DS' ? 'ds' : 'ns', date) : null
+    // A Start filed for the OTHER shift is not judged against this shift's window ("Late by 710 min"); an unlabelled Start still is.
+    const startForShift = start && (!start.shift || start.shift === shiftLabel) ? start : null
 
     const strip = (s: typeof duty.ds) => (s ? { range: s.range, hours: s.hours, count: s.count } : null)
     return {
@@ -156,7 +161,7 @@ export async function loadDtrCellCompliance(input: DtrCellComplianceInput): Prom
       data: {
         duty: { ds: strip(duty.ds), ns: strip(duty.ns), manhoursText: duty.manhoursText },
         ownShift: shiftLabel,
-        violations: computeCellViolations({ workDate: date, today, entry, start, hasDayOffSoundoff, window: ownWindow }),
+        violations: computeCellViolations({ workDate: date, today, entry, start: startForShift, hasDayOffSoundoff, window: ownWindow }),
         uir,
       },
     }

@@ -25,6 +25,7 @@ import {
   anyAnchoredOn, resolveAnchor, editCellsToLock, lockStateForOperation, loadGuardStartEndRows, anchorFromSnapshot, simulateRows,
 } from '@/lib/soundoff/edit-lock'
 import { classifyDivergence } from '@/lib/soundoff/prescribed'
+import { parseEndReportForm } from '@/lib/soundoff/end-report-form'
 import { isSoundoffHoursInRange, SOUNDOFF_HOURS_ERROR, isCorrectionHoursInRange, CORRECTION_HOURS_ERROR } from '@/lib/soundoff/hours-range'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
@@ -185,10 +186,10 @@ const REPORT_REASON_MISSING_MESSAGE = "Your hours need a duty extension or under
 const REPORT_REASON_BLANK_MESSAGE = "Please write the reason for your duty extension or undertime."
 // R1-B1: the database could not file the extension / undertime report that goes with the End, so it refused the whole End: fixed copy, never the raw error; not retryable by itself.
 const REPORT_NOT_FILED_MESSAGE = "Your End of Duty was not saved because its duty extension or undertime report could not be filed. Please try again, and tell your supervisor if it keeps failing."
-/** The longest reason the End carries in the x-ew-end-report header. The form caps the two reason fields at this length; a longer one is refused (R2-B3), never cut. The database cuts at the same length as a backstop for direct API calls. */
-const END_REPORT_REASON_MAX = 1000
 // R2-B3: a reason over the cap is refused before anything is written, so no guard is told "saved" about an explanation that lost its end. Fixed, non-retryable.
 const REPORT_REASON_TOO_LONG_MESSAGE = "Your reason is too long. Please keep it under 1000 characters."
+const reportRefusalMessage = (r: 'missing' | 'blank' | 'too_long') =>
+  r === 'missing' ? REPORT_REASON_MISSING_MESSAGE : r === 'blank' ? REPORT_REASON_BLANK_MESSAGE : REPORT_REASON_TOO_LONG_MESSAGE
 // #3342: the own End window and the staff rules (edit_guard_soundoff_locked / trash_guard_soundoff_locked answer these; fixed copy, never the raw error)
 const END_LOCKED_MESSAGE = "This End of Duty can no longer be changed here. Ask your SA to correct it."
 const OWN_RECORD_LOCKED_MESSAGE = "You can't change your own End of Duty. Ask another SA or admin."
@@ -517,10 +518,6 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // trusted (defect D3, and a tamper hole: the field is client-supplied). work_date anchors to the open Start the same way soundoff_work_date
   // does, so this row and its DTR cell agree (D4).
   const prescribedRaw = formData.get('prescribed_hours') as string | null
-  const extensionReason = formData.get('extension_reason') as string | null
-  const extensionReliefArrived = formData.get('relief_arrived') as string | null
-  const undertimeReason = formData.get('undertime_reason') as string | null
-  const undertimeReliefArrived = formData.get('undertime_relief_arrived') as string | null
   let anchoredWorkDate: string | null = null
   let prescribed: number | null = null
   let kind: ReturnType<typeof classifyDivergence> = 'none'
@@ -542,22 +539,12 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
       : Number(prescribedRpc)
 
     kind = classifyDivergence(hoursRendered, prescribed)
-    // A stale form can prompt for the wrong one (the guard changed store after
-    // typing). File what the SERVER's arithmetic says and carry across whichever
-    // reason the guard actually gave, rather than dropping their explanation.
-    reportReason = (kind === 'extension' ? extensionReason  : undertimeReason)
-                ?? (kind === 'extension' ? undertimeReason  : extensionReason)
-    reportRelief = (kind === 'extension' ? extensionReliefArrived : undertimeReliefArrived)
-                ?? (kind === 'extension' ? undertimeReliefArrived : extensionReliefArrived)
-    // A cross-carried reason can be blank while the other field is not: take the first non-blank one.
-    if (!reportReason?.trim()) {
-      const other = kind === 'extension' ? undertimeReason : extensionReason
-      if (other?.trim()) reportReason = other
-    }
-    if (kind !== 'none' && !reportReason?.trim()) {
-      return { error: extensionReason !== null || undertimeReason !== null ? REPORT_REASON_BLANK_MESSAGE : REPORT_REASON_MISSING_MESSAGE }
-    }
-    if (kind !== 'none' && Array.from(reportReason?.trim() ?? '').length > END_REPORT_REASON_MAX) return { error: REPORT_REASON_TOO_LONG_MESSAGE }
+    // A stale form can prompt for the wrong one (the guard changed store after typing): file what the SERVER's arithmetic says and carry across
+    // whichever reason the guard actually gave, rather than dropping their explanation.
+    const parsed = parseEndReportForm(formData, kind)
+    if (!parsed.ok) return { error: reportRefusalMessage(parsed.refusal) }
+    reportReason = parsed.reason
+    reportRelief = parsed.relief
   }
 
   // Photo: prefer the browser-direct upload result (one network hop, much
@@ -973,12 +960,9 @@ export async function updateGuardSoundoff(
       if (prescribedErr || !anchored) return { status: 'error', error: SOUNDOFF_BUSY_RETRY }
       const kind = classifyDivergence(hoursRendered, prescribedRpc === null || prescribedRpc === undefined ? null : Number(prescribedRpc))
       if (kind !== 'none') {
-        const reasonField = ((kind === 'extension' ? formData.get('extension_reason') : formData.get('undertime_reason')) as string | null) ?? ''
-        const reason = reasonField.trim()
-        if (!reason) return { status: 'error', error: REPORT_REASON_BLANK_MESSAGE }
-        if (Array.from(reason).length > END_REPORT_REASON_MAX) return { status: 'error', error: REPORT_REASON_TOO_LONG_MESSAGE }
-        const relief = ((kind === 'extension' ? formData.get('relief_arrived') : formData.get('undertime_relief_arrived')) as string | null) ?? ''
-        endReport = { reason, relief: relief === 'yes' ? 'yes' : 'no' }
+        const parsed = parseEndReportForm(formData, kind)
+        if (!parsed.ok) return { status: 'error', error: reportRefusalMessage(parsed.refusal) }
+        endReport = { reason: parsed.reason ?? '', relief: parsed.relief ?? 'no' }
       }
     }
     const patch: Record<string, unknown> = {

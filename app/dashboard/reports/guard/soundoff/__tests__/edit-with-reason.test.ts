@@ -278,7 +278,7 @@ describe('editGuardSoundoffWithReason — deny', () => {
     expect(await editLoaded(INPUT, '/p')).toEqual({ error: copy })
     expect(adminUpdates()).toHaveLength(0)
   })
-  // Catches: a hours correction landing on an End whose report is still pending (the report would then judge figures that no longer exist), or on the staff member's own End.
+  // Catches: a hours correction landing on an End whose report is still undecided, so the report would then judge figures that no longer exist; or on the staff member's own End.
   it('the app-side belt refuses a pending-report End and an own-record End before the RPC', async () => {
     setup(ROW)
     adminFake = fakeSupabase({ tables: { employees: { select: { data: [], error: null } }, duty_extensions: { select: { data: [{ review_status: 'pending' }], error: null } }, undertime_reports: { select: { data: [], error: null } }, guard_soundoffs: { select: [{ data: ROW, error: null }, { data: [{ id: 'so-1', type: 'end', submitted_at: ROW.submitted_at, detachment_id: 'd1' }], error: null }] } } })

@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import LinkAccountConfirmDialog from '@/app/dashboard/admin/users/LinkAccountConfirmDialog'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
@@ -35,13 +36,9 @@ export default function ClaimedAccountLink({
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className={cn(TAP_MD, 'shrink-0 rounded border border-blue-300 px-2 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-50')}
-      >
+      <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)} className={cn(TAP_MD, 'shrink-0')}>
         Link
-      </button>
+      </Button>
       <LinkAccountConfirmDialog
         open={open}
         onOpenChange={setOpen}

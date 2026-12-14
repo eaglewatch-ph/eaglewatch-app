@@ -168,7 +168,7 @@ describe('website-leads-dispatch lead SMS (#3117)', () => {
   })
   // Failure caught (#139): an SMS the provider refused stayed claimed, so the lead was never texted at all.
   it('an unsuccessful SMS gives the claim back, guarded by the claim time, and is not counted as sent', async () => {
-    h.sendSms.mockResolvedValue({ ok: false, error: 'provider down' })
+    h.sendSms.mockResolvedValue({ ok: false, error: 'provider down', delivery: 'not_sent' })
     const res = await run()
     expect(h.releases).toHaveLength(1)
     expect(h.releases[0].filters).toContainEqual(['alert_smsed_at', h.claims[0].at])
@@ -176,9 +176,21 @@ describe('website-leads-dispatch lead SMS (#3117)', () => {
     expect(h.smsedAt).toBeNull()
     expect(res).toMatchObject({ sms: 0 })
   })
+  // Failure caught (#148): a thrown fetch (reply lost after the provider accepted the text) released the claim, so a
+  // later run texted the same lead a second time.
+  it('an SMS whose outcome is unknown keeps the claim, is not counted, and a second run does not text again', async () => {
+    h.sendSms.mockResolvedValue({ ok: false, error: 'fetch failed', delivery: 'unknown' })
+    const res = await run()
+    expect(h.releases).toHaveLength(0)
+    expect(h.smsedAt).not.toBeNull()
+    expect(res).toMatchObject({ sms: 0 })
+    expect(console.error).toHaveBeenCalledWith('[leads-dispatch] sms outcome unknown — claim kept, not retried', { id: 'app-1' })
+    await run()
+    expect(h.sendSms).toHaveBeenCalledTimes(1)
+  })
   // Failure caught (#139): a release the database refused went unnoticed.
   it('a refused release is logged with a constant message', async () => {
-    h.sendSms.mockResolvedValue({ ok: false, error: 'provider down' })
+    h.sendSms.mockResolvedValue({ ok: false, error: 'provider down', delivery: 'not_sent' })
     h.releaseError = { code: 'XX000' }
     await run()
     expect(console.error).toHaveBeenCalledWith('[leads-dispatch] sms claim release was refused', expect.objectContaining({ id: 'app-1' }))

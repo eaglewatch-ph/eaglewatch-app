@@ -28,6 +28,7 @@ import { REST_CREDITING_LEAVE_TYPES, type LeaveMovement } from '@/lib/movements/
 import { buildPerDay, type DtrDayRow } from '@/lib/duty-history/per-day'
 import type { DtrPerDay, DetMeta } from '@/lib/duty-history/period-summary'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { readFailed } from '../read-status'
 
 export type DutyHistoryData = {
   perDay: DtrPerDay[]
@@ -57,18 +58,24 @@ export async function loadDutyHistory(guardId: string, year: number): Promise<Du
         .eq('guard_id', guardId)
         .order('work_date', { ascending: false })
         .order('id', { ascending: true })),
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (supabase as any)
-      .from('dtr_entries')
-      .select(`
-        work_date, status, is_undertime,
-        detachment:detachments!detachment_id(id, name, client:clients(name))
-      `)
-      .eq('guard_id', guardId)
-      .gte('work_date', first)
-      .lte('work_date', last)
-      .order('work_date', { ascending: true })
-      .limit(400),
+    // The year's day rows, paged: a failed page throws (never a silent short year). One row per guard and day, so a year is at most 366 rows.
+    fetchAllRows<{
+      work_date: string
+      status: string | null
+      is_undertime: boolean | null
+      detachment: { id?: string; name?: string; client?: { name?: string } | null } | null
+    }>(() =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (supabase as any)
+        .from('dtr_entries')
+        .select(`
+          work_date, status, is_undertime,
+          detachment:detachments!detachment_id(id, name, client:clients(name))
+        `)
+        .eq('guard_id', guardId)
+        .gte('work_date', first)
+        .lte('work_date', last)
+        .order('work_date', { ascending: true })),
     // Unbounded on date for the same reason as the duty dates above: a leave
     // that starts in December covers days in January. Mirrors the filter
     // DutyPatternPanel uses so the two tabs cannot disagree.
@@ -80,17 +87,11 @@ export async function loadDutyHistory(guardId: string, year: number): Promise<Du
       .in('movement_type', REST_CREDITING_LEAVE_TYPES as unknown as string[])
       .eq('review_status', 'acknowledged'),
   ])
-  if (dayRows.error) throw dayRows.error
-  if (leaveRes.error) throw leaveRes.error
+  if (readFailed(leaveRes)) throw leaveRes.error ?? new Error('leave read did not reach the server')
 
   const detByDay: Record<string, DetMeta | null> = {}
   const dtrRows: DtrDayRow[] = []
-  for (const r of (dayRows.data ?? []) as Array<{
-    work_date: string
-    status: string | null
-    is_undertime: boolean | null
-    detachment: { id?: string; name?: string; client?: { name?: string } | null } | null
-  }>) {
+  for (const r of dayRows) {
     dtrRows.push({ work_date: r.work_date, status: r.status, is_undertime: r.is_undertime })
     detByDay[r.work_date] = r.detachment && r.detachment.id && r.detachment.name
       ? { id: r.detachment.id, name: r.detachment.name, clientName: r.detachment.client?.name ?? null }

@@ -1,7 +1,9 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { isTokenUsable } from '@/lib/dmc/sign-token'
+import { dmcPeriodLabelOf } from '@/lib/dmc/period-label'
 import { PortalSignClient } from './PortalSignClient'
 import { getRequestNow } from '@/lib/datetime/request-now'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 
 export const metadata = { title: 'DMC Client Portal' }
 
@@ -37,13 +39,14 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
     .eq('id', (tok as any).client_id)
     .maybeSingle()
 
-  const { data: rawDocs } = await admin
+  // Every pending sheet, past PostgREST's 1,000-row cap: Sign all signs every pending document, so the page must list them all.
+  const rawDocs = await fetchAllRows<Record<string, unknown>>(() => admin
     .from('dmc_documents')
-    .select('id, detachment_id, period_code, period_type, pdf_path, signed_at, detachments(name)')
+    .select('id, detachment_id, period_code, period_type, period_start, period_end, pdf_path, signed_at, detachments(name)')
     .eq('client_id', (tok as any).client_id)
     .eq('period_code', (tok as any).period_code)
     .is('voided_at', null)
-    .is('signed_at', null)
+    .is('signed_at', null), 1000, { tiebreak: 'id' })
 
   // TODO: "period reopened" guard — if a period is reopened after a token was
   // issued, documents could be editable again. A full check would require
@@ -57,6 +60,8 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
     detachment_id: string
     period_code: string
     period_type: string
+    period_start: string | null
+    period_end: string | null
     pdf_path: string | null
     signed_at: string | null
     detachments: { name: string } | null
@@ -78,20 +83,29 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
     }),
   )
 
-  if (withUrls.length === 0)
+  // The period is named by its dates, like the email that carried the link, never by the stored period_code (editor-typed free text).
+  if (withUrls.length === 0) {
+    const signedDocs = await fetchAllRows<Record<string, unknown>>(() => admin
+      .from('dmc_documents')
+      .select('period_start, period_end')
+      .eq('client_id', (tok as any).client_id)
+      .eq('period_code', (tok as any).period_code)
+      .is('voided_at', null), 1000, { tiebreak: 'id' })
+    const signedLabel = dmcPeriodLabelOf((signedDocs ?? []) as Array<{ period_start: string | null; period_end: string | null }>)
     return (
       <Shell title="Nothing to sign">
-        All your Detachment Manhour Charts for period {(tok as any).period_code} are already signed.
+        All your Detachment Manhour Charts{signedLabel ? ` for period ${signedLabel}` : ''} are already signed.
         Thank you.
       </Shell>
     )
+  }
 
   return (
     <PortalSignClient
       token={token}
       clientName={(client as any)?.name ?? ''}
       clientLogoUrl={(client as any)?.logo_url ?? null}
-      periodCode={(tok as any).period_code}
+      periodLabel={dmcPeriodLabelOf((rawDocs ?? []) as unknown as RawDoc[])}
       docs={withUrls}
     />
   )

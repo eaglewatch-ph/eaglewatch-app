@@ -20,6 +20,8 @@ import { dmcHrefForPeriod } from '@/lib/dmc/href'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { Panel } from '@/components/ui/panel'
 
 // Keys are DtrDayStatus. `absent` is neither duty nor rest — it reads as a
 // problem, so it gets the only red in the scale (it fell through to the green
@@ -51,7 +53,15 @@ export default async function DutyHistoryTab({
   hrefForYear,
   hrefForPage,
 }: Props) {
-  const { perDay, detByDay, availableYears } = await loadDutyHistory(guardId, selectedYear)
+  // A failed read shows an alert in the tab's place: thrown, it would replace the whole profile with the admin error page.
+  let history: Awaited<ReturnType<typeof loadDutyHistory>>
+  try {
+    history = await loadDutyHistory(guardId, selectedYear)
+  } catch (e) {
+    console.error('[employee-profile] duty-history read failed', e)
+    return <LoadFailedAlert what="the duty history" />
+  }
+  const { perDay, detByDay, availableYears } = history
   const allPeriods = summarizePeriods(selectedYear, perDay, detByDay)
 
   // Today in PHT (UTC+8). Used to filter out periods that haven't started yet.
@@ -87,9 +97,9 @@ export default async function DutyHistoryTab({
 
   if (perDay.length === 0 && availableYears.length === 1 && availableYears[0] === selectedYear) {
     return (
-      <div className="bg-white rounded-lg border border-gray-200 p-6 text-sm text-gray-500">
+      <Panel className="p-6 text-sm text-muted-foreground">
         No DTR entries yet for this employee.
-      </div>
+      </Panel>
     )
   }
 
@@ -97,7 +107,7 @@ export default async function DutyHistoryTab({
     <div className="space-y-4">
       <YearTabStrip availableYears={availableYears} currentYear={selectedYear} hrefFor={hrefForYear} />
       <div>
-        <h3 className="text-sm font-medium text-gray-700 mb-2">Duty heatmap</h3>
+        <h3 className="text-sm font-medium text-foreground mb-2">Duty heatmap</h3>
         <CalendarGrid
           rowAxis="months"
           rows={monthRows}
@@ -105,7 +115,7 @@ export default async function DutyHistoryTab({
           bars={bars}
           todayIso={todayKey}
         />
-        <div className="mt-2 flex flex-wrap gap-3 text-xs text-gray-500">
+        <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted-foreground">
           {LEGEND.map((s) => (
             <span key={s} className="inline-flex items-center gap-1">
               <span className={`inline-block w-3 h-3 rounded-sm ${STATUS_TONE[s]}`} />{s.replace('_', ' ')}
@@ -114,7 +124,7 @@ export default async function DutyHistoryTab({
         </div>
       </div>
       <div>
-        <h3 className="text-sm font-medium text-gray-700 mb-2">Period summary</h3>
+        <h3 className="text-sm font-medium text-foreground mb-2">Period summary</h3>
         <PeriodSummaryTable
           periods={pagedPeriods}
           dmcHrefFor={(p) => dmcHrefForPeriod({
@@ -125,25 +135,25 @@ export default async function DutyHistoryTab({
           })}
         />
         {totalPages > 1 && (
-          <div className="mt-2 flex items-center justify-between text-xs text-gray-600">
+          <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
             <span>
               Showing {pageStart + 1}–{Math.min(pageStart + PERIODS_PER_PAGE, visiblePeriods.length)} of {visiblePeriods.length}
             </span>
             <div className="flex items-center gap-3">
               {clampedPage > 1 ? (
-                <Link href={hrefForPage(clampedPage - 1)} className={cn('inline-flex items-center text-blue-600 hover:underline', TAP_MD)} prefetch={false}>
+                <Link href={hrefForPage(clampedPage - 1)} className={cn('inline-flex items-center text-link hover:underline', TAP_MD)} prefetch={false}>
                   ← Prev
                 </Link>
               ) : (
-                <span className="text-gray-400">← Prev</span>
+                <span className="text-muted-foreground opacity-60">← Prev</span>
               )}
               <span className="font-medium">Page {clampedPage} of {totalPages}</span>
               {clampedPage < totalPages ? (
-                <Link href={hrefForPage(clampedPage + 1)} className={cn('inline-flex items-center text-blue-600 hover:underline', TAP_MD)} prefetch={false}>
+                <Link href={hrefForPage(clampedPage + 1)} className={cn('inline-flex items-center text-link hover:underline', TAP_MD)} prefetch={false}>
                   Next →
                 </Link>
               ) : (
-                <span className="text-gray-400">Next →</span>
+                <span className="text-muted-foreground opacity-60">Next →</span>
               )}
             </div>
           </div>

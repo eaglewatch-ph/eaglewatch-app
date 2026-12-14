@@ -6,6 +6,7 @@
 import 'server-only'
 import { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 
 /** Which kind of row the list shows (see dar_open_claim_clashes). */
 export type ClaimClashRowKind = 'open' | 'pending' | 'moved_cell_kept' | 'moved_unclaimed'
@@ -69,16 +70,21 @@ const KINDS: readonly string[] = ['open', 'pending', 'moved_cell_kept', 'moved_u
 export async function loadOpenClaimClashes(): Promise<OpenClaimClashesResult> {
   try {
     const supabase = await createClient()
+    // Paged: PostgREST returns at most 1,000 rows per request, so a long list of old open clashes would otherwise hide the newer ones (a
+    // report's own clash then shows no banner and never reaches the resolver). The RPC itself orders by first_attempt_at, id: the same
+    // order here, with `id` (the table's primary key, unique) as the tiebreak fetchAllRows appends, so no row repeats or skips between pages.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data, error } = await (supabase as any).rpc('dar_open_claim_clashes')
-    if (error) {
+    let rows: any[]
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      rows = await fetchAllRows<any>(() => (supabase as any).rpc('dar_open_claim_clashes').order('first_attempt_at', { ascending: true }))
+    } catch (e) {
+      const code = (e as { code?: string }).code
       // 42501 = an admin without Manhour view: no section, no error banner.
-      if (error.code === '42501') return { clashes: [], failed: false }
-      console.error('[dar/claim-clashes] list failed', { code: error.code, error })
+      if (code === '42501') return { clashes: [], failed: false }
+      console.error('[dar/claim-clashes] list failed', { code, error: e })
       return { clashes: [], failed: true }
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const rows = (data ?? []) as any[]
     const clashes = rows.map((r): OpenClaimClash => {
       const rowKind = (KINDS.includes(r.row_kind) ? r.row_kind : 'open') as ClaimClashRowKind
       // A moved row's live claim is already B's: the "from" site is the snapshot's A, never the current holder.

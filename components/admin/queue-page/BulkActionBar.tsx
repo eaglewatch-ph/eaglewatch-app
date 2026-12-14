@@ -77,7 +77,8 @@ export default function BulkActionBar({
   >(null)
   const [err, setErr] = useState<string | null>(null)
   const dialogTitleId = useId()
-  const runActive = busy || result !== null
+  // A failed run keeps the bar mounted too: with the selection cleared mid-run the error would otherwise vanish unseen.
+  const runActive = busy || result !== null || err !== null
   useEffect(() => {
     onRunActiveChange?.(runActive)
     return () => { if (runActive) onRunActiveChange?.(false) }
@@ -153,7 +154,7 @@ export default function BulkActionBar({
   // The selection can clear while a run is still going (the filter changed under it): the pill then shows only the
   // run's progress, with no actions to start another run on an empty selection.
   const hasSelection = count > 0
-  const showPill = hasSelection || busy
+  const showPill = hasSelection || busy || err !== null
 
   return (
     <div className="fixed inset-x-0 bottom-0 z-30 flex justify-center p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pointer-events-none">
@@ -162,7 +163,7 @@ export default function BulkActionBar({
         <span className="text-gray-700" role="status" aria-live="polite" aria-atomic="true">
           {progress
             ? (progress.phase === 'preparing' ? 'Preparing…' : `${progress.label} ${progress.done} / ${progress.total}…`)
-            : hasSelection ? `${count} selected` : 'Working…'}
+            : hasSelection ? `${count} selected` : busy ? 'Working…' : 'Stopped'}
         </span>
         {hasSelection && actions.map((a) => {
           const disabled = !(selectionMode === 'filter' && a.filterModeEligibility === 'server')
@@ -187,9 +188,13 @@ export default function BulkActionBar({
         {/* Locked while a batched run reports progress: clearing mid-run would unmount the
             bar and orphan the final result / "Approved X of N before: …" error. */}
         {hasSelection && (
-          <button type="button" onClick={onClear} disabled={!!progress} className={`text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center ${TAP_MD}`}>Clear</button>
+          <button type="button" onClick={() => { setErr(null); onClear() }} disabled={!!progress} className={`text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center ${TAP_MD}`}>Clear</button>
         )}
         {err && <span role="alert" className="text-xs text-red-600">{err}</span>}
+        {/* No selection left to Clear (the filter changed mid-run): this is how the admin dismisses the error. */}
+        {err && !hasSelection && !busy && (
+          <button type="button" onClick={() => setErr(null)} className={`text-xs text-muted-foreground hover:text-foreground inline-flex items-center ${TAP_MD}`}>Dismiss</button>
+        )}
       </div>
       )}
 

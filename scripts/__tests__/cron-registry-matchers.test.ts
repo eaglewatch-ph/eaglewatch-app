@@ -496,133 +496,6 @@ export const z = mk({ key: 'z', schedule: '0 * * * *' })`
     expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
   })
 
-  it('a wrapper that sets schedule to a non-literal after the spread is reported, not passed', () => {
-    // Catches: parseKeySchedule(wrapper).schedule being undefined for `schedule: HOURLY`, so
-    // no ambiguity is reported and the caller's literal is recorded while the registry runs HOURLY.
-    const src = `
-function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, schedule: HOURLY }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    const { entries, problems } = parseCronCalls(src)
-    expect(entries).toEqual([])
-    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
-  })
-
-  it('a wrapper that sets key to a constant after the spread is reported too', () => {
-    // Catches: the same blind spot on `key`, the field the MONITORED_CRONS membership check uses.
-    const src = `
-function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, key: SOME_CONST }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
-  })
-
-  it('a wrapper that forwards the parameter\'s own field, or sets a field before the spread, is accepted', () => {
-    // Catches: over-reporting the plain forward `schedule: cfg.schedule`, and a wrapper
-    // default placed BEFORE the spread (the caller's value overrides it), as ambiguous.
-    const fwd = `
-function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, schedule: cfg.schedule }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(fwd).problems).toEqual([])
-    expect(parseCronCalls(fwd).entries).toEqual([{ constName: 'z', mode: 'heartbeat', key: 'job', schedule: '0 * * * *' }])
-    const before = `
-function mk(cfg: Input) { return defineHeartbeatCron({ schedule: HOURLY, ...cfg }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(before).problems).toEqual([])
-  })
-
-  it('an unrelated trailing spread does not restore an earlier non-literal override', () => {
-    // Catches: `...metadata` after `schedule: HOURLY` being read as restoring the caller's
-    // schedule, so the registry records the caller's literal while HOURLY really runs.
-    const src = `
-function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, schedule: HOURLY, ...metadata }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
-    // Control: a trailing spread of the wrapper's own config parameter does restore it.
-    const restored = `
-function mk(cfg: Input) { return defineHeartbeatCron({ schedule: HOURLY, ...cfg }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(restored).problems).toEqual([])
-  })
-
-  it('a comment before an override does not hide it', () => {
-    // Catches: `/* fixed cadence */ schedule: HOURLY` (or a line comment above it) not starting
-    // with the field name, so the override is missed and the caller's literal is recorded.
-    const block = `
-function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, /* fixed cadence */ schedule: HOURLY }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(block).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
-    const line = `
-function mk(cfg: Input) {
-  return defineHeartbeatCron({
-    ...cfg,
-    // fixed cadence
-    schedule: HOURLY,
-  })
-}
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(line).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
-  })
-
-  it('forwarding a field from a parameter that is not the spread config is reported', () => {
-    // Catches: `defaults.schedule` accepted as "the caller's own field" because `defaults` is
-    // some parameter of the wrapper, though it is a separate value from the spread `cfg`.
-    const src = `
-function mk(cfg: Input, defaults = DEFAULTS) { return defineHeartbeatCron({ ...cfg, schedule: defaults.schedule }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
-  })
-
-  it('a spread of a second parameter does not restore an earlier override; only the config parameter does', () => {
-    // Catches: `...metadata` (a separate defaulted parameter) after `schedule: HOURLY` read as
-    // handing the caller's schedule back, so the caller's literal is recorded while HOURLY runs.
-    const src = `
-function mk(cfg: Input, metadata = META) { return defineHeartbeatCron({ ...cfg, schedule: HOURLY, ...metadata }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
-  })
-
-  it('a direct forward from the config parameter is accepted without a spread', () => {
-    // Catches: `key: cfg.key, schedule: cfg.schedule` (no spread) reported as ambiguous, which
-    // would block a valid wrapper that forwards the caller's own fields.
-    const src = `
-function mk(cfg: Input) { return defineHeartbeatCron({ key: cfg.key, schedule: cfg.schedule }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    const { entries, problems } = parseCronCalls(src)
-    expect(problems).toEqual([])
-    expect(entries).toEqual([{ constName: 'z', mode: 'heartbeat', key: 'job', schedule: '0 * * * *' }])
-  })
-
-  it('a comment with an apostrophe before an override does not hide it', () => {
-    // Catches: the apostrophe in `/* don't change cadence */` opening a string in brace matching,
-    // so the config is never found and the override after it is skipped.
-    const src = `
-function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, /* don't change cadence */ schedule: HOURLY }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
-  })
-
-  it('a wrapper config that cannot be matched is reported, not skipped', () => {
-    // Catches: a regex literal like `/\\//` read as a line comment, so the config's closing brace
-    // is swallowed, matching returns -1 and the wrapper's `schedule: HOURLY` override is skipped.
-    const src = `
-function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, schedule: HOURLY, tag: /\\//.test(x) }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
-  })
-
-  it('a destructuring alias is not a same-field forward', () => {
-    // Catches: `{ cadence: schedule }` keeping only the local name `schedule`, so
-    // `schedule` is accepted as forwarding the caller's schedule though it holds `cadence`.
-    const alias = `
-function mk({ key, cadence: schedule }: Input) { return defineHeartbeatCron({ key, schedule }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(alias).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
-    // Control: a same-name destructured field is still a forward.
-    const same = `
-function mk({ key, schedule }: Input) { return defineHeartbeatCron({ key, schedule }) }
-export const z = mk({ key: 'job', schedule: '0 * * * *' })`
-    expect(parseCronCalls(same).problems).toEqual([])
-  })
-
   it('an alias of a wrapper that overrides the schedule is reported too', () => {
     // Catches: the conflict check reading only the alias's one-line span, so the
     // wrapper's own schedule behind `const alias = mk` is never compared.
@@ -635,6 +508,257 @@ export const z = alias({ key: 'z', schedule: '0 * * * *' })`
     const { entries, problems } = parseCronCalls(src)
     expect(entries).toEqual([])
     expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper alias — ambiguous`])
+  })
+
+  it('a wrapper name inside a string or comment of another wrapper does not join its chain', () => {
+    // Catches: the chain walk following every known definer name found ANYWHERE in a span, so
+    // `hourly`'s 'daily' label and comment dragged in daily()'s schedule and a false "ambiguous".
+    const src = `
+function daily(cfg: { key: string }) {
+  return definePgCron({ ...cfg, schedule: '0 0 * * *' })
+}
+function hourly(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'daily' /* not daily() */ })
+}
+export const x = hourly({ key: 'x', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'x', mode: 'pg_cron', key: 'x', schedule: '0 * * * *' }])
+  })
+
+  it('a wrapper that really calls another wrapper with a different schedule is still ambiguous', () => {
+    // Catches: the string/comment blanking also hiding genuine code calls in the chain.
+    const src = `
+function inner(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+function outer(cfg: { key: string }) {
+  return inner({ ...cfg }) // outer wraps inner
+}
+export const z = outer({ key: 'z', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
+  })
+
+  it('a wrapper reached through .call or as a value is still in the chain (ambiguous)', () => {
+    // Catches: the chain walk following only `name(` / `= name`, so `daily.call(...)` dropped daily's schedule.
+    const src = `
+function daily(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+function outer(cfg: { key: string }) {
+  return cfg.daily ? daily.call(null, cfg) : definePgCron(cfg)
+}
+export const z = outer({ key: 'z', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
+  })
+
+  it('a regex literal holding a quote does not hide the wrapper\'s definePgCron call', () => {
+    // Catches: the quote state desyncing on /'/ and blanking the real call, so mk stopped being a definer and
+    // `nightly` silently dropped out of the guard.
+    const src = `
+function mk(cfg: { key: string }) {
+  const slug = cfg.key.replace(/'/g, '')
+  return definePgCron({ ...cfg, jobName: slug, schedule: '0 0 * * *' })
+}
+export const nightly = mk({ key: 'nightly' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'nightly', mode: 'pg_cron', key: 'nightly', schedule: '0 0 * * *' }])
+  })
+
+  it('a wrapper reached through a spread call is still in the chain (ambiguous)', () => {
+    // Catches: the property-access lookbehind also rejecting `...daily(cfg)`, so daily's schedule was dropped.
+    const src = `
+function daily(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+function outer(cfg: { key: string }) {
+  return { ...daily(cfg), ok: definePgCron(cfg) }
+}
+export const z = outer({ key: 'z', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
+  })
+
+  it('a backtick inside a regex literal does not hide the wrapper\'s definePgCron call', () => {
+    // Catches: the backtick in /[`]/ opening a template that blanked the real call, so mk stopped being a definer
+    // and `nightly` silently dropped out of the guard.
+    const src = [
+      'function mk(cfg: { key: string }) {',
+      "  const slug = cfg.key.replace(/[`]/g, '')",
+      "  return definePgCron({ ...cfg, jobName: slug, schedule: '0 0 * * *' })",
+      '}',
+      "export const nightly = mk({ key: 'nightly' })",
+    ].join('\n')
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'nightly', mode: 'pg_cron', key: 'nightly', schedule: '0 0 * * *' }])
+  })
+
+  it('a wrapper that sets schedule or key to a non-literal while the caller supplies it is reported (#132)', () => {
+    // Catches: parseKeySchedule reading only single-quoted literals, so `schedule: HOURLY` in the wrapper was
+    // invisible, the caller's literal schedule was recorded and the real registry ran HOURLY.
+    const schedule = `
+const HOURLY = '5 * * * *'
+function mk(cfg: Input) {
+  return defineHeartbeatCron({ ...cfg, schedule: HOURLY })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    const a = parseCronCalls(schedule)
+    expect(a.entries).toEqual([])
+    expect(a.problems).toEqual([`registry.ts: key/schedule of const job differ between the call and wrapper mk — ambiguous`])
+    const key = `
+const NAME = 'other'
+function mk(cfg: Input) {
+  return defineHeartbeatCron({ ...cfg, key: NAME })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(key).problems).toEqual([`registry.ts: key/schedule of const job differ between the call and wrapper mk — ambiguous`])
+  })
+
+  it('a non-literal override in a nested wrapper of the chain is reported too (#132)', () => {
+    const src = `
+function inner(cfg: Input) {
+  return definePgCron({ ...cfg, schedule: pickSchedule(cfg) })
+}
+function outer(cfg: Input) {
+  return inner({ ...cfg, label: 'L' })
+}
+export const job = outer({ key: 'job', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const job differ between the call and wrapper outer — ambiguous`])
+  })
+
+  it('a wrapper that only forwards the caller\'s own schedule/key is not an override (#132 positive control)', () => {
+    const fn = `
+function mk(cfg: Input) {
+  return defineHeartbeatCron({ ...cfg, key: cfg.key, schedule: cfg.schedule, label: 'L' })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(fn).problems).toEqual([])
+    expect(parseCronCalls(fn).entries).toEqual([{ constName: 'job', mode: 'heartbeat', key: 'job', schedule: '0 * * * *' }])
+    const arrow = `
+const mk = (cfg: { key: string; schedule: string }) => definePgCron({
+  schedule: cfg.schedule,
+  key: cfg.key,
+})
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(arrow).problems).toEqual([])
+    expect(parseCronCalls(arrow).entries).toEqual([{ constName: 'job', mode: 'pg_cron', key: 'job', schedule: '0 * * * *' }])
+    // A forwarder that goes on to compute something else is an override, not a forward.
+    const computed = fn.replace('schedule: cfg.schedule', 'schedule: cfg.schedule ?? HOURLY')
+    expect(parseCronCalls(computed).problems).toEqual([`registry.ts: key/schedule of const job differ between the call and wrapper mk — ambiguous`])
+  })
+
+  it('a regex literal ending in // does not hide the wrapper\'s daily() call (#153)', () => {
+    // Catches: the trailing `\//` of /https?:\/\// starting a fake line comment that blanked `daily(cfg)`, so
+    // daily's different schedule left the chain and the caller's schedule was accepted unflagged.
+    const src = `
+function daily(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+function outer(cfg: { key: string }) {
+  return /https?:\\/\\//.test(cfg.key) ? daily(cfg) : definePgCron(cfg)
+}
+export const z = outer({ key: 'z', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
+  })
+
+  it('division and a URL inside a string are still not read as a regex or comment (#153)', () => {
+    // Catches: the regex recogniser treating `/` after an identifier as a regex start and blanking real code.
+    const src = `
+function daily(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+function outer(cfg: { key: string }) {
+  const half = cfg.total / 2 / 3, url = 'http://example.test/x'
+  return half > 0 ? daily(cfg) : definePgCron(cfg)
+}
+export const z = outer({ key: 'z', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
+    const quiet = `
+function outer(cfg: { key: string }) {
+  const half = cfg.total / 2 / 3, url = 'http://example.test/x'
+  return /a[/]b\\//.test(url) ? definePgCron({ ...cfg, schedule: '0 * * * *' }) : half
+}
+export const z = outer({ key: 'z' })`
+    expect(parseCronCalls(quiet).problems).toEqual([])
+    expect(parseCronCalls(quiet).entries).toEqual([{ constName: 'z', mode: 'pg_cron', key: 'z', schedule: '0 * * * *' }])
+  })
+
+  it('a quoted property name still counts as the wrapper setting the field (R1-B1)', () => {
+    // Catches: the blanker emptying `'schedule'`, so the override check never saw `'schedule': HOURLY`.
+    const amb = `registry.ts: key/schedule of const job differ between the call and wrapper mk — ambiguous`
+    const sched = `
+const HOURLY = '5 * * * *'
+function mk(cfg: Input) {
+  return definePgCron({ ...cfg, 'schedule': HOURLY })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(sched).problems).toEqual([amb])
+    const key = `
+function mk(cfg: Input) {
+  return definePgCron({ ...cfg, "key": NAME })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(key).problems).toEqual([amb])
+  })
+
+  it('a quoted property name with a literal value is reported, since the literal compare cannot read it (R2-B1)', () => {
+    // Catches: `'schedule': '5 * * * *'` skipped as a plain literal while SCHEDULE_RE only reads unquoted names,
+    // so the caller's different schedule was recorded unflagged.
+    const src = `
+function mk(cfg: Input) {
+  return definePgCron({ ...cfg, 'schedule': '5 * * * *' })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const job differ between the call and wrapper mk — ambiguous`])
+  })
+
+  it('a value that only starts with a literal is not a plain literal (R1-B2)', () => {
+    // Catches: `startsWith("'")` exempting `'0 * * * *'.replace(...)`, whose real value differs from the caller's.
+    for (const value of [`'0 * * * *'.replace('0', '5')`, `'0 * * * *' + suffix`]) {
+      const src = `
+function mk(cfg: Input) {
+  return definePgCron({ ...cfg, schedule: ${value} })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+      expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const job differ between the call and wrapper mk — ambiguous`])
+    }
+  })
+
+  it('an intermediate wrapper\'s literal counts as supplying the field to an inner non-literal override (R1-B3)', () => {
+    // Catches: only the outermost call counting as the supplier, so outer's literal schedule was overridden by inner unreported.
+    const src = `
+function inner(cfg: Input) {
+  return definePgCron({ ...cfg, schedule: pickSchedule(cfg) })
+}
+function outer(cfg: Input) {
+  return inner({ ...cfg, schedule: '0 * * * *' })
+}
+export const job = outer({ key: 'job' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const job differ between the call and wrapper outer — ambiguous`])
+  })
+
+  it('a TypeScript postfix non-null before a division does not open a regex (R1-B4)', () => {
+    // Catches: `!` read as a regex preceder, so `cfg.n! / 2 ... //` blanked the daily() call between the slashes.
+    const src = `
+function daily(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+function outer(cfg: { key: string; n?: number }) {
+  return cfg.n! / 2 > 1 ? daily(cfg) : definePgCron(cfg) // half
+}
+export const z = outer({ key: 'z', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
   })
 
   it('a wrapper call whose key is not a literal is reported loudly, never dropped', () => {

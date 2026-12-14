@@ -18,7 +18,8 @@ type Props = {
   token: string
   clientName: string
   clientLogoUrl: string | null
-  periodCode: string
+  /** The period by its dates (same wording as the signing email); null when the sheets carry none. */
+  periodLabel: string | null
   docs: Doc[]
 }
 
@@ -29,7 +30,7 @@ function periodTypeLabel(pt: string): string {
   return pt
 }
 
-export function PortalSignClient({ token, clientName, clientLogoUrl, periodCode, docs }: Props) {
+export function PortalSignClient({ token, clientName, clientLogoUrl, periodLabel, docs }: Props) {
   // The client portal is sessionless and has no Toaster: the refresh is silent (the "Signed" panel is already up; unreachable = nothing happens).
   const safeRefresh = useSafeRefresh()
   const sigRef = useRef<SignatureCanvasHandle>(null)
@@ -130,7 +131,7 @@ export function PortalSignClient({ token, clientName, clientLogoUrl, periodCode,
         )}
         <h1 className="mt-1 text-xl font-bold text-zinc-900">{clientName}</h1>
         <p className="mt-1 text-sm text-zinc-600">
-          Sign your Detachment Manhour Charts — period <span className="font-semibold">{periodCode}</span>
+          Sign your Detachment Manhour Charts{periodLabel && <> — period <span className="font-semibold">{periodLabel}</span></>}
         </p>
         <p className="mt-1 text-xs text-zinc-500">
           {docs.length} document{docs.length !== 1 ? 's' : ''} awaiting signature

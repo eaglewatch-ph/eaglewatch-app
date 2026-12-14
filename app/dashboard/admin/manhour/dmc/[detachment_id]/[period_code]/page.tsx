@@ -8,6 +8,8 @@ import { findOpenSession } from '@/lib/soundoff/pair'
 import type { SoundoffRowMin } from '@/lib/soundoff/pair'
 import { SingleDmcClient } from './SingleDmcClient'
 import { DmcScanHistory, type DmcScanHistoryRow } from './DmcScanHistory'
+import { buildScanHistoryRows } from './scan-history-rows'
+import { loadScanHistory } from './load-scan-history'
 import type { DmcPeriodType } from '@/lib/dmc/types'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -190,21 +192,24 @@ export default async function SingleDmcPage({
     }),
   )
 
-  // Signed-copy history of every live sheet (#2508): newest first, a one-hour link per file like the sheets above.
-  const { data: rawScans, error: scansErr } = (rawDocs ?? []).length
-    ? await sb.from('dmc_signed_scans').select('id, document_id, path, signed_by_name, signed_at, sign_method, source, uploaded_at')
-        .in('document_id', (rawDocs ?? []).map((d: any) => d.id)).order('uploaded_at', { ascending: false })
-    : { data: [], error: null }
-  const scanHistory: DmcScanHistoryRow[] = await Promise.all(
-    ((rawScans ?? []) as any[]).map(async (r) => {
+  // Signed-copy history of every sheet of this store and period, live or redone (#2508): newest first, a one-hour link per file like the sheets above.
+  // A redone sheet is voided, never deleted, and its signed copies stay (the owner decided old scans are never removed), so they are read too.
+  const { voidedSheets, scans: rawScans, failed: historyFailed } = await loadScanHistory(sb, {
+    detachmentId, periodCode, liveSheetIds: (rawDocs ?? []).map((d: any) => d.id as string),
+  })
+  const urlByPath = new Map<string, string | null>()
+  await Promise.all(
+    rawScans.map(async (r) => {
       const { data } = await admin.storage.from('dmc-documents').createSignedUrl(r.path, 3600)
-      const doc = variants.find((x) => x.id === r.document_id)
-      return {
-        id: r.id, type: doc?.period_type ?? 'payroll', signedBy: r.signed_by_name, signedAt: r.signed_at, method: r.sign_method, source: r.source,
-        uploadedAt: r.uploaded_at, url: data?.signedUrl ?? null, current: doc?.signed_pdf_path === r.path,
-      }
+      urlByPath.set(r.path, data?.signedUrl ?? null)
     }),
   )
+  const scanHistory: DmcScanHistoryRow[] = buildScanHistoryRows({
+    scans: rawScans,
+    liveSheets: variants.map((v) => ({ id: v.id, period_type: v.period_type, signed_pdf_path: v.signed_pdf_path })),
+    voidedSheets,
+    urlByPath,
+  })
 
   // Compute preflight facts — parallelise the DB queries (incl. latest sign token)
   const [
@@ -328,7 +333,7 @@ export default async function SingleDmcPage({
         tokenStatus={tokenStatus}
         nowMs={getRequestNow()}
       />
-      <DmcScanHistory rows={scanHistory} failed={!!scansErr || !!docsErr} />
+      <DmcScanHistory rows={scanHistory} failed={historyFailed || !!docsErr} />
     </main>
   )
 }

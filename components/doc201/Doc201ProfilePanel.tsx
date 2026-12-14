@@ -12,6 +12,7 @@ import Doc201HistoryList from '@/components/doc201/Doc201HistoryList'
 import { gridKeysForRows, type GuardDocRow } from '@/lib/doc201/portal-rows'
 import { type Doc201GridKey } from '@/lib/doc201/expiry'
 import type { Doc201RenewalSource } from '@/lib/doc201/renewal-events'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 
 export interface Doc201ProfileEvent {
   id: string
@@ -35,7 +36,8 @@ export default function Doc201ProfilePanel({
   pendingKeys,
 }: {
   row: GuardDocRow | null
-  events: Doc201ProfileEvent[]
+  /** The import / hand-edit history; `null` = the read failed (the panel says so, never an empty history). */
+  events: Doc201ProfileEvent[] | null
   /** "Data as of Nov 3, 2026 · imported Nov 5, 2026" for the newest committed
    *  import, from lastImportDataAsOfLabel (the one basis every 201 surface
    *  shares — #1763); null before the first import. */
@@ -76,7 +78,13 @@ export default function Doc201ProfilePanel({
         )}
       </div>
 
-      {events.length > 0 && <Doc201HistoryList events={events} />}
+      {events === null ? (
+        <div className="border-t p-4">
+          <LoadFailedAlert what="the 201 history" />
+        </div>
+      ) : (
+        events.length > 0 && <Doc201HistoryList events={events} />
+      )}
     </section>
   )
 }

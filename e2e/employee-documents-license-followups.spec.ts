@@ -47,8 +47,9 @@ test.describe('Employee documents: licence follow-ups', () => {
     await gotoResilient(page, documentsTab(sync.employeeId))
     const row = recordRow(page, LF_SYNC_NUMBER)
     await expect(row).toBeVisible()
-    await expect(row).toContainText(dates.recordExpiry)
-    await expect(row).toContainText(`Licence on file: ${dates.licenseOnFile}`)
+    // The row prints its dates the profile way (PHT long form); the confirm dialog's title below stays the raw YYYY-MM-DD.
+    await expect(row).toContainText(longDate(dates.recordExpiry))
+    await expect(row).toContainText(`Licence on file: ${longDate(dates.licenseOnFile)}`)
     const syncButton = row.getByRole('button', { name: 'Sync licence from this record', exact: true })
     await expect(syncButton).toBeVisible()
     expect(await sync.readLicense()).toBe(dates.licenseOnFile)

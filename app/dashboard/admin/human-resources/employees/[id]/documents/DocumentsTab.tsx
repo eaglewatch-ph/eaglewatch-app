@@ -1,7 +1,7 @@
 // app/dashboard/admin/human-resources/employees/[id]/documents/DocumentsTab.tsx
 import { listDocumentTypes } from '@/lib/employees/document-types'
 import { listEmployeeDocuments } from '@/lib/employees/documents'
-import { listDocumentAudit, getEmployeeLite, getDoc201ProfileEvents, getLicenseHistory } from './queries'
+import { listDocumentAudit, getEmployeeLite, getDoc201ProfileEvents, getLicenseHistory, EMPLOYEE_LITE_READ_ERROR } from './queries'
 import { lastImportDataAsOfLabel } from '@/lib/doc201/freshness-labels'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { requireDocumentEdit } from '@/lib/admin-rbac/document-edit'
@@ -18,6 +18,7 @@ import { loadCopyLedger, loadScanHistory } from '@/lib/doc201/copy-history'
 import { loadMismatchContext } from '@/lib/doc201/promise-mismatch'
 import type { CopyStatusRow, PromiseDeliveryRow } from '@/lib/doc201/copy-badges'
 import type { LedgerEntry, ScanHistoryEntry } from '@/lib/doc201/copy-view'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import DocumentsTabClient from './DocumentsTabClient'
 
 export default async function DocumentsTab({ employeeId }: { employeeId: string }) {
@@ -32,22 +33,30 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   // History events also carry the Security License type (import / hand edits), which the record map does not know.
   const eventTypeMapPromise = getDoc201EventTypeMap(supabase)
   eventTypeMapPromise.catch(() => {})
-  const [types, records, audit, gate, emp, licenseHistory] = await Promise.all([
+  const [types, records, audit, gate, empRead, licenseHistory] = await Promise.all([
     listDocumentTypes(),
-    listEmployeeDocuments(employeeId),
+    // listEmployeeDocuments throws on a read error (Expiring Files relies on that): catch it here so a bad read shows an alert in this tab, not the admin error page.
+    listEmployeeDocuments(employeeId).catch((error) => {
+      console.error('[documents] listEmployeeDocuments', { error })
+      return null
+    }),
     listDocumentAudit(employeeId),
     requireDocumentEdit(),
     getEmployeeLite(supabase, employeeId),
     getLicenseHistory(employeeId),
   ])
 
+  // A failed employee read is not "not a guard": the 201 panels are replaced by an alert instead of silently vanishing.
+  const empReadFailed = empRead === EMPLOYEE_LITE_READ_ERROR
+  const emp = empRead === EMPLOYEE_LITE_READ_ERROR ? null : empRead
   const isGuard = emp?.employeeType === 'guard'
   const today = getRequestTodayPHT()
 
   let doc201Row: GuardDocRow | null = null
-  let doc201Events: Doc201ProfileEvent[] = []
+  let doc201Events: Doc201ProfileEvent[] | null = []
   let dataAsOfLabel: string | null = null
   let pendingKeys: string[] = []
+  let doc201ReadFailed = false
 
   if (isGuard && emp) {
     const [typeMap, eventTypeMap] = await Promise.all([typeMapPromise, eventTypeMapPromise])
@@ -57,7 +66,11 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
     // with the rest of the doc201 family).
     const rejectedSinceIso = doc201WindowStartIso(DOC201_EXPIRING_WINDOW_DAYS)
     const [doc201Records, events, lastImport, pendingSubs] = await Promise.all([
-      getDoc201Records(supabase, [emp.id], typeMap),
+      // strict: a read that could not load must not come back as [] (that paints "No 201 document records" / "Missing"); the grid is replaced by an alert below.
+      getDoc201Records(supabase, [emp.id], typeMap, { strict: true }).catch((error) => {
+        console.error('[documents] getDoc201Records', { error })
+        return null
+      }),
       getDoc201ProfileEvents(supabase, emp.id, eventTypeMap),
       getDoc201LastImport(supabase),
       getDoc201PendingSubmissions(supabase, [emp.id], rejectedSinceIso),
@@ -65,6 +78,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
     // CRITICAL: only 'pending' submissions badge a cell — the reader also
     // returns recently-rejected rows for context, and those must NOT flag a
     // cell as pending (the guard needs to resubmit, not wait).
+    doc201ReadFailed = doc201Records === null
     pendingKeys = pendingSubs
       .filter((s) => s.status === 'pending')
       .map((s) => pendingKey(s.employeeId, s.docKey))
@@ -78,7 +92,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
       detachmentName: emp.detachmentName,
     }
     const withLesc = [
-      ...doc201Records,
+      ...(doc201Records ?? []),
       ...lescRecords([{ id: emp.id, licenseExpiryDate: emp.licenseExpiryDate }]),
     ]
     doc201Row = buildSingleGuardRow(guard, withLesc, today)
@@ -122,7 +136,9 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
 
   return (
     <div className="space-y-4">
-      {isGuard && (
+      {empReadFailed && <LoadFailedAlert what="the 201 file details" />}
+      {isGuard && doc201ReadFailed && <LoadFailedAlert what="the 201 files" />}
+      {isGuard && !doc201ReadFailed && (
         <Doc201ProfilePanel row={doc201Row} events={doc201Events} dataAsOfLabel={dataAsOfLabel} pendingKeys={pendingKeys} />
       )}
       {isGuard && emp && copy && (
@@ -133,21 +149,26 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
         />
       )}
       {isGuard && copyUnavailable && (
-        <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
+        <p className="rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning-fg-strong" role="status">
           The hard / soft copy status could not be loaded — reload to try again.
         </p>
       )}
-      <DocumentsTabClient
-        employeeId={employeeId}
-        today={today}
-        documentTypes={types}
-        records={records}
-        audit={audit}
-        canEdit={gate.ok}
-        licenseExpiry={emp ? emp.licenseExpiryDate : undefined}
-        licenseGeneration={emp ? (emp.licenseGeneration ?? null) : undefined}
-        licenseHistory={licenseHistory}
-      />
+      {records === null ? (
+        <LoadFailedAlert what="the documents" />
+      ) : (
+        <DocumentsTabClient
+          employeeId={employeeId}
+          today={today}
+          documentTypes={types}
+          records={records}
+          audit={audit ? audit.rows : null}
+          auditMore={audit?.more ?? false}
+          canEdit={gate.ok}
+          licenseExpiry={emp ? emp.licenseExpiryDate : undefined}
+          licenseGeneration={emp ? (emp.licenseGeneration ?? null) : undefined}
+          licenseHistory={licenseHistory}
+        />
+      )}
     </div>
   )
 }

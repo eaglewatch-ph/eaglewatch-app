@@ -7,6 +7,7 @@ import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/sa
 import { RefreshGate, holdNextRefresh } from '@/__tests__/helpers/refresh-gate'
 import { OFFLINE_TOAST_TEXT, SAFE_REFRESH_TOAST_ID } from '@/lib/ui/safe-refresh'
 
+vi.mock('@/components/cards/responsive-table', async () => (await import('@/__tests__/helpers/responsive-table-desktop')).desktopOnly())
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 const deleteDocumentRecord = vi.fn()
 const getDocumentSignedUrl = vi.fn()
@@ -249,5 +250,25 @@ describe('DocumentsTabClient delete keeps the row locked until the refreshed lis
     const gate = holdNextRefresh(refresh)
     await deleteN222()
     await lockedThenReleased(gate)
+  })
+})
+
+describe('DocumentsTabClient audit history', () => {
+  const openAudit = () => fireEvent.click(screen.getByRole('button', { name: /Audit history/ }))
+
+  // Catches: a failed change-log read painted as "No audit entries.", i.e. a trusted-looking empty log.
+  it('a failed change-log read says so, never "No audit entries."', () => {
+    render(<DocumentsTabClient employeeId="e1" today="2026-10-07" documentTypes={types as never} records={records} audit={null} canEdit />)
+    openAudit()
+    expect(screen.getByText(/Couldn.t load the change log/)).toBeInTheDocument()
+    expect(screen.queryByText('No audit entries.')).toBeNull()
+  })
+
+  // Catches: a log cut at 50 that reads as the whole history.
+  it('a log with more entries than shown says it is the latest 50', () => {
+    const entries = Array.from({ length: 50 }, (_, i) => ({ id: `a${i}`, op: 'update', changed_at: '2026-10-01T00:00:00Z', changed_fields: null }))
+    render(<DocumentsTabClient employeeId="e1" today="2026-10-07" documentTypes={types as never} records={records} audit={entries} auditMore canEdit />)
+    openAudit()
+    expect(screen.getByText('Showing the latest 50 changes.')).toBeInTheDocument()
   })
 })

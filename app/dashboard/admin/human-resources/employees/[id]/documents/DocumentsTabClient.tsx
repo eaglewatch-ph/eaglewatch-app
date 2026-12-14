@@ -20,11 +20,19 @@ import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { PhtDate } from '@/components/datetime/PhtDate'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
+import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
+import { Button } from '@/components/ui/button'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { OctagonAlert } from 'lucide-react'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { openPendingTab } from '@/lib/ui/new-tab-fallback'
+
+const day = (d: string | null) => (d ? <PhtDate ymd={d} /> : '—')
 
 const OP_LABEL: Record<string, string> = {
   insert: 'Added',
@@ -38,6 +46,7 @@ export default function DocumentsTabClient({
   documentTypes,
   records,
   audit,
+  auditMore = false,
   canEdit,
   licenseExpiry,
   licenseGeneration,
@@ -47,7 +56,10 @@ export default function DocumentsTabClient({
   today: string
   documentTypes: DocumentType[]
   records: DocumentRecord[]
-  audit: AuditEntry[]
+  /** The change log (newest first); `null` = the read failed. */
+  audit: AuditEntry[] | null
+  /** More entries exist than `audit` holds: the log says "Showing the latest N changes." */
+  auditMore?: boolean
   canEdit: boolean
   /** The employee's licence expiry on file ('YYYY-MM-DD' | null); `undefined` = the employee row was not readable. */
   licenseExpiry?: string | null
@@ -200,11 +212,96 @@ export default function DocumentsTabClient({
     })
   }
 
+  const isOpening = (r: DocumentRecord) => isPending && openingId === r.id
+  const columns: RTColumn<DocumentRecord>[] = [
+    { id: 'type', label: 'Document type', card: 'name', render: (r) => <span className="font-medium text-foreground">{typeLabel(r.document_type_id)}</span> },
+    { id: 'number', label: 'Number', card: 'code', render: (r) => r.document_number || '—' },
+    { id: 'issued', label: 'Issued', tdClassName: 'whitespace-nowrap', render: (r) => day(r.issue_date) },
+    {
+      id: 'expiry',
+      label: 'Expiry',
+      card: 'fact',
+      render: (r) => (
+        <>
+          <span className="whitespace-nowrap">{day(r.expiry_date)}</span>
+          {licenseMismatch(r) && (
+            <div className="mt-0.5 text-xs text-warning-fg">
+              Licence on file: {licenseExpiry ? <PhtDate ymd={licenseExpiry} /> : 'none'}
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => openSync(r)}
+                  disabled={isSyncing}
+                  className={cn(TAP_MD, 'ml-2 text-xs text-success-fg hover:underline disabled:opacity-50')}
+                >
+                  Sync licence from this record
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      ),
+    },
+    { id: 'status', label: 'Status', card: 'chip', render: (r) => <DaysToExpiryChip expiry={r.expiry_date} today={today} /> },
+    {
+      id: 'file',
+      label: 'File',
+      render: (r) =>
+        r.file_path ? (
+          <button
+            type="button"
+            onClick={() => openFile(r)}
+            disabled={isOpening(r)}
+            aria-label="View file"
+            className={cn(TAP_MD, 'text-link hover:underline disabled:opacity-50')}
+          >
+            {isOpening(r) ? 'Opening…' : 'View'}
+          </button>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+    },
+    ...(canEdit
+      ? [{
+          id: 'actions',
+          label: 'Actions',
+          cardLabel: '',
+          card: 'mainAction',
+          pinEnd: '11rem',
+          tdClassName: 'whitespace-nowrap text-right',
+          render: (r: DocumentRecord) => (
+            <span className="inline-flex items-center gap-2">
+              <DocumentRecordDialog
+                employeeId={employeeId}
+                record={r}
+                documentTypes={documentTypes}
+                licenseExpiry={licenseProp}
+                licenseGeneration={licenseGenerationProp}
+                trigger={<Button type="button" variant="outline" size="sm" className={TAP_MD}>Edit</Button>}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleDelete(r)}
+                disabled={isDeleting && deletingId === r.id}
+                className={cn(TAP_MD, 'text-danger-fg hover:text-danger-fg')}
+              >
+                {isDeleting && deletingId === r.id ? 'Deleting…' : 'Delete'}
+              </Button>
+            </span>
+          ),
+        } satisfies RTColumn<DocumentRecord>]
+      : []),
+  ]
+  // ResponsiveTable's thead is uppercase; headers here are sentence case, so every column opts out through thClassName.
+  const sentenceCase = columns.map((c) => ({ ...c, thClassName: cn('normal-case tracking-normal', c.thClassName) }))
+
   return (
     <div className="space-y-4">
-      <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-        <header className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-800">
+      <section className="bg-card border rounded-xl overflow-hidden">
+        <header className="px-4 py-3 bg-muted/50 border-b flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-foreground">
             {records.length} document{records.length === 1 ? '' : 's'}
           </h2>
           {canEdit && (
@@ -214,163 +311,81 @@ export default function DocumentsTabClient({
                 documentTypes={documentTypes}
                 records={records}
                 license={licenseExpiry !== undefined && licenseGeneration !== undefined ? { expiry: licenseExpiry, generation: licenseGeneration } : undefined}
-                trigger={
-                  <button className={cn(TAP_MD, 'inline-flex items-center rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50')}>
-                    Attach scans
-                  </button>
-                }
+                trigger={<Button type="button" variant="outline" size="sm" className={TAP_MD}>Attach scans</Button>}
               />
               <DocumentRecordDialog
                 employeeId={employeeId}
                 documentTypes={documentTypes}
                 licenseExpiry={licenseProp}
                 licenseGeneration={licenseGenerationProp}
-                trigger={
-                  <button className={cn(TAP_MD, 'inline-flex items-center rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700')}>
-                    Add document
-                  </button>
-                }
+                trigger={<Button type="button" size="sm" className={TAP_MD}>Add document</Button>}
               />
             </div>
           )}
         </header>
 
         {!canEdit && (
-          <div className="mx-4 mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <div className="mx-4 mt-3 rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning-fg-strong">
             Read-only — your classification can view documents but not edit them.
           </div>
         )}
 
         {error && (
-          <div role="alert" className="mx-4 mt-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">
-            {error}
-          </div>
+          <Alert variant="destructive" className="mx-4 mt-3 w-auto">
+            <OctagonAlert aria-hidden="true" />
+            <AlertDescription className="text-danger-fg">{error}</AlertDescription>
+          </Alert>
         )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-              <tr>
-                <th className="text-left px-3 py-2">Document type</th>
-                <th className="text-left px-3 py-2">Number</th>
-                <th className="text-left px-3 py-2">Issued</th>
-                <th className="text-left px-3 py-2">Expiry</th>
-                <th className="text-left px-3 py-2">Status</th>
-                <th className="text-left px-3 py-2">File</th>
-                {canEdit && <th className="w-28 px-3 py-2"></th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {records.length === 0 && (
-                <tr>
-                  <td colSpan={canEdit ? 7 : 6} className="px-3 py-6 text-center text-gray-400">
-                    No documents recorded yet.
-                  </td>
-                </tr>
-              )}
-              {records.map((r) => (
-                <tr key={r.id}>
-                  <td className="px-3 py-2 font-medium text-gray-800">{typeLabel(r.document_type_id)}</td>
-                  <td className="px-3 py-2 text-gray-600">{r.document_number || '—'}</td>
-                  <td className="px-3 py-2 text-gray-600">{r.issue_date || '—'}</td>
-                  <td className="px-3 py-2 text-gray-600">
-                    {r.expiry_date || '—'}
-                    {licenseMismatch(r) && (
-                      <div className="mt-0.5 text-xs text-amber-700">
-                        Licence on file: {licenseExpiry ?? 'none'}
-                        {canEdit && (
-                          <button
-                            type="button"
-                            onClick={() => openSync(r)}
-                            disabled={isSyncing}
-                            className={cn(TAP_MD, 'ml-2 text-xs text-green-700 hover:underline disabled:opacity-50')}
-                          >
-                            Sync licence from this record
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
-                    <DaysToExpiryChip expiry={r.expiry_date} today={today} />
-                  </td>
-                  <td className="px-3 py-2">
-                    {r.file_path ? (
-                      <button
-                        type="button"
-                        onClick={() => openFile(r)}
-                        disabled={isPending && openingId === r.id}
-                        aria-label="View file"
-                        className={cn(TAP_MD, 'text-green-700 hover:underline disabled:opacity-50')}
-                      >
-                        {isPending && openingId === r.id ? 'Opening…' : 'View'}
-                      </button>
-                    ) : (
-                      <span className="text-gray-400">—</span>
-                    )}
-                  </td>
-                  {canEdit && (
-                    <td className="px-3 py-2 text-right whitespace-nowrap">
-                      <DocumentRecordDialog
-                        employeeId={employeeId}
-                        record={r}
-                        documentTypes={documentTypes}
-                        licenseExpiry={licenseProp}
-                        licenseGeneration={licenseGenerationProp}
-                        trigger={
-                          <button className={cn(TAP_MD, 'rounded-md border border-gray-300 px-2 py-1 text-xs text-gray-700 hover:bg-gray-50')}>
-                            Edit
-                          </button>
-                        }
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(r)}
-                        disabled={isDeleting && deletingId === r.id}
-                        className={cn(TAP_MD, 'ml-1.5 rounded-md border border-red-200 px-2 py-1 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50')}
-                      >
-                        {isDeleting && deletingId === r.id ? 'Deleting…' : 'Delete'}
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="p-4">
+          <ResponsiveTable
+            columns={sentenceCase}
+            rows={records}
+            rowKey={(r) => r.id}
+            cardVariant="list"
+            emptyState="No documents recorded yet."
+          />
         </div>
       </section>
 
       {licenseHistory && <LicenseHistory history={licenseHistory} />}
 
-      <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+      <section className="bg-card border rounded-xl overflow-hidden">
         <button
           type="button"
           onClick={() => setShowAudit((s) => !s)}
-          className={cn(TAP_MD, 'w-full px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between text-left')}
+          className={cn(TAP_MD, 'w-full px-4 py-3 bg-muted/50 border-b flex items-center justify-between text-left')}
           aria-expanded={showAudit}
         >
-          <h2 className="text-sm font-semibold text-gray-800">
-            Audit history{audit.length ? ` (${audit.length})` : ''}
+          <h2 className="text-sm font-semibold text-foreground">
+            Audit history{audit && audit.length ? ` (${audit.length}${auditMore ? '+' : ''})` : ''}
           </h2>
-          <span className="text-xs text-gray-500">{showAudit ? 'Hide' : 'Show'}</span>
+          <span className="text-xs text-muted-foreground">{showAudit ? 'Hide' : 'Show'}</span>
         </button>
         {showAudit && (
-          <div className="divide-y divide-gray-100">
-            {audit.length === 0 && (
-              <p className="px-4 py-6 text-center text-sm text-gray-400">No audit entries.</p>
-            )}
-            {audit.map((a) => (
-              <div key={a.id} className="px-4 py-2.5 text-sm flex items-start justify-between gap-3">
-                <div>
-                  <span className="font-medium text-gray-800">{OP_LABEL[a.op] ?? a.op}</span>
-                  {a.changed_fields && a.changed_fields.length > 0 && (
-                    <span className="ml-2 text-xs text-gray-500">{a.changed_fields.join(', ')}</span>
-                  )}
+          audit === null ? (
+            <div className="p-4"><LoadFailedAlert what="the change log" /></div>
+          ) : (
+            <div className="divide-y">
+              {audit.length === 0 && (
+                <p className="px-4 py-6 text-center text-sm text-muted-foreground">No audit entries.</p>
+              )}
+              {audit.map((a) => (
+                <div key={a.id} className="px-4 py-2.5 text-sm flex items-start justify-between gap-3">
+                  <div>
+                    <span className="font-medium text-foreground">{OP_LABEL[a.op] ?? a.op}</span>
+                    {a.changed_fields && a.changed_fields.length > 0 && (
+                      <span className="ml-2 text-xs text-muted-foreground">{a.changed_fields.join(', ')}</span>
+                    )}
+                  </div>
+                  <span className="text-xs text-muted-foreground whitespace-nowrap"><PhtDateTime value={a.changed_at} preset="medium" /></span>
                 </div>
-                <span className="text-xs text-gray-400 whitespace-nowrap"><PhtDateTime value={a.changed_at} preset="medium" /></span>
-              </div>
-            ))}
-          </div>
+              ))}
+              {auditMore && (
+                <p className="px-4 py-2 text-xs text-muted-foreground">Showing the latest {audit.length} changes.</p>
+              )}
+            </div>
+          )
         )}
       </section>
 

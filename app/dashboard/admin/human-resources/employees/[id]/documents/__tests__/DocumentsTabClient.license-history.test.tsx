@@ -3,6 +3,7 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 
 // The licence history block belongs to the employee, not to a Security License record: it renders after the documents table
 // whether or not such a record exists.
+vi.mock('@/components/cards/responsive-table', async () => (await import('@/__tests__/helpers/responsive-table-desktop')).desktopOnly())
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 vi.mock('@/lib/employees/documents', () => ({ deleteDocumentRecord: vi.fn(), getDocumentSignedUrl: vi.fn(), syncLicenseFromRecord: vi.fn() }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))

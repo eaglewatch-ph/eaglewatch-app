@@ -294,10 +294,10 @@ export default function EditGuardSoundoffForm({
         onReasonChange={setEndReason}
       />
       {endCorrection && (
-        <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 space-y-3">
-          <p className="text-sm font-medium text-gray-800">This changes an End of Duty: say why.</p>
+        <div className="rounded-lg border bg-muted px-4 py-3 space-y-3">
+          <p className="text-sm font-medium text-foreground">This changes an End of Duty: say why.</p>
           <div>
-            <label htmlFor="edit-reason-code" className="block text-sm font-medium text-gray-700 mb-1">Reason</label>
+            <label htmlFor="edit-reason-code" className="block text-sm font-medium text-foreground mb-1">Reason</label>
             <select
               id="edit-reason-code"
               name="edit_reason_code"
@@ -305,7 +305,7 @@ export default function EditGuardSoundoffForm({
               value={correctionCode}
               title={REASON_LABELS[correctionCode]}
               onChange={(e) => setCorrectionCode(e.target.value as ReasonCode)}
-              className={`w-full border border-gray-300 rounded-lg pl-3 pr-8 py-2 text-base md:text-sm text-ellipsis focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_SELECT_ALWAYS}`}
+              className={`w-full border rounded-lg pl-3 pr-8 py-2 text-base md:text-sm text-ellipsis focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_SELECT_ALWAYS}`}
             >
               {REASON_CODES.map((code) => (
                 <option key={code} value={code}>{REASON_LABELS[code]}</option>
@@ -313,7 +313,7 @@ export default function EditGuardSoundoffForm({
             </select>
           </div>
           <div>
-            <label htmlFor="edit-reason-detail" className="block text-sm font-medium text-gray-700 mb-1">
+            <label htmlFor="edit-reason-detail" className="block text-sm font-medium text-foreground mb-1">
               Details {correctionCode === 'other' && <span className="text-red-600">*</span>}
             </label>
             <textarea

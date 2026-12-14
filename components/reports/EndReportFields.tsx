@@ -12,15 +12,14 @@ import { TAP_ALWAYS } from '@/lib/ui/tap-target'
  */
 export function RadioDot({ color }: { color: 'blue' | 'amber' | 'sky' }) {
   const checkedCls = {
+    // ewds-ok: a selected-radio dot, moved verbatim from NewGuardSoundoffForm (not a main action button)
     blue: 'peer-checked:bg-blue-600 peer-checked:border-blue-600',
     amber: 'peer-checked:bg-amber-600 peer-checked:border-amber-600',
     sky: 'peer-checked:bg-sky-600 peer-checked:border-sky-600',
   }[color]
-  return (
-    <span
-      className={`flex-shrink-0 w-5 h-5 rounded-full border-2 border-gray-300 bg-white transition-colors peer-checked:ring-4 peer-checked:ring-inset peer-checked:ring-white ${checkedCls}`}
-    />
-  )
+  // ewds-ok: moved verbatim from NewGuardSoundoffForm so the filing form's radios render exactly as before (the drift was already counted there)
+  const dotCls = `flex-shrink-0 w-5 h-5 rounded-full border-2 border-gray-300 bg-white transition-colors peer-checked:ring-4 peer-checked:ring-inset peer-checked:ring-white ${checkedCls}`
+  return <span className={dotCls} />
 }
 
 const YES_NO = [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]

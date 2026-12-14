@@ -121,4 +121,35 @@ export type DmcDetachmentBlock = {
    * authorization figure, nothing to add. Absent / null = an active store. Cells that already hold an entry still render.
    */
   closedAfter?: string | null
+  /**
+   * The store's duty window per shift with a post ("7AM-7PM"; null = no post on that shift), shown beside the name. McDonald's DTR page
+   * only (opt-in, like `dtrCompliance` on the table); absent elsewhere. Built by lib/dmc/store-duty-info.ts.
+   */
+  shiftTimes?: { ds: string | null; ns: string | null }
+}
+
+/** One shift's duty on a date for the "Store & compliance" section: the window label, its hours and the authorised headcount. */
+export type DtrCellDutyShift = { range: string; hours: number; count: number }
+
+export type DtrCellUir = {
+  /**
+   * lacking       fewer UIRs than the Non-Compliance page's rule asks (v_uir_deviations 'lacking')
+   * ok            UIRs are required for the day and none is lacking
+   * not_required  the store's client does not require UIRs on this date
+   * none_owed     UIRs are required here but this guard has no counted duty day (no start recorded), so nothing is owed
+   */
+  state: 'lacking' | 'ok' | 'not_required' | 'none_owed'
+  /** UIRs filed for the guard's duty day (counted by the database view when the day counts). */
+  filed: number
+  /** The UIRs the viewer may read: id (detail page `/dashboard/reports/securityassistant/uir/<id>`), reference and review status. */
+  uirs: { id: string; ref: string | null; status: string }[]
+}
+
+/** The lazy "Store & compliance" payload of one clicked DTR cell (lib/dmc/cell-compliance-action.ts). Plain data only. */
+export type DtrCellCompliance = {
+  duty: { ds: DtrCellDutyShift | null; ns: DtrCellDutyShift | null; manhoursText: string | null }
+  /** The guard's own shift from the DTR entry, highlighted in the duty hours; null when unknown. */
+  ownShift: 'DS' | 'NS' | null
+  violations: { kind: string; text: string }[]
+  uir: DtrCellUir
 }

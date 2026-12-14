@@ -14,7 +14,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(61);
+select plan(62);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -185,6 +185,13 @@ insert into public.old_site_guard_details (import_run_id, employee_id, contact_n
 values ((select id from t_run), pg_temp.eid(16), '09000000062', pg_temp.d1(), pg_temp.d1());
 select is((select src from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-016'), 'other', 'list: a number HR typed after the guard''s report of another number is not labelled as confirmed by the guard (catches: any report counting as the source)');
 select is((select count(*)::int from public.accessibility_contact_differs_list(pg_temp.u(11), null, 0) l where l.guard_code = 'CCI-016' and l.app_source_at is null), 1, 'list: and it carries no confirmation date');
+-- R3-B2: a no-value app number ('N/A') and a report that gave no number are not a match, so the guard is not the source
+select pg_temp.mk(17, 'N/A', 'single');
+insert into public.accessibility_reports (employee_id, submitted_by, submitted_at, had_changes, contact_number)
+values (pg_temp.eid(17), pg_temp.u(1), pg_temp.pht(pg_temp.d1(), interval '3 days'), false, null);
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, export_day, contact_since)
+values ((select id from t_run), pg_temp.eid(17), '09000000072', pg_temp.d1(), pg_temp.d1());
+select is((select src from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-017'), 'other', 'list: a no-value app number and a report with no number is not labelled as confirmed by the guard (catches: NULL = NULL counting as a match)');
 -- R2-F1: a newer open run already wrote its number onto the employee: the finished run's number is superseded
 select pg_temp.mk(15, '09000000052', 'single');
 insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, export_day, contact_since)

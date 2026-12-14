@@ -87,7 +87,7 @@ BEGIN
     LEFT JOIN public.detachments dt ON dt.id = p.detachment_id
     LEFT JOIN LATERAL (
       SELECT ar.submitted_at AS at,
-             public._old_site_norm_phone(ar.contact_number) IS NOT DISTINCT FROM public._old_site_norm_phone(p.app_number) AS same
+             COALESCE(public._old_site_norm_phone(ar.contact_number) = public._old_site_norm_phone(p.app_number), false) AS same
         FROM public.accessibility_reports ar
        WHERE ar.employee_id = p.employee_id
          AND ar.submitted_at <= clock_timestamp()
@@ -98,7 +98,7 @@ BEGIN
     ) acc ON true
     LEFT JOIN LATERAL (
       SELECT cc.confirmed_at AS at,
-             public._old_site_norm_phone(cc.contact_number) IS NOT DISTINCT FROM public._old_site_norm_phone(p.app_number) AS same
+             COALESCE(public._old_site_norm_phone(cc.contact_number) = public._old_site_norm_phone(p.app_number), false) AS same
         FROM public.employee_contact_confirmations cc
        WHERE cc.employee_id = p.employee_id
          AND cc.confirmed_at <= clock_timestamp()
@@ -106,7 +106,7 @@ BEGIN
        LIMIT 1
     ) lnk ON true
     CROSS JOIN LATERAL (
-      -- a confirmation counts as the source only when it stored the number now on file (the guard's report and the link are each compared); will_keep below stays time-only
+      -- a confirmation counts as the source only when it stored the number now on file (the guard's report and the link are each compared; a no-value number on either side matches nothing); will_keep below stays time-only
       SELECT CASE WHEN NOT COALESCE(acc.same, false) AND NOT COALESCE(lnk.same, false) THEN 'other'
                   WHEN NOT COALESCE(lnk.same, false) OR (COALESCE(acc.same, false) AND acc.at >= lnk.at) THEN 'guard'
                   ELSE 'account_link' END AS kind
@@ -129,6 +129,7 @@ DECLARE
   v_n       integer;
   v_pr      record;
   v_newer   boolean;
+  v_run     public.old_site_guard_details.import_run_id%TYPE;
 BEGIN
   -- the HR edit right is read from admin_section_restrictions: take the shared key its writers take exclusively, so a restriction cannot commit between this check and the write
   -- (the link replace does the same). A separate statement: every statement after the wait reads a fresh snapshot under READ COMMITTED.
@@ -149,8 +150,9 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'code', 'not_found');
   END IF;
 
-  -- the snapshot's number (newest finished-ok run with rows), read under the employee lock; the same snapshot and listing rule as accessibility_contact_differs_list
-  SELECT s.contact_number INTO v_old
+  -- the snapshot's number (newest finished-ok run with rows), read under the employee lock; the same snapshot and listing rule as accessibility_contact_differs_list. Its run id is saved
+  -- (v_run) so the newer-run check below compares with the run v_old came from, not a snapshot resolved again after a run may have finished in between
+  SELECT s.contact_number, s.import_run_id INTO v_old, v_run
     FROM public.old_site_guard_details s
     JOIN public.employees e ON e.id = s.employee_id
    WHERE s.employee_id = p_employee_id
@@ -174,8 +176,7 @@ BEGIN
   SELECT EXISTS (
     SELECT 1 FROM public.old_site_guard_details x
      WHERE x.employee_id = p_employee_id
-       AND x.import_run_id > (SELECT max(y.import_run_id) FROM public.old_site_guard_details y
-                                JOIN public.roster_import_runs r ON r.run_id = y.import_run_id WHERE r.finished_at IS NOT NULL AND r.ok)
+       AND x.import_run_id > v_run
        AND public._old_site_phone_readable(x.contact_number)
        AND public._old_site_norm_phone(x.contact_number) IS NOT DISTINCT FROM public._old_site_norm_phone(v_app)) INTO v_newer;
   IF v_newer THEN

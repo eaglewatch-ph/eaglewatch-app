@@ -529,6 +529,48 @@ export const z = mk({ key: 'job', schedule: '0 * * * *' })`
     expect(parseCronCalls(before).problems).toEqual([])
   })
 
+  it('an unrelated trailing spread does not restore an earlier non-literal override', () => {
+    // Catches: `...metadata` after `schedule: HOURLY` being read as restoring the caller's
+    // schedule, so the registry records the caller's literal while HOURLY really runs.
+    const src = `
+function mk(cfg: Input, metadata: Meta) { return defineHeartbeatCron({ ...cfg, schedule: HOURLY, ...metadata }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+    // Control: a trailing spread of the wrapper's own config parameter does restore it.
+    const restored = `
+function mk(cfg: Input) { return defineHeartbeatCron({ schedule: HOURLY, ...cfg }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(restored).problems).toEqual([])
+  })
+
+  it('a comment before an override does not hide it', () => {
+    // Catches: `/* fixed cadence */ schedule: HOURLY` (or a line comment above it) not starting
+    // with the field name, so the override is missed and the caller's literal is recorded.
+    const block = `
+function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, /* fixed cadence */ schedule: HOURLY }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(block).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+    const line = `
+function mk(cfg: Input) {
+  return defineHeartbeatCron({
+    ...cfg,
+    // fixed cadence
+    schedule: HOURLY,
+  })
+}
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(line).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+  })
+
+  it('forwarding a field from a parameter that is not the spread config is reported', () => {
+    // Catches: `defaults.schedule` accepted as "the caller's own field" because `defaults` is
+    // some parameter of the wrapper, though it is a separate value from the spread `cfg`.
+    const src = `
+function mk(cfg: Input, defaults = DEFAULTS) { return defineHeartbeatCron({ ...cfg, schedule: defaults.schedule }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+  })
+
   it('an alias of a wrapper that overrides the schedule is reported too', () => {
     // Catches: the conflict check reading only the alias's one-line span, so the
     // wrapper's own schedule behind `const alias = mk` is never compared.

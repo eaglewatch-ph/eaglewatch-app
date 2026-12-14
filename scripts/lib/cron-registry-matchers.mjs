@@ -174,26 +174,38 @@ function parseKeySchedule(body) {
 }
 
 /** Split an object-literal body on its top-level commas (quote- and
- *  bracket-aware). */
+ *  bracket-aware), dropping `//` and block comments. */
 function splitTopLevel(body) {
   const parts = []
+  let cur = ''
   let depth = 0
   let quote = null
-  let from = 0
   for (let i = 0; i < body.length; i++) {
     const c = body[i]
     if (quote) {
-      if (c === '\\') i++
+      cur += c
+      if (c === '\\') cur += body[++i] ?? ''
       else if (c === quote) quote = null
-    } else if (c === '"' || c === "'" || c === '`') quote = c
-    else if ('{[('.includes(c)) depth++
-    else if ('}])'.includes(c)) depth--
-    else if (c === ',' && depth === 0) {
-      parts.push(body.slice(from, i))
-      from = i + 1
+    } else if (c === '/' && body[i + 1] === '*') {
+      const end = body.indexOf('*/', i + 2)
+      i = end === -1 ? body.length : end + 1
+      cur += ' '
+    } else if (c === '/' && body[i + 1] === '/') {
+      const end = body.indexOf('\n', i)
+      i = end === -1 ? body.length : end - 1
+    } else if (c === '"' || c === "'" || c === '`') {
+      quote = c
+      cur += c
+    } else if (c === ',' && depth === 0) {
+      parts.push(cur)
+      cur = ''
+    } else {
+      if ('{[('.includes(c)) depth++
+      else if ('}])'.includes(c)) depth--
+      cur += c
     }
   }
-  parts.push(body.slice(from))
+  parts.push(cur)
   return parts.map((p) => p.trim()).filter(Boolean)
 }
 
@@ -239,7 +251,17 @@ function wrapperOverridesField(span, field, definers) {
     const close = matchingBrace(span, open)
     if (close === -1) continue
     const props = splitTopLevel(span.slice(open + 1, close))
-    const lastSpread = props.reduce((acc, p, i) => (p.startsWith('...') ? i : acc), -1)
+    // Only a spread of the wrapper's own parameter hands the caller's fields back; an
+    // unrelated spread (`...metadata`) does not restore a field set before it.
+    const spreadParams = new Set()
+    let lastSpread = -1
+    props.forEach((p, i) => {
+      const sp = /^\.\.\.\s*(\w+)$/.exec(p)
+      if (sp && params.has(sp[1])) {
+        spreadParams.add(sp[1])
+        lastSpread = i
+      }
+    })
     for (let i = 0; i < props.length; i++) {
       if (i < lastSpread) continue
       const prop = props[i]
@@ -249,7 +271,7 @@ function wrapperOverridesField(span, field, definers) {
       if (/^'[^']+'$/.test(value)) continue
       if (value === field && params.has(field)) continue
       const fwd = new RegExp(`^(\\w+)\\??\\.${field}$`).exec(value)
-      if (fwd && params.has(fwd[1])) continue
+      if (fwd && spreadParams.has(fwd[1])) continue
       return true
     }
   }

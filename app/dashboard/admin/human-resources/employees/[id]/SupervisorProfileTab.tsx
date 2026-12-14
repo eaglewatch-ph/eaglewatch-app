@@ -125,7 +125,13 @@ function LicenseIssueLine({
   )
 }
 
-export default function SupervisorProfileTab({
+// A recovered read (Retry refreshes the props, not the mounted state) must re-seed the form, or its stale empty trainings
+// would show over the real ones and Save would delete them: the key remounts the stateful form when readFailed flips.
+export default function SupervisorProfileTab(props: Props) {
+  return <SupervisorProfileTabForm key={props.readFailed ? 'read-failed' : 'read-ok'} {...props} />
+}
+
+function SupervisorProfileTabForm({
   employeeId,
   licenseExpiryDate,
   licenseRecord = { known: false },

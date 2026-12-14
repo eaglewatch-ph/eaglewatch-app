@@ -112,6 +112,17 @@ describe('failed reads', () => {
     expect(screen.queryByText('+ Add training')).toBeNull()
   })
 
+  // Catches: Retry on a failed training read refreshing the server props while the mounted tab keeps its empty training
+  // state, so the recovered form shows no trainings and Save's delete-then-insert wipes every real training.
+  it('a read that recovers after a failure re-seeds the trainings from the good read', () => {
+    const { rerender } = render(failedTab({ readFailed: true, trainings: [] }))
+    rerender(failedTab({ readFailed: false, trainings: [{ name: 'Crowd control', completed_date: '2026-03-01' }] }))
+    const names = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="training_names"]')).map((i) => i.value)
+    const dates = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="training_dates"]')).map((i) => i.value)
+    expect(names).toEqual(['Crowd control'])
+    expect(dates).toEqual(['2026-03-01'])
+  })
+
   it('a good read still shows the form with Save', () => {
     render(failedTab({}))
     expect(screen.getByRole('button', { name: 'Save Supervisor Profile' })).toBeTruthy()

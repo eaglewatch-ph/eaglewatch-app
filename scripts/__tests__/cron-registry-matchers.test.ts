@@ -694,6 +694,62 @@ export const z = outer({ key: 'z' })`
     expect(parseCronCalls(quiet).entries).toEqual([{ constName: 'z', mode: 'pg_cron', key: 'z', schedule: '0 * * * *' }])
   })
 
+  it('a quoted property name still counts as the wrapper setting the field (R1-B1)', () => {
+    // Catches: the blanker emptying `'schedule'`, so the override check never saw `'schedule': HOURLY`.
+    const amb = `registry.ts: key/schedule of const job differ between the call and wrapper mk — ambiguous`
+    const sched = `
+const HOURLY = '5 * * * *'
+function mk(cfg: Input) {
+  return definePgCron({ ...cfg, 'schedule': HOURLY })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(sched).problems).toEqual([amb])
+    const key = `
+function mk(cfg: Input) {
+  return definePgCron({ ...cfg, "key": NAME })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(key).problems).toEqual([amb])
+  })
+
+  it('a value that only starts with a literal is not a plain literal (R1-B2)', () => {
+    // Catches: `startsWith("'")` exempting `'0 * * * *'.replace(...)`, whose real value differs from the caller's.
+    for (const value of [`'0 * * * *'.replace('0', '5')`, `'0 * * * *' + suffix`]) {
+      const src = `
+function mk(cfg: Input) {
+  return definePgCron({ ...cfg, schedule: ${value} })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+      expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const job differ between the call and wrapper mk — ambiguous`])
+    }
+  })
+
+  it('an intermediate wrapper\'s literal counts as supplying the field to an inner non-literal override (R1-B3)', () => {
+    // Catches: only the outermost call counting as the supplier, so outer's literal schedule was overridden by inner unreported.
+    const src = `
+function inner(cfg: Input) {
+  return definePgCron({ ...cfg, schedule: pickSchedule(cfg) })
+}
+function outer(cfg: Input) {
+  return inner({ ...cfg, schedule: '0 * * * *' })
+}
+export const job = outer({ key: 'job' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const job differ between the call and wrapper outer — ambiguous`])
+  })
+
+  it('a TypeScript postfix non-null before a division does not open a regex (R1-B4)', () => {
+    // Catches: `!` read as a regex preceder, so `cfg.n! / 2 ... //` blanked the daily() call between the slashes.
+    const src = `
+function daily(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+function outer(cfg: { key: string; n?: number }) {
+  return cfg.n! / 2 > 1 ? daily(cfg) : definePgCron(cfg) // half
+}
+export const z = outer({ key: 'z', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
+  })
+
   it('a wrapper call whose key is not a literal is reported loudly, never dropped', () => {
     const src = `
 function mk(key: string) {

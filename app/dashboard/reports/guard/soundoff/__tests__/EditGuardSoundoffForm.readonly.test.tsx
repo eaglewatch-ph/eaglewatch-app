@@ -99,3 +99,23 @@ describe('EditGuardSoundoffForm own End window (#3342)', () => {
     expect(container.querySelector('textarea[name="undertime_reason"]')).not.toBeNull()
   })
 })
+
+describe('EditGuardSoundoffForm admin correction reason (#3342)', () => {
+  // Catches: an admin changing an End with nowhere to say why (the database refuses a material End change with no reason, and a made-up code is a false audit entry).
+  it('admin mode shows the reason select only once an End change is made', () => {
+    const { container } = render(<EditGuardSoundoffForm {...base} canEditType />)
+    expect(container.querySelector('select[name="edit_reason_code"]')).toBeNull()
+    fireEvent.change(container.querySelector('input[name="hours_rendered"]') as HTMLInputElement, { target: { value: '9' } })
+    const select = container.querySelector('select[name="edit_reason_code"]') as HTMLSelectElement
+    expect(select).not.toBeNull()
+    expect(select.required).toBe(true)
+    expect(container.querySelector('textarea[name="edit_reason_detail"]')).not.toBeNull()
+    fireEvent.change(container.querySelector('input[name="hours_rendered"]') as HTMLInputElement, { target: { value: '8' } })
+    expect(container.querySelector('select[name="edit_reason_code"]')).toBeNull()
+  })
+  it('a Start edit in admin mode (no End involved) asks for no reason', () => {
+    const { container } = render(<EditGuardSoundoffForm {...base} initialType="start" initialHours={null} canEditType />)
+    fireEvent.click(container.querySelector('input[name="shift"][value="NS"]') as HTMLInputElement)
+    expect(container.querySelector('select[name="edit_reason_code"]')).toBeNull()
+  })
+})

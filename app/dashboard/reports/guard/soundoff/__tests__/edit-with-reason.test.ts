@@ -267,6 +267,26 @@ describe('editGuardSoundoffWithReason — hours of an End', () => {
 })
 
 describe('editGuardSoundoffWithReason — deny', () => {
+  // #3342. Catches: the database's own-record / pending-report answers surfacing as "Could not save the edit" or raw text instead of their own sentence.
+  it.each([
+    ['own_record_locked', "You can't change your own End of Duty. Ask another SA or admin."],
+    ['end_report_pending', "Review the guard's pending report first, then correct the hours."],
+  ])('the database status %s returns its fixed copy', async (status, copy) => {
+    setup(ROW)
+    const rpc = adminFake.client.rpc
+    adminFake.client.rpc = async (fn: string, args?: unknown) => (fn === 'edit_guard_soundoff_locked' ? { data: { status }, error: null } : rpc(fn, args))
+    expect(await editLoaded(INPUT, '/p')).toEqual({ error: copy })
+    expect(adminUpdates()).toHaveLength(0)
+  })
+  // Catches: a hours correction landing on an End whose report is still pending (the report would then judge figures that no longer exist), or on the staff member's own End.
+  it('the app-side belt refuses a pending-report End and an own-record End before the RPC', async () => {
+    setup(ROW)
+    adminFake = fakeSupabase({ tables: { employees: { select: { data: [], error: null } }, duty_extensions: { select: { data: [{ review_status: 'pending' }], error: null } }, undertime_reports: { select: { data: [], error: null } }, guard_soundoffs: { select: [{ data: ROW, error: null }, { data: [{ id: 'so-1', type: 'end', submitted_at: ROW.submitted_at, detachment_id: 'd1' }], error: null }] } } })
+    expect(await editLoaded(INPUT, '/p')).toEqual({ error: "Review the guard's pending report first, then correct the hours." })
+    setup(ROW, { ownEmployeeIds: ['g1'] })
+    expect(await editLoaded(INPUT, '/p')).toEqual({ error: "You can't change your own End of Duty. Ask another SA or admin." })
+    expect(adminFake.rpcCalls.filter((c) => c.fn === 'edit_guard_soundoff_locked')).toHaveLength(0)
+  })
   it('refuses a row outside the SA scope, writing nothing', async () => {
     getOwnSiteDetachmentIds.mockResolvedValue(['other'])
     setup(ROW)

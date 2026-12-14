@@ -10,11 +10,12 @@ import {
   soleConfiguredShift,
   type ShiftKey,
 } from '@/lib/soundoff/configured-shifts'
-import { TAP_ALWAYS, TAP_SELECT_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { MIN_SOUNDOFF_HOURS, MAX_SOUNDOFF_HOURS, MAX_CORRECTION_HOURS } from '@/lib/soundoff/hours-range'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { PhtTime } from '@/components/datetime/PhtTime'
 import { classifyDivergence, prescribedForPick } from '@/lib/soundoff/prescribed'
+import EndReportFields from '@/components/reports/EndReportFields'
 
 const TYPES = [
   { value: 'start',   label: 'Start of Duty' },
@@ -104,6 +105,7 @@ export default function EditGuardSoundoffForm({
   const [type, setType] = useState(initialType)
   const [shift, setShift] = useState(initialShift)
   const [hours, setHours] = useState(initialHours != null ? String(initialHours) : '')
+  const [endReason, setEndReason] = useState('')
   // Tracked so the shift radios can show the picked store's duty windows and
   // warn when the shift being saved isn't one the store posts. Unlike the new-
   // sound-off form this never auto-selects: an edit already has a shift, and
@@ -278,30 +280,12 @@ export default function EditGuardSoundoffForm({
           />
         </div>
       )}
-      {divergence !== 'none' && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 space-y-2">
-          <p className="text-sm font-medium text-amber-900">
-            {divergence === 'extension' ? 'These hours are over the prescribed hours: a duty extension report is needed.' : 'These hours are under the prescribed hours: an undertime report is needed.'}
-          </p>
-          <label className="block text-sm text-foreground">
-            Reason <span className="text-red-500">*</span>
-            <textarea
-              name={divergence === 'extension' ? 'extension_reason' : 'undertime_reason'}
-              required
-              maxLength={1000}
-              rows={3}
-              className={inputCls}
-            />
-          </label>
-          <label className="block text-sm text-foreground">
-            Did your relief arrive?
-            <select name={divergence === 'extension' ? 'relief_arrived' : 'undertime_relief_arrived'} defaultValue="no" className={`w-full border border rounded-lg px-3 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_SELECT_ALWAYS}`}>
-              <option value="yes">Yes</option>
-              <option value="no">No</option>
-            </select>
-          </label>
-        </div>
-      )}
+      <EndReportFields
+        kind={divergence}
+        prescribedHours={prescribedForPick(selectedDetachment, shift as ShiftKey | '')}
+        reason={endReason}
+        onReasonChange={setEndReason}
+      />
       </fieldset>
 
       {state?.error && (

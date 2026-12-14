@@ -390,6 +390,17 @@ export function setKey(ids: string[]) {
     expect(blankCommentsAndStrings(src)).toContain('r.join(')
   })
 
+  it('an escaper name inside a regex literal does not exempt a raw CSV export', () => {
+    // Catches: `!/escapeCsvCell/.test(v)` counting as a call to the shared escaper, so
+    // the hand-rolled `.join(',')` in the same function is accepted unescaped.
+    const src = `const T = 'text/csv'\nexport function row(cells: string[]) { return cells.filter(v => !/escapeCsvCell/.test(v)).join(',') }\n`
+    expect(rules('app/x/route.ts', src)).toEqual(['B'])
+    expect(blankCommentsAndStrings(src)).toContain('.join(')
+    // Control: a real call still exempts the unit.
+    const real = `const T = 'text/csv'\nexport function row(cells: string[]) { return cells.map(v => escapeCsvCell(v)).join(',') }\n`
+    expect(rules('app/x/route.ts', real)).toEqual([])
+  })
+
   it('a join(\',\') inside a comment is not a site; inside a string it is (fail closed)', () => {
     // Changed premise: liveness no longer depends on string scanning, so a join
     // quoted in a string literal now counts as a site (a false positive fixed with

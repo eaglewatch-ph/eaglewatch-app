@@ -9,6 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { TriangleAlert } from 'lucide-react'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -154,14 +156,14 @@ export default function ChangeRoleDialog({
           </DialogHeader>
 
           {options.length === 0 ? (
-            <p className="text-sm text-gray-500">This record cannot change role from here (office records are not supported).</p>
+            <p className="text-sm text-muted-foreground">This record cannot change role from here (office records are not supported).</p>
           ) : result ? (
             <div className="space-y-3 text-sm" role="status">
-              <p className="font-medium text-emerald-700">
+              <p className="font-medium text-success-fg">
                 {reclassifyDirectionLabel(result.direction)}: {RECLASSIFY_TYPE_LABEL[result.fromType as ReclassifiableType] ?? result.fromType}
                 {' → '}{RECLASSIFY_TYPE_LABEL[result.toType as ReclassifiableType] ?? result.toType}
               </p>
-              <ul className="list-disc pl-5 text-gray-700 space-y-1">
+              <ul className="list-disc pl-5 text-foreground space-y-1">
                 <li>{slotsRemovedText(result.slotsRemoved.length)}</li>
                 {result.slotAdded && <li>Added to the new detachment as {result.slotAdded.position}.</li>}
                 {!result.loginAccessRequested && <li>Login access was left unchanged.</li>}
@@ -186,7 +188,7 @@ export default function ChangeRoleDialog({
                   id="change-role-target"
                   value={target ?? ''}
                   onChange={(e) => setTarget(e.target.value as ReclassifiableType)}
-                  className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-md px-2 text-base md:text-sm')}
+                  className={cn(TAP_SELECT_MD, 'w-full border border-input rounded-md px-2 text-base md:text-sm')}
                 >
                   {options.map((o) => (
                     <option key={o.type} value={o.type} disabled={!!o.disabledReason}>
@@ -195,7 +197,7 @@ export default function ChangeRoleDialog({
                   ))}
                 </select>
                 {options.filter((o) => o.disabledReason).map((o) => (
-                  <p key={o.type} className="text-xs text-gray-500">{o.label}: {o.disabledReason}</p>
+                  <p key={o.type} className="text-xs text-muted-foreground">{o.label}: {o.disabledReason}</p>
                 ))}
               </div>
 
@@ -204,13 +206,19 @@ export default function ChangeRoleDialog({
                 <Textarea id="change-role-reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
               </div>
 
-              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
-                {SLOT_REMOVAL_WARNING}
-                {assignments.length > 0 && <> {currentSlotsText(assignments)}</>}
-              </p>
+              {/* role="note": a standing warning, not a failure announcement (the error line below is the alert). */}
+              <Alert role="note" className="border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning-fg-strong">
+                <TriangleAlert aria-hidden="true" />
+                <AlertDescription className="text-xs text-warning-fg-strong">
+                  <p>
+                    {SLOT_REMOVAL_WARNING}
+                    {assignments.length > 0 && <> {currentSlotsText(assignments)}</>}
+                  </p>
+                </AlertDescription>
+              </Alert>
 
               {slotTarget && !canAddSlot && (
-                <p className="text-xs text-gray-500">
+                <p className="text-xs text-muted-foreground">
                   Adding to a detachment needs Clients edit access; use the detachment&apos;s Supervisors tab.
                 </p>
               )}
@@ -224,7 +232,7 @@ export default function ChangeRoleDialog({
                     placeholder="Search detachment by name…"
                   />
                   {detachmentId && (target === 'sa' ? (
-                    <p className="text-xs text-gray-500">Slot title: Security Assistant.</p>
+                    <p className="text-xs text-muted-foreground">Slot title: Security Assistant.</p>
                   ) : (
                     <div className="space-y-1">
                       <Label htmlFor="change-role-slot-title">Slot title</Label>
@@ -232,7 +240,7 @@ export default function ChangeRoleDialog({
                         id="change-role-slot-title"
                         value={slotTitle}
                         onChange={(e) => setSlotTitle(e.target.value)}
-                        className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-md px-2 text-base md:text-sm')}
+                        className={cn(TAP_SELECT_MD, 'w-full border border-input rounded-md px-2 text-base md:text-sm')}
                       >
                         {SUPERVISOR_SLOT_TITLES.map((t) => <option key={t} value={t}>{t}</option>)}
                       </select>
@@ -253,7 +261,7 @@ export default function ChangeRoleDialog({
                     />
                     <span>
                       Also update their login access
-                      <span className="block text-xs text-gray-500">
+                      <span className="block text-xs text-muted-foreground">
                         Sets the Guard / Supervisor / SA roles on: {accounts.map((a) => a.email).join(', ')}.
                         Admin accounts, deactivated accounts and accounts shared with another employee are left alone and reported.
                       </span>
@@ -261,10 +269,10 @@ export default function ChangeRoleDialog({
                   </label>
                 </div>
               ) : (
-                <p className="text-xs text-gray-500">No login account is linked, so there is no login access to update.</p>
+                <p className="text-xs text-muted-foreground">No login account is linked, so there is no login access to update.</p>
               )}
 
-              {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
+              {error && <p className="text-sm text-danger-fg" role="alert">{error}</p>}
 
               <DialogFooter>
                 <Button type="button" variant="outline" className={TAP_MD} onClick={() => close(false)}>Cancel</Button>

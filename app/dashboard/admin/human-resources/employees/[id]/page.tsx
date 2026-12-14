@@ -811,21 +811,27 @@ export default async function EmployeeProfilePage({
   } else if (isAccessibilityTab) {
     // Accessibility read-only profile block (PR4, mirrors the AWOL block above).
     const sbA: any = createAdminClient() // eslint-disable-line @typescript-eslint/no-explicit-any
-    const [{ data: emp }, { count }, addressHistory] = await Promise.all([
+    const [empRes, countRes, addressHistory] = await Promise.all([
       sbA.from('employees').select('user_id, linked_user_ids, guard_code').eq('id', id).maybeSingle(),
       sbA.from('accessibility_reports').select('id', { count: 'exact', head: true }).eq('employee_id', id),
       // the address-check log (no address, no note): behind the requireAdmin() gate at the top of this page
       loadAddressCheckHistory(sbA, id),
     ])
+    const emp = empRes.data
+    const count = countRes.count
+    // A failed read must not read as "Never confirmed · Overdue · 0 reports".
+    // A head-count reply with no count is unavailable too (as in lib/accessibility/loader.ts), never a confirmed zero.
+    let statusFailed = readFailed(empRes) || readFailed(countRes) || countRes.count == null
     const userIds = [emp?.user_id, ...(emp?.linked_user_ids ?? [])].filter(Boolean)
     let lastAt: string | null = null
     if (userIds.length) {
-      const { data: profs } = await sbA.from('profiles').select('last_accessibility_at').in('id', userIds)
-      lastAt = ((profs ?? []) as Array<{ last_accessibility_at: string | null }>)
+      const profsRes = await sbA.from('profiles').select('last_accessibility_at').in('id', userIds)
+      if (readFailed(profsRes)) statusFailed = true
+      lastAt = ((profsRes.data ?? []) as Array<{ last_accessibility_at: string | null }>)
         .map((p) => p.last_accessibility_at).filter(Boolean).sort().at(-1) ?? null
     }
     accessibilityPanel = (
-      <AccessibilityTab lastAt={lastAt} reportCount={count ?? 0} guardCode={emp?.guard_code ?? null} travel={travel} addressHistory={addressHistory} />
+      <AccessibilityTab lastAt={lastAt} reportCount={count ?? 0} guardCode={emp?.guard_code ?? null} travel={travel} addressHistory={addressHistory} statusFailed={statusFailed} />
     )
   } else if (isOffensesTab) {
     const [offenseRows, offensesAccess] = await Promise.all([
@@ -863,9 +869,10 @@ export default async function EmployeeProfilePage({
     isGuardEmployee
       ? listPriorEmployment(id).catch((e: unknown) => {
           // Additive card — a transient read failure must not take down the
-          // whole profile page. Degrade to an empty list.
+          // whole profile page. null = failed: the card says it couldn't load
+          // (an empty list would read as "No previous employment on file").
           console.error('[employee-profile] prior-employment read failed', e)
-          return [] as PriorEmploymentRow[]
+          return null
         })
       : Promise.resolve([] as PriorEmploymentRow[]),
     isGuardEmployee

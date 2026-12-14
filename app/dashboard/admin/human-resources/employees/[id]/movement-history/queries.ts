@@ -13,6 +13,7 @@
 import { createClient } from '@/lib/supabase/server'
 import type { TimelineEvent } from '@/components/admin/profile/EventTimeline'
 import type { SystemFiledRow } from '@/lib/movements/system-filed'
+import { readFailed } from '../read-status'
 
 export type MovementHistoryYear = {
   year: number
@@ -22,12 +23,14 @@ export type MovementHistoryYear = {
 export async function listMovementHistoryYears(guardId: string): Promise<MovementHistoryYear[]> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('guard_movement_reports')
     .select('effective_date')
     .eq('guard_id', guardId)
     .neq('review_status', 'cancelled')
-  if (error) throw error
+  // A network failure can come back with no error object: still a failed read, never an empty list.
+  if (readFailed(res)) throw res.error ?? new Error('movement-history read did not reach the server')
+  const data = res.data
   const counts = new Map<number, number>()
   for (const r of (data ?? []) as { effective_date: string }[]) {
     if (!r.effective_date) continue
@@ -51,7 +54,7 @@ export async function listMovementHistoryEvents(guardId: string, year: number): 
   const first = `${year}-01-01`
   const last  = `${year}-12-31`
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('guard_movement_reports')
     .select(`
       id,
@@ -69,7 +72,9 @@ export async function listMovementHistoryEvents(guardId: string, year: number): 
     .gte('effective_date', first)
     .lte('effective_date', last)
     .order('effective_date', { ascending: true })
-  if (error) throw error
+  // A network failure can come back with no error object: still a failed read, never an empty list.
+  if (readFailed(res)) throw res.error ?? new Error('movement-history read did not reach the server')
+  const data = res.data
   return (data ?? []).map((r: {
     id: string
     movement_type: string

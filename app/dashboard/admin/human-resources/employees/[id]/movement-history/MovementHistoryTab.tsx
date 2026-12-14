@@ -24,6 +24,8 @@ import { systemFiledBadgeCopy } from '@/lib/movements/system-filed-copy'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { Panel } from '@/components/ui/panel'
 
 const MONTHS = ['01','02','03','04','05','06','07','08','09','10','11','12']
 
@@ -37,10 +39,18 @@ function buildMonthRows(year: number) {
 type Props = { guardId: string; selectedYear: number; hrefForYear: (y: number) => string }
 
 export default async function MovementHistoryTab({ guardId, selectedYear, hrefForYear }: Props) {
-  const [years, events] = await Promise.all([
-    listMovementHistoryYears(guardId),
-    listMovementHistoryEvents(guardId, selectedYear),
-  ])
+  // A failed read shows an alert in the tab's place: thrown, it would replace the whole profile with the admin error page.
+  let years: Awaited<ReturnType<typeof listMovementHistoryYears>>
+  let events: Awaited<ReturnType<typeof listMovementHistoryEvents>>
+  try {
+    ;[years, events] = await Promise.all([
+      listMovementHistoryYears(guardId),
+      listMovementHistoryEvents(guardId, selectedYear),
+    ])
+  } catch (e) {
+    console.error('[employee-profile] movement-history read failed', e)
+    return <LoadFailedAlert what="the movement history" />
+  }
 
   const yearsList = years.length > 0 ? years.map((y) => y.year) : [selectedYear]
   const monthRows = buildMonthRows(selectedYear)
@@ -60,9 +70,9 @@ export default async function MovementHistoryTab({ guardId, selectedYear, hrefFo
 
   if (events.length === 0 && years.length === 0) {
     return (
-      <div className="bg-white rounded-lg border border-gray-200 p-6 text-sm text-gray-500">
+      <Panel className="p-6 text-sm text-muted-foreground">
         No movement history yet for this employee.
-      </div>
+      </Panel>
     )
   }
 
@@ -70,7 +80,7 @@ export default async function MovementHistoryTab({ guardId, selectedYear, hrefFo
     <div className="space-y-4">
       <YearTabStrip availableYears={yearsList} currentYear={selectedYear} hrefFor={hrefForYear} />
       <div>
-        <h3 className="text-sm font-medium text-gray-700 mb-2">Year heatmap</h3>
+        <h3 className="text-sm font-medium text-foreground mb-2">Year heatmap</h3>
         <CalendarGrid
           rowAxis="months"
           rows={monthRows}
@@ -80,21 +90,21 @@ export default async function MovementHistoryTab({ guardId, selectedYear, hrefFo
         />
       </div>
       <div>
-        <h3 className="text-sm font-medium text-gray-700 mb-2">Event timeline</h3>
+        <h3 className="text-sm font-medium text-foreground mb-2">Event timeline</h3>
         <EventTimeline year={selectedYear} events={events} />
       </div>
       {/* [X1] The dots above cannot carry a badge, so rows the system filed (roster import / auto-closed leave) are listed here. */}
       {events.some((e) => e.systemFiled && systemFiledBadgeCopy(e.systemFiled)) && (
         <div>
-          <h3 className="text-sm font-medium text-gray-700 mb-2">Filed automatically</h3>
+          <h3 className="text-sm font-medium text-foreground mb-2">Filed automatically</h3>
           <ul className="space-y-1">
             {events
               .filter((e) => e.systemFiled && systemFiledBadgeCopy(e.systemFiled))
               .map((e, i) => (
-                <li key={i} className="flex flex-wrap items-center gap-2 text-sm text-gray-700">
-                  <span className="font-mono text-gray-500 tabular-nums">{e.iso}</span>
+                <li key={i} className="flex flex-wrap items-center gap-2 text-sm text-foreground">
+                  <span className="font-mono text-muted-foreground tabular-nums">{e.iso}</span>
                   {e.href ? (
-                    <a href={e.href} className={cn('inline-flex items-center text-blue-600 hover:underline', TAP_MD)}>
+                    <a href={e.href} className={cn('inline-flex items-center text-link hover:underline', TAP_MD)}>
                       {MOVEMENT_LABEL[e.kind] ?? e.kind}
                     </a>
                   ) : (
@@ -108,15 +118,15 @@ export default async function MovementHistoryTab({ guardId, selectedYear, hrefFo
       )}
       {events.some((e) => e.kind === 'request_back_to_duty' && e.rbtd_is_discipline_case) && (
         <div>
-          <h3 className="text-sm font-medium text-gray-700 mb-2">Back-to-Duty events</h3>
+          <h3 className="text-sm font-medium text-foreground mb-2">Back-to-Duty events</h3>
           <ul className="space-y-1">
             {events
               .filter((e) => e.kind === 'request_back_to_duty')
               .map((e, i) => (
-                <li key={i} className="flex items-center gap-2 text-sm text-gray-700">
-                  <span className="font-mono text-gray-500 tabular-nums">{e.iso}</span>
+                <li key={i} className="flex items-center gap-2 text-sm text-foreground">
+                  <span className="font-mono text-muted-foreground tabular-nums">{e.iso}</span>
                   {e.href ? (
-                    <a href={e.href} className={cn('inline-flex items-center text-blue-600 hover:underline', TAP_MD)}>
+                    <a href={e.href} className={cn('inline-flex items-center text-link hover:underline', TAP_MD)}>
                       {MOVEMENT_LABEL['request_back_to_duty'] ?? 'Request Back to Duty'}
                     </a>
                   ) : (

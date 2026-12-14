@@ -20,11 +20,11 @@
 --     ('guard' | 'account_link' | 'other'), app_source_at, old_site_value, old_site_export_day, will_keep. Order (unique): guard name, guard code, employee id, field (contact, civil_status, address).
 --       contact      exactly as 20270217100200: the old site's first number is readable and differs (normalised) from a non-blank number on file; old_site_value = that first number; source = the
 --                    newer of the guard's own Accessibility report and the newest link confirmation that stored the number now on file; will_keep = that newest confirmation falls on or after the
---                    Manila midnight ending contact_since.
+--                    Manila midnight ending the day the NEXT sheet would date the number to (see "since" below).
 --       civil_status the old site's value is one the parser accepts (_old_site_civil_readable) and differs (_old_site_norm_civil) from a non-blank civil status on file (the import fills a blank
 --                    one itself, so a blank is not listed); old_site_value = the normalised (lower-case) value, the form the import stores and a write would store; source = 'guard' when the
 --                    guard's latest qualifying Accessibility report (the import's lateral: submitted_at, not submitted_at_repaired, by the guard's own account) carries the civil status now on file,
---                    else 'other' (a link confirmation never records civil status); will_keep = that report falls on or after the Manila midnight ending civil_status_since (the import's own rule:
+--                    else 'other' (a link confirmation never records civil status); will_keep = that report falls on or after the Manila midnight ending the day the next sheet would date the value to (the import's own rule:
 --                    civil status is protected by an Accessibility report alone).
 --       address      street and city are each compared on _old_site_norm_text, and only where the old site has a value (a blank old-site part observes nothing); one row when either part differs.
 --                    The import never writes street or city of an existing guard (not even a blank one), so a blank app address IS listed. app_value / old_site_value = "street, city" of each side
@@ -36,6 +36,10 @@
 --     the normalised old-site value ONLY when the guard is still listed and both values are still what the admin saw. Answer {ok, code}: ok | not_allowed | no_edit_right | not_found |
 --     not_listed | stale_app | stale_old (stale_old also when a newer run's row carries the civil status now on file). The caller writes the audit row.
 --   * accessibility_contact_use_old_site is unchanged.
+--
+-- "since" (both fields). The import dates a value by the NEWEST earlier run's saved set of seen values, whatever that run's status (an open or dead run counts). The forecast reads the same
+-- set for the snapshot's value: found, that day; not found (a newer run saw only other values, so the next sheet's value would be a change that re-dates it), no day and will_keep false.
+-- A guard with no saved set keeps the snapshot's own since.
 --
 -- ROLLBACK. DROP FUNCTION public.accessibility_civil_use_old_site(uuid, uuid, text, text); DROP FUNCTION public.accessibility_old_site_differences_list(uuid, integer, integer);
 -- DROP FUNCTION public._old_site_norm_text(text); then re-create accessibility_contact_differs_list from 20270217100200. No data to undo.
@@ -79,17 +83,34 @@ BEGIN
     SELECT e.id AS employee_id, e.full_name, e.guard_code, e.detachment_id, e.user_id, e.linked_user_ids,
            e.contact_number AS e_contact, e.civil_status AS e_civil, e.street AS e_street, e.city AS e_city,
            s.import_run_id AS run_id, s.contact_number AS o_contact, s.civil_status AS o_civil, s.street AS o_street, s.city AS o_city,
-           s.export_day, s.contact_since, s.civil_status_since
+           s.export_day,
+           -- the day the NEXT sheet would date the snapshot's value to, read as the importer reads it (20270124100500): the newest run's saved set of values with the day each was
+           -- first seen, WHATEVER that run's status (an open or dead run counts). The value in it: that day. Not in it: the sheet would show it as a change and re-date it to its own
+           -- day, so NULL here (will_keep false). No saved set at all: the snapshot's own since.
+           CASE WHEN pcs.contact_seen IS NULL THEN COALESCE(s.contact_since, s.export_day)
+                ELSE (pcs.contact_seen ->> public._old_site_norm_phone(s.contact_number))::date END AS contact_next_since,
+           CASE WHEN pvs.civil_seen IS NULL THEN COALESCE(s.civil_status_since, s.export_day)
+                ELSE (pvs.civil_seen ->> public._old_site_norm_civil(s.civil_status))::date END AS civil_next_since
       FROM public.old_site_guard_details s
       JOIN latest l ON l.run_id = s.import_run_id
       JOIN public.employees e ON e.id = s.employee_id
+      LEFT JOIN LATERAL (
+        SELECT x.contact_seen FROM public.old_site_guard_details x
+         WHERE x.employee_id = s.employee_id AND x.contact_seen <> '{}'::jsonb
+         ORDER BY x.import_run_id DESC LIMIT 1
+      ) pcs ON true
+      LEFT JOIN LATERAL (
+        SELECT x.civil_seen FROM public.old_site_guard_details x
+         WHERE x.employee_id = s.employee_id AND x.civil_seen <> '{}'::jsonb
+         ORDER BY x.import_run_id DESC LIMIT 1
+      ) pvs ON true
      WHERE NOT e.is_placeholder
   ),
   diff AS (
     -- contact number (20270217100200's rule)
     SELECT sn.employee_id, sn.full_name, sn.guard_code, sn.detachment_id, sn.user_id, sn.linked_user_ids, sn.e_contact, sn.e_civil, sn.e_street, sn.e_city, sn.export_day,
            'contact'::text AS fld, 1 AS ord, sn.e_contact AS app_val, btrim(split_part(sn.o_contact, ',', 1)) AS old_val,
-           COALESCE(sn.contact_since, sn.export_day) AS since
+           sn.contact_next_since AS since
       FROM snap sn
      WHERE public._old_site_phone_readable(sn.o_contact)
        AND public._old_site_norm_phone(sn.o_contact) !~ '^text:'
@@ -105,7 +126,7 @@ BEGIN
     -- civil status: the import fills a blank one itself, so only a non-blank one on file is listed
     SELECT sn.employee_id, sn.full_name, sn.guard_code, sn.detachment_id, sn.user_id, sn.linked_user_ids, sn.e_contact, sn.e_civil, sn.e_street, sn.e_city, sn.export_day,
            'civil_status'::text, 2, sn.e_civil, public._old_site_norm_civil(sn.o_civil),
-           COALESCE(sn.civil_status_since, sn.export_day)
+           sn.civil_next_since
       FROM snap sn
      WHERE public._old_site_civil_readable(sn.o_civil)
        AND NOT (sn.e_civil IS NULL OR sn.e_civil ~ '^[ \t\n\r\f\v\x1c-\x1f\x85   -     　]*$')

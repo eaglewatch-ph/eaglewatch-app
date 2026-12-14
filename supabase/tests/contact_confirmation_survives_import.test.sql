@@ -16,7 +16,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(98);
+select plan(102);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -283,6 +283,33 @@ select is((select old from pg_temp.fld(pg_temp.u(11)) where n = 'CCI-028' and fl
 select is((select src from pg_temp.fld(pg_temp.u(11)) where n = 'CCI-033' and fld = 'address'), 'guard', 'address: the address on file is the one a supervisor confirmed (compared normalised): source guard');
 select is((select src from pg_temp.fld(pg_temp.u(11)) where n = 'CCI-034' and fld = 'address'), 'other', 'address: an address HR set is not the guard''s confirmation: source other');
 select is((select max(total) from pg_temp.fld(pg_temp.u(11))) = (select count(*)::int from pg_temp.fld(pg_temp.u(11))), false, 'fields: total_count counts the whole list, not just the new fixtures');
+
+-- will_keep follows the importer's dating: the newest run's saved set, an open or dead run included (A on the finished sheet, B in a newer run, then A again would be a change that re-dates it).
+-- 40 / 42 have such a newer run; 41 / 43 are the same guards with no newer run (the forecast is unchanged: kept). Codes sit outside pg_temp.fld's range on purpose.
+create function pg_temp.keep(n int, p_fld text) returns boolean language sql as $f$
+  select l.will_keep from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) l where l.guard_code = pg_temp.code(n) and l.field = p_fld
+$f$;
+select pg_temp.mk5(40, 'single', '1 Test Street', 'Testville', null, '1 Test Street', 'Testville');
+select pg_temp.mk5(41, 'single', '1 Test Street', 'Testville', null, '1 Test Street', 'Testville');
+update public.employees set contact_number = '09000000140' where id in (pg_temp.eid(40), pg_temp.eid(41));
+update public.old_site_guard_details set contact_number = '09000000141', contact_seen = jsonb_build_object(public._old_site_norm_phone('09000000141'), '2026-01-05')
+ where import_run_id = (select id from t_run) and employee_id in (pg_temp.eid(40), pg_temp.eid(41));
+select pg_temp.rep(40, pg_temp.pht(pg_temp.d1(), interval '3 days'));   -- the guard confirmed 09000000140 after the day the old site's number was first seen
+select pg_temp.rep(41, pg_temp.pht(pg_temp.d1(), interval '3 days'));
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, export_day, contact_seen)
+values ((select id from t_run2), pg_temp.eid(40), '09000000142', pg_temp.d1() + 7, jsonb_build_object(public._old_site_norm_phone('09000000142'), '2026-01-12'));
+select pg_temp.mk5(42, 'married', '1 Test Street', 'Testville', 'single', '1 Test Street', 'Testville');
+select pg_temp.mk5(43, 'married', '1 Test Street', 'Testville', 'single', '1 Test Street', 'Testville');
+update public.old_site_guard_details set civil_seen = jsonb_build_object('single', '2026-01-05')
+ where import_run_id = (select id from t_run) and employee_id in (pg_temp.eid(42), pg_temp.eid(43));
+insert into public.accessibility_reports (employee_id, submitted_by, submitted_at, had_changes, contact_number, civil_status)
+select pg_temp.eid(g), pg_temp.u(1), pg_temp.pht(pg_temp.d1(), interval '3 days'), false, '09000000100', 'married' from unnest(array[42, 43]) g;
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, export_day, civil_seen)
+values ((select id from t_run2), pg_temp.eid(42), '09000000100', 'widowed', pg_temp.d1() + 7, jsonb_build_object('widowed', '2026-01-12'));
+select is(pg_temp.keep(41, 'contact'), true, 'will_keep: a guard confirmed after the old site''s number was first seen, no newer run: kept');
+select is(pg_temp.keep(40, 'contact'), false, 'will_keep (contact): a newer run saw another number, so the next sheet''s number would re-date it and overwrite the guard''s (catches: a forecast read from the finished run alone saying kept)');
+select is(pg_temp.keep(43, 'civil_status'), true, 'will_keep: the guard''s report after the first sighting, no newer run: kept');
+select is(pg_temp.keep(42, 'civil_status'), false, 'will_keep (civil status): a newer run saw another value, so the next sheet''s value would re-date it and overwrite the guard''s (catches: a forecast read from the finished run alone saying kept)');
 select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), 3, 0)) || ',' || (select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) where code = 'ok'),
           '3,' || (select max(total_count)::text from public.accessibility_old_site_differences_list(pg_temp.u(11), 3, 0)), 'fields: a cut page carries the size of the whole list across the three fields');
 select is((select count(*)::int from (select (guard_code || field) k, count(*) from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) group by 1 having count(*) > 1) d), 0, 'fields: never two rows for one guard and field');

@@ -768,6 +768,13 @@ export function f(a: string, raw: string) {
     // R2-B2: a comment or long gap between the name (or `]`) and `(` does not hide the call
     expect(rules('app/x/route.ts', h("cells['forEach'] /* note */ ((c, i, arr) => { arr[i] = raw })"))).toEqual(['B'])
     expect(rules('app/x/route.ts', h(`cells.forEach /* ${'long note '.repeat(6)}*/ ((c, i, arr) => { arr[i] = raw })`))).toEqual(['B'])
+    // R3-B1: a gap or `?.` before the push/unshift `(` must not drop the check of its arguments
+    const gap = `/* ${'long note '.repeat(6)}*/`
+    for (const m of ['push', 'unshift']) {
+      expect(rules('app/x/route.ts', h(`cells.${m} ${gap} (raw)`))).toEqual(['B'])
+      expect(rules('app/x/route.ts', h(`cells.${m}?.(raw)`))).toEqual(['B'])
+      expect(rules('app/x/route.ts', h(`cells.${m} ${gap} (escapeCsvCell(raw))`))).toEqual([])
+    }
     // R1-B2: an optional call, an optional receiver and a computed method name take the same callback check
     expect(rules('app/x/route.ts', h('cells.forEach?.((c, i, arr) => { arr[i] = raw })'))).toEqual(['B'])
     expect(rules('app/x/route.ts', h('cells?.forEach((c, i, arr) => { arr[i] = raw })'))).toEqual(['B'])

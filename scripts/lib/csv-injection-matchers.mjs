@@ -975,9 +975,10 @@ const ARRAY_ARG_ARITY = new Map([
 
 /**
  * Can the callback (first argument, range [s, e)) of a `method(` call receive the array
- * itself? Fail closed: only an inline arrow / `function` literal with a plain parameter
- * list shorter than the array position is safe. A named function, a rest or unparsable
- * parameter list, or a callback that declares the array parameter is not.
+ * itself? Fail closed: every `function` literal is uncontained (`arguments`, `this` and
+ * return types hide what it does with the array). Only a readable inline arrow whose plain
+ * parameter list is shorter than the array position qualifies; a named function, a rest or
+ * unparsable parameter list, or an arrow that declares the array parameter is uncontained.
  */
 function callbackSeesArray(b, s, e, method) {
   const arity = ARRAY_ARG_ARITY.get(method)
@@ -1003,6 +1004,14 @@ function callbackSeesArray(b, s, e, method) {
   return list.length >= arity || list.some(([ps]) => b.startsWith('...', skipWsFwd(b, ps)))
 }
 
+/** Position of the `(` of a call starting at `from` (`(` or `?.(`, after blanked comments and
+ *  whitespace, no length limit), or -1 when what follows is not a call. */
+function callAfter(b, from) {
+  let j = skipWsFwd(b, from)
+  if (b[j] === '?' && b[j + 1] === '.') j = skipWsFwd(b, j + 2)
+  return b[j] === '(' ? j : -1
+}
+
 /**
  * Is this use of the array binding `name` at `pos` one that keeps it inside the
  * analysis: a known read (`.join`, `.map`, `.length`, …), an index read, a spread,
@@ -1012,22 +1021,16 @@ function callbackSeesArray(b, s, e, method) {
  */
 function arrayUseIsContained(b, pos, name) {
   const a = skipWsFwd(b, pos + name.length)
-  // A `(` or `?.(` after the name, skipping blanked comments and whitespace: whatever follows is a call.
-  const callAt = (from) => {
-    let j = skipWsFwd(b, from)
-    if (b[j] === '?' && b[j + 1] === '.') j = skipWsFwd(b, j + 2)
-    return b[j] === '(' ? j : -1
-  }
   if (b[a] === '[') {
     // `cells['forEach'](cb)` / `cells[name]?.(cb)` calls a method by a computed name: its callback is unseen
     const close = matchFwd(b, a)
-    return close >= 0 && callAt(close + 1) < 0
+    return close >= 0 && callAfter(b, close + 1) < 0
   }
   const nameRe = /\??\.\s*([\w$]+)/y
   nameRe.lastIndex = a
   const m = nameRe.exec(b)
   if (m) {
-    const open = callAt(a + m[0].length)
+    const open = callAfter(b, a + m[0].length)
     if (ARRAY_ARG_ARITY.has(m[1]) && open >= 0 && READ_METHODS.has(m[1])) {
       // the callback may be handed the array itself (an alias whose writes are never analysed)
       const close = matchFwd(b, open)
@@ -1097,9 +1100,11 @@ function bindingEscaped(ctx, name, depth, mode) {
       // a write through the other name would never be seen here.
       if (!arrayUseIsContained(b, pos, name)) return false
       const a = skipWsFwd(b, pos + name.length)
-      const m = /^\??\.\s*(?:push|unshift)\s*\(/.exec(b.slice(a, a + 24))
-      if (!m) continue
-      const open = a + m[0].length - 1
+      const pushRe = /\??\.\s*(?:push|unshift)(?![\w$])/y
+      pushRe.lastIndex = a
+      const m = pushRe.exec(b)
+      const open = m ? callAfter(b, a + m[0].length) : -1
+      if (open < 0) continue
       const close = matchFwd(b, open)
       if (close < 0) return false
       if (!splitTop(b, open + 1, close).every(([s, e]) => elementSafe(ctx, s, e, depth + 1))) return false

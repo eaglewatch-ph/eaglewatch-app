@@ -300,7 +300,7 @@ select is(pg_temp.use_civil(pg_temp.u(11), 20, 'single', 'divorced'), 'stale_old
 select is(pg_temp.use_civil(pg_temp.u(11), 21, 'married', 'married'), 'not_listed', 'civil use (deny): equal after normalising: not listed');
 select is(pg_temp.use_civil(pg_temp.u(11), 22, '', 'married'), 'not_listed', 'civil use (deny): a blank civil status on file is the import''s to fill: not listed');
 select is(pg_temp.use_civil(pg_temp.u(11), 23, 'single', 'complicated'), 'not_listed', 'civil use (deny): an old-site value the parser does not accept is never written');
-select is(pg_temp.use_civil(pg_temp.u(11), 30, 'single', 'married'), 'not_listed', 'civil use (deny): a newer run already wrote the civil status on file: nothing to accept');
+select is(pg_temp.use_civil(pg_temp.u(11), 30, 'single', 'married'), 'stale_old', 'civil use (deny): a newer run already wrote the civil status on file: refused as stale (the contact write answers the same)');
 select is(pg_temp.use_civil(pg_temp.u(11), 24, 'single', 'single'), 'not_listed', 'civil use (deny): a guard with no old-site civil status is not listed');
 select is(pg_temp.use_civil(pg_temp.u(11), 29999, 'single', 'married'), 'not_found', 'civil use (deny): an unknown guard');
 select is(pg_temp.civil(20), 'single', 'civil use (deny): after every refusal the civil status on file is unchanged');

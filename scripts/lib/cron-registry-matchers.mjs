@@ -258,7 +258,7 @@ function wrapperConfigParam(span) {
  *  spread would not override (after the spread, or with no spread at all)? */
 function wrapperOverridesField(span, field, definers) {
   const { first, fields } = wrapperConfigParam(span)
-  const callRe = new RegExp(`\\b(?:${[...definers.keys()].map((d) => d.replace(/[$]/g, '\\$')).join('|')})\\s*\\(\\s*\\{`, 'g')
+  const callRe = new RegExp(`\\b(?:${[...definers.keys()].map((d) => d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\s*\\(\\s*\\{`, 'g')
   for (let m; (m = callRe.exec(span)); ) {
     const open = m.index + m[0].length - 1
     const close = matchingBrace(span, open)

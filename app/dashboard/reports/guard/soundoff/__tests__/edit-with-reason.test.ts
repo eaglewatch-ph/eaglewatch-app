@@ -137,12 +137,13 @@ describe('editGuardSoundoffWithReason — allow', () => {
 
   it('the submitter outside the SA scope is allowed', async () => {
     getOwnSiteDetachmentIds.mockResolvedValue([])
-    setup({ ...ROW, submitted_by: 'sa-1' })
+    // the row already holds the posted shift / hours: not a material End change, so the own-End window (#3342) does not apply
+    setup({ ...ROW, submitted_by: 'sa-1', shift: 'DS', hours_rendered: 8 })
     expect(await editLoaded(INPUT, '/p')).toEqual({ ok: true })
   })
 
   it('a NULL-detachment row is editable by its submitter, with no period lookup', async () => {
-    setup({ ...ROW, detachment_id: null, submitted_by: 'sa-1' })
+    setup({ ...ROW, detachment_id: null, submitted_by: 'sa-1', shift: 'DS', hours_rendered: 8 }) // not a material End change (#3342)
     expect(await editLoaded(INPUT, '/p')).toEqual({ ok: true })
     expect(periodLockState).not.toHaveBeenCalled()
   })
@@ -173,7 +174,8 @@ describe('editGuardSoundoffWithReason — allow', () => {
 describe('editGuardSoundoffWithReason — period lock covers the anchored date of an End', () => {
   // NS Start 18:00 on 09-30 (last day of a CLOSED period); End 06:00 on 10-01 (open).
   // The actor is the row's own reporter: these tests pin the LOCK model; a site-derived right would refuse an unreadable anchor first.
-  const CROSS_MIDNIGHT_END = { ...ROW, submitted_at: '2026-09-30T22:00:00Z', submitted_by: 'sa-1' }
+  // It already holds the posted shift / hours (not a material End change, so the own-End window of #3342 stays out of this lock-model block).
+  const CROSS_MIDNIGHT_END = { ...ROW, submitted_at: '2026-09-30T22:00:00Z', submitted_by: 'sa-1', shift: 'DS', hours_rendered: 8 }
   const closedOn = (d: string) => periodLockState.mockImplementation(async (_c: unknown, _d: string, date: string) => (date === d ? 'closed' : 'open'))
 
   it('refuses an End whose anchored date is closed although its own date is open', async () => {
@@ -253,7 +255,8 @@ describe('editGuardSoundoffWithReason — hours of an End', () => {
     expect(adminFake.rpcCalls.filter((c) => c.fn === 'edit_guard_soundoff_locked')).toHaveLength(0)
   })
   it('own-site staff caller editing an End on their OWN employee record: 24 still saves', async () => {
-    setup(ROW, { ownEmployeeIds: ['g1'] })
+    // the End already holds 24 h / DS, so the save is not a material End change (a material one on one's own record is own_record_locked, #3342)
+    setup({ ...ROW, shift: 'DS', hours_rendered: 24 }, { ownEmployeeIds: ['g1'] })
     expect(await editLoaded({ ...INPUT, hoursRendered: 24 }, '/p')).toEqual({ ok: true })
   })
   it('a Start ignores the hours it was sent', async () => {

@@ -95,7 +95,8 @@ describe('updateGuardSoundoff — admin tier without the legacy admin role', () 
     expect(res?.error).toBeUndefined()
     // checkOneStorePerDay reads through oneStoreReadClient(): the admin fake must have been asked, or the passing edit above proves nothing about it.
     // Its only table is guard_soundoffs (SA-filed rows live there too); sa_soundoffs / deployment_soundoffs are not part of that read.
-    const reads = adminSelects()
+    // (The End edit's app-side belt, #3342, also reads the caller's employees and the End's linked reports on the admin client: those are not this read.)
+    const reads = adminSelects().filter((c) => !['employees', 'duty_extensions', 'undertime_reports'].includes(c.table))
     expect(reads.length).toBeGreaterThan(0)
     expect([...new Set(reads.map((c) => c.table))]).toEqual(['guard_soundoffs'])
     expect(reads.some((c) => c.filters.some((flt) => flt[0] === 'eq' && flt[1] === 'guard_id' && flt[2] === 'g1'))).toBe(true)

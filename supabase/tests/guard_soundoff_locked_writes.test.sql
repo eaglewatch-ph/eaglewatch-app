@@ -467,7 +467,7 @@ insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, s
   (pg_temp.so(105), pg_temp.g(17), pg_temp.u(3), pg_temp.d(2), 'DS', 'start', '2026-03-25 08:00+08');
 alter table public.guard_soundoffs enable trigger guard_soundoffs_one_store_ins_trg;
 alter table public.guard_soundoffs enable trigger guard_soundoffs_one_store_upd_trg;
-select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(104), 'own-site', '{"hours_rendered":8}'), 'ok', 'own-site allow: an End edit with BOTH the End''s store and its anchoring Start''s store in scope (R2-B1)');
+select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(104), 'own-site', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'own-site allow: an End edit with BOTH the End''s store and its anchoring Start''s store in scope (R2-B1; #3342: an hours change of an End carries a reason, so this sends one)');
 delete from public.detachment_supervisors where employee_id = pg_temp.g(10) and detachment_id = pg_temp.d(1);
 select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(104), 'own-site', '{"hours_rendered":7}'), 'refused', 'own-site deny: the assignment to the ANCHORING Start''s store revoked after the judgment (the End''s own store still held) is refused (R2-B1)');
 -- R2-F1: a trash whose target store is still assigned but one JUDGED cell is at a store that no longer is
@@ -532,7 +532,7 @@ alter table public.guard_soundoffs enable trigger guard_soundoffs_one_store_upd_
 delete from public.detachment_supervisors where employee_id = pg_temp.g(10) and detachment_id = pg_temp.d(2);
 select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(118), 'own-site', '{"hours_rendered":8}'), 'refused', 'own-site deny, tied Starts outside the 31-day window: an actor missing ANY tied Start''s store (store 2) is refused, whichever tied row the app judged (R4-B1)');
 insert into public.detachment_supervisors (detachment_id, employee_id) values (pg_temp.d(2), pg_temp.g(10));
-select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(118), 'own-site', '{"hours_rendered":8}'), 'ok', 'own-site allow, tied Starts outside the 31-day window: an actor holding every tied Start''s store is not refused (R4-B1)');
+select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(118), 'own-site', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'own-site allow, tied Starts outside the 31-day window: an actor holding every tied Start''s store is not refused (R4-B1; #3342: carries a reason)');
 
 -- R1-B9 / R1-B2 fixtures
 insert into public.employees (id, employee_type, full_name, guard_code) values (pg_temp.g(31), 'guard', 'LW Guard 31', 'LW-31'), (pg_temp.g(32), 'guard', 'LW Guard 32', 'LW-32');
@@ -901,7 +901,7 @@ select is((select detachment_id from public.guard_soundoffs where id = pg_temp.s
 select is((select count(*)::int from public.guard_soundoff_one_store_pairs((select jsonb_agg(jsonb_build_object('id', id, 'type', type, 'submitted_at', submitted_at, 'detachment_id', detachment_id)) from public.guard_soundoffs where guard_id = pg_temp.g(169)))) , 1, 'merge: the legacy pair is still exactly one pair afterwards');
 -- T24 (#2497): the duplicates retag's real RPC call across Manila midnight answers EWS01 from the trigger, never conflict
 select pg_temp.ins(441, 70, 1, 'start', '2026-11-02 08:00+08'); select pg_temp.ins(442, 70, 1, 'start', '2026-11-02 20:00+08'); select pg_temp.ins(443, 70, 1, 'end', '2026-11-03 05:00+08'); select pg_temp.ins(444, 70, 2, 'day_off', '2026-11-03 09:00+08');
-select is(pg_temp.sqlstate_of(format('select pg_temp.edit(%L, %L, ''super-admin'', ''{"type":"end","hours_rendered":12}'')', pg_temp.u(8), pg_temp.so(5442))), 'EWS01', '#2497: retagging the later Monday Start as End answers EWS01 from the trigger on the first attempt');
+select is(pg_temp.sqlstate_of(format('select pg_temp.edit(%L, %L, ''super-admin'', ''{"type":"end","hours_rendered":12,"edit_reason_code":"duplicate_or_system_error"}'')', pg_temp.u(8), pg_temp.so(5442))), 'EWS01', '#2497: retagging the later Monday Start as End answers EWS01 from the trigger on the first attempt');
 select is((select type from public.guard_soundoffs where id = pg_temp.so(5442)), 'start', '#2497: the refused retag left the row a Start');
 
 -- #2695 / R1-B3 (20270111100400): the service-role edit RPC rechecks, on the employee row it locks by id (FOR SHARE), that an out-of-range hours patch does not land on an End of the ACTOR's own employee
@@ -1524,8 +1524,8 @@ create function pg_temp.editj(p_actor uuid, p_id uuid, p_right text, p_patch jso
 -- the own-report edit of guard k's End / the same edit by anybody
 create function pg_temp.oedit(k int, p_patch jsonb) returns text language sql as $$ select pg_temp.edit(pg_temp.u(60 + k), pg_temp.so(9900 + k), 'own-report', p_patch) $$;
 create function pg_temp.claim(k int, p_status text) returns void language sql as $$
-  insert into public.duty_extensions (guard_id, submitted_by, soundoff_id, work_date, prescribed_hours, actual_hours, extension_hours, review_status)
-  values (pg_temp.g(500 + k), pg_temp.u(60 + k), pg_temp.so(9900 + k), (select public.soundoff_work_date(pg_temp.g(500 + k), 'end', (select submitted_at from public.guard_soundoffs where id = pg_temp.so(9900 + k)))), 8, 12, 4, p_status) $$;
+  insert into public.duty_extensions (guard_id, submitted_by, detachment_id, soundoff_id, work_date, prescribed_hours, actual_hours, extension_hours, review_status)
+  values (pg_temp.g(500 + k), pg_temp.u(60 + k), (select detachment_id from public.guard_soundoffs where id = pg_temp.so(9900 + k)), pg_temp.so(9900 + k), (select public.soundoff_work_date(pg_temp.g(500 + k), 'end', (select submitted_at from public.guard_soundoffs where id = pg_temp.so(9900 + k)))), 8, 12, 4, p_status) $$;
 create function pg_temp.reports(k int) returns int language sql as $$
   select (select count(*) from public.duty_extensions where soundoff_id = pg_temp.so(9900 + k))::int + (select count(*) from public.undertime_reports where soundoff_id = pg_temp.so(9900 + k))::int $$;
 create function pg_temp.hrs(k int) returns numeric language sql as $$ select hours_rendered from public.guard_soundoffs where id = pg_temp.so(9900 + k) $$;

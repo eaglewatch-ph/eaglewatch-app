@@ -539,6 +539,13 @@ describe('readXlsxRows shownText: number formats resolved from styles.xml', () =
     expect(readXlsxRows(Buffer.from(workbookZip(sheet(1), '', cut)), limits).shownText(1, 0)).toBeNull()
   })
 
+  it('a <dxfs> numFmt outside <numFmts> never overwrites the real custom format, even when it comes before <cellXfs>', () => {
+    // Only a <numFmt> inside <numFmts> defines a format: without that gate this dxf's "General" replaces "00000" and 123 imports as "123".
+    const dxfs = '<dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="General"/></dxf></dxfs>'
+    const before = `<styleSheet xmlns="${SHEET_NS}">${ZEROS}${dxfs}<cellXfs count="2">${xf('0')}${xf('164')}</cellXfs></styleSheet>`
+    expect(readXlsxRows(Buffer.from(workbookZip(sheet(1), '', before)), limits).shownText(1, 0)).toBe('00123')
+  })
+
   it('a root that closes while <cellXfs> is still open is refused (null), and a later <dxfs> numFmt never overwrites the real custom format', () => {
     const dxfs = '<dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="General"/></dxf></dxfs>'
     const open = `<styleSheet xmlns="${SHEET_NS}">${ZEROS}<cellXfs count="2">${xf('0')}${xf('164')}${dxfs}</styleSheet>`

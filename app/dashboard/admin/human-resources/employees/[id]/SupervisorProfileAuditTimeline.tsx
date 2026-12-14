@@ -3,7 +3,7 @@ import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { readFailed } from './read-status'
 
-/** Newest edits shown; one more is read so a longer history can say so. */
+/** Newest records read (before the hide rule below); one more is read so a longer history can say so, without a count. */
 const SHOWN = 10
 
 const DETAILS = 'rounded-lg border bg-card'
@@ -91,12 +91,12 @@ export default async function SupervisorProfileAuditTimeline({ employeeId }: { e
   return (
     <details className={DETAILS}>
       <summary className={SUMMARY}>
-        Edit history <span className="font-normal text-muted-foreground">({visibleRows.length}{more ? '+' : ''})</span>
+        Edit history <span className="font-normal text-muted-foreground">({visibleRows.length})</span>
       </summary>
       <ul className="divide-y text-xs">
         {visibleRows.map((e) => {
-          // Unreadable emails are "Unknown user", never "system" (which says no person made the edit).
-          const actor = (e.changed_by && actorMap.get(e.changed_by)) || (e.changed_by && actorsFailed ? 'Unknown user' : 'system')
+          // "system" only for a null changed_by (no person made the edit); an actor whose email is unreadable is "Unknown user".
+          const actor = e.changed_by ? actorMap.get(e.changed_by) ?? 'Unknown user' : 'system'
           const fields = (e.changed_fields ?? [])
             .map((f) => FIELD_LABELS[f] ?? f)
             .join(', ')
@@ -113,7 +113,7 @@ export default async function SupervisorProfileAuditTimeline({ employeeId }: { e
           )
         })}
       </ul>
-      {more && <p className="border-t px-4 py-2 text-xs text-muted-foreground">Showing the latest {SHOWN} edits.</p>}
+      {more && <p className="border-t px-4 py-2 text-xs text-muted-foreground">Older edits may not be listed: only the most recent records are read.</p>}
     </details>
   )
 }

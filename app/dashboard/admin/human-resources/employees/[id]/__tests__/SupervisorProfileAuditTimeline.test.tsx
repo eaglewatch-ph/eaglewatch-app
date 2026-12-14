@@ -60,17 +60,41 @@ describe('supervisor profile edit history', () => {
     expect(screen.getByText('system')).toBeTruthy()
   })
 
-  // Catches: a long history cut at 10 with nothing saying so.
-  it('more than 10 edits show 10 and say so', async () => {
+  // Catches: a person's edit labelled "system" (no person made it) because their profile row is missing or has no email.
+  it('an editor with no profile row or no email is "Unknown user", not "system"', async () => {
+    h.byTable = {
+      supervisor_profile_audit: OK([row(1, 'u1'), row(2, 'u2'), row(3, null)]),
+      profiles: OK([{ id: 'u2', email: null }]),
+    }
+    await show()
+    expect(screen.getAllByText('Unknown user')).toHaveLength(2)
+    expect(screen.getAllByText('system')).toHaveLength(1)
+  })
+
+  // Catches: a long history cut with nothing saying so.
+  it('more than 10 edits show 10 and say older ones may be missing', async () => {
     h.byTable = { supervisor_profile_audit: OK(Array.from({ length: 11 }, (_, i) => row(i + 1))), profiles: OK([{ id: 'u1', email: 'editor@example.test' }]) }
     await show()
     expect(screen.getAllByText('editor@example.test')).toHaveLength(10)
-    expect(screen.getByText('Showing the latest 10 edits.')).toBeTruthy()
+    expect(screen.getByText(/Older edits may not be listed/)).toBeTruthy()
+  })
+
+  // Catches: the summary count / cap line stating a number of edits that is not what is on screen when hidden
+  // rows (allowance-only edits, creation rows) take part of the fetched window.
+  it('hidden rows in the window never make the count claim more than is shown', async () => {
+    const hidden = (n: number) => ({ ...row(n), changed_fields: ['allowance_current'] })
+    const rows = [hidden(1), hidden(2), ...Array.from({ length: 9 }, (_, i) => row(i + 3))]
+    h.byTable = { supervisor_profile_audit: OK(rows), profiles: OK([{ id: 'u1', email: 'editor@example.test' }]) }
+    await show()
+    expect(screen.getAllByText('editor@example.test')).toHaveLength(8)
+    expect(document.querySelector('summary')!.textContent).toContain('(8)')
+    expect(document.body.textContent).not.toMatch(/\b10 edits/)
+    expect(document.body.textContent).not.toContain('(8+)')
   })
 
   it('10 edits or fewer show no cap line', async () => {
     h.byTable = { supervisor_profile_audit: OK(Array.from({ length: 10 }, (_, i) => row(i + 1))), profiles: OK([{ id: 'u1', email: 'editor@example.test' }]) }
     await show()
-    expect(screen.queryByText(/Showing the latest/)).toBeNull()
+    expect(screen.queryByText(/Older edits may not be listed/)).toBeNull()
   })
 })

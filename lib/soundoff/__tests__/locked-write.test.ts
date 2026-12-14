@@ -229,7 +229,7 @@ describe('runGuardTrashPass', () => {
       rows, recheck: async () => false,
       trashOne: async (row) => ({ kind: 'refused', reason: reasons[Number(row.id.slice(1))] }),
     })
-    expect(pass.skippedBy).toEqual({ noRight: 1, otherSite: 1, locked: 1, notServed: 1, unknown: 2, gone: 1, busy: 1 })
+    expect(pass.skippedBy).toEqual({ noRight: 1, otherSite: 1, locked: 1, notServed: 1, unknown: 2, gone: 1, busy: 1, reportPending: 0 })
   })
 })
 

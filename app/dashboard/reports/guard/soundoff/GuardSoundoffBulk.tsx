@@ -101,6 +101,7 @@ export function SessionSelectCheckbox({ sessionKey, canEdit }: { sessionKey: str
 const SKIP_LABELS: Array<[string, string]> = [
   ['locked', 'period closed'], ['otherSite', 'other site'], ['notServed', 'store closed that day'],
   ['unknown', 'could not check'], ['busy', 'busy, try again'], ['gone', 'already in Trash'], ['noRight', 'no permission'],
+  ['reportPending', 'a pending report must be decided first'],
 ]
 function skipReasons(by: Record<string, number> | undefined): string {
   const parts = SKIP_LABELS.filter(([k]) => (by?.[k] ?? 0) > 0)

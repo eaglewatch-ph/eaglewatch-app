@@ -1666,32 +1666,32 @@ select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9981), 'admin', '{"type":"day_of
 create function pg_temp.later_end(k int, ago interval, hrs numeric) returns void language plpgsql as $$
 begin
   insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered)
-  values (pg_temp.so(9200 + k), pg_temp.g(500 + k), pg_temp.u(60 + k), pg_temp.d(30), 'DS', 'end', clock_timestamp() - ago, hrs);
+  values (pg_temp.so(9400 + k), pg_temp.g(500 + k), pg_temp.u(60 + k), pg_temp.d(30), 'DS', 'end', clock_timestamp() - ago, hrs);
   insert into public.duty_extensions (guard_id, submitted_by, detachment_id, soundoff_id, work_date, prescribed_hours, actual_hours, extension_hours, review_status)
-  values (pg_temp.g(500 + k), pg_temp.u(60 + k), pg_temp.d(30), pg_temp.so(9200 + k), (select (submitted_at at time zone 'Asia/Manila')::date from public.guard_soundoffs where id = pg_temp.so(9200 + k)), 8, 12, 4, 'pending');
+  values (pg_temp.g(500 + k), pg_temp.u(60 + k), pg_temp.d(30), pg_temp.so(9400 + k), (select (submitted_at at time zone 'Asia/Manila')::date from public.guard_soundoffs where id = pg_temp.so(9400 + k)), 8, 12, 4, 'pending');
 end $$;
 select pg_temp.mk(16, interval '20 minutes', 8);
 select pg_temp.later_end(16, interval '1 minute', 12);
 select pg_temp.mk(21, interval '20 minutes', 8);
 select pg_temp.later_end(21, interval '1 minute', 12);
 select pg_temp.mk(29, interval '20 minutes', 8);
-insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values (pg_temp.so(9300), pg_temp.g(529), pg_temp.u(89), pg_temp.d(30), 'DS', 'day_off', clock_timestamp() - interval '10 minutes');
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values (pg_temp.so(9430), pg_temp.g(529), pg_temp.u(89), pg_temp.d(30), 'DS', 'day_off', clock_timestamp() - interval '10 minutes');
 select pg_temp.later_end(29, interval '1 minute', 12);
 -- FAILS IF staff delete the End BEFORE an End with a pending report: that End would then close the earlier Start (soundoff_work_date) while its report keeps the old work date
 select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(9916), 'admin', '[]'::jsonb, '{}'), 'end_report_pending', 'deny (R1-B2): staff deleting an End while the End after it has a PENDING report is refused');
 select ok((select deleted_at is null from public.guard_soundoffs where id = pg_temp.so(9916)), 'deny (R1-B2): the earlier End is still live');
-update public.duty_extensions set review_status = 'approved' where soundoff_id = pg_temp.so(9216);
+update public.duty_extensions set review_status = 'approved' where soundoff_id = pg_temp.so(9416);
 select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(9916), 'admin', '[]'::jsonb, '{}'), 'ok', 'allow (R1-B2): ... once that report is decided the delete goes through');
 -- the same through the edit RPC: an End retyped re-anchors the End after it
 select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9921), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'end_report_pending', 'deny (R1-B2): staff retyping an End while the End after it has a PENDING report is refused');
 select ok((select type = 'end' from public.guard_soundoffs where id = pg_temp.so(9921)), 'deny (R1-B2): the retyped End is unchanged');
-update public.duty_extensions set review_status = 'approved' where soundoff_id = pg_temp.so(9221);
+update public.duty_extensions set review_status = 'approved' where soundoff_id = pg_temp.so(9421);
 select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9921), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (R1-B2): ... once that report is decided the retype goes through');
 -- a day-off made a Start is neither a material End change nor a Start retyped, yet the End after it now hangs on it
-select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9300), 'admin', '{"type":"start","edit_reason_code":"incorrect_soundoff_data"}'), 'end_report_pending', 'deny (R1-B2): staff turning a day-off into a Start while the End after it has a PENDING report is refused');
-select ok((select type = 'day_off' from public.guard_soundoffs where id = pg_temp.so(9300)), 'deny (R1-B2): the day-off is unchanged');
-update public.duty_extensions set review_status = 'approved' where soundoff_id = pg_temp.so(9229);
-select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9300), 'admin', '{"type":"start","edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (R1-B2): ... once that report is decided it goes through');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9430), 'admin', '{"type":"start","edit_reason_code":"incorrect_soundoff_data"}'), 'end_report_pending', 'deny (R1-B2): staff turning a day-off into a Start while the End after it has a PENDING report is refused');
+select ok((select type = 'day_off' from public.guard_soundoffs where id = pg_temp.so(9430)), 'deny (R1-B2): the day-off is unchanged');
+update public.duty_extensions set review_status = 'approved' where soundoff_id = pg_temp.so(9429);
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9430), 'admin', '{"type":"start","edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (R1-B2): ... once that report is decided it goes through');
 
 -- ---- trash ------------------------------------------------------------------------------------------------------------------------------
 -- FAILS IF a guard can still delete (and refile) their own End, which would restart the 30 minutes and dodge the lock

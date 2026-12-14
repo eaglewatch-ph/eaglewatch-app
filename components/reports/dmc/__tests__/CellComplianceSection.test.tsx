@@ -1,0 +1,40 @@
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { render, screen, cleanup, waitFor } from '@testing-library/react'
+
+const load = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/dmc/cell-compliance-action', () => ({ loadDtrCellCompliance: load }))
+vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: vi.fn() }))
+
+import CellComplianceSection from '../CellComplianceSection'
+
+const props = { surface: 'reports-sa' as const, detachmentId: 'det-1', guardId: 'g-1', date: '2026-10-05' }
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+describe('CellComplianceSection', () => {
+  it('a failed load shows the fixed retry text, never the action\'s own error text (h34)', async () => {
+    load.mockResolvedValue({ error: 'SECRET internal detail' })
+    render(<CellComplianceSection {...props} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Loading the store and compliance details failed')
+    expect(screen.queryByText(/SECRET/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('shows hours, manhours, violations, UIR link, and highlights the guard\'s own shift', async () => {
+    load.mockResolvedValue({
+      ok: true,
+      data: {
+        duty: { ds: { range: '7AM-7PM', hours: 12, count: 2 }, ns: { range: '7PM-7AM', hours: 12, count: 1 }, manhoursText: '2 DS × 12h + 1 NS × 12h = 36 manhours' },
+        ownShift: 'NS',
+        violations: [{ kind: 'late_start', text: 'Late by 20 min (started 7:20 PM, store start 7:00 PM)' }],
+        uir: { state: 'lacking', filed: 1, uirs: [{ id: 'u-1', ref: 'UIR-1', status: 'for_revision' }] },
+      },
+    })
+    render(<CellComplianceSection {...props} />)
+    await waitFor(() => expect(screen.getByText('2 DS × 12h + 1 NS × 12h = 36 manhours')).toBeInTheDocument())
+    expect(screen.getByText(/Late by 20 min/)).toBeInTheDocument()
+    expect(screen.getByText('NS').closest('li')).toHaveTextContent("guard's shift")
+    expect(screen.getByText('DS').closest('li')).not.toHaveTextContent("guard's shift")
+    expect(screen.getByRole('link', { name: 'UIR-1' })).toHaveAttribute('href', '/dashboard/reports/securityassistant/uir/u-1')
+    expect(screen.getByText(/UIR lacking: 1 of 2 filed/)).toBeInTheDocument()
+  })
+})

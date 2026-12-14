@@ -39,6 +39,8 @@ type EditTarget =
       entryId: string
       /** The post + store + status the dialog showed: Confirm is refused if the cell is no longer that. */
       detachmentId: string | null
+      /** The grid cell's guard (the DTR grid passes it; the compliance section needs it). */
+      guardId?: string
       storeId: string | null
       timeIn: string | null
       timeOut: string | null
@@ -251,7 +253,7 @@ export default function EditCellModal({
             </p>
           </div>
 
-          {complianceSurface && target.mode === 'edit' && (
+          {complianceSurface && target.mode === 'edit' && target.detachmentId && target.guardId && (
             <CellComplianceSection surface={complianceSurface} detachmentId={target.detachmentId} guardId={target.guardId} date={target.workDate} />
           )}
 

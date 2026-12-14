@@ -496,6 +496,39 @@ export const z = mk({ key: 'z', schedule: '0 * * * *' })`
     expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
   })
 
+  it('a wrapper that sets schedule to a non-literal after the spread is reported, not passed', () => {
+    // Catches: parseKeySchedule(wrapper).schedule being undefined for `schedule: HOURLY`, so
+    // no ambiguity is reported and the caller's literal is recorded while the registry runs HOURLY.
+    const src = `
+function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, schedule: HOURLY }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+  })
+
+  it('a wrapper that sets key to a constant after the spread is reported too', () => {
+    // Catches: the same blind spot on `key`, the field the MONITORED_CRONS membership check uses.
+    const src = `
+function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, key: SOME_CONST }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+  })
+
+  it('a wrapper that forwards the parameter\'s own field, or sets a field before the spread, is accepted', () => {
+    // Catches: over-reporting the plain forward `schedule: cfg.schedule`, and a wrapper
+    // default placed BEFORE the spread (the caller's value overrides it), as ambiguous.
+    const fwd = `
+function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, schedule: cfg.schedule }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(fwd).problems).toEqual([])
+    expect(parseCronCalls(fwd).entries).toEqual([{ constName: 'z', mode: 'heartbeat', key: 'job', schedule: '0 * * * *' }])
+    const before = `
+function mk(cfg: Input) { return defineHeartbeatCron({ schedule: HOURLY, ...cfg }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(before).problems).toEqual([])
+  })
+
   it('an alias of a wrapper that overrides the schedule is reported too', () => {
     // Catches: the conflict check reading only the alias's one-line span, so the
     // wrapper's own schedule behind `const alias = mk` is never compared.

@@ -173,6 +173,89 @@ function parseKeySchedule(body) {
   }
 }
 
+/** Split an object-literal body on its top-level commas (quote- and
+ *  bracket-aware). */
+function splitTopLevel(body) {
+  const parts = []
+  let depth = 0
+  let quote = null
+  let from = 0
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]
+    if (quote) {
+      if (c === '\\') i++
+      else if (c === quote) quote = null
+    } else if (c === '"' || c === "'" || c === '`') quote = c
+    else if ('{[('.includes(c)) depth++
+    else if ('}])'.includes(c)) depth--
+    else if (c === ',' && depth === 0) {
+      parts.push(body.slice(from, i))
+      from = i + 1
+    }
+  }
+  parts.push(body.slice(from))
+  return parts.map((p) => p.trim()).filter(Boolean)
+}
+
+/** Identifiers a wrapper's parameter list binds: plain names and the names inside
+ *  a destructuring pattern. Empty for a span with no parameter list. */
+function wrapperParamNames(span) {
+  const open = span.indexOf('(')
+  const arrow = /^(?:export\s+)?const\s+\w+\s*(?::[^=]+)?=\s*(?:async\s*)?(\w+)\s*=>/.exec(span)
+  if (arrow) return new Set([arrow[1]])
+  if (open === -1) return new Set()
+  let depth = 0
+  let close = -1
+  for (let i = open; i < span.length; i++) {
+    if (span[i] === '(') depth++
+    else if (span[i] === ')' && --depth === 0) { close = i; break }
+  }
+  if (close === -1) return new Set()
+  const names = new Set()
+  for (const param of splitTopLevel(span.slice(open + 1, close))) {
+    if (param.startsWith('{')) {
+      const inner = param.slice(1, matchingBrace(param, 0))
+      for (const f of splitTopLevel(inner)) {
+        const id = /^(?:(?:\w+)\s*:\s*)?(\w+)/.exec(f)
+        if (id) names.add(id[1])
+      }
+    } else {
+      const id = /^(\w+)/.exec(param)
+      if (id) names.add(id[1])
+    }
+  }
+  return names
+}
+
+/** Does this wrapper span's definer-call config set `field` itself, to anything
+ *  but a quoted literal (literal-vs-literal is compared separately) or a plain
+ *  forward of its own parameter's same-named field, in a position the caller's
+ *  spread would not override (after the spread, or with no spread at all)? */
+function wrapperOverridesField(span, field, definers) {
+  const params = wrapperParamNames(span)
+  const callRe = new RegExp(`\\b(?:${[...definers.keys()].map((d) => d.replace(/[$]/g, '\\$')).join('|')})\\s*\\(\\s*\\{`, 'g')
+  for (let m; (m = callRe.exec(span)); ) {
+    const open = m.index + m[0].length - 1
+    const close = matchingBrace(span, open)
+    if (close === -1) continue
+    const props = splitTopLevel(span.slice(open + 1, close))
+    const lastSpread = props.reduce((acc, p, i) => (p.startsWith('...') ? i : acc), -1)
+    for (let i = 0; i < props.length; i++) {
+      if (i < lastSpread) continue
+      const prop = props[i]
+      const kv = new RegExp(`^${field}\\s*:\\s*([\\s\\S]+)$`).exec(prop)
+      const value = kv ? kv[1].trim() : prop === field ? field : null
+      if (value === null) continue
+      if (/^'[^']+'$/.test(value)) continue
+      if (value === field && params.has(field)) continue
+      const fwd = new RegExp(`^(\\w+)\\??\\.${field}$`).exec(value)
+      if (fwd && params.has(fwd[1])) continue
+      return true
+    }
+  }
+  return false
+}
+
 /** Column-0 declaration/comment starts: the span of a top-level const runs
  *  from its own line to the next line matching this. */
 const TOP_LEVEL_START_RE = /^(?:export\s|const\s|let\s|var\s|function\s|async\s+function\s|type\s|interface\s|import\s|\/\*|\/\/)/
@@ -312,6 +395,13 @@ export function parseCronCalls(src) {
       const parsed = [body, ...spans].map(parseKeySchedule)
       const distinct = (field) => new Set(parsed.map((p) => p[field]).filter(Boolean)).size > 1
       if (distinct('key') || distinct('schedule')) {
+        problems.push(`registry.ts: key/schedule of const ${constName} differ between the call and wrapper ${definer} — ambiguous`)
+        continue
+      }
+      // A non-literal override (`schedule: HOURLY`) has no literal to compare, so the
+      // check above cannot see it: it is ambiguous whenever the caller also sets the field.
+      const overridden = ['key', 'schedule'].some((f) => parsed[0][f] && spans.some((sp) => wrapperOverridesField(sp, f, definers)))
+      if (overridden) {
         problems.push(`registry.ts: key/schedule of const ${constName} differ between the call and wrapper ${definer} — ambiguous`)
         continue
       }

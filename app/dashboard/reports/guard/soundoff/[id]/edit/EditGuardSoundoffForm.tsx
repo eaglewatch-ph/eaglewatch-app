@@ -13,6 +13,8 @@ import {
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { MIN_SOUNDOFF_HOURS, MAX_SOUNDOFF_HOURS, MAX_CORRECTION_HOURS } from '@/lib/soundoff/hours-range'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
+import { PhtTime } from '@/components/datetime/PhtTime'
+import { classifyDivergence, prescribedForPick } from '@/lib/soundoff/prescribed'
 
 const TYPES = [
   { value: 'start',   label: 'Start of Duty' },
@@ -47,6 +49,9 @@ interface Props {
     duty_ds_end?: string | null
     duty_ns_start?: string | null
     duty_ns_end?: string | null
+    /** #3342: the store's prescribed hours (only shipped while the own edit window is open: the extension / undertime question). */
+    prescribed_ds?: number | null
+    prescribed_ns?: number | null
   }[]
   auditHistory?: AuditEntry[]
   /** Admins can change any field including type. Guards (default) can only
@@ -59,6 +64,10 @@ interface Props {
    *  "View" link) but may not save it — updateGuardSoundoff admits only the
    *  admin tier and the submitter. The edit history stays visible. */
   readOnly?: boolean
+  /** #3342: ISO instant the guard's own 30-minute edit window closes (an own End inside the window only). */
+  windowEndsAt?: string | null
+  /** #3342: why this End can no longer be changed here (fixed sentence from the page); shown with the view-only note. */
+  lockNote?: string | null
 }
 
 /**
@@ -85,6 +94,8 @@ export default function EditGuardSoundoffForm({
   auditHistory = [],
   canEditType = false,
   readOnly = false,
+  windowEndsAt = null,
+  lockNote = null,
 }: Props) {
   const [state, formAction, isPending] = useActionState(updateGuardSoundoff, {})
   // The values the form LOADED, captured together with the draft below (R1-B8): a server refresh that hands this still-mounted form
@@ -105,6 +116,11 @@ export default function EditGuardSoundoffForm({
   const shiftIsUnposted = isUnpostedShift(selectedDetachment, shift as ShiftKey | '')
 
   const isDayOff = type === 'day_off'
+  // #3342: inside the own window, hours / shift / store that differ from what loaded ask the same extension / undertime question as at filing (the server re-judges and files the report)
+  const hoursNum = hours.trim() === '' ? NaN : Number(hours)
+  const changedEnd = type === 'end' && windowEndsAt !== null
+    && (shift !== loaded.shift || detachmentId !== loaded.detachmentId || hoursNum !== (loaded.hours ?? NaN))
+  const divergence = changedEnd ? classifyDivergence(hoursNum, prescribedForPick(selectedDetachment, shift as ShiftKey | '')) : 'none'
   // Page has no layout switch (single-column edit form) → TAP_ALWAYS.
   const inputCls = `w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_ALWAYS}`
 
@@ -118,7 +134,12 @@ export default function EditGuardSoundoffForm({
 
       {readOnly && (
         <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-4 py-3">
-          View only. Corrections to this sound-off are made from the DMC sound-off card's ✎ Edit by someone with edit access for this store, which records a reason.
+          {lockNote ?? "View only. Corrections to this sound-off are made from the DMC sound-off card's ✎ Edit by someone with edit access for this store, which records a reason."}
+        </p>
+      )}
+      {!readOnly && windowEndsAt && (
+        <p className="text-sm text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">
+          You can change this until <PhtTime value={windowEndsAt} />.
         </p>
       )}
 
@@ -255,6 +276,30 @@ export default function EditGuardSoundoffForm({
             inputMode="decimal"
             className={inputCls}
           />
+        </div>
+      )}
+      {divergence !== 'none' && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 space-y-2">
+          <p className="text-sm font-medium text-amber-900">
+            {divergence === 'extension' ? 'These hours are over the prescribed hours: a duty extension report is needed.' : 'These hours are under the prescribed hours: an undertime report is needed.'}
+          </p>
+          <label className="block text-sm text-gray-700">
+            Reason <span className="text-red-500">*</span>
+            <textarea
+              name={divergence === 'extension' ? 'extension_reason' : 'undertime_reason'}
+              required
+              maxLength={1000}
+              rows={3}
+              className={inputCls}
+            />
+          </label>
+          <label className="block text-sm text-gray-700">
+            Did your relief arrive?
+            <select name={divergence === 'extension' ? 'relief_arrived' : 'undertime_relief_arrived'} defaultValue="no" className={inputCls}>
+              <option value="yes">Yes</option>
+              <option value="no">No</option>
+            </select>
+          </label>
         </div>
       )}
       </fieldset>

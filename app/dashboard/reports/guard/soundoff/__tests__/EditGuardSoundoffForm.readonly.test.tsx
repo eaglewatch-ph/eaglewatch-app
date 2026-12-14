@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 
 vi.mock('../actions', () => ({ updateGuardSoundoff: vi.fn() }))
 
@@ -72,5 +72,30 @@ describe('EditGuardSoundoffForm view-only mode (supervisor following the DMC "Vi
     expect(val('expected_shift')).toBe('DS')
     expect(val('expected_type')).toBe('end')
     expect(val('expected_detachment_id')).toBe('det-1')
+  })
+})
+
+describe('EditGuardSoundoffForm own End window (#3342)', () => {
+  const withPrescribed = { ...base, detachments: [{ id: 'det-1', name: 'Store One', prescribed_ds: 8, prescribed_ns: 8 }] }
+
+  // Catches: a locked End still offering Save, or the SA line going missing (the guard would not know what to do).
+  it('a locked End is view-only with the fixed SA sentence and no Save', () => {
+    const { container } = render(<EditGuardSoundoffForm {...withPrescribed} readOnly lockNote="This End of Duty is locked. Ask your SA to correct it." />)
+    expect(screen.getByText('This End of Duty is locked. Ask your SA to correct it.')).toBeInTheDocument()
+    expect(container.querySelector('button[type="submit"]')).toBeNull()
+    expect(container.querySelector('fieldset')).toBeDisabled()
+  })
+
+  // Catches: a guard raising the hours inside the window with no extension question (the original hole), or the window not being shown.
+  it('an open window shows the until-time, and hours past the prescribed ask for a required reason', () => {
+    const { container } = render(<EditGuardSoundoffForm {...withPrescribed} windowEndsAt="2026-10-01T00:30:00.000Z" />)
+    expect(screen.getByText(/You can change this until/)).toBeInTheDocument()
+    expect(container.querySelector('textarea[name="extension_reason"]')).toBeNull()
+    fireEvent.change(container.querySelector('input[name="hours_rendered"]') as HTMLInputElement, { target: { value: '12' } })
+    const reason = container.querySelector('textarea[name="extension_reason"]') as HTMLTextAreaElement
+    expect(reason).not.toBeNull()
+    expect(reason.required).toBe(true)
+    fireEvent.change(container.querySelector('input[name="hours_rendered"]') as HTMLInputElement, { target: { value: '6' } })
+    expect(container.querySelector('textarea[name="undertime_reason"]')).not.toBeNull()
   })
 })

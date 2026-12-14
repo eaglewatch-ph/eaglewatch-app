@@ -12,6 +12,19 @@ import { isAdminRole } from '@/lib/roles'
 import { guardSoundoffEditAccess } from '@/lib/soundoff/edit-access'
 import { actionWriteDeps, directWriteRight, isStaffRoles, soundoffWriteRight } from '@/lib/soundoff/staff-write-access'
 import { UUID_RE } from '@/lib/uuid'
+import { loadOwnEmployeeIds } from '@/lib/sa-payroll/own-employees'
+import { endEditAccess, endEditWindowEnd, type EndEditStatus } from '@/lib/soundoff/end-edit-window'
+import { getPrescribedHoursMatrix } from '@/lib/soundoff/prescribed-matrix-cache'
+import { getRequestNow } from '@/lib/datetime/request-now'
+import { phtDateOf } from '@/lib/datetime/pht'
+
+// #3342: the fixed sentence shown when an End can no longer be changed from this form
+const END_LOCK_NOTES: Partial<Record<EndEditStatus, string>> = {
+  own_record_locked: "You can't change your own End of Duty. Ask another SA or admin.",
+  end_locked: 'This End of Duty is locked. Ask your SA to correct it.',
+  end_report_linked: 'This End of Duty already has a report. Ask your SA.',
+  end_report_pending: "Review the guard's pending report first, then correct the hours.",
+}
 
 export const metadata = { title: 'Edit Sound-off' }
 
@@ -147,6 +160,49 @@ export default async function EditGuardSoundoffPage({
     editorName: a.last_edited_by ? editorNames[a.last_edited_by] ?? null : null,
   }))
 
+  // #3342: an End's lock state, from fresh service-role reads (the database re-judges on save). An unreadable answer fails closed.
+  let endLock: EndEditStatus | null = null
+  let windowEndsAt: string | null = null
+  let formDetachments: (typeof detachments[number] & { prescribed_ds?: number | null; prescribed_ns?: number | null })[] = detachments
+  if (record.type === 'end' && canSave && direct) {
+    if (!hasAdminClient()) {
+      endLock = 'end_locked'
+    } else {
+      const admin = createAdminClient()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const adminAny = admin as any
+      const [own, ext, und] = await Promise.all([
+        loadOwnEmployeeIds(admin, user.id),
+        adminAny.from('duty_extensions').select('review_status').eq('soundoff_id', id),
+        adminAny.from('undertime_reports').select('review_status').eq('soundoff_id', id),
+      ])
+      if (!own.ok || ext.error || und.error) {
+        endLock = 'end_locked'
+      } else {
+        const statuses = [...(ext.data ?? []), ...(und.data ?? [])].map((r: { review_status: string }) => r.review_status)
+        const linkedReports = statuses.some((st: string) => st === 'pending') ? 'pending' : statuses.length > 0 ? 'decided' : 'none'
+        const submittedAtMs = Date.parse(record.submitted_at)
+        const access = endEditAccess({
+          right: direct, material: true, ownsRecord: own.ids.has(record.guard_id), submittedAtMs, nowMs: getRequestNow(),
+          linkedReports, storeId: 'any-store', hasReason: true,
+        })
+        endLock = access === 'ok' ? null : access
+        if (endLock === null && direct === 'own-report') {
+          windowEndsAt = new Date(endEditWindowEnd(submittedAtMs)).toISOString()
+          const matrix = await getPrescribedHoursMatrix(adminAny, phtDateOf(record.submitted_at))
+          const byDet = new Map<string, { DS: number | null; NS: number | null }>()
+          for (const r of matrix) {
+            const cur = byDet.get(r.detachment_id) ?? { DS: null, NS: null }
+            if (r.shift === 'DS') cur.DS = Number(r.hours)
+            else if (r.shift === 'NS') cur.NS = Number(r.hours)
+            byDet.set(r.detachment_id, cur)
+          }
+          formDetachments = detachments.map((d) => ({ ...d, prescribed_ds: byDet.get(d.id)?.DS ?? null, prescribed_ns: byDet.get(d.id)?.NS ?? null }))
+        }
+      }
+    }
+  }
+
   const recordDetachment = detachments.find((d) => d.id === record.detachment_id)
   const breadcrumbLabel = recordDetachment
     ? `${recordDetachment.name} · ${new Date(record.submitted_at).toLocaleDateString('en-PH', { dateStyle: 'medium', timeZone: 'Asia/Manila' })}`
@@ -195,10 +251,12 @@ export default async function EditGuardSoundoffPage({
         submittedAt={record.submitted_at}
         updatedAt={record.updated_at}
         guardName={record.employees?.full_name ?? null}
-        detachments={detachments}
+        detachments={formDetachments}
         auditHistory={auditHistory}
         canEditType={isAdminRole(roles)}
-        readOnly={!canSave}
+        readOnly={!canSave || endLock !== null}
+        windowEndsAt={windowEndsAt}
+        lockNote={endLock ? END_LOCK_NOTES[endLock] ?? null : null}
       />
       )}
     </div>

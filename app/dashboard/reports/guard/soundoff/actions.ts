@@ -841,7 +841,7 @@ export async function updateGuardSoundoff(
 
   // One full judgment from fresh reads: the row, the right, the served / neighbour / one-store / period checks on ONE snapshot of the
   // guard's start/end rows, then the locked write. A `conflict` (the guard's rows changed under the judgment) judges again, once.
-  const attempt = async (): Promise<{ status: 'ok' | 'conflict' | 'error'; error?: string; report?: 'filed' | 'none' }> => {
+  const attempt = async (): Promise<{ status: 'ok' | 'conflict' | 'error'; error?: string; report?: 'filed' | 'none'; changed?: string[] }> => {
     const { data: record } = await supabase
       .from('guard_soundoffs')
       .select('id, submitted_by, filed_on_behalf, type, guard_id, detachment_id, submitted_at, shift, hours_rendered')
@@ -994,6 +994,13 @@ export async function updateGuardSoundoff(
         endReport = { reason: parsed.reason ?? '', relief: parsed.relief ?? 'no' }
       }
     }
+    // The field names this save really changed (the audit event records those, never the values).
+    const changed = [
+      ...(isAdmin && type !== record.type ? ['type'] : []),
+      ...(shift !== record.shift ? ['shift'] : []),
+      ...(detachmentId !== record.detachment_id ? ['detachment_id'] : []),
+      ...(round2(hoursRendered) !== round2(record.hours_rendered === null ? null : Number(record.hours_rendered)) ? ['hours_rendered'] : []),
+    ]
     const patch: Record<string, unknown> = {
       shift,
       detachment_id: detachmentId,
@@ -1009,7 +1016,7 @@ export async function updateGuardSoundoff(
       cells: cells?.cells ?? [], dates: cells?.dates ?? [], unconfirmDate: null, loaded,
     })
     switch (res.status) {
-      case 'ok': return { status: 'ok', report: res.report }
+      case 'ok': return { status: 'ok', report: res.report, changed }
       case 'conflict': return { status: 'conflict' }
       case 'busy': return { status: 'error', error: LOCKED_WRITE_BUSY }
       case 'period_closed': return { status: 'error', error: periodLockMessage('closed')! }
@@ -1038,7 +1045,7 @@ export async function updateGuardSoundoff(
     action: AUDIT_ACTIONS.soundoff.edit,
     resourceType: 'guard_soundoffs',
     resourceId: id,
-    metadata: { changed: ['type', 'shift', 'detachment_id', 'hours_rendered'], report: result.report ?? 'none' },
+    metadata: { changed: result.changed ?? [], report: result.report ?? 'none' },
   }).catch(() => {})
 
   revalidatePath('/dashboard/reports/guard/soundoff')

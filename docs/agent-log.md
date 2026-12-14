@@ -97,3 +97,4 @@ full record.
 - 2026-12-14 · #158 · Scheduled-jobs check: catch a wrapper's hidden schedule override and a regex that hides a call · risk medium · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 1481 runs (469 high)
 - 2026-12-14 · #156 · Code checks: export safety and schedule clash checks catch two missed cases · risk medium · rounds 4 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1482 runs (469 high)
 - 2026-12-14 · #159 · Import test: a stray format can no longer silently strip leading zeros · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1485 runs (470 high)
+- 2026-12-14 · #155 · Spreadsheet export check: each export line must show its own safety step (#130, #131, #142) · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · blocked · Codex 7d: 1485 runs (470 high)

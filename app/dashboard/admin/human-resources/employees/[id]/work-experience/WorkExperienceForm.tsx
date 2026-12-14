@@ -5,11 +5,17 @@ import { useState, useTransition } from 'react'
 import { createWorkExperience } from './actions'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { actionFailureText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
-const inputCls = cn('mt-0.5 block w-full rounded border border-gray-300 px-2 py-1 text-base md:text-sm', TAP_MD)
-const labelCls = 'text-xs text-gray-600'
+const inputCls = cn('mt-0.5 block w-full rounded border border-input px-2 py-1 text-base md:text-sm', TAP_MD)
+const labelCls = 'text-xs text-muted-foreground'
 
 export default function WorkExperienceForm({ employeeId }: { employeeId: string }) {
+  const safeRefresh = useSafeRefresh()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
@@ -21,15 +27,31 @@ export default function WorkExperienceForm({ employeeId }: { employeeId: string 
         setSuccess(false)
         formData.set('employee_id', employeeId)
         startTransition(async () => {
-          const res = await createWorkExperience(formData)
-          if (res.ok) setSuccess(true)
-          else setError(res.error)
+          let res: Awaited<ReturnType<typeof createWorkExperience>>
+          try {
+            res = await createWorkExperience(formData)
+          } catch (e) {
+            addBreadcrumbLazy('action.rejected', 'work-experience-form:save')
+            // The call itself rejected (network drop, deploy, server crash). The save may have landed with only the reply lost, so re-read once.
+            setError(actionFailureText(e, 'Save failed — check your connection and try again.'))
+            // Inside the transition that locks the form: the lock holds until the probe decides.
+            if (!isSignedOutRejection(e)) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+            return
+          }
+          // The server answered. A returned error revalidated nothing, so it runs the refresh an earlier rejected save may still owe; an ok revalidated.
+          const refreshOwed = noteServerReached()
+          if (res.ok) {
+            setSuccess(true)
+            return
+          }
+          setError(res.error)
+          if (refreshOwed) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
         })
       }}
       encType="multipart/form-data"
-      className="rounded border border-gray-200 bg-white p-4 space-y-3"
+      className="rounded border border-border bg-card p-4 space-y-3"
     >
-      <h3 className="text-sm font-medium text-gray-700">Add work experience</h3>
+      <h3 className="text-sm font-medium text-foreground">Add work experience</h3>
 
       <div className="grid grid-cols-2 gap-3">
         <label className={labelCls}>Employer *<input name="employer_name" required className={inputCls} /></label>
@@ -43,7 +65,7 @@ export default function WorkExperienceForm({ employeeId }: { employeeId: string 
         <label className={labelCls}>End date (blank = current)<input type="date" name="end_date" className={inputCls} /></label>
       </div>
 
-      <label className={cn(TAP_MD, 'flex items-center gap-2 text-xs text-gray-600')}>
+      <label className={cn(TAP_MD, 'flex items-center gap-2 text-xs text-muted-foreground')}>
         {/* tap-ok: native checkbox — the wrapping <label> above is the 44px-tall row and forwards the tap */}
         <input type="checkbox" name="is_security_related" className="h-4 w-4" />
         Security-industry experience (counts toward total security tenure)
@@ -57,13 +79,12 @@ export default function WorkExperienceForm({ employeeId }: { employeeId: string 
         <input type="file" name="attachment" accept="application/pdf,image/jpeg,image/png,image/webp" className={cn('mt-0.5 block w-full text-sm', TAP_MD)} />
       </label>
 
-      {error && <p className="text-xs text-red-600">{error}</p>}
-      {success && <p className="text-xs text-green-700">Saved.</p>}
+      {error && <p className="text-xs text-danger-fg">{error}</p>}
+      {success && <p className="text-xs text-success-fg">Saved.</p>}
 
-      <button type="submit" disabled={pending}
-              className={cn('rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50', TAP_MD)}>
+      <Button type="submit" disabled={pending} className={TAP_MD}>
         {pending ? 'Saving…' : 'Save'}
-      </button>
+      </Button>
     </form>
   )
 }

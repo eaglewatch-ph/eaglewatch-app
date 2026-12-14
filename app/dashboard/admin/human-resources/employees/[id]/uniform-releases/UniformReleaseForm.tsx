@@ -5,17 +5,23 @@ import { useState, useTransition } from 'react'
 import { createUniformRelease } from './actions'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { actionFailureText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import OptionListCombobox from '@/components/managed-combobox/OptionListCombobox'
 import { useOptionList } from '@/components/managed-combobox/useOptionList'
 
-const fieldBase = 'mt-0.5 block w-full rounded border border-gray-300 px-2 py-1 text-base md:text-sm'
+const fieldBase = 'mt-0.5 block w-full rounded border border-input px-2 py-1 text-base md:text-sm'
 const inputCls = cn(fieldBase, TAP_MD)
 const selectCls = cn(fieldBase, TAP_SELECT_MD)
-const labelCls = 'text-xs text-gray-600'
+const labelCls = 'text-xs text-muted-foreground'
 
 const CATEGORIES = ['shirt', 'pants', 'cap', 'shoes', 'jacket', 'accessory', 'other']
 
 export default function UniformReleaseForm({ employeeId }: { employeeId: string }) {
+  const safeRefresh = useSafeRefresh()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   // An Item picker write (add / rename / merge / undo) in flight: Save waits, or the old item name is submitted.
@@ -29,14 +35,31 @@ export default function UniformReleaseForm({ employeeId }: { employeeId: string 
         setError(null); setSuccess(false)
         formData.set('employee_id', employeeId)
         startTransition(async () => {
-          const res = await createUniformRelease(formData)
-          if (res.ok) setSuccess(true); else setError(res.error)
+          let res: Awaited<ReturnType<typeof createUniformRelease>>
+          try {
+            res = await createUniformRelease(formData)
+          } catch (e) {
+            addBreadcrumbLazy('action.rejected', 'uniform-release-form:save')
+            // The call itself rejected (network drop, deploy, server crash). The save may have landed with only the reply lost, so re-read once.
+            setError(actionFailureText(e, 'Save failed — check your connection and try again.'))
+            // Inside the transition that locks the form: the lock holds until the probe decides.
+            if (!isSignedOutRejection(e)) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+            return
+          }
+          // The server answered. A returned error revalidated nothing, so it runs the refresh an earlier rejected save may still owe; an ok revalidated.
+          const refreshOwed = noteServerReached()
+          if (res.ok) {
+            setSuccess(true)
+            return
+          }
+          setError(res.error)
+          if (refreshOwed) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
         })
       }}
       encType="multipart/form-data"
-      className="rounded border border-gray-200 bg-white p-4 space-y-3"
+      className="rounded border border-border bg-card p-4 space-y-3"
     >
-      <h3 className="text-sm font-medium text-gray-700">Issue uniform item</h3>
+      <h3 className="text-sm font-medium text-foreground">Issue uniform item</h3>
 
       <div className="grid grid-cols-3 gap-3">
         <div>
@@ -83,13 +106,12 @@ export default function UniformReleaseForm({ employeeId }: { employeeId: string 
         <input type="file" name="attachment" accept="application/pdf,image/jpeg,image/png,image/webp" className={cn('mt-0.5 block w-full text-sm', TAP_MD)} />
       </label>
 
-      {error && <p className="text-xs text-red-600">{error}</p>}
-      {success && <p className="text-xs text-green-700">Saved.</p>}
+      {error && <p className="text-xs text-danger-fg">{error}</p>}
+      {success && <p className="text-xs text-success-fg">Saved.</p>}
 
-      <button type="submit" disabled={pending || itemBusy}
-              className={cn('rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50', TAP_MD)}>
+      <Button type="submit" disabled={pending || itemBusy} className={TAP_MD}>
         {pending ? 'Saving…' : 'Save'}
-      </button>
+      </Button>
     </form>
   )
 }

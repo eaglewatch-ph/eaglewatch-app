@@ -6,13 +6,19 @@ import { createAppraisal } from './actions'
 import { APPRAISAL_CRITERIA } from '@/lib/employee-profile/appraisals'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { actionFailureText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
-const inputBaseCls = 'mt-0.5 block w-full rounded border border-gray-300 px-2 py-1 text-base md:text-sm'
+const inputBaseCls = 'mt-0.5 block w-full rounded border border-input px-2 py-1 text-base md:text-sm'
 const inputCls = cn(inputBaseCls, TAP_MD)
 const selectCls = cn(inputBaseCls, TAP_SELECT_MD)
-const labelCls = 'text-xs text-gray-600'
+const labelCls = 'text-xs text-muted-foreground'
 
 export default function AppraisalForm({ employeeId }: { employeeId: string }) {
+  const safeRefresh = useSafeRefresh()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
@@ -23,14 +29,31 @@ export default function AppraisalForm({ employeeId }: { employeeId: string }) {
         setError(null); setSuccess(false)
         formData.set('employee_id', employeeId)
         startTransition(async () => {
-          const res = await createAppraisal(formData)
-          if (res.ok) setSuccess(true); else setError(res.error)
+          let res: Awaited<ReturnType<typeof createAppraisal>>
+          try {
+            res = await createAppraisal(formData)
+          } catch (e) {
+            addBreadcrumbLazy('action.rejected', 'appraisal-form:save')
+            // The call itself rejected (network drop, deploy, server crash). The save may have landed with only the reply lost, so re-read once.
+            setError(actionFailureText(e, 'Save failed — check your connection and try again.'))
+            // Inside the transition that locks the form: the lock holds until the probe decides.
+            if (!isSignedOutRejection(e)) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+            return
+          }
+          // The server answered. A returned error revalidated nothing, so it runs the refresh an earlier rejected save may still owe; an ok revalidated.
+          const refreshOwed = noteServerReached()
+          if (res.ok) {
+            setSuccess(true)
+            return
+          }
+          setError(res.error)
+          if (refreshOwed) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
         })
       }}
       encType="multipart/form-data"
-      className="rounded border border-gray-200 bg-white p-4 space-y-3"
+      className="rounded border border-border bg-card p-4 space-y-3"
     >
-      <h3 className="text-sm font-medium text-gray-700">Add appraisal</h3>
+      <h3 className="text-sm font-medium text-foreground">Add appraisal</h3>
 
       <div className="grid grid-cols-2 gap-3">
         <label className={labelCls}>Period start *<input type="date" name="period_start" required className={inputCls} /></label>
@@ -43,7 +66,7 @@ export default function AppraisalForm({ employeeId }: { employeeId: string }) {
       </div>
 
       <fieldset className="grid grid-cols-2 gap-2">
-        <legend className="text-xs text-gray-600 mb-1">Criteria (1–5)</legend>
+        <legend className="text-xs text-muted-foreground mb-1">Criteria (1–5)</legend>
         {APPRAISAL_CRITERIA.map((c) => (
           <label key={c} className={labelCls}>
             {c.charAt(0).toUpperCase() + c.slice(1)}
@@ -74,13 +97,12 @@ export default function AppraisalForm({ employeeId }: { employeeId: string }) {
         <input type="file" name="attachment" accept="application/pdf,image/jpeg,image/png,image/webp" className={cn('mt-0.5 block w-full text-sm', TAP_MD)} />
       </label>
 
-      {error && <p className="text-xs text-red-600">{error}</p>}
-      {success && <p className="text-xs text-green-700">Saved.</p>}
+      {error && <p className="text-xs text-danger-fg">{error}</p>}
+      {success && <p className="text-xs text-success-fg">Saved.</p>}
 
-      <button type="submit" disabled={pending}
-              className={cn('rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50', TAP_MD)}>
+      <Button type="submit" disabled={pending} className={TAP_MD}>
         {pending ? 'Saving…' : 'Save'}
-      </button>
+      </Button>
     </form>
   )
 }

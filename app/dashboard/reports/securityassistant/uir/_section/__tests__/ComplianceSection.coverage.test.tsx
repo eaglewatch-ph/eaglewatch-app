@@ -68,7 +68,7 @@ function findDashboard(node: any): any {
   }
   return null
 }
-const run = async (date = '2026-11-03', section = UIR_SECTIONS.mcdonalds) => findDashboard(await UirComplianceSection({
+const run = async (date: string | string[] = '2026-11-03', section = UIR_SECTIONS.mcdonalds) => findDashboard(await UirComplianceSection({
   searchParams: Promise.resolve({ date }), section, tabBar: null,
 })).props
 const vrow = (guard_id: string, store_id: string, detachment_id: string | null) =>
@@ -143,6 +143,13 @@ describe('UIR compliance board for a covering SA', () => {
     expect(m.orArgs).toHaveLength(1)
     expect(m.orArgs[0]).not.toContain('detachment_id.in.(det-cov')
     expect(props.rows.every((r: { view_only?: boolean }) => !r.view_only)).toBe(true)
+  })
+
+  it.each([['abc'], ['2026-13-40'], ['2026-02-30'], [['2026-11-03', '2026-11-02']]])('a malformed ?date= (%j) falls back to today instead of crashing the board for a non-admin', async (date) => {
+    const props = await run(date as string | string[])
+    // today is 2026-11-04 in this file's request clock; without the fallback addDaysPHT(<garbage>, 1) throws RangeError.
+    expect(m.windowBounds).toEqual([{ from: '2026-11-04', to: '2026-11-05' }])
+    expect(props.rows.length).toBeGreaterThan(0)
   })
 
   it('a failed coverage read degrades to the own board', async () => {

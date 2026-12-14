@@ -78,7 +78,8 @@ export function decodeCsv(buf: Buffer): string {
 // directory, refusing anything ambiguous, and inflates only the parts the reader can use, with Node's zlib under a hard
 // 20 MB output budget. readXlsx then reads the package rels, the workbook, its rels, ONE worksheet and the shared strings
 // that worksheet uses: each part decoded once (UTF-8 only) and scanned once, linearly, by XmlScanner (no regex on part
-// text, no recursion, no DTD). Comments, hyperlinks, merges, styles and drawings are never read.
+// text, no recursion, no DTD). Comments, hyperlinks, merges and drawings are never read; styles.xml is read only by readXlsxRows, for the
+// number format of the cells a caller asks about (readNumberFormats).
 const MAX_ZIP_ENTRIES = 2000
 const isZipMagic = (b: ArrayLike<number>): boolean => b[0] === 0x50 && b[1] === 0x4b && b[2] < 9 && b[3] < 9   // SheetJS readSync, case 0x50
 const isCfbMagic = (b: ArrayLike<number>): boolean => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0
@@ -385,7 +386,7 @@ const relsOf = (key: string): string => {
 }
 const hasType = (type: string | undefined, kind: string): boolean => type !== undefined && type.endsWith(`/${kind}`)
 
-type Workbook = { listed: number; sheets: { name: string; key: string }[]; sharedStrings: string; date1904: boolean }
+type Workbook = { listed: number; sheets: { name: string; key: string }[]; sharedStrings: string; styles: string; date1904: boolean }
 // The workbook (the package's officeDocument relationship, else xl/workbook.xml), its <sheet> list (capped), and the
 // worksheet part of each sheet. Only worksheet relationships whose part exists are kept: a chart or dialog sheet, an
 // external or missing target is not offered. The rels are scanned once and only the sheets' ids are remembered. The same
@@ -418,7 +419,7 @@ function openWorkbook(parts: Map<string, Buffer>): Workbook {
   }
   const dir = wbKey.slice(0, wbKey.lastIndexOf('/') + 1)
   const ids = new Set(entries.map((e) => e.id)), targets = new Map<string, string | null>()
-  let sharedStrings: string | null = null
+  let sharedStrings: string | null = null, styles: string | null = null
   const rels = partText(parts, relsOf(wbKey))
   if (rels !== undefined) {
     for (const sc = new XmlScanner(rels); sc.next();) {
@@ -426,6 +427,7 @@ function openWorkbook(parts: Map<string, Buffer>): Workbook {
       const type = sc.attr('Type'), id = sc.attr('Id'), target = sc.attr('Target')
       const internal = sc.attr('TargetMode') !== 'External' && target !== undefined
       if (sharedStrings === null && internal && hasType(type, 'sharedStrings')) sharedStrings = resolveTarget(dir, target)
+      else if (styles === null && internal && hasType(type, 'styles')) styles = resolveTarget(dir, target)
       else if (id !== undefined && ids.has(id) && !targets.has(id)) targets.set(id, internal && hasType(type, 'worksheet') ? resolveTarget(dir, target) : null)
     }
   }
@@ -433,7 +435,7 @@ function openWorkbook(parts: Map<string, Buffer>): Workbook {
     const key = targets.get(id)
     return key != null && parts.has(key) ? [{ name, key }] : []
   })
-  return { listed, sheets, sharedStrings: sharedStrings ?? `${dir}sharedstrings.xml`, date1904 }
+  return { listed, sheets, sharedStrings: sharedStrings ?? `${dir}sharedstrings.xml`, styles: styles ?? `${dir}styles.xml`, date1904 }
 }
 
 const MAX_ROW = 1_048_576
@@ -495,7 +497,7 @@ function readSheet(xml: string, limits: SheetLimits): { ws: XLSX.WorkSheet; shar
   let r0 = Infinity, r1 = -1, c0 = Infinity, c1 = -1   // every value cell seen
   let inData = false, row = -1, col = -1
   // The open <c>: position, type, cached value, formula, inline text.
-  let inCell = false, cr = 0, cc = 0, type = 'n', v: string | undefined, f = false, inline: string | undefined
+  let inCell = false, cr = 0, cc = 0, type = 'n', style = 0, v: string | undefined, f = false, inline: string | undefined
   let inIs = false, phonetic = 0, collecting = false, acc = '', over = false, cellOver = false   // over: acc passed the raw cap; cellOver: this cell's text is too long
   // Returns true once the row window is passed (stop reading).
   const finish = (): boolean => {
@@ -532,6 +534,9 @@ function readSheet(xml: string, limits: SheetLimits): { ws: XLSX.WorkSheet; shar
       cell = { t: 's', v: text }
     }
     if (f) cell.f = ''
+    // The style index (xf) of a number (0 included: a cell with no style uses the FIRST xf): readXlsxRows maps it to a number
+    // format when a caller asks for the text Excel showed.
+    if (cell.t === 'n' && hasValue) cell.s = style
     if (type !== 's' || !hasValue) shared.delete(key)
     ws[key] = cell
     return false
@@ -582,6 +587,7 @@ function readSheet(xml: string, limits: SheetLimits): { ws: XLSX.WorkSheet; shar
         cc = col = at.c
       }
       type = sc.attr('t') ?? 'n'
+      style = parsePositive(sc.attr('s') ?? '', 9) ?? 0
       v = inline = undefined
       f = inIs = cellOver = false
       phonetic = 0
@@ -674,8 +680,53 @@ function readSharedStrings(xml: string, wanted: Set<number>, last: number): Map<
 export type SheetLimits = { maxRows: number; maxColumns: number; maxCells: number }
 const DEFAULT_LIMITS: SheetLimits = { maxRows: MAX_SCAN_ROWS, maxColumns: MAX_COLUMNS, maxCells: MAX_SCAN_ROWS * MAX_COLUMNS }
 
+// Per cell style (xf index): the format CODE Excel showed the cell with, or null when it cannot be resolved from the file (an id
+// that is neither defined nor built in, an unparsable id, an over-long code).
+type NumberFormats = (string | null)[]
+const MAX_XFS = 64_000   // Excel's own limit on cell formats
+const MAX_FORMAT_CODE = 255   // Excel's own limit on one format code: a longer one is hostile, and SSF re-scans it per cell
+// The built-in formats (ECMA-376 ids), fixed here: SheetJS's own table is process-wide and every workbook it reads writes its custom
+// formats into it, so it can never tell a built-in id from one an earlier upload defined.
+const BUILT_IN_FORMATS: Record<number, string> = {
+  0: 'General', 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%', 11: '0.00E+00', 12: '# ?/?', 13: '# ??/??',
+  14: 'm/d/yy', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM', 19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss',
+  22: 'm/d/yy h:mm', 37: '#,##0 ;(#,##0)', 38: '#,##0 ;[Red](#,##0)', 39: '#,##0.00;(#,##0.00)', 40: '#,##0.00;[Red](#,##0.00)',
+  45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mmss.0', 48: '##0.0E+0', 49: '@',
+}
+// styles.xml, scanned once: <numFmts> (custom codes by id), then the <cellXfs> list in order (<cellStyleXfs> is not the cell's).
+function readNumberFormats(xml: string): NumberFormats {
+  const custom = new Map<number, string>(), ids: (number | null)[] = []
+  // The scan runs to the root's close: a part cut short anywhere (not only inside <cellXfs>) would otherwise read as a partial,
+  // shorter list. Only <numFmt> inside <numFmts> defines a format; everything after the first <cellXfs> (dxfs ...) is not a cell's format and is ignored.
+  let inXfs = false, xfsDone = false, inFmts = false, closed = false
+  for (const sc = new XmlScanner(xml); sc.next();) {
+    if (sc.kind === CLOSE) {
+      if (sc.is('styleSheet')) closed = true
+      else if (sc.is('numFmts')) inFmts = false
+      else if (inXfs && sc.is('cellXfs')) { inXfs = false; xfsDone = true }
+      continue
+    }
+    if (!isElement(sc)) continue
+    if (sc.is('styleSheet')) { if (sc.kind === EMPTY) closed = true }
+    else if (xfsDone) continue
+    else if (sc.is('numFmts')) inFmts = sc.kind === OPEN
+    else if (inFmts && sc.is('numFmt')) {
+      const id = parsePositive(sc.attr('numFmtId') ?? '', 5), code = sc.attr('formatCode')
+      if (id !== null && code !== undefined && custom.size < MAX_XFS) custom.set(id, code)
+    } else if (sc.is('cellXfs')) { inXfs = sc.kind === OPEN; xfsDone = !inXfs }
+    else if (inXfs && sc.is('xf') && ids.length < MAX_XFS) ids.push(parsePositive(sc.attr('numFmtId') ?? '0', 5))
+  }
+  if (!closed || inXfs) throw new Error('styles part is cut short')   // the caller marks the part unreadable
+  return ids.map((id) => {
+    if (id === null) return null
+    const code = custom.get(id)
+    if (code !== undefined) return code.length <= MAX_FORMAT_CODE ? code : null
+    return Object.hasOwn(BUILT_IN_FORMATS, id) ? BUILT_IN_FORMATS[id] : null
+  })
+}
+
 type SheetRead = { sheets: string[]; chosen: string; ws: XLSX.WorkSheet }
-type OpenXlsx = { sheets: string[]; read: (name: string) => XLSX.WorkSheet; work: () => number; date1904: boolean }
+type OpenXlsx = { sheets: string[]; read: (name: string) => XLSX.WorkSheet; work: () => number; date1904: boolean; numberFormats: () => NumberFormats | null | 'unreadable' }
 // Unzips and lists the workbook (errors here carry no sheet list: nothing can be shown yet). `read` parses ONE sheet within
 // the same per-sheet caps as ever; `work` is the XML text (sheet + the shared-string table it needed) scanned so far, which
 // lets the auto-pick stop once it has spent a whole unzip budget's worth.
@@ -707,7 +758,21 @@ function openXlsx(buf: Buffer, limits: SheetLimits = DEFAULT_LIMITS): OpenXlsx {
     }
     return ws
   }
-  return { sheets, read, work: () => work, date1904: book.date1904 }
+  // The number format of every cell style, read once on demand: null when the styles part is absent (every cell is General),
+  // 'unreadable' when it is there but cannot be read (what a cell showed is unknown).
+  let formats: NumberFormats | null | 'unreadable' | undefined
+  const numberFormats = (): NumberFormats | null | 'unreadable' => {
+    if (formats === undefined) {
+      try {
+        const xml = partText(parts, book.styles)
+        formats = xml === undefined ? null : readNumberFormats(xml)
+      } catch {
+        formats = 'unreadable'
+      }
+    }
+    return formats
+  }
+  return { sheets, read, work: () => work, date1904: book.date1904, numberFormats }
 }
 
 // SheetJS's CSV reader, without its format sniffing (final review A2). XLSX.read on CSV TEXT picks a reader from the first
@@ -914,14 +979,22 @@ export type XlsxCell = string | number | null
 // the sheet's first used column. Throws ImportReadError (fixed sentences). The caller checks the file size first.
 // `date1904` is the workbook's date system: true when its date serials count from 1904-01-01 (Excel for Mac's old default),
 // so the caller can convert a serial correctly (1,462 days apart from the 1900 system).
-export function readXlsxRows(buf: Buffer, limits: SheetLimits): { rows: XlsxCell[][]; date1904: boolean } {
+//
+// `shownText(row, col)` (row and col index `rows`) is the text Excel displayed for a NUMBER cell that carries a number format
+// (a "00000" format shows 123 as "00123"): undefined for a text cell, an empty cell or a General number (use the cell as is);
+// null when the cell has a format but it cannot be read from the file, so what was displayed is unknown.
+export function readXlsxRows(
+  buf: Buffer,
+  limits: SheetLimits,
+): { rows: XlsxCell[][]; date1904: boolean; shownText: (row: number, col: number) => string | null | undefined } {
   // Old .xls and password-protected workbooks are CFB containers, refused whatever they are called (see readGrid).
   if (isCfbMagic(buf)) throw new ImportReadError(OLD_WORKBOOK, 'old_workbook')
   if (!isZipMagic(buf)) throw new ImportReadError(UNREADABLE, 'unreadable')
-  let ws: XLSX.WorkSheet, date1904: boolean
+  let ws: XLSX.WorkSheet, date1904: boolean, numberFormats: () => NumberFormats | null | 'unreadable'
   try {
     const book = openXlsx(buf, limits)
     date1904 = book.date1904
+    numberFormats = book.numberFormats
     ws = book.read(book.sheets[0])
   } catch (e) {
     if (e instanceof ImportReadError) throw e
@@ -937,7 +1010,7 @@ export function readXlsxRows(buf: Buffer, limits: SheetLimits): { rows: XlsxCell
   }
   if (range.e.r - range.s.r + 1 > limits.maxRows) throw new ImportReadError(`This sheet has more than ${limits.maxRows.toLocaleString('en-US')} rows. Split the export and upload each part.`, 'limit_rows')
   if (range.e.c - range.s.c + 1 > limits.maxColumns) throw new ImportReadError(`This sheet has more than ${limits.maxColumns} columns. Keep only the export's columns and retry.`, 'limit_columns')
-  const rows: XlsxCell[][] = []
+  const rows: XlsxCell[][] = [], sheetRows: number[] = []
   for (let r = range.s.r; r <= range.e.r; r++) {
     const row: XlsxCell[] = []
     let any = false
@@ -949,9 +1022,27 @@ export function readXlsxRows(buf: Buffer, limits: SheetLimits): { rows: XlsxCell
       if (out !== null && String(out).trim() !== '') any = true
       row.push(out)
     }
-    if (any) rows.push(row)
+    if (any) { rows.push(row); sheetRows.push(r) }
   }
-  return { rows, date1904 }
+  const shownText = (row: number, col: number): string | null | undefined => {
+    const cell = ws[XLSX.utils.encode_cell({ r: sheetRows[row], c: range.s.c + col })] as XLSX.CellObject | undefined
+    if (!cell || cell.t !== 'n' || typeof cell.v !== 'number') return undefined
+    const style = typeof cell.s === 'number' ? cell.s : 0
+    const formats = numberFormats()
+    if (formats === 'unreadable') return null
+    const format = formats?.[style]
+    // No styles part or no first xf: an unstyled cell is General. A styled one whose format is missing is unknown.
+    if (format === undefined) return style === 0 ? undefined : null
+    if (format === null) return null
+    if (format === 'General') return undefined
+    try {
+      const shown = XLSX.SSF.format(format, cell.v)
+      return typeof shown === 'string' && shown.length <= CELL_MAX_CHARS ? shown : null
+    } catch {
+      return null
+    }
+  }
+  return { rows, date1904, shownText }
 }
 
 // True when the first bytes of an upload named .csv are really a workbook or other binary format (zip / .xlsx, CFB / .xls,

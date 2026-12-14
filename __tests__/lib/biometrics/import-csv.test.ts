@@ -173,6 +173,20 @@ describe('parseCrossChexXlsx', () => {
     expect(result.scans[0].scannedAt.toISOString()).toBe('2026-02-04T22:48:12.000Z')
   })
 
+  it('reads a numeric User ID with a "00000" number format as the zero-padded text Excel displayed, so the guard code matches', () => {
+    const wb = XLSX.utils.book_new()
+    const ws: XLSX.WorkSheet = {
+      A1: { t: 's', v: 'User ID' }, B1: { t: 's', v: 'Status' }, C1: { t: 's', v: 'Date-Time' },
+      A2: { t: 'n', v: 123, z: '00000' }, B2: { t: 's', v: 'IN' }, C2: { t: 's', v: '2026-02-05 06:48:12' },
+      A3: { t: 'n', v: 124 }, B3: { t: 's', v: 'OUT' }, C3: { t: 's', v: '2026-02-05 19:02:10' },
+      '!ref': 'A1:C3',
+    }
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet1')
+    const result = parseCrossChexXlsx(writeXlsx(wb))
+    expect(result.errors).toHaveLength(0)
+    expect(result.scans.map((x) => x.guardCode)).toEqual(['00123', '124'])   // an unformatted number stays as is
+  })
+
   it('collects per-row errors with stable 1-based indices', () => {
     const result = parseCrossChexXlsx(buildXlsxBuffer([
       ['User ID', 'Device No.', 'Status', 'Date-Time'],
@@ -319,8 +333,9 @@ function zipOf(files: Record<string, string>): Uint8Array {
 }
 const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const SHEET_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
-function workbookZip(sheetData: string, workbookPr = ''): Uint8Array {
+function workbookZip(sheetData: string, workbookPr = '', styles?: string): Uint8Array {
   return zipOf({
+    ...(styles === undefined ? {} : { 'xl/styles.xml': `<?xml version="1.0"?>${styles.startsWith('<styleSheet') ? styles : `<styleSheet xmlns="${SHEET_NS}">${styles}</styleSheet>`}` }),
     'xl/workbook.xml': `<?xml version="1.0"?><workbook xmlns="${SHEET_NS}" xmlns:r="${REL_NS}">${workbookPr}<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL_NS}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
     'xl/worksheets/sheet1.xml': `<?xml version="1.0"?><worksheet xmlns="${SHEET_NS}"><sheetData>${sheetData}</sheetData></worksheet>`,
@@ -461,3 +476,75 @@ describe('stored-cell cap (R1-F2)', () => {
     expect(readXlsxRows(Buffer.from(workbookZip(dup)), { maxRows: 10, maxColumns: 10, maxCells: 1 }).rows).toEqual([[2]])
   })
 })
+
+// What Excel displayed for a numeric User ID depends on the cell's number format (styles.xml). A format that cannot be resolved
+// must be refused (shownText null), never read as General: "123" would match a different guard than the "00123" on screen.
+describe('readXlsxRows shownText: number formats resolved from styles.xml', () => {
+  const limits = { maxRows: 100, maxColumns: 30, maxCells: 1000 }
+  const sheet = (s?: number) => `<row r="1">${inline('A1', 'User ID')}</row><row r="2"><c r="A2"${s === undefined ? '' : ` s="${s}"`}><v>123</v></c></row>`
+  const shown = (xfs: string, s?: number, numFmts = '') =>
+    readXlsxRows(Buffer.from(workbookZip(sheet(s), '', `${numFmts}<cellXfs count="2">${xfs}</cellXfs>`)), limits).shownText(1, 0)
+  const xf = (id: string) => `<xf numFmtId="${id}"/>`
+  const ZEROS = '<numFmts count="1"><numFmt numFmtId="164" formatCode="00000"/></numFmts>'
+
+  it('a custom format id with no numFmt definition is refused (null), not read as General', () => {
+    expect(shown(`${xf('0')}${xf('164')}`, 1)).toBeNull()
+  })
+
+  it('an unparsable numFmtId is refused (null), not read as General', () => {
+    expect(shown(`${xf('0')}${xf('x1')}`, 1)).toBeNull()
+  })
+
+  it('a format code longer than Excel\'s 255 characters is refused (null) without being formatted', () => {
+    const long = '<numFmts count="1"><numFmt numFmtId="164" formatCode="' + '*a'.repeat(200) + '0"/></numFmts>'
+    expect(shown(`${xf('0')}${xf('164')}`, 1, long)).toBeNull()
+  })
+
+  it('a cell with no style uses the first cell format: a "00000" there reads 00123', () => {
+    expect(shown(`${xf('164')}${xf('0')}`, undefined, ZEROS)).toBe('00123')
+  })
+
+  it('a workbook with no styles part, or an unformatted first style, stays General (use the cell as is)', () => {
+    const noStyles = readXlsxRows(Buffer.from(workbookZip(sheet())), limits).shownText(1, 0)
+    expect(noStyles).toBeUndefined()
+    expect(shown(`${xf('0')}${xf('164')}`, undefined, ZEROS)).toBeUndefined()
+  })
+
+  it('a defined "00000" format on a styled cell still reads 00123', () => {
+    expect(shown(`${xf('0')}${xf('164')}`, 1, ZEROS)).toBe('00123')
+  })
+
+  it('an id an EARLIER workbook defined in SheetJS\'s process-wide table is not built in: a file that only references it is refused (null)', () => {
+    XLSX.SSF.load('00000', 164)   // what reading another workbook that defines format 164 leaves behind
+    try {
+      expect(shown(`${xf('0')}${xf('164')}`, 1)).toBeNull()
+    } finally {
+      delete XLSX.SSF.get_table()[164]
+    }
+  })
+
+  it('a styles part that cannot be read is refused (null) even for an unstyled cell, unlike an absent styles part (General)', () => {
+    const broken = readXlsxRows(Buffer.from(workbookZip(sheet(), '', `${ZEROS}<cellXfs count="1">${xf('164')}</cellXfs>\0`)), limits).shownText(1, 0)
+    expect(broken).toBeNull()
+  })
+
+  it('a styles part that ends inside <cellXfs> (cut short, no closing tag) is refused (null), not read as the partial list it holds', () => {
+    const cut = readXlsxRows(Buffer.from(workbookZip(sheet(1), '', `<styleSheet xmlns="${SHEET_NS}">${ZEROS}<cellXfs count="2">${xf('0')}${xf('164')}`)), limits).shownText(1, 0)
+    expect(cut).toBeNull()
+  })
+
+  it('a styles part cut short BEFORE <cellXfs> (no root close) is refused (null), not read as an empty list (General)', () => {
+    const cut = `<styleSheet xmlns="${SHEET_NS}">${ZEROS}<fonts>`
+    expect(readXlsxRows(Buffer.from(workbookZip(sheet(), '', cut)), limits).shownText(1, 0)).toBeNull()
+    expect(readXlsxRows(Buffer.from(workbookZip(sheet(1), '', cut)), limits).shownText(1, 0)).toBeNull()
+  })
+
+  it('a root that closes while <cellXfs> is still open is refused (null), and a later <dxfs> numFmt never overwrites the real custom format', () => {
+    const dxfs = '<dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="General"/></dxf></dxfs>'
+    const open = `<styleSheet xmlns="${SHEET_NS}">${ZEROS}<cellXfs count="2">${xf('0')}${xf('164')}${dxfs}</styleSheet>`
+    expect(readXlsxRows(Buffer.from(workbookZip(sheet(1), '', open)), limits).shownText(1, 0)).toBeNull()
+    const closed = `<styleSheet xmlns="${SHEET_NS}">${ZEROS}<cellXfs count="2">${xf('0')}${xf('164')}</cellXfs>${dxfs}</styleSheet>`
+    expect(readXlsxRows(Buffer.from(workbookZip(sheet(1), '', closed)), limits).shownText(1, 0)).toBe('00123')
+  })
+})
+

@@ -199,6 +199,9 @@ export function crossChexReadErrorText(e: unknown): string {
   }
 }
 
+const USER_ID_FORMAT_UNKNOWN =
+  "The User ID column holds numbers with a number format this file doesn't describe, so the IDs Excel showed can't be read (a leading zero could be lost). In Excel, format the User ID column as Text, retype the IDs, save, and upload again."
+
 const pad2 = (n: number) => String(n).padStart(2, '0')
 
 // A workbook in the 1904 date system (<workbookPr date1904>) counts its serials from 1904-01-01: 1,462 days after the 1900 one.
@@ -246,7 +249,7 @@ export function parseCrossChexXlsx(buffer: ArrayBuffer | Uint8Array): CrossChexP
   if (bytes.byteLength > CROSSCHEX_MAX_XLSX_BYTES) {
     throw new ImportReadError('The workbook is larger than 5 MB. Split the export by week and upload each part.')
   }
-  const { rows: cells, date1904 } = readXlsxRows(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+  const { rows: cells, date1904, shownText } = readXlsxRows(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
     maxRows: XLSX_MAX_ROWS,
     maxColumns: XLSX_MAX_COLUMNS,
     maxCells: XLSX_MAX_CELLS,
@@ -255,6 +258,16 @@ export function parseCrossChexXlsx(buffer: ArrayBuffer | Uint8Array): CrossChexP
   const colTime = cells.length > 0 ? findColumn(cells[0].map(text), HEADER_ALIASES.scannedAt) : -1
   const timeCell = (c: XlsxCell): string =>
     typeof c === 'number' ? (serialToWallClock(c, date1904) ?? text(c)) : isoTextToWallClock(text(c))
-  const rows: string[][] = cells.map((r, i) => r.map((c, j) => (i > 0 && j === colTime ? timeCell(c) : text(c))))
+  // A number in the User ID column is read as Excel showed it: 123 under a "00000" format is the guard code "00123", and the employee
+  // match is exact. A formatted number whose format cannot be read from the file is refused, never guessed.
+  const colGuard = cells.length > 0 ? findColumn(cells[0].map(text), HEADER_ALIASES.guardCode) : -1
+  const guardCell = (c: XlsxCell, i: number, j: number): string => {
+    if (typeof c !== 'number') return text(c)
+    const shown = shownText(i, j)
+    if (shown === null) throw new ImportReadError(USER_ID_FORMAT_UNKNOWN)
+    return shown === undefined ? text(c) : shown.trim()
+  }
+  const rows: string[][] = cells.map((r, i) => r.map((c, j) =>
+    i === 0 ? text(c) : j === colTime ? timeCell(c) : j === colGuard ? guardCell(c, i, j) : text(c)))
   return parseCrossChexRows(rows)
 }

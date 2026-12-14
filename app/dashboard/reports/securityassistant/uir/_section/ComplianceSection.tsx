@@ -14,7 +14,7 @@ import { loadViewerCoverageWindows } from '@/lib/coverage-windows'
 import { coveredDetachmentIdsForClient, coveredReadGroups, isCoveredViewOnly, scopeOrWithCovered } from '@/lib/uir/coverage-scope'
 import { uirScopeSubtitle, type UirSectionDef } from '@/lib/uir/sections'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
-import { addDaysPHT } from '@/lib/datetime/pht'
+import { addDaysPHT, validPeriodParams } from '@/lib/datetime/pht'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { UIR_NARRATIVE_FIELDS } from '@/lib/reports/narrative-fields'
 import { reviewHint } from '@/lib/ai-grammar/review-hint'
@@ -73,7 +73,7 @@ export default async function UirComplianceSection({
   section,
   tabBar,
 }: {
-  searchParams: Promise<{ date?: string }>
+  searchParams: Promise<{ date?: string | string[] }>
   section: UirSectionDef
   tabBar: ReactNode
 }) {
@@ -84,7 +84,8 @@ export default async function UirComplianceSection({
   const coachingAudience = uirCoachingAudience()
 
   const manilaToday = getRequestTodayPHT()
-  const reportDate = date ?? manilaToday
+  // A hand-typed or repeated ?date= (abc, 2026-02-30, a=1&a=2) is not a day: it reads as absent, never reaches addDaysPHT (which throws on it).
+  const reportDate = (typeof date === 'string' && validPeriodParams(date, date, 0)?.start) || manilaToday
   // Reviewer-only (reviewHint: switch + edit gate), started now so the hint overlaps the scope lookup; never rejects.
   const hintPromise = reviewHint('uir_review')
 

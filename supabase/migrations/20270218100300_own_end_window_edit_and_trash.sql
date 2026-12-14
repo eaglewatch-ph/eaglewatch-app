@@ -16,11 +16,13 @@
 --       is FILED (end_report_file, a fresh id; none existed) when due. The patch key end_report ({reason, relief}; reason trimmed, cut at 1000) is allowed for own-report only.
 --     - independent staff (not the owner, not own-report): a material change needs a non-empty edit_reason_code in the patch: reason_required (the direct admin form and the duplicates retag send one; the reason edit sends its own);
 --       then any linked PENDING report: end_report_pending ("decide the report first"; decided reports are history and change nothing); then the existing store-move refusal report_linked.
---     - a Start whose type changes while the first later Start / End instant is an End re-anchors that End (and its report): the owner of the record gets own_record_locked, independent staff get end_report_pending when a report is pending on it.
+--     - a row whose type changes to or from 'start' / 'end' (a Start or End retyped, a day-off made one) while the first later Start / End instant is an End re-anchors that End (and its report): the owner of the record gets
+--       own_record_locked, independent staff get end_report_pending when a report is pending on it (an End retyped checks the End itself too).
 --   Result of an ok edit: {status:'ok', report:'filed'|'none'}.
 --   TRASH, statuses in order (after the pin statuses): an End: own-report (any own delete of an End, owner or not) end_locked; the actor owns the record own_record_locked; independent staff with a PENDING report linked to the End
---   end_report_pending (the bulk Trash deletes ascending, so a Start skipped for a pending report must not be followed by its End leaving an open Start); a Start whose first later Start / End instant is an End: start_has_end for own-report or
---   the record's owner (deleting the Start would re-anchor and re-price the End), end_report_pending for staff when a report is pending on that End. Everything else as before.
+--   end_report_pending (the bulk Trash deletes ascending, so a Start skipped for a pending report must not be followed by its End leaving an open Start), the same when the End it re-anchors (the first later Start / End instant, when that is an
+--   End) has a pending report; a Start whose first later Start / End instant is an End: start_has_end for own-report or the record's owner (deleting the Start would re-anchor and re-price the End), end_report_pending for staff when a report is
+--   pending on that End. Everything else as before.
 --   WINDOW CLOCK: clock_timestamp() < submitted_at + interval '30 minutes', read after every lock it waits for (now() is the transaction start; a lock wait could cross the cutoff). No sliding: submitted_at never changes and there is no own
 --   delete of an End, so no refile restarts the clock. lib/soundoff/end-edit-window.ts mirrors the rules; a test pins the two interval literals together.
 --
@@ -116,10 +118,10 @@ begin
     if coalesce(v_owns, false) then
       return jsonb_build_object('status', 'own_record_locked');
     end if;
-    -- independent staff: a pending report is decided first (the bulk Trash walks ascending: a Start skipped below must not be followed by its End)
-    v_ends := array[p_id];
-  elsif v_type = 'start' then
-    -- deleting a Start re-anchors (and re-prices) the first later End: the same first-later-INSTANT read as the 2-day block below
+  end if;
+  if v_type in ('start', 'end') then
+    -- deleting a Start OR an End re-anchors (and re-prices) the End that is the first later Start / End instant (soundoff_work_date: an End hangs on the latest live Start with no live End
+    -- between, so without this End that later End would close the earlier Start): the same first-later-INSTANT read as the 2-day block below
     select o.submitted_at into v_next_at
       from public.guard_soundoffs o
      where o.guard_id = v_guard and o.deleted_at is null and o.type in ('start', 'end') and o.submitted_at > v_at
@@ -127,11 +129,15 @@ begin
     select array_agg(o.id order by o.id) into v_ends
       from public.guard_soundoffs o
      where v_next_at is not null and o.guard_id = v_guard and o.deleted_at is null and o.type = 'end' and o.submitted_at = v_next_at;
-    if v_ends is not null then
+    if v_type = 'start' and v_ends is not null then
       select (e.user_id = p_actor or p_actor = any (e.linked_user_ids)) into v_owns from public.employees e where e.id = v_guard for share;
       if p_right = 'own-report' or coalesce(v_owns, false) then
         return jsonb_build_object('status', 'start_has_end');
       end if;
+    end if;
+    -- independent staff: a pending report on the End itself or on the End it re-anchors is decided first (the bulk Trash walks ascending: a Start skipped below must not be followed by its End)
+    if v_type = 'end' then
+      v_ends := array_cat(array[p_id], v_ends);
     end if;
   end if;
   if v_ends is not null then
@@ -281,9 +287,10 @@ begin
   v_material  := (v_old_type = 'end' or v_new_type = 'end')
              and (v_new_type is distinct from v_old_type or v_new_det is distinct from v_old_det or v_new_shift is distinct from v_old_shift
                   or round(v_new_hours, 2) is distinct from round(v_old_hours, 2));
-  -- a Start turned into another type re-anchors the first later End when that End is the next Start / End instant (the same read as trash_guard_soundoff_locked): its report moves with it
+  -- a row whose type changes to or from 'start' / 'end' (a Start or End retyped, or a day-off made one) re-anchors the End that is the first later Start / End instant (the same read as
+  -- trash_guard_soundoff_locked): its report moves with it
   v_targets := case when v_material then array[p_id] else null end;
-  if v_old_type = 'start' and v_new_type is distinct from 'start' then
+  if v_new_type is distinct from v_old_type and (v_old_type in ('start', 'end') or v_new_type in ('start', 'end')) then
     select o.submitted_at into v_next_at
       from public.guard_soundoffs o
      where o.guard_id = v_guard and o.deleted_at is null and o.type in ('start', 'end') and o.submitted_at > v_at

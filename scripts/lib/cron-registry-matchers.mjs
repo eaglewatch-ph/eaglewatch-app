@@ -323,7 +323,11 @@ function setsNonLiteral(span, field) {
   // The blanker empties a quoted property name, so `'schedule':` shows as quotes round spaces: confirm it in the raw text.
   const valueRe = new RegExp(`(?<![\\w$.])${field}\\s*:\\s*|(['"]) {${field.length}}\\1\\s*:\\s*`, 'g')
   for (let m; (m = valueRe.exec(body)); ) {
-    if (m[1] && raw.slice(m.index + 1, m.index + 1 + field.length) !== field) continue
+    if (m[1]) {
+      // A quoted name is invisible to KEY_RE/SCHEDULE_RE, so even a literal value cannot be compared: an override.
+      if (raw.slice(m.index + 1, m.index + 1 + field.length) === field) return true
+      continue
+    }
     const value = body.slice(m.index + m[0].length)
     // A plain literal is the WHOLE value: `'a'.replace(..)` or `'a' + b` only starts with one.
     if (/^'[^']*'\s*(?=[,}]|$)/.test(value) || forward?.test(value)) continue

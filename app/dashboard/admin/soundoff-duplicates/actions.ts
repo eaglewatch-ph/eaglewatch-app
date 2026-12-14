@@ -363,6 +363,9 @@ export async function tagAsStartEnd(input: {
       case 'gone': return changed
       // The database's one-store refusal (#2497): a fixed sentence on the FIRST attempt, never retried (only `conflict` re-judges) and never the busy text.
       case 'one-store': return { status: 'error', error: oneStoreDbMessage(res.error) }
+      // #3342 (R1-F2): the retag's two refusals a retry can never fix, with the PR's own sentences (a retry message would loop the person resolving duplicates)
+      case 'own_record_locked': return { status: 'error', error: "You can't change your own End of Duty. Ask another SA or admin." }
+      case 'end_report_pending': return { status: 'error', error: "Review the guard's pending report first, then correct the hours." }
       default:
         console.error('[soundoff-duplicates] tag later row failed', { status: res.status, code: typeof res.error?.code === 'string' ? res.error.code : null })
         return { status: 'error', error: TAG_FAILED }

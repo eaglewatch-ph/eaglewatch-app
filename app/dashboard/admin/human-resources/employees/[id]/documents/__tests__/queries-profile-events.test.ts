@@ -70,8 +70,9 @@ describe('getDoc201ProfileEvents Security License', () => {
 })
 
 // A chain that ends (at any call) in the given response: every builder method returns it, awaiting it yields the response.
+const calls: Array<[string, unknown[]]> = []
 const chain = (res: unknown): any => {
-  const c: any = new Proxy(() => c, { get: (_t, k) => (k === 'then' ? (ok: (v: unknown) => void) => ok(res) : () => c) })
+  const c: any = new Proxy(() => c, { get: (_t, k) => (k === 'then' ? (ok: (v: unknown) => void) => ok(res) : (...a: unknown[]) => { calls.push([String(k), a]); return c }) })
   return c
 }
 const failure = { data: null, error: { code: '57014' }, status: 500 }
@@ -89,11 +90,22 @@ describe('a read that could not be trusted says so', () => {
     cookieClient = { from: () => chain(failure) }
     expect(await listDocumentAudit('emp-1')).toBeNull()
     err.mockRestore()
-    const rows = Array.from({ length: 51 }, (_, i) => ({ id: `a${i}`, op: 'update', changed_at: '2026-11-01T00:00:00Z', changed_fields: null }))
-    cookieClient = { from: () => chain({ data: rows, error: null, status: 200 }) }
+    const mk = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `a${i}`, op: 'update', changed_at: '2026-11-01T00:00:00Z', changed_fields: null }))
+    calls.length = 0
+    cookieClient = { from: () => chain({ data: mk(51), error: null, status: 200 }) }
     const out = await listDocumentAudit('emp-1')
     expect(out?.rows).toHaveLength(50)
     expect(out?.more).toBe(true)
+    // Catches: the limit reverting to 50 (the "latest 50" note could then never show) or the id tiebreak being dropped (equal stamps reorder between renders).
+    expect(calls.filter(([k]) => k === 'limit').map(([, a]) => a)).toEqual([[51]])
+    expect(calls.filter(([k]) => k === 'order').map(([, a]) => a)).toEqual([['changed_at', { ascending: false }], ['id']])
+  })
+
+  it('listDocumentAudit: exactly 50 entries is the whole log (`more` false)', async () => {
+    cookieClient = { from: () => chain({ data: Array.from({ length: 50 }, (_, i) => ({ id: `a${i}`, op: 'update', changed_at: '2026-11-01T00:00:00Z', changed_fields: null })), error: null, status: 200 }) }
+    const out = await listDocumentAudit('emp-1')
+    expect(out?.rows).toHaveLength(50)
+    expect(out?.more).toBe(false)
   })
 
   it('getEmployeeLite: a read error is the read-error marker; a missing row stays null', async () => {

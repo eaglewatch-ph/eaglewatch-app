@@ -56,6 +56,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   let doc201Events: Doc201ProfileEvent[] | null = []
   let dataAsOfLabel: string | null = null
   let pendingKeys: string[] = []
+  let doc201ReadFailed = false
 
   if (isGuard && emp) {
     const [typeMap, eventTypeMap] = await Promise.all([typeMapPromise, eventTypeMapPromise])
@@ -65,7 +66,11 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
     // with the rest of the doc201 family).
     const rejectedSinceIso = doc201WindowStartIso(DOC201_EXPIRING_WINDOW_DAYS)
     const [doc201Records, events, lastImport, pendingSubs] = await Promise.all([
-      getDoc201Records(supabase, [emp.id], typeMap),
+      // strict: a read that could not load must not come back as [] (that paints "No 201 document records" / "Missing"); the grid is replaced by an alert below.
+      getDoc201Records(supabase, [emp.id], typeMap, { strict: true }).catch((error) => {
+        console.error('[documents] getDoc201Records', { error })
+        return null
+      }),
       getDoc201ProfileEvents(supabase, emp.id, eventTypeMap),
       getDoc201LastImport(supabase),
       getDoc201PendingSubmissions(supabase, [emp.id], rejectedSinceIso),
@@ -73,6 +78,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
     // CRITICAL: only 'pending' submissions badge a cell — the reader also
     // returns recently-rejected rows for context, and those must NOT flag a
     // cell as pending (the guard needs to resubmit, not wait).
+    doc201ReadFailed = doc201Records === null
     pendingKeys = pendingSubs
       .filter((s) => s.status === 'pending')
       .map((s) => pendingKey(s.employeeId, s.docKey))
@@ -86,7 +92,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
       detachmentName: emp.detachmentName,
     }
     const withLesc = [
-      ...doc201Records,
+      ...(doc201Records ?? []),
       ...lescRecords([{ id: emp.id, licenseExpiryDate: emp.licenseExpiryDate }]),
     ]
     doc201Row = buildSingleGuardRow(guard, withLesc, today)
@@ -131,7 +137,8 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   return (
     <div className="space-y-4">
       {empReadFailed && <LoadFailedAlert what="the 201 file details" />}
-      {isGuard && (
+      {isGuard && doc201ReadFailed && <LoadFailedAlert what="the 201 files" />}
+      {isGuard && !doc201ReadFailed && (
         <Doc201ProfilePanel row={doc201Row} events={doc201Events} dataAsOfLabel={dataAsOfLabel} pendingKeys={pendingKeys} />
       )}
       {isGuard && emp && copy && (

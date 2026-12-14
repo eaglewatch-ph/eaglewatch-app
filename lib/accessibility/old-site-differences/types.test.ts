@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { displayOldSiteValue, isWritableField, mapOldSiteDiffRow, type OldSiteDiffRowRaw } from './types'
+import { displayOldSiteValue, isWritableField, mapOldSiteDiffRow, oldSiteSourceLabel, type OldSiteDiffRowRaw } from './types'
 
 const raw = (over: Partial<OldSiteDiffRowRaw> = {}): OldSiteDiffRowRaw => ({
   code: 'ok', total_count: 3, employee_id: 'e1', guard_name: 'Test Guard', guard_code: 'T-001', detachment_name: 'Det A',
@@ -45,5 +45,13 @@ describe('displayOldSiteValue', () => {
     expect(displayOldSiteValue('civil_status', 'married')).toBe('Married')
     expect(displayOldSiteValue('address', '')).toBe('—')
     expect(displayOldSiteValue('contact', '09000000001')).toBe('09000000001')
+  })
+})
+
+describe('oldSiteSourceLabel', () => {
+  it('does not call an unconfirmed address an HR edit or import (a guard\'s own update still waiting for its check lands here)', () => {
+    expect(oldSiteSourceLabel('address', 'other')).not.toMatch(/^HR edit or import/)
+    expect(oldSiteSourceLabel('address', 'other')).toMatch(/guard's update/)
+    expect(oldSiteSourceLabel('contact', 'other')).toBe('HR edit or import')
   })
 })

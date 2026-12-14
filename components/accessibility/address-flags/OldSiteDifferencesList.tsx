@@ -19,10 +19,10 @@ import { maybeDoneText, actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { noteServerReached, useSafeRefresh, UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 import {
-  displayOldSiteValue, isWritableField, OLD_SITE_FIELD_LABELS, OLD_SITE_SOURCE_LABELS, type OldSiteDiffRow,
+  displayOldSiteValue, isWritableField, OLD_SITE_FIELD_LABELS, oldSiteSourceLabel, type OldSiteDiffRow,
 } from '@/lib/accessibility/old-site-differences/types'
 
-export const OLD_SITE_DIFF_HINT = "Each row is one detail that differs from the old site. A contact number or civil status the guard or HR confirmed after the old site's value was first seen is kept by the next import; the rest are replaced by the old site's, or use the old site's value here. An address is never changed by the import: update it on the old site and the row clears after the next import."
+export const OLD_SITE_DIFF_HINT = "Each row is one detail that differs from the old site. A contact number the guard or the account link confirmed, or a civil status the guard confirmed in their own Accessibility report, after the old site's value was first seen is kept by the next import; the rest are replaced by the old site's, or use the old site's value here. An address is never changed by the import: update it on the old site and the row clears after the next import."
 
 const muted = 'text-muted-foreground'
 
@@ -83,7 +83,7 @@ export default function OldSiteDifferencesList({ rows, canEdit, canViewEmployees
         <div className="min-w-0 break-words text-sm">
           <p className={`text-foreground ${mono(r)}`}>{displayOldSiteValue(r.field, r.appValue)}</p>
           <p className={`text-xs ${muted}`}>
-            {OLD_SITE_SOURCE_LABELS[r.source]}{r.sourceAt && <> · <PhtDate instant={r.sourceAt} /></>}
+            {oldSiteSourceLabel(r.field, r.source)}{r.sourceAt && <> · <PhtDate instant={r.sourceAt} /></>}
           </p>
         </div>
       ),

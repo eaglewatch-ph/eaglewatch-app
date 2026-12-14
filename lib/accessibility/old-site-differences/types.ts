@@ -56,6 +56,14 @@ export const OLD_SITE_SOURCE_LABELS: Record<OldSiteSource, string> = {
   other: 'HR edit or import',
 }
 
+/** An address on file that no supervisor confirmed may be the guard's own update still waiting for its check, an HR edit or an import: the list cannot tell which, so it says so. */
+const ADDRESS_UNCONFIRMED_LABEL = "Not confirmed by a supervisor (the guard's update, an HR edit or an import)"
+
+/** The label under the app's value; an address with no supervisor-confirmed source gets the neutral wording. */
+export function oldSiteSourceLabel(field: OldSiteField, source: OldSiteSource): string {
+  return field === 'address' && source === 'other' ? ADDRESS_UNCONFIRMED_LABEL : OLD_SITE_SOURCE_LABELS[source]
+}
+
 const SOURCES: readonly string[] = ['guard', 'account_link', 'other']
 const FIELDS: readonly string[] = ['contact', 'civil_status', 'address']
 

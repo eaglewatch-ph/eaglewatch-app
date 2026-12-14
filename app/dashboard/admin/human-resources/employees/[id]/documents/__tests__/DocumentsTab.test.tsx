@@ -10,11 +10,12 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }))
 vi.mock('@/lib/admin-rbac/document-edit', () => ({ requireDocumentEdit: async () => ({ ok: true }) }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-11-05' }))
 const getEmployeeLite = vi.fn()
+const getDoc201ProfileEvents = vi.fn()
 vi.mock('../queries', () => ({
   EMPLOYEE_LITE_READ_ERROR: 'read-error',
   listDocumentAudit: async () => ({ rows: [], more: false }),
   getEmployeeLite: (...a: unknown[]) => getEmployeeLite(...a),
-  getDoc201ProfileEvents: async () => [],
+  getDoc201ProfileEvents: (...a: unknown[]) => getDoc201ProfileEvents(...a),
   getLicenseHistory: async () => ({ ok: true, rows: [], since: null }),
 }))
 const getDoc201Records = vi.fn()
@@ -37,6 +38,7 @@ beforeEach(() => {
   listEmployeeDocuments.mockResolvedValue([])
   getEmployeeLite.mockResolvedValue(lite)
   getDoc201Records.mockResolvedValue([])
+  getDoc201ProfileEvents.mockResolvedValue([])
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks() })
@@ -68,6 +70,19 @@ describe('DocumentsTab reads that could not be trusted', () => {
     expect(getDoc201Records.mock.calls[0][3]).toMatchObject({ strict: true })
     expect(screen.getByText(/Couldn.t load the 201 files/)).toBeInTheDocument()
     expect(screen.queryByText(/No 201 document records for this guard yet/)).toBeNull()
+  })
+
+  // Catches: a failed 201 records read dropping the whole 201 panel, so the history that loaded fine through
+  // its own read disappears with it (#169).
+  it('a guard whose 201 record read rejects still shows the 201 history that loaded', async () => {
+    getEmployeeLite.mockResolvedValue({ ...lite, employeeType: 'guard' })
+    getDoc201Records.mockRejectedValue({ code: '57014' })
+    getDoc201ProfileEvents.mockResolvedValue([
+      { id: 'ev1', kind: 'new_record', docKey: 'nbi_clearance', oldExpiry: null, newExpiry: '2027-01-01', occurredOn: '2026-10-30', source: 'import' },
+    ])
+    render(await DocumentsTab({ employeeId: 'e1' }))
+    expect(screen.getByText(/Couldn.t load the 201 files/)).toBeInTheDocument()
+    expect(screen.getByText('201 history (1)')).toBeInTheDocument()
   })
 
   it('a good read shows the table and no alert', async () => {

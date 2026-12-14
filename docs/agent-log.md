@@ -101,3 +101,4 @@ full record.
 - 2026-12-14 · #158 · Scheduled-jobs check: catch a wrapper's hidden schedule override and a regex that hides a call · risk medium · rounds 3 · arbiter 3 · merged · Codex 7d: 1483 runs (470 high)
 - 2026-12-14 · #166 · Employee profile: tests that a history or report count that won't load shows an error · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1488 runs (473 high)
 - 2026-12-14 · #164 · Employee history tabs: tests keep the "couldn't load" message from quietly disappearing · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1489 runs (472 high)
+- 2026-12-14 · #155 · Spreadsheet export check: each export line must show its own safety step (#130, #131, #142) · risk high · rounds 6 · arbiter 6 (fix-verify 4, opus 5) · awaiting-owner-merge · Codex 7d: 1491 runs (473 high)

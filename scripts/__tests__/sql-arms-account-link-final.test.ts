@@ -20,7 +20,11 @@ describe('account-link race arm loads the final link function', () => {
       .readdirSync(MIGRATIONS)
       .filter((f) => f.endsWith('.sql'))
       .sort()
-      .filter((f) => fs.readFileSync(path.join(MIGRATIONS, f), 'utf8').match(DEFINES_LINK))
+      .filter((f) => {
+        const sql = fs.readFileSync(path.join(MIGRATIONS, f), 'utf8')
+        // an in-place edit of the live body (a DO block rewriting prosrc, e.g. 20270217100000) builds its CREATE at run time and restates nothing: the arm loads the last full body
+        return DEFINES_LINK.test(sql) && !sql.includes('$rebuild$')
+      })
     expect(definers.at(-1)).toBe(pinned)
   })
 })

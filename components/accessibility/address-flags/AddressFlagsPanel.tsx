@@ -18,9 +18,11 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import type { HrAddressRow } from '@/lib/accessibility/address-check/types'
 import { addressFlagsColumns } from './address-flags-columns'
 import AddressRulingDialog from './AddressRulingDialog'
+import ContactDiffersList from './ContactDiffersList'
+import type { ContactDiffRow } from '@/lib/accessibility/contact-differs/types'
 
 type Section = { label: string; definition: string; emptyBody: string }
-const TAXONOMY: Record<'cases' | 'needs-hr', Section> = {
+const TAXONOMY: Record<'cases' | 'needs-hr' | 'contacts', Section> = {
   cases: {
     label: 'Open flags',
     definition: 'A supervisor flagged the address a guard sent. The old address was put back when it still could be. Rule on each one.',
@@ -31,10 +33,15 @@ const TAXONOMY: Record<'cases' | 'needs-hr', Section> = {
     definition: 'Address updates no supervisor confirmed within 7 days, or that no supervisor can check (no detachment or no supervisor assigned).',
     emptyBody: 'Every address update has a supervisor who can check it.',
   },
+  contacts: {
+    label: 'Contact differs from old site',
+    definition: "Guards whose contact number in the app is not the one the old site showed in its latest export.",
+    emptyBody: "Every contact number matches the old site's.",
+  },
 }
 
 export default function AddressFlagsPanel(props: {
-  view: 'cases' | 'needs-hr'
+  view: 'cases' | 'needs-hr' | 'contacts'
   /** The page of rows to show, already cut from the full list. */
   rows: HrAddressRow[]
   total: number
@@ -44,6 +51,12 @@ export default function AddressFlagsPanel(props: {
   nextHref: string | null
   casesHref: string
   needsHrHref: string
+  contactsHref: string
+  /** The Contact differs view's page of rows (empty in the other views). */
+  contactRows: ContactDiffRow[]
+  contactsCount: number | null
+  /** The viewer holds the Human Resources edit right: shows "Use old site's number". */
+  canEditContacts: boolean
   casesCount: number | null
   needsHrCount: number | null
   loadFailed: boolean
@@ -83,21 +96,26 @@ export default function AddressFlagsPanel(props: {
       <nav aria-label="Address flags view" className="inline-flex rounded-md border bg-card p-0.5 text-sm">
         {tab(props.casesHref, 'Open flags', props.casesCount, view === 'cases')}
         {tab(props.needsHrHref, 'Needs an HR check', props.needsHrCount, view === 'needs-hr')}
+        {tab(props.contactsHref, 'Contact differs from old site', props.contactsCount, view === 'contacts')}
       </nav>
       {loadFailed && <LoadFailedAlert what="the address list" />}
       <SectionPanel title={section.label} count={loadFailed ? undefined : total} definition={section.definition}>
         {/* A failed read shows the alert above and nothing here: an empty table would say "No rows match" about a list we could not read. */}
         {!loadFailed && (
           <>
-            <ResponsiveTable
-              columns={addressFlagsColumns({ onReview, menu })}
-              rows={rows}
-              rowKey={(r) => r.id}
-              cardVariant="list"
-              rowPadClass="py-3"
-              tableMinWidth="1000px"
-              emptyState={<EmptyState kind="nothing-yet" message={section.emptyBody} />}
-            />
+            {view === 'contacts' ? (
+              <ContactDiffersList rows={props.contactRows} canEdit={props.canEditContacts} canViewEmployees={props.canViewEmployees ?? false} />
+            ) : (
+              <ResponsiveTable
+                columns={addressFlagsColumns({ onReview, menu })}
+                rows={rows}
+                rowKey={(r) => r.id}
+                cardVariant="list"
+                rowPadClass="py-3"
+                tableMinWidth="1000px"
+                emptyState={<EmptyState kind="nothing-yet" message={section.emptyBody} />}
+              />
+            )}
             <SectionPager page={page} perPage={perPage} totalRows={total} prevHref={prevHref} nextHref={nextHref} />
           </>
         )}

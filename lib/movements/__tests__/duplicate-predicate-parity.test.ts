@@ -23,6 +23,8 @@ function newestBody(name: string): { file: string; body: string } {
     const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8')
     for (const m of sql.matchAll(new RegExp(`CREATE OR REPLACE FUNCTION public\\.${name}\\(`, 'gi'))) {
       const open = /\bAS\s+(\$[A-Za-z_]*\$)/i.exec(sql.slice(m.index))
+      // an in-place edit (a DO block that builds the CREATE at run time from the live prosrc) holds no body text to read: the statement it edits is found in an earlier file
+      if (!open && /\$head\$\s*$/.test(sql.slice(Math.max(0, m.index - 8), m.index))) continue
       if (!open) throw new Error(`${file}: no dollar-quote after ${name}`)
       const bodyStart = m.index + open.index + open[0].length
       const bodyEnd = sql.indexOf(open[1], bodyStart)

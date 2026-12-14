@@ -7,6 +7,10 @@ import { formatAllowance } from '@/lib/allowance/format'
 import { POSITION_SHORT, type Position } from '@/lib/allowance/types'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
 import { cn } from '@/lib/utils'
+import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
+import { Button } from '@/components/ui/button'
+import { Panel } from '@/components/ui/panel'
+import { Skeleton } from '@/components/ui/skeleton'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { actionFailureText, loadFailedText } from '@/lib/ui/failure-text'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -50,153 +54,157 @@ export default function AllowanceAcrossDetachmentsClient({
     }
   }, [employeeId, retryTick])
 
+  const title = 'Allowance across detachments'
   if (loading) {
     return (
-      <section className="bg-white border border-gray-200 rounded-xl p-4">
-        <h3 className="text-sm font-semibold text-gray-900 mb-2">Allowance across detachments</h3>
-        <div className="space-y-2 animate-pulse">
-          <div className="h-4 w-3/4 bg-gray-100 rounded" />
-          <div className="h-4 w-2/3 bg-gray-100 rounded" />
-          <div className="h-4 w-1/2 bg-gray-100 rounded" />
+      <Panel title={title} titleAs="h3">
+        <div className="space-y-2">
+          <Skeleton className="h-4 w-3/4" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-4 w-1/2" />
         </div>
-      </section>
+      </Panel>
     )
   }
   if (error) {
     return (
-      <section className="bg-white border border-rose-200 rounded-xl p-4">
-        <h3 className="text-sm font-semibold text-gray-900 mb-2">Allowance across detachments</h3>
+      <Panel title={title} titleAs="h3">
         <div className="space-y-2">
-          <p className="text-xs text-rose-600">{error}</p>
-          <button
-            type="button"
-            onClick={() => setRetryTick((t) => t + 1)}
-            className={cn('rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50', TAP_MD)}
-          >
+          <p className="text-xs text-danger-fg">{error}</p>
+          <Button type="button" variant="outline" size="sm" className={TAP_MD} onClick={() => setRetryTick((t) => t + 1)}>
             Try again
-          </button>
+          </Button>
         </div>
-      </section>
+      </Panel>
     )
   }
   if (!rows || rows.length === 0) {
     return (
-      <section className="bg-white border border-gray-200 rounded-xl p-4">
-        <h3 className="text-sm font-semibold text-gray-900 mb-2">Allowance across detachments</h3>
-        <p className="text-xs text-gray-500">Not currently assigned to any detachment.</p>
-      </section>
+      <Panel title={title} titleAs="h3">
+        <p className="text-xs text-muted-foreground">Not currently assigned to any detachment.</p>
+      </Panel>
     )
   }
 
+  const dash = <span className="text-muted-foreground">—</span>
+  const columns: RTColumn<CrossDetachmentAllowanceRow>[] = [
+    {
+      id: 'detachment',
+      label: 'Detachment',
+      card: 'name',
+      render: (r) => (
+        <a
+          href={`/dashboard/admin/clients/detachments/${r.detachment_id}?tab=supervisors`}
+          className={cn(TAP_MD, 'inline-flex items-center break-words text-link hover:underline')}
+        >
+          {r.detachment_name}
+        </a>
+      ),
+    },
+    {
+      id: 'position',
+      label: 'Position',
+      render: (r) => (r.position && r.position in POSITION_SHORT ? POSITION_SHORT[r.position as Position] : r.position ?? '—'),
+    },
+    {
+      id: 'shift',
+      label: 'Shift',
+      render: (r) => r.shift ?? <span className="italic text-muted-foreground">—</span>,
+    },
+    {
+      id: 'handled',
+      label: 'Handled',
+      align: 'right',
+      tdClassName: 'tabular-nums',
+      render: (r) => (r.handled === null ? <span className="italic text-muted-foreground">n/a</span> : r.handled),
+    },
+    {
+      id: 'standard',
+      label: 'Standard',
+      align: 'right',
+      tdClassName: 'tabular-nums',
+      render: (r) => {
+        // Pool (plan E2): a sub row of a person also tier-paid on the main is judged once, on the main.
+        const counted = r.pool?.kind === 'counted-on-main' ? r.pool : null
+        if (counted) {
+          return (
+            <a
+              href={`/dashboard/admin/clients/detachments/${counted.mainId}?tab=supervisors`}
+              className={cn(TAP_MD, 'inline-flex items-center text-xs italic text-link hover:underline')}
+            >
+              Counted on {counted.mainName}
+            </a>
+          )
+        }
+        if (r.standard === null) return <span className="italic text-muted-foreground">n/a</span>
+        if (r.standard === 'Pro-Rated') return <span className="italic text-warning-fg">Pro-Rated</span>
+        return formatAllowance(r.standard)
+      },
+    },
+    {
+      id: 'client',
+      label: 'Client',
+      align: 'right',
+      tdClassName: 'tabular-nums',
+      render: (r) => (r.client_subsidized ? formatAllowance(r.client_subsidized) : dash),
+    },
+    {
+      id: 'agency',
+      label: 'Agency',
+      align: 'right',
+      tdClassName: 'tabular-nums',
+      render: (r) => (r.agency_subsidized ? formatAllowance(r.agency_subsidized) : dash),
+    },
+    {
+      id: 'total',
+      label: 'Total',
+      align: 'right',
+      tdClassName: 'tabular-nums font-semibold',
+      render: (r) => {
+        const counted = r.pool?.kind === 'counted-on-main' ? r.pool : null
+        const pooledMain = r.pool?.kind === 'main-pooled' ? r.pool : null
+        const shownTotal = counted ? counted.own_total_actual : r.total_actual
+        return (
+          <>
+            {shownTotal !== null && shownTotal !== undefined ? formatAllowance(String(shownTotal)) : dash}
+            {pooledMain && pooledMain.included_total > 0 && (
+              <span className="block text-xs font-normal text-muted-foreground">
+                includes {formatAllowance(String(pooledMain.included_total))} recorded on {pooledMain.included.map((i) => i.name).join(', ')}
+              </span>
+            )}
+          </>
+        )
+      },
+    },
+    {
+      id: 'excess',
+      label: 'Excess',
+      align: 'right',
+      tdClassName: 'tabular-nums font-semibold',
+      render: (r) => (
+        <span
+          className={
+            r.excess_lacking === null
+              ? 'text-muted-foreground'
+              : r.excess_lacking < 0
+              ? 'text-danger-fg'
+              : r.excess_lacking > 0
+              ? 'text-success-fg'
+              : 'text-foreground'
+          }
+        >
+          {r.excess_lacking === null ? '—' : formatAllowance(String(r.excess_lacking))}
+        </span>
+      ),
+    },
+  ]
+
   return (
-    <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-      <header className="px-4 py-3 bg-gray-50 border-b border-gray-200">
-        <h3 className="text-sm font-semibold text-gray-900">Allowance across detachments</h3>
-        <p className="text-xs text-gray-500 mt-0.5">
-          Computed from live IDOF headcount. Edit on the detachment&apos;s Supervisors tab.
-        </p>
-      </header>
-      <table className="w-full text-sm">
-        <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-          <tr>
-            <th className="text-left px-3 py-2">Detachment</th>
-            <th className="text-left px-3 py-2">Position</th>
-            <th className="text-left px-3 py-2">Shift</th>
-            <th className="text-right px-3 py-2">Handled</th>
-            <th className="text-right px-3 py-2">Standard</th>
-            <th className="text-right px-3 py-2">Client</th>
-            <th className="text-right px-3 py-2">Agency</th>
-            <th className="text-right px-3 py-2">Total</th>
-            <th className="text-right px-3 py-2">Excess</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-gray-100">
-          {rows.map((r) => {
-            const positionLabel =
-              r.position && r.position in POSITION_SHORT
-                ? POSITION_SHORT[r.position as Position]
-                : r.position ?? '—'
-            // Pool (plan E2): a sub row of a person also tier-paid on the main is judged once, on the main.
-            const counted = r.pool?.kind === 'counted-on-main' ? r.pool : null
-            const pooledMain = r.pool?.kind === 'main-pooled' ? r.pool : null
-            const shownTotal = counted ? counted.own_total_actual : r.total_actual
-            return (
-              <tr key={`${r.detachment_id}-${r.position ?? ''}`}>
-                <td className="px-3 py-2">
-                  <a
-                    href={`/dashboard/admin/clients/detachments/${r.detachment_id}?tab=supervisors`}
-                    className={cn(TAP_MD, 'inline-flex items-center text-blue-700 hover:underline')}
-                  >
-                    {r.detachment_name}
-                  </a>
-                </td>
-                <td className="px-3 py-2 text-gray-700">{positionLabel}</td>
-                <td className="px-3 py-2 text-gray-500">
-                  {r.shift ?? <span className="text-gray-300 italic">—</span>}
-                </td>
-                <td className="px-3 py-2 text-right tabular-nums">
-                  {r.handled === null ? <span className="text-gray-400 italic">n/a</span> : r.handled}
-                </td>
-                <td className="px-3 py-2 text-right tabular-nums">
-                  {counted ? (
-                    <a
-                      href={`/dashboard/admin/clients/detachments/${counted.mainId}?tab=supervisors`}
-                      className={cn(TAP_MD, 'inline-flex items-center text-xs italic text-blue-700 hover:underline')}
-                    >
-                      Counted on {counted.mainName}
-                    </a>
-                  ) : r.standard === null ? (
-                    <span className="text-gray-400 italic">n/a</span>
-                  ) : r.standard === 'Pro-Rated' ? (
-                    <span className="text-amber-700 italic">Pro-Rated</span>
-                  ) : (
-                    formatAllowance(r.standard)
-                  )}
-                </td>
-                <td className="px-3 py-2 text-right tabular-nums">
-                  {r.client_subsidized ? (
-                    formatAllowance(r.client_subsidized)
-                  ) : (
-                    <span className="text-gray-300">—</span>
-                  )}
-                </td>
-                <td className="px-3 py-2 text-right tabular-nums">
-                  {r.agency_subsidized ? (
-                    formatAllowance(r.agency_subsidized)
-                  ) : (
-                    <span className="text-gray-300">—</span>
-                  )}
-                </td>
-                <td className="px-3 py-2 text-right tabular-nums font-semibold">
-                  {shownTotal !== null && shownTotal !== undefined ? (
-                    formatAllowance(String(shownTotal))
-                  ) : (
-                    <span className="text-gray-300">—</span>
-                  )}
-                  {pooledMain && pooledMain.included_total > 0 && (
-                    <span className="block text-[10px] font-normal text-gray-500">
-                      includes {formatAllowance(String(pooledMain.included_total))} recorded on {pooledMain.included.map((i) => i.name).join(', ')}
-                    </span>
-                  )}
-                </td>
-                <td
-                  className={`px-3 py-2 text-right tabular-nums font-semibold ${
-                    r.excess_lacking === null
-                      ? 'text-gray-400'
-                      : r.excess_lacking < 0
-                      ? 'text-red-600'
-                      : r.excess_lacking > 0
-                      ? 'text-green-600'
-                      : 'text-gray-700'
-                  }`}
-                >
-                  {r.excess_lacking === null ? '—' : formatAllowance(String(r.excess_lacking))}
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </section>
+    <Panel title={title} titleAs="h3">
+      <p className="mb-3 text-xs text-muted-foreground">
+        Computed from live IDOF headcount. Edit on the detachment&apos;s Supervisors tab.
+      </p>
+      <ResponsiveTable columns={columns} rows={rows} rowKey={(r) => `${r.detachment_id}-${r.position ?? ''}`} />
+    </Panel>
   )
 }

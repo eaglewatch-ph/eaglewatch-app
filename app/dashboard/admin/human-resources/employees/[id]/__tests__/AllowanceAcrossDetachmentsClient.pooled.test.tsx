@@ -10,6 +10,8 @@ vi.mock('@/lib/allowance/cross-detachment-actions', () => ({
   },
 }))
 vi.mock('@/lib/ui/stream-settled', () => ({ whenStreamSettled: async () => undefined }))
+// The table and the phone cards both render under jsdom (no CSS); this test is about the rows' values, so only the table.
+vi.mock('@/components/cards/responsive-table', async () => (await import('@/__tests__/helpers/responsive-table-desktop')).desktopOnly())
 import AllowanceAcrossDetachmentsClient from '../AllowanceAcrossDetachmentsClient'
 
 afterEach(() => { cleanup(); h.failNext = false; h.calls = 0 })

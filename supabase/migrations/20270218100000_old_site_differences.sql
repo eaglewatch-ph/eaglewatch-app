@@ -14,7 +14,7 @@
 -- WHAT.
 --   * public._old_site_norm_text(t): IMMUTABLE INVOKER, search_path ''. Comparison key of a free-text old-site cell (street, city): trimmed with the same Unicode space class as _old_site_norm_civil,
 --     inner whitespace collapsed to one space, lower-cased; the no-value spellings of _old_site_norm_civil ('', 'n/a', '-', ...) give NULL.
---   * public.accessibility_old_site_differences_list(p_actor, p_limit, p_offset) replaces accessibility_contact_differs_list (dropped below, no shim). Any ACTIVE admin-tier actor, else one
+--   * public.accessibility_old_site_differences_list(p_actor, p_limit, p_offset) replaces accessibility_contact_differs_list (dropped by 20270218100100 once the new code is live, no shim). Any ACTIVE admin-tier actor, else one
 --     not_allowed row. One row per (guard, field) of the snapshot, field = 'contact' | 'civil_status' | 'address'; placeholders (employees.is_placeholder) never listed. Columns: code,
 --     total_count (the whole list, on every row; the API returns at most 1,000 rows per call), employee_id, guard_name, guard_code, detachment_name, field, app_value, app_source
 --     ('guard' | 'account_link' | 'other'), app_source_at, old_site_value, old_site_export_day, will_keep. Order (unique): guard name, guard code, employee id, field (contact, civil_status, address).
@@ -48,13 +48,11 @@ SECURITY INVOKER
 SET search_path = ''
 AS $$
   -- whitespace (the class Python's str.strip() removes) collapsed to one space, then trimmed, lower-cased and the no-value spellings emptied by _old_site_norm_civil
-  SELECT public._old_site_norm_civil(regexp_replace(t, '[ \t\n\r\f\v\u001c-\u001f\u0085   -     　]+', ' ', 'g'))
+  SELECT public._old_site_norm_civil(regexp_replace(t, '[ \t\n\r\f\v\x1c-\x1f\x85   -     　]+', ' ', 'g'))
 $$;
 
 REVOKE ALL ON FUNCTION public._old_site_norm_text(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public._old_site_norm_text(text) TO service_role;
-
-DROP FUNCTION IF EXISTS public.accessibility_contact_differs_list(uuid, integer, integer);
 
 CREATE OR REPLACE FUNCTION public.accessibility_old_site_differences_list(p_actor uuid, p_limit integer DEFAULT NULL, p_offset integer DEFAULT 0)
 RETURNS TABLE (
@@ -110,7 +108,7 @@ BEGIN
            COALESCE(sn.civil_status_since, sn.export_day)
       FROM snap sn
      WHERE public._old_site_civil_readable(sn.o_civil)
-       AND NOT (sn.e_civil IS NULL OR sn.e_civil ~ '^[ \t\n\r\f\v\u001c-\u001f\u0085   -     　]*$')
+       AND NOT (sn.e_civil IS NULL OR sn.e_civil ~ '^[ \t\n\r\f\v\x1c-\x1f\x85   -     　]*$')
        AND public._old_site_norm_civil(sn.o_civil) IS DISTINCT FROM public._old_site_norm_civil(sn.e_civil)
        AND NOT EXISTS (
          SELECT 1 FROM public.old_site_guard_details x
@@ -246,7 +244,7 @@ BEGIN
      AND NOT e.is_placeholder
      AND public._old_site_civil_readable(s.civil_status);
   IF v_old IS NULL
-     OR v_app IS NULL OR v_app ~ '^[ \t\n\r\f\v\u001c-\u001f\u0085   -     　]*$'
+     OR v_app IS NULL OR v_app ~ '^[ \t\n\r\f\v\x1c-\x1f\x85   -     　]*$'
      OR public._old_site_norm_civil(v_old) IS NOT DISTINCT FROM public._old_site_norm_civil(v_app) THEN
     RETURN jsonb_build_object('ok', false, 'code', 'not_listed');
   END IF;
@@ -311,9 +309,6 @@ BEGIN
       problems := problems || format('anon or authenticated can EXECUTE %s', v_fn);
     END IF;
   END LOOP;
-  IF to_regprocedure('public.accessibility_contact_differs_list(uuid, integer, integer)') IS NOT NULL THEN
-    problems := problems || 'the old accessibility_contact_differs_list is still there'::text;
-  END IF;
   SELECT * INTO v_row FROM public.accessibility_old_site_differences_list('00000000-0000-0000-0000-000000000000'::uuid, 10, 0);
   IF v_row.code IS DISTINCT FROM 'not_allowed' THEN
     problems := problems || format('the list answered %s for an unknown actor, expected not_allowed', v_row.code);

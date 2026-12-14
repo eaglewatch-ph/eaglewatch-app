@@ -112,8 +112,24 @@ export const SCHEDULE_RE = /schedule:\s*'([^']+)'/
 /** `/api/cron/<key>` with no trailing slash and no nested path segment. */
 export const VERCEL_CRON_PATH_RE = /^\/api\/cron\/([^/]+)$/
 
+/** When a `//` or block comment starts at `i`, the index of its last character
+ *  (the one before the newline for a line comment); otherwise -1. */
+function commentEnd(src, i) {
+  if (src[i] !== '/') return -1
+  if (src[i + 1] === '*') {
+    const end = src.indexOf('*/', i + 2)
+    return end === -1 ? src.length : end + 1
+  }
+  if (src[i + 1] === '/') {
+    const end = src.indexOf('\n', i)
+    return end === -1 ? src.length : end - 1
+  }
+  return -1
+}
+
 /** Index of the `}` that closes the `{` at `open`, or -1 if unbalanced.
- *  Quote-aware: a `{`/`}` inside a string literal does not affect depth. */
+ *  Quote- and comment-aware: a `{`/`}` inside a string literal or comment does
+ *  not affect depth, and an apostrophe in a comment opens no string. */
 export function matchingBrace(src, open) {
   let depth = 0
   let quote = null
@@ -125,6 +141,8 @@ export function matchingBrace(src, open) {
       continue
     }
     if (c === '"' || c === "'" || c === '`') { quote = c; continue }
+    const ce = commentEnd(src, i)
+    if (ce !== -1) { i = ce; continue }
     if (c === '{') depth++
     else if (c === '}' && --depth === 0) return i
   }
@@ -186,13 +204,9 @@ function splitTopLevel(body) {
       cur += c
       if (c === '\\') cur += body[++i] ?? ''
       else if (c === quote) quote = null
-    } else if (c === '/' && body[i + 1] === '*') {
-      const end = body.indexOf('*/', i + 2)
-      i = end === -1 ? body.length : end + 1
+    } else if (commentEnd(body, i) !== -1) {
+      i = commentEnd(body, i)
       cur += ' '
-    } else if (c === '/' && body[i + 1] === '/') {
-      const end = body.indexOf('\n', i)
-      i = end === -1 ? body.length : end - 1
     } else if (c === '"' || c === "'" || c === '`') {
       quote = c
       cur += c
@@ -209,34 +223,31 @@ function splitTopLevel(body) {
   return parts.map((p) => p.trim()).filter(Boolean)
 }
 
-/** Identifiers a wrapper's parameter list binds: plain names and the names inside
- *  a destructuring pattern. Empty for a span with no parameter list. */
-function wrapperParamNames(span) {
-  const open = span.indexOf('(')
+/** The wrapper's config parameter: its FIRST parameter. `first` is its name when
+ *  it is a plain identifier; `fields` the names a destructuring pattern binds. */
+function wrapperConfigParam(span) {
+  const none = { first: null, fields: new Set() }
   const arrow = /^(?:export\s+)?const\s+\w+\s*(?::[^=]+)?=\s*(?:async\s*)?(\w+)\s*=>/.exec(span)
-  if (arrow) return new Set([arrow[1]])
-  if (open === -1) return new Set()
+  if (arrow) return { first: arrow[1], fields: new Set() }
+  const open = span.indexOf('(')
+  if (open === -1) return none
   let depth = 0
   let close = -1
   for (let i = open; i < span.length; i++) {
     if (span[i] === '(') depth++
     else if (span[i] === ')' && --depth === 0) { close = i; break }
   }
-  if (close === -1) return new Set()
-  const names = new Set()
-  for (const param of splitTopLevel(span.slice(open + 1, close))) {
-    if (param.startsWith('{')) {
-      const inner = param.slice(1, matchingBrace(param, 0))
-      for (const f of splitTopLevel(inner)) {
-        const id = /^(?:(?:\w+)\s*:\s*)?(\w+)/.exec(f)
-        if (id) names.add(id[1])
-      }
-    } else {
-      const id = /^(\w+)/.exec(param)
-      if (id) names.add(id[1])
+  if (close === -1) return none
+  const param = splitTopLevel(span.slice(open + 1, close))[0] ?? ''
+  if (param.startsWith('{')) {
+    const fields = new Set()
+    for (const f of splitTopLevel(param.slice(1, matchingBrace(param, 0)))) {
+      const id = /^(?:\w+\s*:\s*)?(\w+)/.exec(f)
+      if (id) fields.add(id[1])
     }
+    return { first: null, fields }
   }
-  return names
+  return { first: /^(\w+)/.exec(param)?.[1] ?? null, fields: new Set() }
 }
 
 /** Does this wrapper span's definer-call config set `field` itself, to anything
@@ -244,23 +255,19 @@ function wrapperParamNames(span) {
  *  forward of its own parameter's same-named field, in a position the caller's
  *  spread would not override (after the spread, or with no spread at all)? */
 function wrapperOverridesField(span, field, definers) {
-  const params = wrapperParamNames(span)
+  const { first, fields } = wrapperConfigParam(span)
   const callRe = new RegExp(`\\b(?:${[...definers.keys()].map((d) => d.replace(/[$]/g, '\\$')).join('|')})\\s*\\(\\s*\\{`, 'g')
   for (let m; (m = callRe.exec(span)); ) {
     const open = m.index + m[0].length - 1
     const close = matchingBrace(span, open)
     if (close === -1) continue
     const props = splitTopLevel(span.slice(open + 1, close))
-    // Only a spread of the wrapper's own parameter hands the caller's fields back; an
-    // unrelated spread (`...metadata`) does not restore a field set before it.
-    const spreadParams = new Set()
+    // Only a spread of the wrapper's config (first) parameter hands the caller's fields
+    // back; any other spread (`...metadata`) does not restore a field set before it.
     let lastSpread = -1
     props.forEach((p, i) => {
       const sp = /^\.\.\.\s*(\w+)$/.exec(p)
-      if (sp && params.has(sp[1])) {
-        spreadParams.add(sp[1])
-        lastSpread = i
-      }
+      if (sp && sp[1] === first) lastSpread = i
     })
     for (let i = 0; i < props.length; i++) {
       if (i < lastSpread) continue
@@ -269,9 +276,9 @@ function wrapperOverridesField(span, field, definers) {
       const value = kv ? kv[1].trim() : prop === field ? field : null
       if (value === null) continue
       if (/^'[^']+'$/.test(value)) continue
-      if (value === field && params.has(field)) continue
+      if (value === field && fields.has(field)) continue
       const fwd = new RegExp(`^(\\w+)\\??\\.${field}$`).exec(value)
-      if (fwd && spreadParams.has(fwd[1])) continue
+      if (fwd && fwd[1] === first) continue
       return true
     }
   }

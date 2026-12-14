@@ -571,6 +571,35 @@ export const z = mk({ key: 'job', schedule: '0 * * * *' })`
     expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
   })
 
+  it('a spread of a second parameter does not restore an earlier override; only the config parameter does', () => {
+    // Catches: `...metadata` (a separate defaulted parameter) after `schedule: HOURLY` read as
+    // handing the caller's schedule back, so the caller's literal is recorded while HOURLY runs.
+    const src = `
+function mk(cfg: Input, metadata = META) { return defineHeartbeatCron({ ...cfg, schedule: HOURLY, ...metadata }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+  })
+
+  it('a direct forward from the config parameter is accepted without a spread', () => {
+    // Catches: `key: cfg.key, schedule: cfg.schedule` (no spread) reported as ambiguous, which
+    // would block a valid wrapper that forwards the caller's own fields.
+    const src = `
+function mk(cfg: Input) { return defineHeartbeatCron({ key: cfg.key, schedule: cfg.schedule }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'z', mode: 'heartbeat', key: 'job', schedule: '0 * * * *' }])
+  })
+
+  it('a comment with an apostrophe before an override does not hide it', () => {
+    // Catches: the apostrophe in `/* don't change cadence */` opening a string in brace matching,
+    // so the config is never found and the override after it is skipped.
+    const src = `
+function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, /* don't change cadence */ schedule: HOURLY }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+  })
+
   it('an alias of a wrapper that overrides the schedule is reported too', () => {
     // Catches: the conflict check reading only the alias's one-line span, so the
     // wrapper's own schedule behind `const alias = mk` is never compared.

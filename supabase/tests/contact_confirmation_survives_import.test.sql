@@ -14,7 +14,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(57);
+select plan(56);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;

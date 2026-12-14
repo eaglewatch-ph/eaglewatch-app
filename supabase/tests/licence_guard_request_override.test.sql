@@ -1327,7 +1327,7 @@ select is((select count(*)::int from pg_trigger t join pg_proc p on p.oid = t.tg
 select is((select count(*)::int from pg_proc p join (values
     ('_gm_file_movement_core', 'b44e259c2fbef05f565d7da39c4a33b9'), ('gm_commit_transition', '35448e88dd7009f3256a03e376d94c30'), ('gm_commit_revert_checked', '7172234a6b39a48736e55dda6396f4c5'),
     ('bulk_undo_guard_movement_rows', '072c6b0e3aee764453ac43a77e40b8fd'), ('bulk_apply_guard_movement', '7ad986a0990c51915c82e5ad4d96deaa'), ('hr_apply_employee_posting', '96d2156290418b07fcd0f1ca8b016173'),
-    ('_reseed_employees_run', 'bd056c36c764b426e1409a6bc6173a04'), ('_episode_lifecycle_on_status_change', '4640e046d0d47353d31cd1654ef60496'),
+    ('_reseed_employees_run', 'c94478ef53cbb263a7487461f0863997'), ('_episode_lifecycle_on_status_change', '4640e046d0d47353d31cd1654ef60496'),
     ('guard_movement_reports_postings_invalidate', 'bd6f5f52cecf856a30db0d9e081909d0'), ('materialize_one_request', '2df4c008c26cc0b109701bdaf680bc3e'),
     ('licence_dayoff_return_grant', 'b2708f75b500e186bb6fd88a43a50340'), ('licence_dayoff_owns_status', '21256412460cecd0520b51840a5c318c')) v(f, m)
     on p.proname = v.f and md5(p.prosrc) = v.m where p.pronamespace = 'public'::regnamespace), 12,

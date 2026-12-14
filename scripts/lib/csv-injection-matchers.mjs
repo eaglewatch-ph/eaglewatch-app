@@ -167,12 +167,52 @@ const EXPR_KEYWORDS = new Set([
 ])
 
 /**
+ * Does the `/` at `i` open a regex literal (rather than divide, or sit in JSX
+ * prose)? Same previous-token idea as `opensString`, plus `>` for an arrow body
+ * (`v => /x/.test(v)`). Callers have already ruled out `//` and `/*`.
+ */
+function opensRegex(src, i) {
+  let k = i - 1
+  while (k >= 0 && /\s/.test(src[k])) k--
+  if (k < 0) return true
+  if ('=(,[{:?+&|;>!*'.includes(src[k])) return true
+  const word = /\w+$/.exec(src.slice(Math.max(0, k - 10), k + 1))
+  return word !== null && EXPR_KEYWORDS.has(word[0])
+}
+
+/**
+ * Blank the regex literal that opens at `i` (body and flags kept as spaces) and
+ * return the index after it. A literal that never closes on its own line was not
+ * one: leave it untouched. Used ONLY for escaper-name detection, so a name that
+ * appears inside a regex (`!/escapeCsvCell/.test(v)`) is not read as a call.
+ */
+function blankRegex(src, out, i) {
+  let k = i + 1
+  let inClass = false
+  while (k < src.length && src[k] !== '\n') {
+    if (src[k] === '\\') k += 2
+    else {
+      if (src[k] === '[') inClass = true
+      else if (src[k] === ']') inClass = false
+      else if (src[k] === '/' && !inClass) break
+      k++
+    }
+  }
+  if (src[k] !== '/') return i + 1
+  k++
+  while (k < src.length && /[a-z]/.test(src[k])) k++
+  for (let m = i; m < k; m++) if (out[m] !== '\n') out[m] = ' '
+  return k
+}
+
+/**
  * Blank out `//` and `/* … *\/` comments AND the contents of real string /
  * template literals (JSX prose apostrophes left untouched via `opensString`),
  * preserving every byte offset and newline — so `SHARED_IMPORT_RE` only ever
  * sees code, never prose or a quoted example.
  *
- * It is used ONLY to look for shared-escaper names (and same-file helper
+ * Regex literals are blanked too: a name inside one is not a call. It is used
+ * ONLY to look for shared-escaper names (and same-file helper
  * references). Whether a `.join(',')` site is live never depends on it: a
  * misread quote or slash can only hide an escaper name (a false positive), never
  * a join. See `joinIsLive`.
@@ -252,6 +292,8 @@ function blankCommentsAndStrings(src) {
           k++
         }
         i = k
+      } else if (c === '/' && opensRegex(src, i)) {
+        i = blankRegex(src, out, i)
       } else {
         i++
       }

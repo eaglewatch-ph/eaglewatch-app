@@ -407,7 +407,7 @@ export async function editJudgement(
 
 export type EditStatus =
   | 'ok' | 'gone' | 'conflict' | 'period_closed' | 'unknown' | 'refused' | 'busy' | 'one-day-off' | 'one-store' | 'report_linked' | 'failed'
-  // #3342 (20270218100100): the own End window and the staff rules, answered by the database
+  // #3342 (20270218100300): the own End window and the staff rules, answered by the database
   | 'own_record_locked' | 'end_locked' | 'end_report_linked' | 'end_store_required' | 'report_reason_missing' | 'reason_required' | 'end_report_pending'
 
 /** edit_guard_soundoff_locked: the patch is applied under the guard's lock after the snapshot / right / period re-check. The patch keys

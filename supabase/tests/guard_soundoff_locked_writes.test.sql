@@ -1505,7 +1505,7 @@ select is(pg_temp.q($q$ select (is_nullable || ' ' || column_default) from infor
 select is(to_regprocedure('public.own_end_report_by_db(uuid)')::text, null, 'deny (R4-B1): own_end_report_by_db no longer exists');
 
 -- ====================================================================================================================================
--- #3342 (20270218100000 + 20270218100100): a guard's own End is locked 30 minutes after filing; inside the window the guard may fix hours / shift / store and the filing rule is asked again; staff and own-record rules.
+-- #3342 (20270218100200 + 20270218100300): a guard's own End is locked 30 minutes after filing; inside the window the guard may fix hours / shift / store and the filing rule is asked again; staff and own-record rules.
 -- Guard k = g(500+k), owned by login u(60+k); the End is submitted_at = clock_timestamp() - ago (so the window does not depend on the transaction start), its Start 8 h before; post d(30) prescribes 8 h (DS), d(2) prescribes nothing.
 -- ====================================================================================================================================
 alter table public.guard_soundoffs disable trigger guard_soundoffs_derive_filed_on_behalf_trg;

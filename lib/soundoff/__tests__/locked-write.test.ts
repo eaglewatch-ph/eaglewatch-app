@@ -292,7 +292,7 @@ describe('one-store refusal (EWS01) from the guard-sound-off trigger', () => {
 })
 
 // ---- #3342: the own End window statuses -------------------------------------------------------------------------------------------
-describe('own End window statuses (20270218100100)', () => {
+describe('own End window statuses (20270218100300)', () => {
   const answering = (data: unknown) => ({ rpc: vi.fn(async () => ({ data, error: null })) })
   const row = { id: 'r1', guard_id: 'g1', type: 'end', detachment_id: 'd1', submitted_at: '2026-11-02T00:00:00Z', submitted_by: 'u', filed_on_behalf: false }
   const editArgs = { actorId: 'a', right: 'own-report' as const, row, patch: { hours_rendered: 8 }, rows: [], cells: [], dates: [], unconfirmDate: null }

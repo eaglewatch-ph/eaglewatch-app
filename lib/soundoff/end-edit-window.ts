@@ -1,6 +1,6 @@
 // lib/soundoff/end-edit-window.ts
 //
-// #3342: a guard's own End of Duty is locked 30 minutes after filing. The database (edit_guard_soundoff_locked, 20270218100100) is the authority;
+// #3342: a guard's own End of Duty is locked 30 minutes after filing. The database (edit_guard_soundoff_locked, 20270218100300) is the authority;
 // this is its TypeScript twin, used for a fast early answer and for what the screens show. `endEditAccess` returns the status the RPC would give,
 // in the RPC's precedence. The window is fixed: submitted_at + 30 minutes, no early close, no sliding.
 

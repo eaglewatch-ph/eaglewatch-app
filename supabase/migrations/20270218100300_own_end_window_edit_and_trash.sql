@@ -1,5 +1,5 @@
--- supabase/migrations/20270218100100_own_end_window_edit_and_trash.sql
--- EW #3342 (file 2 of 2; needs 20270218100000). A guard's own End of Duty is locked 30 minutes after filing; inside the 30 minutes the guard may fix hours / shift / store and the filing question is asked again; after that only another
+-- supabase/migrations/20270218100300_own_end_window_edit_and_trash.sql
+-- EW #3342 (file 2 of 2; needs 20270218100200). A guard's own End of Duty is locked 30 minutes after filing; inside the 30 minutes the guard may fix hours / shift / store and the filing question is asked again; after that only another
 -- person can correct it, never anyone on their own employee record. No report is ever deleted, withdrawn or edited by this file.
 --
 -- WHY. updateGuardSoundoff let a guard change the hours of an End they had filed (0.5-24) at any time, through edit_guard_soundoff_locked; nothing judged the new hours, so a guard could turn a 12 h End that owed an extension report into
@@ -36,7 +36,7 @@
 --   Both computed on the replayed local stack; a file applied over any other body refuses.
 --
 -- ROLLBACK (one transaction): re-run the create or replace function of public.edit_guard_soundoff_locked from 20270126110000_soundoff_report_store_and_home_read.sql and of public.trash_guard_soundoff_locked from
---   20261223100000_guard_soundoff_locked_writes.sql, both verbatim (their revoke / grant are unchanged), then roll back 20270218100000 (see its header). Keep the database rules in place during an app rollback: the old app only shows generic failures.
+--   20261223100000_guard_soundoff_locked_writes.sql, both verbatim (their revoke / grant are unchanged), then roll back 20270218100200 (see its header). Keep the database rules in place during an app rollback: the old app only shows generic failures.
 -- admin-tier-ok: edit_guard_soundoff_locked — 'admin' is a p_right label (the allow-list key); the tier itself is re-verified under the lock by guard_soundoff_pin_check (has_admin_tier_role), unchanged.
 -- admin-tier-ok: trash_guard_soundoff_locked — 'admin' is a p_right label; the tier check lives in guard_soundoff_pin_check (has_admin_tier_role).
 -- replay-ok: the guard reads only objects earlier migrations created.
@@ -60,7 +60,7 @@ begin
   if to_regprocedure('public.end_report_judge(uuid, uuid, text, numeric, timestamptz)') is null
      or to_regprocedure('public.end_report_file(public.guard_soundoffs, date, numeric, text, text, boolean)') is null
      or to_regprocedure('public.guard_soundoff_pin_check(uuid, uuid, uuid, text, jsonb, jsonb, jsonb, date[])') is null then
-    raise exception 'own_end_window_edit_and_trash: end_report_judge / end_report_file (20270218100000) or guard_soundoff_pin_check is missing; nothing changed';
+    raise exception 'own_end_window_edit_and_trash: end_report_judge / end_report_file (20270218100200) or guard_soundoff_pin_check is missing; nothing changed';
   end if;
 end
 $pre$;

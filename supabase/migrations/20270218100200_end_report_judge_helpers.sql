@@ -1,4 +1,4 @@
--- supabase/migrations/20270218100000_end_report_judge_helpers.sql
+-- supabase/migrations/20270218100200_end_report_judge_helpers.sql
 -- EW #3342 (file 1 of 2). The filing rule of a guard's own End, extracted from the report trigger into two helpers so the in-window edit of file 2 judges and files a report with EXACTLY the same code.
 --
 -- WHY. A guard's own End (and its extension / undertime report) was judged only at filing (guard_soundoffs_end_report, 20270126110100). The edit RPC (20270126110000) now has to re-judge an End the guard changes inside its
@@ -12,7 +12,7 @@
 --   3. public.guard_soundoffs_end_report(): CREATE OR REPLACE with the same exemptions, header parsing and EWR03 wrapper; the derivation and the INSERT are now calls to the two helpers. SECURITY DEFINER, search_path = '' carried (h33).
 --   Both helpers: REVOKE ALL FROM public, anon, authenticated; GRANT EXECUTE TO service_role (h28). The trigger function keeps its revoke.
 --
--- ORDER (owner 2026-12-14). NOT marked apply-after-deploy: this file and 20270218100100 are applied BEFORE the app deploys, on an explicit owner go (docs/agent-guide/schema.md, "explicit go BEFORE the merge"). The old app against the new
+-- ORDER (owner 2026-12-14). NOT marked apply-after-deploy: this file and 20270218100300 are applied BEFORE the app deploys, on an explicit owner go (docs/agent-guide/schema.md, "explicit go BEFORE the merge"). The old app against the new
 --   database fails closed (an own edit the database refuses answers the generic "Could not save the edit"); nothing gets looser. This file alone changes no behaviour.
 --
 -- PRE-CHECK (read-only on production: supabase db query --read-only --remote=<ref>):

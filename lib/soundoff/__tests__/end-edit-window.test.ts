@@ -33,7 +33,7 @@ describe('endEditAccess (#3342): the TypeScript twin of edit_guard_soundoff_lock
 
   // Catches: changing the window on only one side (the SQL says 30 minutes, the TypeScript another figure).
   it('the migration and this file use the same window', () => {
-    const sql = readFileSync(join(process.cwd(), 'supabase/migrations/20270218100100_own_end_window_edit_and_trash.sql'), 'utf8')
+    const sql = readFileSync(join(process.cwd(), 'supabase/migrations/20270218100300_own_end_window_edit_and_trash.sql'), 'utf8')
     expect(sql).toContain(`interval '${END_EDIT_WINDOW_MINUTES} minutes'`)
   })
 })

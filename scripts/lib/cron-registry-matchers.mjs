@@ -224,7 +224,7 @@ function splitTopLevel(body) {
 }
 
 /** The wrapper's config parameter: its FIRST parameter. `first` is its name when
- *  it is a plain identifier; `fields` the names a destructuring pattern binds. */
+ *  it is a plain identifier; `fields` the names a destructuring pattern binds under their own key. */
 function wrapperConfigParam(span) {
   const none = { first: null, fields: new Set() }
   const arrow = /^(?:export\s+)?const\s+\w+\s*(?::[^=]+)?=\s*(?:async\s*)?(\w+)\s*=>/.exec(span)
@@ -242,8 +242,10 @@ function wrapperConfigParam(span) {
   if (param.startsWith('{')) {
     const fields = new Set()
     for (const f of splitTopLevel(param.slice(1, matchingBrace(param, 0)))) {
-      const id = /^(?:\w+\s*:\s*)?(\w+)/.exec(f)
-      if (id) fields.add(id[1])
+      // Keep a binding only when its source key is its local name (`{ schedule }`,
+      // not the alias `{ cadence: schedule }`).
+      const id = /^(\w+)\s*(?::\s*(\w+))?/.exec(f)
+      if (id && (id[2] ?? id[1]) === id[1]) fields.add(id[1])
     }
     return { first: null, fields }
   }
@@ -260,7 +262,8 @@ function wrapperOverridesField(span, field, definers) {
   for (let m; (m = callRe.exec(span)); ) {
     const open = m.index + m[0].length - 1
     const close = matchingBrace(span, open)
-    if (close === -1) continue
+    // An unmatched config (e.g. a regex literal read as a comment) is not safe to skip.
+    if (close === -1) return true
     const props = splitTopLevel(span.slice(open + 1, close))
     // Only a spread of the wrapper's config (first) parameter hands the caller's fields
     // back; any other spread (`...metadata`) does not restore a field set before it.

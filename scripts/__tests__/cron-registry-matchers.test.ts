@@ -600,6 +600,29 @@ export const z = mk({ key: 'job', schedule: '0 * * * *' })`
     expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
   })
 
+  it('a wrapper config that cannot be matched is reported, not skipped', () => {
+    // Catches: a regex literal like `/\\//` read as a line comment, so the config's closing brace
+    // is swallowed, matching returns -1 and the wrapper's `schedule: HOURLY` override is skipped.
+    const src = `
+function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, schedule: HOURLY, tag: /\\//.test(x) }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+  })
+
+  it('a destructuring alias is not a same-field forward', () => {
+    // Catches: `{ cadence: schedule }` keeping only the local name `schedule`, so
+    // `schedule` is accepted as forwarding the caller's schedule though it holds `cadence`.
+    const alias = `
+function mk({ key, cadence: schedule }: Input) { return defineHeartbeatCron({ key, schedule }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(alias).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
+    // Control: a same-name destructured field is still a forward.
+    const same = `
+function mk({ key, schedule }: Input) { return defineHeartbeatCron({ key, schedule }) }
+export const z = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(same).problems).toEqual([])
+  })
+
   it('an alias of a wrapper that overrides the schedule is reported too', () => {
     // Catches: the conflict check reading only the alias's one-line span, so the
     // wrapper's own schedule behind `const alias = mk` is never compared.

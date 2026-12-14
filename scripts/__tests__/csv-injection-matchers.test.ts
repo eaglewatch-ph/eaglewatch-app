@@ -584,8 +584,12 @@ export function l(rows: string[]) {
     // because only the parenthesised argument was validated.
     const opt = csv(`export function f(raw: string[], a: string) {\n  const safeTail = [escapeCsvCell(a)]\n  return raw.concat?.(safeTail).join(',')\n}\n`)
     expect(rules('app/x/route.ts', opt)).toEqual(['B'])
-    const gen = csv(`const HEADER = ['a', 'b']\nexport function g(withExtras: <T>(x: T[]) => T[]) {\n  return withExtras<string>(HEADER).join(',')\n}\n`)
+    // HEADER is declared inside `g` with an all-constant initializer, so only the generic-call
+    // handling (not binding resolution) can make this a finding; the same array joined directly is clean.
+    const gen = csv(`export function g(withExtras: <T>(x: T[]) => T[]) {\n  const HEADER = ['a', 'b']\n  return withExtras<string>(HEADER).join(',')\n}\n`)
     expect(rules('app/x/route.ts', gen)).toEqual(['B'])
+    const direct = csv(`export function g() {\n  const HEADER = ['a', 'b']\n  return HEADER.join(',')\n}\n`)
+    expect(rules('app/x/route.ts', direct)).toEqual([])
   })
 
   it('R1-B2: a map callback passes only when every returned branch is an escaper call or constant', () => {
@@ -654,5 +658,47 @@ export function bad(rows: string[]) {
     expect(hits('app/x/route.ts', star).map((x: any) => x.line)).toEqual([4])
     const call = `const T = 'text/csv'\nexport const out = (rows: string[]) => tag(1)\`\n// \${rows.join(',')}\`\n`
     expect(hits('app/x/route.ts', call).map((x: any) => x.line)).toEqual([3])
+  })
+
+  // ---- review round 2 (PR #155) -------------------------------------------------
+  it('R2-B1: an array helper may return a fully escaped local array', () => {
+    // Catches: `const cells = [escapeCsvCell(v)]; return cells` never making a helper (the
+    // returned name itself was judged as an escaping use), pushing authors to csv-ok opt-outs.
+    const good = csv(`
+function rowCells(v: string) {
+  const cells = [escapeCsvCell(v)]
+  return cells
+}
+export function ok(v: string) { return rowCells(v).join(',') }
+`)
+    expect(rules('app/x/route.ts', good)).toEqual([])
+    // other uses of the local still count: a raw push before the return keeps it raw
+    const raw = csv(`
+function rowCells(v: string, r: string) {
+  const cells = [escapeCsvCell(v)]
+  cells.push(r)
+  return cells
+}
+export function bad(v: string, r: string) { return rowCells(v, r).join(',') }
+`)
+    expect(rules('app/x/route.ts', raw)).toEqual(['B'])
+  })
+
+  it('R2-B2: a constant string return branch is not an empty return', () => {
+    // Catches: `if (!v) return ''; return escapeCsvCell(v)` reported because the blanked
+    // string made `return ''` look like a bare return.
+    const cb = csv(`export function f(rows: string[]) {\n  return rows.map((v) => { if (!v) return 'n/a'; return escapeCsvCell(v) }).join(',')\n}\n`)
+    expect(rules('app/x/route.ts', cb)).toEqual([])
+    const helper = csv(`
+function cell(v: string) {
+  if (!v) return ''
+  return escapeCsvCell(v)
+}
+export function g(rows: string[]) { return rows.map(cell).join(',') }
+`)
+    expect(rules('app/x/route.ts', helper)).toEqual([])
+    // a truly bare return is still unreadable (reported)
+    const bare = csv(`export function f(rows: string[]) {\n  return rows.map((v) => { if (!v) return; return escapeCsvCell(v) }).join(',')\n}\n`)
+    expect(rules('app/x/route.ts', bare)).toEqual(['B'])
   })
 })

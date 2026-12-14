@@ -532,7 +532,7 @@ function stripParens(b, s, e) {
 
 /** Where does the initializer starting at `s` end? A `;`, a top-level `,`, a closer, or a
  *  newline that no continuation (operator at either side of the break) bridges. */
-function exprEnd(b, s, limit) {
+function exprEnd(b, s, limit, raw) {
   let depth = 0
   for (let i = s; i < limit; i++) {
     const c = b[i]
@@ -544,7 +544,8 @@ function exprEnd(b, s, limit) {
       if (c === ';' || c === ',') return i
       if (c === '\n') {
         let p = i
-        while (p > s && WS.test(b[p - 1])) p--
+        // A blanked string is whitespace in `b` but a real operand: stop the walk at it (`raw`).
+        while (p > s && WS.test(b[p - 1]) && !(raw && /['"`]/.test(raw[p - 1]))) p--
         if (p === s) continue // nothing yet: `const x =\n  [...]`
         const n = skipWsFwd(b, i)
         const prev = b[p - 1]
@@ -706,12 +707,12 @@ function escapingHelpers(units, blankedText, text, lineOffsets) {
     for (const u of named) {
       if (helpers.cell.has(u.name) && helpers.array.has(u.name)) continue
       const { from, to } = unitSpan(u, lineOffsets, blankedText.length)
-      const rets = unitReturns(blankedText, from, to)
+      const rets = unitReturns(blankedText, text, from, to)
       if (!rets) continue
       const sets = escaperSets(blankedText, from, to, u.name, helpers)
       const holds = (judge) =>
         rets.every(([s, e]) =>
-          judge({ b: blankedText, text, from, to, joinIdx: s, escapers: sets.cell, arrayCalls: sets.array, seen: new Set() }, s, e, 0),
+          judge({ b: blankedText, text, from, to, joinIdx: s, judged: [s, e], escapers: sets.cell, arrayCalls: sets.array, seen: new Set() }, s, e, 0),
         )
       if (!helpers.cell.has(u.name) && holds(cellEscaped)) {
         helpers.cell.add(u.name)
@@ -731,10 +732,10 @@ function escapingHelpers(units, blankedText, text, lineOffsets) {
  * (`function f`, or `const f = <function expression | arrow>`), or null when the unit
  * is not a function this code can read.
  */
-function unitReturns(b, from, to) {
+function unitReturns(b, text, from, to) {
   const head = /^(?:export\s+)?(?:default\s+)?/.exec(b.slice(from, from + 40))[0]
   let i = from + head.length
-  if (/^(?:async\s+)?function\b/.test(b.slice(i, i + 20))) return functionReturns(b, i, to)
+  if (/^(?:async\s+)?function\b/.test(b.slice(i, i + 20))) return functionReturns(b, text, i, to)
   const m = /^(?:const|let|var)\s+[\w$]+/.exec(b.slice(i, i + 200))
   if (!m) return null
   for (i += m[0].length; i < to; i++) {
@@ -745,7 +746,7 @@ function unitReturns(b, from, to) {
       i = close
     } else if (c === ';') return null
     else if (c === '=' && b[i + 1] !== '>' && b[i + 1] !== '=' && !'=!<>'.includes(b[i - 1])) {
-      return functionReturns(b, i + 1, to)
+      return functionReturns(b, text, i + 1, to)
     }
   }
   return null
@@ -757,7 +758,7 @@ function unitReturns(b, from, to) {
  * yields every `return` operand in it (nested functions included — stricter, never
  * looser); a bare `return`, a comma expression, or no return at all is null.
  */
-function functionReturns(b, s, e) {
+function functionReturns(b, text, s, e) {
   let i = skipWsFwd(b, s)
   if (/^async\s/.test(b.slice(i, i + 6))) i = skipWsFwd(b, i + 5)
   let open = -1
@@ -789,7 +790,7 @@ function functionReturns(b, s, e) {
     if (!b.startsWith('=>', j)) return null
     const bs = skipWsFwd(b, j + 2)
     if (b[bs] !== '{') {
-      const end = exprEnd(b, bs, e)
+      const end = exprEnd(b, bs, e, text)
       return end > bs ? [[bs, end]] : null
     }
     open = bs
@@ -802,9 +803,11 @@ function functionReturns(b, s, e) {
   re.lastIndex = open + 1
   for (let m; (m = re.exec(b)) && m.index < close; ) {
     const st = m.index + m[0].length
-    const end = exprEnd(b, st, close)
+    const end = exprEnd(b, st, close, text)
+    // Judge emptiness on the raw text: a string operand is blank in `b` (`return ''`).
+    const [rs, re2] = trimRange(text, st, end)
     const [ts, te] = trimRange(b, st, end)
-    if (te <= ts || b[skipWsFwd(b, end)] === ',') return null
+    if (re2 <= rs || (te <= ts && !/^['"`]/.test(text[rs])) || b[skipWsFwd(b, end)] === ',') return null
     out.push([st, end])
   }
   return out.length > 0 ? out : null
@@ -824,7 +827,7 @@ function callbackEscaped(ctx, s, e) {
   const [ts, te] = trimRange(ctx.text, s, e) // raw text: a trailing string is blank in `b`
   const arg = ctx.b.slice(ts, te)
   if (/^[\w$]+$/.test(arg)) return ctx.escapers.has(arg)
-  const rets = functionReturns(ctx.b, ts, te)
+  const rets = functionReturns(ctx.b, ctx.text, ts, te)
   if (!rets) return false
   return rets.every(([rs, re]) => cellEscaped({ ...ctx, joinIdx: rs }, rs, re, 1))
 }
@@ -970,11 +973,13 @@ function bindingEscaped(ctx, name, depth, mode) {
     }
     if (b[i] !== '=' || b[i + 1] === '=' || b[i + 1] === '>') return false
     const initS = i + 1
-    const initE = exprEnd(b, initS, ctx.to)
+    const initE = exprEnd(b, initS, ctx.to, ctx.text)
     if (mode === 'element') return elementSafe(ctx, initS, initE, depth + 1)
     if (!exprEscaped(ctx, initS, initE, depth + 1)) return false
     for (const pos of occ) {
       if (pos === decl) continue
+      // The helper's own `return NAME` under judgement is the value, not an escaping use.
+      if (ctx.judged && pos >= ctx.judged[0] && pos < ctx.judged[1]) continue
       // The bare name must not escape the analysis (an alias, an argument, a return):
       // a write through the other name would never be seen here.
       if (!arrayUseIsContained(b, pos, name)) return false

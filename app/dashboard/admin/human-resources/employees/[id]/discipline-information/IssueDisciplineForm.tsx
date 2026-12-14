@@ -8,6 +8,7 @@ import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { issueDisciplineRecord } from './actions'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 
 type Outcome =
@@ -72,60 +73,56 @@ export default function IssueDisciplineForm({ employeeId, promptedByDeviationAct
   }
 
   return (
-    <form ref={formRef} onSubmit={submit} className="rounded-lg border border-gray-200 bg-white p-4 space-y-2 text-sm">
-      <h3 className="font-semibold text-gray-900">Issue discipline</h3>
+    <form ref={formRef} onSubmit={submit} className="rounded-lg border border-border bg-card p-4 space-y-2 text-sm">
+      <h3 className="font-semibold text-foreground">Issue discipline</h3>
       <label className="block">
-        <span className="text-xs font-medium text-gray-700">Outcome</span>
+        <span className="text-xs font-medium text-muted-foreground">Outcome</span>
         <select
           name="outcome"
           value={outcome}
           onChange={(e) => setOutcome(e.currentTarget.value as Outcome)}
-          className={cn('mt-1 block w-full rounded border-gray-300 text-base md:text-sm py-1.5 px-2', TAP_SELECT_MD)}
+          className={cn('mt-1 block w-full rounded border border-input text-base md:text-sm py-1.5 px-2', TAP_SELECT_MD)}
         >
           {OUTCOMES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
       </label>
       <label className="block">
-        <span className="text-xs font-medium text-gray-700">Resolution date (optional)</span>
+        <span className="text-xs font-medium text-muted-foreground">Resolution date (optional)</span>
         <input
           type="date"
           name="resolution_date"
           value={resolutionDate}
           onChange={(e) => setResolutionDate(e.currentTarget.value)}
-          className={cn('mt-1 block w-full rounded border-gray-300 text-base md:text-sm py-1.5 px-2', TAP_MD)}
+          className={cn('mt-1 block w-full rounded border border-input text-base md:text-sm py-1.5 px-2', TAP_MD)}
         />
       </label>
       <label className="block">
-        <span className="text-xs font-medium text-gray-700">Evidence file (optional, max 5 MB — PDF, JPG, PNG, WEBP)</span>
+        <span className="text-xs font-medium text-muted-foreground">Evidence file (optional, max 5 MB — PDF, JPG, PNG, WEBP)</span>
         <input
           type="file"
           name="evidence_file"
           accept="application/pdf,image/jpeg,image/png,image/webp"
           className={cn('mt-1 block w-full text-sm py-1.5', TAP_MD)}
         />
-        <span className="text-xs text-gray-500 mt-1 block">
+        <span className="text-xs text-muted-foreground mt-1 block">
           Uploads to private HR storage. Only admins, supervisors, and accounting can view.
         </span>
       </label>
       <label className="block">
-        <span className="text-xs font-medium text-gray-700">Notes</span>
+        <span className="text-xs font-medium text-muted-foreground">Notes</span>
         <textarea
           name="notes"
           value={notes}
           onChange={(e) => setNotes(e.currentTarget.value)}
           rows={3}
-          className={cn('mt-1 block w-full rounded border-gray-300 text-base md:text-sm py-1.5 px-2', TAP_MD)}
+          className={cn('mt-1 block w-full rounded border border-input text-base md:text-sm py-1.5 px-2', TAP_MD)}
         />
       </label>
-      {err && <p className="text-xs text-red-600">{err}</p>}
+      {err && <p className="text-xs text-danger-fg">{err}</p>}
       <div className="flex justify-end">
-        <button
-          type="submit"
-          disabled={pending}
-          className={cn(`px-3 py-1.5 rounded text-sm text-white ${pending ? 'bg-gray-300' : 'bg-gray-900 hover:bg-gray-800'}`, TAP_MD)}
-        >
+        <Button type="submit" disabled={pending} className={TAP_MD}>
           {pending ? 'Saving…' : 'Issue'}
-        </button>
+        </Button>
       </div>
     </form>
   )

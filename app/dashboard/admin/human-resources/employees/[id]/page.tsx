@@ -50,7 +50,7 @@ import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { loadProfileNames } from '@/lib/profiles/profile-names'
 import OffensesTab from './offenses/OffensesTab'
 import { serverTabSlugFromParam } from './profile-tabs'
-import { readFailed } from './read-status'
+import { accessibilityStatusFailed, readFailed } from './read-status'
 import { getLastAction } from './last-action'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { listEmployeeOffenses } from './offenses/queries'
@@ -767,7 +767,7 @@ export default async function EmployeeProfilePage({
   } else if (isAwolCasesTab) {
     // AWOL cases for this employee (read-only profile history block, PR9).
     const sbAwol: any = createAdminClient()
-    const [{ data: awolCases }, awolAccess, { data: iasLinkRows }] = await Promise.all([
+    const [awolCasesRes, awolAccess, iasLinkRes] = await Promise.all([
       sbAwol
         .from('awol_cases')
         .select(
@@ -778,7 +778,9 @@ export default async function EmployeeProfilePage({
       getAdminAccess(),
       sbAwol.from('ias_records').select('id, blotter_case_no, source_id').eq('source_type', 'awol_case').eq('guard_id', id),
     ])
-    const raw = (awolCases ?? []) as RawCase[]
+    // A failed read must not read as "No AWOL cases on record." (and must not drop the repeat-AWOL badge): the tab shows an alert instead.
+    const awolLoadFailed = readFailed(awolCasesRes) || readFailed(iasLinkRes)
+    const raw = (awolLoadFailed ? [] : awolCasesRes.data ?? []) as RawCase[]
     const awolPriorCount = countPriorRealAwol(raw as any)
     const canViewLetters = canViewSection(awolAccess, 'deployment')
 
@@ -795,7 +797,7 @@ export default async function EmployeeProfilePage({
 
     // Merge in linked discipline (IAS) records for this guard's AWOL-sourced cases.
     const iasByCase = mapIasRowsToLinks(
-      (iasLinkRows ?? []) as { id: string; source_id: string | null; blotter_case_no: string | null }[],
+      (iasLinkRes.data ?? []) as { id: string; source_id: string | null; blotter_case_no: string | null }[],
     )
     const awolHistories = buildAllCaseHistories(raw).map((h) => ({ ...h, linkedIas: iasByCase.get(h.id) ?? null }))
 
@@ -806,6 +808,7 @@ export default async function EmployeeProfilePage({
         guardId={id}
         resolverNames={resolverNames}
         canViewLetters={canViewLetters}
+        loadFailed={awolLoadFailed}
       />
     )
   } else if (isAccessibilityTab) {
@@ -821,7 +824,7 @@ export default async function EmployeeProfilePage({
     const count = countRes.count
     // A failed read must not read as "Never confirmed · Overdue · 0 reports".
     // A head-count reply with no count is unavailable too (as in lib/accessibility/loader.ts), never a confirmed zero.
-    let statusFailed = readFailed(empRes) || readFailed(countRes) || countRes.count == null
+    let statusFailed = accessibilityStatusFailed(empRes, countRes)
     const userIds = [emp?.user_id, ...(emp?.linked_user_ids ?? [])].filter(Boolean)
     let lastAt: string | null = null
     if (userIds.length) {
@@ -839,7 +842,7 @@ export default async function EmployeeProfilePage({
       getAdminAccess(),
     ])
     const canEdit = canEditSection(offensesAccess, 'human-resources')
-    const editRow = sp.edit ? (offenseRows.find((r) => r.id === sp.edit) ?? null) : null
+    const editRow = sp.edit ? (offenseRows?.find((r) => r.id === sp.edit) ?? null) : null
     offensesPanel = (
       <Suspense fallback={<PanelSkeleton lines={6} />}>
         <OffensesTab

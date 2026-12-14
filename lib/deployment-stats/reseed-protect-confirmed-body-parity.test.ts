@@ -374,6 +374,8 @@ const APP_TRANSFER_NAME = '20270120100500_reseed_keeps_app_transfer.sql'
 const STORE_MERGE_NAME = '20270121150500_store_merge_not_app_transfer.sql'
 // 20270124100500 (duplicate old-site rows keep a confirmed value, #2587) restates it once more: reseed-keeps-newer-app-status-body-parity.test.ts pins that link.
 const DUP_ROWS_NAME = '20270124100500_reseed_dup_rows_keep_confirmed.sql'
+// 20270217100100 edits the live body IN PLACE (a DO block that rewrites prosrc: contact protection also reads employee_contact_confirmations); its CREATE is built at run time, so it is no restatement to pin.
+const IN_PLACE_NAME = '20270217100100_reseed_link_confirmation_protects_contact.sql'
 const DISTINCT_MIGRATION = read(DISTINCT_NAME)
 const DISTINCT_STMT = functionStatement(DISTINCT_MIGRATION)
 
@@ -429,14 +431,14 @@ describe('20270105110000 _reseed_employees_run: the 20261231300000 body with onl
   })
 
   it('no migration after it contains the CREATE', () => {
-    const later = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && f > DISTINCT_NAME && f !== DUPLICATE_FILTER_NAME && f !== KEEPS_APP_STATUS_NAME && f !== APP_TRANSFER_NAME && f !== STORE_MERGE_NAME && f !== DUP_ROWS_NAME)
+    const later = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && f > DISTINCT_NAME && f !== DUPLICATE_FILTER_NAME && f !== KEEPS_APP_STATUS_NAME && f !== APP_TRANSFER_NAME && f !== STORE_MERGE_NAME && f !== DUP_ROWS_NAME && f !== IN_PLACE_NAME)
     for (const f of later) expect(read(f).includes(FN_HEADER), `${f} redefines ${FN_HEADER}`).toBe(false)
   })
 })
 
 describe('20261231300000 is superseded only by 20270105110000 (pinned above): no other later migration redefines the function', () => {
   it('no migration between them or after them but that one contains the CREATE', () => {
-    const later = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && f > NEW_NAME && f !== DISTINCT_NAME && f !== DUPLICATE_FILTER_NAME && f !== KEEPS_APP_STATUS_NAME && f !== APP_TRANSFER_NAME && f !== STORE_MERGE_NAME && f !== DUP_ROWS_NAME)
+    const later = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && f > NEW_NAME && f !== DISTINCT_NAME && f !== DUPLICATE_FILTER_NAME && f !== KEEPS_APP_STATUS_NAME && f !== APP_TRANSFER_NAME && f !== STORE_MERGE_NAME && f !== DUP_ROWS_NAME && f !== IN_PLACE_NAME)
     for (const f of later) expect(read(f).includes(FN_HEADER), `${f} redefines ${FN_HEADER}`).toBe(false)
   })
 })

@@ -1,137 +1,70 @@
 // app/dashboard/admin/human-resources/employees/[id]/offenses/OffensesTab.tsx
+'use client'
+
 import Link from 'next/link'
 import RecordTabShell from '../_shared/RecordTabShell'
+import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
+import { StatusChip } from '@/components/ui/status-chip'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { cn } from '@/lib/utils'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import type { EmployeeOffenseRow } from './queries'
 import OffenseForm from './OffenseForm'
 import DeleteOffenseButton from './DeleteOffenseButton'
-import { cn } from '@/lib/utils'
-import { TAP_MD } from '@/lib/ui/tap-target'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 
-function fmt(d: string | null): string {
-  if (!d) return '—'
-  return new Date(d + 'T12:00:00Z').toLocaleDateString('en-PH', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  })
-}
+const day = (d: string | null) => (d ? <PhtDate ymd={d} /> : '—')
 
-function OffensesTable({
-  rows,
-  employeeId,
-  canEdit,
-  tabParam,
+/** The Offenses or the Warnings table: phone list cards, a table from md with Edit / delete pinned right. Rows are plain data (this is the client side of the tab). */
+function OffenseRecordsTable({
+  rows, kind, employeeId, canEdit, tabParam,
 }: {
   rows: EmployeeOffenseRow[]
+  kind: 'offense' | 'warning'
   employeeId: string
   canEdit: boolean
   tabParam: string
 }) {
-  if (rows.length === 0) {
-    return <p className="text-sm text-gray-500">No offenses on record.</p>
-  }
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-gray-200">
-            <th className="text-left px-3 py-2 text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">Date Reported</th>
-            <th className="text-left px-3 py-2 text-xs font-semibold text-gray-500 uppercase">Offense / Violation</th>
-            <th className="text-left px-3 py-2 text-xs font-semibold text-gray-500 uppercase">Detachment</th>
-            <th className="text-left px-3 py-2 text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">Date Served</th>
-            <th className="text-left px-3 py-2 text-xs font-semibold text-gray-500 uppercase">Remarks</th>
-            {canEdit && <th className="px-3 py-2" />}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-gray-50">
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <td className="px-3 py-2 text-gray-700 whitespace-nowrap">{fmt(r.date_reported)}</td>
-              <td className="px-3 py-2 text-gray-700">
-                <span>{r.deviation}</span>
-                {r.is_past_employment && (
-                  <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                    Prior employment
-                  </span>
-                )}
-              </td>
-              <td className="px-3 py-2 text-gray-700">{r.detachment_name ?? '—'}</td>
-              <td className="px-3 py-2 text-gray-700 whitespace-nowrap">{fmt(r.date_served)}</td>
-              <td className="px-3 py-2 text-gray-500 text-xs">{r.remarks ?? '—'}</td>
-              {canEdit && (
-                <td className="px-3 py-2 whitespace-nowrap">
-                  <span className="inline-flex items-center gap-3 text-xs">
-                    <Link
-                      href={`${tabParam}&edit=${r.id}`}
-                      className={cn('inline-flex items-center text-blue-600 hover:underline', TAP_MD)}
-                    >
-                      Edit
-                    </Link>
-                    <DeleteOffenseButton employeeId={employeeId} id={r.id} />
-                  </span>
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function WarningsTable({
-  rows,
-  employeeId,
-  canEdit,
-  tabParam,
-}: {
-  rows: EmployeeOffenseRow[]
-  employeeId: string
-  canEdit: boolean
-  tabParam: string
-}) {
-  if (rows.length === 0) {
-    return <p className="text-sm text-gray-500">No warnings on record.</p>
-  }
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-gray-200">
-            <th className="text-left px-3 py-2 text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">Date Reported</th>
-            <th className="text-left px-3 py-2 text-xs font-semibold text-gray-500 uppercase">Warning</th>
-            <th className="text-left px-3 py-2 text-xs font-semibold text-gray-500 uppercase">Detachment</th>
-            <th className="text-left px-3 py-2 text-xs font-semibold text-gray-500 uppercase">Remarks</th>
-            {canEdit && <th className="px-3 py-2" />}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-gray-50">
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <td className="px-3 py-2 text-gray-700 whitespace-nowrap">{fmt(r.date_reported)}</td>
-              <td className="px-3 py-2 text-gray-700">{r.deviation}</td>
-              <td className="px-3 py-2 text-gray-700">{r.detachment_name ?? '—'}</td>
-              <td className="px-3 py-2 text-gray-500 text-xs">{r.remarks ?? '—'}</td>
-              {canEdit && (
-                <td className="px-3 py-2 whitespace-nowrap">
-                  <span className="inline-flex items-center gap-3 text-xs">
-                    <Link
-                      href={`${tabParam}&edit=${r.id}`}
-                      className={cn('inline-flex items-center text-blue-600 hover:underline', TAP_MD)}
-                    >
-                      Edit
-                    </Link>
-                    <DeleteOffenseButton employeeId={employeeId} id={r.id} />
-                  </span>
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
+  const columns: RTColumn<EmployeeOffenseRow>[] = [
+    { id: 'reported', label: 'Date reported', card: 'fact', tdClassName: 'whitespace-nowrap', render: (r) => day(r.date_reported) },
+    {
+      id: 'deviation',
+      label: kind === 'offense' ? 'Offense / violation' : 'Warning',
+      card: 'name',
+      render: (r) => (
+        <>
+          <span className="break-words">{r.deviation}</span>
+          {r.is_past_employment && <StatusChip tone="warning" className="ml-2">Prior employment</StatusChip>}
+        </>
+      ),
+    },
+    { id: 'detachment', label: 'Detachment', render: (r) => r.detachment_name ?? '—' },
+    ...(kind === 'offense'
+      ? [{ id: 'served', label: 'Date served', tdClassName: 'whitespace-nowrap', render: (r: EmployeeOffenseRow) => day(r.date_served) } satisfies RTColumn<EmployeeOffenseRow>]
+      : []),
+    { id: 'remarks', label: 'Remarks', render: (r) => <span className="break-words text-xs text-muted-foreground">{r.remarks ?? '—'}</span> },
+    ...(canEdit
+      ? [{
+          id: 'actions',
+          label: 'Actions',
+          cardLabel: '',
+          card: 'mainAction',
+          pinEnd: '9rem',
+          tdClassName: 'whitespace-nowrap',
+          render: (r: EmployeeOffenseRow) => (
+            <span className="inline-flex items-center gap-2 text-xs">
+              <Link href={`${tabParam}&edit=${r.id}`} className={cn('inline-flex items-center text-link hover:underline', TAP_MD)}>
+                Edit
+              </Link>
+              <DeleteOffenseButton employeeId={employeeId} id={r.id} />
+            </span>
+          ),
+        } satisfies RTColumn<EmployeeOffenseRow>]
+      : []),
+  ]
+  // ResponsiveTable's thead is uppercase; headers here are sentence case, so every column opts out through thClassName.
+  const sentenceCase = columns.map((c) => ({ ...c, thClassName: cn('normal-case tracking-normal', c.thClassName) }))
+  return <ResponsiveTable columns={sentenceCase} rows={rows} rowKey={(r) => r.id} cardVariant="list" />
 }
 
 export default function OffensesTab({
@@ -142,11 +75,14 @@ export default function OffensesTab({
   editRow,
 }: {
   employeeId: string
-  rows: EmployeeOffenseRow[]
+  /** null = the read failed. */
+  rows: EmployeeOffenseRow[] | null
   canEdit: boolean
   showForm: boolean
   editRow: EmployeeOffenseRow | null
 }) {
+  // A failed read shows only the alert: no "No offenses on record.", no "(0)" count and no Add form for a list that did not load.
+  if (rows === null) return <LoadFailedAlert what="the offenses and warnings" />
   const offenses = rows.filter((r) => r.kind === 'offense')
   const warnings = rows.filter((r) => r.kind === 'warning')
 
@@ -169,28 +105,26 @@ export default function OffensesTab({
     >
       {/* Offenses section */}
       <section>
-        <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+        <h4 className="text-sm font-medium text-muted-foreground mb-2">
           Offenses ({offenses.length})
         </h4>
-        <OffensesTable
-          rows={offenses}
-          employeeId={employeeId}
-          canEdit={canEdit}
-          tabParam={tabParam}
-        />
+        {offenses.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No offenses on record.</p>
+        ) : (
+          <OffenseRecordsTable rows={offenses} kind="offense" employeeId={employeeId} canEdit={canEdit} tabParam={tabParam} />
+        )}
       </section>
 
       {/* Warnings section */}
       <section className="mt-4">
-        <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+        <h4 className="text-sm font-medium text-muted-foreground mb-2">
           Warnings ({warnings.length})
         </h4>
-        <WarningsTable
-          rows={warnings}
-          employeeId={employeeId}
-          canEdit={canEdit}
-          tabParam={tabParam}
-        />
+        {warnings.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No warnings on record.</p>
+        ) : (
+          <OffenseRecordsTable rows={warnings} kind="warning" employeeId={employeeId} canEdit={canEdit} tabParam={tabParam} />
+        )}
       </section>
     </RecordTabShell>
   )

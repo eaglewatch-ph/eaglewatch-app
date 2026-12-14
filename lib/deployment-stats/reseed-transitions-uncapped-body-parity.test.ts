@@ -33,6 +33,8 @@ const APP_TRANSFER_NAME = '20270120100500_reseed_keeps_app_transfer.sql'
 const STORE_MERGE_NAME = '20270121150500_store_merge_not_app_transfer.sql'
 // 20270124100500 (duplicate old-site rows keep a confirmed value, #2587) restates it once more: reseed-keeps-newer-app-status-body-parity.test.ts pins that link.
 const DUP_ROWS_NAME = '20270124100500_reseed_dup_rows_keep_confirmed.sql'
+// 20270217100100 edits the live body IN PLACE (a DO block that rewrites prosrc: contact protection also reads employee_contact_confirmations); its CREATE is built at run time, so it is no restatement to pin.
+const IN_PLACE_NAME = '20270217100100_reseed_link_confirmation_protects_contact.sql'
 
 const FN_HEADER = 'CREATE OR REPLACE FUNCTION public._reseed_employees_run('
 const OPEN_TAG = 'AS $function$'
@@ -92,7 +94,7 @@ describe('the body that production holds (20261108120100)', () => {
 describe('20261126100000 _reseed_employees_run: the 20261108120100 body minus exactly the LIMIT 40 line', () => {
   it('20261108120100 is superseded only by 20261126100000, 20261227100100, 20261231300000 and 20270105110000: no other migration after it redefines _reseed_employees_run', () => {
     const others = readdirSync(MIGRATIONS)
-      .filter((f) => f.endsWith('.sql') && f > OLD_NAME && f !== NEW_NAME && f !== LICENCE_NAME && f !== PROTECT_NAME && f !== DISTINCT_NAME && f !== DUPLICATE_FILTER_NAME && f !== KEEPS_APP_STATUS_NAME && f !== APP_TRANSFER_NAME && f !== STORE_MERGE_NAME && f !== DUP_ROWS_NAME)
+      .filter((f) => f.endsWith('.sql') && f > OLD_NAME && f !== NEW_NAME && f !== LICENCE_NAME && f !== PROTECT_NAME && f !== DISTINCT_NAME && f !== DUPLICATE_FILTER_NAME && f !== KEEPS_APP_STATUS_NAME && f !== APP_TRANSFER_NAME && f !== STORE_MERGE_NAME && f !== DUP_ROWS_NAME && f !== IN_PLACE_NAME)
       .sort()
     for (const f of others) {
       expect(read(f).includes(FN_HEADER), `${f} redefines ${FN_HEADER}`).toBe(false)
@@ -208,7 +210,7 @@ describe('20261227100100 _reseed_employees_run: the 20261126100000 body plus the
   })
 
   it('is superseded only by 20261231300000 and 20270105110000 (their parity test pins those links): no other later migration redefines the function', () => {
-    const later = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && f > LICENCE_NAME && f !== PROTECT_NAME && f !== DISTINCT_NAME && f !== DUPLICATE_FILTER_NAME && f !== KEEPS_APP_STATUS_NAME && f !== APP_TRANSFER_NAME && f !== STORE_MERGE_NAME && f !== DUP_ROWS_NAME)
+    const later = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && f > LICENCE_NAME && f !== PROTECT_NAME && f !== DISTINCT_NAME && f !== DUPLICATE_FILTER_NAME && f !== KEEPS_APP_STATUS_NAME && f !== APP_TRANSFER_NAME && f !== STORE_MERGE_NAME && f !== DUP_ROWS_NAME && f !== IN_PLACE_NAME)
     for (const f of later) expect(read(f).includes(FN_HEADER), `${f} redefines ${FN_HEADER}`).toBe(false)
   })
 })

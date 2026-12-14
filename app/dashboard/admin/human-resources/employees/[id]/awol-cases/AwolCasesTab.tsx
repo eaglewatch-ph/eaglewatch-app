@@ -1,6 +1,9 @@
 // app/dashboard/admin/human-resources/employees/[id]/awol-cases/AwolCasesTab.tsx
 import Link from 'next/link'
 import RecordTabShell from '../_shared/RecordTabShell'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { StatusChip } from '@/components/ui/status-chip'
+import { PhtDate } from '@/components/datetime/PhtDate'
 import DisciplineCaseChip from '@/components/awol/DisciplineCaseChip'
 import { RepeatAwolBadge } from '@/components/awol/RepeatAwolBadge'
 import { awolCaseHref, awolCaseTab } from '@/lib/awol/links'
@@ -10,23 +13,23 @@ import NoticeTimeline from './NoticeTimeline'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
-function fmt(d: string | null | undefined): string {
-  return d ? d.slice(0, 10) : '—'
+// A timestamptz column shows its Manila day; a `date` column is a date-only key (never a UTC slice).
+function ts(d: string | null | undefined): React.ReactNode {
+  return d ? <PhtDate instant={d} /> : '—'
+}
+function day(d: string | null | undefined): React.ReactNode {
+  return d ? <PhtDate ymd={d} /> : '—'
 }
 
 function BouncedChip() {
-  return (
-    <span className="inline-flex items-center rounded-full bg-red-100 text-red-700 px-1.5 py-0.5 text-[11px] font-medium">
-      address bounced
-    </span>
-  )
+  return <StatusChip tone="danger">address bounced</StatusChip>
 }
 
 function Field({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
-      <dt className="text-xs text-gray-400">{label}</dt>
-      <dd className="text-sm text-gray-800">{value || '—'}</dd>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="text-sm text-foreground">{value || '—'}</dd>
     </div>
   )
 }
@@ -39,13 +42,17 @@ export default function AwolCasesTab({
   guardId,
   resolverNames,
   canViewLetters,
+  loadFailed = false,
 }: {
   cases: CaseHistory[]
   priorCount: number
   guardId: string
   resolverNames: Record<string, string>
   canViewLetters: boolean
+  /** The cases or IAS-link read failed: show an alert, never "No AWOL cases on record." or a missing repeat badge. */
+  loadFailed?: boolean
 }) {
+  if (loadFailed) return <LoadFailedAlert what="the AWOL cases" />
   return (
     <RecordTabShell title="AWOL Cases" slug="awol-cases" count={cases.length} canEdit={false}>
       {priorCount >= 1 && (
@@ -54,17 +61,17 @@ export default function AwolCasesTab({
         </div>
       )}
       {cases.length === 0 ? (
-        <p className="text-sm text-gray-500">No AWOL cases on record.</p>
+        <p className="text-sm text-muted-foreground">No AWOL cases on record.</p>
       ) : (
         <div className="space-y-3">
           {cases.map((c) => {
             const link = { confirmedAt: c.confirmedAt, closedAt: c.closedAt }
             const tab = awolCaseTab(link)
             return (
-              <div key={c.id} className="rounded-lg border border-gray-200 bg-white p-4 space-y-3">
+              <div key={c.id} className="rounded-lg border border-border bg-card p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-gray-800">{c.statusLabel}</span>
+                    <span className="text-sm font-semibold text-foreground">{c.statusLabel}</span>
                     {c.bounced && <BouncedChip />}
                     {c.linkedIas && (
                       <DisciplineCaseChip iasId={c.linkedIas.id} blotterCaseNo={c.linkedIas.blotterCaseNo} />
@@ -72,7 +79,7 @@ export default function AwolCasesTab({
                   </span>
                   <Link
                     href={awolCaseHref(guardId, link)}
-                    className={cn('inline-flex items-center text-xs font-medium text-blue-600 hover:underline whitespace-nowrap', TAP_MD)}
+                    className={cn('inline-flex items-center text-xs font-medium text-link hover:underline whitespace-nowrap', TAP_MD)}
                   >
                     View case ({TAB_LABEL[tab] ?? tab}) →
                   </Link>
@@ -81,16 +88,16 @@ export default function AwolCasesTab({
                 {c.isOpen && c.currentSequence > 0 && <NoticeProgressDots currentSequence={c.currentSequence} />}
 
                 <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  <Field label="Opened" value={fmt(c.openedAt)} />
-                  <Field label="Confirmed" value={fmt(c.confirmedAt)} />
-                  <Field label="Last duty" value={fmt(c.lastDutyDate)} />
+                  <Field label="Opened" value={ts(c.openedAt)} />
+                  <Field label="Confirmed" value={ts(c.confirmedAt)} />
+                  <Field label="Last duty" value={day(c.lastDutyDate)} />
                   <Field label="AO control no." value={c.aoControlNo} />
                   <Field label="Reason" value={c.reasonLabel} />
                   <Field label="Detected via" value={c.detectionReason?.replace(/_/g, ' ')} />
                 </dl>
 
                 {!c.isOpen && (
-                  <p className="text-xs text-gray-500">
+                  <p className="text-xs text-muted-foreground">
                     Closed — {c.outcome ?? 'resolved'}
                     {c.closingMovementId && (
                       <>
@@ -98,7 +105,7 @@ export default function AwolCasesTab({
                         {/* tap-ok: inline prose link mid-sentence ("Closed — … · view closing movement") — 44px would break the paragraph */}
                         <Link
                           href={`/dashboard/admin/deployment/guard-movement?focus=${c.closingMovementId}`}
-                          className="text-blue-600 hover:underline"
+                          className="text-link hover:underline"
                         >
                           view closing movement
                         </Link>

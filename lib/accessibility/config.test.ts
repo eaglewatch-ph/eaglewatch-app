@@ -24,6 +24,8 @@ describe('normalizeFlagsView', () => {
     expect(normalizeFlagsView(undefined)).toBe('cases')
     expect(normalizeFlagsView('addresses')).toBe('cases')
     expect(normalizeFlagsView('needs-hr')).toBe('needs-hr')
+    expect(normalizeFlagsView('contacts')).toBe('contacts')
+    expect(normalizeFlagsView(['contacts', 'needs-hr'])).toBe('contacts')
   })
 })
 

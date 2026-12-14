@@ -137,6 +137,7 @@ export const AUDIT_ACTIONS = {
   },
   accessibility: {
     nudge: 'accessibility.nudge_overdue',
+    contact_use_old_site: 'accessibility.contact_use_old_site',
   },
   travel_grade: {
     accept:       'travel_grade.accept_computed',

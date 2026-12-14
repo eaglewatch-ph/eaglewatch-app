@@ -13,6 +13,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { getArrivalComplianceForWindow } from '@/lib/deployment-soundoff/compliance'
+import { readFailed } from '../read-status'
 
 export type DisciplinaryRecord = {
   id: string
@@ -34,24 +35,29 @@ export type DeviationActionRow = {
   reason: string | null
 }
 
-export async function listDeviationActions(guardId: string): Promise<DeviationActionRow[]> {
+/** The newest DEVIATION_ACTIONS_CAP events; `truncated` = the guard has more than that (the tab says so). */
+export const DEVIATION_ACTIONS_CAP = 200
+
+export async function listDeviationActions(guardId: string): Promise<{ rows: DeviationActionRow[]; truncated: boolean }> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('deviation_actions')
     .select('id, submitted_at, action_type, deviation_kind, deviation_category, reason')
     .eq('guard_id', guardId)
     .eq('action_type', 'for_discipline')
     .order('submitted_at', { ascending: false })
-    .limit(200)
-  if (error) throw error
-  return (data ?? []) as DeviationActionRow[]
+    .order('id', { ascending: false }) // unique tiebreak: rows sharing a timestamp cannot swap across the cap
+    .limit(DEVIATION_ACTIONS_CAP + 1) // one extra row tells us there were more
+  if (readFailed(res)) throw res.error ?? new Error('deviation_actions read failed')
+  const all = (res.data ?? []) as DeviationActionRow[]
+  return { rows: all.slice(0, DEVIATION_ACTIONS_CAP), truncated: all.length > DEVIATION_ACTIONS_CAP }
 }
 
 export async function listDisciplinaryRecords(employeeId: string): Promise<DisciplinaryRecord[]> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('disciplinary_records')
     .select(`
       id, outcome, issued_at, resolution_date, evidence_url, notes, prompted_by_deviation_action,
@@ -59,8 +65,8 @@ export async function listDisciplinaryRecords(employeeId: string): Promise<Disci
     `)
     .eq('employee_id', employeeId)
     .order('issued_at', { ascending: false })
-  if (error) throw error
-  return (data ?? []).map((r: Record<string, unknown>) => ({
+  if (readFailed(res)) throw res.error ?? new Error('disciplinary_records read failed')
+  return (res.data ?? []).map((r: Record<string, unknown>) => ({
     id: String(r.id),
     outcome: r.outcome as DisciplinaryRecord['outcome'],
     issued_at: String(r.issued_at),
@@ -77,12 +83,14 @@ export async function listDisciplinaryRecords(employeeId: string): Promise<Disci
 export async function listIasRecordsForGuard(guardId: string) {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data } = await (supabase as any)
+  const res = await (supabase as any)
     .from('ias_records')
     .select('id, blotter_case_no, offense, demerits_offense, demerits_total_6mo, post_suspension_action, commander_signed_at, action_taken, created_at, parent_movement_id, voided_at, void_reason, discipline_officer_signed_at, source_type, deviation, incident_who, incident_what, incident_where, incident_when, incident_why, time_observed, penalty_days, suspension_no_days, suspension_duration, rtb_date')
     .eq('guard_id', guardId)
     .order('created_at', { ascending: false })
-  return (data ?? []) as Array<{
+  // A failed read throws like its siblings: the tab shows an alert, never "No IAS records on file."
+  if (readFailed(res)) throw res.error ?? new Error('ias_records read failed')
+  return (res.data ?? []) as Array<{
     id: string
     blotter_case_no: string | null
     offense: string | null
@@ -129,7 +137,7 @@ export type EmployeeMemorandum = {
 export async function listMemorandums(employeeId: string): Promise<EmployeeMemorandum[]> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('employee_memorandums')
     .select(`
       id, memo_number, direction, subject, body, issued_at, attachment_url,
@@ -138,8 +146,8 @@ export async function listMemorandums(employeeId: string): Promise<EmployeeMemor
     `)
     .eq('employee_id', employeeId)
     .order('issued_at', { ascending: false })
-  if (error) throw error
-  return (data ?? []).map((r: Record<string, unknown>) => ({
+  if (readFailed(res)) throw res.error ?? new Error('employee_memorandums read failed')
+  return (res.data ?? []).map((r: Record<string, unknown>) => ({
     id: String(r.id),
     memo_number: String(r.memo_number),
     direction: r.direction as EmployeeMemorandum['direction'],

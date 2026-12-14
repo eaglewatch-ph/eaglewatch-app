@@ -48,7 +48,7 @@ describe('AddressFlagsPanel footer', () => {
     const { container } = render(
       <AddressFlagsPanel
         view="cases" rows={rows} total={26} page={1} perPage={25}
-        prevHref={null} nextHref="?page=2" casesHref="?" needsHrHref="?view=needs-hr"
+        prevHref={null} nextHref="?page=2" casesHref="?" needsHrHref="?view=needs-hr" contactsHref="?view=contacts" contactRows={[]} contactsCount={0} canEditContacts={false}
         casesCount={26} needsHrCount={0} loadFailed={false} cityOptions={[]} cityDegraded={false}
       />,
     )
@@ -67,7 +67,7 @@ describe('AddressFlagsPanel footer', () => {
     render(
       <AddressFlagsPanel
         view="cases" rows={[row(1), row(2)]} total={2} page={1} perPage={25}
-        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr"
+        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" contactsHref="?view=contacts" contactRows={[]} contactsCount={0} canEditContacts={false}
         casesCount={2} needsHrCount={0} loadFailed={false} cityOptions={[]} cityDegraded={false}
       />,
     )
@@ -89,7 +89,7 @@ describe('AddressFlagsPanel footer', () => {
     const { container } = render(
       <AddressFlagsPanel
         view="cases" rows={[]} total={0} page={1} perPage={25}
-        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr"
+        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" contactsHref="?view=contacts" contactRows={[]} contactsCount={0} canEditContacts={false}
         casesCount={null} needsHrCount={null} loadFailed cityOptions={[]} cityDegraded={false}
       />,
     )

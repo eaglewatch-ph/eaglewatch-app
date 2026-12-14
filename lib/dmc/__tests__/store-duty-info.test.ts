@@ -65,4 +65,23 @@ describe('authorised manhours', () => {
     expect(d.manhoursTotal).toBe(20)
     expect(d.manhoursText).toBe('2 DS (20h) = 20 manhours')
   })
+
+  it('weights a temporary reduction by its own hours: two 8h posts, one 8h temporary decrease under a 12h window = 8 manhours (not 16 - 12)', () => {
+    const d = storeDutyOnDate(det, [
+      idof({ id: 'a', ...allDays(1, 0), hours_per_day: 8 }), idof({ id: 'b', ...allDays(1, 0), hours_per_day: 8 }),
+      idof({ id: 't', post_type: 'temporary', request_type: 'decrease', ...allDays(1, 0), hours_per_day: 8 }),
+    ], DATE)
+    expect(d.manhoursTotal).toBe(8)
+    expect(d.ds).toMatchObject({ count: 1 })
+  })
+
+  it('a zero net headcount keeps its ledger hours: a 12h increase and an 8h decrease = 4 manhours, no duty row', () => {
+    const d = storeDutyOnDate(det, [
+      idof({ id: 'a', ...allDays(1, 0), hours_per_day: 12 }),
+      idof({ id: 'b', request_type: 'decrease', ...allDays(1, 0), hours_per_day: 8 }),
+    ], DATE)
+    expect(d.ds).toBeNull()
+    expect(d.manhoursTotal).toBe(4)
+    expect(d.manhoursText).toBe('0 DS (4h) = 4 manhours')
+  })
 })

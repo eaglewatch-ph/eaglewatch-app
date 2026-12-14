@@ -119,13 +119,15 @@ describe('loadDtrCellCompliance', () => {
     expect(r.data.uir.state).toBe('not_required')
   })
 
-  it('derives the UIR verdict from the same single read as the count: 2 filed is ok even if another read still says lacking', async () => {
-    h.tables.v_uir_shortfall_daily = [{ uir_count: 2 }]
-    h.tables.v_uir_deviations = [{ kind: 'lacking' }]
+  it('takes the UIR count and verdict from the linked list: a stale shortfall row of 1 beside two linked UIRs reads "2 filed, ok", never "1 of 2 lacking"', async () => {
+    h.tables.v_uir_shortfall_daily = [{ uir_count: 1 }]
+    h.tables.v_uir_duty_day = [{ uir_id: 'u1' }, { uir_id: 'u2' }]
+    h.tables.guard_uirs = [{ id: 'u1', uir_ref: 'UIR-1', review_status: 'pending' }, { id: 'u2', uir_ref: 'UIR-2', review_status: 'pending' }]
     const r = await loadDtrCellCompliance(input())
     if (!('ok' in r)) throw new Error('expected ok')
     expect(r.data.uir.state).toBe('ok')
     expect(r.data.uir.filed).toBe(2)
+    expect(r.data.uir.uirs).toHaveLength(2)
     expect(h.fromTables).not.toContain('v_uir_deviations')
   })
 

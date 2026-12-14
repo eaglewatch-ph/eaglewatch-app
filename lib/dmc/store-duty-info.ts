@@ -6,12 +6,14 @@
 //             12 h window for a shift with no post, so every window shown is gated on a post (shiftHasPostForStore for the
 //             store-wide label, an authorised count > 0 for a given date).
 //   hours     where a permanent IDOF decides the store, the LEDGER's hours (authorizedHoursForDate: each line's own hours_per_day, so a
-//             10h line under a 12h window is 10h) plus the live temporary delta at the window length; a saved-count store has no
-//             rate, so its window hours are the only option.
+//             10h line under a 12h window is 10h) plus the temporary delta from computeTemporaryHoursByShift (each temporary line at
+//             its own hours_per_day, clamp(perm+temp,0) - clamp(perm,0)), whatever the net headcount; a saved-count store has no rate,
+//             so its window hours are the only option.
 //   counts    CLAUDE.md invariant #3: countLedgerForStore (permanent IDOF rows decide; else the saved counts) + the live temporary
 //             delta, clamped per shift (authorizedGdsForDateWithTemp) - never a raw ds_count / ns_count.
 // `idofs` must be ALL the store's IDOF rows (permanent + temporary).
 import type { IdofEntry } from '@/types/master-lists'
+import { computeTemporaryHoursByShift, type BilledIdofRow } from '@/lib/manhour/period-snapshot-pure'
 import type { ShiftTimes } from '@/lib/dmc/shift-times-label'
 import {
   authorizedGdsForDateWithTemp,
@@ -88,25 +90,38 @@ export function storeDutyOnDate(det: DutyDetachment, idofs: IdofEntry[], date: s
   )
   const windows = expectedShiftWindows(windowInput(det), idofs, { date })
   const covered = idofCoversStore(idofs)
-  const one = (shift: Shift): DutyShiftOnDate | null => {
+  const tempHours = covered
+    ? computeTemporaryHoursByShift(
+        idofs.filter((i) => i.post_type === 'permanent') as unknown as BilledIdofRow[],
+        idofs.filter((i) => i.post_type === 'temporary') as unknown as BilledIdofRow[],
+        date,
+        date,
+      )
+    : null
+  const one = (shift: Shift) => {
     const auth = authorizedGdsForDateWithTemp(ledger, date, shift === 'ds' ? 'day' : 'night')
     const count = auth.effective
-    if (count <= 0) return null
     const w = windows[shift]
-    const manhours = covered
-      ? Math.max(0, authorizedHoursForDate(idofs, date, shift === 'ds' ? 'day' : 'night') + auth.temporary * w.hours)
+    // A zero net headcount can still carry ledger hours (a 12h increase and an 8h decrease = 4h): read them before deciding to skip.
+    const manhours = tempHours
+      ? Math.max(0, authorizedHoursForDate(idofs, date, shift === 'ds' ? 'day' : 'night') + tempHours[shift])
       : count * w.hours
-    return { range: w.rangeLabel, hours: w.hours, count, startH: w.startH, manhours }
+    return { count, manhours, w }
   }
-  const ds = one('ds')
-  const ns = one('ns')
+  const dsAuth = one('ds')
+  const nsAuth = one('ns')
+  const shiftOnDate = (a: ReturnType<typeof one>): DutyShiftOnDate | null =>
+    a.count > 0 ? { range: a.w.rangeLabel, hours: a.w.hours, count: a.count, startH: a.w.startH, manhours: a.manhours } : null
+  const ds = shiftOnDate(dsAuth)
+  const ns = shiftOnDate(nsAuth)
+  // A shift with no net guards but ledger hours still counts toward the total.
   const parts = [
-    ...(ds ? [{ label: 'DS', s: ds }] : []),
-    ...(ns ? [{ label: 'NS', s: ns }] : []),
+    ...(dsAuth.count > 0 || dsAuth.manhours > 0 ? [{ label: 'DS', s: { count: dsAuth.count, hours: dsAuth.w.hours, manhours: dsAuth.manhours } }] : []),
+    ...(nsAuth.count > 0 || nsAuth.manhours > 0 ? [{ label: 'NS', s: { count: nsAuth.count, hours: nsAuth.w.hours, manhours: nsAuth.manhours } }] : []),
   ]
   const total = parts.reduce((acc, p) => acc + p.s.manhours, 0)
   // "2 DS × 12h" when every guard works the window, else the ledger total "2 DS (20h)" (10h lines, mixed IDOF rates).
-  const partText = (p: { label: string; s: DutyShiftOnDate }) =>
+  const partText = (p: { label: string; s: { count: number; hours: number; manhours: number } }) =>
     p.s.manhours === p.s.count * p.s.hours
       ? `${p.s.count} ${p.label} × ${fmtHrs(p.s.hours)}h`
       : `${p.s.count} ${p.label} (${fmtHrs(p.s.manhours)}h)`

@@ -984,24 +984,10 @@ function callbackSeesArray(b, s, e, method) {
   let i = skipWsFwd(b, s)
   if (/^async\s/.test(b.slice(i, i + 6))) i = skipWsFwd(b, i + 5)
   let params
-  if (/^function\b/.test(b.slice(i, i + 9))) {
-    i = skipWsFwd(b, i + 8)
-    if (b[i] === '*') i = skipWsFwd(b, i + 1)
-    while (isWord(b[i])) i++
-    i = skipWsFwd(b, i)
-    if (b[i] !== '(') return true
-    const close = matchFwd(b, i)
-    if (close < 0 || close >= e) return true
-    params = [i + 1, close]
-    // A function literal also reaches the array through `arguments`, or through `this` when a
-    // thisArg follows the callback (reduce's second argument is the initial value, not a thisArg).
-    const open = b.indexOf('{', close)
-    const end = open < 0 ? -1 : matchFwd(b, open)
-    if (end < 0 || end >= e) return true
-    const body = b.slice(open, end)
-    if (/(?<![\w$.])arguments(?![\w$])/.test(body)) return true
-    if (!method.startsWith('reduce') && splitTop(b, s, e).length > 1 && /(?<![\w$.])this(?![\w$])/.test(body)) return true
-  } else if (b[i] === '(') {
+  // A `function` literal reaches the array through `arguments`, `this` or a return type that hides its
+  // body: unanalysable, so uncontained. Only an arrow with a readable parameter list stays contained.
+  if (/^function\b/.test(b.slice(i, i + 9))) return true
+  if (b[i] === '(') {
     const close = matchFwd(b, i)
     if (close < 0 || close >= e) return true
     let j = skipWsFwd(b, close + 1)
@@ -1026,22 +1012,30 @@ function callbackSeesArray(b, s, e, method) {
  */
 function arrayUseIsContained(b, pos, name) {
   const a = skipWsFwd(b, pos + name.length)
+  // A `(` or `?.(` after the name, skipping blanked comments and whitespace: whatever follows is a call.
+  const callAt = (from) => {
+    let j = skipWsFwd(b, from)
+    if (b[j] === '?' && b[j + 1] === '.') j = skipWsFwd(b, j + 2)
+    return b[j] === '(' ? j : -1
+  }
   if (b[a] === '[') {
     // `cells['forEach'](cb)` / `cells[name]?.(cb)` calls a method by a computed name: its callback is unseen
     const close = matchFwd(b, a)
-    return close >= 0 && !/^\s*(?:\?\.\s*)?\(/.test(b.slice(close + 1, close + 8))
+    return close >= 0 && callAt(close + 1) < 0
   }
-  const m = /^\??\.\s*([\w$]+)\s*(?:\?\.\s*)?(\(?)/.exec(b.slice(a, a + 40))
+  const nameRe = /\??\.\s*([\w$]+)/y
+  nameRe.lastIndex = a
+  const m = nameRe.exec(b)
   if (m) {
-    if (ARRAY_ARG_ARITY.has(m[1]) && m[2] === '(' && READ_METHODS.has(m[1])) {
+    const open = callAt(a + m[0].length)
+    if (ARRAY_ARG_ARITY.has(m[1]) && open >= 0 && READ_METHODS.has(m[1])) {
       // the callback may be handed the array itself (an alias whose writes are never analysed)
-      const open = a + m[0].length - 1
       const close = matchFwd(b, open)
       if (close < 0) return false
       if (callbackSeesArray(b, open + 1, close, m[1])) return false
       return true
     }
-    return READ_METHODS.has(m[1]) || ((m[1] === 'push' || m[1] === 'unshift') && m[2] === '(')
+    return READ_METHODS.has(m[1]) || ((m[1] === 'push' || m[1] === 'unshift') && open >= 0)
   }
   const k = skipWsBack(b, pos)
   if (k >= 3 && b.slice(k - 3, k) === '...') return true

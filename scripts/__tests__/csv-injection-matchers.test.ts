@@ -763,6 +763,11 @@ export function f(a: string, raw: string) {
     // R1-B1: a function literal reaches the array through `arguments`, or `this` when a thisArg is passed
     expect(rules('app/x/route.ts', h('cells.forEach(function () { arguments[2][0] = raw })'))).toEqual(['B'])
     expect(rules('app/x/route.ts', h('cells.forEach(function () { this[0] = raw }, cells)'))).toEqual(['B'])
+    // R2-B1: any `function` literal is unanalysable — a return type holding braces hides the real body
+    expect(rules('app/x/route.ts', h('cells.forEach(function (): { ok: boolean } { arguments[2][0] = raw })'))).toEqual(['B'])
+    // R2-B2: a comment or long gap between the name (or `]`) and `(` does not hide the call
+    expect(rules('app/x/route.ts', h("cells['forEach'] /* note */ ((c, i, arr) => { arr[i] = raw })"))).toEqual(['B'])
+    expect(rules('app/x/route.ts', h(`cells.forEach /* ${'long note '.repeat(6)}*/ ((c, i, arr) => { arr[i] = raw })`))).toEqual(['B'])
     // R1-B2: an optional call, an optional receiver and a computed method name take the same callback check
     expect(rules('app/x/route.ts', h('cells.forEach?.((c, i, arr) => { arr[i] = raw })'))).toEqual(['B'])
     expect(rules('app/x/route.ts', h('cells?.forEach((c, i, arr) => { arr[i] = raw })'))).toEqual(['B'])
@@ -773,7 +778,8 @@ export function f(a: string, raw: string) {
     expect(rules('app/x/route.ts', h('cells.reduce((acc, c, i) => acc + c.length + i, 0)'))).toEqual([])
     expect(rules('app/x/route.ts', h('cells.some(async c => c === raw)'))).toEqual([])
     expect(rules('app/x/route.ts', h('cells.forEach(function (c) { void c; void this }, undefined)'))).toEqual(['B'])
-    expect(rules('app/x/route.ts', h('cells.forEach(function (c) { void c })'))).toEqual([])
+    expect(rules('app/x/route.ts', h('cells.forEach(function (c) { void c })'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', h('cells.forEach((c) => { void c })'))).toEqual([])
     expect(rules('app/x/route.ts', h('cells.forEach?.((c) => { void c })'))).toEqual([])
     expect(rules('app/x/route.ts', h('void cells[0]'))).toEqual([])
   })

@@ -838,7 +838,7 @@ function isOwnReturn(b, open, at) {
         const kw = isWord(b[q - 1]) ? b.slice(wordBack(b, q), q) : ''
         if (!['if', 'while', 'for', 'switch', 'catch', 'with'].includes(kw)) return false
       } else if (isWord(prev)) {
-        if (!['else', 'try', 'finally', 'do'].includes(b.slice(wordBack(b, p), p))) return false
+        if (!['else', 'try', 'finally', 'do', 'catch'].includes(b.slice(wordBack(b, p), p))) return false
       } else if (prev !== undefined && !';{}'.includes(prev)) return false
     }
   }

@@ -766,6 +766,24 @@ export function bad(v: string, r: string) { return rowCells(v, r).join(',') }
     expect(rules('app/x/route.ts', arrow)).toEqual(['B'])
   })
 
+  it('R5-B1: a helper returning an escaped local from try and catch is clean', () => {
+    // Catches: `try { … return cells } catch { return cells }` — the `catch {` block (no
+    // parenthesised binding) read as a nested function, so the own return lost its exemption.
+    const h = (catchHead: string) => csv(`
+function rowCells(v: string) {
+  const cells = [escapeCsvCell(v)]
+  try {
+    return cells
+  } ${catchHead} {
+    return cells
+  }
+}
+export function f(v: string) { return rowCells(v).join(',') }
+`)
+    expect(rules('app/x/route.ts', h('catch'))).toEqual([])
+    expect(rules('app/x/route.ts', h('catch (e)'))).toEqual([])
+  })
+
   it('R4-B1: a returned local in parens or a ternary arm is still the value; nested uses are not', () => {
     // Catches: `return (cells)` / `return enabled ? cells : []` rejected as an escaping use.
     const h = (ret: string) => csv(`

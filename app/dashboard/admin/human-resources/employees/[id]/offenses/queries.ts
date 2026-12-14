@@ -1,5 +1,6 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { readFailed } from '../read-status'
 
 // One row from employee_offenses, flattened for the profile tab. Holds both
 // offenses (kind='offense', may have date_served + past-employment flag) and
@@ -23,11 +24,12 @@ export type EmployeeOffenseRow = {
  * already HR-view-gated, and the table's own RLS would otherwise block the
  * embed-by-name read for some classifications. Sorted date_reported desc
  * (nulls last), created_at desc as a stable tiebreaker.
+ * `null` = the read failed (the tab shows an alert); `[]` is a real "none on record".
  */
-export async function listEmployeeOffenses(employeeId: string): Promise<EmployeeOffenseRow[]> {
+export async function listEmployeeOffenses(employeeId: string): Promise<EmployeeOffenseRow[] | null> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase: any = createAdminClient()
-  const { data, error } = await supabase
+  const res = await supabase
     .from('employee_offenses')
     .select(
       'id, kind, date_reported, deviation, detachment_id, detachment_name, date_served, is_past_employment, remarks, created_at, detachments!detachment_id(name)',
@@ -35,9 +37,9 @@ export async function listEmployeeOffenses(employeeId: string): Promise<Employee
     .eq('employee_id', employeeId)
     .order('date_reported', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false })
-  if (error || !data) return []
+  if (readFailed(res) || !res.data) return null
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return (data as any[]).map((r) => ({
+  return (res.data as any[]).map((r) => ({
     id: String(r.id),
     kind: r.kind,
     date_reported: r.date_reported ?? null,

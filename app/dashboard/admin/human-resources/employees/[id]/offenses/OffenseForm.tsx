@@ -6,6 +6,7 @@ import DetachmentPicker from '@/components/pickers/DetachmentPicker'
 import { createEmployeeOffense, updateEmployeeOffense } from './actions'
 import type { EmployeeOffenseRow } from './queries'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
@@ -14,8 +15,8 @@ import { useOptionList } from '@/components/managed-combobox/useOptionList'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
-const inputCls = cn('mt-0.5 block w-full rounded border border-gray-300 px-2 py-1 text-base md:text-sm', TAP_MD)
-const labelCls = 'text-xs text-gray-600'
+const inputCls = cn('mt-0.5 block w-full rounded border border-input px-2 py-1 text-base md:text-sm', TAP_MD)
+const labelCls = 'text-xs text-muted-foreground'
 
 type Props = {
   employeeId: string
@@ -71,30 +72,23 @@ export default function OffenseForm({ employeeId, existing }: Props) {
   return (
     <form
       action={handleSubmit}
-      className="rounded border border-gray-200 bg-white p-4 space-y-3"
+      className="rounded border border-border bg-card p-4 space-y-3"
     >
-      <h3 className="text-sm font-medium text-gray-700">
+      <h3 className="text-sm font-medium text-foreground">
         {isEdit ? 'Edit record' : 'Add offense / warning'}
       </h3>
 
       {/* Kind — segmented control */}
       <div>
         <span className={labelCls}>Type</span>
-        <div className="mt-0.5 inline-flex rounded border border-gray-300 overflow-hidden text-sm">
-          <button
-            type="button"
-            onClick={() => setKind('offense')}
-            className={cn(`px-4 py-1 ${kind === 'offense' ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`, TAP_MD)}
-          >
+        {/* Same dark-selected pair as the Employees list's switches. */}
+        <div className="mt-0.5 inline-flex gap-2">
+          <Button type="button" variant={kind === 'offense' ? 'default' : 'outline'} aria-pressed={kind === 'offense'} onClick={() => setKind('offense')} className={TAP_MD}>
             Offense
-          </button>
-          <button
-            type="button"
-            onClick={() => setKind('warning')}
-            className={cn(`px-4 py-1 border-l border-gray-300 ${kind === 'warning' ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`, TAP_MD)}
-          >
+          </Button>
+          <Button type="button" variant={kind === 'warning' ? 'default' : 'outline'} aria-pressed={kind === 'warning'} onClick={() => setKind('warning')} className={TAP_MD}>
             Warning
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -165,7 +159,7 @@ export default function OffenseForm({ employeeId, existing }: Props) {
         </label>
       )}
 
-      <label className={cn(TAP_MD, 'flex items-center gap-2 text-xs text-gray-600')}>
+      <label className={cn(TAP_MD, 'flex items-center gap-2 text-xs text-muted-foreground')}>
         {/* tap-ok: native checkbox — the wrapping <label> above is the 44px-tall row and forwards the tap */}
         <input
           type="checkbox"
@@ -186,23 +180,15 @@ export default function OffenseForm({ employeeId, existing }: Props) {
         />
       </label>
 
-      {error && <p className="text-xs text-red-600">{error}</p>}
+      {error && <p className="text-xs text-danger-fg">{error}</p>}
 
       <div className="flex items-center gap-3">
-        <button
-          type="submit"
-          disabled={pending || offenseBusy}
-          className={cn('rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50', TAP_MD)}
-        >
+        <Button type="submit" disabled={pending || offenseBusy} className={TAP_MD}>
           {pending ? 'Saving…' : isEdit ? 'Update' : 'Save'}
-        </button>
-        <button
-          type="button"
-          onClick={() => router.push('?tab=offenses')}
-          className={cn('inline-flex items-center text-xs text-gray-500 hover:underline', TAP_MD)}
-        >
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => router.push('?tab=offenses')} className={TAP_MD}>
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   )

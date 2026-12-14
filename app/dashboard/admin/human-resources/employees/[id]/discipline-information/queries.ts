@@ -13,6 +13,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { getArrivalComplianceForWindow } from '@/lib/deployment-soundoff/compliance'
+import { readFailed } from '../read-status'
 
 export type DisciplinaryRecord = {
   id: string
@@ -34,7 +35,10 @@ export type DeviationActionRow = {
   reason: string | null
 }
 
-export async function listDeviationActions(guardId: string): Promise<DeviationActionRow[]> {
+/** The newest DEVIATION_ACTIONS_CAP events; `truncated` = the guard has more than that (the tab says so). */
+export const DEVIATION_ACTIONS_CAP = 200
+
+export async function listDeviationActions(guardId: string): Promise<{ rows: DeviationActionRow[]; truncated: boolean }> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase as any)
@@ -43,9 +47,10 @@ export async function listDeviationActions(guardId: string): Promise<DeviationAc
     .eq('guard_id', guardId)
     .eq('action_type', 'for_discipline')
     .order('submitted_at', { ascending: false })
-    .limit(200)
+    .limit(DEVIATION_ACTIONS_CAP + 1) // one extra row tells us there were more
   if (error) throw error
-  return (data ?? []) as DeviationActionRow[]
+  const all = (data ?? []) as DeviationActionRow[]
+  return { rows: all.slice(0, DEVIATION_ACTIONS_CAP), truncated: all.length > DEVIATION_ACTIONS_CAP }
 }
 
 export async function listDisciplinaryRecords(employeeId: string): Promise<DisciplinaryRecord[]> {
@@ -77,12 +82,14 @@ export async function listDisciplinaryRecords(employeeId: string): Promise<Disci
 export async function listIasRecordsForGuard(guardId: string) {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data } = await (supabase as any)
+  const res = await (supabase as any)
     .from('ias_records')
     .select('id, blotter_case_no, offense, demerits_offense, demerits_total_6mo, post_suspension_action, commander_signed_at, action_taken, created_at, parent_movement_id, voided_at, void_reason, discipline_officer_signed_at, source_type, deviation, incident_who, incident_what, incident_where, incident_when, incident_why, time_observed, penalty_days, suspension_no_days, suspension_duration, rtb_date')
     .eq('guard_id', guardId)
     .order('created_at', { ascending: false })
-  return (data ?? []) as Array<{
+  // A failed read throws like its siblings: the tab shows an alert, never "No IAS records on file."
+  if (readFailed(res)) throw res.error ?? new Error('ias_records read failed')
+  return (res.data ?? []) as Array<{
     id: string
     blotter_case_no: string | null
     offense: string | null

@@ -12,20 +12,20 @@ export default function NoticeProgressDots({ currentSequence }: { currentSequenc
         const sent = seq <= currentSequence
         const current = seq === currentSequence
         return (
-          <span key={seq} className="inline-flex items-center gap-1 text-[11px]">
+          <span key={seq} className="inline-flex items-center gap-1 text-xs">
             <span
               className={
-                'inline-flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-semibold ' +
+                'inline-flex size-5 items-center justify-center rounded-full text-xs font-semibold ' +
                 (sent
                   ? current
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-emerald-500 text-white'
-                  : 'border border-gray-300 text-gray-400')
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-success-solid text-white'
+                  : 'border border-border text-muted-foreground')
               }
             >
               {sent && !current ? '✓' : seq}
             </span>
-            <span className={sent ? 'text-gray-700' : 'text-gray-400'}>{noticeOrdinal(seq)}</span>
+            <span className={sent ? 'text-foreground' : 'text-muted-foreground'}>{noticeOrdinal(seq)}</span>
           </span>
         )
       })}

@@ -1116,7 +1116,7 @@ export default function DtrPivotTable({
                             <span>{block.detachmentName}</span>
                             <GroupChip label={block.groupLabel ?? null} />
                             {formatShiftTimes(block.shiftTimes) && (
-                              <span data-testid="store-shift-times" className="block text-[11px] font-normal leading-tight text-slate-500 sm:ml-2 sm:inline">
+                              <span data-testid="store-shift-times" className="block text-xs font-normal leading-tight text-muted-foreground sm:ml-2 sm:inline">
                                 {formatShiftTimes(block.shiftTimes)}
                               </span>
                             )}

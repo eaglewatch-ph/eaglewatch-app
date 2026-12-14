@@ -108,3 +108,4 @@ full record.
 - 2026-12-14 · #167 · Documents tab: a read that couldn't load says so; shared table, buttons and dates (EWDS E9) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1455 runs (462 high)
 - 2026-12-14 · #168 · Code checks: export check false alarm and loop-helper gap fixed; scheduled-jobs edge cases pinned · risk medium · rounds 4 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1452 runs (461 high)
 - 2026-12-14 · #167 · Documents tab: a read that couldn't load says so; shared table, buttons and dates (EWDS E9) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · merged · Codex 7d: 1451 runs (462 high)
+- 2026-12-14 · #171 · Client signing page: the 'already signed' message names only signed sheets' dates · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1446 runs (461 high)

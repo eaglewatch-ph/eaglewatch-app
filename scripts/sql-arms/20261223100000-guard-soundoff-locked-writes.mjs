@@ -129,7 +129,7 @@ const cells1718 = `jsonb_build_array(jsonb_build_object('detachment_id', '${D1}'
 const trashCall = (actor, target, cells, dates) =>
   `(public.trash_guard_soundoff_locked('${id(actor)}', '${id(target)}', 'own-site', public.arm_exp('${id(target)}'), public.arm_snap('${id(target)}'), ${cells}, ARRAY[${dates}]::date[]))->>'status'`
 const editTypeCall = (target) =>
-  `(public.edit_guard_soundoff_locked('${id(ADMIN)}', '${id(target)}', 'admin', '{"type":"end"}'::jsonb, public.arm_exp('${id(target)}'), public.arm_snap('${id(target)}'), ${cell('2026-03-17')}, ARRAY['2026-03-17']::date[], NULL))->>'status'`
+  `(public.edit_guard_soundoff_locked('${id(ADMIN)}', '${id(target)}', 'admin', '{"type":"end","edit_reason_code":"incorrect_soundoff_data"}'::jsonb, public.arm_exp('${id(target)}'), public.arm_snap('${id(target)}'), ${cell('2026-03-17')}, ARRAY['2026-03-17']::date[], NULL))->>'status'`
 const record = (session, call) => `INSERT INTO public.race_results SELECT '${session}', ${call};`
 
 // s1 holds its transaction open until s2 is seen BLOCKED on it; `strict` demands an ADVISORY wait (wait_event 'advisory'), so a row-lock wait is no lock proof.

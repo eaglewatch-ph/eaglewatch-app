@@ -444,9 +444,9 @@ select is(pg_temp.sqlstate_of(format('update public.undertime_reports set store_
 reset role;
 select set_config('request.jwt.claims', '', true);
 select ok((select store_id = '27700000-0000-4000-8000-0000000a0002' and detachment_id = pg_temp.d(1) from public.undertime_reports where id = '27700000-0000-4000-8000-0000000f0002'), 'report store put back (#2712 R1-S1): that legacy claim ends at its sound-off''s store and keeps its own post');
-select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(51), 'admin', '{"type":"end","detachment_id":null}'), 'ok', 'edit allow: the admin tier may change type and detachment');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(51), 'admin', '{"type":"end","detachment_id":null,"edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'edit allow: the admin tier may change type and detachment (#3342: a change that makes or changes an End now carries its reason, so this assertion sends one; it changed from a reasonless patch on purpose)');
 select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(51), 'super-admin', '{"hours_rendered":2}'), 'refused', 'super-admin deny: an ordinary admin-tier profile claiming the super-admin right (a super admin demoted after the app gate) is refused under the lock (R2-B4)');
-select is(pg_temp.edit(pg_temp.u(8), pg_temp.so(51), 'super-admin', '{"type":"start","hours_rendered":2}'), 'ok', 'super-admin allow: an active super admin may retype (the duplicates retag) (R2-B4)');
+select is(pg_temp.edit(pg_temp.u(8), pg_temp.so(51), 'super-admin', '{"type":"start","hours_rendered":2,"edit_reason_code":"duplicate_or_system_error"}'), 'ok', 'super-admin allow: an active super admin may retype (the duplicates retag) (R2-B4; #3342: the retag sends the fixed reason code, so this assertion sends one)');
 select is(pg_temp.edit(pg_temp.u(3), pg_temp.so(51), 'own-report', '{"hours_rendered":1}', pg_temp.cells(pg_temp.d(1), '2026-03-10')), 'period_closed', 'edit deny: an own-report edit touching a cell of a closed payroll period is refused (new behaviour: updateGuardSoundoff checked no period lock before)');
 
 select is(pg_temp.edit(pg_temp.u(5), pg_temp.so(33), 'cover', '{"hours_rendered":7}'), 'ok', 'cover allow: an active supervisor with unrevoked coverage of the store on the anchored date (R1-B4)');
@@ -594,7 +594,7 @@ insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, s
   (pg_temp.so(291), pg_temp.g(53), pg_temp.u(3), pg_temp.d(2), 'NS', 8, 'end', '2026-10-12 20:00+08'),
   (pg_temp.so(292), pg_temp.g(53), pg_temp.u(3), pg_temp.d(2), 'NS', 8, 'end', '2026-10-13 04:00+08');
 select ok(exists (select 1 from public.dtr_entries where guard_id = pg_temp.g(53) and work_date = '2026-10-13' and time_out = '2026-10-13 04:00+08'), 'fixture (R4-F1): the Tuesday End first owns its Tuesday cell');
-select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(291), 'admin', '{"type":"start"}'), 'ok', 'edit (R4-F1): an admin turns the Monday End into a Start');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(291), 'admin', '{"type":"start","edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'edit (R4-F1): an admin turns the Monday End into a Start (#3342: leaving the End type is a material change and carries a reason)');
 select ok(not exists (select 1 from public.dtr_entries where guard_id = pg_temp.g(53) and work_date = '2026-10-13' and time_out = '2026-10-13 04:00+08'), 'rederive (R4-F1): after a TYPE change the Tuesday End''s old own-date cell is rebuilt (it now closes Monday''s Start), so one End is never credited on two days');
 
 -- R5-B1 fixture: a Monday Start, its Tuesday End, and a confirmed WEDNESDAY soundoff cell no soundoff of the change judged (a legacy stale credit). A timestamp correction moves the End from Tuesday
@@ -647,7 +647,7 @@ select is((public.edit_guard_soundoff_locked(pg_temp.u(1), pg_temp.so(130), 'adm
 select is((public.edit_guard_soundoff_locked(pg_temp.u(1), pg_temp.so(130), 'admin', '{"shift":"DS","hours_rendered":8}', pg_temp.exp(pg_temp.so(130)) || '{"shift":"NS","hours_rendered":8}', pg_temp.snap(pg_temp.so(130)), '[]', '{}', null))->>'status', 'conflict',
   'edit pin (R6-B2): a form that loaded the NS shift while the row now holds DS is a conflict');
 select ok((select shift = 'DS' and hours_rendered = 8 and last_edited_by is null from public.guard_soundoffs where id = pg_temp.so(130)), 'edit pin: a conflicting edit wrote nothing');
-select is((public.edit_guard_soundoff_locked(pg_temp.u(1), pg_temp.so(130), 'admin', '{"shift":"NS","hours_rendered":10}', pg_temp.exp(pg_temp.so(130)) || '{"shift":"DS","hours_rendered":8.00}', pg_temp.snap(pg_temp.so(130)), '[]', '{}', null))->>'status', 'ok',
+select is((public.edit_guard_soundoff_locked(pg_temp.u(1), pg_temp.so(130), 'admin', '{"shift":"NS","hours_rendered":10,"edit_reason_code":"incorrect_soundoff_data"}', pg_temp.exp(pg_temp.so(130)) || '{"shift":"DS","hours_rendered":8.00}', pg_temp.snap(pg_temp.so(130)), '[]', '{}', null))->>'status', 'ok',
   'edit pin allow: a form that still matches the row (hours 8 = 8.00) is applied; a caller that sends no loaded values keeps working (every other edit test above)');
 
 insert into public.employees (id, employee_type, full_name, guard_code) values (pg_temp.g(30), 'guard', 'LW Guard 30', 'LW-30');
@@ -1356,16 +1356,20 @@ insert into public.duty_extensions (guard_id, submitted_by, soundoff_id, work_da
   (pg_temp.g(434), pg_temp.u(3), pg_temp.so(9610), '2026-05-04', 8, 10, 2, 'pending'),
   (pg_temp.g(436), pg_temp.u(3), pg_temp.so(9612), '2026-05-04', 8, 10, 2, 'pending');
 -- FAILS IF an admin can turn a no-post End into a Day-Off under its extension claim (the claim would then hang on a day that was not worked)
-select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9610), 'admin', '{"type":"day_off"}'), 'report_linked', 'no-post report deny (#2806): a no-post End with a linked extension cannot become a day_off');
+-- #3342: the End -> day_off patch is a material change of an End, so staff now meet the reason rule and then the PENDING-report rule BEFORE report_linked: with a reason and a pending claim the answer is end_report_pending (changed on purpose);
+-- the #2806 refusal itself is kept by deciding the claim first (a decided claim is history for rule 4, but still a linked report: report_linked)
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9610), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'end_report_pending', 'no-post report deny (#2806, #3342): a no-post End with a PENDING extension is refused while the report is undecided');
+update public.duty_extensions set review_status = 'approved' where soundoff_id = pg_temp.so(9610);
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9610), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'report_linked', 'no-post report deny (#2806): a no-post End with a linked (decided) extension cannot become a day_off');
 select ok((select type = 'end' and hours_rendered = 10 from public.guard_soundoffs where id = pg_temp.so(9610)), 'no-post report deny (#2806): the refused End is unchanged');
 -- the same change with no claim goes through (the refusal must not widen to every no-post type change)
-select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9611), 'admin', '{"type":"day_off"}'), 'ok', 'no-post report allow (#2806): a no-post End with no claim becomes a day_off');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9611), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'no-post report allow (#2806): a no-post End with no claim becomes a day_off (#3342: with the reason a material End change carries)');
 select ok((select type = 'day_off' from public.guard_soundoffs where id = pg_temp.so(9611)), 'no-post report allow (#2806): the type change was written');
 -- FAILS IF the reverse direction (day_off -> worked) slips past the claim
 select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9612), 'admin', '{"type":"start","shift":"DS"}'), 'report_linked', 'no-post report deny (#2806): a no-post day_off with a linked claim cannot become a Start');
 select ok((select type = 'day_off' from public.guard_soundoffs where id = pg_temp.so(9612)), 'no-post report deny (#2806): the refused day_off is unchanged');
 -- a patch that keeps the type (and the null post) is not a move, so the claim does not block it
-select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9610), 'admin', '{"shift":"NS"}'), 'ok', 'no-post report allow (#2806): a same-type patch of a no-post End with a claim is not a move');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9610), 'admin', '{"shift":"NS","edit_reason_code":"schedule_change"}'), 'ok', 'no-post report allow (#2806): a same-type patch of a no-post End with a decided claim is not a move (#3342: a shift change of an End carries a reason)');
 
 -- #3292 (20270126110000): my_soundoffs_on gives a guard's login the rows ANY of the guard's logins filed for one Manila day. u(50) owns g(440), u(51) is a linked login, u(52) owns another guard.
 insert into auth.users (id, email, aud, role) select pg_temp.u(n), 'pgtap-lw-' || n || '@pgtap.invalid', 'authenticated', 'authenticated' from generate_series(50, 52) n;
@@ -1499,6 +1503,199 @@ select ok((select end_report_by_db is null from public.guard_soundoffs where id 
 select is(pg_temp.q($q$ select (is_nullable || ' ' || column_default) from information_schema.columns where table_schema = 'public' and table_name = 'guard_soundoffs' and column_name = 'end_report_by_db' $q$), 'YES true', 'allow (R4-B1): the column is a nullable boolean defaulting to true');
 -- the row-level signal replaces the old time-band function
 select is(to_regprocedure('public.own_end_report_by_db(uuid)')::text, null, 'deny (R4-B1): own_end_report_by_db no longer exists');
+
+-- ====================================================================================================================================
+-- #3342 (20270218100000 + 20270218100100): a guard's own End is locked 30 minutes after filing; inside the window the guard may fix hours / shift / store and the filing rule is asked again; staff and own-record rules.
+-- Guard k = g(500+k), owned by login u(60+k); the End is submitted_at = clock_timestamp() - ago (so the window does not depend on the transaction start), its Start 8 h before; post d(30) prescribes 8 h (DS), d(2) prescribes nothing.
+-- ====================================================================================================================================
+alter table public.guard_soundoffs disable trigger guard_soundoffs_derive_filed_on_behalf_trg;
+insert into auth.users (id, email, aud, role) select pg_temp.u(n), 'pgtap-lw-' || n || '@pgtap.invalid', 'authenticated', 'authenticated' from generate_series(61, 99) n;
+update public.profiles set roles = array['guard'], status = 'active' where id in (select pg_temp.u(n) from generate_series(61, 99) n);
+update public.profiles set roles = array['admin'], status = 'active' where id in (pg_temp.u(78), pg_temp.u(79), pg_temp.u(80));   -- guards 18 / 19 / 20 are admins on their own record
+insert into public.employees (id, employee_type, full_name, guard_code, user_id) select pg_temp.g(500 + k), 'guard', 'LW 3342 Guard ' || k, 'N3342-' || k, pg_temp.u(60 + k) from generate_series(1, 39) k;
+create function pg_temp.mk(k int, ago interval, hrs numeric, p_mode text default 'd30', p_shift text default 'DS') returns void language plpgsql as $$
+declare v_det uuid := case p_mode when 'd30' then pg_temp.d(30) when 'd2' then pg_temp.d(2) else null end; v_end timestamptz := clock_timestamp() - ago;
+begin
+  insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values (pg_temp.so(9950 + k), pg_temp.g(500 + k), pg_temp.u(60 + k), v_det, p_shift, 'start', v_end - interval '8 hours');
+  insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered) values (pg_temp.so(9900 + k), pg_temp.g(500 + k), pg_temp.u(60 + k), v_det, p_shift, 'end', v_end, hrs);
+end $$;
+create function pg_temp.editj(p_actor uuid, p_id uuid, p_right text, p_patch jsonb) returns jsonb language sql as $$
+  select public.edit_guard_soundoff_locked(p_actor, p_id, p_right, p_patch, pg_temp.exp(p_id), pg_temp.snap(p_id), '[]', '{}', null) $$;
+-- the own-report edit of guard k's End / the same edit by anybody
+create function pg_temp.oedit(k int, p_patch jsonb) returns text language sql as $$ select pg_temp.edit(pg_temp.u(60 + k), pg_temp.so(9900 + k), 'own-report', p_patch) $$;
+create function pg_temp.claim(k int, p_status text) returns void language sql as $$
+  insert into public.duty_extensions (guard_id, submitted_by, soundoff_id, work_date, prescribed_hours, actual_hours, extension_hours, review_status)
+  values (pg_temp.g(500 + k), pg_temp.u(60 + k), pg_temp.so(9900 + k), (select public.soundoff_work_date(pg_temp.g(500 + k), 'end', (select submitted_at from public.guard_soundoffs where id = pg_temp.so(9900 + k)))), 8, 12, 4, p_status) $$;
+create function pg_temp.reports(k int) returns int language sql as $$
+  select (select count(*) from public.duty_extensions where soundoff_id = pg_temp.so(9900 + k))::int + (select count(*) from public.undertime_reports where soundoff_id = pg_temp.so(9900 + k))::int $$;
+create function pg_temp.hrs(k int) returns numeric language sql as $$ select hours_rendered from public.guard_soundoffs where id = pg_temp.so(9900 + k) $$;
+
+select pg_temp.mk(1, interval '31 minutes', 12);
+select pg_temp.mk(2, interval '29 minutes', 7.5);
+select pg_temp.mk(3, interval '30 minutes', 7.5);
+select pg_temp.mk(4, interval '29 minutes 59 seconds', 7.5);
+select pg_temp.mk(5, interval '5 minutes', 7.5);
+select pg_temp.mk(6, interval '5 minutes', 12);
+select pg_temp.mk(7, interval '5 minutes', 12);
+select pg_temp.mk(8, interval '5 minutes', 8);
+select pg_temp.mk(9, interval '5 minutes', 8, 'none');
+select pg_temp.mk(10, interval '5 minutes', 8, 'none');
+select pg_temp.mk(11, interval '40 minutes', 12);
+select pg_temp.mk(12, interval '5 minutes', 8);
+select pg_temp.mk(13, interval '5 minutes', 8);
+select pg_temp.mk(14, interval '5 minutes', 8);
+select pg_temp.mk(15, interval '5 minutes', 12);
+select pg_temp.mk(17, interval '5 minutes', 7.5);
+select pg_temp.mk(18, interval '5 minutes', 7.5);
+select pg_temp.mk(19, interval '40 minutes', 7.5);
+select pg_temp.mk(20, interval '5 minutes', 7.5);
+select pg_temp.mk(22, interval '5 minutes', 7.5);
+select pg_temp.mk(23, interval '5 minutes', 7.5, 'd2');
+select pg_temp.mk(24, interval '5 minutes', 7.5);
+select pg_temp.mk(25, interval '5 minutes', 7.5);
+select pg_temp.mk(26, interval '5 minutes', 12);
+select pg_temp.mk(27, interval '5 minutes', 12);
+select pg_temp.mk(28, interval '5 minutes', 12);
+select pg_temp.mk(30, interval '5 minutes', 12);
+select pg_temp.mk(31, interval '5 minutes', 8);
+select pg_temp.mk(32, interval '5 minutes', 8);
+select pg_temp.mk(33, interval '5 minutes', 8);
+select pg_temp.mk(34, interval '5 minutes', 8);
+select pg_temp.mk(36, interval '5 minutes', 8);
+select pg_temp.mk(37, interval '5 minutes', 12);
+select pg_temp.mk(38, interval '5 minutes', 12);
+select pg_temp.mk(39, interval '5 minutes', 12);
+update public.employees set user_id = null, linked_user_ids = array[pg_temp.u(80)] where id = pg_temp.g(520);   -- guard 20: the admin u(80) is a LINKED login of the record
+update public.employees set user_id = pg_temp.u(8) where id = pg_temp.g(522);                                   -- guard 22: the super admin is the record's owner
+update public.employees set user_id = null where id = pg_temp.g(517);                                           -- guard 17: the login that filed the End is no longer the record's owner (unlinked since filing)
+select pg_temp.claim(6, 'pending'); select pg_temp.claim(7, 'approved'); select pg_temp.claim(26, 'pending'); select pg_temp.claim(27, 'approved'); select pg_temp.claim(28, 'pending'); select pg_temp.claim(30, 'pending');
+select pg_temp.claim(37, 'pending'); select pg_temp.claim(38, 'pending'); select pg_temp.claim(39, 'approved');
+create temp table c3342 as select d.hours_rendered, d.hours_worked from public.dtr_entries d where d.guard_id = pg_temp.g(501);
+select is((select count(*)::int from public.dtr_entries where guard_id = pg_temp.g(501)), 1, 'fixture (#3342): the End of guard 1 owns one DTR cell, so "the cell is unchanged" below compares something');
+
+-- ---- the window, the original hole -------------------------------------------------------------------------------------------------
+-- FAILS IF a guard can still change the hours of an End they filed more than 30 minutes ago (the hole: 12 h turned into 14 h, or into the prescribed 8 h, with no report judged)
+select is(pg_temp.oedit(1, '{"hours_rendered":14}'), 'end_locked', 'deny (#3342): an own End 31 minutes after filing is locked: hours 12 -> 14 is refused');
+select ok(pg_temp.hrs(1) = 12 and (select (d.hours_rendered, d.hours_worked) is not distinct from (c.hours_rendered, c.hours_worked) from public.dtr_entries d, c3342 c where d.guard_id = pg_temp.g(501)), 'deny (#3342): the locked End and its DTR cell are unchanged');
+-- FAILS IF the lock is over-wide: a guard inside the window with a change that needs no report must still be able to fix it
+select is(pg_temp.oedit(2, '{"hours_rendered":8}'), 'ok', 'allow (#3342): an own End 29 minutes after filing may be corrected (7.5 -> the prescribed 8, no report due)');
+select ok(pg_temp.hrs(2) = 8, 'allow (#3342): the in-window correction was written');
+-- FAILS IF the boundary is off by one: closed at exactly 30:00 (>=), open one second before it
+select is(pg_temp.oedit(3, '{"hours_rendered":8}'), 'end_locked', 'boundary (#3342): an End filed exactly 30:00 ago is closed');
+select is(pg_temp.oedit(4, '{"hours_rendered":8}'), 'ok', 'boundary (#3342): an End filed 29:59 ago is still open');
+-- FAILS IF someone re-adds the early close on DTR confirm (owner decision 1): a confirmed cell must NOT shorten the window, and the edit un-confirms it by re-deriving
+update public.dtr_entries set confirmed_by = pg_temp.u(1), confirmed_at = now() where guard_id = pg_temp.g(505);
+select ok((select confirmed_by is not null from public.dtr_entries where guard_id = pg_temp.g(505)), 'fixture (#3342): the cell of guard 5 is confirmed');
+select is(pg_temp.oedit(5, '{"hours_rendered":8}'), 'ok', 'allow (#3342): a confirmed cell does not close the window');
+select ok((select confirmed_by is null and confirmed_at is null from public.dtr_entries where guard_id = pg_temp.g(505)), 'allow (#3342): the in-window edit re-derives the cell and so un-confirms it (existing behaviour, owner decision 1)');
+
+-- ---- a linked report blocks the guard's edit; no report is ever deleted -----------------------------------------------------------
+-- FAILS IF a guard edits an End whose report is pending (the report would no longer describe the End) or already decided (history), or any report is touched
+select is(pg_temp.oedit(6, '{"hours_rendered":8}'), 'end_report_linked', 'deny (#3342): an in-window own edit is refused while a PENDING report is linked');
+select is(pg_temp.oedit(7, '{"hours_rendered":8}'), 'end_report_linked', 'deny (#3342): ... and while a DECIDED report is linked');
+select ok(pg_temp.hrs(6) = 12 and pg_temp.hrs(7) = 12 and pg_temp.reports(6) = 1 and pg_temp.reports(7) = 1
+          and (select review_status = 'pending' and actual_hours = 12 from public.duty_extensions where soundoff_id = pg_temp.so(9906)) and (select review_status = 'approved' and actual_hours = 12 from public.duty_extensions where soundoff_id = pg_temp.so(9907)),
+          'deny (#3342): both Ends and both reports are untouched (no report is deleted, withdrawn or edited)');
+
+-- ---- the store is never cleared -----------------------------------------------------------------------------------------------------
+-- FAILS IF a guard clears the store of an End (no store = no prescribed hours = no report would ever be due)
+select is(pg_temp.oedit(8, '{"detachment_id":null,"hours_rendered":8}'), 'end_store_required', 'deny (#3342): clearing the store of an own End is refused');
+select is(pg_temp.oedit(9, '{"shift":"NS"}'), 'end_store_required', 'deny (#3342): a shift-only change of a legacy End with no store is refused (it would be judged against nothing)');
+-- FAILS IF the no-op submit of a full edit form is refused (the form always sends every field)
+select is(public.edit_guard_soundoff_locked(pg_temp.u(70), pg_temp.so(9910), 'own-report', jsonb_build_object('detachment_id', null::text, 'shift', 'DS', 'hours_rendered', 8), pg_temp.exp(pg_temp.so(9910)), pg_temp.snap(pg_temp.so(9910)), '[]', '{}', null)->>'status', 'ok', 'allow (#3342): an unchanged full-form submit of a no-store End is a no-op, not a refusal');
+select is(public.edit_guard_soundoff_locked(pg_temp.u(71), pg_temp.so(9911), 'own-report', jsonb_build_object('detachment_id', pg_temp.d(30), 'shift', 'DS', 'hours_rendered', '12'), pg_temp.exp(pg_temp.so(9911)), pg_temp.snap(pg_temp.so(9911)), '[]', '{}', null)->>'status', 'ok', 'allow (#3342): an unchanged full-form submit AFTER the window (hours ''12'' vs stored 12.00) is a no-op, not end_locked');
+
+-- ---- the filing rule is asked again -------------------------------------------------------------------------------------------------
+-- FAILS IF a divergent in-window edit is written without the guard's reason (a hole the size of the one being closed)
+select is(pg_temp.oedit(12, '{"hours_rendered":12}'), 'report_reason_missing', 'deny (#3342): in-window hours that need an extension report and carry no reason are refused');
+select ok(pg_temp.hrs(12) = 8 and pg_temp.reports(12) = 0, 'deny (#3342): nothing was written (hours and report count unchanged)');
+-- FAILS IF the filed figures are wrong (stale work date / post / prescribed / delta), or a blank reason satisfies the rule
+select is(pg_temp.oedit(12, '{"hours_rendered":12,"end_report":{"reason":"   ","relief":"yes"}}'), 'report_reason_missing', 'deny (#3342): a blank reason is no reason');
+select is(pg_temp.editj(pg_temp.u(73), pg_temp.so(9913), 'own-report', '{"hours_rendered":12,"end_report":{"reason":"  Relief was late  ","relief":"yes"}}')->>'report', 'filed', 'allow (#3342): a divergent in-window edit with a reason answers ok / report filed');
+select ok((select count(*) = 1 and bool_and(soundoff_id = pg_temp.so(9913) and guard_id = pg_temp.g(513) and submitted_by = pg_temp.u(73) and detachment_id = pg_temp.d(30) and prescribed_hours = 8 and actual_hours = 12 and extension_hours = 4
+                  and reason = 'Relief was late' and relief_arrived and review_status = 'pending'
+                  and work_date = public.soundoff_work_date(pg_temp.g(513), 'end', (select submitted_at from public.guard_soundoffs where id = pg_temp.so(9913)))) from public.duty_extensions where soundoff_id = pg_temp.so(9913))
+          and pg_temp.hrs(13) = 12 and pg_temp.reports(13) = 1, 'allow (#3342): exactly one pending extension report, with the judge''s work date, post, prescribed 8 / actual 12 / delta 4 and the trimmed reason');
+select is(pg_temp.editj(pg_temp.u(74), pg_temp.so(9914), 'own-report', '{"hours_rendered":6,"end_report":{"reason":"Sent home early","relief":"no"}}')->>'report', 'filed', 'allow (#3342): hours below the prescribed with a reason file an undertime report');
+select ok((select count(*) = 1 and bool_and(shortage_hours = 2 and prescribed_hours = 8 and actual_hours = 6 and not relief_arrived and detachment_id = pg_temp.d(30)) from public.undertime_reports where soundoff_id = pg_temp.so(9914)) and pg_temp.reports(14) = 1, 'allow (#3342): one undertime report with shortage 2 and no extension row');
+-- FAILS IF editing BACK to the prescribed hours still demands a reason or files a report
+select is(pg_temp.editj(pg_temp.u(75), pg_temp.so(9915), 'own-report', '{"hours_rendered":8}')->>'report', 'none', 'allow (#3342): an in-window edit back to the prescribed hours files nothing');
+select ok(pg_temp.hrs(15) = 8 and pg_temp.reports(15) = 0, 'allow (#3342): the End holds the prescribed hours and no report exists');
+-- FAILS IF an own Start loses its shift edit (the lock is for Ends only)
+select is(pg_temp.edit(pg_temp.u(61), pg_temp.so(9951), 'own-report', '{"shift":"NS"}'), 'ok', 'allow (#3342): an own Start edit (shift) is unaffected by the End lock');
+-- FAILS IF a login that no longer owns the record keeps editing the End it filed
+select is(pg_temp.oedit(17, '{"hours_rendered":8}'), 'end_locked', 'deny (#3342): the login that filed the End but is no longer linked to the guard gets end_locked, even inside the window');
+-- FAILS IF an own-report patch can smuggle an end_report onto a staff right, or send a malformed one
+select is(pg_temp.sqlstate_of(format($q$ select public.edit_guard_soundoff_locked(%L, %L, 'admin', '{"hours_rendered":8,"end_report":{"reason":"x"}}', pg_temp.exp(%L), pg_temp.snap(%L), '[]', '{}', null) $q$, pg_temp.u(1), pg_temp.so(9924), pg_temp.so(9924), pg_temp.so(9924))), '22023', 'deny (#3342): the end_report key is allowed for the own-report right only');
+select is(pg_temp.sqlstate_of(format($q$ select public.edit_guard_soundoff_locked(%L, %L, 'own-report', '{"hours_rendered":8,"end_report":"x"}', pg_temp.exp(%L), pg_temp.snap(%L), '[]', '{}', null) $q$, pg_temp.u(78), pg_temp.so(9918), pg_temp.so(9918), pg_temp.so(9918))), '22023', 'deny (#3342): a malformed end_report is a bad argument');
+
+-- ---- never on your own record (admins included), in or out of the window -----------------------------------------------------------
+-- FAILS IF an admin (or any staff right) corrects the End of their own employee record
+select is(pg_temp.edit(pg_temp.u(78), pg_temp.so(9918), 'admin', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'own_record_locked', 'deny (#3342): an admin changing the End of their OWN record is refused');
+select is(pg_temp.edit(pg_temp.u(79), pg_temp.so(9919), 'admin', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'own_record_locked', 'deny (#3342): ... also after the window');
+select is(pg_temp.edit(pg_temp.u(80), pg_temp.so(9920), 'admin', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'own_record_locked', 'deny (#3342): ... for a LINKED login of the record');
+select is(pg_temp.edit(pg_temp.u(8), pg_temp.so(9922), 'super-admin', '{"hours_rendered":8,"edit_reason_code":"duplicate_or_system_error"}'), 'own_record_locked', 'deny (#3342): a super admin retagging / correcting an End on their own record is refused');
+-- an own-site SA owning the record: guard g(10) is u(2)'s own employee row
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered) values
+  (pg_temp.so(9970), pg_temp.g(10), pg_temp.u(3), pg_temp.d(2), 'DS', 'start', clock_timestamp() - interval '8 hours 5 minutes', null),
+  (pg_temp.so(9971), pg_temp.g(10), pg_temp.u(3), pg_temp.d(2), 'DS', 'end', clock_timestamp() - interval '5 minutes', 7.5);
+select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(9971), 'own-site', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'own_record_locked', 'deny (#3342): an own-site SA correcting the End of their own record is refused');
+-- FAILS IF the rule over-blocks: an independent SA / admin doing the same correction with a reason is fine
+select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(9923), 'own-site', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (#3342): an independent own-site SA corrects an End with a reason');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9924), 'admin', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (#3342): an independent admin corrects an End with a reason');
+
+-- ---- staff: reason at the database boundary, pending reports first --------------------------------------------------------------------
+-- FAILS IF a privileged material change reaches the table with no reason (the direct admin form and the retag send none unless they are made to)
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9925), 'admin', '{"hours_rendered":8}'), 'reason_required', 'deny (#3342): a material End change by staff with no edit_reason_code is refused');
+select ok(pg_temp.hrs(25) = 7.5, 'deny (#3342): nothing was written');
+-- FAILS IF staff change the hours under a report nobody has decided yet (the reviewer would judge figures that no longer match)
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9926), 'admin', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'end_report_pending', 'deny (#3342): staff changing an End with a PENDING report is refused (decide the report first)');
+select ok(pg_temp.hrs(26) = 12 and (select review_status = 'pending' and actual_hours = 12 and extension_hours = 4 from public.duty_extensions where soundoff_id = pg_temp.so(9926)), 'deny (#3342): the End and the pending report are untouched');
+-- a decided report is history: the correction goes through and the report is left exactly as it was
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9927), 'admin', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (#3342): staff correcting an End whose report is DECIDED');
+select ok(pg_temp.hrs(27) = 8 and pg_temp.reports(27) = 1 and (select review_status = 'approved' and actual_hours = 12 and extension_hours = 4 from public.duty_extensions where soundoff_id = pg_temp.so(9927)), 'allow (#3342): the decided report is not deleted or edited (its stored figures stay, as today)');
+-- FAILS IF the pending-report rule blocks edits that change nothing material (a reason-only note)
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9928), 'admin', '{"edit_reason_code":"other","edit_reason_detail":"note"}'), 'ok', 'allow (#3342): a reason-only edit with a pending report is not material');
+-- a Start turned into another type re-anchors the End after it
+select is(pg_temp.edit(pg_temp.u(78), pg_temp.so(9968), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'own_record_locked', 'deny (#3342): the owner of the record cannot retype a Start that the End after it hangs on');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9980), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'end_report_pending', 'deny (#3342): staff retyping a Start while the End after it has a PENDING report is refused');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9981), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (#3342): ... and with no pending report on that End it goes through');
+
+-- ---- trash ------------------------------------------------------------------------------------------------------------------------------
+-- FAILS IF a guard can still delete (and refile) their own End, which would restart the 30 minutes and dodge the lock
+select is(pg_temp.trash(pg_temp.u(92), pg_temp.so(9932), 'own-report', '[]'::jsonb, '{}'), 'end_locked', 'deny (#3342): there is no own delete of an End, even inside the window');
+select ok((select deleted_at is null from public.guard_soundoffs where id = pg_temp.so(9932)), 'deny (#3342): the End is still live');
+select is(pg_temp.trash(pg_temp.u(78), pg_temp.so(9918), 'admin', '[]'::jsonb, '{}'), 'own_record_locked', 'deny (#3342): an admin deleting the End of their own record is refused');
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(9933), 'admin', '[]'::jsonb, '{}'), 'ok', 'allow (#3342): an independent admin deletes an End (control)');
+-- FAILS IF the no-own-End-delete rule is sidestepped by deleting the Start the End hangs on (the End would re-anchor and re-price)
+select is(pg_temp.trash(pg_temp.u(94), pg_temp.so(9984), 'own-report', '[]'::jsonb, '{}'), 'start_has_end', 'deny (#3342): a guard cannot delete a Start while an End follows it');
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values (pg_temp.so(9985), pg_temp.g(535), pg_temp.u(95), pg_temp.d(30), 'DS', 'start', clock_timestamp() - interval '1 hour');
+-- FAILS IF the new rule over-blocks a guard deleting an open Start with no End after it
+select is(pg_temp.trash(pg_temp.u(95), pg_temp.so(9985), 'own-report', '[]'::jsonb, '{}'), 'ok', 'allow (#3342): a guard deletes an open Start (no End after it)');
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(9986), 'admin', '[]'::jsonb, '{}'), 'ok', 'allow (#3342): an independent admin deletes a Start whose End has no report');
+-- FAILS IF staff delete under a pending report, or bulk Trash leaves an open Start (the Start skipped, then its End deleted)
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(9987), 'admin', '[]'::jsonb, '{}'), 'end_report_pending', 'deny (#3342): staff deleting a Start whose End has a PENDING report is refused');
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(9938), 'admin', '[]'::jsonb, '{}'), 'end_report_pending', 'deny (#3342): staff deleting an End with a PENDING report is refused (so the pair stays together)');
+select ok((select count(*) = 0 from public.guard_soundoffs where id in (pg_temp.so(9987), pg_temp.so(9938)) and deleted_at is not null) and pg_temp.reports(37) = 1 and pg_temp.reports(38) = 1, 'deny (#3342): nothing was deleted and both reports remain');
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(9939), 'admin', '[]'::jsonb, '{}'), 'ok', 'allow (#3342): staff deleting an End whose report is DECIDED (history) goes through');
+
+-- ---- the judge helper: one row per edge, so filing and editing cannot disagree; privileges ---------------------------------------------
+select is((select kind from public.end_report_judge(pg_temp.g(501), pg_temp.d(30), 'DS', 10, now())), 'extension', 'judge (#3342): hours over the prescribed are an extension');
+select is((select kind from public.end_report_judge(pg_temp.g(501), pg_temp.d(30), 'DS', 6, now())), 'undertime', 'judge (#3342): hours under the prescribed are an undertime');
+select is((select kind from public.end_report_judge(pg_temp.g(501), pg_temp.d(30), 'DS', 8, now())), null, 'judge (#3342): the prescribed hours owe nothing');
+select is((select kind from public.end_report_judge(pg_temp.g(501), pg_temp.d(30), 'DS', null, now())), null, 'judge (#3342): no hours owe nothing');
+select is((select kind from public.end_report_judge(pg_temp.g(501), pg_temp.d(2), 'DS', 10, now())), null, 'judge (#3342): a post that prescribes nothing owes nothing (why the store can never be cleared)');
+select is((select prescribed from public.end_report_judge(pg_temp.g(501), pg_temp.d(30), 'DS', 10, now())), 8::numeric, 'judge (#3342): the prescribed figure is the post''s');
+select ok(not has_function_privilege('authenticated', 'public.end_report_judge(uuid, uuid, text, numeric, timestamptz)', 'EXECUTE') and not has_function_privilege('anon', 'public.end_report_judge(uuid, uuid, text, numeric, timestamptz)', 'EXECUTE')
+      and not has_function_privilege('public', 'public.end_report_judge(uuid, uuid, text, numeric, timestamptz)', 'EXECUTE') and has_function_privilege('service_role', 'public.end_report_judge(uuid, uuid, text, numeric, timestamptz)', 'EXECUTE'),
+      'deny (#3342): the judge helper runs for service_role only (a session cannot probe a guard''s prescribed hours through it)');
+select ok(not has_function_privilege('authenticated', 'public.end_report_file(public.guard_soundoffs, date, numeric, text, text, boolean)', 'EXECUTE') and not has_function_privilege('anon', 'public.end_report_file(public.guard_soundoffs, date, numeric, text, text, boolean)', 'EXECUTE')
+      and not has_function_privilege('public', 'public.end_report_file(public.guard_soundoffs, date, numeric, text, text, boolean)', 'EXECUTE') and has_function_privilege('service_role', 'public.end_report_file(public.guard_soundoffs, date, numeric, text, text, boolean)', 'EXECUTE'),
+      'deny (#3342): the report-filing helper is not reachable by a session (it would file a report for any End)');
+select ok(not has_function_privilege('authenticated', 'public.edit_guard_soundoff_locked(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb, date[], date)', 'EXECUTE') and not has_function_privilege('authenticated', 'public.trash_guard_soundoff_locked(uuid, uuid, text, jsonb, jsonb, jsonb, date[], text, text, text)', 'EXECUTE')
+      and has_function_privilege('service_role', 'public.edit_guard_soundoff_locked(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb, date[], date)', 'EXECUTE') and has_function_privilege('service_role', 'public.trash_guard_soundoff_locked(uuid, uuid, text, jsonb, jsonb, jsonb, date[], text, text, text)', 'EXECUTE'),
+      'deny (#3342): both restated RPCs keep service_role-only EXECUTE');
+alter table public.guard_soundoffs enable trigger guard_soundoffs_derive_filed_on_behalf_trg;
 
 select * from finish();
 rollback;

@@ -712,7 +712,7 @@ function escapingHelpers(units, blankedText, text, lineOffsets) {
       const sets = escaperSets(blankedText, from, to, u.name, helpers)
       const holds = (judge) =>
         rets.every(([s, e]) =>
-          judge({ b: blankedText, text, from, to, joinIdx: s, judged: rets, escapers: sets.cell, arrayCalls: sets.array, seen: new Set() }, s, e, 0),
+          judge({ b: blankedText, text, from, to, joinIdx: s, judged: rets.filter((r) => r[2] !== false), escapers: sets.cell, arrayCalls: sets.array, seen: new Set() }, s, e, 0),
         )
       if (!helpers.cell.has(u.name) && holds(cellEscaped)) {
         helpers.cell.add(u.name)
@@ -808,9 +808,56 @@ function functionReturns(b, text, s, e) {
     const [rs, re2] = trimRange(text, st, end)
     const [ts, te] = trimRange(b, st, end)
     if (re2 <= rs || (te <= ts && !/^['"`]/.test(text[rs])) || b[skipWsFwd(b, end)] === ',') return null
-    out.push([st, end])
+    out.push([st, end, isOwnReturn(b, open, m.index)])
   }
   return out.length > 0 ? out : null
+}
+
+/**
+ * Does the `return` at `at` belong to the function whose body opens at `open`, not to a
+ * function, arrow or method nested in it? Walks the unmatched `{` between them: each must
+ * be a control-flow block (`if/for/while/switch/catch/with (…) {`, `else/try/finally/do {`,
+ * or a bare block). Anything else, or anything unrecognised, counts as nested (fail closed).
+ */
+function isOwnReturn(b, open, at) {
+  let depth = 0
+  for (let i = at - 1; i > open; i--) {
+    const c = b[i]
+    if (c === ')' || c === ']' || c === '}') depth++
+    else if (c === '(' || c === '[' || c === '{') {
+      if (depth > 0) {
+        depth--
+        continue
+      }
+      if (c !== '{') return false
+      const p = skipWsBack(b, i)
+      const prev = b[p - 1]
+      if (prev === ')') {
+        const o = matchBack(b, p - 1)
+        const q = skipWsBack(b, o)
+        const kw = isWord(b[q - 1]) ? b.slice(wordBack(b, q), q) : ''
+        if (!['if', 'while', 'for', 'switch', 'catch', 'with'].includes(kw)) return false
+      } else if (isWord(prev)) {
+        if (!['else', 'try', 'finally', 'do'].includes(b.slice(wordBack(b, p), p))) return false
+      } else if (prev !== undefined && !';{}'.includes(prev)) return false
+    }
+  }
+  return true
+}
+
+/**
+ * Is the occurrence at `pos` (identifier `name`) a LEAF operand of one of the returns —
+ * the whole operand, or after the same paren-stripping and ternary-arm walk
+ * `exprEscaped` does? A wider part of the range (`name.reverse(name.push(r))`) is not.
+ */
+function isReturnLeaf(b, ranges, pos, name) {
+  const leaf = (s, e) => {
+    ;[s, e] = stripParens(b, s, e)
+    const t = findTernary(b, s, e)
+    if (t) return leaf(t.q + 1, t.colon) || leaf(t.colon + 1, e)
+    return pos === s && pos + name.length === e
+  }
+  return ranges.some(([s, e]) => leaf(s, e))
 }
 
 function unitSpan(u, lineOffsets, total) {
@@ -978,12 +1025,9 @@ function bindingEscaped(ctx, name, depth, mode) {
     if (!exprEscaped(ctx, initS, initE, depth + 1)) return false
     for (const pos of occ) {
       if (pos === decl) continue
-      // A helper's `return NAME` (the WHOLE operand of any of its returns, each judged on its
+      // A helper's `return NAME` (a leaf operand of any of ITS OWN returns, each judged on its
       // own) is the value, not an escaping use; `return NAME.reverse(NAME.push(r))` is not.
-      if (ctx.judged?.some(([js, je]) => {
-        const [ts, te] = trimRange(b, js, je)
-        return pos === ts && pos + name.length === te
-      })) continue
+      if (ctx.judged && isReturnLeaf(b, ctx.judged, pos, name)) continue
       // The bare name must not escape the analysis (an alias, an argument, a return):
       // a write through the other name would never be seen here.
       if (!arrayUseIsContained(b, pos, name)) return false

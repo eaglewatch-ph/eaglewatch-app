@@ -739,4 +739,47 @@ export function bad(v: string, r: string) { return rowCells(v, r).join(',') }
     expect(rules('app/x/route.ts', f(`() => 'n/a'`))).toEqual([])
     expect(rules('app/x/route.ts', f(`(v) => "x" + escapeCsvCell(v)`))).toEqual(['B'])
   })
+
+  // ---- review round 4 (PR #155) -------------------------------------------------
+  it('R4-F1: a `return NAME` inside a nested function is not the helper\'s own return', () => {
+    // Catches: `function leak() { return cells }` handing out an alias that `leak().push(r)`
+    // writes raw data through, with the nested return exempted like the helper's own.
+    const decl = csv(`
+function rowCells(v: string, r: string) {
+  const cells = [escapeCsvCell(v)]
+  function leak() { return cells }
+  leak().push(r)
+  return cells
+}
+export function bad(v: string, r: string) { return rowCells(v, r).join(',') }
+`)
+    expect(rules('app/x/route.ts', decl)).toEqual(['B'])
+    const arrow = csv(`
+function rowCells(v: string, r: string) {
+  const cells = [escapeCsvCell(v)]
+  const leak = () => { return cells }
+  leak().push(r)
+  return cells
+}
+export function bad(v: string, r: string) { return rowCells(v, r).join(',') }
+`)
+    expect(rules('app/x/route.ts', arrow)).toEqual(['B'])
+  })
+
+  it('R4-B1: a returned local in parens or a ternary arm is still the value; nested uses are not', () => {
+    // Catches: `return (cells)` / `return enabled ? cells : []` rejected as an escaping use.
+    const h = (ret: string) => csv(`
+function rowCells(v: string, r: string, enabled: boolean) {
+  const cells = [escapeCsvCell(v)]
+  return ${ret}
+}
+export function f(v: string, r: string) { return rowCells(v, r, true).join(',') }
+`)
+    expect(rules('app/x/route.ts', h('(cells)'))).toEqual([])
+    expect(rules('app/x/route.ts', h('enabled ? cells : []'))).toEqual([])
+    expect(rules('app/x/route.ts', h('enabled ? (cells) : cells'))).toEqual([])
+    // the R3-F1 shape stays reported
+    expect(rules('app/x/route.ts', h('cells.reverse(cells.push(r))'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', h('enabled ? cells.reverse(cells.push(r)) : []'))).toEqual(['B'])
+  })
 })

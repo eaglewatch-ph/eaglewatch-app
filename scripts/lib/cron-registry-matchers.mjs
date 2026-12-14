@@ -214,6 +214,15 @@ function startsRegex(out) {
   let j = out.length - 1
   while (j >= 0 && /\s/.test(out[j])) j--
   if (j < 0) return true
+  if (out[j] === '!') {
+    // `x! / 2`: a postfix non-null after an operand is not a prefix `!` (which would start a regex).
+    let k = j - 1
+    while (k >= 0 && /\s/.test(out[k])) k--
+    if (k < 0) return true
+    if (out[k] === ')' || out[k] === ']') return false
+    if (/[\w$]/.test(out[k])) return REGEX_KEYWORD_RE.test(out.slice(Math.max(0, k - 10), k + 1))
+    return true
+  }
   if (REGEX_PRECEDERS.includes(out[j])) return true
   return REGEX_KEYWORD_RE.test(out.slice(Math.max(0, j - 10), j + 1))
 }
@@ -281,8 +290,8 @@ function blankStringsAndComments(text) {
   return quote ? text : out
 }
 
-/** The wrapper span's own code (blanked) after its parameter list, plus the
- *  name of its first plain parameter (`cfg` of `(cfg: Input)`, or `cfg =>`),
+/** The wrapper span's own code (blanked) after its parameter list, the same
+ *  stretch of the raw span (`raw`, same offsets), plus the name of its first plain parameter (`cfg` of `(cfg: Input)`, or `cfg =>`),
  *  or '' when it destructures. The parameter list is cut off so a type
  *  annotation such as `cfg: { key: string }` is not read as a field value. */
 function wrapperBodyAndParam(span) {
@@ -290,16 +299,17 @@ function wrapperBodyAndParam(span) {
   const bare = /=\s*(?:async\s+)?(\w+)\s*=>/.exec(code)
   const open = code.indexOf('(')
   if (bare && (open === -1 || bare.index < open)) {
-    return { body: code.slice(bare.index + bare[0].length), param: bare[1] }
+    const at = bare.index + bare[0].length
+    return { body: code.slice(at), raw: span.slice(at), param: bare[1] }
   }
-  if (open === -1) return { body: code, param: '' }
+  if (open === -1) return { body: code, raw: span, param: '' }
   let depth = 0
   let close = code.length - 1
   for (let i = open; i < code.length; i++) {
     if (code[i] === '(') depth++
     else if (code[i] === ')' && --depth === 0) { close = i; break }
   }
-  return { body: code.slice(close + 1), param: /^\(\s*(\w+)/.exec(code.slice(open))?.[1] ?? '' }
+  return { body: code.slice(close + 1), raw: span.slice(close + 1), param: /^\(\s*(\w+)/.exec(code.slice(open))?.[1] ?? '' }
 }
 
 /** True when the wrapper `span` sets `field` (`key` / `schedule`) to anything
@@ -308,12 +318,15 @@ function wrapperBodyAndParam(span) {
  *  forward of the caller's own value (`field: cfg.field`, `cfg` being the
  *  wrapper's parameter) is not an override. Unsure shapes count as overrides. */
 function setsNonLiteral(span, field) {
-  const { body, param } = wrapperBodyAndParam(span)
+  const { body, raw, param } = wrapperBodyAndParam(span)
   const forward = param ? new RegExp(`^${param}\\.${field}(?=\\s*(?:[,}]|$))`) : null
-  const valueRe = new RegExp(`(?<![\\w$.])${field}\\s*:\\s*`, 'g')
+  // The blanker empties a quoted property name, so `'schedule':` shows as quotes round spaces: confirm it in the raw text.
+  const valueRe = new RegExp(`(?<![\\w$.])${field}\\s*:\\s*|(['"]) {${field.length}}\\1\\s*:\\s*`, 'g')
   for (let m; (m = valueRe.exec(body)); ) {
+    if (m[1] && raw.slice(m.index + 1, m.index + 1 + field.length) !== field) continue
     const value = body.slice(m.index + m[0].length)
-    if (value.startsWith("'") || forward?.test(value)) continue
+    // A plain literal is the WHOLE value: `'a'.replace(..)` or `'a' + b` only starts with one.
+    if (/^'[^']*'\s*(?=[,}]|$)/.test(value) || forward?.test(value)) continue
     return true
   }
   return new RegExp(`[{,]\\s*${field}\\s*(?=[,}])`).test(body)
@@ -450,8 +463,10 @@ export function parseCronCalls(src) {
       const distinct = (field) => new Set(parsed.map((p) => p[field]).filter(Boolean)).size > 1
       // A non-literal override is invisible to parseKeySchedule: when the caller supplies the field too, it is ambiguous.
       const callCode = blankStringsAndComments(body)
+      // The field counts as supplied when the call, or any wrapper between it and the base definer, spells it.
       const overridden = (field) =>
-        new RegExp(`(?<![\\w$.])${field}\\s*:`).test(callCode) && spans.some((span) => setsNonLiteral(span, field))
+        (new RegExp(`(?<![\\w$.])${field}\\s*:`).test(callCode) || parsed.some((p) => p[field])) &&
+        spans.some((span) => setsNonLiteral(span, field))
       if (distinct('key') || distinct('schedule') || overridden('key') || overridden('schedule')) {
         problems.push(`registry.ts: key/schedule of const ${constName} differ between the call and wrapper ${definer} — ambiguous`)
         continue

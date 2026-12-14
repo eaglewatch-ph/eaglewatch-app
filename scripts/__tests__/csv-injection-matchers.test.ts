@@ -580,9 +580,9 @@ export function l(rows: string[]) {
   })
 
   it('R1-F1: an optional call or a generic call is not a grouping that only checks its argument', () => {
-    // Catches: `raw.concat?.(safeTail).join(',')` / `withExtras<string>(HEADER).join(',')` passing
+    // Catches: `raw.concat?.([escapeCsvCell(a)]).join(",")` / `withExtras<string>([...]).join(",")` passing
     // because only the parenthesised argument was validated.
-    const opt = csv(`export function f(raw: string[], a: string) {\n  const safeTail = [escapeCsvCell(a)]\n  return raw.concat?.(safeTail).join(',')\n}\n`)
+    const opt = csv(`export function f(raw: string[], a: string) {\n  return raw.concat?.([escapeCsvCell(a)]).join(',')\n}\n`)
     expect(rules('app/x/route.ts', opt)).toEqual(['B'])
     // The argument is an inline all-constant array (a bare binding name would be rejected as an
     // escaping use anyway), so only the generic-call handling can make this a finding; the same

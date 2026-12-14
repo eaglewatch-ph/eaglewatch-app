@@ -312,7 +312,7 @@ BEGIN
     END IF;
   END LOOP;
   IF to_regprocedure('public.accessibility_contact_differs_list(uuid, integer, integer)') IS NOT NULL THEN
-    problems := problems || 'the old accessibility_contact_differs_list is still there';
+    problems := problems || 'the old accessibility_contact_differs_list is still there'::text;
   END IF;
   SELECT * INTO v_row FROM public.accessibility_old_site_differences_list('00000000-0000-0000-0000-000000000000'::uuid, 10, 0);
   IF v_row.code IS DISTINCT FROM 'not_allowed' THEN
@@ -323,7 +323,7 @@ BEGIN
     problems := problems || format('the civil use-old-site call answered %s for an unknown actor, expected not_allowed', v_json ->> 'code');
   END IF;
   IF public._old_site_norm_text('  Foo' || E' ' || '  Bar ') IS DISTINCT FROM 'foo bar' OR public._old_site_norm_text(' N/A ') IS NOT NULL THEN
-    problems := problems || '_old_site_norm_text does not collapse spaces or empty a no-value spelling';
+    problems := problems || '_old_site_norm_text does not collapse spaces or empty a no-value spelling'::text;
   END IF;
   IF array_length(problems, 1) > 0 THEN
     RAISE EXCEPTION E'20270218100000 postcondition: % problem(s) found:\n  - %', array_length(problems, 1), array_to_string(problems, E'\n  - ');

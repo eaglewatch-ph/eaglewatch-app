@@ -372,7 +372,7 @@ export default function SupervisorProfileTab({
                   className={TEXT_INPUT} />
                 {promotionOrderHref ? (
                   <Button asChild variant="outline" className={TAP_MD}>
-                    <a href={promotionOrderHref} target="_blank" rel="noreferrer">Promotion Order</a>
+                    <a href={promotionOrderHref} target="_blank" rel="noreferrer" className={TAP_MD}>Promotion Order</a>
                   </Button>
                 ) : (
                   <Button type="button" variant="outline" disabled className={TAP_MD}>Promotion Order</Button>

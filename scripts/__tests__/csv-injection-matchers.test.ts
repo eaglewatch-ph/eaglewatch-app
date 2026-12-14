@@ -732,6 +732,17 @@ export function bad(v: string, r: string) { return rowCells(v, r).join(',') }
     expect(rules('app/x/route.ts', src)).toEqual(['B'])
   })
 
+  it('#162: a comment between `=>` and a block body does not turn the block into a concise operand', () => {
+    // Catches: `rows.map(v => /* format cell */ { return escapeCsvCell(v) })` reported as RULE B
+    // because the `{` was looked for in raw text, stopped at the `/`, and the block was judged
+    // as a concise expression. Control: the same callback returning raw `v` still flags.
+    const f = (cb: string) => csv(`export function f(rows: string[]) {\n  return rows.map(${cb}).join(',')\n}\n`)
+    expect(rules('app/x/route.ts', f('v => /* format cell */ { return escapeCsvCell(v) }'))).toEqual([])
+    expect(rules('app/x/route.ts', f('(v) => // format cell\n { return escapeCsvCell(v) }'))).toEqual([])
+    expect(rules('app/x/route.ts', f('v => /* format cell */ { return v }'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', f('(v) => // format cell\n { return v }'))).toEqual(['B'])
+  })
+
   it('R3-B2: a concise arrow returning a string literal is read from its raw operand', () => {
     // Catches: `rows.map(() => 'n/a')` reported because the blanked string made the operand empty,
     // and `(v) => "x" + escapeCsvCell(v)` being judged from the `+` instead of the whole operand.

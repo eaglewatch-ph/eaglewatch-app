@@ -788,12 +788,15 @@ function functionReturns(b, text, s, e) {
       if (j < 0 || j >= e) return null
     }
     if (!b.startsWith('=>', j)) return null
-    const bs = skipWsFwd(text, j + 2) // raw text: a string operand is blank in `b`
-    if (b[bs] !== '{') {
+    // A block body's `{` is found in `b` (comments blanked: `=> /* x */ { … }`); only the
+    // concise operand is read from raw text, where a string operand is blank in `b`.
+    const bb = skipWsFwd(b, j + 2)
+    if (b[bb] === '{' && text[bb] === '{') open = bb
+    else {
+      const bs = skipWsFwd(text, j + 2)
       const end = exprEnd(b, bs, e, text)
       return end > bs ? [[bs, end]] : null
     }
-    open = bs
   }
   if (open < 0 || open >= e) return null
   const close = matchFwd(b, open)

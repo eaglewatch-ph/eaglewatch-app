@@ -13,6 +13,8 @@ import { isNonWorkingStatus } from '@/lib/dtr/hours'
 import { OWN_DTR_RECORD_NOTICE } from '@/lib/dtr/own-record-text'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { isTopFocusTrap, useFocusTrap } from '@/lib/use-focus-trap'
+import CellComplianceSection from './CellComplianceSection'
+import type { DtrSoundoffSurface } from './SoundoffCellCard'
 
 export type ReasonCode =
   | 'no_soundoff_submitted'
@@ -63,12 +65,15 @@ export default function EditCellModal({
   revalidatePath,
   onClose,
   ownRecord = false,
+  complianceSurface,
 }: {
   target: EditTarget
   revalidatePath: string
   onClose: (refresh: boolean) => void
   /** The cell is on the viewer's own employee record (a non-admin): the server refuses every write here (#3259), so the form and its buttons are not shown. */
   ownRecord?: boolean
+  /** McDonald's DTR page only: edit mode (a cell with an entry but no sound-off) also shows the lazy "Store & compliance" section, which is where e.g. "SA-corrected with no sound-off" surfaces. */
+  complianceSurface?: DtrSoundoffSurface
 }) {
   const safeRefresh = useSafeRefresh()
   const [hours, setHours] = useState<string>(
@@ -233,7 +238,7 @@ export default function EditCellModal({
     >
       <div
         ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
-        className="bg-white outline-none rounded-xl shadow-xl w-full max-w-lg"
+        className={`bg-white outline-none rounded-xl shadow-xl w-full max-w-lg${complianceSurface ? ' max-h-[90dvh] overflow-y-auto' : ''}`}
         onClick={(e) => e.stopPropagation()}
       >
         <form onSubmit={handleSubmit}>
@@ -245,6 +250,10 @@ export default function EditCellModal({
               {target.guardName} · {target.workDate}
             </p>
           </div>
+
+          {complianceSurface && target.mode === 'edit' && (
+            <CellComplianceSection surface={complianceSurface} detachmentId={target.detachmentId} guardId={target.guardId} date={target.workDate} />
+          )}
 
           <div className="px-6 py-4 space-y-4">
             <div>

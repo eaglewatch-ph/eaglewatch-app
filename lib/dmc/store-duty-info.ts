@@ -9,6 +9,7 @@
 //             delta, clamped per shift (authorizedGdsForDateWithTemp) - never a raw ds_count / ns_count.
 // `idofs` must be ALL the store's IDOF rows (permanent + temporary).
 import type { IdofEntry } from '@/types/master-lists'
+import type { ShiftTimes } from '@/lib/dmc/shift-times-label'
 import {
   authorizedGdsForDateWithTemp,
   countLedgerForStore,
@@ -56,21 +57,11 @@ export function shiftWindowIfPost(det: DutyDetachment, idofs: IdofEntry[], shift
   return expectedShiftWindows(windowInput(det), idofs, { date })[shift]
 }
 
-/** "DS 7AM-7PM" / "NS 7PM-7AM" per shift with a post; null for a shift without one. */
-export type ShiftTimes = { ds: string | null; ns: string | null }
+export type { ShiftTimes }
 
 export function storeShiftTimes(det: DutyDetachment, idofs: IdofEntry[], refDate: string): ShiftTimes {
   const label = (shift: Shift) => shiftWindowIfPost(det, idofs, shift, refDate)?.rangeLabel ?? null
   return { ds: label('ds'), ns: label('ns') }
-}
-
-/** "DS 7AM-7PM · NS 7PM-7AM"; null when the store has no shift with a post. */
-export function formatShiftTimes(t: ShiftTimes | null | undefined): string | null {
-  if (!t) return null
-  const parts: string[] = []
-  if (t.ds) parts.push(`DS ${t.ds}`)
-  if (t.ns) parts.push(`NS ${t.ns}`)
-  return parts.length > 0 ? parts.join(' · ') : null
 }
 
 export type DutyShiftOnDate = { range: string; hours: number; count: number; startH: number }

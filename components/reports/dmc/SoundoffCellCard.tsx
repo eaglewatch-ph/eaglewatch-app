@@ -22,6 +22,7 @@ import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { useCellSoundoffs } from './useCellSoundoffs'
 import PhotoThumb from '@/components/PhotoThumb'
 import ReusedPhotoBadge from './ReusedPhotoBadge'
+import CellComplianceSection from './CellComplianceSection'
 
 // The summary shape lives in lib/dmc/cell-types.ts (shared with the server loader
 // lib/dmc/soundoff-summary.ts); re-exported so existing imports keep compiling.
@@ -196,6 +197,7 @@ export default function SoundoffCellCard({
   hideDtrFooter = false,
   initialTab,
   viewer,
+  showCompliance = false,
 }: {
   target: Target
   revalidatePath: string
@@ -211,6 +213,8 @@ export default function SoundoffCellCard({
   // who reaches the modal can mutate" since the underlying server actions
   // re-check permissions anyway. The DMC pivot caller passes a real value.
   viewer?: ViewerContext
+  // McDonald's DTR page only: a lazy "Store & compliance" section under the details (id-mode targets, which carry a surface).
+  showCompliance?: boolean
 }) {
   // Which sides exist: known from the ids / summaries alone, so the tabs and the Pending labels
   // render before (and without) the details.
@@ -589,6 +593,10 @@ export default function SoundoffCellCard({
             </>
           )}
         </div>
+
+        {showCompliance && idTarget && (
+          <CellComplianceSection surface={idTarget.surface} detachmentId={idTarget.detachmentId} guardId={idTarget.guardId} date={idTarget.workDate} />
+        )}
 
         {/* Footer — DTR-cell-level actions (writes to dtr_entries, not soundoff).
             Hidden on the Sound-off surface where there's no backing dtr cell. */}

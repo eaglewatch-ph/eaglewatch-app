@@ -11,6 +11,7 @@ import { loadViewerRoles } from '@/lib/export/scope-read'
 import { selectAllInChunks, selectInChunks } from '@/lib/supabase/chunked-in'
 import { halfMonthPeriodsThrough } from '@/lib/payroll/periods'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import type { IdofEntry } from '@/types/master-lists'
 import type { DmcDayCell as DayCell, DmcGuardRow as GuardRow, DmcDetachmentBlock as DetachmentBlock } from '@/lib/dmc/cell-types'
 import { loadDarContext } from '@/lib/dmc/dar-context'
 import { narrowDarContextToCoverage } from '@/lib/dmc/dar-coverage-narrow'
@@ -26,6 +27,7 @@ import { rosterEditableDetachmentIds } from '@/lib/dmc/roster-scope'
 import { dtrGroupLabel } from '@/lib/store-groups/dtr-label'
 import { eachDayPHT, validPeriodParams } from '@/lib/datetime/pht'
 import { buildSoundoffSlots, slotSoundoffIds } from '@/lib/dmc/soundoff-slots'
+import { storeShiftTimes } from '@/lib/dmc/store-duty-info'
 import { loadSiteAndHomeStoreEntries, loadHomeStoreIds, groupPlacedByDetachment, withHomeStoreDayOffs } from '@/lib/dmc/home-store-dayoffs'
 
 export const metadata = { title: "McDonald's DTR" }
@@ -167,6 +169,7 @@ export default async function DtrPage({
         soundoffSurface="reports-sa"
         rosterEditableDetachmentIds={rosterEditableIds}
         canResolveConflicts={false}
+        dtrCompliance
       />
     </div>
   )
@@ -364,6 +367,15 @@ export default async function DtrPage({
 
   // The DAR context is read with the service role (no RLS): a store reached through coverage alone keeps only its covered dates.
   const darCtx = narrowDarContextToCoverage(await darCtxPromise, scope.coverageOnly)
+  // Store-name shift label ("DS 7AM-7PM · NS 7PM-7AM", only shifts with a post): read on the period's last day, clamped to today
+  // (a period still running shows today's windows; a past one its own last day). lib/dmc/store-duty-info.ts.
+  const shiftRefDate = periodEnd > today ? (today < periodStart ? periodStart : today) : periodEnd
+  const idofsByDet = new Map<string, IdofEntry[]>()
+  for (const r of (idofRows ?? []) as IdofEntry[]) {
+    const list = idofsByDet.get(r.detachment_id)
+    if (list) list.push(r)
+    else idofsByDet.set(r.detachment_id, [r])
+  }
   const detachmentBlocks: DetachmentBlock[] = []
   for (const det of visibleDetachments) {
     const byGuard = withHomeStoreDayOffs(guardsByDet.get(det.id), homeStoreByDet.get(det.id))
@@ -421,6 +433,7 @@ export default async function DtrPage({
       groupLabel: dtrGroupLabel(det.id, det.store_group, groupSnapshot),
       // A closed store's last day served: the grid mutes the days after it (nothing was owed there).
       closedAfter: det.status === 'terminated' ? det.end_date : null,
+      shiftTimes: storeShiftTimes(det, idofsByDet.get(det.id) ?? [], shiftRefDate),
     })
   }
 
@@ -477,6 +490,7 @@ export default async function DtrPage({
         rosterEditableDetachmentIds={rosterEditableIds}
         canResolveConflicts={canResolveConflicts}
         darNotice={darNotice}
+        dtrCompliance
       />
     </div>
   )

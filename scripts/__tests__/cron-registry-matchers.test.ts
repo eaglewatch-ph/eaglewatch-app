@@ -533,7 +533,7 @@ export const z = mk({ key: 'job', schedule: '0 * * * *' })`
     // Catches: `...metadata` after `schedule: HOURLY` being read as restoring the caller's
     // schedule, so the registry records the caller's literal while HOURLY really runs.
     const src = `
-function mk(cfg: Input, metadata: Meta) { return defineHeartbeatCron({ ...cfg, schedule: HOURLY, ...metadata }) }
+function mk(cfg: Input) { return defineHeartbeatCron({ ...cfg, schedule: HOURLY, ...metadata }) }
 export const z = mk({ key: 'job', schedule: '0 * * * *' })`
     expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper mk — ambiguous`])
     // Control: a trailing spread of the wrapper's own config parameter does restore it.

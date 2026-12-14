@@ -761,6 +761,66 @@ export const z = outer({ key: 'z', schedule: '0 * * * *' })`
     expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
   })
 
+  // #161: the eight edge cases from #156's review rounds, re-tested against #158's override detection.
+  describe('wrapper override edge cases (#161)', () => {
+    const amb = `registry.ts: key/schedule of const job differ between the call and wrapper mk — ambiguous`
+    const call = `export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    const withConfig = (config: string, params = 'cfg: Input') =>
+      `const HOURLY = '5 * * * *'\nfunction mk(${params}) {\n  return definePgCron(${config})\n}\n${call}`
+    const reported = [
+      // Catches: a spread of something that is not the config parameter, AFTER an override, being read as
+      // handing the caller's schedule back, so the caller's literal was recorded while the wrapper ran HOURLY.
+      ['1: a spread of a non-config value after the override', withConfig('{ ...cfg, schedule: HOURLY, ...metadata }')],
+      // Catches: a block or line comment in front of the override hiding it from the field scan.
+      ['2a: a block comment before the override', withConfig('{ ...cfg, /* note */ schedule: HOURLY }')],
+      ['2b: a line comment above the override', withConfig('{\n  ...cfg,\n  // note\n  schedule: HOURLY,\n}')],
+      // Catches: `defaults.schedule` passing as a forward because it ends in `.schedule` next to `...cfg`.
+      ['3: a forward from a parameter that is not the caller config', withConfig('{ ...cfg, schedule: defaults.schedule }', 'cfg: Input, defaults: Defaults')],
+      // Catches: an apostrophe in a comment opening a fake string, so brace matching lost the config and skipped it.
+      ['5: an apostrophe in a comment inside the config object', withConfig(`{\n  ...cfg, // don't touch the cadence\n  schedule: HOURLY,\n}`)],
+      // Catches: a regex like /\// in the wrapper config derailing the scan so the override after it went unseen.
+      ['6a: a wrapper config holding a regex literal /\\//', withConfig(`{ ...cfg, parts: 'a/b'.split(/\\//), schedule: HOURLY }`)],
+      // Catches: `{ cadence: schedule }` passing as a forward of the same-named field: the wrapper reads another field.
+      ['7: a destructuring alias { cadence: schedule }', withConfig('{ key, schedule }', '{ cadence: schedule, key }: Input')],
+    ] as const
+    it.each(reported)('is reported, not passed — %s', (_name, src) => {
+      const { entries, problems } = parseCronCalls(src)
+      expect(entries).toEqual([])
+      expect(problems).toEqual([amb])
+    })
+
+    it('6b: a call config the matcher cannot balance is reported, never skipped', () => {
+      // Catches: a config whose brace matching fails (a `}` inside a regex literal) dropping the cron with no
+      // problem, so a scheduled job runs unmonitored under a green guard. A `/\\//` regex still parses fine.
+      const regex = parseCronCalls(`export const job = definePgCron({ key: 'job', schedule: '0 * * * *', re: /\\// })`)
+      expect(regex.problems).toEqual([])
+      expect(regex.entries).toEqual([{ constName: 'job', mode: 'pg_cron', key: 'job', schedule: '0 * * * *' }])
+      const direct = parseCronCalls(`export const job = definePgCron({ key: 'job', schedule: '0 * * * *', re: /}/ })`)
+      expect(direct.entries).toEqual([])
+      expect(direct.problems).toEqual(['registry.ts: could not find a balanced {...}) for const job — unbalanced braces'])
+      const viaWrapper = parseCronCalls(withConfig('{ ...cfg }').replace(call, `export const job = mk({ key: 'job', schedule: '0 * * * *', re: /}/ })`))
+      expect(viaWrapper.entries).toEqual([])
+      expect(viaWrapper.problems).toEqual(['registry.ts: could not find a balanced {...}) for const job — unbalanced braces'])
+    })
+
+    it('4: a direct forward from the config parameter with no spread is a plain pass-through', () => {
+      // Catches (positive control): the hardening reporting a plain `key: cfg.key, schedule: cfg.schedule` forward.
+      const { entries, problems } = parseCronCalls(withConfig('{ key: cfg.key, schedule: cfg.schedule }'))
+      expect(problems).toEqual([])
+      expect(entries).toEqual([{ constName: 'job', mode: 'pg_cron', key: 'job', schedule: '0 * * * *' }])
+    })
+
+    it('8: a `$` in a neighbouring name is not read as the schedule field', () => {
+      // Catches: `schedule$raw: x` / `$schedule: x` matched as a binding named `schedule` (an unanchored
+      // identifier match), reporting a wrapper that never touches `schedule` — or mistaking it for the forward.
+      for (const config of ['{ ...cfg, schedule$raw: HOURLY }', '{ ...cfg, $schedule: HOURLY }']) {
+        const { entries, problems } = parseCronCalls(withConfig(config))
+        expect(problems).toEqual([])
+        expect(entries).toEqual([{ constName: 'job', mode: 'pg_cron', key: 'job', schedule: '0 * * * *' }])
+      }
+    })
+  })
+
   it('a wrapper call whose key is not a literal is reported loudly, never dropped', () => {
     const src = `
 function mk(key: string) {

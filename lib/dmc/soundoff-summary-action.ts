@@ -66,6 +66,7 @@ function parseInput(input: unknown): Parsed | null {
   }
 }
 
+// authz-ok: delegates to gateFor in lib/dmc/cell-scope.ts, which calls requireSectionView('reports-sa') / requireSupervisorOrAdmin
 export async function loadDtrCellSoundoffs(input: DtrCellSoundoffsInput): Promise<DtrCellSoundoffsResult> {
   const parsed = parseInput(input)
   if (!parsed) return { error: ERR_INVALID }

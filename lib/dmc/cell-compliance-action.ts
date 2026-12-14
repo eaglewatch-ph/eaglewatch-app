@@ -91,6 +91,7 @@ async function loadUir(
   return { state: required ? 'none_owed' : 'not_required', filed, uirs }
 }
 
+// authz-ok: delegates to gateFor in lib/dmc/cell-scope.ts, which calls requireSectionView('reports-sa') / requireSupervisorOrAdmin
 export async function loadDtrCellCompliance(input: DtrCellComplianceInput): Promise<DtrCellComplianceResult> {
   const parsed = parseInput(input)
   if (!parsed) return { error: ERR_INVALID }

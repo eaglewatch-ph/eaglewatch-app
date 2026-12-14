@@ -92,3 +92,4 @@ full record.
 - 2026-12-13 · #146 · Wrong data on screen: six fixes (bulk errors, leading zeros, retry version, bad date, clash cap, portal period label) · risk high · rounds 6 · arbiter 6 (fix-verify 5, opus 5) · substitute 1 · awaiting-owner-merge · Codex 7d: 1481 runs (473 high)
 - 2026-12-13 · #150 · Lead text alert: no second text after an unclear failure; cron check ignores names in comments · risk medium · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1481 runs (473 high)
 - 2026-12-14 · #152 · Employee history, accessibility and previous employment: failed loads say so, shared look (EWDS E7) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1472 runs (466 high)
+- 2026-12-14 · #152 · Employee history, accessibility and previous employment: failed loads say so, shared look (EWDS E7) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged · Codex 7d: 1478 runs (469 high)

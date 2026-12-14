@@ -760,11 +760,22 @@ export function f(a: string, raw: string) {
     expect(rules('app/x/route.ts', h('cells.map(function (c, i, arr) { arr[i] = raw; return c })'))).toEqual(['B'])
     expect(rules('app/x/route.ts', h('cells.forEach((...args) => { args[2][0] = raw })'))).toEqual(['B'])
     expect(rules('app/x/route.ts', mutate + h('cells.forEach(mutate)'))).toEqual(['B'])
+    // R1-B1: a function literal reaches the array through `arguments`, or `this` when a thisArg is passed
+    expect(rules('app/x/route.ts', h('cells.forEach(function () { arguments[2][0] = raw })'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', h('cells.forEach(function () { this[0] = raw }, cells)'))).toEqual(['B'])
+    // R1-B2: an optional call, an optional receiver and a computed method name take the same callback check
+    expect(rules('app/x/route.ts', h('cells.forEach?.((c, i, arr) => { arr[i] = raw })'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', h('cells?.forEach((c, i, arr) => { arr[i] = raw })'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', h("cells['forEach']((c, i, arr) => { arr[i] = raw })"))).toEqual(['B'])
     // controls: a callback that declares at most the element and the index stays a pure read
     expect(rules('app/x/route.ts', h('cells.map((c) => c.trim())'))).toEqual([])
     expect(rules('app/x/route.ts', h('cells.forEach((c, i) => { void c; void i })'))).toEqual([])
     expect(rules('app/x/route.ts', h('cells.reduce((acc, c, i) => acc + c.length + i, 0)'))).toEqual([])
     expect(rules('app/x/route.ts', h('cells.some(async c => c === raw)'))).toEqual([])
+    expect(rules('app/x/route.ts', h('cells.forEach(function (c) { void c; void this }, undefined)'))).toEqual(['B'])
+    expect(rules('app/x/route.ts', h('cells.forEach(function (c) { void c })'))).toEqual([])
+    expect(rules('app/x/route.ts', h('cells.forEach?.((c) => { void c })'))).toEqual([])
+    expect(rules('app/x/route.ts', h('void cells[0]'))).toEqual([])
   })
 
   it('R3-B2: a concise arrow returning a string literal is read from its raw operand', () => {

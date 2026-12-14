@@ -993,6 +993,14 @@ function callbackSeesArray(b, s, e, method) {
     const close = matchFwd(b, i)
     if (close < 0 || close >= e) return true
     params = [i + 1, close]
+    // A function literal also reaches the array through `arguments`, or through `this` when a
+    // thisArg follows the callback (reduce's second argument is the initial value, not a thisArg).
+    const open = b.indexOf('{', close)
+    const end = open < 0 ? -1 : matchFwd(b, open)
+    if (end < 0 || end >= e) return true
+    const body = b.slice(open, end)
+    if (/(?<![\w$.])arguments(?![\w$])/.test(body)) return true
+    if (!method.startsWith('reduce') && splitTop(b, s, e).length > 1 && /(?<![\w$.])this(?![\w$])/.test(body)) return true
   } else if (b[i] === '(') {
     const close = matchFwd(b, i)
     if (close < 0 || close >= e) return true
@@ -1018,8 +1026,12 @@ function callbackSeesArray(b, s, e, method) {
  */
 function arrayUseIsContained(b, pos, name) {
   const a = skipWsFwd(b, pos + name.length)
-  if (b[a] === '[') return true
-  const m = /^\??\.\s*([\w$]+)\s*(\(?)/.exec(b.slice(a, a + 40))
+  if (b[a] === '[') {
+    // `cells['forEach'](cb)` / `cells[name]?.(cb)` calls a method by a computed name: its callback is unseen
+    const close = matchFwd(b, a)
+    return close >= 0 && !/^\s*(?:\?\.\s*)?\(/.test(b.slice(close + 1, close + 8))
+  }
+  const m = /^\??\.\s*([\w$]+)\s*(?:\?\.\s*)?(\(?)/.exec(b.slice(a, a + 40))
   if (m) {
     if (ARRAY_ARG_ARITY.has(m[1]) && m[2] === '(' && READ_METHODS.has(m[1])) {
       // the callback may be handed the array itself (an alias whose writes are never analysed)

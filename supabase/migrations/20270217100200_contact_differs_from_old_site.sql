@@ -17,14 +17,17 @@
 --     old_site_number = the number a "use the old site's number" write would store (the first comma-separated number of the cell), so the admin sees what is saved.
 --     app_source / app_source_at = the latest confirmation of the number on file: the newer of the guard's own Accessibility-form report (as the import's lateral: submitted_at, not
 --     submitted_at_repaired, by the guard's own account) and the newest link confirmation THAT STORED THE NUMBER NOW ON FILE (a link whose number was since edited is not the source):
---     'guard' | 'account_link' | 'other' (no such confirmation; an HR edit or the import). It is the latest confirmation, not proof of origin: a guard's report is not compared with the number. will_keep = the import's own rule for the contact number: the newest confirmation falls on or after the Manila
+--     'guard' | 'account_link' | 'other' (no such confirmation; an HR edit or the import). A confirmation counts as the source only when it stored the number now on file: a link's number
+--     and a guard report's contact_number are each compared (normalised) with it, so a number HR typed later is 'other'. will_keep (time-only, as the import: it protects on the report time alone) = the import's own rule for the contact number: the newest confirmation falls on or after the Manila
 --     midnight that ends contact_since (the old site's value first seen); it is a forecast: the old site changing the value again before the import resets contact_since.
+--     A guard is also left out when a run NEWER than the snapshot's (open, or died after a chunk committed) holds a row for the guard whose number is the one now on file: that run has already
+--     written the newer old-site number, so the snapshot's is superseded.
 --   * accessibility_contact_use_old_site(p_actor, p_employee_id, p_seen_app_number, p_seen_old_number): an active admin who also holds the Human Resources EDIT right (the link replace's rule:
 --     super_admin / department_manager, or a classification with no all/write restriction on human-resources; the shared advisory key K is taken shared first, as the link does). Locks the
 --     actor's profile, then the employee row, re-reads the snapshot's number, and writes employees.contact_number = the old site's first number ONLY when (1) the guard is still listed, (2) the
 --     number on file is still what the admin saw and (3) the old site's number is still what the admin saw. Otherwise nothing is written and the answer says why. The employees edit-history
 --     trigger records the change (the caller passes the actor header); the caller writes the audit row. Answer: {ok, code}; codes: ok | not_allowed | no_edit_right | not_found | not_listed |
---     stale_app | stale_old.
+--     stale_app | stale_old (stale_old also when a newer run's row for the guard carries the number now on file, as above).
 --
 -- ROLLBACK. DROP FUNCTION public.accessibility_contact_differs_list(uuid, integer, integer); DROP FUNCTION public.accessibility_contact_use_old_site(uuid, uuid, text, text). No data to undo.
 
@@ -60,6 +63,12 @@ BEGIN
        AND public._old_site_norm_phone(s.contact_number) !~ '^text:'
        AND btrim(COALESCE(e.contact_number, '')) <> ''
        AND public._old_site_norm_phone(s.contact_number) IS DISTINCT FROM public._old_site_norm_phone(e.contact_number)
+       -- a newer run (open or dead) already wrote its number onto the employee: the snapshot's number is superseded
+       AND NOT EXISTS (
+         SELECT 1 FROM public.old_site_guard_details x
+          WHERE x.employee_id = e.id AND x.import_run_id > s.import_run_id
+            AND public._old_site_phone_readable(x.contact_number)
+            AND public._old_site_norm_phone(x.contact_number) IS NOT DISTINCT FROM public._old_site_norm_phone(e.contact_number))
   ),
   paged AS (
     SELECT d.*, (count(*) OVER ())::integer AS total
@@ -77,7 +86,8 @@ BEGIN
     FROM paged p
     LEFT JOIN public.detachments dt ON dt.id = p.detachment_id
     LEFT JOIN LATERAL (
-      SELECT ar.submitted_at AS at
+      SELECT ar.submitted_at AS at,
+             public._old_site_norm_phone(ar.contact_number) IS NOT DISTINCT FROM public._old_site_norm_phone(p.app_number) AS same
         FROM public.accessibility_reports ar
        WHERE ar.employee_id = p.employee_id
          AND ar.submitted_at <= clock_timestamp()
@@ -96,9 +106,9 @@ BEGIN
        LIMIT 1
     ) lnk ON true
     CROSS JOIN LATERAL (
-      -- the link counts as the source only when it stored the number now on file
-      SELECT CASE WHEN acc.at IS NULL AND NOT COALESCE(lnk.same, false) THEN 'other'
-                  WHEN NOT COALESCE(lnk.same, false) OR acc.at >= lnk.at THEN 'guard'
+      -- a confirmation counts as the source only when it stored the number now on file (the guard's report and the link are each compared); will_keep below stays time-only
+      SELECT CASE WHEN NOT COALESCE(acc.same, false) AND NOT COALESCE(lnk.same, false) THEN 'other'
+                  WHEN NOT COALESCE(lnk.same, false) OR (COALESCE(acc.same, false) AND acc.at >= lnk.at) THEN 'guard'
                   ELSE 'account_link' END AS kind
     ) src
    ORDER BY p.full_name NULLS LAST, p.guard_code NULLS LAST, p.employee_id;
@@ -118,6 +128,7 @@ DECLARE
   v_old     text;
   v_n       integer;
   v_pr      record;
+  v_newer   boolean;
 BEGIN
   -- the HR edit right is read from admin_section_restrictions: take the shared key its writers take exclusively, so a restriction cannot commit between this check and the write
   -- (the link replace does the same). A separate statement: every statement after the wait reads a fresh snapshot under READ COMMITTED.
@@ -157,6 +168,17 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'code', 'stale_app');
   END IF;
   IF public._old_site_norm_phone(v_old) IS DISTINCT FROM public._old_site_norm_phone(p_seen_old_number) THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'stale_old');
+  END IF;
+  -- a newer run (open or dead) already wrote its number onto the employee: the snapshot's number is superseded (as the list leaves the guard out)
+  SELECT EXISTS (
+    SELECT 1 FROM public.old_site_guard_details x
+     WHERE x.employee_id = p_employee_id
+       AND x.import_run_id > (SELECT max(y.import_run_id) FROM public.old_site_guard_details y
+                                JOIN public.roster_import_runs r ON r.run_id = y.import_run_id WHERE r.finished_at IS NOT NULL AND r.ok)
+       AND public._old_site_phone_readable(x.contact_number)
+       AND public._old_site_norm_phone(x.contact_number) IS NOT DISTINCT FROM public._old_site_norm_phone(v_app)) INTO v_newer;
+  IF v_newer THEN
     RETURN jsonb_build_object('ok', false, 'code', 'stale_old');
   END IF;
 

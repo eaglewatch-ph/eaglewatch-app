@@ -14,7 +14,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(56);
+select plan(61);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -54,7 +54,9 @@ begin
 end $f$;
 create function pg_temp.rep(n int, p_at timestamptz) returns void language plpgsql as $f$
 begin
-  insert into public.accessibility_reports (employee_id, submitted_by, submitted_at, had_changes) values (pg_temp.eid(n), pg_temp.u(1), p_at, false);
+  -- the report stores the number the guard submitted: the one on file now
+  insert into public.accessibility_reports (employee_id, submitted_by, submitted_at, had_changes, contact_number)
+  values (pg_temp.eid(n), pg_temp.u(1), p_at, false, (select contact_number from public.employees where id = pg_temp.eid(n)));
 end $f$;
 create function pg_temp.row(p_code text, p_contact text, p_civil text, p_os_contact text, p_os_civil text) returns jsonb language sql immutable as $f$
   select jsonb_strip_nulls(jsonb_build_object('guard_code', p_code, 'contact_number', p_contact, 'civil_status', p_civil,
@@ -175,6 +177,20 @@ insert into public.old_site_guard_details (import_run_id, employee_id, contact_n
 values ((select id from t_run), pg_temp.eid(14), '09000000042', pg_temp.d1(), pg_temp.d1());
 select is((select src from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-014'), 'other', 'list: a number HR typed after the link is not labelled as set at the link (catches: the source chosen by timestamps alone)');
 select is((select count(*)::int from public.accessibility_contact_differs_list(pg_temp.u(11), null, 0) l where l.guard_code = 'CCI-014' and l.app_source_at is null), 1, 'list: and it carries no confirmation date');
+-- R2-B1: a guard's report of another number is not the source of a number HR typed later
+select pg_temp.mk(16, '09000000063', 'single');
+insert into public.accessibility_reports (employee_id, submitted_by, submitted_at, had_changes, contact_number)
+values (pg_temp.eid(16), pg_temp.u(1), pg_temp.pht(pg_temp.d1(), interval '3 days'), false, '09000000061');
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, export_day, contact_since)
+values ((select id from t_run), pg_temp.eid(16), '09000000062', pg_temp.d1(), pg_temp.d1());
+select is((select src from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-016'), 'other', 'list: a number HR typed after the guard''s report of another number is not labelled as confirmed by the guard (catches: any report counting as the source)');
+select is((select count(*)::int from public.accessibility_contact_differs_list(pg_temp.u(11), null, 0) l where l.guard_code = 'CCI-016' and l.app_source_at is null), 1, 'list: and it carries no confirmation date');
+-- R2-F1: a newer open run already wrote its number onto the employee: the finished run's number is superseded
+select pg_temp.mk(15, '09000000052', 'single');
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, export_day, contact_since)
+values ((select id from t_run), pg_temp.eid(15), '09000000051', pg_temp.d1(), pg_temp.d1()),
+       ((select id from t_run2), pg_temp.eid(15), '09000000052', pg_temp.d1(), pg_temp.d1());
+select is((select count(*)::int from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-015'), 0, 'list: a guard whose number an open run already wrote from a newer old-site value is not listed against the older run (catches: offering a superseded number)');
 
 -- ---- 3. the accept RPC ----------------------------------------------------------------------------------------------------
 create function pg_temp.use(p_actor uuid, n int, p_app text, p_old text) returns text language sql as $f$
@@ -188,6 +204,8 @@ select is(pg_temp.use(pg_temp.u(11), 11, '09000000099', '09000000012'), 'stale_a
 select is(pg_temp.use(pg_temp.u(11), 11, '09000000011', '09000000077'), 'stale_old', 'use (deny): the old site''s number is not the one the admin saw');
 select is(pg_temp.use(pg_temp.u(11), 10, '+63 900 000 0010', '09000000010'), 'not_listed', 'use (deny): a guard whose numbers are equal is not listed, so nothing to accept');
 select is(pg_temp.use(pg_temp.u(11), 11, '09000000011', '09000000099'), 'stale_old', 'use (deny): an open run''s provisional number is not accepted (the snapshot is the last finished run)');
+select is(pg_temp.use(pg_temp.u(11), 15, '09000000052', '09000000051'), 'stale_old', 'use (deny): a number an open run already wrote from a newer old-site value is refused (catches: writing the superseded number over the current one)');
+select is(pg_temp.phone(15), '09000000052', 'use (deny): and the number on file is as it was');
 select is(pg_temp.phone(11), '09000000011', 'use (deny): after every refusal the number on file is unchanged');
 -- allow
 select is(pg_temp.use(pg_temp.u(11), 11, '09000000011', '09000000012'), 'ok', 'use (allow): an HR admin who saw both numbers writes the old site''s number');

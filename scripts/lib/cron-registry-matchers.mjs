@@ -60,6 +60,16 @@
 //     `analyzeRegistry` also checks the reverse direction (every
 //     MONITORED_CRONS member maps to a parsed cron).
 //
+//   * A wrapper that set `schedule`/`key` to a NON-literal (`schedule: HOURLY`)
+//     while the caller supplied its own literal was invisible to the literal
+//     compare, so the caller's value was recorded while the wrapper ran the
+//     other. FIXED: `setsNonLiteral` reports it as ambiguous; only a plain
+//     forward of the caller's own field (`schedule: cfg.schedule`) is allowed.
+//   * `blankStringsAndComments` read the `//` in a regex literal such as
+//     `/https?:\/\//` as a line comment, hiding a real wrapper call behind it.
+//     FIXED: regex literals are recognised by position (`startsRegex`) and
+//     blanked like strings; one it cannot close on its line fails closed (raw text).
+//
 // One trap was left alone because it already fails LOUD, not silently:
 // `KEY_RE`/`SCHEDULE_RE` only accept single-quoted strings — a double-quoted
 // or backtick key/schedule simply fails to parse, which surfaces as an
@@ -191,12 +201,54 @@ function topLevelSpan(src, name) {
   return lines.slice(start, end).join('\n')
 }
 
-/** Copy of `text` with string literals (', ", `) and comments (// and /* *​/)
- *  blanked to spaces, so a name that only appears inside one is not read as
- *  code. Length and newlines are kept; text it cannot tokenise (an unclosed
- *  quote or block comment, a ' or " string running to a newline) is returned
- *  raw, so blanking can only ever follow more names, never hide a real call.
- *  Template `${}` bodies are blanked too. */
+/** Characters after which a `/` starts a regex literal, not a division. */
+const REGEX_PRECEDERS = '(,=:[!&|?{};+-*%<>~^'
+/** Keywords after which a `/` starts a regex literal. */
+const REGEX_KEYWORD_RE = /(?:^|[^\w$.])(?:return|typeof|case|void|delete|throw|in|of|new|else|do|yield|await)$/
+
+/** True when a `/` right after `out` (the blanked text so far) begins a regex
+ *  literal: nothing before it, an operator/opening punctuation, or a keyword
+ *  such as `return`. After an identifier, number, `)`, `]` or a string's
+ *  closing quote it is a division. */
+function startsRegex(out) {
+  let j = out.length - 1
+  while (j >= 0 && /\s/.test(out[j])) j--
+  if (j < 0) return true
+  if (out[j] === '!') {
+    // `x! / 2`: a postfix non-null after an operand is not a prefix `!` (which would start a regex).
+    let k = j - 1
+    while (k >= 0 && /\s/.test(out[k])) k--
+    if (k < 0) return true
+    if (out[k] === ')' || out[k] === ']') return false
+    if (/[\w$]/.test(out[k])) return REGEX_KEYWORD_RE.test(out.slice(Math.max(0, k - 10), k + 1))
+    return true
+  }
+  if (REGEX_PRECEDERS.includes(out[j])) return true
+  return REGEX_KEYWORD_RE.test(out.slice(Math.max(0, j - 10), j + 1))
+}
+
+/** Index of the `/` closing the regex literal that opens at `open`, honouring
+ *  `\` escapes and `[...]` classes; -1 when the line ends first (a regex
+ *  cannot span lines, so the scan is unsure and the caller fails closed). */
+function regexEnd(text, open) {
+  let inClass = false
+  for (let i = open + 1; i < text.length; i++) {
+    const c = text[i]
+    if (c === '\n') return -1
+    if (c === '\\') { i++; continue }
+    if (inClass) { if (c === ']') inClass = false; continue }
+    if (c === '[') inClass = true
+    else if (c === '/') return i
+  }
+  return -1
+}
+
+/** Copy of `text` with string literals (', ", `), regex literals and comments
+ *  (// and /* *​/) blanked to spaces, so a name that only appears inside one is
+ *  not read as code. Length and newlines are kept; text it cannot tokenise (an
+ *  unclosed quote, block comment or regex literal, a ' or " string running to
+ *  a newline) is returned raw, so blanking can only ever follow more names,
+ *  never hide a real call. Template `${}` bodies are blanked too. */
 function blankStringsAndComments(text) {
   let out = ''
   let quote = null
@@ -212,6 +264,13 @@ function blankStringsAndComments(text) {
       continue
     }
     if (c === '"' || c === "'" || c === '`') { quote = c; out += c; continue }
+    if (c === '/' && text[i + 1] !== '/' && text[i + 1] !== '*' && startsRegex(out)) {
+      const end = regexEnd(text, i)
+      if (end === -1) return text // not a regex after all, or an unclosed one: the scan lost sync
+      out += '/' + ' '.repeat(end - i - 1) + '/'
+      i = end
+      continue
+    }
     if (c === '/' && text[i + 1] === '/') {
       while (i < text.length && text[i] !== '\n') { out += ' '; i++ }
       i--
@@ -229,6 +288,52 @@ function blankStringsAndComments(text) {
   }
   // A quote still open at the end means the scan lost sync (e.g. a backtick inside a regex literal): read the raw text.
   return quote ? text : out
+}
+
+/** The wrapper span's own code (blanked) after its parameter list, the same
+ *  stretch of the raw span (`raw`, same offsets), plus the name of its first plain parameter (`cfg` of `(cfg: Input)`, or `cfg =>`),
+ *  or '' when it destructures. The parameter list is cut off so a type
+ *  annotation such as `cfg: { key: string }` is not read as a field value. */
+function wrapperBodyAndParam(span) {
+  const code = blankStringsAndComments(span)
+  const bare = /=\s*(?:async\s+)?(\w+)\s*=>/.exec(code)
+  const open = code.indexOf('(')
+  if (bare && (open === -1 || bare.index < open)) {
+    const at = bare.index + bare[0].length
+    return { body: code.slice(at), raw: span.slice(at), param: bare[1] }
+  }
+  if (open === -1) return { body: code, raw: span, param: '' }
+  let depth = 0
+  let close = code.length - 1
+  for (let i = open; i < code.length; i++) {
+    if (code[i] === '(') depth++
+    else if (code[i] === ')' && --depth === 0) { close = i; break }
+  }
+  return { body: code.slice(close + 1), raw: span.slice(close + 1), param: /^\(\s*(\w+)/.exec(code.slice(open))?.[1] ?? '' }
+}
+
+/** True when the wrapper `span` sets `field` (`key` / `schedule`) to anything
+ *  but a single-quoted literal (a constant, a call, a double-quoted string, a
+ *  shorthand `{ schedule }`), which `parseKeySchedule` cannot compare. A plain
+ *  forward of the caller's own value (`field: cfg.field`, `cfg` being the
+ *  wrapper's parameter) is not an override. Unsure shapes count as overrides. */
+function setsNonLiteral(span, field) {
+  const { body, raw, param } = wrapperBodyAndParam(span)
+  const forward = param ? new RegExp(`^${param}\\.${field}(?=\\s*(?:[,}]|$))`) : null
+  // The blanker empties a quoted property name, so `'schedule':` shows as quotes round spaces: confirm it in the raw text.
+  const valueRe = new RegExp(`(?<![\\w$.])${field}\\s*:\\s*|(['"]) {${field.length}}\\1\\s*:\\s*`, 'g')
+  for (let m; (m = valueRe.exec(body)); ) {
+    if (m[1]) {
+      // A quoted name is invisible to KEY_RE/SCHEDULE_RE, so even a literal value cannot be compared: an override.
+      if (raw.slice(m.index + 1, m.index + 1 + field.length) === field) return true
+      continue
+    }
+    const value = body.slice(m.index + m[0].length)
+    // A plain literal is the WHOLE value: `'a'.replace(..)` or `'a' + b` only starts with one.
+    if (/^'[^']*'\s*(?=[,}]|$)/.test(value) || forward?.test(value)) continue
+    return true
+  }
+  return new RegExp(`[{,]\\s*${field}\\s*(?=[,}])`).test(body)
 }
 
 /** True when `code` (already blanked) references `name` as code: any use that is
@@ -360,7 +465,13 @@ export function parseCronCalls(src) {
     if (spans.length) {
       const parsed = [body, ...spans].map(parseKeySchedule)
       const distinct = (field) => new Set(parsed.map((p) => p[field]).filter(Boolean)).size > 1
-      if (distinct('key') || distinct('schedule')) {
+      // A non-literal override is invisible to parseKeySchedule: when the caller supplies the field too, it is ambiguous.
+      const callCode = blankStringsAndComments(body)
+      // The field counts as supplied when the call, or any wrapper between it and the base definer, spells it.
+      const overridden = (field) =>
+        (new RegExp(`(?<![\\w$.])${field}\\s*:`).test(callCode) || parsed.some((p) => p[field])) &&
+        spans.some((span) => setsNonLiteral(span, field))
+      if (distinct('key') || distinct('schedule') || overridden('key') || overridden('schedule')) {
         problems.push(`registry.ts: key/schedule of const ${constName} differ between the call and wrapper ${definer} — ambiguous`)
         continue
       }

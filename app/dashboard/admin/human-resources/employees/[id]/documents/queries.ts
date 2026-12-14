@@ -6,18 +6,29 @@ import { phtDateOf } from '@/lib/datetime/pht'
 import { DOC201_PROFILE_EVENT_CAP, renewalSourceOf } from '@/lib/doc201/renewal-events'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { LICENSE_HISTORY_UNAVAILABLE } from '@/lib/doc201/license-history'
+import { readFailed } from '../read-status'
 
 export type AuditEntry = { id: string; op: string; changed_at: string; changed_fields: string[] | null }
 
-export async function listDocumentAudit(employeeId: string): Promise<AuditEntry[]> {
+/** How many change-log entries the tab shows; the loader reads one more so it can say "the latest 50" only when there are more. */
+export const DOCUMENT_AUDIT_CAP = 50
+
+/** The change log, newest first, at most DOCUMENT_AUDIT_CAP entries (`more` = older ones exist). `null` = the read failed: the tab says so, never "No audit entries.". */
+export async function listDocumentAudit(employeeId: string): Promise<{ rows: AuditEntry[]; more: boolean } | null> {
   const supabase = await createClient()
-  const { data } = await (supabase as any)
+  const res = await (supabase as any)
     .from('employee_document_records_audit')
     .select('id, op, changed_at, changed_fields')
     .eq('employee_id', employeeId)
     .order('changed_at', { ascending: false })
-    .limit(50)
-  return (data ?? []) as AuditEntry[]
+    .order('id') // unique tiebreak: one statement can stamp several rows with the same changed_at
+    .limit(DOCUMENT_AUDIT_CAP + 1)
+  if (readFailed(res)) {
+    console.error('[documents] listDocumentAudit', { error: res?.error ?? null })
+    return null
+  }
+  const all = (res.data ?? []) as AuditEntry[]
+  return { rows: all.slice(0, DOCUMENT_AUDIT_CAP), more: all.length > DOCUMENT_AUDIT_CAP }
 }
 
 export type EmployeeLite = {
@@ -33,18 +44,26 @@ export type EmployeeLite = {
   licenseGeneration?: string | null
 }
 
+/** What getEmployeeLite returns when the read itself failed (a missing row is `null`): the tab then says so instead of treating the person as a non-guard. */
+export const EMPLOYEE_LITE_READ_ERROR = 'read-error' as const
+
 /** Slim employee row for the 201 Files profile panel — pair with
  *  `detachments!detachment_id(name)` + `.maybeSingle()` (employees has a
  *  second FK, home_detachment_id, so a bare embed would throw PGRST201).
  *  Takes a shared supabase client so the caller can parallelize this with
  *  its other tab fetches on one Promise.all. */
-export async function getEmployeeLite(supabase: any, employeeId: string): Promise<EmployeeLite | null> {
-  const { data, error } = await (supabase as any)
+export async function getEmployeeLite(supabase: any, employeeId: string): Promise<EmployeeLite | null | typeof EMPLOYEE_LITE_READ_ERROR> {
+  const res = await (supabase as any)
     .from('employees')
     .select('id, full_name, guard_code, position, detachment_id, employee_type, license_expiry_date, license_generation, detachments!detachment_id(name)')
     .eq('id', employeeId)
     .maybeSingle()
-  if (error || !data) return null
+  if (readFailed(res)) {
+    console.error('[documents] getEmployeeLite', { error: res?.error ?? null })
+    return EMPLOYEE_LITE_READ_ERROR
+  }
+  const data = res.data
+  if (!data) return null
   return {
     id: data.id,
     fullName: data.full_name,
@@ -60,25 +79,25 @@ export async function getEmployeeLite(supabase: any, employeeId: string): Promis
 
 /** Import-history events (renewed / newly_expired / new_record) for the
  *  guard profile panel, newest first, capped at 100 (a single guard's
- *  history never realistically approaches that). Takes a shared supabase
+ *  history never realistically approaches that; the list says "Latest 100 entries" at the cap). `null` = the read failed. Takes a shared supabase
  *  client (same rationale as getEmployeeLite). */
 export async function getDoc201ProfileEvents(
   supabase: any,
   employeeId: string,
   typeMap: Map<string, Doc201GridKey>,
-): Promise<Doc201ProfileEvent[]> {
-  const { data, error } = await (supabase as any)
+): Promise<Doc201ProfileEvent[] | null> {
+  const res = await (supabase as any)
     .from('employee_document_events')
     .select('id, kind, old_expiry, new_expiry, created_at, document_type_id, submission_id, new_issue_date')
     .eq('employee_id', employeeId)
     .order('created_at', { ascending: false })
     .order('id') // unique tiebreak: manual_edit stamps are strictly increasing per key, but other kinds can tie
     .limit(DOC201_PROFILE_EVENT_CAP)
-  if (error) {
-    console.error('[doc201] getDoc201ProfileEvents', { error })
-    return []
+  if (readFailed(res)) {
+    console.error('[doc201] getDoc201ProfileEvents', { error: res?.error ?? null })
+    return null
   }
-  return (data ?? []).map((e: any) => {
+  return (res.data ?? []).map((e: any) => {
     // Fallback (rather than dropping the row) keeps the history complete;
     // warn so a producer change can't silently mislabel a document type.
     const mapped = typeMap.get(e.document_type_id)

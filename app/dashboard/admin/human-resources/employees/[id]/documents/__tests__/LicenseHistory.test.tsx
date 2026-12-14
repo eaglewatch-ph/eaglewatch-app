@@ -1,7 +1,9 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
 import LicenseHistory from '../LicenseHistory'
 import type { LicenseHistory as Data, LicenseHistoryRow } from '../queries'
+
+vi.mock('@/components/cards/responsive-table', async () => (await import('@/__tests__/helpers/responsive-table-desktop')).desktopOnly())
 
 const row = (over: Partial<LicenseHistoryRow> = {}): LicenseHistoryRow => ({
   id: '1', oldExpiry: '2026-03-01', newExpiry: '2028-03-01', writer: 'apply_renewal', ledgerConflicted: false,

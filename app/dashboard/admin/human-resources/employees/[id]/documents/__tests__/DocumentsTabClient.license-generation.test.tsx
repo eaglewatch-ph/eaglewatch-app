@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 
 // The licence VERSION (employees.license_generation) the tab already loads is handed to BOTH record dialogs (Add and each row's Edit):
 // the dialog freezes it at open and a Security License file save forwards it (#1869 / #1871). Unknown (undefined) stays unknown.
+vi.mock('@/components/cards/responsive-table', async () => (await import('@/__tests__/helpers/responsive-table-desktop')).desktopOnly())
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 vi.mock('@/lib/employees/documents', () => ({
   deleteDocumentRecord: vi.fn(),

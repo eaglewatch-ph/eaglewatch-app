@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
 import { render, screen } from '@testing-library/react'
 import Doc201ProfilePanel, { type Doc201ProfileEvent } from '../Doc201ProfilePanel'
 
@@ -57,5 +59,14 @@ describe('Doc201ProfilePanel history', () => {
     expect(screen.getByText('Newly expired').className).toContain('text-red-700')
     expect(screen.getByText('First recorded').className).toContain('text-gray-500')
     expect(screen.getByText('via renewal')).toBeTruthy()
+  })
+})
+
+describe('Doc201ProfilePanel history read error', () => {
+  // Catches: a failed history read passed down as [] so the panel looks like a guard with no history.
+  it('events=null shows "Couldn\'t load the 201 history" and no history list', () => {
+    render(<Doc201ProfilePanel row={null} events={null} dataAsOfLabel={null} />)
+    expect(screen.getByText(/Couldn.t load the 201 history/)).toBeTruthy()
+    expect(screen.queryByText(/^201 history/)).toBeNull()
   })
 })

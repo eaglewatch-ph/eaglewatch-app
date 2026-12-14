@@ -1,0 +1,65 @@
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
+import { render, screen, cleanup } from '@testing-library/react'
+
+// The server tab with every read mocked: only what the tab does with a read that could not be trusted is under test.
+const listEmployeeDocuments = vi.fn()
+vi.mock('@/lib/employees/documents', () => ({ listEmployeeDocuments: (...a: unknown[]) => listEmployeeDocuments(...a) }))
+vi.mock('@/lib/employees/document-types', () => ({ listDocumentTypes: async () => [] }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }))
+vi.mock('@/lib/admin-rbac/document-edit', () => ({ requireDocumentEdit: async () => ({ ok: true }) }))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-11-05' }))
+const getEmployeeLite = vi.fn()
+vi.mock('../queries', () => ({
+  EMPLOYEE_LITE_READ_ERROR: 'read-error',
+  listDocumentAudit: async () => ({ rows: [], more: false }),
+  getEmployeeLite: (...a: unknown[]) => getEmployeeLite(...a),
+  getDoc201ProfileEvents: async () => [],
+  getLicenseHistory: async () => ({ ok: true, rows: [], since: null }),
+}))
+vi.mock('@/lib/doc201/read', () => ({
+  getDoc201TypeMap: async () => new Map(),
+  getDoc201EventTypeMap: async () => new Map(),
+  getDoc201Records: async () => [],
+  getDoc201LastImport: async () => null,
+  getDoc201PendingSubmissions: async () => [],
+  doc201WindowStartIso: () => '2026-10-06T00:00:00Z',
+}))
+vi.mock('../DocumentsTabClient', () => ({ default: () => <div>documents table</div> }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
+
+import DocumentsTab from '../DocumentsTab'
+
+const lite = { id: 'e1', fullName: 'Test Person', guardCode: null, position: null, detachmentId: null, detachmentName: null, employeeType: 'office', licenseExpiryDate: null }
+
+beforeEach(() => {
+  listEmployeeDocuments.mockResolvedValue([])
+  getEmployeeLite.mockResolvedValue(lite)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks() })
+
+describe('DocumentsTab reads that could not be trusted', () => {
+  // Catches: listEmployeeDocuments throws on a read error, and nothing below the tab catches it, so the whole
+  // employee profile was replaced by the admin error page.
+  it('a rejecting document list shows "Couldn\'t load the documents" in the tab, with no table', async () => {
+    listEmployeeDocuments.mockRejectedValue({ code: '57014' })
+    render(await DocumentsTab({ employeeId: 'e1' }))
+    expect(screen.getByText(/Couldn.t load the documents/)).toBeInTheDocument()
+    expect(screen.queryByText('documents table')).toBeNull()
+  })
+
+  // Catches: an employee read error treated as "not a guard", so the 201 panels vanish with no word that anything went wrong.
+  it('a failed employee read shows "Couldn\'t load the 201 file details" instead of hiding the 201 panels silently', async () => {
+    getEmployeeLite.mockResolvedValue('read-error')
+    render(await DocumentsTab({ employeeId: 'e1' }))
+    expect(screen.getByText(/Couldn.t load the 201 file details/)).toBeInTheDocument()
+    expect(screen.getByText('documents table')).toBeInTheDocument()
+  })
+
+  it('a good read shows the table and no alert', async () => {
+    render(await DocumentsTab({ employeeId: 'e1' }))
+    expect(screen.getByText('documents table')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})

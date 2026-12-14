@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
+// The cookie client a query reads through: `from(...)` returns whatever chain the test installs (default: nothing).
+let cookieClient: unknown = {}
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => cookieClient }))
 
-import { getDoc201ProfileEvents } from '../queries'
+import { getDoc201ProfileEvents, getEmployeeLite, listDocumentAudit, EMPLOYEE_LITE_READ_ERROR } from '../queries'
 import { DOC201_GRID_SHORT_LABELS, type Doc201GridKey } from '@/lib/doc201/expiry'
 
 const row = (over: Record<string, unknown>) => ({
@@ -24,7 +26,7 @@ describe('getDoc201ProfileEvents source', () => {
       row({ id: 'b', kind: 'manual_edit' }),
       row({ id: 'c', kind: 'renewed' }),
     ]), 'emp-1', typeMap)
-    expect(out.map((e) => [e.id, e.kind, e.source])).toEqual([
+    expect(out!.map((e) => [e.id, e.kind, e.source])).toEqual([
       ['a', 'renewed', 'renewal'], ['b', 'manual_edit', 'hand'], ['c', 'renewed', 'import'],
     ])
     // Newest first, then a unique tiebreak so equal stamps never reorder between renders.
@@ -41,7 +43,7 @@ describe('getDoc201ProfileEvents new_issue_date', () => {
       row({ id: 'c', kind: 'renewed', document_type_id: 't-lic' }),
     ]), 'emp-1', typeMap)
     expect(selects[0]).toContain('new_issue_date')
-    expect(out.map((e) => e.newIssueDate)).toEqual(['2026-11-03', null, null])
+    expect(out!.map((e) => e.newIssueDate)).toEqual(['2026-11-03', null, null])
   })
 })
 
@@ -52,17 +54,52 @@ describe('getDoc201ProfileEvents Security License', () => {
       row({ id: 'b', kind: 'manual_edit', document_type_id: 't-lic' }),
       row({ id: 'c', kind: 'renewed', document_type_id: 't-1' }),
     ]), 'emp-1', typeMap)
-    expect(out.map((e) => [e.id, e.docKey, e.source])).toEqual([
+    expect(out!.map((e) => [e.id, e.docKey, e.source])).toEqual([
       ['a', 'lesc', 'import'], ['b', 'lesc', 'hand'], ['c', 'nbi_clearance', 'import'],
     ])
-    expect(DOC201_GRID_SHORT_LABELS[out[0].docKey]).toBe('LESC')
+    expect(DOC201_GRID_SHORT_LABELS[out![0].docKey]).toBe('LESC')
   })
 
   it('keeps the nbi_clearance fallback (and warns) for a genuinely unknown type', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const out = await getDoc201ProfileEvents(client([row({ document_type_id: 't-unknown' })]), 'emp-1', typeMap)
-    expect(out[0].docKey).toBe('nbi_clearance')
+    expect(out![0].docKey).toBe('nbi_clearance')
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
+  })
+})
+
+// A chain that ends (at any call) in the given response: every builder method returns it, awaiting it yields the response.
+const chain = (res: unknown): any => {
+  const c: any = new Proxy(() => c, { get: (_t, k) => (k === 'then' ? (ok: (v: unknown) => void) => ok(res) : () => c) })
+  return c
+}
+const failure = { data: null, error: { code: '57014' }, status: 500 }
+
+describe('a read that could not be trusted says so', () => {
+  // Catches: a failed read painted as an empty history / "No audit entries." / a non-guard (the 201 panels silently gone).
+  it('getDoc201ProfileEvents: a read error is null, not an empty history', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await getDoc201ProfileEvents({ from: () => chain(failure) }, 'emp-1', typeMap)).toBeNull()
+    err.mockRestore()
+  })
+
+  it('listDocumentAudit: a read error is null; a full page is cut to 50 with `more` set', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    cookieClient = { from: () => chain(failure) }
+    expect(await listDocumentAudit('emp-1')).toBeNull()
+    err.mockRestore()
+    const rows = Array.from({ length: 51 }, (_, i) => ({ id: `a${i}`, op: 'update', changed_at: '2026-11-01T00:00:00Z', changed_fields: null }))
+    cookieClient = { from: () => chain({ data: rows, error: null, status: 200 }) }
+    const out = await listDocumentAudit('emp-1')
+    expect(out?.rows).toHaveLength(50)
+    expect(out?.more).toBe(true)
+  })
+
+  it('getEmployeeLite: a read error is the read-error marker; a missing row stays null', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await getEmployeeLite({ from: () => chain(failure) }, 'emp-1')).toBe(EMPLOYEE_LITE_READ_ERROR)
+    err.mockRestore()
+    expect(await getEmployeeLite({ from: () => chain({ data: null, error: null, status: 200 }) }, 'emp-1')).toBeNull()
   })
 })

@@ -7,6 +7,7 @@ import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/sa
 import { RefreshGate, holdNextRefresh } from '@/__tests__/helpers/refresh-gate'
 import { OFFLINE_TOAST_TEXT, SAFE_REFRESH_TOAST_ID } from '@/lib/ui/safe-refresh'
 
+vi.mock('@/components/cards/responsive-table', async () => (await import('@/__tests__/helpers/responsive-table-desktop')).desktopOnly())
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 const deleteDocumentRecord = vi.fn()
 const getDocumentSignedUrl = vi.fn()

@@ -9,6 +9,7 @@ import { OFFLINE_TOAST_TEXT, SAFE_REFRESH_TOAST_ID } from '@/lib/ui/safe-refresh
 
 // "Sync licence from this record": visibility rules, the confirm wording (including the EARLIER-date warning), the
 // frozen baseline sent to the action, and the failure paths (fixed text, one refresh).
+vi.mock('@/components/cards/responsive-table', async () => (await import('@/__tests__/helpers/responsive-table-desktop')).desktopOnly())
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 const syncLicenseFromRecord = vi.fn()
 vi.mock('@/lib/employees/documents', () => ({
@@ -55,7 +56,7 @@ afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals(); vi.clear
 describe('visibility', () => {
   it('shows the hint and the button when the Security License record differs from the known licence', () => {
     renderTab()
-    expect(screen.getByText(/Licence on file: 2026-03-01/)).toBeInTheDocument()
+    expect(screen.getByText(/Licence on file:/)).toHaveTextContent('Licence on file: March 1, 2026')
     expect(screen.getByRole('button', { name: SYNC })).toBeInTheDocument()
   })
 
@@ -90,7 +91,7 @@ describe('visibility', () => {
 
   it('read-only viewers see the mismatch but not the button', () => {
     renderTab({ canEdit: false })
-    expect(screen.getByText(/Licence on file: 2026-03-01/)).toBeInTheDocument()
+    expect(screen.getByText(/Licence on file:/)).toHaveTextContent('Licence on file: March 1, 2026')
     expect(screen.queryByRole('button', { name: SYNC })).toBeNull()
   })
 })

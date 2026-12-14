@@ -10,7 +10,7 @@ import EmployeeEditHistory from './EmployeeEditHistory'
 import { readEmployeeEditHistory } from '@/lib/employees/edit-history'
 import { lastEditOf, type LastEdit } from '@/lib/employees/edit-history-pure'
 import AllowanceAcrossDetachmentsClient from './AllowanceAcrossDetachmentsClient'
-import type { SupervisorProfile, AssignedSite, TrainingEntry } from './SupervisorProfileTab'
+import type { SupervisorProfile, AssignedSite, TrainingEntry, ComplianceStats } from './SupervisorProfileTab'
 import { loadLicenseRecordFact, type LicenseRecordFact } from './license-record'
 import DeviationsPanel, {
   defaultDeviationsPeriod,
@@ -502,13 +502,11 @@ export default async function EmployeeProfilePage({
   // employees.user_id is the auth.users.id — the same value stored in
   // guard_movement_reports.submitted_by. Only populated when the employee
   // has a linked auth account (i.e. they can actually log in and file).
-  let complianceStats: {
-    total: number
-    disciplineCases: number
-    rate: number
-    crosscheckViolations?: number
-    crosscheckAwaiting?: number
-  } | null = null
+  let complianceStats: ComplianceStats | null = null
+  // A failed profile / training read hides the form (its Save would blank the profile or wipe the trainings); a failed
+  // assignments read says so in the Sites box.
+  let supervisorReadFailed = false
+  let supervisorSitesFailed = false
   if (showProfile) {
     const [profileRes, assignmentsRes, trainingsRes, licenseRecordFact] = await Promise.all([
       (supabase as any)
@@ -529,13 +527,20 @@ export default async function EmployeeProfilePage({
       loadLicenseRecordFact(supabase as any, id),
     ])
     supervisorLicenseRecord = licenseRecordFact
-    supervisorProfile = (profileRes.data ?? null) as SupervisorProfile | null
+    const profileReadFailed = readFailed(profileRes)
+    const trainingsReadFailed = readFailed(trainingsRes)
+    supervisorSitesFailed = readFailed(assignmentsRes)
+    supervisorReadFailed = profileReadFailed || trainingsReadFailed
+    if (profileReadFailed) console.error('[employee-profile] supervisor profile read failed', profileRes.error)
+    if (trainingsReadFailed) console.error('[employee-profile] supervisor trainings read failed', trainingsRes.error)
+    if (supervisorSitesFailed) console.error('[employee-profile] supervisor sites read failed', assignmentsRes.error)
+    supervisorProfile = profileReadFailed ? null : ((profileRes.data ?? null) as SupervisorProfile | null)
     type AsgRow = {
       detachment_id: string
       position: string | null
       detachments: { name: string | null } | null
     }
-    const asgRows = (assignmentsRes.data ?? []) as AsgRow[]
+    const asgRows = (supervisorSitesFailed ? [] : assignmentsRes.data ?? []) as AsgRow[]
     supervisorSites = asgRows.map((r) => ({
       detachment_id: r.detachment_id,
       detachment_name: r.detachments?.name ?? '—',
@@ -543,7 +548,8 @@ export default async function EmployeeProfilePage({
     }))
     // Fallback to employees.detachment_id for guards with no
     // supervisor-role assignment but still posted at a site.
-    if (asgRows.length === 0 && (employee.detachment_id as string | null)) {
+    // Not on a failed read: that would claim a site the supervisor may no longer have.
+    if (!supervisorSitesFailed && asgRows.length === 0 && (employee.detachment_id as string | null)) {
       supervisorSites = [{
         detachment_id: employee.detachment_id as string,
         detachment_name: employee.detachments?.name ?? '—',
@@ -551,7 +557,7 @@ export default async function EmployeeProfilePage({
       }]
     }
     supervisorDetachmentId = supervisorSites[0]?.detachment_id ?? null
-    supervisorTrainings = ((trainingsRes.data ?? []) as TrainingEntry[])
+    supervisorTrainings = trainingsReadFailed ? [] : ((trainingsRes.data ?? []) as TrainingEntry[])
 
     // Compliance stats — only meaningful when the employee has an auth
     // account (user_id). Supervisors with no auth account have never filed
@@ -573,12 +579,17 @@ export default async function EmployeeProfilePage({
           .eq('rbtd_is_discipline_case', true)
           .gte('effective_date', twelveMonthsAgo),
       ])
+      // A failed count is unknown, never 0: the section shows an alert instead of "0 RBTDs filed".
+      const rbtdFailed =
+        readFailed(totalRes) || readFailed(dcRes) || totalRes.count == null || dcRes.count == null
+      if (rbtdFailed) console.error('[employee-profile] supervisor RBTD counts read failed', totalRes.error, dcRes.error)
       const total = (totalRes.count as number | null) ?? 0
       const disciplineCases = (dcRes.count as number | null) ?? 0
       complianceStats = {
         total,
         disciplineCases,
         rate: total > 0 ? Math.round((disciplineCases / total) * 100) : 0,
+        ...(rbtdFailed ? { failed: true } : {}),
       }
     }
 
@@ -617,14 +628,19 @@ export default async function EmployeeProfilePage({
           )
         ),
       ])
+      const crosscheckFailed = [...totalResults, ...awaitingResults].some((r: any) => readFailed(r) || r.count == null)
+      if (crosscheckFailed) console.error('[employee-profile] supervisor crosscheck counts read failed')
       const crosscheckViolations = totalResults.reduce((sum: number, r: any) => sum + ((r.count as number | null) ?? 0), 0)
       const crosscheckAwaiting = awaitingResults.reduce((sum: number, r: any) => sum + ((r.count as number | null) ?? 0), 0)
       if (complianceStats) {
-        complianceStats = { ...complianceStats, crosscheckViolations, crosscheckAwaiting }
+        complianceStats = { ...complianceStats, crosscheckViolations, crosscheckAwaiting, ...(crosscheckFailed ? { failed: true } : {}) }
       } else {
         // No auth account but still has coverage — still surface the crosscheck counts.
-        complianceStats = { total: 0, disciplineCases: 0, rate: 0, crosscheckViolations, crosscheckAwaiting }
+        complianceStats = { total: 0, disciplineCases: 0, rate: 0, crosscheckViolations, crosscheckAwaiting, ...(crosscheckFailed ? { failed: true } : {}) }
       }
+    } else if (supervisorSitesFailed) {
+      // The covered sites are unknown, so the crosscheck counts are too: say so rather than skip them silently.
+      complianceStats = { ...(complianceStats ?? { total: 0, disciplineCases: 0, rate: 0 }), failed: true }
     }
   }
 
@@ -1039,6 +1055,8 @@ export default async function EmployeeProfilePage({
           showProfile ? <AllowanceAcrossDetachmentsClient key="supervisor-allowance" employeeId={id} /> : null
         }
         supervisorComplianceStats={complianceStats}
+        supervisorReadFailed={supervisorReadFailed}
+        supervisorSitesFailed={supervisorSitesFailed}
         initialTab={sp.tab ?? null}
         lastAction={lastAction}
         lastActionFailed={lastActionFailed}

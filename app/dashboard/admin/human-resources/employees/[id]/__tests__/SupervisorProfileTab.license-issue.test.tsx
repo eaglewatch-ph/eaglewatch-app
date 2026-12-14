@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
 vi.mock('../supervisor-profile-actions', () => ({ upsertSupervisorProfile: async () => ({}) }))
 vi.mock('@/app/dashboard/supervisors-portal/roster/CollapsibleSection', () => ({
   default: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -89,5 +90,66 @@ describe('mismatch hint', () => {
     cleanup()
     render(tab('2031-03-01', { known: false }))
     expect(hint()).toBeNull()
+  })
+})
+
+// A failed supervisor_profiles / employee_training_entries read must never leave a Save in front of a blank form.
+describe('failed reads', () => {
+  const failedTab = (extra: Partial<React.ComponentProps<typeof SupervisorProfileTab>>) => (
+    <SupervisorProfileTab
+      employeeId="emp-1" licenseExpiryDate={null} profile={null} detachmentId={null}
+      canEdit today="2026-11-05" {...extra}
+    />
+  )
+
+  // Catches: the trainings read failing, the form showing "No training records yet", and Save running its
+  // delete-then-insert over the real trainings (or Save blanking the real profile after a failed profile read).
+  it('a failed profile or training read shows the alert and no form and no Save', () => {
+    render(failedTab({ readFailed: true }))
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't load the supervisor profile")
+    expect(screen.queryByRole('button', { name: 'Save Supervisor Profile' })).toBeNull()
+    expect(document.querySelector('form')).toBeNull()
+    expect(screen.queryByText('+ Add training')).toBeNull()
+  })
+
+  // Catches: Retry on a failed training read refreshing the server props while the mounted tab keeps its empty training
+  // state, so the recovered form shows no trainings and Save's delete-then-insert wipes every real training.
+  it('a read that recovers after a failure re-seeds the trainings from the good read', () => {
+    const { rerender } = render(failedTab({ readFailed: true, trainings: [] }))
+    rerender(failedTab({ readFailed: false, trainings: [{ name: 'Crowd control', completed_date: '2026-03-01' }] }))
+    const names = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="training_names"]')).map((i) => i.value)
+    const dates = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="training_dates"]')).map((i) => i.value)
+    expect(names).toEqual(['Crowd control'])
+    expect(dates).toEqual(['2026-03-01'])
+  })
+
+  it('a good read still shows the form with Save', () => {
+    render(failedTab({}))
+    expect(screen.getByRole('button', { name: 'Save Supervisor Profile' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  // Catches: a failed count read shown as "0 RBTDs filed" / "0 violations", as if they were facts.
+  it('failed compliance counts show an alert, not zero tiles', () => {
+    render(failedTab({ complianceStats: { total: 0, disciplineCases: 0, rate: 0, crosscheckViolations: 0, crosscheckAwaiting: 0, failed: true } }))
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't load the compliance counts")
+    expect(screen.queryByText('RBTDs filed')).toBeNull()
+    expect(screen.queryByText('Crosscheck violations')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save Supervisor Profile' })).toBeTruthy()
+  })
+
+  it('good compliance counts show the tiles', () => {
+    render(failedTab({ complianceStats: { total: 3, disciplineCases: 1, rate: 33 } }))
+    expect(screen.getByText('RBTDs filed')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  // Catches: a failed assignments read claiming "assign this supervisor to a detachment first".
+  it('a failed sites read says so and keeps Promotion Order off with that reason', () => {
+    render(failedTab({ sitesFailed: true, detachmentId: 'd1' }))
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't load the assigned sites")
+    expect((screen.getByRole('button', { name: 'Promotion Order' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText("Couldn't load the assigned sites")).toBeTruthy()
+    expect(screen.queryByText('Assign this supervisor to a detachment first')).toBeNull()
   })
 })

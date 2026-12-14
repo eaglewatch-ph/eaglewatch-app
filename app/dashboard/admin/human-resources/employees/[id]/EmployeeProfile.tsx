@@ -25,7 +25,7 @@ import { RENEWAL_AGING_THRESHOLD_DAYS } from '@/lib/doc201/renewal'
 import RenewalSubmitDialog, { type RenewalTarget } from '@/components/doc201/RenewalSubmitDialog'
 import { submitProfileDoc201Renewal, loadProfileRenewalAddress } from './doc201-renewal-actions'
 import type { LicenseRecordFact } from './license-record'
-import SupervisorProfileTab, { type SupervisorProfile, type AssignedSite, type TrainingEntry } from './SupervisorProfileTab'
+import SupervisorProfileTab, { type SupervisorProfile, type AssignedSite, type TrainingEntry, type ComplianceStats } from './SupervisorProfileTab'
 import ActionShortcutBar from '@/components/admin/profile/ActionShortcutBar'
 import ProfileHeaderCard from '@/components/admin/profile/ProfileHeaderCard'
 import type { LastEdit } from '@/lib/employees/edit-history-pure'
@@ -1403,6 +1403,8 @@ export default function EmployeeProfile({
   supervisorAuditTimeline = null,
   supervisorAllowanceSummary = null,
   supervisorComplianceStats = null,
+  supervisorReadFailed = false,
+  supervisorSitesFailed = false,
   initialTab = null,
   lastAction = null,
   lastActionFailed = false,
@@ -1503,13 +1505,11 @@ export default function EmployeeProfile({
   supervisorAllowanceSummary?: React.ReactNode
   /** RBTD filing-quality stats for the supervisor, past 12 months. Null when
    *  the employee has no linked auth account (never filed via the app). */
-  supervisorComplianceStats?: {
-    total: number
-    disciplineCases: number
-    rate: number
-    crosscheckViolations?: number
-    crosscheckAwaiting?: number
-  } | null
+  supervisorComplianceStats?: ComplianceStats | null
+  /** The supervisor profile or training read failed: the tab shows an alert instead of the form (a Save would overwrite real data). */
+  supervisorReadFailed?: boolean
+  /** The assigned-sites read failed. */
+  supervisorSitesFailed?: boolean
   /** Tab name from `?tab=` URL param. May be a display label or a slug. */
   initialTab?: string | null
   /** Most recent guard movement / request, forwarded to ProfileHeaderCard. */
@@ -1931,6 +1931,8 @@ export default function EmployeeProfile({
             allowanceSummary={supervisorAllowanceSummary}
             showScreening={emp.employee_type === 'supervisor' || emp.employee_type === 'sa'}
             complianceStats={supervisorComplianceStats}
+            readFailed={supervisorReadFailed}
+            sitesFailed={supervisorSitesFailed}
             canEdit={canEditHr}
             today={today}
           />

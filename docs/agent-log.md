@@ -105,3 +105,4 @@ full record.
 - 2026-12-14 · #156 · Export safety check: a helper name inside a text pattern no longer counts as escaping · risk low · rounds 6 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1453 runs (466 high)
 - 2026-12-14 · #163 · Account link: a replaced contact number survives the roster import; new Contact-differs list on the Flags tab · risk high · rounds 4 · arbiter 4 (opus 2) · awaiting-owner-merge · Codex 7d: 1451 runs (464 high)
 - 2026-12-14 · #156 · Export safety check: test that a helper name inside a text pattern never counts as escaping · risk low · rounds 7 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1458 runs (464 high)
+- 2026-12-14 · #167 · Documents tab: a read that couldn't load says so; shared table, buttons and dates (EWDS E9) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1455 runs (462 high)

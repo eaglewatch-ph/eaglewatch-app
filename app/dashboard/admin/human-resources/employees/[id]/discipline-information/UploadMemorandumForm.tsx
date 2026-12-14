@@ -9,10 +9,12 @@
 import { useState, useTransition } from 'react'
 import { uploadMemorandum } from './actions'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { formatTimestampDatePHT } from '@/lib/datetime/pht'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 
-const fieldCls = cn('mt-0.5 block w-full rounded border border-gray-300 px-2 py-1 text-base md:text-sm', TAP_MD)
-const selectCls = cn('mt-0.5 block w-full rounded border border-gray-300 px-2 py-1 text-base md:text-sm', TAP_SELECT_MD)
+const fieldCls = cn('mt-0.5 block w-full rounded border border-input px-2 py-1 text-base md:text-sm', TAP_MD)
+const selectCls = cn('mt-0.5 block w-full rounded border border-input px-2 py-1 text-base md:text-sm', TAP_SELECT_MD)
 
 type Props = {
   employeeId: string
@@ -42,16 +44,16 @@ export default function UploadMemorandumForm({ employeeId, disciplinaryRecords }
         })
       }}
       encType="multipart/form-data"
-      className="rounded border border-gray-200 bg-white p-4 space-y-3"
+      className="rounded border border-border bg-card p-4 space-y-3"
     >
-      <h3 className="text-sm font-medium text-gray-700">Upload memorandum</h3>
+      <h3 className="text-sm font-medium text-foreground">Upload memorandum</h3>
 
       <div className="grid grid-cols-2 gap-3">
-        <label className="text-xs text-gray-600">
+        <label className="text-xs text-muted-foreground">
           Memo number *
           <input name="memo_number" required className={fieldCls} />
         </label>
-        <label className="text-xs text-gray-600">
+        <label className="text-xs text-muted-foreground">
           Direction *
           <select name="direction" required defaultValue="sent_to_guard"
                   className={selectCls}>
@@ -61,51 +63,50 @@ export default function UploadMemorandumForm({ employeeId, disciplinaryRecords }
         </label>
       </div>
 
-      <label className="text-xs text-gray-600 block">
+      <label className="text-xs text-muted-foreground block">
         Subject *
         <input name="subject" required className={fieldCls} />
       </label>
 
-      <label className="text-xs text-gray-600 block">
+      <label className="text-xs text-muted-foreground block">
         Body / details
         <textarea name="body" rows={4} className={fieldCls} />
       </label>
 
       <div className="grid grid-cols-2 gap-3">
-        <label className="text-xs text-gray-600">
+        <label className="text-xs text-muted-foreground">
           Issued at *
           <input type="date" name="issued_at" required className={fieldCls} />
         </label>
-        <label className="text-xs text-gray-600">
+        <label className="text-xs text-muted-foreground">
           Acknowledged at
           <input type="date" name="acknowledged_at" className={fieldCls} />
         </label>
       </div>
 
-      <label className="text-xs text-gray-600 block">
+      <label className="text-xs text-muted-foreground block">
         Related disciplinary record
         <select name="related_discipline_id" defaultValue=""
                 className={selectCls}>
           <option value="">— None —</option>
           {disciplinaryRecords.map((r) => (
-            <option key={r.id} value={r.id}>{r.outcome.replace(/_/g, ' ')} · {r.issued_at.slice(0, 10)}</option>
+            <option key={r.id} value={r.id}>{r.outcome.replace(/_/g, ' ')} · {formatTimestampDatePHT(r.issued_at)}</option>
           ))}
         </select>
       </label>
 
-      <label className="text-xs text-gray-600 block">
+      <label className="text-xs text-muted-foreground block">
         Attachment (PDF, JPG, PNG, ≤5 MB)
         <input type="file" name="attachment" accept="application/pdf,image/jpeg,image/png,image/webp"
                className={cn('mt-0.5 block w-full text-sm', TAP_MD)} />
       </label>
 
-      {error && <p className="text-xs text-red-600">{error}</p>}
-      {success && <p className="text-xs text-green-700">Memorandum uploaded.</p>}
+      {error && <p className="text-xs text-danger-fg">{error}</p>}
+      {success && <p className="text-xs text-success-fg">Memorandum uploaded.</p>}
 
-      <button type="submit" disabled={pending}
-              className={cn('rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50', TAP_MD)}>
+      <Button type="submit" disabled={pending} className={TAP_MD}>
         {pending ? 'Uploading…' : 'Upload memorandum'}
-      </button>
+      </Button>
     </form>
   )
 }

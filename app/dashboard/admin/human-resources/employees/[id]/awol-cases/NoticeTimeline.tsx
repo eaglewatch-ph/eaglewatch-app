@@ -3,23 +3,17 @@
 // and the write-off (acknowledged) audit trail.
 import { noticeOrdinal, type NoticeHistory } from '@/lib/awol/profile-history'
 import NoticePdfLink from './NoticePdfLink'
+import { StatusChip, type StatusTone } from '@/components/ui/status-chip'
+import { PhtDate } from '@/components/datetime/PhtDate'
 
-function fmt(d: string | null | undefined): string {
-  return d ? d.slice(0, 10) : '—'
+// date columns (date_sent, returned_at, remailed_at) are date-only keys; resolved_at is a timestamptz and shows its Manila day.
+function day(d: string | null | undefined): React.ReactNode {
+  return d ? <PhtDate ymd={d} /> : '—'
 }
 
 function DeliveryPill({ status }: { status: string }) {
-  const cls =
-    status === 'returned'
-      ? 'bg-red-100 text-red-700'
-      : status === 'delivered'
-      ? 'bg-green-100 text-green-700'
-      : 'bg-slate-100 text-slate-600'
-  return (
-    <span className={'ml-1 inline-flex items-center rounded-full px-1.5 py-0.5 text-[11px] font-medium ' + cls}>
-      {status}
-    </span>
-  )
+  const tone: StatusTone = status === 'returned' ? 'danger' : status === 'delivered' ? 'success' : 'neutral'
+  return <StatusChip tone={tone} className="ml-1">{status}</StatusChip>
 }
 
 export default function NoticeTimeline({
@@ -34,30 +28,30 @@ export default function NoticeTimeline({
   if (notices.length === 0) return null
   return (
     <div>
-      <p className="text-xs font-medium text-gray-500 mb-1">Letters</p>
+      <p className="text-xs font-medium text-muted-foreground mb-1">Letters</p>
       <ul className="space-y-2">
         {notices.map((n) => (
-          <li key={n.sequence} className="text-sm text-gray-700">
+          <li key={n.sequence} className="text-sm text-foreground">
             <div>
               <span className="font-medium">{noticeOrdinal(n.sequence)}</span>
-              {' · '}sent {fmt(n.dateSent)}
+              {' · '}sent {day(n.dateSent)}
               {n.registryReceiptNo ? ` · RR ${n.registryReceiptNo}` : ''}
               {n.deliveryStatus && <DeliveryPill status={n.deliveryStatus} />}
               {canViewLetters && n.pdfPath && <NoticePdfLink path={n.pdfPath} kind="letter" label="View letter" />}
             </div>
 
             {(n.deliveryStatus === 'returned' || n.cycles.length > 0 || n.resolution) && (
-              <ul className="ml-4 mt-1 space-y-0.5 border-l border-gray-200 pl-3 text-[13px] text-gray-600">
+              <ul className="ml-4 mt-1 space-y-0.5 border-l border-border pl-3 text-sm text-muted-foreground">
                 {n.returnedAt && (
                   <li>
-                    ↳ bounced {fmt(n.returnedAt)}
+                    ↳ bounced {day(n.returnedAt)}
                     {n.returnedReason ? ` — “${n.returnedReason}”` : ''}
                     {n.addressSnapshot ? ` · to: ${n.addressSnapshot}` : ''}
                   </li>
                 )}
                 {n.cycles.map((cyc) => (
                   <li key={cyc.id}>
-                    {cyc.remailedAt ? `↳ re-mailed ${fmt(cyc.remailedAt)}` : '↳ re-mail queued'}
+                    {cyc.remailedAt ? <>↳ re-mailed {day(cyc.remailedAt)}</> : '↳ re-mail queued'}
                     {cyc.registryReceiptNo ? ` · RR ${cyc.registryReceiptNo}` : ''}
                     {cyc.addressSnapshot ? ` · to: ${cyc.addressSnapshot}` : ''}
                     {canViewLetters && cyc.pdfPath && (
@@ -67,7 +61,7 @@ export default function NoticeTimeline({
                 ))}
                 {n.resolution === 'acknowledged' && (
                   <li>
-                    ↳ written off {fmt(n.resolvedAt)}
+                    ↳ written off {n.resolvedAt ? <PhtDate instant={n.resolvedAt} /> : '—'}
                     {n.resolvedBy && resolverNames[n.resolvedBy] ? ` by ${resolverNames[n.resolvedBy]}` : ''}
                     {n.resolutionNote ? ` — “${n.resolutionNote}”` : ''}
                   </li>
@@ -76,8 +70,8 @@ export default function NoticeTimeline({
             )}
 
             {n.proofPath && (
-              <div className="mt-0.5 text-[13px]">
-                <span className="text-green-700" title="Post-office proof on file">
+              <div className="mt-0.5 text-sm">
+                <span className="text-success-fg" title="Post-office proof on file">
                   Proof of mailing ✓
                 </span>
                 {canViewLetters && <NoticePdfLink path={n.proofPath} kind="proof" label="View proof" />}

@@ -767,7 +767,7 @@ export default async function EmployeeProfilePage({
   } else if (isAwolCasesTab) {
     // AWOL cases for this employee (read-only profile history block, PR9).
     const sbAwol: any = createAdminClient()
-    const [{ data: awolCases }, awolAccess, { data: iasLinkRows }] = await Promise.all([
+    const [awolCasesRes, awolAccess, iasLinkRes] = await Promise.all([
       sbAwol
         .from('awol_cases')
         .select(
@@ -778,7 +778,9 @@ export default async function EmployeeProfilePage({
       getAdminAccess(),
       sbAwol.from('ias_records').select('id, blotter_case_no, source_id').eq('source_type', 'awol_case').eq('guard_id', id),
     ])
-    const raw = (awolCases ?? []) as RawCase[]
+    // A failed read must not read as "No AWOL cases on record." (and must not drop the repeat-AWOL badge): the tab shows an alert instead.
+    const awolLoadFailed = readFailed(awolCasesRes) || readFailed(iasLinkRes)
+    const raw = (awolLoadFailed ? [] : awolCasesRes.data ?? []) as RawCase[]
     const awolPriorCount = countPriorRealAwol(raw as any)
     const canViewLetters = canViewSection(awolAccess, 'deployment')
 
@@ -795,7 +797,7 @@ export default async function EmployeeProfilePage({
 
     // Merge in linked discipline (IAS) records for this guard's AWOL-sourced cases.
     const iasByCase = mapIasRowsToLinks(
-      (iasLinkRows ?? []) as { id: string; source_id: string | null; blotter_case_no: string | null }[],
+      (iasLinkRes.data ?? []) as { id: string; source_id: string | null; blotter_case_no: string | null }[],
     )
     const awolHistories = buildAllCaseHistories(raw).map((h) => ({ ...h, linkedIas: iasByCase.get(h.id) ?? null }))
 
@@ -806,6 +808,7 @@ export default async function EmployeeProfilePage({
         guardId={id}
         resolverNames={resolverNames}
         canViewLetters={canViewLetters}
+        loadFailed={awolLoadFailed}
       />
     )
   } else if (isAccessibilityTab) {
@@ -839,7 +842,7 @@ export default async function EmployeeProfilePage({
       getAdminAccess(),
     ])
     const canEdit = canEditSection(offensesAccess, 'human-resources')
-    const editRow = sp.edit ? (offenseRows.find((r) => r.id === sp.edit) ?? null) : null
+    const editRow = sp.edit ? (offenseRows?.find((r) => r.id === sp.edit) ?? null) : null
     offensesPanel = (
       <Suspense fallback={<PanelSkeleton lines={6} />}>
         <OffensesTab

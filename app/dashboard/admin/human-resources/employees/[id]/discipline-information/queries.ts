@@ -41,22 +41,23 @@ export const DEVIATION_ACTIONS_CAP = 200
 export async function listDeviationActions(guardId: string): Promise<{ rows: DeviationActionRow[]; truncated: boolean }> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('deviation_actions')
     .select('id, submitted_at, action_type, deviation_kind, deviation_category, reason')
     .eq('guard_id', guardId)
     .eq('action_type', 'for_discipline')
     .order('submitted_at', { ascending: false })
+    .order('id', { ascending: false }) // unique tiebreak: rows sharing a timestamp cannot swap across the cap
     .limit(DEVIATION_ACTIONS_CAP + 1) // one extra row tells us there were more
-  if (error) throw error
-  const all = (data ?? []) as DeviationActionRow[]
+  if (readFailed(res)) throw res.error ?? new Error('deviation_actions read failed')
+  const all = (res.data ?? []) as DeviationActionRow[]
   return { rows: all.slice(0, DEVIATION_ACTIONS_CAP), truncated: all.length > DEVIATION_ACTIONS_CAP }
 }
 
 export async function listDisciplinaryRecords(employeeId: string): Promise<DisciplinaryRecord[]> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('disciplinary_records')
     .select(`
       id, outcome, issued_at, resolution_date, evidence_url, notes, prompted_by_deviation_action,
@@ -64,8 +65,8 @@ export async function listDisciplinaryRecords(employeeId: string): Promise<Disci
     `)
     .eq('employee_id', employeeId)
     .order('issued_at', { ascending: false })
-  if (error) throw error
-  return (data ?? []).map((r: Record<string, unknown>) => ({
+  if (readFailed(res)) throw res.error ?? new Error('disciplinary_records read failed')
+  return (res.data ?? []).map((r: Record<string, unknown>) => ({
     id: String(r.id),
     outcome: r.outcome as DisciplinaryRecord['outcome'],
     issued_at: String(r.issued_at),
@@ -136,7 +137,7 @@ export type EmployeeMemorandum = {
 export async function listMemorandums(employeeId: string): Promise<EmployeeMemorandum[]> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('employee_memorandums')
     .select(`
       id, memo_number, direction, subject, body, issued_at, attachment_url,
@@ -145,8 +146,8 @@ export async function listMemorandums(employeeId: string): Promise<EmployeeMemor
     `)
     .eq('employee_id', employeeId)
     .order('issued_at', { ascending: false })
-  if (error) throw error
-  return (data ?? []).map((r: Record<string, unknown>) => ({
+  if (readFailed(res)) throw res.error ?? new Error('employee_memorandums read failed')
+  return (res.data ?? []).map((r: Record<string, unknown>) => ({
     id: String(r.id),
     memo_number: String(r.memo_number),
     direction: r.direction as EmployeeMemorandum['direction'],

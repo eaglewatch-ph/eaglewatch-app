@@ -16,7 +16,7 @@ const chain = (): unknown => new Proxy({}, {
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: () => chain() }) }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: () => chain() }) }))
 
-import { listDeviationActions, listIasRecordsForGuard } from '../discipline-information/queries'
+import { listDeviationActions, listDisciplinaryRecords, listIasRecordsForGuard, listMemorandums } from '../discipline-information/queries'
 import { listEmployeeOffenses } from '../offenses/queries'
 
 afterEach(() => { db.reply = { data: [], error: null }; db.limit = undefined })
@@ -36,6 +36,18 @@ describe('listDeviationActions', () => {
     const whole = await listDeviationActions('g1')
     expect(whole.rows).toHaveLength(200)
     expect(whole.truncated).toBe(false)
+  })
+})
+
+// Failure caught: a dropped connection ({ status: 0 }, no error object) read as an empty list, so the tab said "no records" for a guard who has some.
+describe('discipline readers treat a status-0 reply as a failed read', () => {
+  const dropped = () => { db.reply = { data: null as unknown as unknown[], error: null, status: 0 } as typeof db.reply }
+  it('listDeviationActions throws', async () => { dropped(); await expect(listDeviationActions('g1')).rejects.toBeTruthy() })
+  it('listDisciplinaryRecords throws', async () => { dropped(); await expect(listDisciplinaryRecords('e1')).rejects.toBeTruthy() })
+  it('listMemorandums throws', async () => { dropped(); await expect(listMemorandums('e1')).rejects.toBeTruthy() })
+  it('allow: a good empty reply is an empty list', async () => {
+    expect(await listDisciplinaryRecords('e1')).toEqual([])
+    expect(await listMemorandums('e1')).toEqual([])
   })
 })
 

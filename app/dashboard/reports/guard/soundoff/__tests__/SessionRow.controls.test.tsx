@@ -60,7 +60,8 @@ describe.each([
   it('mixed submitters (Start the viewer\'s own report, End at their site): per leg', () => {
     mount(controlsFor(paired, { S: r('own-report'), E: r('own-site') }))
     expect(hrefs()).toHaveLength(2)
-    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(2)
+    // the own Start has an End after it: the database refuses its delete (start_has_end), so only the End's site Delete shows
+    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1)
   })
 
   it('a covering supervisor: Edit on each covered leg, NO Delete anywhere', () => {
@@ -69,10 +70,10 @@ describe.each([
     expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0)
   })
 
-  it('both legs the viewer\'s own report keeps today\'s single control on the Start', () => {
+  it('both legs the viewer\'s own report: a single Edit on the Start and no Delete (the database refuses an own completed session\'s delete)', () => {
     mount(controlsFor(paired, { S: r('own-report'), E: r('own-report') }))
     expect(hrefs()).toEqual(['/dashboard/reports/guard/soundoff/S/edit'])
-    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1)
+    expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0)
     expect(screen.queryByText('Start')).toBeNull()
   })
 
@@ -86,11 +87,14 @@ describe.each([
 describe('bulk checkbox rule', () => {
   const boxes = () => screen.queryAllByLabelText('Select sound-off')
   it('shows only when EVERY leg is admin / own report / own-site (a cover leg, or a leg with no right, never makes a session bulk-selectable)', () => {
-    table(<SessionRow session={paired} index={0} isTrueAdmin={false} canSeeAll controls={controlsFor(paired, { S: r('own-report'), E: r('own-report') })} />)
+    table(<SessionRow session={paired} index={0} isTrueAdmin={false} canSeeAll controls={controlsFor(paired, { S: r('admin'), E: r('admin') })} />)
     expect(boxes()).toHaveLength(1)
     cleanup()
-    table(<SessionRow session={paired} index={0} isTrueAdmin={false} canSeeAll controls={controlsFor(paired, { S: r('own-report'), E: r('own-site') })} />)
+    table(<SessionRow session={paired} index={0} isTrueAdmin={false} canSeeAll controls={controlsFor(paired, { S: r('own-site'), E: r('own-site') })} />)
     expect(boxes()).toHaveLength(1) // own-site legs are bulk-trashable (the action re-checks each row)
+    cleanup()
+    table(<SessionRow session={paired} index={0} isTrueAdmin={false} canSeeAll controls={controlsFor(paired, { S: r('own-report'), E: r('own-report') })} />)
+    expect(boxes()).toHaveLength(0) // a guard's own completed session can never be deleted by them (start_has_end / end_locked)
     cleanup()
     table(<SessionRow session={paired} index={0} isTrueAdmin={false} canSeeAll controls={controlsFor(paired, { S: r('own-report'), E: r('cover') })} />)
     expect(boxes()).toHaveLength(0)

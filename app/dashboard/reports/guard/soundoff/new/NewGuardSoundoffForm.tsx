@@ -967,7 +967,9 @@ export default function NewGuardSoundoffForm({
             Same type ({state.duplicate.type.replace('_', ' ')}
             {state.duplicate.shift ? `, ${state.duplicate.shift}` : ''}) was submitted at{' '}
             <PhtDateTime value={new Date(state.duplicate.submitted_at)} preset="medium" />.
-            Edit it if it's wrong, or delete it to file a fresh one.
+            {state.duplicate.type === 'end'
+              ? "You can fix it from Edit for 30 minutes after filing; after that, ask your SA to correct it."
+              : "Edit it if it's wrong, or delete it to file a fresh one."}
           </p>
           <div className="flex flex-wrap gap-3 pt-1">
             <Link
@@ -976,14 +978,17 @@ export default function NewGuardSoundoffForm({
             >
               Edit the existing sound-off →
             </Link>
-            <button
-              type="button"
-              disabled={isDeleting}
-              onClick={() => { setDeleteDupId(state.duplicate!.id); setDeleteOpen(true) }}
-              className={`inline-flex items-center text-sm font-medium text-red-700 underline hover:text-red-900 disabled:opacity-60 ${TAP_ALWAYS}`}
-            >
-              {isDeleting ? 'Deleting…' : 'Delete & refile'}
-            </button>
+            {/* an End of Duty is never deleted by its own guard (the database refuses it): no Delete & refile for one */}
+            {state.duplicate.type !== 'end' && (
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => { setDeleteDupId(state.duplicate!.id); setDeleteOpen(true) }}
+                className={`inline-flex items-center text-sm font-medium text-red-700 underline hover:text-red-900 disabled:opacity-60 ${TAP_ALWAYS}`}
+              >
+                {isDeleting ? 'Deleting…' : 'Delete & refile'}
+              </button>
+            )}
           </div>
         </div>
       )}

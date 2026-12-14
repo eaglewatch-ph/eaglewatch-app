@@ -33,6 +33,8 @@ export function sessionControls(session: SessionLegs, rights: ReadonlyMap<string
     .map((leg) => ({ leg, row: session[leg] }))
     .filter((l): l is { leg: LegKind; row: { id: string } } => !!l.row)
     .map((l) => ({ ...l, r: rights.get(l.row.id) ?? { edit: null, delete: null } }))
+    // #3342: the database refuses a guard's OWN delete of an End (end_locked) and of a Start that has an End after it (start_has_end): no Delete (and no bulk checkbox) for those legs
+    .map((l) => (l.r.delete === 'own-report' && (l.leg === 'end' || (l.leg === 'start' && !!session.end)) ? { ...l, r: { ...l.r, delete: null } } : l))
 
   const bulkSelectable = legs.length > 0 && legs.every((l) => BULK_RIGHTS.has(l.r.delete))
   const actionable = legs.filter((l) => l.r.edit !== null || l.r.delete !== null)

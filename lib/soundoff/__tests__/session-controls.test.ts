@@ -11,13 +11,30 @@ describe('sessionControls', () => {
     expect(sessionControls(pair, rights({}))).toEqual({ groups: [], bulkSelectable: false })
   })
 
-  it('both legs the same own-report / admin right keeps today\'s single control on the Start, and bulk is on', () => {
-    for (const right of ['admin', 'own-report'] as const) {
-      expect(sessionControls(pair, rights({ S: r(right), E: r(right) }))).toEqual({
-        groups: [{ leg: 'start', label: null, id: 'S', canEdit: true, canDelete: true }],
-        bulkSelectable: true,
-      })
-    }
+  it('both legs the same admin right keeps today\'s single control on the Start, and bulk is on', () => {
+    expect(sessionControls(pair, rights({ S: r('admin'), E: r('admin') }))).toEqual({
+      groups: [{ leg: 'start', label: null, id: 'S', canEdit: true, canDelete: true }],
+      bulkSelectable: true,
+    })
+  })
+
+  // R1-F1. Catches: a guard seeing a Delete (or a bulk checkbox) that the database always refuses: an own End (end_locked) and an own Start that has an End after it (start_has_end).
+  it('a guard\'s own completed session: Edit stays, no Delete and no bulk checkbox on the Start (an End follows it)', () => {
+    expect(sessionControls(pair, rights({ S: r('own-report'), E: r('own-report') }))).toEqual({
+      groups: [{ leg: 'start', label: null, id: 'S', canEdit: true, canDelete: false }],
+      bulkSelectable: false,
+    })
+  })
+
+  it('a guard\'s own End alone (an orphan End) has no Delete and no bulk checkbox; their own open Start keeps both', () => {
+    expect(sessionControls({ start: null, end: { id: 'E' }, day_off: null }, rights({ E: r('own-report') }))).toEqual({
+      groups: [{ leg: 'end', label: null, id: 'E', canEdit: true, canDelete: false }],
+      bulkSelectable: false,
+    })
+    expect(sessionControls({ start: { id: 'S' }, end: null, day_off: null }, rights({ S: r('own-report') }))).toEqual({
+      groups: [{ leg: 'start', label: null, id: 'S', canEdit: true, canDelete: true }],
+      bulkSelectable: true,
+    })
   })
 
   it('one actionable leg (the End only) keeps a single unlabelled control on THAT leg; no bulk (the Start is not theirs)', () => {
@@ -36,10 +53,10 @@ describe('sessionControls', () => {
     expect(out.bulkSelectable).toBe(true)
   })
 
-  it('mixed rights (Start the guard\'s own report, End own-site): per leg, still bulk-selectable', () => {
+  it('mixed rights (Start the guard\'s own report, End own-site): per leg; the own Start has no Delete (an End follows it), so no bulk checkbox', () => {
     const out = sessionControls(pair, rights({ S: r('own-report'), E: r('own-site') }))
-    expect(out.groups.map((g) => g.label)).toEqual(['Start', 'End'])
-    expect(out.bulkSelectable).toBe(true)
+    expect(out.groups.map((g) => [g.label, g.canDelete])).toEqual([['Start', false], ['End', true]])
+    expect(out.bulkSelectable).toBe(false)
   })
 
   it('a covering supervisor: Edit only (no Delete) on each covered leg', () => {
@@ -52,7 +69,7 @@ describe('sessionControls', () => {
 
   it('bulk needs EVERY leg admin / own-report: an own-report Start with an unactionable End is not selectable', () => {
     const out = sessionControls(pair, rights({ S: r('own-report') }))
-    expect(out.groups).toEqual([{ leg: 'start', label: null, id: 'S', canEdit: true, canDelete: true }])
+    expect(out.groups).toEqual([{ leg: 'start', label: null, id: 'S', canEdit: true, canDelete: false }])
     expect(out.bulkSelectable).toBe(false)
   })
 

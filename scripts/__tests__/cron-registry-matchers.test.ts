@@ -712,6 +712,17 @@ export const job = mk({ key: 'job', schedule: '0 * * * *' })`
     expect(parseCronCalls(key).problems).toEqual([amb])
   })
 
+  it('a quoted property name with a literal value is reported, since the literal compare cannot read it (R2-B1)', () => {
+    // Catches: `'schedule': '5 * * * *'` skipped as a plain literal while SCHEDULE_RE only reads unquoted names,
+    // so the caller's different schedule was recorded unflagged.
+    const src = `
+function mk(cfg: Input) {
+  return definePgCron({ ...cfg, 'schedule': '5 * * * *' })
+}
+export const job = mk({ key: 'job', schedule: '0 * * * *' })`
+    expect(parseCronCalls(src).problems).toEqual([`registry.ts: key/schedule of const job differ between the call and wrapper mk — ambiguous`])
+  })
+
   it('a value that only starts with a literal is not a plain literal (R1-B2)', () => {
     // Catches: `startsWith("'")` exempting `'0 * * * *'.replace(...)`, whose real value differs from the caller's.
     for (const value of [`'0 * * * *'.replace('0', '5')`, `'0 * * * *' + suffix`]) {

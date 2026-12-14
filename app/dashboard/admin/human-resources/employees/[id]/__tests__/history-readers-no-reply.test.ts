@@ -48,5 +48,6 @@ describe('duty history loader', () => {
     state.reply = EMPTY_OK
     const out = await loadDutyHistory('g1', 2026)
     expect(out.availableYears).toEqual([2026])
+    expect(out.perDay).toEqual([])
   })
 })

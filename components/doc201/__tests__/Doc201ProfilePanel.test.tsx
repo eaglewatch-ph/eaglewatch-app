@@ -70,3 +70,20 @@ describe('Doc201ProfilePanel history read error', () => {
     expect(screen.queryByText(/^201 history/)).toBeNull()
   })
 })
+
+describe('Doc201ProfilePanel records read error', () => {
+  // Catches: a failed 201 records read hiding the whole panel, so the history that loaded fine is lost with it (#169).
+  it('recordsFailed shows the 201 files alert in place of the grid and still lists the history', () => {
+    render(
+      <Doc201ProfilePanel
+        row={null}
+        events={[ev({ kind: 'new_record', newExpiry: '2027-01-01' })]}
+        dataAsOfLabel={null}
+        recordsFailed
+      />,
+    )
+    expect(screen.getByText(/Couldn.t load the 201 files/)).toBeTruthy()
+    expect(screen.queryByText(/No 201 document records/)).toBeNull()
+    expect(screen.getByText('201 history (1)')).toBeTruthy()
+  })
+})

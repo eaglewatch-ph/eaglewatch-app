@@ -34,6 +34,7 @@ export default function Doc201ProfilePanel({
   events,
   dataAsOfLabel,
   pendingKeys,
+  recordsFailed = false,
 }: {
   row: GuardDocRow | null
   /** The import / hand-edit history; `null` = the read failed (the panel says so, never an empty history). */
@@ -47,6 +48,9 @@ export default function Doc201ProfilePanel({
    *  rejected rows must not badge a cell as pending). Threaded straight
    *  through to GuardDocGrid. */
   pendingKeys?: readonly string[]
+  /** The 201 records read failed: the grid is replaced by the load-failed alert (never "No 201 document
+   *  records"), while the independently-read history below still renders. */
+  recordsFailed?: boolean
 }) {
   return (
     <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
@@ -60,7 +64,9 @@ export default function Doc201ProfilePanel({
       </header>
 
       <div className="p-4">
-        {!row ? (
+        {recordsFailed ? (
+          <LoadFailedAlert what="the 201 files" />
+        ) : !row ? (
           <p className="text-sm text-gray-400 text-center py-4">
             No 201 document records for this guard yet.
           </p>

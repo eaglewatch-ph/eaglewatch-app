@@ -137,9 +137,10 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   return (
     <div className="space-y-4">
       {empReadFailed && <LoadFailedAlert what="the 201 file details" />}
-      {isGuard && doc201ReadFailed && <LoadFailedAlert what="the 201 files" />}
-      {isGuard && !doc201ReadFailed && (
-        <Doc201ProfilePanel row={doc201Row} events={doc201Events} dataAsOfLabel={dataAsOfLabel} pendingKeys={pendingKeys} />
+      {/* Records failed but history loaded: the panel stays (alert in place of the grid) so the history is not lost. */}
+      {isGuard && doc201ReadFailed && doc201Events === null && <LoadFailedAlert what="the 201 files" />}
+      {isGuard && (!doc201ReadFailed || doc201Events !== null) && (
+        <Doc201ProfilePanel row={doc201Row} events={doc201Events} dataAsOfLabel={dataAsOfLabel} pendingKeys={pendingKeys} recordsFailed={doc201ReadFailed} />
       )}
       {isGuard && emp && copy && (
         <Doc201CopyCard

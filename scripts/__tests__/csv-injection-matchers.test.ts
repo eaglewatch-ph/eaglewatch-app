@@ -584,11 +584,12 @@ export function l(rows: string[]) {
     // because only the parenthesised argument was validated.
     const opt = csv(`export function f(raw: string[], a: string) {\n  const safeTail = [escapeCsvCell(a)]\n  return raw.concat?.(safeTail).join(',')\n}\n`)
     expect(rules('app/x/route.ts', opt)).toEqual(['B'])
-    // HEADER is declared inside `g` with an all-constant initializer, so only the generic-call
-    // handling (not binding resolution) can make this a finding; the same array joined directly is clean.
-    const gen = csv(`export function g(withExtras: <T>(x: T[]) => T[]) {\n  const HEADER = ['a', 'b']\n  return withExtras<string>(HEADER).join(',')\n}\n`)
+    // The argument is an inline all-constant array (a bare binding name would be rejected as an
+    // escaping use anyway), so only the generic-call handling can make this a finding; the same
+    // array joined directly is clean.
+    const gen = csv(`export function g(withExtras: <T>(x: T[]) => T[]) {\n  return withExtras<string>(['a', 'b']).join(',')\n}\n`)
     expect(rules('app/x/route.ts', gen)).toEqual(['B'])
-    const direct = csv(`export function g() {\n  const HEADER = ['a', 'b']\n  return HEADER.join(',')\n}\n`)
+    const direct = csv(`export function g() {\n  return ['a', 'b'].join(',')\n}\n`)
     expect(rules('app/x/route.ts', direct)).toEqual([])
   })
 

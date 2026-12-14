@@ -19,9 +19,13 @@ describe('sessionControls', () => {
   })
 
   // R1-F1. Catches: a guard seeing a Delete (or a bulk checkbox) that the database always refuses: an own End (end_locked) and an own Start that has an End after it (start_has_end).
-  it('a guard\'s own completed session: Edit stays, no Delete and no bulk checkbox on the Start (an End follows it)', () => {
+  // R2-B1. Catches: History having no route to the End's edit page for a completed own session (the one place the in-window own End edit lives): the End needs its own labelled control.
+  it('a guard\'s own completed session: Edit on the Start AND on the End (labelled, pointing at the End\'s id), no Delete and no bulk checkbox', () => {
     expect(sessionControls(pair, rights({ S: r('own-report'), E: r('own-report') }))).toEqual({
-      groups: [{ leg: 'start', label: null, id: 'S', canEdit: true, canDelete: false }],
+      groups: [
+        { leg: 'start', label: 'Start', id: 'S', canEdit: true, canDelete: false },
+        { leg: 'end', label: 'End', id: 'E', canEdit: true, canDelete: false },
+      ],
       bulkSelectable: false,
     })
   })

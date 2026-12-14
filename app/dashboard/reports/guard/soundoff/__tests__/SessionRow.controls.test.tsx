@@ -70,11 +70,12 @@ describe.each([
     expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0)
   })
 
-  it('both legs the viewer\'s own report: a single Edit on the Start and no Delete (the database refuses an own completed session\'s delete)', () => {
+  // R2-B1. Catches: a completed own session with no link to the End's edit page (where the in-window own End edit lives); no Delete (the database refuses it)
+  it('both legs the viewer\'s own report: an Edit link for the Start AND for the End, and no Delete', () => {
     mount(controlsFor(paired, { S: r('own-report'), E: r('own-report') }))
-    expect(hrefs()).toEqual(['/dashboard/reports/guard/soundoff/S/edit'])
+    expect(hrefs()).toEqual(['/dashboard/reports/guard/soundoff/S/edit', '/dashboard/reports/guard/soundoff/E/edit'])
+    expect(screen.getByRole('link', { name: 'Edit End' })).toBeInTheDocument()
     expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0)
-    expect(screen.queryByText('Start')).toBeNull()
   })
 
   it('no right on any leg: a dash, no links, no buttons', () => {

@@ -44,6 +44,8 @@ export function sessionControls(session: SessionLegs, rights: ReadonlyMap<string
     actionable[0].r.edit !== actionable[1].r.edit
     || actionable[0].r.delete !== actionable[1].r.delete
     || actionable.some((l) => STAFF_RIGHTS.has(l.r.edit))
+    // #3342 R2-B1: a guard's own End is edited on its own page (the in-window edit); with the delete stripped both legs look alike, so it still gets its own labelled control
+    || actionable.some((l) => l.leg === 'end' && l.r.edit === 'own-report')
   )
   const groups = (perLeg ? actionable : actionable.slice(0, 1)).map((l) => ({
     leg: l.leg,

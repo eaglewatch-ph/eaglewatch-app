@@ -37,7 +37,7 @@ export default function RecordTabShell({
         </h3>
         {canEdit && !form && (
           <Button asChild size="sm" className={TAP_MD}>
-            <Link href={addHref}>Add</Link>
+            <Link href={addHref} className={TAP_MD}>Add</Link>
           </Button>
         )}
       </div>

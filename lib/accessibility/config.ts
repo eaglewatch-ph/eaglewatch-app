@@ -30,13 +30,13 @@ export function normalizeAccessibilityTab(raw: string | string[] | undefined): A
   return 'overdue'
 }
 
-/** Address flags tab views: `cases` = open flags (default); `needs-hr` = updates no supervisor handled in time (?view=needs-hr). */
-export type FlagsView = 'cases' | 'needs-hr'
+/** Address flags tab views: `cases` = open flags (default); `needs-hr` = updates no supervisor handled in time (?view=needs-hr); `contacts` = guards whose contact number differs from the old site's (?view=contacts). */
+export type FlagsView = 'cases' | 'needs-hr' | 'contacts'
 
 /** Resolve raw ?view= to an Address flags view (default cases; any other value, e.g. the Travel tab's `addresses`, is the default). */
 export function normalizeFlagsView(raw: string | string[] | undefined): FlagsView {
   const v = Array.isArray(raw) ? raw[0] : raw
-  return v === 'needs-hr' ? 'needs-hr' : 'cases'
+  return v === 'needs-hr' || v === 'contacts' ? v : 'cases'
 }
 
 /** Overdue tab sections. The selectable ones take the bulk reminder. */

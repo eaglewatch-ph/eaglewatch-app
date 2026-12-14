@@ -111,6 +111,7 @@
     { "table": "employee_background_investigations", "column": "employee_id", "reason": "hr-file" },
     { "table": "employee_classification_changes", "column": "employee_id", "reason": "hr-file" },
     { "table": "employee_contacts", "column": "employee_id", "reason": "hr-file" },
+    { "table": "employee_contact_confirmations", "column": "employee_id", "reason": "hr-file" },
     { "table": "employee_dependents", "column": "employee_id", "reason": "hr-file" },
     { "table": "employee_document_events", "column": "employee_id", "reason": "hr-file" },
     { "table": "employee_document_records", "column": "employee_id", "reason": "hr-file" },

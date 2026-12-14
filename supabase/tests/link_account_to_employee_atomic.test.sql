@@ -9,7 +9,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(115);
+select plan(120);
 
 -- ---- helpers -------------------------------------------------------------------------------------------------------------------
 create function pg_temp.a(n int) returns uuid language sql immutable as $f$ select ('c1c1c1c1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -366,10 +366,15 @@ select is((select changes -> 'contact_number' from public.employee_edit_history 
           '{"old":"09000010001","new":"09000020002"}'::jsonb, 'replace: employee_edit_history keeps the old number {old,new}');
 select is((select actor_id from public.employee_edit_history where employee_id = pg_temp.e(811) and changes ? 'contact_number' order by id desc limit 1), pg_temp.a(901),
           'replace: the history row names the linking admin as actor');
+-- 20270217100000: a stored replace is a contact confirmation the roster import keeps. Catches: the replace storing a number while the import has no record of it (the number is put back by the next import).
+select is((select count(*)::int from public.employee_contact_confirmations where employee_id = pg_temp.e(811) and contact_number = '09000020002' and source = 'account_link' and confirmed_by = pg_temp.a(901)), 1,
+          'replace: one confirmation row with the stored (trimmed) number, the linking admin and source account_link');
 -- deny: no flag => an occupied number is untouched (a patch contact_number only fills blanks), the link itself still works
 select is(pg_temp.lk(pg_temp.a(901), pg_temp.a(812), pg_temp.e(812), 'primary', array['guard'], '{"contact_number":"09000020004"}'::jsonb, (select s from t_sn where k = 'c2')) ->> 'status',
           'ok', 'no flag: the link still succeeds');
 select is((select contact_number from public.employees where id = pg_temp.e(812)), '09000010003', 'no flag: the number on file is untouched');
+select is((select count(*)::int from public.employee_contact_confirmations where employee_id = pg_temp.e(812)), 0,
+          'no flag: no confirmation row (a link that stored nothing must not protect the number on file; catches an insert outside the replace guard)');
 -- deny: the number on file changed after the admin looked => the whole link is refused, nothing written
 update public.employees set contact_number = '09000010099' where id = pg_temp.e(813);
 select is(pg_temp.try('c3', pg_temp.a(901), pg_temp.a(813), pg_temp.e(813), 'primary', array['guard'], '{"replace_contact_number":"09000020008"}'::jsonb),
@@ -438,13 +443,17 @@ select is(pg_temp.try('c9', pg_temp.a(906), pg_temp.a(819), pg_temp.e(819), 'pri
           'forbidden/contact_number', 'replace by an admin with no classification: forbidden, nothing written (state unchanged)');
 select is(pg_temp.try('c10', pg_temp.a(907), pg_temp.a(820), pg_temp.e(820), 'primary', array['guard'], '{"replace_contact_number":"09000020024"}'::jsonb),
           'forbidden/contact_number', 'replace by an admin read-only on human-resources: forbidden, nothing written (state unchanged)');
+select is((select count(*)::int from public.employee_contact_confirmations where employee_id in (pg_temp.e(819), pg_temp.e(820))), 0,
+          'refused replaces (no classification / read-only on human-resources): no confirmation row');
 select is(pg_temp.lk(pg_temp.a(951), pg_temp.a(821), pg_temp.e(821), 'primary', array['guard'], '{"replace_contact_number":"09000020026"}'::jsonb, (select s from t_sn where k = 'c11')) ->> 'status',
           'ok', 'replace by a super admin: links');
 select is((select contact_number from public.employees where id = pg_temp.e(821)), '09000020026', 'replace by a super admin: replaced');
+select is((select count(*)::int from public.employee_contact_confirmations where employee_id = pg_temp.e(821) and contact_number = '09000020026'), 1, 'replace by a super admin: one confirmation row');
 -- the same actor without the replace key still links (blank-fill unchanged; only the replace needs HR edit)
 select is(pg_temp.lk(pg_temp.a(907), pg_temp.a(822), pg_temp.e(822), 'primary', array['guard'], '{}'::jsonb, (select s from t_sn where k = 'c12')) ->> 'status',
           'ok', 'read-only on human-resources, no replace: the link still succeeds');
 select is((select contact_number from public.employees where id = pg_temp.e(822)), '09000010027', 'read-only on human-resources, no replace: the number on file is untouched');
+select is((select count(*)::int from public.employee_contact_confirmations where employee_id = pg_temp.e(822)), 0, 'read-only on human-resources, no replace: no confirmation row');
 
 select * from finish();
 rollback;

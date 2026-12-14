@@ -8,7 +8,23 @@
 import 'server-only'
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
 
-export type SendSmsResult = { ok: true } | { ok: false; error: string }
+/** `not_sent`: the provider definitely did not accept the text, so a retry is safe.
+ *  `unknown`: the request may have reached the provider (lost reply, 5xx), so a retry could text twice. */
+export type SmsDelivery = 'not_sent' | 'unknown'
+export type SendSmsResult = { ok: true } | { ok: false; error: string; delivery: SmsDelivery }
+
+// undici's `TypeError: fetch failed` carries the underlying error as `cause.code`. Only errors raised while the
+// connection was being set up (DNS, refused/unreachable, connect timeout, TLS certificate) prove nothing was sent.
+const NOT_SENT_CAUSE_CODES = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+  'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'ERR_TLS_CERT_ALTNAME_INVALID',
+])
+
+/** Classify a thrown fetch error: anything not clearly a connection-setup failure is `unknown`. */
+export function smsFailureDelivery(e: unknown): SmsDelivery {
+  const code = (e as { cause?: { code?: unknown } } | null)?.cause?.code
+  return typeof code === 'string' && NOT_SENT_CAUSE_CODES.has(code) ? 'not_sent' : 'unknown'
+}
 
 const SEMAPHORE_URL = 'https://api.semaphore.co/api/v4/messages'
 
@@ -27,8 +43,8 @@ async function readSmsSettings(): Promise<{ enabled: boolean; apiKey: string; se
 
 export async function sendSms(args: { to: string; body: string }): Promise<SendSmsResult> {
   const { enabled, apiKey, sender } = await readSmsSettings()
-  if (!enabled) return { ok: false, error: 'SMS disabled (sms_enabled != true)' }
-  if (!apiKey) return { ok: false, error: 'SMS provider not configured (sms_api_key missing)' }
+  if (!enabled) return { ok: false, error: 'SMS disabled (sms_enabled != true)', delivery: 'not_sent' }
+  if (!apiKey) return { ok: false, error: 'SMS provider not configured (sms_api_key missing)', delivery: 'not_sent' }
   try {
     const res = await fetch(SEMAPHORE_URL, {
       method: 'POST',
@@ -36,14 +52,17 @@ export async function sendSms(args: { to: string; body: string }): Promise<SendS
       body: JSON.stringify({ apikey: apiKey, sendername: sender, number: args.to, message: args.body }),
     })
     if (!res.ok) {
-      const t = await res.text()
+      // Classify from the status first: only a 4xx is a definite refusal (a 3xx or 5xx proves nothing), and a
+      // body that cannot be read must not change that.
+      const delivery: SmsDelivery = res.status >= 400 && res.status < 500 ? 'not_sent' : 'unknown'
+      const t = await res.text().catch(() => '')
       console.error('[sms] Semaphore error', res.status, t)
-      return { ok: false, error: `Semaphore ${res.status}: ${t.slice(0, 160)}` }
+      return { ok: false, error: `Semaphore ${res.status}: ${t.slice(0, 160)}`, delivery }
     }
     return { ok: true }
   } catch (e) {
-    const msg = (e as Error).message
-    console.error('[sms] fetch failed', msg)
-    return { ok: false, error: msg }
+    const delivery = smsFailureDelivery(e)
+    console.error('[sms] fetch failed', { error: e, delivery })
+    return { ok: false, error: 'SMS request failed before a provider reply', delivery }
   }
 }

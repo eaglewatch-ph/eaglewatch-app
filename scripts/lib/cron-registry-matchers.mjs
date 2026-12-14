@@ -191,6 +191,53 @@ function topLevelSpan(src, name) {
   return lines.slice(start, end).join('\n')
 }
 
+/** Copy of `text` with string literals (', ", `) and comments (// and /* *​/)
+ *  blanked to spaces, so a name that only appears inside one is not read as
+ *  code. Length and newlines are kept; text it cannot tokenise (an unclosed
+ *  quote or block comment, a ' or " string running to a newline) is returned
+ *  raw, so blanking can only ever follow more names, never hide a real call.
+ *  Template `${}` bodies are blanked too. */
+function blankStringsAndComments(text) {
+  let out = ''
+  let quote = null
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quote) {
+      if (c === '\\' && i + 1 < text.length) { out += ' ' + (text[i + 1] === '\n' ? '\n' : ' '); i++; continue }
+      if (c === quote) { quote = null; out += c; continue }
+      // A ' or " string cannot span a newline: reaching one means a regex literal (or similar) desynced the quote
+      // state, so fail closed and read the raw text rather than a wrongly blanked copy.
+      if (c === '\n' && quote !== '`') return text
+      out += c === '\n' ? '\n' : ' '
+      continue
+    }
+    if (c === '"' || c === "'" || c === '`') { quote = c; out += c; continue }
+    if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') { out += ' '; i++ }
+      i--
+      continue
+    }
+    if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2)
+      if (end === -1) return text // unterminated block comment: the scan lost sync
+      const stop = end + 2
+      for (; i < stop; i++) out += text[i] === '\n' ? '\n' : ' '
+      i--
+      continue
+    }
+    out += c
+  }
+  // A quote still open at the end means the scan lost sync (e.g. a backtick inside a regex literal): read the raw text.
+  return quote ? text : out
+}
+
+/** True when `code` (already blanked) references `name` as code: any use that is
+ *  not a property access (`x.name`; a spread `...name` counts) or part of a longer identifier — a call, a
+ *  `.call`/`.apply`, a generic or optional call, an alias, a value passed on. */
+function usesAsCode(code, name) {
+  return new RegExp(`(?<![\\w$])(?<!(?<!\\.)\\.)${name}(?![\\w$])`).test(code)
+}
+
 /** Resolve the names that behave like `defineHeartbeatCron` / `definePgCron`
  *  in this file, to a fixpoint:
  *    - an alias   `const def = definePgCron`            (not a call)
@@ -221,6 +268,7 @@ export function resolveDefiners(src) {
       const isFn = new RegExp(`^(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b`, 'm').test(span)
         || new RegExp(`^(?:export\\s+)?const\\s+${name}\\s*(?::[^=]+)?=\\s*(?:async\\s*)?(?:\\([^)]*\\)|\\w+)\\s*(?::[^=]+)?=>`, 'm').test(span)
       if (!isFn) continue
+      // RAW span, not the blanked copy: a missed call here would silently drop a cron from the guard.
       for (const [d, mode] of [...definers]) {
         if (new RegExp(`\\b${d}\\s*\\(`).test(span)) {
           definers.set(name, mode)
@@ -246,8 +294,9 @@ function definerChainSpans(src, definer, definers) {
     const span = topLevelSpan(src, name)
     if (!span) return null
     spans.push(span)
+    const code = blankStringsAndComments(span)
     for (const d of definers.keys()) {
-      if (seen.has(d) || !new RegExp(`\\b${d}\\b`).test(span)) continue
+      if (seen.has(d) || !usesAsCode(code, d)) continue
       seen.add(d)
       if (!BASE_DEFINERS[d]) queue.push(d)
     }

@@ -510,6 +510,96 @@ export const z = alias({ key: 'z', schedule: '0 * * * *' })`
     expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper alias — ambiguous`])
   })
 
+  it('a wrapper name inside a string or comment of another wrapper does not join its chain', () => {
+    // Catches: the chain walk following every known definer name found ANYWHERE in a span, so
+    // `hourly`'s 'daily' label and comment dragged in daily()'s schedule and a false "ambiguous".
+    const src = `
+function daily(cfg: { key: string }) {
+  return definePgCron({ ...cfg, schedule: '0 0 * * *' })
+}
+function hourly(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'daily' /* not daily() */ })
+}
+export const x = hourly({ key: 'x', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'x', mode: 'pg_cron', key: 'x', schedule: '0 * * * *' }])
+  })
+
+  it('a wrapper that really calls another wrapper with a different schedule is still ambiguous', () => {
+    // Catches: the string/comment blanking also hiding genuine code calls in the chain.
+    const src = `
+function inner(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+function outer(cfg: { key: string }) {
+  return inner({ ...cfg }) // outer wraps inner
+}
+export const z = outer({ key: 'z', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
+  })
+
+  it('a wrapper reached through .call or as a value is still in the chain (ambiguous)', () => {
+    // Catches: the chain walk following only `name(` / `= name`, so `daily.call(...)` dropped daily's schedule.
+    const src = `
+function daily(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+function outer(cfg: { key: string }) {
+  return cfg.daily ? daily.call(null, cfg) : definePgCron(cfg)
+}
+export const z = outer({ key: 'z', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
+  })
+
+  it('a regex literal holding a quote does not hide the wrapper\'s definePgCron call', () => {
+    // Catches: the quote state desyncing on /'/ and blanking the real call, so mk stopped being a definer and
+    // `nightly` silently dropped out of the guard.
+    const src = `
+function mk(cfg: { key: string }) {
+  const slug = cfg.key.replace(/'/g, '')
+  return definePgCron({ ...cfg, jobName: slug, schedule: '0 0 * * *' })
+}
+export const nightly = mk({ key: 'nightly' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'nightly', mode: 'pg_cron', key: 'nightly', schedule: '0 0 * * *' }])
+  })
+
+  it('a wrapper reached through a spread call is still in the chain (ambiguous)', () => {
+    // Catches: the property-access lookbehind also rejecting `...daily(cfg)`, so daily's schedule was dropped.
+    const src = `
+function daily(cfg: { key: string }) {
+  return definePgCron({ ...cfg, label: 'L', schedule: '5 * * * *' })
+}
+function outer(cfg: { key: string }) {
+  return { ...daily(cfg), ok: definePgCron(cfg) }
+}
+export const z = outer({ key: 'z', schedule: '0 * * * *' })`
+    const { entries, problems } = parseCronCalls(src)
+    expect(entries).toEqual([])
+    expect(problems).toEqual([`registry.ts: key/schedule of const z differ between the call and wrapper outer — ambiguous`])
+  })
+
+  it('a backtick inside a regex literal does not hide the wrapper\'s definePgCron call', () => {
+    // Catches: the backtick in /[`]/ opening a template that blanked the real call, so mk stopped being a definer
+    // and `nightly` silently dropped out of the guard.
+    const src = [
+      'function mk(cfg: { key: string }) {',
+      "  const slug = cfg.key.replace(/[`]/g, '')",
+      "  return definePgCron({ ...cfg, jobName: slug, schedule: '0 0 * * *' })",
+      '}',
+      "export const nightly = mk({ key: 'nightly' })",
+    ].join('\n')
+    const { entries, problems } = parseCronCalls(src)
+    expect(problems).toEqual([])
+    expect(entries).toEqual([{ constName: 'nightly', mode: 'pg_cron', key: 'nightly', schedule: '0 0 * * *' }])
+  })
+
   it('a wrapper call whose key is not a literal is reported loudly, never dropped', () => {
     const src = `
 function mk(key: string) {

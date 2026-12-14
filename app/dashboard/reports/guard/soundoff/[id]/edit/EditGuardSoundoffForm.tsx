@@ -10,7 +10,7 @@ import {
   soleConfiguredShift,
   type ShiftKey,
 } from '@/lib/soundoff/configured-shifts'
-import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS, TAP_SELECT_ALWAYS } from '@/lib/ui/tap-target'
 import { MIN_SOUNDOFF_HOURS, MAX_SOUNDOFF_HOURS, MAX_CORRECTION_HOURS } from '@/lib/soundoff/hours-range'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { PhtTime } from '@/components/datetime/PhtTime'
@@ -295,7 +295,7 @@ export default function EditGuardSoundoffForm({
           </label>
           <label className="block text-sm text-gray-700">
             Did your relief arrive?
-            <select name={divergence === 'extension' ? 'relief_arrived' : 'undertime_relief_arrived'} defaultValue="no" className={inputCls}>
+            <select name={divergence === 'extension' ? 'relief_arrived' : 'undertime_relief_arrived'} defaultValue="no" className={`w-full border border-gray-300 rounded-lg px-3 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_SELECT_ALWAYS}`}>
               <option value="yes">Yes</option>
               <option value="no">No</option>
             </select>

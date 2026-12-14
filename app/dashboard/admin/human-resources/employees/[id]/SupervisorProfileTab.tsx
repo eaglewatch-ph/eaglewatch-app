@@ -8,6 +8,8 @@ import { formatTenure } from '@/lib/tenure'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
 import { PhtDate } from '@/components/datetime/PhtDate'
+import { Button } from '@/components/ui/button'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import type { LicenseRecordFact } from './license-record'
 import { licenseFieldAfterResult, licenseOriginalAfterResult } from './license-touched'
 
@@ -33,6 +35,18 @@ export interface AssignedSite {
   position: string | null
 }
 
+export interface ComplianceStats {
+  total: number
+  disciplineCases: number
+  rate: number
+  /** Total biometric violations in the past 12 months for this supervisor's detachments. */
+  crosscheckViolations?: number
+  /** Biometric violations currently awaiting supervisor response. */
+  crosscheckAwaiting?: number
+  /** A count read did not come back trusted: the section says so instead of showing zeros. */
+  failed?: boolean
+}
+
 interface Props {
   employeeId: string
   licenseExpiryDate: string | null
@@ -53,15 +67,12 @@ interface Props {
   allowanceSummary?: React.ReactNode
   /** RBTD filing-quality stats, past 12 months. Null if not a registered
    *  supervisor (no linked auth account → never filed via the app). */
-  complianceStats?: {
-    total: number
-    disciplineCases: number
-    rate: number
-    /** Total biometric violations in the past 12 months for this supervisor's detachments. */
-    crosscheckViolations?: number
-    /** Biometric violations currently awaiting supervisor response. */
-    crosscheckAwaiting?: number
-  } | null
+  complianceStats?: ComplianceStats | null
+  /** The supervisor_profiles or employee_training_entries read failed. The form (and its Save) is NOT shown: Save would
+   *  blank the real profile (a failed profile read) or wipe the real trainings (delete-then-insert on a failed training read). */
+  readFailed?: boolean
+  /** The assigned-sites read failed: the Sites box says so and Promotion Order is off, instead of claiming there are no sites. */
+  sitesFailed?: boolean
   /** Whether the viewer may edit the human-resources section. Mirrors the
    *  requireSectionEdit('human-resources') gate on upsertSupervisorProfile —
    *  without it a read-only admin sees a Save button that always fails. */
@@ -72,8 +83,8 @@ interface Props {
   today: string
 }
 
-const TEXT_INPUT = cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')
-const LABEL = 'block text-xs font-medium text-gray-600 mb-1'
+const TEXT_INPUT = cn(TAP_MD, 'w-full rounded-lg border border-input bg-card px-3 py-2 text-base outline-none md:text-sm focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50')
+const LABEL = 'mb-1 block text-xs font-medium text-muted-foreground'
 
 /** Read-only licence issue date, from the Security License record (edited on HR Documents, not here). Props only, no clock. */
 function LicenseIssueLine({
@@ -91,7 +102,7 @@ function LicenseIssueLine({
   const recordExpiry = record?.expiryDate ?? null
   const mismatch = recordExpiry !== null && licenseExpiryDate !== null && recordExpiry !== licenseExpiryDate
   return (
-    <div className="mt-1 space-y-0.5 text-xs text-gray-500" data-testid="supervisor-license-issue">
+    <div className="mt-1 space-y-0.5 text-xs text-muted-foreground" data-testid="supervisor-license-issue">
       <p>
         {!record ? (
           'No Security License record on file'
@@ -126,6 +137,8 @@ export default function SupervisorProfileTab({
   trainings = [],
   allowanceSummary,
   complianceStats,
+  readFailed = false,
+  sitesFailed = false,
   canEdit = false,
   today,
 }: Props) {
@@ -190,253 +203,273 @@ export default function SupervisorProfileTab({
     startTransition(() => { formAction(fd) })
   }
 
-  const promotionOrderHref = detachmentId
+  // The Promotion Order link needs a known assignment; a failed sites read says so instead of "assign first".
+  const promotionOrderHref = !sitesFailed && detachmentId
     ? `/dashboard/admin/human-resources/employees/${employeeId}/promotion-order`
     : null
+  const promotionOrderOffWhy = sitesFailed ? "Couldn't load the assigned sites" : 'Assign this supervisor to a detachment first'
 
-  return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      {/* `contents` so the wrapper disables every control without altering
-          layout — same idiom as the settings forms (CiSharingSettingsForm et al). */}
-      <fieldset disabled={!canEdit} className="contents space-y-5">
-      {sites.length > 0 && (
-        <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-xs uppercase tracking-wide font-semibold text-slate-500">
-                Sites covered ({sites.length})
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Training changes apply to this person across all sites.
-              </p>
-            </div>
-          </div>
-          <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1.5">
-            {sites.map((s) => (
-              <li key={s.detachment_id}>
-                <Link
-                  href={`/dashboard/admin/clients/detachments/${s.detachment_id}`}
-                  className={cn(TAP_MD, 'inline-flex items-center gap-1.5 text-xs px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-700 transition-colors')}
-                  title={s.position ?? undefined}
-                >
-                  {s.detachment_name}
-                  {s.position && (
-                    <span className="text-[10px] text-slate-400 normal-case">
-                      · {s.position}
-                    </span>
-                  )}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {/* Always-visible top row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label className={LABEL}>License Type</label>
-          <input type="text" name="license_type"
-            defaultValue={p?.license_type ?? ''}
-            placeholder="e.g. Security Officer License Type II"
-            className={TEXT_INPUT} />
-        </div>
-        <div>
-          <label className={LABEL}>Date of Expiry</label>
-          <input type="date" name="license_expiry_date" key={licenseKey}
-            defaultValue={licenseDefault}
-            onChange={(e) => { setLicenseValue(e.target.value); setLicenseTouched(true) }}
-            className={TEXT_INPUT} />
-          <input type="hidden" name="license_expiry_date_original" value={licenseOriginal} />
-          <input type="hidden" name="license_touched" value={licenseTouched ? '1' : '0'} />
-          <LicenseIssueLine employeeId={employeeId} licenseExpiryDate={licenseExpiryDate} licenseRecord={licenseRecord} />
-        </div>
-      </div>
-
-      {showScreening && (
-      <CollapsibleSection id="sp.screening" title="Screening">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-          <div>
-            <label className={LABEL}>Date Start</label>
-            <input type="date" name="screening_start_date"
-              defaultValue={p?.screening_start_date ?? ''}
-              className={TEXT_INPUT} />
-          </div>
-          <div>
-            <label className={LABEL}>Screening Date</label>
-            <input type="date" name="screening_date"
-              defaultValue={p?.screening_date ?? ''}
-              className={TEXT_INPUT} />
-          </div>
-          <div>
-            <label className={LABEL}>Start Date</label>
-            <input type="date" name="start_date"
-              defaultValue={p?.start_date ?? ''}
-              className={TEXT_INPUT} />
-            {(() => {
-              const t = formatTenure(p?.start_date, today)
-              return t ? <p className="mt-1 text-[11px] text-gray-400">Tenure: {t}</p> : null
-            })()}
-          </div>
-          <div>
-            <label className={LABEL}>Promotion Order Creation Date</label>
-            <div className="flex gap-2">
-              <input type="date" name="promotion_order_date"
-                defaultValue={p?.promotion_order_date ?? ''}
-                className={TEXT_INPUT} />
-              {promotionOrderHref ? (
-                <a
-                  href={promotionOrderHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={cn(TAP_MD, 'shrink-0 px-3 py-2 bg-green-600 text-white text-xs font-semibold rounded-lg hover:bg-green-700 inline-flex items-center')}
-                >
-                  Promotion Order
-                </a>
-              ) : (
-                <span
-                  title="Assign this supervisor to a detachment first"
-                  className="shrink-0 px-3 py-2 bg-gray-200 text-gray-500 text-xs font-semibold rounded-lg cursor-not-allowed inline-flex items-center"
-                >
-                  Promotion Order
+  const sitesBox = sitesFailed ? (
+    <LoadFailedAlert what="the assigned sites" />
+  ) : sites.length > 0 ? (
+    <div className="rounded-lg border bg-muted/50 px-4 py-3">
+      <p className="text-xs font-semibold text-muted-foreground">
+        Sites covered ({sites.length})
+      </p>
+      <p className="mt-0.5 text-xs text-muted-foreground">
+        Training changes apply to this person across all sites.
+      </p>
+      <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-2">
+        {sites.map((s) => (
+          <li key={s.detachment_id}>
+            <Link
+              href={`/dashboard/admin/clients/detachments/${s.detachment_id}`}
+              className={cn(TAP_MD, 'inline-flex min-w-0 items-center gap-1.5 break-words rounded-full border bg-card px-2 py-0.5 text-xs text-foreground transition-colors hover:border-link hover:text-link')}
+              title={s.position ?? undefined}
+            >
+              {s.detachment_name}
+              {s.position && (
+                <span className="text-xs text-muted-foreground">
+                  · {s.position}
                 </span>
               )}
-            </div>
-          </div>
-          <div className="sm:col-span-2">
-            <label className={LABEL}>Remarks</label>
-            <textarea name="screening_remarks" rows={3}
-              defaultValue={p?.screening_remarks ?? ''}
-              className={TEXT_INPUT} />
-          </div>
-        </div>
-      </CollapsibleSection>
-      )}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ) : null
 
-      {allowanceSummary}
-
-      {complianceStats && (
-        <CollapsibleSection id="sp.compliance" title="Compliance · RBTDs filed (past 12mo)">
-          <div className="grid grid-cols-3 gap-3 text-sm pt-2">
-            <div className="rounded border border-gray-200 bg-gray-50 p-3">
-              <div className="text-xs font-medium text-gray-600 uppercase tracking-wide">RBTDs Filed</div>
-              <div className="mt-1 text-2xl font-bold text-gray-900">{complianceStats.total}</div>
+  // Outside the write-gate fieldset: a Try again / Retry button inside it would be disabled for a view-only admin.
+  const complianceSection = complianceStats && (
+    <CollapsibleSection id="sp.compliance" title="Compliance · RBTDs filed (past 12mo)">
+      {complianceStats.failed ? (
+        <div className="pt-2"><LoadFailedAlert what="the compliance counts" /></div>
+      ) : (
+        <>
+          <div className="grid grid-cols-3 gap-3 pt-2 text-sm">
+            <div className="rounded border bg-muted/50 p-3">
+              <div className="text-xs font-medium text-muted-foreground">RBTDs filed</div>
+              <div className="mt-1 text-2xl font-bold text-foreground">{complianceStats.total}</div>
             </div>
-            <div className="rounded border border-amber-200 bg-amber-50 p-3">
-              <div className="text-xs font-medium text-amber-700 uppercase tracking-wide">Discipline Cases</div>
-              <div className="mt-1 text-2xl font-bold text-amber-900">{complianceStats.disciplineCases}</div>
+            <div className="rounded border border-warning-border bg-warning-surface p-3">
+              <div className="text-xs font-medium text-warning-fg">Discipline cases</div>
+              <div className="mt-1 text-2xl font-bold text-warning-fg-strong">{complianceStats.disciplineCases}</div>
             </div>
-            <div className="rounded border border-blue-200 bg-blue-50 p-3">
-              <div className="text-xs font-medium text-blue-700 uppercase tracking-wide">Discipline Rate</div>
-              <div className="mt-1 text-2xl font-bold text-blue-900">
+            <div className="rounded border border-info-fg/20 bg-info-bg p-3">
+              <div className="text-xs font-medium text-info-fg">Discipline rate</div>
+              <div className="mt-1 text-2xl font-bold text-info-fg">
                 {complianceStats.total > 0 ? `${complianceStats.rate}%` : '—'}
               </div>
             </div>
             {complianceStats.crosscheckViolations !== undefined && (
-              <div className="rounded border border-rose-200 bg-rose-50 p-3">
-                <div className="text-xs font-medium text-rose-700 uppercase tracking-wide">Crosscheck Violations</div>
-                <div className="mt-1 text-2xl font-bold text-rose-900">{complianceStats.crosscheckViolations}</div>
-                <div className="text-[10px] text-rose-500 mt-0.5">past 12 months</div>
+              <div className="rounded border border-danger-fg/20 bg-danger-bg/50 p-3">
+                <div className="text-xs font-medium text-danger-fg">Crosscheck violations</div>
+                <div className="mt-1 text-2xl font-bold text-danger-fg">{complianceStats.crosscheckViolations}</div>
+                <div className="mt-0.5 text-xs text-danger-fg">past 12 months</div>
               </div>
             )}
             {complianceStats.crosscheckAwaiting !== undefined && (
-              <div className={`rounded border p-3 ${complianceStats.crosscheckAwaiting > 0 ? 'border-amber-200 bg-amber-50' : 'border-gray-200 bg-gray-50'}`}>
-                <div className={`text-xs font-medium uppercase tracking-wide ${complianceStats.crosscheckAwaiting > 0 ? 'text-amber-700' : 'text-gray-600'}`}>Awaiting Response</div>
-                <div className={`mt-1 text-2xl font-bold ${complianceStats.crosscheckAwaiting > 0 ? 'text-amber-900' : 'text-gray-900'}`}>{complianceStats.crosscheckAwaiting}</div>
-                <div className={`text-[10px] mt-0.5 ${complianceStats.crosscheckAwaiting > 0 ? 'text-amber-500' : 'text-gray-400'}`}>pending justification</div>
+              <div className={cn('rounded border p-3', complianceStats.crosscheckAwaiting > 0 ? 'border-warning-border bg-warning-surface' : 'bg-muted/50')}>
+                <div className={cn('text-xs font-medium', complianceStats.crosscheckAwaiting > 0 ? 'text-warning-fg' : 'text-muted-foreground')}>Awaiting response</div>
+                <div className={cn('mt-1 text-2xl font-bold', complianceStats.crosscheckAwaiting > 0 ? 'text-warning-fg-strong' : 'text-foreground')}>{complianceStats.crosscheckAwaiting}</div>
+                <div className={cn('mt-0.5 text-xs', complianceStats.crosscheckAwaiting > 0 ? 'text-warning-fg' : 'text-muted-foreground')}>pending justification</div>
               </div>
             )}
           </div>
           {complianceStats.total === 0 && (
-            <p className="mt-2 text-xs text-gray-500">
+            <p className="mt-2 text-xs text-muted-foreground">
               No RBTDs filed in the past 12 months.
             </p>
           )}
           {complianceStats.total > 0 && complianceStats.rate < 20 && (
-            <p className="mt-2 text-xs text-gray-600">
+            <p className="mt-2 text-xs text-muted-foreground">
               Most of this supervisor&apos;s RBTD filings are clean — they&apos;re catching few violations.
             </p>
           )}
           {complianceStats.total > 0 && complianceStats.rate > 60 && (
-            <p className="mt-2 text-xs text-gray-600">
+            <p className="mt-2 text-xs text-muted-foreground">
               High discipline-case rate — likely a problem detachment, or this supervisor is filing RBTDs only when violations are present.
             </p>
           )}
-        </CollapsibleSection>
+        </>
       )}
+    </CollapsibleSection>
+  )
 
-      <CollapsibleSection id="sp.training" title="Training">
-        <div className="space-y-2 pt-2">
-          {trainingRows.length === 0 && (
-            <p className="text-xs text-slate-400 italic">
-              No training records yet. Click &ldquo;+ Add training&rdquo; to log a course or
-              certification (e.g. EWI Training D1, BSCC, CSP, First Aid, Firearms
-              Cert&hellip;).
-            </p>
-          )}
-          {trainingRows.map((row, i) => (
-            <div key={i} className="grid grid-cols-[1fr_180px_auto] gap-2 items-center">
-              <input
-                type="text"
-                value={row.name}
-                onChange={(e) => updateTraining(i, { name: e.target.value })}
-                placeholder="Training name"
-                className={TEXT_INPUT}
-              />
-              <input
-                type="date"
-                value={row.completed_date ?? ''}
-                onChange={(e) => updateTraining(i, { completed_date: e.target.value || null })}
-                className={TEXT_INPUT}
-              />
-              <input type="hidden" name="training_names" value={row.name} />
-              <input type="hidden" name="training_dates" value={row.completed_date ?? ''} />
-              <button
-                type="button"
-                onClick={() => removeTraining(i)}
-                className={cn(TAP_ICON_MD, 'inline-flex items-center justify-center text-slate-400 hover:text-red-500 text-xl px-2')}
-                aria-label="Remove training"
-              >
-                ×
-              </button>
-            </div>
-          ))}
-          <button
-            type="button"
-            onClick={addTraining}
-            className={cn(TAP_MD, 'text-sm text-blue-600 hover:text-blue-800 font-medium')}
-          >
-            + Add training
-          </button>
-        </div>
-      </CollapsibleSection>
-
-      {state?.error && (
-        <p className="text-sm text-red-600">{state.error}</p>
-      )}
-      {state?.ok && (
-        <p className="text-sm text-green-600">Saved.</p>
-      )}
-      {state?.licenseChangedElsewhere && (
-        <p role="status" className="text-sm text-amber-700">
-          {typedKept ? 'The licence expiry was changed elsewhere to' : 'The licence expiry was changed elsewhere — it now shows'}{' '}
-          {state.licenseBaseline ? <PhtDate ymd={state.licenseBaseline} /> : 'no date'}
-          {typedKept ? '; your typed date was kept and will need a refresh to save.' : '.'}
-        </p>
-      )}
-
-      <div className="flex gap-3 pt-4 border-t border-gray-100">
-        <button type="submit" disabled={isPending}
-          className={cn(TAP_MD, 'px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50')}>
-          {isPending ? 'Saving…' : 'Save Supervisor Profile'}
-        </button>
+  // A failed profile / training read: no form at all. Rendering it would put a Save in front of a blank profile or an
+  // empty training list, and Save writes exactly that (blanks over the profile; delete-then-insert over the trainings).
+  if (readFailed) {
+    return (
+      <div className="flex flex-col gap-5">
+        <LoadFailedAlert what="the supervisor profile" />
+        {sitesBox}
+        {allowanceSummary}
+        {complianceSection}
+        {auditTimeline}
       </div>
+    )
+  }
+
+  return (
+    // Three segments in one form: the write gate (a disabled fieldset, `contents` so it does not alter layout; same idiom as the
+    // settings forms) covers the inputs, and the read-only blocks between them stay outside it so their buttons keep working.
+    <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+      {sitesBox}
+
+      <fieldset disabled={!canEdit} className="contents">
+        {/* Always-visible top row */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className={LABEL}>License Type</label>
+            <input type="text" name="license_type"
+              defaultValue={p?.license_type ?? ''}
+              placeholder="e.g. Security Officer License Type II"
+              className={TEXT_INPUT} />
+          </div>
+          <div>
+            <label className={LABEL}>Date of Expiry</label>
+            <input type="date" name="license_expiry_date" key={licenseKey}
+              defaultValue={licenseDefault}
+              onChange={(e) => { setLicenseValue(e.target.value); setLicenseTouched(true) }}
+              className={TEXT_INPUT} />
+            <input type="hidden" name="license_expiry_date_original" value={licenseOriginal} />
+            <input type="hidden" name="license_touched" value={licenseTouched ? '1' : '0'} />
+            <LicenseIssueLine employeeId={employeeId} licenseExpiryDate={licenseExpiryDate} licenseRecord={licenseRecord} />
+          </div>
+        </div>
+
+        {showScreening && (
+        <CollapsibleSection id="sp.screening" title="Screening">
+          <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-2">
+            <div>
+              <label className={LABEL}>Date Start</label>
+              <input type="date" name="screening_start_date"
+                defaultValue={p?.screening_start_date ?? ''}
+                className={TEXT_INPUT} />
+            </div>
+            <div>
+              <label className={LABEL}>Screening Date</label>
+              <input type="date" name="screening_date"
+                defaultValue={p?.screening_date ?? ''}
+                className={TEXT_INPUT} />
+            </div>
+            <div>
+              <label className={LABEL}>Start Date</label>
+              <input type="date" name="start_date"
+                defaultValue={p?.start_date ?? ''}
+                className={TEXT_INPUT} />
+              {(() => {
+                const t = formatTenure(p?.start_date, today)
+                return t ? <p className="mt-1 text-xs text-muted-foreground">Tenure: {t}</p> : null
+              })()}
+            </div>
+            <div>
+              <label className={LABEL}>Promotion Order Creation Date</label>
+              <div className="flex gap-2">
+                <input type="date" name="promotion_order_date"
+                  defaultValue={p?.promotion_order_date ?? ''}
+                  className={TEXT_INPUT} />
+                {promotionOrderHref ? (
+                  <Button asChild variant="outline" className={TAP_MD}>
+                    <a href={promotionOrderHref} target="_blank" rel="noreferrer">Promotion Order</a>
+                  </Button>
+                ) : (
+                  <Button type="button" variant="outline" disabled className={TAP_MD}>Promotion Order</Button>
+                )}
+              </div>
+              {!promotionOrderHref && (
+                <p className="mt-1 text-xs text-muted-foreground">{promotionOrderOffWhy}</p>
+              )}
+            </div>
+            <div className="sm:col-span-2">
+              <label className={LABEL}>Remarks</label>
+              <textarea name="screening_remarks" rows={3}
+                defaultValue={p?.screening_remarks ?? ''}
+                className={TEXT_INPUT} />
+            </div>
+          </div>
+        </CollapsibleSection>
+        )}
       </fieldset>
 
-      {/* Outside the fieldset: read-only history, and it may contain links a
+      {allowanceSummary}
+
+      {complianceSection}
+
+      <fieldset disabled={!canEdit} className="contents">
+        <CollapsibleSection id="sp.training" title="Training">
+          <div className="space-y-2 pt-2">
+            {trainingRows.length === 0 && (
+              <p className="text-xs italic text-muted-foreground">
+                No training records yet. Click &ldquo;+ Add training&rdquo; to log a course or
+                certification (e.g. EWI Training D1, BSCC, CSP, First Aid, Firearms
+                Cert&hellip;).
+              </p>
+            )}
+            {trainingRows.map((row, i) => (
+              <div key={i} className="grid grid-cols-[1fr_auto] items-center gap-2 sm:grid-cols-[1fr_180px_auto]">
+                <input
+                  type="text"
+                  value={row.name}
+                  onChange={(e) => updateTraining(i, { name: e.target.value })}
+                  placeholder="Training name"
+                  className={cn(TEXT_INPUT, 'col-span-2 sm:col-span-1')}
+                />
+                <input
+                  type="date"
+                  value={row.completed_date ?? ''}
+                  onChange={(e) => updateTraining(i, { completed_date: e.target.value || null })}
+                  className={TEXT_INPUT}
+                />
+                <input type="hidden" name="training_names" value={row.name} />
+                <input type="hidden" name="training_dates" value={row.completed_date ?? ''} />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => removeTraining(i)}
+                  className={cn(TAP_ICON_MD, 'px-2 text-xl text-muted-foreground hover:text-danger-fg')}
+                  aria-label="Remove training"
+                >
+                  ×
+                </Button>
+              </div>
+            ))}
+            <Button
+              type="button"
+              variant="link"
+              onClick={addTraining}
+              className={TAP_MD}
+            >
+              + Add training
+            </Button>
+          </div>
+        </CollapsibleSection>
+
+        {state?.error && (
+          <p className="text-sm text-danger-fg">{state.error}</p>
+        )}
+        {state?.ok && (
+          <p className="text-sm text-success-fg">Saved.</p>
+        )}
+        {state?.licenseChangedElsewhere && (
+          <p role="status" className="text-sm text-warning-fg">
+            {typedKept ? 'The licence expiry was changed elsewhere to' : 'The licence expiry was changed elsewhere — it now shows'}{' '}
+            {state.licenseBaseline ? <PhtDate ymd={state.licenseBaseline} /> : 'no date'}
+            {typedKept ? '; your typed date was kept and will need a refresh to save.' : '.'}
+          </p>
+        )}
+
+        <div className="flex gap-3 border-t pt-4">
+          <Button type="submit" disabled={isPending} className={TAP_MD}>
+            {isPending ? 'Saving…' : 'Save Supervisor Profile'}
+          </Button>
+        </div>
+      </fieldset>
+
+      {/* Outside the fieldsets: read-only history, and it may contain links a
           disabled fieldset would make unclickable. */}
       {auditTimeline && <div className="pt-2">{auditTimeline}</div>}
     </form>
   )
 }
-

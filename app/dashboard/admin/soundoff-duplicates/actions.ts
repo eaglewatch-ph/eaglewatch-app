@@ -352,7 +352,8 @@ export async function tagAsStartEnd(input: {
     }
     const res = await editGuardSoundoffLocked(admin, {
       actorId: auth.userId, right: 'super-admin', row: found.row,
-      patch: { type: 'end', hours_rendered: guardHours },
+      // #3342: a material End change carries a reason at the database boundary; the retag sends the fixed system code
+      patch: { type: 'end', hours_rendered: guardHours, edit_reason_code: 'duplicate_or_system_error' },
       rows: snapshot, cells: [], dates: [], unconfirmDate: null,
     })
     switch (res.status) {

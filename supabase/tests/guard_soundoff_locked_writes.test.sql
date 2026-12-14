@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(390);
+select plan(425);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -1637,9 +1637,9 @@ select is(pg_temp.edit(pg_temp.u(80), pg_temp.so(9920), 'admin', '{"hours_render
 select is(pg_temp.edit(pg_temp.u(8), pg_temp.so(9922), 'super-admin', '{"hours_rendered":8,"edit_reason_code":"duplicate_or_system_error"}'), 'own_record_locked', 'deny (#3342): a super admin retagging / correcting an End on their own record is refused');
 -- an own-site SA owning the record: guard g(10) is u(2)'s own employee row
 insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered) values
-  (pg_temp.so(9970), pg_temp.g(10), pg_temp.u(3), pg_temp.d(2), 'DS', 'start', clock_timestamp() - interval '8 hours 5 minutes', null),
-  (pg_temp.so(9971), pg_temp.g(10), pg_temp.u(3), pg_temp.d(2), 'DS', 'end', clock_timestamp() - interval '5 minutes', 7.5);
-select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(9971), 'own-site', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'own_record_locked', 'deny (#3342): an own-site SA correcting the End of their own record is refused');
+  (pg_temp.so(9940), pg_temp.g(10), pg_temp.u(3), pg_temp.d(2), 'DS', 'start', clock_timestamp() - interval '8 hours 5 minutes', null),
+  (pg_temp.so(9941), pg_temp.g(10), pg_temp.u(3), pg_temp.d(2), 'DS', 'end', clock_timestamp() - interval '5 minutes', 7.5);
+select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(9941), 'own-site', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'own_record_locked', 'deny (#3342): an own-site SA correcting the End of their own record is refused');
 -- FAILS IF the rule over-blocks: an independent SA / admin doing the same correction with a reason is fine
 select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(9923), 'own-site', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (#3342): an independent own-site SA corrects an End with a reason');
 select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(9924), 'admin', '{"hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (#3342): an independent admin corrects an End with a reason');

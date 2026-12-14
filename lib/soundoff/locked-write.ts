@@ -63,7 +63,7 @@ export const cellsArg = (cells: readonly LockCell[]) =>
   cells.map((c) => ({ detachment_id: c.detachmentId, work_date: c.workDate }))
 
 export type RpcOutcome =
-  | { kind: 'status'; status: string }
+  | { kind: 'status'; status: string; data?: Record<string, unknown> }
   | { kind: 'busy' }
   | { kind: 'error'; error: unknown }
 
@@ -79,7 +79,7 @@ export async function callLockedRpc(admin: AnyClient, fn: string, args: Record<s
       return code === '55P03' || code === '40P01' ? { kind: 'busy' } : { kind: 'error', error }
     }
     const status = (data as { status?: unknown } | null)?.status
-    return typeof status === 'string' ? { kind: 'status', status } : { kind: 'error', error: { message: 'unexpected rpc answer' } }
+    return typeof status === 'string' ? { kind: 'status', status, data: (data ?? undefined) as Record<string, unknown> | undefined } : { kind: 'error', error: { message: 'unexpected rpc answer' } }
   } catch (e) {
     return { kind: 'error', error: e }
   }
@@ -112,6 +112,8 @@ export async function readLiveRow(admin: AnyClient, id: string): Promise<{ kind:
 
 export type RefuseReason =
   | 'no-right' | 'other-site' | 'locked' | 'lock-unknown' | 'not-served' | 'served-unavailable' | 'gone' | 'busy'
+  /** #3342: an End can no longer be deleted by its guard (end_locked) or on one's own record (own_record_locked); a Start with an End after it can't be deleted by the guard / owner (start-has-end); a pending report must be decided first (report-pending). */
+  | 'end-locked' | 'start-has-end' | 'report-pending'
 
 export type TrashOutcome =
   | { kind: 'moved' }
@@ -211,6 +213,9 @@ export async function trashGuardSoundoffLocked(args: TrashArgs): Promise<TrashOu
       case 'period_closed': return refused('locked')
       case 'unknown': return refused('lock-unknown')
       case 'refused': return refused('no-right')
+      case 'end_locked': case 'own_record_locked': return refused('end-locked')
+      case 'start_has_end': return refused('start-has-end')
+      case 'end_report_pending': return refused('report-pending')
       default: return { kind: 'failed', moved: await wasMovedByActor(admin, current.id, identity.userId) }
     }
   }
@@ -234,12 +239,15 @@ export async function trashGuardSoundoffLocked(args: TrashArgs): Promise<TrashOu
 
 export type SkippedBy = {
   noRight: number; otherSite: number; locked: number; notServed: number; unknown: number; gone: number; busy: number
+  /** #3342: skipped because a pending duty extension / undertime report must be decided first. */
+  reportPending: number
 }
-export const emptySkippedBy = (): SkippedBy => ({ noRight: 0, otherSite: 0, locked: 0, notServed: 0, unknown: 0, gone: 0, busy: 0 })
+export const emptySkippedBy = (): SkippedBy => ({ noRight: 0, otherSite: 0, locked: 0, notServed: 0, unknown: 0, gone: 0, busy: 0, reportPending: 0 })
 
 export const skipKeyOf = (reason: RefuseReason): keyof SkippedBy => {
   switch (reason) {
-    case 'no-right': return 'noRight'
+    case 'no-right': case 'end-locked': case 'start-has-end': return 'noRight'
+    case 'report-pending': return 'reportPending'
     case 'other-site': return 'otherSite'
     case 'locked': return 'locked'
     case 'not-served': return 'notServed'
@@ -399,6 +407,8 @@ export async function editJudgement(
 
 export type EditStatus =
   | 'ok' | 'gone' | 'conflict' | 'period_closed' | 'unknown' | 'refused' | 'busy' | 'one-day-off' | 'one-store' | 'report_linked' | 'failed'
+  // #3342 (20270218100100): the own End window and the staff rules, answered by the database
+  | 'own_record_locked' | 'end_locked' | 'end_report_linked' | 'end_store_required' | 'report_reason_missing' | 'reason_required' | 'end_report_pending'
 
 /** edit_guard_soundoff_locked: the patch is applied under the guard's lock after the snapshot / right / period re-check. The patch keys
  *  an actor may send depend on `right` (type: admin | super-admin; detachment_id: admin | super-admin | own-report; shift / hours / reason: any; super-admin = an active super_admin
@@ -415,7 +425,7 @@ export async function editGuardSoundoffLocked(admin: AnyClient, a: {
   unconfirmDate: string | null
   /** The shift / hours the form loaded: pinned under the lock (p_expected_row), so a correction that landed meanwhile is a `conflict`. */
   loaded?: LoadedValues | null
-}): Promise<{ status: EditStatus; error?: { code?: string; message?: string } | null }> {
+}): Promise<{ status: EditStatus; error?: { code?: string; message?: string } | null; /** An ok in-window own End edit: did the database file a report for the new hours? */ report?: 'filed' | 'none' }> {
   const out = await callLockedRpc(admin, 'edit_guard_soundoff_locked', {
     p_actor: a.actorId,
     p_id: a.row.id,
@@ -435,7 +445,10 @@ export async function editGuardSoundoffLocked(admin: AnyClient, a: {
     return { status: 'failed', error: out.error as { code?: string; message?: string } | null }
   }
   switch (out.status) {
-    case 'ok': case 'gone': case 'conflict': case 'period_closed': case 'unknown': case 'refused': case 'report_linked': return { status: out.status }
+    case 'ok': return { status: 'ok', report: out.data?.report === 'filed' ? 'filed' : 'none' }
+    case 'gone': case 'conflict': case 'period_closed': case 'unknown': case 'refused': case 'report_linked':
+    case 'own_record_locked': case 'end_locked': case 'end_report_linked': case 'end_store_required': case 'report_reason_missing': case 'reason_required': case 'end_report_pending':
+      return { status: out.status }
     default: return { status: 'failed', error: { message: `edit answered ${out.status}` } }
   }
 }

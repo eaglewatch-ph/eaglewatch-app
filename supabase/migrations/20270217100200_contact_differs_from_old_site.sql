@@ -3,19 +3,25 @@
 -- "Contact number differs from old site": the list behind the third view of the Accessibility page's Flags tab, and the one-click "Use old site's number" that goes with it.
 --
 -- WHY. The roster import treats the old site as master: it overwrites the app's contact number with the sheet's unless the number was confirmed (a guard's Accessibility form, or an admin's
--- link-time replacement: 20270217100000 / 20270217100100). An admin cannot see which guards that will happen to. This lists the guards whose number in the NEWEST import run's snapshot
+-- link-time replacement: 20270217100000 / 20270217100100). An admin cannot see which guards that will happen to. This lists the guards whose number in the NEWEST FINISHED-OK import run's snapshot
 -- (old_site_guard_details) differs from the number on file, says where the number on file came from, and whether the next import will keep it or put the old site's back.
 --
+-- THE SNAPSHOT. Both functions read the same one: the newest run that has snapshot rows AND finished ok (roster_import_runs.finished_at is set and ok). A run still open, or one that
+-- died after a chunk committed, holds only some guards' rows and provisional numbers (a later chunk can change a guard's winning value), so it is ignored until it finishes ok; the list
+-- then shows the last complete import, and the write cannot accept a number a later chunk may change.
+--
 -- WHAT. Two SECURITY DEFINER functions, service role only (the admin client calls them behind the page's gate; each re-checks the actor in SQL):
---   * accessibility_contact_differs_list(p_actor, p_limit, p_offset): any ACTIVE admin-tier actor (as accessibility_address_hr_list). Row = a guard of the newest run whose readable old-site number
+--   * accessibility_contact_differs_list(p_actor, p_limit, p_offset): any ACTIVE admin-tier actor (as accessibility_address_hr_list). Row = a guard of that snapshot whose readable old-site number
 --     (_old_site_phone_readable, digits present) is not the normalised number on file (_old_site_norm_phone); placeholders (employees.is_placeholder) and blank app numbers (the import fills those
 --     itself) are not listed. The page is cut in SQL and every row carries total_count (the API returns at most 1,000 rows per call); order = name, guard code, id (unique).
---     app_source / app_source_at = the newest of the guard's own Accessibility-form report (as the import's lateral: submitted_at, not submitted_at_repaired, by the guard's own account) and the newest
---     link confirmation: 'guard' | 'account_link' | 'other' (no confirmation). will_keep = the import's own rule for the contact number: the newest confirmation falls on or after the Manila
+--     old_site_number = the number a "use the old site's number" write would store (the first comma-separated number of the cell), so the admin sees what is saved.
+--     app_source / app_source_at = the latest confirmation of the number on file: the newer of the guard's own Accessibility-form report (as the import's lateral: submitted_at, not
+--     submitted_at_repaired, by the guard's own account) and the newest link confirmation THAT STORED THE NUMBER NOW ON FILE (a link whose number was since edited is not the source):
+--     'guard' | 'account_link' | 'other' (no such confirmation; an HR edit or the import). It is the latest confirmation, not proof of origin: a guard's report is not compared with the number. will_keep = the import's own rule for the contact number: the newest confirmation falls on or after the Manila
 --     midnight that ends contact_since (the old site's value first seen); it is a forecast: the old site changing the value again before the import resets contact_since.
 --   * accessibility_contact_use_old_site(p_actor, p_employee_id, p_seen_app_number, p_seen_old_number): an active admin who also holds the Human Resources EDIT right (the link replace's rule:
 --     super_admin / department_manager, or a classification with no all/write restriction on human-resources; the shared advisory key K is taken shared first, as the link does). Locks the
---     actor's profile, then the employee row, re-reads the newest run's number, and writes employees.contact_number = the old site's first number ONLY when (1) the guard is still listed, (2) the
+--     actor's profile, then the employee row, re-reads the snapshot's number, and writes employees.contact_number = the old site's first number ONLY when (1) the guard is still listed, (2) the
 --     number on file is still what the admin saw and (3) the old site's number is still what the admin saw. Otherwise nothing is written and the answer says why. The employees edit-history
 --     trigger records the change (the caller passes the actor header); the caller writes the audit row. Answer: {ok, code}; codes: ok | not_allowed | no_edit_right | not_found | not_listed |
 --     stale_app | stale_old.
@@ -38,7 +44,10 @@ BEGIN
 
   RETURN QUERY
   WITH latest AS (
-    SELECT max(s.import_run_id) AS run_id FROM public.old_site_guard_details s
+    SELECT max(s.import_run_id) AS run_id
+      FROM public.old_site_guard_details s
+      JOIN public.roster_import_runs r ON r.run_id = s.import_run_id
+     WHERE r.finished_at IS NOT NULL AND r.ok
   ),
   diff AS (
     SELECT e.id AS employee_id, e.full_name, e.guard_code, e.detachment_id, e.contact_number AS app_number,
@@ -61,11 +70,9 @@ BEGIN
   SELECT 'ok'::text, p.total,
          p.employee_id, p.full_name, p.guard_code, dt.name,
          p.app_number,
-         CASE WHEN acc.at IS NULL AND lnk.at IS NULL THEN 'other'
-              WHEN lnk.at IS NULL OR acc.at >= lnk.at THEN 'guard'
-              ELSE 'account_link' END,
-         GREATEST(acc.at, lnk.at),
-         p.old_number, p.export_day,
+         src.kind,
+         CASE src.kind WHEN 'guard' THEN acc.at WHEN 'account_link' THEN lnk.at END,
+         btrim(split_part(p.old_number, ',', 1)), p.export_day,
          COALESCE(GREATEST(acc.at, lnk.at) >= (p.since + 1)::timestamp AT TIME ZONE 'Asia/Manila', false)
     FROM paged p
     LEFT JOIN public.detachments dt ON dt.id = p.detachment_id
@@ -80,13 +87,20 @@ BEGIN
        LIMIT 1
     ) acc ON true
     LEFT JOIN LATERAL (
-      SELECT cc.confirmed_at AS at
+      SELECT cc.confirmed_at AS at,
+             public._old_site_norm_phone(cc.contact_number) IS NOT DISTINCT FROM public._old_site_norm_phone(p.app_number) AS same
         FROM public.employee_contact_confirmations cc
        WHERE cc.employee_id = p.employee_id
          AND cc.confirmed_at <= clock_timestamp()
        ORDER BY cc.confirmed_at DESC, cc.id DESC
        LIMIT 1
     ) lnk ON true
+    CROSS JOIN LATERAL (
+      -- the link counts as the source only when it stored the number now on file
+      SELECT CASE WHEN acc.at IS NULL AND NOT COALESCE(lnk.same, false) THEN 'other'
+                  WHEN NOT COALESCE(lnk.same, false) OR acc.at >= lnk.at THEN 'guard'
+                  ELSE 'account_link' END AS kind
+    ) src
    ORDER BY p.full_name NULLS LAST, p.guard_code NULLS LAST, p.employee_id;
 END
 $fn$;
@@ -124,12 +138,13 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'code', 'not_found');
   END IF;
 
-  -- the newest run's number, read under the employee lock; the same listing rule as accessibility_contact_differs_list
+  -- the snapshot's number (newest finished-ok run with rows), read under the employee lock; the same snapshot and listing rule as accessibility_contact_differs_list
   SELECT s.contact_number INTO v_old
     FROM public.old_site_guard_details s
     JOIN public.employees e ON e.id = s.employee_id
    WHERE s.employee_id = p_employee_id
-     AND s.import_run_id = (SELECT max(x.import_run_id) FROM public.old_site_guard_details x)
+     AND s.import_run_id = (SELECT max(x.import_run_id) FROM public.old_site_guard_details x
+                              JOIN public.roster_import_runs r ON r.run_id = x.import_run_id WHERE r.finished_at IS NOT NULL AND r.ok)
      AND NOT e.is_placeholder
      AND public._old_site_phone_readable(s.contact_number)
      AND public._old_site_norm_phone(s.contact_number) !~ '^text:';
@@ -155,7 +170,7 @@ END
 $fn$;
 
 COMMENT ON FUNCTION public.accessibility_contact_differs_list(uuid, integer, integer) IS
-  'Guards whose readable old-site contact number (newest import run) differs from the number on file, with where the number on file came from and whether the next import keeps it; any active admin, paged in SQL (total_count on every row); one not_allowed row otherwise. SECURITY DEFINER, service role only.';
+  'Guards whose readable old-site contact number (newest finished-ok import run) differs from the number on file, with the latest confirmation of the number on file and whether the next import keeps it; the number shown is the one a use-old-site write stores; any active admin, paged in SQL (total_count on every row); one not_allowed row otherwise. SECURITY DEFINER, service role only.';
 COMMENT ON FUNCTION public.accessibility_contact_use_old_site(uuid, uuid, text, text) IS
   'Writes the old site''s contact number onto an employee listed by accessibility_contact_differs_list, only when the number on file and the old site''s number are still what the admin saw; needs an active admin with the Human Resources edit right. SECURITY DEFINER, service role only.';
 

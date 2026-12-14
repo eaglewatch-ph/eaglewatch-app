@@ -36,7 +36,7 @@ export type ContactDiffRow = {
 }
 
 export const CONTACT_SOURCE_LABELS: Record<ContactSource, string> = {
-  guard: 'Confirmed by guard',
+  guard: 'Last confirmed by the guard',
   account_link: 'Set when the account was linked',
   other: 'Other (HR edit or import)',
 }

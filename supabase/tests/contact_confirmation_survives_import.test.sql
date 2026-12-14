@@ -8,11 +8,13 @@
 --      an unknown actor get one not_allowed row; the page is cut in SQL and every row carries the total.
 --   3. accessibility_contact_use_old_site: writes the old site's number (history row names the actor) for an admin with the HR edit right; refuses a stale seen number (app or old site),
 --      a guard that is not listed, an admin without the HR edit right, a non-admin and an inactive admin, each leaving the number as it was.
+--   4. the snapshot both RPCs read is the newest run that finished ok (an open run's chunks neither hide guards nor feed the write); a two-number cell is listed and written as its first number;
+--      a link's number HR has since edited is not shown as the source; a link newer than the run's own write releases the run's ownership of a number it filled (import section).
 -- Synthetic fixtures only (obviously fake phones 0900..., guard codes CCI-nnn, .invalid addresses); everything rolls back. The import creates ON COMMIT DROP temp tables, so
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(46);
+select plan(57);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -46,8 +48,9 @@ begin
 end $f$;
 create function pg_temp.conf(n int, p_at timestamptz) returns void language plpgsql as $f$
 begin
+  -- the link stores the number it put on file
   insert into public.employee_contact_confirmations (employee_id, contact_number, confirmed_at, confirmed_by, source)
-  values (pg_temp.eid(n), 'link-time', p_at, pg_temp.u(11), 'account_link');
+  values (pg_temp.eid(n), (select contact_number from public.employees where id = pg_temp.eid(n)), p_at, pg_temp.u(11), 'account_link');
 end $f$;
 create function pg_temp.rep(n int, p_at timestamptz) returns void language plpgsql as $f$
 begin
@@ -112,6 +115,19 @@ select is(pg_temp.phone(10), '09000000010', 'case 10: an equal number in another
 select is((select (r->'protected_by_confirmation'->>'contact_number')::int from t_res where k = 'apply'), 4, 'the run counts the four protected numbers (guards 1, 4, 5, 6)');
 select is((select (r->'protected_by_confirmation'->>'civil_status')::int from t_res where k = 'apply'), 0, 'the run counts no protected civil status');
 
+-- the import is complete: the list and the accept RPC read only a run that finished ok
+update public.roster_import_runs set finished_at = pg_temp.pht(pg_temp.d1(), interval '1 hour'), ok = true where run_id = (select id from t_run);
+
+-- a later chunk of the SAME run: chunk 1 fills a blank number with A, a link then stores A as a confirmation (after the run's write), chunk 2 of a split duplicate pair supplies C.
+-- Before the fix the run still "owned" A (only a guard report released it), so C overwrote the confirmed A. This run stays open: the list below must ignore it (see 3).
+insert into public.roster_import_runs (run_day, started_at, covered_through) values (pg_temp.d1(), pg_temp.pht(pg_temp.d1(), interval '2 days'), pg_temp.d1());
+create temp table t_run2 as select run_id as id from public.roster_import_runs order by run_id desc limit 1;
+select pg_temp.mk(12, null, 'single');
+select pg_temp.go(jsonb_build_array(pg_temp.row(pg_temp.code(12), '09000000021', null, '09000000021', null)), true, pg_temp.d1(), (select id from t_run2));
+select pg_temp.conf(12, clock_timestamp());
+select pg_temp.go(jsonb_build_array(pg_temp.row(pg_temp.code(12), '09000000022', null, '09000000022', null)), true, pg_temp.d1(), (select id from t_run2));
+select is(pg_temp.phone(12), '09000000021', 'case 12: a link confirmation newer than the run''s own write releases the run''s ownership, so a later chunk does not overwrite the confirmed number (catches: contact_owned reading accessibility reports only)');
+
 -- ---- 2. the list ------------------------------------------------------------------------------------------------------------
 create function pg_temp.lst(p_actor uuid, p_limit int default null, p_offset int default 0) returns table (code text, total int, n text, src text, will_keep boolean, old text, app text, det text)
 language sql as $f$
@@ -140,6 +156,25 @@ insert into public.old_site_guard_details (import_run_id, employee_id, contact_n
 values ((select id from t_run), pg_temp.eid(11), '09000000012', pg_temp.d1(), pg_temp.d1());
 select is((select will_keep from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-011'), false, 'list: an unconfirmed number is shown as one the next import overwrites');
 select is((select src from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-011'), 'other', 'list: no confirmation at all reads as other');
+-- the snapshot is the newest run that FINISHED ok: the open run above (it holds guard 12 and, here, a provisional number for guard 11) neither hides the other guards nor feeds the accept RPC
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, export_day, contact_since)
+values ((select id from t_run2), pg_temp.eid(11), '09000000099', pg_temp.d1(), pg_temp.d1());
+select is((select old from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-011'), '09000000012', 'list: an open import run''s provisional number does not replace the last finished run''s (catches: max(import_run_id) over every run)');
+select is((select count(*)::int from pg_temp.lst(pg_temp.u(11)) where n in ('CCI-001', 'CCI-004', 'CCI-005', 'CCI-006')), 4, 'list: guards missing from an open run''s chunks stay listed (catches: the page going quiet while an import runs)');
+select is((select count(*)::int from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-012'), 0, 'list: a guard that only an open run has seen is not listed');
+-- B4: a cell with two numbers lists, and is written as, the first one (what the dialog promises is what is saved)
+select pg_temp.mk(13, '09000000031', 'single');
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, export_day, contact_since)
+values ((select id from t_run), pg_temp.eid(13), '09000000032, 09000000033', pg_temp.d1(), pg_temp.d1());
+select is((select old from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-013'), '09000000032', 'list: a two-number old-site cell shows the number a write stores (catches: the dialog promising both numbers)');
+-- B5: a link's number HR has since edited is not the source of the number on file
+select pg_temp.mk(14, '09000000041', 'single');
+insert into public.employee_contact_confirmations (employee_id, contact_number, confirmed_at, confirmed_by, source)
+values (pg_temp.eid(14), '09000000040', clock_timestamp() - interval '1 hour', pg_temp.u(11), 'account_link');
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, export_day, contact_since)
+values ((select id from t_run), pg_temp.eid(14), '09000000042', pg_temp.d1(), pg_temp.d1());
+select is((select src from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-014'), 'other', 'list: a number HR typed after the link is not labelled as set at the link (catches: the source chosen by timestamps alone)');
+select is((select count(*)::int from public.accessibility_contact_differs_list(pg_temp.u(11), null, 0) l where l.guard_code = 'CCI-014' and l.app_source_at is null), 1, 'list: and it carries no confirmation date');
 
 -- ---- 3. the accept RPC ----------------------------------------------------------------------------------------------------
 create function pg_temp.use(p_actor uuid, n int, p_app text, p_old text) returns text language sql as $f$
@@ -152,12 +187,15 @@ select is(pg_temp.use(pg_temp.u(12), 11, '09000000011', '09000000012'), 'no_edit
 select is(pg_temp.use(pg_temp.u(11), 11, '09000000099', '09000000012'), 'stale_app', 'use (deny): the number on file is not the one the admin saw');
 select is(pg_temp.use(pg_temp.u(11), 11, '09000000011', '09000000077'), 'stale_old', 'use (deny): the old site''s number is not the one the admin saw');
 select is(pg_temp.use(pg_temp.u(11), 10, '+63 900 000 0010', '09000000010'), 'not_listed', 'use (deny): a guard whose numbers are equal is not listed, so nothing to accept');
+select is(pg_temp.use(pg_temp.u(11), 11, '09000000011', '09000000099'), 'stale_old', 'use (deny): an open run''s provisional number is not accepted (the snapshot is the last finished run)');
 select is(pg_temp.phone(11), '09000000011', 'use (deny): after every refusal the number on file is unchanged');
 -- allow
 select is(pg_temp.use(pg_temp.u(11), 11, '09000000011', '09000000012'), 'ok', 'use (allow): an HR admin who saw both numbers writes the old site''s number');
 select is(pg_temp.phone(11), '09000000012', 'use (allow): the number on file is now the old site''s');
 select is((select count(*)::int from public.employee_edit_history where employee_id = pg_temp.eid(11) and changes -> 'contact_number' = '{"old":"09000000011","new":"09000000012"}'::jsonb), 1,
           'use: the employees edit history records {old, new} for the change');
+select is(pg_temp.use(pg_temp.u(11), 13, '09000000031', '09000000032'), 'ok', 'use (allow): a two-number cell is accepted by its first number');
+select is(pg_temp.phone(13), '09000000032', 'use: the number stored is the first one, the one the list showed');
 select is(pg_temp.use(pg_temp.u(15), 11, '09000000012', '09000000012'), 'not_listed', 'use: a second accept finds the numbers equal and refuses (not listed any more)');
 select is((select count(*)::int from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-011'), 0, 'use: the guard has left the list');
 select is(pg_temp.use(pg_temp.u(15), 1, '09000000001', '09000000002'), 'ok', 'use (allow): a super admin may accept too (the HR right is the role bypass)');

@@ -84,7 +84,7 @@ export default function ContactDiffersList({ rows, canEdit, canViewEmployees }: 
           <p className={`text-xs ${muted}`}>Exported <PhtDate ymd={r.exportDay} /></p>
         </div>
       ),
-      cardRender: (r) => <StatusChip tone={r.willKeep ? 'info' : 'warning'} className="max-w-full whitespace-normal break-words">{r.oldSiteNumber} on the old site</StatusChip>,
+      cardRender: (r) => <StatusChip tone={r.willKeep ? 'info' : 'warning'} className="max-w-full whitespace-normal break-words">{r.oldSiteNumber} on the old site, exported <PhtDate ymd={r.exportDay} /></StatusChip>,
     },
     {
       id: 'next', label: 'Next import',

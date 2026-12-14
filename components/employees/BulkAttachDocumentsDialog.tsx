@@ -403,10 +403,10 @@ export function BulkAttachDocumentsDialog(props: {
             if (!busy) void addFiles(e.dataTransfer.files)
           }}
           className={`rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors ${
-            dragging ? 'border-green-500 bg-green-50' : 'border-gray-300 bg-gray-50'
+            dragging ? 'border-success-fg bg-success-bg' : 'border-input bg-muted/50'
           }`}
         >
-          <p className="text-sm text-gray-600">Drag files here, or</p>
+          <p className="text-sm text-muted-foreground">Drag files here, or</p>
           <input
             ref={fileRef}
             type="file"
@@ -422,13 +422,13 @@ export function BulkAttachDocumentsDialog(props: {
           >
             Choose files
           </Button>
-          <p className="mt-2 text-xs text-gray-500">PDF, JPG, PNG, WebP or HEIC — up to 10 MB each after compression.</p>
+          <p className="mt-2 text-xs text-muted-foreground">PDF, JPG, PNG, WebP or HEIC — up to 10 MB each after compression.</p>
         </div>
 
         {rows.length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+              <thead className="bg-muted/50 text-xs text-muted-foreground">
                 <tr>
                   <th className="text-left px-2 py-2">File</th>
                   <th className="text-left px-2 py-2">Document type</th>
@@ -437,17 +437,17 @@ export function BulkAttachDocumentsDialog(props: {
                   <th className="w-20 px-2 py-2"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y">
                 {rows.map((r) => {
                   const existing = r.typeId ? recordByTypeId.get(r.typeId) : undefined
                   const locked = r.status !== 'ready' && r.status !== 'error'
                   return (
-                    <tr key={r.key} className={r.status === 'done' ? 'bg-green-50/60' : undefined}>
+                    <tr key={r.key} className={r.status === 'done' ? 'bg-success-bg/60' : undefined}>
                       <td className="px-2 py-2 align-top">
-                        <p className="font-medium text-gray-800 break-all">{r.displayName}</p>
-                        <p className="text-xs text-gray-400">{(r.file.size / 1024 / 1024).toFixed(2)} MB</p>
+                        <p className="font-medium text-foreground break-all">{r.displayName}</p>
+                        <p className="text-xs text-muted-foreground">{(r.file.size / 1024 / 1024).toFixed(2)} MB</p>
                         {r.lowRes && (
-                          <p className="mt-1 text-xs text-amber-700">
+                          <p className="mt-1 text-xs text-warning-fg">
                             Low resolution — may be unreadable.
                           </p>
                         )}
@@ -469,7 +469,7 @@ export function BulkAttachDocumentsDialog(props: {
                           ))}
                         </select>
                         {r.typeId && (
-                          <p className="mt-1 text-xs text-gray-500">
+                          <p className="mt-1 text-xs text-muted-foreground">
                             {existing ? 'Updates the existing record' : 'Creates a new record'}
                           </p>
                         )}
@@ -489,21 +489,21 @@ export function BulkAttachDocumentsDialog(props: {
                               className="h-9 w-[10rem]"
                               required={typeById.get(r.typeId)?.key === RESIGNATION_LETTER_DOC_KEY}
                             />
-                            {typeById.get(r.typeId)?.key === RESIGNATION_LETTER_DOC_KEY && <p className="mt-1 text-xs text-gray-500">Last working day (required)</p>}
+                            {typeById.get(r.typeId)?.key === RESIGNATION_LETTER_DOC_KEY && <p className="mt-1 text-xs text-muted-foreground">Last working day (required)</p>}
                           </>
                         ) : (
                           // Attaching to an existing record never touches its dates.
-                          <span className="text-xs text-gray-400">—</span>
+                          <span className="text-xs text-muted-foreground">—</span>
                         )}
                       </td>
                       <td className="px-2 py-2 align-top">
-                        {r.status === 'preparing' && <span className="text-xs text-gray-500">Preparing…</span>}
-                        {r.status === 'ready' && <span className="text-xs text-gray-500">Ready</span>}
+                        {r.status === 'preparing' && <span className="text-xs text-muted-foreground">Preparing…</span>}
+                        {r.status === 'ready' && <span className="text-xs text-muted-foreground">Ready</span>}
                         {r.status === 'uploading' && <span className="text-xs text-blue-700">Uploading…</span>}
                         {r.status === 'saving' && <span className="text-xs text-blue-700">Saving…</span>}
-                        {r.status === 'done' && <span className="text-xs font-medium text-green-700">Attached</span>}
+                        {r.status === 'done' && <span className="text-xs font-medium text-success-fg">Attached</span>}
                         {r.status === 'error' && (
-                          <span className="text-xs text-rose-600" role="alert">{r.error}</span>
+                          <span className="text-xs text-danger-fg" role="alert">{r.error}</span>
                         )}
                       </td>
                       <td className="px-2 py-2 align-top text-right whitespace-nowrap">
@@ -512,7 +512,7 @@ export function BulkAttachDocumentsDialog(props: {
                             type="button"
                             disabled={running || !r.typeId}
                             onClick={() => void runRows([{ ...r, status: 'ready' }])}
-                            className="rounded-md border border-gray-300 px-2 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                            className="rounded-md border px-2 py-1 text-xs text-foreground hover:bg-muted disabled:opacity-50"
                           >
                             Retry
                           </button>
@@ -521,7 +521,7 @@ export function BulkAttachDocumentsDialog(props: {
                           <button
                             type="button"
                             onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}
-                            className="ml-1.5 rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-500 hover:bg-gray-50"
+                            className="ml-1.5 rounded-md border px-2 py-1 text-xs text-muted-foreground hover:bg-muted"
                           >
                             Remove
                           </button>
@@ -535,10 +535,10 @@ export function BulkAttachDocumentsDialog(props: {
           </div>
         )}
 
-        {formError && <p role="alert" className="text-xs text-rose-600">{formError}</p>}
+        {formError && <p role="alert" className="text-xs text-danger-fg">{formError}</p>}
 
         <DialogFooter className="items-center gap-2 sm:justify-between">
-          <p className="text-xs text-gray-500" role="status" aria-live="polite">
+          <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
             {rows.length === 0
               ? 'No files selected yet.'
               : `${rows.length} file${rows.length === 1 ? '' : 's'} · ${doneCount} attached${

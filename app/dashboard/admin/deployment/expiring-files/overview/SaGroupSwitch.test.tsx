@@ -18,7 +18,7 @@ vi.mock('../ChasePackButton', () => ({ default: () => null }))
 vi.mock('@/components/dashboard/ListExportMenu', () => ({ ListExportMenu: () => null }))
 
 const row = (n: number, name: string, expiredDocs: number): RankedDetachmentRow => ({
-  detachmentId: ID(n), detachmentName: name, expiredDocs, guardsAffected: 1, worstDaysOverdue: 1, perType: { nbi_clearance: expiredDocs },
+  detachmentId: ID(n), detachmentName: name, expiredDocs, guardsAffected: expiredDocs /* one doc per guard: the default guards sort keeps the size order */, worstDaysOverdue: 1, perType: { nbi_clearance: expiredDocs },
 })
 const table = () => within(screen.getByRole('table'))
 const bodyNames = () => table().getAllByRole('row').slice(2, -1).map((r) => (within(r).queryAllByRole('cell')[2]?.textContent ?? '').trim())

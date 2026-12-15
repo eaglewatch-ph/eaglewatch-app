@@ -82,12 +82,13 @@ describe('RankedSection document filter', () => {
     // vs target is hidden under a narrowed view, with a note.
     expect(labels).not.toContain('vs target')
     expect(screen.getAllByText(/vs-target column is hidden/).length).toBeGreaterThan(0)
-    // Alpha 2+3+4 = 9, Bravo 1+1+1 = 3; footer 12. Guards / worst are dashes here: 3 of the documents they hold can't be recounted.
+    // Alpha holds 2 NBI + 3 Police + 4 Barangay. The guard columns are dashes here (3 of the documents they hold can't be recounted), so the
+    // document total is no longer a column: the per-type cells carry the counts and the Totals row's guard cell is a dash too.
     const alpha = screen.getByRole('row', { name: /Alpha/ })
-    expect(within(alpha).getAllByRole('cell').map((c) => c.textContent)).toContain('9')
+    expect(within(alpha).getAllByRole('cell').map((c) => c.textContent)).toEqual(expect.arrayContaining(['2', '3', '4']))
     const foot = within(screen.getByRole('table')).getAllByRole('row').at(-1)!
     expect(foot).toHaveTextContent(/Totals/)
-    expect(within(foot).getAllByRole('cell')[0]).toHaveTextContent('12')
+    expect(within(foot).getAllByRole('cell')[0]).toHaveTextContent('—')
   })
 
   it('hides detachments with nothing in the view, says how many, and numbers what is shown', () => {
@@ -115,7 +116,7 @@ describe('RankedSection document filter', () => {
     expect(csv.filename).toBe('expired-by-detachment')
     const labels = csv.columns.map((c) => c.label)
     expect(labels).toEqual([
-      'Rank', 'Detachment', 'Expired docs', 'Guards affected', 'Worst days overdue',
+      'Rank', 'Detachment', 'Guards with expired', 'Guards expiring within 30 days', 'Expired docs', 'Worst days overdue',
       'Target', 'Target month', 'To target', ...ORDER_LABELS,
     ])
     expect(csv.rows).toHaveLength(2)
@@ -127,19 +128,19 @@ describe('RankedSection document filter', () => {
     let { csv } = csvSpy.last!
     expect(csv.filename).toBe('expired-by-detachment-clearances')
     expect(csv.columns.map((c) => c.label)).toEqual([
-      'Rank', 'Detachment', 'Expired docs', 'Guards affected (selected documents)', 'Worst days overdue (selected documents)',
-      'NBI', 'Police', 'Barangay',
+      'Rank', 'Detachment', 'Guards with expired (selected documents)', 'Guards expiring within 30 days (selected documents)', 'Expired docs',
+      'Worst days overdue (selected documents)', 'NBI', 'Police', 'Barangay',
     ])
     // Guards can't be recounted for 3 of the 8 documents from per-document counts: blank, never a stale all-documents figure.
-    expect(csv.rows.map((r) => [r.detachment, r.expired_docs, r.guards_affected])).toEqual([
+    expect(csv.rows.map((r) => [r.detachment, r.expired_docs, r.guards_expired])).toEqual([
       ['Alpha', 9, ''], ['Bravo', 3, ''],
     ])
     fireEvent.click(screen.getByRole('button', { name: 'Neuro' }))
     ;({ csv } = csvSpy.last!)
     expect(csv.filename).toBe('expired-by-detachment-neuro')
     expect(csv.columns.map((c) => c.label)).toEqual([
-      'Rank', 'Detachment', 'Expired docs', 'Guards affected (selected documents)', 'Worst days overdue (selected documents)',
-      'Neuro-Psych',
+      'Rank', 'Detachment', 'Guards with expired (selected documents)', 'Guards expiring within 30 days (selected documents)', 'Expired docs',
+      'Worst days overdue (selected documents)', 'Neuro-Psych',
     ])
     expect(csv.rows.map((r) => [r.rank, r.detachment, r.expired_docs])).toEqual([[1, 'Alpha', 7]])
   })
@@ -148,7 +149,7 @@ describe('RankedSection document filter', () => {
     localStorage.setItem('ef-ranked-type-view', 'neuro')
     localStorage.setItem('ef-ranked-sort', JSON.stringify({ key: 'type:lesc', dir: 'asc' }))
     renderIt()
-    const expiredHeader = screen.getByRole('columnheader', { name: /Expired docs/ })
+    const expiredHeader = screen.getByRole('columnheader', { name: /Gds w\/ Expired/ })
     expect(expiredHeader).toHaveAttribute('aria-sort', 'descending')
   })
 

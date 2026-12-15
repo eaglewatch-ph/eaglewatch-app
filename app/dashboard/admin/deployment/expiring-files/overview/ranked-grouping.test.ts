@@ -50,7 +50,7 @@ describe('groupFigures (exactness of group cells)', () => {
   it('a selection: store figures add up (guards) / max (worst) when every store is exact', () => {
     // NBI+Police: A guards = 2 + 1 = 3, worst 40; B guards = 1 (the set with police), worst 90.
     const f = groupFigures([A, B], ['nbi_clearance', 'police_clearance'])
-    expect(f).toEqual({ expired: 5 + 1, guards: 3 + 1, worst: 90 })
+    expect(f).toEqual({ expired: 5 + 1, guards: 3 + 1, worst: 90, expiringGuards: null })
     expect(selectionFigures(A, ['nbi_clearance', 'police_clearance']).guards).toBe(3)
   })
 

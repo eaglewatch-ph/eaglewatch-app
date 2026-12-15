@@ -26,7 +26,7 @@ export function normalizeHeldNote(note: unknown): string | null {
 /** What a hold's stored reason code means for the reviewer: what was flagged and what to check. Unknown codes get the generic line (a code is never shown raw). */
 const HELD_REASON_TEXT: Record<string, string> = {
   cutover_shape_new_guard:
-    'A new-guard movement whose origin could not be verified when these checks started: the guard already had an earlier movement or an older employee record. Check the guard\'s record to confirm this new guard really joined through this movement.',
+    'A new-guard movement whose origin could not be verified when these checks started. Possible reasons: the guard has an earlier movement or an older employee record, the record trail is incomplete, or the movement was changed afterwards (for example a reviewer approved it). Check the guard\'s record to confirm this new guard really joined through this movement.',
   cutover_shape_relief_loan:
     'A relief loan whose origin could not be verified when these checks started. Check that the loan was really approved and that the guard really covered at the borrowing store.',
 }

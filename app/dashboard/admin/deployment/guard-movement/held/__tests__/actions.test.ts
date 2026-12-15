@@ -121,12 +121,12 @@ describe('clearHeldMovement', () => {
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
-  it('a version read that fails: a definite refusal is plain failed, a lost reply is outcome-unknown; RPC not called', async () => {
+  it('a version read that fails (definite or lost reply) is a plain failure, not outcome-unknown, and the RPC is not called', async () => {
     asSuper()
     mocks.version.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'denied' }, status: 403 })
     expect(await clearHeldMovement(ID, 'a note', V)).toEqual({ error: HELD_CLEAR_FAILED_MESSAGE })
     mocks.version.mockResolvedValueOnce({ data: null, error: { code: 'PGRST000', message: 'x' }, status: 0 })
-    expect(await clearHeldMovement(ID, 'a note', V)).toEqual({ error: HELD_CLEAR_UNCERTAIN_MESSAGE, uncertain: true })
+    expect(await clearHeldMovement(ID, 'a note', V)).toEqual({ error: HELD_CLEAR_FAILED_MESSAGE })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 

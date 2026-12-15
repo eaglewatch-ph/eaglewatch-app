@@ -42,14 +42,14 @@ export async function clearHeldMovement(
   const expectedMs = typeof expectedUpdatedAt === 'string' && expectedUpdatedAt !== '' ? Date.parse(expectedUpdatedAt) : Number.NaN
   if (Number.isNaN(expectedMs)) return { error: HELD_MOVEMENT_CHANGED_MESSAGE, uncertain: true }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: current, error: readError, status: readStatus } = await (supabase as any)
+  const { data: current, error: readError } = await (supabase as any)
     .from('guard_movement_reports')
     .select('updated_at')
     .eq('id', movementId)
     .maybeSingle()
   if (readError) {
     console.error('[held-movements] version read failed', { code: readError.code })
-    if (!isDefiniteRefusal(readError, readStatus)) return { error: HELD_CLEAR_UNCERTAIN_MESSAGE, uncertain: true }
+    // The read comes BEFORE the RPC, so whatever went wrong nothing was cleared: a plain failure, the dialog and note stay for a retry.
     return { error: HELD_CLEAR_FAILED_MESSAGE }
   }
   const currentMs = typeof current?.updated_at === 'string' ? Date.parse(current.updated_at) : Number.NaN

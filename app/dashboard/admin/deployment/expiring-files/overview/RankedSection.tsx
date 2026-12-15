@@ -222,7 +222,8 @@ function VsTarget({
   const t = targetFor(targets, r)
   const id = r.detachmentId
   if (!t) {
-    if (id && canEdit) {
+    // The targets page lists a site only while it has a backlog (or a target), so a site with nothing expired has no row to set one on.
+    if (id && canEdit && r.expiredDocs > 0) {
       return (
         <Link
           href={targetsHref(id)}
@@ -619,10 +620,13 @@ export default function RankedSection({
     for (const r of visibleRows) {
       const fig = selectionFigures(r, viewKeys)
       expiredDocs += fig.expired
-      // One unknown row makes the column total unknown: a partial sum would read as the whole.
-      guards = guards == null || fig.guards == null ? null : guards + fig.guards
+      // One unknown row makes the column total unknown: a partial sum would read as the whole. A row with nothing expired in the selection
+      // (listed for its expiring guards) has no expired guards and no overdue figure to be unsure about, so it never makes them unknown.
+      if (fig.expired > 0) {
+        guards = guards == null || fig.guards == null ? null : guards + fig.guards
+        worst = worst == null || fig.worst == null ? null : Math.max(worst, fig.worst)
+      }
       expiringGuards = expiringGuards == null || fig.expiringGuards == null ? null : expiringGuards + fig.expiringGuards
-      worst = worst == null || fig.worst == null ? null : Math.max(worst, fig.worst)
       for (const k of presentTypes) perType[k] = (perType[k] ?? 0) + (r.perType[k] ?? 0)
     }
     // Only sites that HAVE a target contribute to "still to clear" — summing
@@ -1020,7 +1024,7 @@ export default function RankedSection({
     const details = [
       ...typeDetails(r, worst, true),
       // A card with no target and no right to set one says nothing; one that can be set offers "Set".
-      ...(showDistance && (hasTarget || (canEditTargets && r.detachmentId))
+      ...(showDistance && (hasTarget || (canEditTargets && r.detachmentId && r.expiredDocs > 0))
         ? [{ id: 'vs-target', label: hasTarget ? 'vs target' : 'Target', value: <VsTarget targets={targets} r={r} canEdit={canEditTargets} /> }]
         : []),
     ]

@@ -26,11 +26,16 @@ const rowsFor = (q: { cols: string; eqs: string[]; nots: string[] }) => {
     q.cols.includes('employee_document_records(') &&
     q.eqs.includes('employee_document_records.document_types.key=security_license') &&
     q.nots.includes('employee_document_records.pending_renewal_id|is|null')
+  // The embedded record carries only the fields the embed's projection names, as PostgREST would: a loader that stops selecting
+  // pending_renewal_id or the nested document_types key gets a record hasPendingLicence cannot read, so the licence is chased again.
+  const embed = q.cols.match(/employee_document_records\((.*)\)\s*$/)?.[1] ?? ''
+  const record = {
+    ...(/\bpending_renewal_id\b/.test(embed) ? { pending_renewal_id: 'r1' } : {}),
+    ...(/document_types(!inner)?\(\s*key\s*\)/.test(embed) ? { document_types: { key: 'security_license' } } : {}),
+  }
   return h.empRows.map((e) => ({
     ...e,
-    ...(asked
-      ? { employee_document_records: h.pendingLicence.includes(e.id as string) ? [{ pending_renewal_id: 'r1', document_types: { key: 'security_license' } }] : [] }
-      : {}),
+    ...(asked ? { employee_document_records: h.pendingLicence.includes(e.id as string) ? [record] : [] } : {}),
   }))
 }
 

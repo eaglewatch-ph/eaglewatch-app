@@ -207,6 +207,20 @@ describe('RankedSection expiring-only sites (nothing expired, guards due within 
     expect(screen.getByText('1 detachment with no expired NBI, Police, Barangay hidden')).toBeInTheDocument()
     expect(csvOf('Quiet')).toMatchObject({ guards_expiring: 2, expired_docs: 0, worst_days_overdue: '' })
   })
+
+  it('the Totals worst overdue stays the max of the sites that have one: an expiring-only site does not turn it into a dash', () => {
+    render(<RankedSection rows={SITES} selectedId={null} onSelect={() => {}} typeIdByKey={{}} targets={{}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'NBI, Police, Barangay' }))
+    const foot = within(screen.getByRole('table')).getAllByRole('row').at(-1)!
+    expect(foot).toHaveTextContent('50d')
+  })
+
+  it('offers no "Set" target link for a site with nothing expired (the targets page has no row for it)', () => {
+    // Alpha has a target so the vs-target column shows; Idle/Quiet have none and nothing expired.
+    render(<RankedSection rows={SITES} selectedId={null} onSelect={() => {}} typeIdByKey={{}} targets={{ a: { value: 1, month: '2026-12' } }} canEditTargets />)
+    expect(screen.queryByRole('link', { name: 'Set a backlog target for Quiet' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Set a backlog target for Idle' })).toBeNull()
+  })
 })
 
 describe('RankedSection when the ranking could not be read', () => {

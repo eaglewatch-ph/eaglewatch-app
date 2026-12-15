@@ -1,4 +1,4 @@
--- supabase/migrations/20270219100200_own_end_tools_and_second_start.sql
+-- supabase/migrations/20270219100500_own_end_tools_and_second_start.sql
 -- EW #170 + #3554. Needs 20270218100200 / 20270218100300 (PR #176) live.
 --
 -- WHY (#170). PR #176 locked a guard's own End of Duty against the edit and Trash RPCs for every role. Four more writers still reach it: the super-admin duplicate tools (soundoff_delete_duplicate_copy,

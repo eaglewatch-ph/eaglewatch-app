@@ -1730,7 +1730,7 @@ select ok(not has_function_privilege('authenticated', 'public.edit_guard_soundof
 alter table public.guard_soundoffs enable trigger guard_soundoffs_derive_filed_on_behalf_trg;
 
 -- ====================================================================================================================================
--- #170 + #3554 (20270219100200): the own-record End lock reaches the remaining writers (duplicate tools, Trash restore, admin back-fill), and a guard's second own Start on a work date that already has an End is
+-- #170 + #3554 (20270219100500): the own-record End lock reaches the remaining writers (duplicate tools, Trash restore, admin back-fill), and a guard's second own Start on a work date that already has an End is
 -- refused unless the first stint (inside its 30-minute window, no report) is explicitly replaced. Synthetic ids under their own prefix (35540000-...). Everything rolls back.
 -- ====================================================================================================================================
 alter table public.profiles drop constraint if exists profiles_elevated_implies_admin;

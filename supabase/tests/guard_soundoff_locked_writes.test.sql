@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(518);
+select plan(524);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -1953,11 +1953,27 @@ select ok(pg_temp.live(7010) and pg_temp.live(7110) and pg_temp.live(7410) and p
           and (select count(*) = 1 from public.dtr_entries where guard_id = pg_temp.tg(70) and work_date = (now() at time zone 'Asia/Manila')::date - 1 and confirmed_at is not null),
   'deny (R1-B1): nothing was erased and yesterday''s confirmed cell is intact');
 update public.dtr_entries set confirmed_by = null, confirmed_at = null where guard_id = pg_temp.tg(70) and work_date = (now() at time zone 'Asia/Manila')::date - 1;
+-- R2-B2: confirmed, then unconfirmed: the cell reads as not confirmed but its confirmation history (audit rows, deleted with the cell) is still there
+select ok((select count(*) >= 2 from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.tg(70) and d.work_date = (now() at time zone 'Asia/Manila')::date - 1),
+  'fixture (R2-B2): yesterday''s cell of guard 10 has confirmed and unconfirmed history');
+select set_config('t.audit70', (select count(*)::text from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.tg(70)), true);
 set local role authenticated;
 select set_config('request.jwt.claims', json_build_object('sub', pg_temp.tu(70), 'role', 'authenticated')::text, true);
 select set_config('request.headers', pg_temp.hdr3554(pg_temp.ts(7110), pg_temp.ts(7010)), true);
--- FAILS IF the refusal above is over-wide: with the neighbour not confirmed the same confirmed Start lands
-select lives_ok(pg_temp.start3554(10), 'allow (R1-B1): with the neighbouring cell not confirmed the same Start is accepted');
+-- FAILS IF a neighbouring cell that was confirmed once (and is unconfirmed now) is rebuilt: its confirmation history is deleted with it
+select throws_ok(pg_temp.start3554(10), 'EWS04', 'day_already_ended', 'deny (R2-B2): a neighbouring cell with confirmation history is refused even when it is not confirmed now');
+reset role;
+select set_config('request.jwt.claims', '', true);
+select set_config('request.headers', '', true);
+select ok(pg_temp.live(7010) and pg_temp.live(7110) and not exists (select 1 from public.guard_soundoffs where id = pg_temp.ts(7210))
+          and (select count(*)::text from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.tg(70)) = current_setting('t.audit70'),
+  'deny (R2-B2): nothing was erased and the confirmation history is still there');
+delete from public.dtr_confirmation_audit a using public.dtr_entries d where d.id = a.dtr_entry_id and d.guard_id = pg_temp.tg(70);
+set local role authenticated;
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.tu(70), 'role', 'authenticated')::text, true);
+select set_config('request.headers', pg_temp.hdr3554(pg_temp.ts(7110), pg_temp.ts(7010)), true);
+-- FAILS IF the refusal above is over-wide: with the neighbour neither confirmed nor with any history the same confirmed Start lands
+select lives_ok(pg_temp.start3554(10), 'allow (R1-B1): with the neighbouring cell not confirmed and without history the same Start is accepted');
 reset role;
 select set_config('request.jwt.claims', '', true);
 select set_config('request.headers', '', true);
@@ -2001,6 +2017,31 @@ reset role;
 select set_config('request.jwt.claims', '', true);
 select set_config('request.headers', '', true);
 select ok(pg_temp.live(7011) and pg_temp.live(7111) and pg_temp.live(7311) and not exists (select 1 from public.guard_soundoffs where id = pg_temp.ts(7211)), 'deny (R1-B2): nothing was erased and no new Start landed');
+
+-- ---- R2-B1: the confirmation is bound to the End's content the dialog showed ------------------------------------------------------
+-- guard 13 (record 73): staff correct the End's hours after the dialog opened (the same row ids, a different duty)
+select pg_temp.mk3554(13, interval '5 minutes');
+select set_config('t.tok13', pg_temp.hdr3554(pg_temp.ts(7113), pg_temp.ts(7013)), true);      -- the confirmation the dialog issued for the 4-hour End
+update public.guard_soundoffs set hours_rendered = 10, updated_at = now() where id = pg_temp.ts(7113);
+select set_config('request.headers', current_setting('t.tok13'), true);
+set local role authenticated;
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.tu(73), 'role', 'authenticated')::text, true);
+-- FAILS IF a confirmation given for the old figures still erases the End after staff corrected it: the guard never saw the new hours
+select throws_ok(pg_temp.start3554(13), 'EWS04', 'end_replace_day_confirm', 'deny (R2-B1): a confirmation issued before the End was corrected is refused and asked again');
+reset role;
+select set_config('request.jwt.claims', '', true);
+select set_config('request.headers', '', true);
+select ok(pg_temp.live(7013) and pg_temp.live(7113) and not exists (select 1 from public.guard_soundoffs where id = pg_temp.ts(7213))
+          and (select hours_rendered = 10 from public.guard_soundoffs where id = pg_temp.ts(7113)), 'deny (R2-B1): nothing was erased and the corrected hours are intact');
+select set_config('request.headers', pg_temp.hdr3554(pg_temp.ts(7113), pg_temp.ts(7013)), true);
+set local role authenticated;
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.tu(73), 'role', 'authenticated')::text, true);
+-- FAILS IF the re-asked confirmation (the current figures) can no longer be given
+select lives_ok(pg_temp.start3554(13), 'allow (R2-B1): the confirmation issued for the corrected End is accepted');
+reset role;
+select set_config('request.jwt.claims', '', true);
+select set_config('request.headers', '', true);
+select ok(not pg_temp.live(7013) and not pg_temp.live(7113) and pg_temp.live(7213), 'allow (R2-B1): the first stint is in Trash, the new Start is live');
 
 select * from finish();
 rollback;

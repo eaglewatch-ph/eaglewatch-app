@@ -19,6 +19,7 @@ import { shapeDueByMonth, type DueByMonthData } from '@/lib/doc201/due-by-month'
 import { DOC201_MONTH_LIST_FROM, shapeExpiredHistory, type ExpiredHistoryData } from '@/lib/doc201/expired-history'
 import { lescRecords, buildGuardDocRows, type Doc201Guard, type GuardDocRow } from '@/lib/doc201/portal-rows'
 import { DOC201_GRID_KEYS, DOC201_LESC_KEY, type Doc201DocKey, type Doc201GridKey } from '@/lib/doc201/expiry'
+import { loadLicencesInReview } from '@/lib/doc201/licence-review'
 import { partitionComplianceScope } from '@/lib/employees/document-compliance-scope'
 import { addDaysPHT, phtDateOf, phtDayBoundsUtc } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -569,6 +570,18 @@ export async function loadDetachmentDocRows(
   const pending = new Set(
     allRecords.filter((r) => r.pendingRenewalId != null).map((r) => `${r.employeeId}:${r.docKey}`),
   )
+  // The licence date lives on employees, so its pending marker is the guard's security_license record (same condition as the Overview
+  // RPC). Only a guard WITH a licence date: a pending stub against a never-filed licence stays missing, like every other document.
+  if (!docKeys || docKeys.includes(DOC201_LESC_KEY)) {
+    let inReview: Set<string>
+    try {
+      inReview = await loadLicencesInReview(supabase, inScope.filter((e: any) => e.license_expiry_date).map((e: any) => e.id))
+    } catch (error) {
+      console.error('[doc201] loadDetachmentDocRows licence review', { error })
+      return UNAVAILABLE_DOC_ROWS
+    }
+    for (const id of inReview) pending.add(`${id}:${DOC201_LESC_KEY}`)
+  }
   const withLesc = [
     ...records,
     ...lescRecords(inScope.map((e: any) => ({ id: e.id, licenseExpiryDate: e.license_expiry_date }))),
@@ -673,6 +686,13 @@ export async function loadAllDetachmentDocRows(
     if (wantLesc && e.license_expiry_date) {
       recordsByGuard.set(e.id, [{ employeeId: e.id, docKey: DOC201_LESC_KEY, expiryDate: e.license_expiry_date }])
     }
+  }
+
+  // Licence under a pending renewal: the RPC drops that LESC, so the sheet marks it pending (muted, not counted) instead of chasing it.
+  // Only a guard WITH a licence date (a pending stub against a never-filed licence stays missing, like every other document).
+  if (wantLesc) {
+    const dated = [...guardsById.keys()].filter((id) => recordsByGuard.has(id))
+    for (const id of await loadLicencesInReview(supabase, dated)) pending.add(`${id}:${DOC201_LESC_KEY}`)
   }
 
   for (const r of recRows) {

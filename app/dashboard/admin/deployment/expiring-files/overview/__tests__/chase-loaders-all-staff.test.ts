@@ -12,7 +12,9 @@ const h = vi.hoisted(() => {
     { id: 'off', full_name: 'Office Person', guard_code: '1005', position: 'Administrator', status: 'on_duty', employee_type: 'office', detachment_id: 'd1', license_expiry_date: null, detachments: { name: 'Alpha' } },
   ]
   const selects: string[] = []
-  return { empRows, selects, fetchAllRows: vi.fn() }
+  // Employees whose security_license record carries a pending renewal (the read behind the LESC "pending" marker).
+  const pendingLicence: string[] = []
+  return { empRows, selects, pendingLicence, fetchAllRows: vi.fn() }
 })
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -20,7 +22,11 @@ vi.mock('@/lib/supabase/server', () => ({
     from: (table: string) => ({
       select: (cols: string) => {
         h.selects.push(`${table}:${cols}`)
-        const q: any = { table, eq: () => q, not: () => q, in: () => q, order: () => q, limit: async () => ({ data: h.empRows, error: null }) }
+        const q: any = {
+          table, eq: () => q, not: () => q, in: () => q, order: () => q, limit: async () => ({ data: h.empRows, error: null }),
+          // Only the pending-licence read awaits a records query directly (the other records reads are mocked below).
+          then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: h.pendingLicence.map((employee_id) => ({ employee_id })), error: null }).then(resolve),
+        }
         return q
       },
     }),
@@ -38,6 +44,8 @@ import { loadAllDetachmentDocRows, loadDetachmentDocRows } from '../queries'
 
 beforeEach(() => {
   h.selects.length = 0
+  h.pendingLicence.length = 0
+  h.empRows.forEach((e) => { e.license_expiry_date = null })
   h.fetchAllRows.mockReset()
 })
 
@@ -52,5 +60,34 @@ describe('chase loaders keep supervisor / SA / office staff on the list', () => 
     const groups = await loadAllDetachmentDocRows('2026-11-09')
     const ids = groups.flatMap((g) => g.rows.map((r) => r.guard.id)).sort()
     expect(ids).toEqual(['g1', 'off', 'sa', 'sm', 'sup'])
+  })
+})
+
+// The RPC behind the overview table (doc201_expired_by_detachment) drops a guard's LESC while a security_license record with a pending
+// renewal exists. The chase sheets must treat that licence the same way: pending (muted, not counted), not chased.
+describe('chase loaders: a licence under a pending renewal is pending, not chased', () => {
+  const lescOf = (rows: { guard: { id: string }; cells: Record<string, any>; expiredCount: number; pendingKeys: string[] }[], id: string) =>
+    rows.find((r) => r.guard.id === id)!
+
+  beforeEach(() => {
+    h.empRows[0].license_expiry_date = '2026-10-01' // g1: licence expired, renewal pending
+    h.empRows[1].license_expiry_date = '2026-10-01' // sm: licence expired, nothing pending
+    h.pendingLicence.push('g1')
+  })
+
+  it('loadDetachmentDocRows', async () => {
+    const { rows, expired } = await loadDetachmentDocRows('d1', '2026-11-09')
+    expect(lescOf(rows, 'g1').cells.lesc.pending).toBe(true)
+    expect(lescOf(rows, 'g1').expiredCount).toBe(0)
+    expect(lescOf(rows, 'g1').pendingKeys).toContain('lesc')
+    expect(expired.map((r) => r.guard.id)).toEqual(['sm'])
+  })
+
+  it('loadAllDetachmentDocRows (bulk pack)', async () => {
+    h.fetchAllRows.mockImplementation(async (build: () => { table: string }) => (build().table === 'employees' ? h.empRows : []))
+    const [group] = await loadAllDetachmentDocRows('2026-11-09')
+    expect(lescOf(group.rows, 'g1').cells.lesc.pending).toBe(true)
+    expect(lescOf(group.rows, 'g1').expiredCount).toBe(0)
+    expect(group.expired.map((r) => r.guard.id)).toEqual(['sm'])
   })
 })

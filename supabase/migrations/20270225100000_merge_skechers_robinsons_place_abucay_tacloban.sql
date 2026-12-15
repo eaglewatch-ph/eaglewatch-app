@@ -13,7 +13,8 @@
 --     after a successful run src is gone and a re-run is a no-op;
 --   * a name + same-client check, so a wrong id can never merge two unrelated stores; the names are checked
 --     again after the merge on the merge record, which the routine writes from the rows it read under lock;
---     the store number and pin being carried over are checked against the values read before this was written;
+--     the store number and pin being carried over are checked against the values read before this was written,
+--     and checked again after the routine has locked both store rows (an edit in between aborts, never overwritten);
 --   * the routine's own first locks (same keys, same order: demand-snapshot key, store-group key, then guard
 --     keys ascending) taken BEFORE the backup, for every guard with a sound-off or DTR row at either store or
 --     posted at either store, so no known guard can file at either store between the backup and the move; the
@@ -50,6 +51,8 @@ DECLARE
   c_lng      constant double precision := 124.9754651;
   v_src  public.detachments%rowtype;
   v_dst  public.detachments%rowtype;
+  v_dst_now public.detachments%rowtype;
+  v_snap jsonb;
   v_fk   record;
   v_g    uuid;
   v_locked   uuid[] := ARRAY[]::uuid[];
@@ -170,6 +173,28 @@ BEGIN
       OR borrowed_to_detachment_id IN (c_src, c_dst);
 
   PERFORM public.merge_detachment(c_src, c_dst);
+
+  -- The checks above read both stores without a lock; the routine locks both rows only at its step 9. So re-check under that
+  -- lock before the carry-over: the source values must be the ones the routine read (its merge record's snapshot, taken from the
+  -- locked row), and the kept store's number and pin must be unchanged since they were read (its row is locked by this transaction
+  -- now). An admin edit committed in between aborts the whole merge instead of being overwritten.
+  SELECT m.src_snapshot INTO v_snap FROM public.detachment_merges m
+   WHERE m.merge_txid = txid_current() AND m.src_id = c_src AND m.dst_id = c_dst;
+  IF v_snap IS NULL
+     OR v_snap->>'detachment_id' IS DISTINCT FROM c_store_no
+     OR (v_snap->>'latitude')::double precision IS DISTINCT FROM c_lat
+     OR (v_snap->>'longitude')::double precision IS DISTINCT FROM c_lng
+     OR v_snap->>'geocode_source' IS DISTINCT FROM 'manual' THEN
+    RAISE EXCEPTION 'merge_skechers_robinsons_place_abucay_tacloban: the duplicate store''s number or pin changed while the merge waited - nothing changed';
+  END IF;
+  SELECT * INTO v_dst_now FROM public.detachments WHERE id = c_dst FOR UPDATE;
+  IF (v_dst_now.detachment_id, v_dst_now.latitude, v_dst_now.longitude, v_dst_now.geocode_source,
+      v_dst_now.geocode_precision, v_dst_now.geocode_query, v_dst_now.geocoded_at, v_dst_now.geocode_stale)
+     IS DISTINCT FROM
+     (v_dst.detachment_id, v_dst.latitude, v_dst.longitude, v_dst.geocode_source,
+      v_dst.geocode_precision, v_dst.geocode_query, v_dst.geocoded_at, v_dst.geocode_stale) THEN
+    RAISE EXCEPTION 'merge_skechers_robinsons_place_abucay_tacloban: the kept store''s number or pin changed while the merge waited - nothing changed';
+  END IF;
 
   -- Store number + pin carry-over (src is gone now, so the unique store number is free).
   UPDATE public.detachments

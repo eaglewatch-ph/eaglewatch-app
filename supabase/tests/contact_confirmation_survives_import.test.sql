@@ -19,7 +19,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(133);
+select plan(134);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -372,21 +372,24 @@ select pg_temp.mk6(52, '12 Sample St Brgy X', 'Testville City', '12 Sample St', 
 select pg_temp.mk6(53, '12-A Sample St.', 'TESTVILLE  CITY', '12 a sample st', 'testville city');                    -- 53: case and punctuation only
 select pg_temp.mk6(54, '12 Sample St', 'Otherton City', '12 Sample St', 'Testville City');                          -- 54: words truly differ (some are shared)
 select pg_temp.mk6(55, null, null, '12 Sample St', 'Testville City');                                            -- 55: blank app address
-select pg_temp.mk6(56, '12 Sample St', 'Testville City', '9 Other Ave', 'Otherton');                               -- 56: differs, but a newer run's words sit inside the app's
+select pg_temp.mk6(56, '12 Sample St', 'Testville City', '9 Other Ave', 'Otherton');                               -- 56: differs, but the app's words sit inside a newer run's (it holds more)
 select pg_temp.mk6(57, '12 Sample St', 'Testville City', '9 Other Ave', 'Otherton');                               -- 57: differs, and the newer run's words do not match the app's either
+select pg_temp.mk6(58, '12 Sample St Brgy X', 'Testville City', '9 Other Ave', 'Otherton');                       -- 58: differs, but a newer run's words sit inside the app's (it holds fewer)
 insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day)
 values ((select id from t_run2), pg_temp.eid(56), '09000000100', null, '12 Sample St Brgy X', 'Testville City', pg_temp.d1()),
-       ((select id from t_run2), pg_temp.eid(57), '09000000100', null, '7 Third Rd', 'Thirdton', pg_temp.d1());
+       ((select id from t_run2), pg_temp.eid(57), '09000000100', null, '7 Third Rd', 'Thirdton', pg_temp.d1()),
+       ((select id from t_run2), pg_temp.eid(58), '09000000100', null, '12 Sample St', 'Testville City', pg_temp.d1());
 select is(pg_temp.adr(50), false, 'address words: the same words split differently between street and city are not listed (catches: street and city compared separately)');
 select is(pg_temp.adr(51), false, 'address words: an old site that only adds words (a barangay) is not listed (catches: an exact word-set comparison)');
 select is(pg_temp.adr(52), false, 'address words: an app address that only adds words is not listed (catches: a one-way subset test)');
 select is(pg_temp.adr(53), false, 'address words: case, punctuation and spacing differences alone are not listed');
 select is(pg_temp.adr(54), true, 'address words: words that truly differ are listed even when some are shared (catches: an overlap test instead of a subset test)');
 select is(pg_temp.adr(55), true, 'address words: a blank app address with an old-site address is listed (catches: an empty set counting as a subset of everything)');
-select is(pg_temp.adr(56), false, 'address words: a newer run whose words sit inside the app''s supersedes the snapshot row (catches: the superseded check still comparing street to street)');
+select is(pg_temp.adr(56), false, 'address words: a newer run holding more words than the app''s supersedes the snapshot row (catches: the superseded check still comparing street to street)');
+select is(pg_temp.adr(58), false, 'address words: a newer run holding fewer words than the app''s supersedes the snapshot row (catches: dropping the newer-words-inside-the-app''s branch)');
 select is(pg_temp.adr(57), true, 'address words: a newer run whose words do not match the app''s leaves the snapshot row listed (positive arm of the superseded rule)');
 select is((select string_agg(distinct l.guard_code, ',') from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) l where l.guard_code ~ '^CCI-05[0-9]$' and l.field = 'address'), 'CCI-054,CCI-055,CCI-057',
-          'address words: of the eight new guards exactly the three that differ are listed');
+          'address words: of the nine new guards exactly the three that differ are listed');
 
 -- the field filter and the per-field counts
 create function pg_temp.fl(p_field text, p_limit int default null, p_offset int default 0) returns table (code text, total int, cc int, vc int, ac int, f text, n text)

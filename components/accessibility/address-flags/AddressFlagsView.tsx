@@ -70,17 +70,19 @@ export default async function AddressFlagsView({ basePath, baseParams, view, pag
     const q = p.toString()
     return q ? `${basePath}?${q}` : basePath
   }
-  // The old-site view: a page past the end is read again from page 1 for the total, then the last page (as the address views above).
+  // The old-site view: a page past the end already carries the filtered total, so the last page is read straight away (nothing to read when the field is empty);
+  // only a response without a total is read again from page 1 first.
   let oldSite = oldSitePage
   let oldSitePageNo = wanted
   if (view === 'old-site' && 'ok' in oldSite && oldSite.rows.length === 0 && wanted > 1) {
-    const top = await loadOldSiteDiffList(admin, access.userId, pageAt(1), field)
-    oldSitePageNo = 1
-    oldSite = top
-    if ('ok' in top && top.total !== null) {
-      oldSitePageNo = Math.max(1, Math.ceil(top.total / PER_PAGE))
-      if (oldSitePageNo > 1) oldSite = await loadOldSiteDiffList(admin, access.userId, pageAt(oldSitePageNo), field)
+    let known = oldSite.total
+    if (known === null) {
+      const top = await loadOldSiteDiffList(admin, access.userId, pageAt(1), field)
+      oldSite = top
+      known = 'ok' in top ? top.total : null
     }
+    oldSitePageNo = known === null ? 1 : Math.max(1, Math.ceil(known / PER_PAGE))
+    if (known !== null && known > 0) oldSite = await loadOldSiteDiffList(admin, access.userId, pageAt(oldSitePageNo), field)
   }
   const countOf = (r: { total: number | null } | { error: string } | null): number | null => (r === null || 'error' in r ? null : r.total ?? 0)
   const shownPage = addressView ? page : oldSitePageNo

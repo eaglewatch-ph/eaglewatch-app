@@ -132,3 +132,4 @@ full record.
 - 2026-12-15 · #211 · Sound-off: supervisors who stand post can file their own sound-offs · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 3) · awaiting-owner-merge · Codex 7d: 1427 runs (471 high)
 - 2026-12-15 · #218 · Roster import round 26: record the 2026-12-15 import scripts · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 3) · blocked · Codex 7d: 1450 runs (480 high)
 - 2026-12-15 · #219 · 201 by-detachment table and compliance PDF count guards, not documents · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 1456 runs (483 high)
+- 2026-12-15 · #218 · Roster import round 26: record the 2026-12-15 import scripts · risk high · rounds 5 · arbiter 5 (fix-verify 4, opus 4) · blocked · Codex 7d: 1456 runs (483 high)

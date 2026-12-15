@@ -21,6 +21,10 @@ vi.mock('@/lib/supabase/server', () => ({
 import { listMovementHistoryYears, listMovementHistoryEvents } from '../movement-history/queries'
 import { loadDutyHistory } from '../duty-history/queries'
 import { accessibilityStatusFailed } from '../read-status'
+import { listAppraisals } from '../appraisals/queries'
+import { listBackgroundInvestigations } from '../background-investigation/queries'
+import { listUniformReleases } from '../uniform-releases/queries'
+import { listWorkExperience } from '../work-experience/queries'
 
 const NETWORK_LOSS = { data: null, error: null, status: 0 }
 const EMPTY_OK = { data: [], error: null, status: 200 }
@@ -60,5 +64,27 @@ describe('accessibilityStatusFailed', () => {
   it('an unreachable employee or count read is unavailable', () => {
     expect(accessibilityStatusFailed({ error: null, status: 0 }, { error: null, status: 200, count: 0 })).toBe(true)
     expect(accessibilityStatusFailed(emp, { error: null, status: 0, count: 0 })).toBe(true)
+  })
+})
+
+// The four record tabs show a load-failed alert for `null`. A reader that returned [] for a lost reply would show "No ... on file" and
+// an Add form for a list that never loaded; one that threw would take the whole profile down.
+describe.each([
+  ['appraisals', 'employee_appraisals', listAppraisals],
+  ['background investigations', 'employee_background_investigations', listBackgroundInvestigations],
+  ['uniform releases', 'uniform_releases', listUniformReleases],
+  ['work experience', 'employee_work_experience', listWorkExperience],
+] as const)('%s record read', (_name, table, list) => {
+  it('a reply that never reached the server (status 0, no error) is null, not an empty list', async () => {
+    state.byTable = { [table]: NETWORK_LOSS }
+    await expect(list('e1')).resolves.toBeNull()
+  })
+  it('a returned error is null', async () => {
+    state.byTable = { [table]: { data: null, error: { code: '42501' }, status: 403 } }
+    await expect(list('e1')).resolves.toBeNull()
+  })
+  it('an empty reply with status 200 is a real empty list', async () => {
+    state.byTable = { [table]: EMPTY_OK }
+    await expect(list('e1')).resolves.toEqual([])
   })
 })

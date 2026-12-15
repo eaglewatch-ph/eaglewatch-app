@@ -295,7 +295,7 @@ export default function ResolvedNoticesClient({
   const onFocusRow = (r: ResolvedRow) => r.employeeId === focusEmployeeId
 
   /** Run one server call for a row; a second action (any row) waits until it settles. */
-  function runRowAction(rowId: string, task: () => Promise<void>) {
+  function runRowAction(rowId: string, task: () => Promise<void>, opts: { readOnly?: boolean } = {}) {
     if (busyRef.current) return
     busyRef.current = rowId
     setBusyRowId(rowId)
@@ -308,7 +308,10 @@ export default function ResolvedNoticesClient({
         addBreadcrumbLazy('action.rejected', 'awol-resolved:row-action')
         toast.error(actionFailureText(e, failedText('Action')))
         // The server may have committed although the response was lost: one re-read (never for a signed-out rejection).
-        if (!isSignedOutRejection(e)) await holdRefresh(() => safeRefresh({ startTransition: startRowTransition }))
+        if (!isSignedOutRejection(e)) {
+          if (opts.readOnly) await safeRefresh({ startTransition: startRowTransition })
+          else await holdRefresh(() => safeRefresh({ startTransition: startRowTransition }))
+        }
       } finally {
         // Only this row's own run clears the guard.
         if (busyRef.current === rowId) { busyRef.current = null; setBusyRowId(null) }
@@ -336,7 +339,7 @@ export default function ResolvedNoticesClient({
       // The tab opens inside the click, before the signing call: after the await the click's user-activation may be spent and the tab dropped.
       const tab = openPendingTab()
       try { tab.show(await get(), failure, noun) } finally { tab.cancel() }
-    })
+    }, { readOnly: true }) // a URL lookup commits nothing: a failed one must not lock the rows
   }
 
   const handleRowAction: OnRowAction = (kind, row, noticeId) => {
@@ -554,7 +557,7 @@ export default function ResolvedNoticesClient({
         <Alert role="status" className="flex flex-wrap items-center gap-3 border-warning-border bg-warning-surface text-warning-fg-strong">
           <TriangleAlert aria-hidden="true" />
           <AlertDescription className="min-w-0 flex-1 break-words text-warning-fg-strong">
-            Your change was saved, but this list could not be refreshed. Row actions stay off until it is.
+            We couldn&apos;t confirm the latest data. Retry before acting on these rows; row actions stay off until it loads.
           </AlertDescription>
           <Button type="button" variant="outline" className={TAP_MD} onClick={refreshLocked}>
             Retry

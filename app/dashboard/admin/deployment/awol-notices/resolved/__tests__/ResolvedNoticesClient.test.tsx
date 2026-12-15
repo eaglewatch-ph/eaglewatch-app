@@ -25,6 +25,7 @@ Element.prototype.scrollIntoView ??= vi.fn()
 
 import ResolvedNoticesClient, { type ResolvedRow, type ResolvedNoticeItem } from '../ResolvedNoticesClient'
 import { setNoticeDelivery, cancelNoticeRemail } from '../../actions'
+import { getSignedLetterUrl } from '../../batch/actions'
 
 const notice = (id: string, over: Partial<ResolvedNoticeItem> = {}): ResolvedNoticeItem => ({
   id, sequence: 1, dateSent: '2026-09-01', deliveryStatus: 'mailed', returnedReason: null, returnedResolution: null, proofPath: null, pdfPath: 'letter.pdf', ...over,
@@ -185,6 +186,31 @@ describe('ResolvedNoticesClient main button', () => {
     await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(2))
     await new Promise((r) => setTimeout(r, 50))
     expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
+  })
+
+  it('two cancelled probes in a row still keep the stale row locked', async () => {
+    // Catches: a second 'cancelled' (nothing refreshed, no retry armed) ending the transition with the stale "Mark delivered" clickable.
+    safeRefresh.mockImplementationOnce(async () => 'cancelled').mockImplementationOnce(async () => 'cancelled')
+    renderList([row(1)])
+    fireEvent.click(table().getByText('Mark returned…'))
+    const open = screen.getByRole('dialog')
+    fireEvent.change(within(open).getByRole('textbox'), { target: { value: 'Unknown addressee' } })
+    fireEvent.click(within(open).getByRole('button', { name: /^Mark returned/ }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(2))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
+  })
+
+  it('a failed letter lookup followed by an unreachable re-read does not lock the row actions (it wrote nothing)', async () => {
+    // Catches: a read-only "View letter" rejection disabling every row action behind a banner, though no row on screen can be stale.
+    vi.mocked(getSignedLetterUrl).mockRejectedValueOnce(new Error('network down'))
+    safeRefresh.mockImplementationOnce(async () => 'unreachable')
+    renderList([row(1, { noticeItems: [notice('n1', { deliveryStatus: 'delivered' })] })])
+    fireEvent.click(table().getByRole('button', { name: 'View letter for Guard 01' }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(table().getByRole('button', { name: 'View letter for Guard 01' })).toBeEnabled()
   })
 
   it('a rejected row action whose recovery re-read finds the server unreachable keeps the stale row locked, with a visible Retry', async () => {

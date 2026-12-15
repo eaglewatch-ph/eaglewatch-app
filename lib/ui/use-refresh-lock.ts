@@ -13,7 +13,7 @@ import type { SafeRefreshResult } from '@/lib/ui/safe-refresh'
 export function useAwaitFreshRows<T>(rows: T[]): {
   /** True while the rows on screen are the ones a save was made against and no newer ones have arrived. */
   awaitingFresh: boolean
-  /** Run a safeRefresh after a save (or a rejected save the server may have committed): 'unreachable' (no refresh happened) starts the hold. */
+  /** Run a safeRefresh after a save (or a rejected save the server may have committed): 'unreachable' or a second 'cancelled' (no refresh happened) starts the hold. */
   holdRefresh: (run: () => Promise<SafeRefreshResult | void>) => Promise<void>
 } {
   // The `rows` array a save was made against. Each router.refresh() hands the client a NEW array, so identity alone says "fresh rows have landed".
@@ -24,7 +24,8 @@ export function useAwaitFreshRows<T>(rows: T[]): {
     holdRefresh: async (run) => {
       let result = await run()
       if (result === 'cancelled') result = await run()
-      if (result === 'unreachable') setStaleRows(rows)
+      // Not 'refreshed' / 'skipped': the rows are unconfirmed, so hold them ('cancelled' twice arms no retry of its own).
+      if (result === 'unreachable' || result === 'cancelled') setStaleRows(rows)
     },
   }
 }

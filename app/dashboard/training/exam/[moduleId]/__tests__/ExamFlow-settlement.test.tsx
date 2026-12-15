@@ -211,4 +211,23 @@ describe('ExamFlow unanswered check and failed result', () => {
     await waitFor(() => expect(h.startExamAttempt).toHaveBeenCalledTimes(2))
     expect(await screen.findByText('Where is the exit?')).toBeTruthy()
   })
+
+  // Failure caught: the countdown hit 0:00 while the unanswered-questions dialog was open; the dialog stayed "open" in state,
+  // so Try again on the not-passed result reopened it on the fresh attempt and the guard could submit a blank exam.
+  it('a confirm left open when time ran out does not reopen on the Try again attempt', async () => {
+    h.startExamAttempt
+      .mockResolvedValueOnce({ ok: true, data: { ...two, timeLimitSeconds: 2 } })
+      .mockResolvedValueOnce({ ok: true, data: two })
+    h.submitExamAttempt.mockResolvedValue({ ok: true, data: { scorePct: 0, passed: false, total: 2, correct: 0, attemptNumber: 1, showAnswersPolicy: 'after_pass' } })
+    render(<ExamFlow intro={intro} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start exam' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Question 2, not answered' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit exam' }))
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+
+    await msg('Almost there') // the countdown reaches 0:00 and submits on its own
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Where is the exit?')).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
 })

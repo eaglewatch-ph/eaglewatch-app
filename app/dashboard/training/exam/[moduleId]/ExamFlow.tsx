@@ -58,6 +58,8 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
   const [remaining, setRemaining] = useState<number | null>(null)
   // The "Submit with unanswered questions?" confirm. Only a manual Submit opens it: the countdown's auto-submit never does.
   const [confirmOpen, setConfirmOpen] = useState(false)
+  // Which result button was pressed, so only its label shows the pending text.
+  const [resultAction, setResultAction] = useState<'retry' | 'review'>('retry')
   const startedRef = useRef<number>(0)
   const submittedRef = useRef(false)
 
@@ -124,6 +126,7 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
     // A guard who acts first wins: no queued ?review=1 auto-review after this.
     autoReviewedRef.current = true
     setErr(null)
+    setConfirmOpen(false) // a confirm left open by the previous attempt must not reopen on this one
     start(async () => {
       let repaint = false
       try {
@@ -425,8 +428,8 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
         {err && <p className="text-sm text-danger-fg" role="alert">{err}</p>}
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-center">
           {canRetry && (
-            <Button className="min-h-[44px]" onClick={beginExam} disabled={pending}>
-              {pending ? 'Starting…' : 'Try again'}
+            <Button className="min-h-[44px]" onClick={() => { setResultAction('retry'); beginExam() }} disabled={pending}>
+              {pending && resultAction === 'retry' ? 'Starting…' : 'Try again'}
             </Button>
           )}
           {!result.passed && firstLesson && (
@@ -436,8 +439,8 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
             </Link>
           )}
           {canReview && (
-            <Button variant={result.passed ? 'default' : 'outline'} className="min-h-[44px]" onClick={() => openReview()} disabled={pending}>
-              {pending ? 'Loading…' : 'Review answers'}
+            <Button variant={result.passed ? 'default' : 'outline'} className="min-h-[44px]" onClick={() => { setResultAction('review'); openReview() }} disabled={pending}>
+              {pending && resultAction === 'review' ? 'Loading…' : 'Review answers'}
             </Button>
           )}
           <Button variant="outline" className="min-h-[44px]" onClick={() => router.push(backHref)}>

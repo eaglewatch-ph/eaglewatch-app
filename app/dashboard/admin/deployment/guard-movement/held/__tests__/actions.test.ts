@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   editGate: vi.fn(),
   rpc: vi.fn(),
-  version: vi.fn(),
   audit: vi.fn(async (_e: unknown) => undefined),
   revalidate: vi.fn(),
   gate: vi.fn(),
@@ -22,17 +21,13 @@ vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: mocks.audit,
   AUDIT_ACTIONS: { movement: { held_clear: 'guard_movement.held_clear' } },
 }))
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({
-    rpc: mocks.rpc,
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mocks.version }) }) }),
-  }),
-}))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ rpc: mocks.rpc }) }))
 
 import { clearHeldMovement } from '../actions'
 import { HELD_CLEAR_FAILED_MESSAGE, HELD_CLEAR_UNCERTAIN_MESSAGE, HELD_MOVEMENT_CHANGED_MESSAGE, HELD_NOTE_REQUIRED_MESSAGE } from '@/lib/movements/held-movements'
 
 const ID = '11111111-1111-4111-8111-111111111111'
-const V = '2026-12-11T01:00:00.000Z'
+const V = '2026-12-11T01:00:00.123456+00:00'
 const asSuper = () => mocks.editGate.mockResolvedValue({ ok: true, access: { isSuperAdmin: true, userId: 'u-1' } })
 
 beforeEach(() => {
@@ -40,14 +35,13 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   mocks.gate.mockResolvedValue({ allowed: true })
   mocks.rpc.mockResolvedValue({ data: { status: 'cleared' }, error: null })
-  mocks.version.mockResolvedValue({ data: { updated_at: V }, error: null })
 })
 
 describe('clearHeldMovement', () => {
   it('super admin: calls the RPC with the trimmed note, audits, revalidates and returns ok', async () => {
     asSuper()
     const r = await clearHeldMovement(ID, '  checked the paper record  ', V)
-    expect(mocks.rpc).toHaveBeenCalledWith('gm_clear_untrusted_movement', { p_id: ID, p_note: 'checked the paper record' })
+    expect(mocks.rpc).toHaveBeenCalledWith('gm_clear_untrusted_movement', { p_id: ID, p_note: 'checked the paper record', p_expected_updated_at: V })
     expect(r).toEqual({ ok: true, data: { status: 'cleared' } })
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'guard_movement.held_clear', resourceId: ID }))
     expect(mocks.revalidate).toHaveBeenCalledWith('/dashboard/admin/deployment/guard-movement/held')
@@ -94,39 +88,19 @@ describe('clearHeldMovement', () => {
   })
 
   // Failure caught: a movement edited after the page loaded (store, date, type) being released on the strength of the old review.
-  it('a movement changed since the page loaded is refused and the RPC is never called', async () => {
+  // The database decides under a row lock; the action only passes the version through (full precision, as the page read it) and reports 'changed'.
+  it("the database answering 'changed' is refused with the reload text, uncertain so the list is re-read, and nothing is audited", async () => {
     asSuper()
-    mocks.version.mockResolvedValue({ data: { updated_at: '2026-12-11T02:00:00+00:00' }, error: null })
+    mocks.rpc.mockResolvedValue({ data: { status: 'changed' }, error: null })
     expect(await clearHeldMovement(ID, 'a note', V)).toEqual({ error: HELD_MOVEMENT_CHANGED_MESSAGE, uncertain: true })
-    expect(mocks.rpc).not.toHaveBeenCalled()
-  })
-
-  it('the same version, in another timestamp format, is cleared', async () => {
-    asSuper()
-    mocks.version.mockResolvedValue({ data: { updated_at: '2026-12-11T09:00:00+08:00' }, error: null })
-    expect(await clearHeldMovement(ID, 'a note', V)).toEqual({ ok: true, data: { status: 'cleared' } })
-    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+    expect(mocks.rpc).toHaveBeenCalledWith('gm_clear_untrusted_movement', { p_id: ID, p_note: 'a note', p_expected_updated_at: V })
+    expect(mocks.audit).not.toHaveBeenCalled()
+    expect(mocks.revalidate).not.toHaveBeenCalled()
   })
 
   it.each([['', 'no version was read on the page'], ['not a date', 'an unparseable version']])('%j (%s) is refused, RPC not called', async (v) => {
     asSuper()
     expect(await clearHeldMovement(ID, 'a note', v)).toEqual({ error: HELD_MOVEMENT_CHANGED_MESSAGE, uncertain: true })
-    expect(mocks.rpc).not.toHaveBeenCalled()
-  })
-
-  it('a movement that is gone or unreadable is refused, RPC not called', async () => {
-    asSuper()
-    mocks.version.mockResolvedValue({ data: null, error: null })
-    expect(await clearHeldMovement(ID, 'a note', V)).toEqual({ error: HELD_MOVEMENT_CHANGED_MESSAGE, uncertain: true })
-    expect(mocks.rpc).not.toHaveBeenCalled()
-  })
-
-  it('a version read that fails (definite or lost reply) is a plain failure, not outcome-unknown, and the RPC is not called', async () => {
-    asSuper()
-    mocks.version.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'denied' }, status: 403 })
-    expect(await clearHeldMovement(ID, 'a note', V)).toEqual({ error: HELD_CLEAR_FAILED_MESSAGE })
-    mocks.version.mockResolvedValueOnce({ data: null, error: { code: 'PGRST000', message: 'x' }, status: 0 })
-    expect(await clearHeldMovement(ID, 'a note', V)).toEqual({ error: HELD_CLEAR_FAILED_MESSAGE })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 

@@ -143,6 +143,8 @@ select set_config('timezone', 'UTC', true);
 -- ============================================================================================================
 -- B. provenance tables and the two super-admin functions
 -- ============================================================================================================
+-- the version of the held movement a super admin reviewed (read as the owner; a custom setting, so a session role can use it)
+select set_config('gm.v12', (select updated_at::text from public.guard_movement_reports where id = pg_temp.m(12)), true);
 set local role authenticated;
 select pg_temp.as_user(1);
 insert into t_r values ('b_ins', pg_temp.try($$ insert into public.gm_untrusted_movements (movement_id, reason) values (gen_random_uuid(), 'x') returning 1 $$));
@@ -153,15 +155,19 @@ insert into t_r values ('b_del2', pg_temp.try($$ delete from public.gm_link_adju
 insert into t_r values ('b_sa_read', pg_temp.try($$ select count(*)::text from public.gm_untrusted_movements $$));
 select pg_temp.as_user(2);
 insert into t_r values ('b_ed_read', pg_temp.try($$ select count(*)::text from public.gm_untrusted_movements $$));
-insert into t_r values ('b_clear_ed', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L)::text', pg_temp.m(12), 'note')));
+insert into t_r values ('b_clear_ed', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), 'note', current_setting('gm.v12'))));
 insert into t_r values ('b_adj_ed', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', 'f2f2f2f2-0000-4000-8000-000000000001'::uuid, pg_temp.m(14), 'note')));
 select pg_temp.as_user(1);
-insert into t_r values ('b_clear_blank', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L)::text', pg_temp.m(12), '   ')));
+insert into t_r values ('b_clear_blank', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), '   ', current_setting('gm.v12'))));
 insert into t_r values ('b_adj_blank', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', 'f2f2f2f2-0000-4000-8000-000000000001'::uuid, pg_temp.m(14), '')));
-insert into t_r values ('b_clear_ws', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L)::text', pg_temp.m(12), E' \t\n ')));
+insert into t_r values ('b_clear_ws', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), E' \t\n ', current_setting('gm.v12'))));
 insert into t_r values ('b_adj_ws', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', 'f2f2f2f2-0000-4000-8000-000000000001'::uuid, pg_temp.m(14), E'\n\t')));
-insert into t_r values ('b_clear', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L)::text', pg_temp.m(12), E'\t  checked on paper \n')));
-insert into t_r values ('b_clear_again', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L)::text', pg_temp.m(12), 'again')));
+insert into t_r values ('b_clear_null', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, null)::text', pg_temp.m(12), 'note')));
+insert into t_r values ('b_clear_stale', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), 'note', (current_setting('gm.v12')::timestamptz - interval '1 second'))));
+insert into t_r values ('b_clear_gone', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', gen_random_uuid(), 'note', current_setting('gm.v12'))));
+insert into t_r values ('open_after_stale', (select count(*)::text from public.gm_untrusted_movements where movement_id = pg_temp.m(12) and cleared_at is null));
+insert into t_r values ('b_clear', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), E'\t  checked on paper \n', current_setting('gm.v12'))));
+insert into t_r values ('b_clear_again', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), 'again', current_setting('gm.v12'))));
 insert into t_r values ('b_adj', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', 'f2f2f2f2-0000-4000-8000-000000000001'::uuid, pg_temp.m(14), E'\nlink checked\t')));
 insert into t_r values ('b_adj_again', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', 'f2f2f2f2-0000-4000-8000-000000000001'::uuid, pg_temp.m(14), 'again')));
 insert into t_r values ('b_adj_nf', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', gen_random_uuid(), pg_temp.m(14), 'x')));
@@ -196,6 +202,10 @@ select is((select left(v, 5) from t_r where k = 'b_clear_ws') || '|' || (select 
 -- catches (R1-B3): an adjudication of a pair the request does not hold (a stale or mistyped movement would later vouch for a restore of the wrong link)
 select is((select v from t_r where k = 'b_adj_other') || '|' || (select v from t_r where k = 'b_adj_nolink'), '{"status": "not_linked"}|{"status": "not_linked"}', 'B21 a request that links another movement, or none, is not_linked');
 select is((select count(*)::int from public.gm_link_adjudications where movement_id in (pg_temp.m(1)) or request_id = 'f2f2f2f2-0000-4000-8000-000000000002'), 0, 'B22 ... and nothing was written for either');
+-- catches (#244 R2-B1): the version checked in a separate request from the clear, so an edit landing in between was released unchecked
+select is((select left(v, 5) from t_r where k = 'b_clear_null'), '22023', 'B23 a clear without the reviewed version is refused');
+select is((select v from t_r where k = 'b_clear_stale') || '|' || (select v from t_r where k = 'b_clear_gone'), '{"status": "changed"}|{"status": "changed"}', 'B24 a stale version, or a movement that is gone, answers changed');
+select is((select v from t_r where k = 'open_after_stale'), '1', 'B25 ... and the stale attempt left the hold open (cleared nothing)');
 
 -- ============================================================================================================
 -- C. gm_edit_movement
@@ -399,6 +409,10 @@ select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::
 select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'gm_guard_held_movement_delete'
             and p.prosrc ~ 'BEGIN\s+IF current_setting\(''transaction_isolation''\) <> ''read committed'' THEN\s+RAISE EXCEPTION USING ERRCODE = ''P0001'', MESSAGE = ''movement_delete_isolation'),
           1, 'F6 the held-movement guard refuses a delete / id change outside READ COMMITTED, before it reads the holds');
+
+-- catches (#244 R2-B1): the old 2-argument form left callable beside the version-checked one (a clear with no version check)
+select is((select to_regprocedure('public.gm_clear_untrusted_movement(uuid, text)') is null), true, 'F7 the 2-argument gm_clear_untrusted_movement no longer exists');
+select is((select has_function_privilege('anon', 'public.gm_clear_untrusted_movement(uuid, text, timestamptz)', 'execute') or has_function_privilege('service_role', 'public.gm_clear_untrusted_movement(uuid, text, timestamptz)', 'execute')), false, 'F8 anon and service_role have no EXECUTE on the version-checked clear');
 
 select * from finish();
 rollback;

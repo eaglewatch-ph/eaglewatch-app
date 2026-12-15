@@ -15,9 +15,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * Authorization is the Deployment edit gate AND super admin (a denial throws: the screen never offers the button to anyone else).
  * 'not_listed' = already cleared by someone else (or never held): reported as ok, the list repaints without it.
  * A failure that does not prove nothing changed (a lost reply, a connection-class error) returns `uncertain: true`: the clear may have landed.
- * The page passes the movement's `updated_at` as it showed it; if the movement has been edited since (gm_edit_movement stamps updated_at), or no version
- * was readable, nothing is cleared and the client re-reads the list. The remaining window is the few milliseconds between that re-read and the RPC
- * (the RPC takes no version); a later RPC change can close it.
+ * The page passes the movement's `updated_at` as it showed it. The RPC compares it under a row lock on the movement: if the movement has been edited since
+ * (gm_edit_movement stamps updated_at) or is gone it answers 'changed', clears nothing, and the client re-reads the list. No version at all is refused here, before any call.
  * The action revalidates the screen, so the client does not refresh after a success.
  */
 export async function clearHeldMovement(
@@ -36,26 +35,12 @@ export async function clearHeldMovement(
   if (!cleanNote) return { error: HELD_NOTE_REQUIRED_MESSAGE }
   if (typeof movementId !== 'string' || !UUID_RE.test(movementId)) return { error: HELD_CLEAR_FAILED_MESSAGE }
 
+  // The version is sent to the database as the page showed it (its full precision); here it only has to be a readable timestamp.
+  if (typeof expectedUpdatedAt !== 'string' || Number.isNaN(Date.parse(expectedUpdatedAt))) return { error: HELD_MOVEMENT_CHANGED_MESSAGE, uncertain: true }
+
   const supabase = await createClient()
-
-  // The reviewed movement must still be the one on screen (compared as instants: the page and the database may format the same timestamp differently).
-  const expectedMs = typeof expectedUpdatedAt === 'string' && expectedUpdatedAt !== '' ? Date.parse(expectedUpdatedAt) : Number.NaN
-  if (Number.isNaN(expectedMs)) return { error: HELD_MOVEMENT_CHANGED_MESSAGE, uncertain: true }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: current, error: readError } = await (supabase as any)
-    .from('guard_movement_reports')
-    .select('updated_at')
-    .eq('id', movementId)
-    .maybeSingle()
-  if (readError) {
-    console.error('[held-movements] version read failed', { code: readError.code })
-    // The read comes BEFORE the RPC, so whatever went wrong nothing was cleared: a plain failure, the dialog and note stay for a retry.
-    return { error: HELD_CLEAR_FAILED_MESSAGE }
-  }
-  const currentMs = typeof current?.updated_at === 'string' ? Date.parse(current.updated_at) : Number.NaN
-  if (Number.isNaN(currentMs) || currentMs !== expectedMs) return { error: HELD_MOVEMENT_CHANGED_MESSAGE, uncertain: true }
-
-  const { data, error, status: httpStatus } = await (supabase as any).rpc('gm_clear_untrusted_movement', { p_id: movementId, p_note: cleanNote })
+  const { data, error, status: httpStatus } = await (supabase as any).rpc('gm_clear_untrusted_movement', { p_id: movementId, p_note: cleanNote, p_expected_updated_at: expectedUpdatedAt })
   if (error) {
     // Constant line + the code only (h14); the database text never reaches the screen (h34).
     console.error('[held-movements] clear failed', { code: error.code })
@@ -63,6 +48,8 @@ export async function clearHeldMovement(
     return { error: HELD_CLEAR_FAILED_MESSAGE }
   }
   const status = (data as { status?: string } | null)?.status
+  // Edited since the page loaded (or gone): nothing was cleared, the client re-reads the list.
+  if (status === 'changed') return { error: HELD_MOVEMENT_CHANGED_MESSAGE, uncertain: true }
   if (status !== 'cleared' && status !== 'not_listed') {
     console.error('[held-movements] clear returned an unknown status')
     // No error and no usable answer (an empty or status-0 reply): the commit may have happened.

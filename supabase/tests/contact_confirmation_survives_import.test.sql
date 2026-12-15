@@ -17,11 +17,13 @@
 --      a page with no data row is one no_rows row that keeps the counts.
 --   7. (20270219100300) the list's speed: the word helper is not run for rows whose address is equal after normalising (call count, not a timing), and the answer equals the plain word rule on odd-space /
 --      no-value / split / subset rows.
+--   8. (20270222120100) a number keeps its repeats (a changed number that already appears elsewhere is listed) while every other word counts once (a place name written in both the street and
+--      the city cell adds nothing); the app's barangay and province are compared and shown; a newer run whose words equal the app's supersedes the row, one that differs in a repeated number does not.
 -- Synthetic fixtures only (obviously fake phones 0900..., guard codes CCI-nnn, .invalid addresses); everything rolls back. The import creates ON COMMIT DROP temp tables, so
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(137);
+select plan(148);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -393,42 +395,97 @@ select is(pg_temp.adr(57), true, 'address words: a newer run whose words do not 
 select is((select string_agg(distinct l.guard_code, ',') from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) l where l.guard_code ~ '^CCI-05[0-9]$' and l.field = 'address'), 'CCI-054,CCI-055,CCI-057',
           'address words: of the nine new guards exactly the three that differ are listed');
 
--- (20270219100300) speed. The list ran into the API's 8 s statement limit on the live data because the word helper (search_path '', so never inlined) ran for EVERY snapshot row, nearly all of them with the
--- same address on both sides. A call count is the cheap, steady proof (a timing budget would depend on the machine): 1,200 more guards of which only 240 differ after normalising must not be put through
--- the helper. Cell shapes by n % 20: 0 truly different; 1 split between street and city; 2 the old site adds words; 3-5 and 11-18 byte-equal; 6 case / spacing; 7 no-break, tab and ideographic spaces;
--- 8 the no-value spellings 'N/A' vs '-'; 9 blank app address vs 'N/A'; 10 both blank; 19 odd spaces AND a different city. The old rule is restated below as the oracle.
+-- ---- 8. (20270222120100) repeated words, the app's barangay and province ---------------------------------------------------------------
+-- Codes 60-66. mk7 adds the app's barangay and province to a mk6 guard. Snapshot = t_run; t_run2 is the open run.
+create function pg_temp.mk7(n int, p_street text, p_brgy text, p_city text, p_prov text, p_o_street text, p_o_city text) returns void language plpgsql as $f$
+begin
+  perform pg_temp.mk6(n, p_street, p_city, p_o_street, p_o_city);
+  update public.employees set barangay = p_brgy, province = p_prov where id = pg_temp.eid(n);
+end $f$;
+select pg_temp.mk7(60, 'Blk 5 Lot 5 Sample Subd', null, 'Testville City', null, 'Blk 5 Lot 6 Sample Subd', 'Testville City');   -- 60: the changed lot number already appears elsewhere in the address
+select pg_temp.mk7(61, '12 Sample St', 'Y', 'Testville City', null, '12 Sample St Brgy X', 'Testville City');                     -- 61: the app's barangay differs from the old site's
+select pg_temp.mk7(62, '12 Sample St', 'X', 'Testville City', null, '12 Sample St Brgy X', 'Testville City');                     -- 62: the app's barangay is inside the old site's words (the old site adds 'brgy')
+select pg_temp.mk7(63, '9 Sample Rd', 'Y', 'Testville', 'Samplia', '9 Sample Rd Brgy Z', 'Testville');                           -- 63: all four app parts differ in places; the shown value keeps their order
+select pg_temp.mk7(64, 'Blk 5 Lot 5 Sample Subd', null, 'Testville City', null, '9 Other Ave', 'Otherton');                         -- 64: a newer run holds exactly the app's words (the same multiset)
+select pg_temp.mk7(65, 'Blk 5 Lot 5 Sample Subd', null, 'Testville City', null, '9 Other Ave', 'Otherton');                         -- 65: a newer run holds one 5 and a 6 where the app holds two 5s
+select pg_temp.mk7(66, 'Sample St Testville', null, 'Testville City', null, '12 Sample St Brgy X', 'Testville City');                -- 66: the app writes its city in the street cell too; the old site only adds a barangay
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day)
+values ((select id from t_run2), pg_temp.eid(64), '09000000100', null, 'Testville City Subd Sample 5 Lot 5 Blk', null, pg_temp.d1()),
+       ((select id from t_run2), pg_temp.eid(65), '09000000100', null, 'Blk 5 Lot 6 Sample Subd', 'Testville City', pg_temp.d1());
+select is(pg_temp.adr(60), true, 'address repeats: a changed number that already appears elsewhere in the address is listed (catches: DISTINCT words hiding the app''s second 5)');
+select is(pg_temp.adr(61), true, 'address barangay: an app barangay the old site lacks, next to an old-site barangay the app lacks, is listed (catches: the app''s barangay missing from the comparison)');
+select is(pg_temp.adr(62), false, 'address barangay: an app barangay inside the old site''s words is still the same address (the subset rule stands)');
+select is((select l.app_value from public.accessibility_old_site_differences_list(pg_temp.u(11), 'address', null, 0) l where l.guard_code = pg_temp.code(61)), '12 Sample St, Y, Testville City',
+          'address barangay: the app value shown includes the barangay (catches: street and city only)');
+select is((select l.app_value from public.accessibility_old_site_differences_list(pg_temp.u(11), 'address', null, 0) l where l.guard_code = pg_temp.code(63)), '9 Sample Rd, Y, Testville, Samplia',
+          'address barangay: the app value is street, barangay, city, province in that order, blank parts left out');
+select is(pg_temp.adr(64), false, 'address repeats: a newer run whose words equal the app''s as a multiset supersedes the snapshot row');
+select is(pg_temp.adr(65), true, 'address repeats: a newer run that differs from the app''s words in a repeated number does not supersede the snapshot row (catches: the superseded check using DISTINCT words)');
+select is(pg_temp.adr(66), false, 'address repeats: a city name written in both the street and the city cell is not a difference when the other side only adds words (catches: counting every repeated word, not only numbers)');
+select pg_temp.mk7(67, '12 Sample St', chr(160), 'Testville', 'Samplia', '12 Sample St Brgy X', 'Testville');                    -- 67: only the app's province keeps the app's words from sitting inside the old site's; a no-break-space barangay
+select pg_temp.mk7(68, '5 Old Road', 'Y', 'Testville', null, '1 Test Street', 'Testville');                                     -- 68: a supervisor confirmed this street and city with barangay X; the barangay is Y now
+insert into public.accessibility_address_confirmed (employee_id, street, barangay, city, source, confirmed_by, confirmed_at)
+values (pg_temp.eid(68), '5 Old Road', 'X', 'Testville', 'supervisor', pg_temp.u(11), pg_temp.pht(pg_temp.d1(), interval '3 days'));
+select is(pg_temp.adr(67), true, 'address province: an app province the old site lacks keeps the row listed (catches: the province shown but left out of the comparison)');
+select is((select l.app_value from public.accessibility_old_site_differences_list(pg_temp.u(11), 'address', null, 0) l where l.guard_code = pg_temp.code(67)), '12 Sample St, Testville, Samplia',
+          'address value: a part holding only a no-break space is left out of the shown value (catches: a plain-space trim keeping it as an empty-looking part)');
+select is((select l.app_source from public.accessibility_old_site_differences_list(pg_temp.u(11), 'address', null, 0) l where l.guard_code = pg_temp.code(68)), 'other',
+          'address source: a supervisor confirmation of the same street and city but another barangay is not the source of the address on file (catches: the confirmation match ignoring the barangay)');
+
+-- (20270219100300, 20270222120100) speed. The list ran into the API's 8 s statement limit on the live data because a word helper (search_path '', so never inlined) ran for EVERY snapshot row, nearly all of
+-- them with the same address on both sides. 20270222120100 computes the words inline, so no helper may run per snapshot row: a call count is the cheap, steady proof (a timing budget would depend on the
+-- machine). 1,200 more guards, of which only 240 differ after normalising. Cell shapes by n % 20: 0 truly different; 1 split between street and city; 2 the old site adds words; 3-5 and 11-18 byte-equal
+-- (3-5 also carry an app barangay and province); 6 case / spacing; 7 no-break, tab and ideographic spaces; 8 the no-value spellings 'N/A' vs '-'; 9 blank app address vs an 'N/A' padded with every other
+-- character of the whitespace class (the inline class must trim them all, or the 'N/A' reads as the words n, a and the row is listed); 10 both blank; 19 odd spaces AND a different city.
+-- The rule is restated below with the reference normaliser _old_site_norm_text as the oracle.
 create temp table t_bulk as
 select n, 'CCX-' || lpad(n::text, 4, '0') as code, n % 20 as m,
   case n % 20 when 2 then '12 Sample St Brgy X' when 9 then null when 10 then '' else '12 Sample St' end as e_street,
   case n % 20 when 1 then 'Brgy X, Testville City' when 9 then null when 10 then '' when 8 then 'N/A' else 'Testville City' end as e_city,
   case n % 20 when 0 then '9 Other Ave' when 1 then '12 Sample St Brgy X' when 2 then '12 Sample St' when 6 then '  12 SAMPLE   st '
-              when 7 then '12' || chr(160) || 'Sample' || chr(9) || 'St' || chr(12288) when 9 then 'N/A' when 10 then null
+              when 7 then '12' || chr(160) || 'Sample' || chr(9) || 'St' || chr(12288) when 9 then chr(28) || chr(133) || chr(5760) || chr(8232) || ' N/A' || chr(8233) || chr(8239) || chr(8287) || chr(11) || chr(31) || chr(8202) when 10 then null
               when 19 then '12' || chr(160) || 'Sample' || chr(9) || 'St' || chr(12288) else '12 Sample St' end as o_street,
   case n % 20 when 0 then 'Otherton' when 6 then 'testville city' when 7 then 'Testville' || chr(8195) || 'City' when 8 then '-' when 9 then '-' when 10 then null
-              when 19 then 'Otherton' else 'Testville City' end as o_city
+              when 19 then 'Otherton' else 'Testville City' end as o_city,
+  case when n % 20 between 3 and 5 then 'Q' end as e_brgy, case when n % 20 between 3 and 5 then 'Samplia' end as e_prov
   from generate_series(1, 1200) n;
-insert into public.employees (id, employee_type, status, first_name, last_name, guard_code, start_date, contact_number, civil_status, street, city)
-select pg_temp.eid(1000 + b.n), 'guard', 'reserve', 'Test', 'Guard1' || lpad(b.n::text, 4, '0'), b.code, date '2024-01-01', '09000000100', 'single', b.e_street, b.e_city from t_bulk b;
+insert into public.employees (id, employee_type, status, first_name, last_name, guard_code, start_date, contact_number, civil_status, street, city, barangay, province)
+select pg_temp.eid(1000 + b.n), 'guard', 'reserve', 'Test', 'Guard1' || lpad(b.n::text, 4, '0'), b.code, date '2024-01-01', '09000000100', 'single', b.e_street, b.e_city, b.e_brgy, b.e_prov from t_bulk b;
 insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day, contact_since, civil_status_since)
 select (select id from t_run), pg_temp.eid(1000 + b.n), '09000000100', null, b.o_street, b.o_city, pg_temp.d1(), pg_temp.d1(), pg_temp.d1() from t_bulk b;
-create function pg_temp.old_rule_listed() returns text language sql as $f$
-  -- 20270219100000's address rule over every snapshot row, word helper on every row: the answer the faster list has to keep
+create function pg_temp.words(p_parts text[]) returns text[] language sql immutable as $f$
+  -- the plain word rule: each part in its comparison form (_old_site_norm_text), split on non-alphanumerics; a number listed as often as it occurs, any other word once
+  with tok as (select unnest(regexp_split_to_array(public._old_site_norm_text(t.part), '[^[:alnum:]]+')) as w from unnest(p_parts) as t(part))
+  select coalesce(array_agg(x.w order by x.w collate "C"), '{}'::text[])
+    from (select k.w from tok k where k.w ~ '^[0-9]+$' union all select distinct k.w from tok k where k.w <> '' and k.w !~ '^[0-9]+$') x
+$f$;
+create function pg_temp.within(p_a text[], p_b text[]) returns boolean language sql immutable as $f$
+  -- multiset containment: no word occurs more often in p_a than in p_b
+  select not exists (select 1 from (select a.w, count(*) as n from unnest(p_a) as a(w) group by a.w) ca
+                      where ca.n > (select count(*) from unnest(p_b) as b(w) where b.w = ca.w))
+$f$;
+create function pg_temp.plain_rule_listed() returns text language sql as $f$
+  -- 20270222120100's address rule over every snapshot row with the reference normaliser on every row: the answer the inline list has to give
   select coalesce(string_agg(e.guard_code, ',' order by e.guard_code), '')
     from public.old_site_guard_details s
     join public.employees e on e.id = s.employee_id
-    cross join lateral (select public._old_site_address_words(s.street, s.city) as ow, public._old_site_address_words(e.street, e.city) as aw) w
+    cross join lateral (select pg_temp.words(array[s.street, s.city]) as ow, pg_temp.words(array[e.street, e.barangay, e.city, e.province]) as aw) w
    where s.import_run_id = (select id from t_run)
-     and cardinality(w.ow) > 0 and (cardinality(w.aw) = 0 or not (w.ow <@ w.aw or w.aw <@ w.ow))
-     and not exists (select 1 from public.old_site_guard_details x cross join lateral (select public._old_site_address_words(x.street, x.city) as xw) xx
-                      where x.employee_id = s.employee_id and x.import_run_id > s.import_run_id and cardinality(xx.xw) > 0 and cardinality(w.aw) > 0 and (xx.xw <@ w.aw or w.aw <@ xx.xw))
+     and cardinality(w.ow) > 0 and (cardinality(w.aw) = 0 or not (pg_temp.within(w.ow, w.aw) or pg_temp.within(w.aw, w.ow)))
+     and not exists (select 1 from public.old_site_guard_details x cross join lateral (select pg_temp.words(array[x.street, x.city]) as xw) xx
+                      where x.employee_id = s.employee_id and x.import_run_id > s.import_run_id and cardinality(xx.xw) > 0 and cardinality(w.aw) > 0
+                        and (pg_temp.within(xx.xw, w.aw) or pg_temp.within(w.aw, xx.xw)))
 $f$;
 set local track_functions = 'all';
-create temp table t_calls as select coalesce(pg_stat_get_xact_function_calls('public._old_site_address_words(text,text)'::regprocedure), 0) as c0;
+create temp table t_calls as
+select coalesce(pg_stat_get_xact_function_calls('public._old_site_address_words(text,text)'::regprocedure), 0)
+     + coalesce(pg_stat_get_xact_function_calls('public._old_site_norm_text(text)'::regprocedure), 0) as c0;
 create temp table t_fast as select * from public.accessibility_old_site_differences_list(pg_temp.u(11), 'address', null, 0);
-select is((select (coalesce(pg_stat_get_xact_function_calls('public._old_site_address_words(text,text)'::regprocedure), 0) - c0) < 2000 from t_calls), true,
-          'speed: one list call puts only the rows whose address differs after normalising through the word helper, not every snapshot row (catches: the helper running per row again: about 167,000 calls here against about 1,300, the live 8 s timeout)');
-select is((select coalesce(string_agg(distinct guard_code, ',' order by guard_code), '') from t_fast where code = 'ok'), pg_temp.old_rule_listed(),
-          'speed: the faster list returns exactly the guards the plain word rule lists, over the fixtures and the 1,200 odd-space / no-value / split / subset rows (catches: the prefilter dropping a row the rule lists, or listing one it does not)');
+select is((select (coalesce(pg_stat_get_xact_function_calls('public._old_site_address_words(text,text)'::regprocedure), 0)
+                 + coalesce(pg_stat_get_xact_function_calls('public._old_site_norm_text(text)'::regprocedure), 0) - c0) < 1000 from t_calls), true,
+          'speed: one list call runs the address helpers only for listed rows, never for every snapshot row (catches: a helper running per row again, the live 8 s timeout)');
+select is((select coalesce(string_agg(distinct guard_code, ',' order by guard_code), '') from t_fast where code = 'ok'), pg_temp.plain_rule_listed(),
+          'speed: the inline list returns exactly the guards the plain word rule lists, over the fixtures and the 1,200 odd-space / no-value / split / subset / barangay rows (catches: the inline whitespace class or no-value list drifting from _old_site_norm_text, or the prefilter dropping a row the rule lists)');
 select is((select count(*)::int from t_fast f join t_bulk b on b.code = f.guard_code where b.m in (0, 19)) || ',' || (select count(*)::int from t_fast f join t_bulk b on b.code = f.guard_code where b.m not in (0, 19)),
           '120,0', 'speed: of the bulk guards exactly the 120 truly different ones are listed, among them the odd-space row whose city differs (catches: a normalisation that is too loose hiding a difference)');
 

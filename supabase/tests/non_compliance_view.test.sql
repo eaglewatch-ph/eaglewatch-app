@@ -160,12 +160,14 @@ insert into public.employees (id, employee_type, full_name, guard_code) values
   ('a9c00002-0000-4000-8000-0000000000f1', 'guard', 'Elsewhere, Xavier One',   'NC-X1'),
   ('a9c00002-0000-4000-8000-0000000000f2', 'guard', 'Elsewhere, Xavier Two',   'NC-X2'),
   ('a9c00002-0000-4000-8000-0000000000f3', 'guard', 'Elsewhere, Xavier Three', 'NC-X3'),
-  ('a9c00002-0000-4000-8000-0000000000f4', 'guard', 'Elsewhere, Xavier Four',  'NC-X4');
+  ('a9c00002-0000-4000-8000-0000000000f4', 'guard', 'Elsewhere, Xavier Four',  'NC-X4'),
+  ('a9c00002-0000-4000-8000-0000000000f5', 'guard', 'Elsewhere, Xavier Five',  'NC-X5');
 alter table public.guard_soundoffs disable trigger user;
 insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
   ('a9c00005-0000-4000-8000-0000000000a7', 'a9c00002-0000-4000-8000-0000000000f1', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000dd', 'DS', 'day_off', '2026-12-06 22:30+00'),
   ('a9c00005-0000-4000-8000-0000000000a8', 'a9c00002-0000-4000-8000-0000000000f3', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000dd', 'DS', 'day_off', '2026-12-09 02:00+00'),
-  ('a9c00005-0000-4000-8000-0000000000a9', 'a9c00002-0000-4000-8000-0000000000f4', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000dd', 'DS', 'day_off', '2026-12-10 02:00+00');
+  ('a9c00005-0000-4000-8000-0000000000a9', 'a9c00002-0000-4000-8000-0000000000f4', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000dd', 'DS', 'day_off', '2026-12-10 02:00+00'),
+  ('a9c00005-0000-4000-8000-0000000000aa', 'a9c00002-0000-4000-8000-0000000000f5', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000dd', 'DS', 'day_off', '2026-12-11 02:00+00');
 update public.guard_soundoffs set deleted_at = '2026-12-09 03:00+00', deleted_by = 'a9c00001-0000-4000-8000-000000000001'
  where id = 'a9c00005-0000-4000-8000-0000000000a8';
 alter table public.guard_soundoffs enable trigger user;
@@ -174,8 +176,8 @@ insert into public.dtr_entries (id, guard_id, work_date, status, detachment_id, 
   ('a9c00006-0000-4000-8000-0000000000f2', 'a9c00002-0000-4000-8000-0000000000f2', '2026-12-07', 'day_off', 'a9c00003-0000-4000-8000-000000000001', 'DS'),
   ('a9c00006-0000-4000-8000-0000000000f3', 'a9c00002-0000-4000-8000-0000000000f3', '2026-12-09', 'day_off', 'a9c00003-0000-4000-8000-000000000001', 'DS'),
   ('a9c00006-0000-4000-8000-0000000000f4', 'a9c00002-0000-4000-8000-0000000000f4', '2026-12-10', 'day_off', 'a9c00003-0000-4000-8000-0000000000dd', 'DS'),
-  -- X1 also has a readable NON-day_off cell at A on the date of its sound-off at B: the helper must not answer for it
-  ('a9c00006-0000-4000-8000-0000000000f5', 'a9c00002-0000-4000-8000-0000000000f1', '2026-12-07', 'present', 'a9c00003-0000-4000-8000-000000000001', 'NS');
+  -- X5: a readable NON-day_off cell at A on the date of its day-off sound-off at B: the helper must not answer for it
+  ('a9c00006-0000-4000-8000-0000000000f5', 'a9c00002-0000-4000-8000-0000000000f5', '2026-12-11', 'present', 'a9c00003-0000-4000-8000-000000000001', 'DS');
 
 -- DTR cells: G7 seven present days (seven_day on 03-07); G8 two day-offs (two_off on 03-11); GW five present days (a duty warning
 -- and NO deviation row); G3 two open cells (missing_end on 03-15 at D2 and on 06-10 at D2).

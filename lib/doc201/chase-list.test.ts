@@ -284,22 +284,27 @@ describe('chaseListTotals', () => {
     expect(totals.missingDocs).toBe(1)
     expect(totals.expiringDocs).toBe(list.reduce((sum, r) => sum + r.expiringCount, 0))
     expect(totals.expiringDocs).toBe(2)
+    // Guard counts: a guard holding two expired documents is ONE guard (3 expired documents here sit on fewer guards).
+    expect(totals.expiredGuards).toBe(list.filter((r) => r.expiredCount > 0).length)
+    expect(totals.expiredGuards).toBeLessThan(totals.expiredDocs)
+    expect(totals.missingGuards).toBe(list.filter((r) => r.missingCount > 0).length)
+    expect(totals.expiringGuards).toBe(list.filter((r) => r.expiringCount > 0).length)
   })
 })
 
 describe('chaseCountsLine', () => {
   it('formats the headline and singularises "guard"', () => {
-    expect(chaseCountsLine({ expiredDocs: 3, missingDocs: 1, expiringDocs: 2, guards: 2 })).toBe(
+    expect(chaseCountsLine({ expiredDocs: 3, missingDocs: 1, expiringDocs: 2, guards: 2, expiredGuards: 3, missingGuards: 1, expiringGuards: 2 })).toBe(
       '3 expired · 1 never filed · 2 expiring ≤30d · 2 guards',
     )
-    expect(chaseCountsLine({ expiredDocs: 0, missingDocs: 0, expiringDocs: 0, guards: 1 })).toBe(
+    expect(chaseCountsLine({ expiredDocs: 0, missingDocs: 0, expiringDocs: 0, guards: 1, expiredGuards: 0, missingGuards: 0, expiringGuards: 0 })).toBe(
       '0 expired · 0 never filed · 0 expiring ≤30d · 1 guard',
     )
   })
 
   // Owner 2026-11-12 reversed the 2026-11-11 decision: the compliance count lines carry no originals figure (the Hard copies pack has it).
   it('carries no originals figure', () => {
-    const c = { expiredDocs: 3, missingDocs: 1, expiringDocs: 2, guards: 2 }
+    const c = { expiredDocs: 3, missingDocs: 1, expiringDocs: 2, guards: 2, expiredGuards: 3, missingGuards: 1, expiringGuards: 2 }
     expect(chaseCountsLine(c)).toBe('3 expired · 1 never filed · 2 expiring ≤30d · 2 guards')
     expect(chaseCountsLine(c)).not.toMatch(/original/i)
   })
@@ -403,7 +408,7 @@ describe('document exclusion (the ?types= include-list)', () => {
     const list = buildChaseListRows(rows, NO_DRUG)
     expect(list.map((r) => r.guard.id)).toEqual(['g1'])
     expect(list.flatMap((r) => r.needs.map((n) => n.key))).toEqual(['nbi_clearance'])
-    expect(chaseListTotals(list)).toEqual({ expiredDocs: 1, expiringDocs: 0, missingDocs: 0, guards: 1 })
+    expect(chaseListTotals(list)).toEqual({ expiredDocs: 1, expiringDocs: 0, missingDocs: 0, guards: 1, expiredGuards: 1, missingGuards: 0, expiringGuards: 0 })
   })
 
   it('chaseSelectionRows recomputes each kept row over the selected documents only', () => {
@@ -450,7 +455,7 @@ describe('the compliance list lists documents only — a guard who owes only a p
 
 describe('chasePdfCountsLine — the PDF-only counts line', () => {
   it('says "not filed" and "due" on paper, with no originals figure; the screen line keeps "never filed"', () => {
-    const c = { expiredDocs: 3, expiringDocs: 2, missingDocs: 4, guards: 5 }
+    const c = { expiredDocs: 3, expiringDocs: 2, missingDocs: 4, guards: 5, expiredGuards: 3, missingGuards: 4, expiringGuards: 2 }
     expect(chasePdfCountsLine(c)).toBe('3 expired · 4 not filed · 2 due ≤30d · 5 guards')
     expect(chasePdfCountsLine({ ...c, guards: 1 })).toMatch(/ · 1 guard$/)
     expect(chasePdfCountsLine(c)).not.toMatch(/original/i)

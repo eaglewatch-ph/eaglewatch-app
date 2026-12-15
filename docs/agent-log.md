@@ -115,3 +115,4 @@ full record.
 - 2026-12-14 · #174 · Supervisor Profile tab: a read that couldn't load says so and hides Save; shared look (EWDS E10) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged · Codex 7d: 1445 runs (465 high)
 - 2026-12-15 · #177 · McDonald's DTR: store shift times beside the name, and a Store & compliance section on a clicked day · risk high · rounds 4 · arbiter 4 (opus 3) · blocked · Codex 7d: 1274 runs (417 high)
 - 2026-12-15 · #176 · Sound-offs: a guard's own End of Duty locks 30 minutes after filing · risk high · rounds 4 · arbiter 4 (opus 3) · awaiting-owner-merge · Codex 7d: 1277 runs (418 high)
+- 2026-12-15 · #177 · McDonald's DTR: store shift times beside the name, and a Store & compliance section on a clicked day · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 4) · blocked · Codex 7d: 1279 runs (420 high)

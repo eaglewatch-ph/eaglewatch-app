@@ -26,7 +26,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(138);
+select plan(141);
 
 set local timezone = 'UTC';
 
@@ -127,6 +127,26 @@ insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, s
 update public.guard_soundoffs set deleted_at = '2026-11-14 00:00+00', deleted_by = 'a9c00001-0000-4000-8000-000000000001'
  where id in ('a9c00005-0000-4000-8000-0000000000f2', 'a9c00005-0000-4000-8000-0000000000f3');
 alter table public.guard_soundoffs enable trigger user;
+
+-- Day-off sound-off fixtures (November, store D8, a dedicated guard so no other proof is touched). The day-off cell is matched to the
+-- sound-off by the MANILA date of submitted_at (the session runs in UTC):
+--   N1 cell 11-16, sound-off 11-16 07:00 PHT (= 11-15 23:00 UTC)  -> NOT missed (the UTC date matched the wrong day)
+--   N2 cell 11-18, only sound-off 11-19 06:00 PHT (= 11-18 22:00 UTC) -> still missed (the UTC date wrongly covered it)
+--   N3 cell 11-20, only sound-off 11-20 09:00 PHT (= 11-20 01:00 UTC) is soft-deleted -> still missed (a trashed filing covers nothing)
+insert into public.employees (id, employee_type, full_name, guard_code) values
+  ('a9c00002-0000-4000-8000-0000000000e1', 'guard', 'Offday, Olive', 'NC-OD1');
+alter table public.guard_soundoffs disable trigger user;
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
+  ('a9c00005-0000-4000-8000-0000000000a4', 'a9c00002-0000-4000-8000-0000000000e1', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000d8', 'DS', 'day_off', '2026-11-15 23:00+00'),
+  ('a9c00005-0000-4000-8000-0000000000a5', 'a9c00002-0000-4000-8000-0000000000e1', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000d8', 'DS', 'day_off', '2026-11-18 22:00+00'),
+  ('a9c00005-0000-4000-8000-0000000000a6', 'a9c00002-0000-4000-8000-0000000000e1', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000d8', 'DS', 'day_off', '2026-11-20 01:00+00');
+update public.guard_soundoffs set deleted_at = '2026-11-20 02:00+00', deleted_by = 'a9c00001-0000-4000-8000-000000000001'
+ where id = 'a9c00005-0000-4000-8000-0000000000a6';
+alter table public.guard_soundoffs enable trigger user;
+insert into public.dtr_entries (id, guard_id, work_date, status, detachment_id, shift) values
+  ('a9c00006-0000-4000-8000-0000000000e1', 'a9c00002-0000-4000-8000-0000000000e1', '2026-11-16', 'day_off', 'a9c00003-0000-4000-8000-0000000000d8', 'DS'),
+  ('a9c00006-0000-4000-8000-0000000000e2', 'a9c00002-0000-4000-8000-0000000000e1', '2026-11-18', 'day_off', 'a9c00003-0000-4000-8000-0000000000d8', 'DS'),
+  ('a9c00006-0000-4000-8000-0000000000e3', 'a9c00002-0000-4000-8000-0000000000e1', '2026-11-20', 'day_off', 'a9c00003-0000-4000-8000-0000000000d8', 'DS');
 
 -- DTR cells: G7 seven present days (seven_day on 03-07); G8 two day-offs (two_off on 03-11); GW five present days (a duty warning
 -- and NO deviation row); G3 two open cells (missing_end on 03-15 at D2 and on 06-10 at D2).
@@ -312,6 +332,14 @@ select is((select count(*)::int from public.v_dtr_noncompliance_incidents where 
           'late_start: an SA-backfilled Start (exactly 12:00 PHT) at a store saving 09:00 is NOT late (date anchor, not a filing time)');
 select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id = 'a9c00005-0000-4000-8000-0000000000f2'), 0,
           'late_start: a soft-deleted Start (11:00 PHT at a store saving 09:00) raises nothing');
+
+-- ===== missed_day_off_soundoff matches the day-off sound-off on the MANILA date =========================================
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'missed_day_off_soundoff' and source_id = 'a9c00006-0000-4000-8000-0000000000e1'), 0,
+          'missed_day_off_soundoff: a day-off sound-off filed 07:00 PHT on the cell date (23:00 UTC the day before) covers the cell');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'missed_day_off_soundoff' and source_id = 'a9c00006-0000-4000-8000-0000000000e2'), 1,
+          'missed_day_off_soundoff: a day-off sound-off filed 06:00 PHT the NEXT Manila day (22:00 UTC on the cell date) does not cover the cell');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'missed_day_off_soundoff' and source_id = 'a9c00006-0000-4000-8000-0000000000e3'), 1,
+          'missed_day_off_soundoff: a soft-deleted day-off sound-off on the cell date does not cover the cell');
 
 -- ===== late_start_unchecked_store_count: one scoped count (D8-D12; D9 has a live NS Start with no NS window, D12 live Starts with no window) =
 set local role authenticated;

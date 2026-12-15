@@ -26,7 +26,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(153);
+select plan(154);
 
 set local timezone = 'UTC';
 
@@ -151,7 +151,7 @@ insert into public.dtr_entries (id, guard_id, work_date, status, detachment_id, 
 -- Day-off sound-off filed at ANOTHER store (December; store A = D1, supervised by SA2 only; store B = DD, supervised by nobody). SA2 reads
 -- the cells at A but not the sound-offs at B (guard_soundoffs RLS), so the view must ask dtr_day_off_soundoff_filed:
 --   X1 cell 12-07 at A, sound-off at B 12-07 06:30 PHT (= 12-06 22:30 UTC)  -> NOT missed for SA2 (a scoped viewer got the false flag)
---   X2 cell 12-08 at A, no sound-off anywhere                                -> still missed
+--   X2 cell 12-07 at A (the SAME Manila date as X1's sound-off), no sound-off of its own -> still missed (another guard's filing covers nothing)
 --   X3 cell 12-09 at A, only sound-off at B is soft-deleted                  -> still missed
 --   X4 cell 12-10 at B, live sound-off at B                                  -> a row SA2 cannot read: the function must answer false
 insert into public.detachments (id, name, area, city, client_id, start_date) values
@@ -171,9 +171,11 @@ update public.guard_soundoffs set deleted_at = '2026-12-09 03:00+00', deleted_by
 alter table public.guard_soundoffs enable trigger user;
 insert into public.dtr_entries (id, guard_id, work_date, status, detachment_id, shift) values
   ('a9c00006-0000-4000-8000-0000000000f1', 'a9c00002-0000-4000-8000-0000000000f1', '2026-12-07', 'day_off', 'a9c00003-0000-4000-8000-000000000001', 'DS'),
-  ('a9c00006-0000-4000-8000-0000000000f2', 'a9c00002-0000-4000-8000-0000000000f2', '2026-12-08', 'day_off', 'a9c00003-0000-4000-8000-000000000001', 'DS'),
+  ('a9c00006-0000-4000-8000-0000000000f2', 'a9c00002-0000-4000-8000-0000000000f2', '2026-12-07', 'day_off', 'a9c00003-0000-4000-8000-000000000001', 'DS'),
   ('a9c00006-0000-4000-8000-0000000000f3', 'a9c00002-0000-4000-8000-0000000000f3', '2026-12-09', 'day_off', 'a9c00003-0000-4000-8000-000000000001', 'DS'),
-  ('a9c00006-0000-4000-8000-0000000000f4', 'a9c00002-0000-4000-8000-0000000000f4', '2026-12-10', 'day_off', 'a9c00003-0000-4000-8000-0000000000dd', 'DS');
+  ('a9c00006-0000-4000-8000-0000000000f4', 'a9c00002-0000-4000-8000-0000000000f4', '2026-12-10', 'day_off', 'a9c00003-0000-4000-8000-0000000000dd', 'DS'),
+  -- X1 also has a readable NON-day_off cell at A on the date of its sound-off at B: the helper must not answer for it
+  ('a9c00006-0000-4000-8000-0000000000f5', 'a9c00002-0000-4000-8000-0000000000f1', '2026-12-07', 'present', 'a9c00003-0000-4000-8000-000000000001', 'NS');
 
 -- DTR cells: G7 seven present days (seven_day on 03-07); G8 two day-offs (two_off on 03-11); GW five present days (a duty warning
 -- and NO deviation row); G3 two open cells (missing_end on 03-15 at D2 and on 06-10 at D2).
@@ -381,6 +383,8 @@ select is(public.dtr_day_off_soundoff_filed('a9c00006-0000-4000-8000-0000000000f
           'scoped SA: dtr_day_off_soundoff_filed answers true for a readable cell whose sound-off is at another store');
 select is(public.dtr_day_off_soundoff_filed('a9c00006-0000-4000-8000-0000000000f2'), false,
           'scoped SA: dtr_day_off_soundoff_filed is false (never NULL) for a readable cell with no sound-off');
+select is(public.dtr_day_off_soundoff_filed('a9c00006-0000-4000-8000-0000000000f5'), false,
+          'scoped SA: dtr_day_off_soundoff_filed is false for a readable non-day_off cell, though the guard filed a day-off sound-off at another store that date');
 select is(public.dtr_day_off_soundoff_filed('a9c00006-0000-4000-8000-0000000000f4'), false,
           'scoped SA: dtr_day_off_soundoff_filed is false for a DTR row at an unsupervised store, though a sound-off exists (no answer for unreadable rows)');
 select is(public.dtr_day_off_soundoff_filed('a9c00006-0000-4000-8000-0000000000ff'), false,

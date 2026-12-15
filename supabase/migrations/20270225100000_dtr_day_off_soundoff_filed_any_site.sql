@@ -2,9 +2,13 @@
 -- viewer reads only at their own / covered detachments (guard_soundoffs "read own or higher", 20261201100100). A guard who files the
 -- day-off sound-off at another store than the one holding the DTR day_off cell therefore showed as "missed" to the SA of the cell's store,
 -- although the sound-off exists. The view now also asks public.dtr_day_off_soundoff_filed(d.id), a yes/no answered with the definer's
--- rights, and keeps the cheap LEFT JOIN first (the function runs only for a cell with no visible match).
+-- rights, and keeps the cheap LEFT JOIN first. The call sits inside CASE WHEN s.id IS NULL THEN NOT f(d.id) ELSE false END: a bare
+-- "AND NOT f(d.id)" references only d, so the planner may push it below the join and call the DEFINER function for every readable
+-- day-off cell; the CASE reads s.id, so it is evaluated after the join and the function runs only for a cell with no visible match.
 --
 -- public.dtr_day_off_soundoff_filed(p_dtr_entry_id): true only when
+--   (0) the row is a day_off cell (the view asks only about those; any other status answers false, so the function cannot be used to
+--       learn about other sites' day-off sound-offs through a readable present / absent / leave cell),
 --   (a) the caller can read that DTR row (the same predicate as the dtr_entries SELECT policy "dtr: sa and above can read"; the
 --       coverage-window arm is viewer_covers(), the scalar form of the policy's window arrays), and
 --   (b) a live (deleted_at IS NULL) guard_soundoffs row of type 'day_off' exists for the row's guard whose Manila date of submitted_at
@@ -21,8 +25,8 @@
 -- Rollback (view first, then the function):
 --   edit the live view text so the day-off arm's WHERE reads "d.status = 'day_off'::text AND s.id IS NULL" again, e.g.
 --     regexp_replace(pg_get_viewdef('public.v_dtr_noncompliance_incidents'::regclass, true),
---       'AND NOT (public\.)?dtr_day_off_soundoff_filed\(d\.id\)', '')
---   (check it hits exactly once), then CREATE OR REPLACE VIEW public.v_dtr_noncompliance_incidents WITH (security_invoker = true) AS <result>;
+--       '\s+AND CASE\s+WHEN s\.id IS NULL THEN NOT (public\.)?dtr_day_off_soundoff_filed\(d\.id\)\s+ELSE false\s+END', '')
+--   (whitespace-tolerant: pg_get_viewdef lays the CASE out on lines; check it hits exactly once), then CREATE OR REPLACE VIEW public.v_dtr_noncompliance_incidents WITH (security_invoker = true) AS <result>;
 --   drop function if exists public.dtr_day_off_soundoff_filed(uuid);
 
 create or replace function public.dtr_day_off_soundoff_filed(p_dtr_entry_id uuid)
@@ -39,6 +43,7 @@ as $fn$
                 and (s.submitted_at at time zone 'Asia/Manila')::date = d.work_date)
       from public.dtr_entries d
      where d.id = p_dtr_entry_id
+       and d.status = 'day_off'
        and (select public.is_active_user())
        and (
          d.guard_id = any ((select public.viewer_employee_ids())::uuid[])
@@ -55,7 +60,8 @@ grant execute on function public.dtr_day_off_soundoff_filed(uuid) to authenticat
 DO $mig$
 DECLARE
   v_anchor  constant text := 'd\.status = ''day_off''::text\s+AND s\.id IS NULL';
-  v_new     constant text := 'd.status = ''day_off''::text AND s.id IS NULL AND NOT public.dtr_day_off_soundoff_filed(d.id)';
+  v_new     constant text := 'd.status = ''day_off''::text AND s.id IS NULL AND CASE WHEN s.id IS NULL THEN NOT public.dtr_day_off_soundoff_filed(d.id) ELSE false END';
+  v_case    constant text := 'CASE WHEN s\.id IS NULL THEN NOT (public\.)?dtr_day_off_soundoff_filed\(d\.id\) ELSE false END';
   v_def     text;
   v_out     text;
   v_hits    int;
@@ -85,8 +91,9 @@ BEGIN
     problems := problems || format('%s lost security_invoker=true', 'v_dtr_noncompliance_incidents');
   END IF;
   v_def := pg_get_viewdef('public.v_dtr_noncompliance_incidents'::regclass, true);
-  IF position('dtr_day_off_soundoff_filed(d.id)' IN v_def) = 0 THEN
-    problems := problems || format('the dtr_day_off_soundoff_filed(d.id) term is not in the view');
+  -- pg_get_viewdef lays the CASE out on lines: compare with whitespace collapsed
+  IF regexp_replace(v_def, '\s+', ' ', 'g') !~ v_case THEN
+    problems := problems || format('the CASE WHEN s.id IS NULL THEN NOT dtr_day_off_soundoff_filed(d.id) term is not in the view');
   END IF;
   IF (length(v_def) - length(replace(v_def, 'dtr_day_off_soundoff_filed', ''))) / length('dtr_day_off_soundoff_filed') <> 1 THEN
     problems := problems || format('dtr_day_off_soundoff_filed appears other than exactly once in the view');

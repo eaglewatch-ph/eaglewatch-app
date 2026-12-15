@@ -37,9 +37,9 @@ export async function seedTempOutEmbed() {
     const client = await s.from('clients').select('id').eq('name', 'McDonalds').maybeSingle()
     if (client.error) throw new Error(`client lookup: ${client.error.message}`)
     if (!client.data) {
-      const made = await s.from('clients').insert({ name: 'McDonalds' })
+      const made = await s.from('clients').insert({ name: 'McDonalds' }).select('id').single()
       if (made.error) throw new Error(`create client: ${made.error.message}`)
-      ensureMcdoUirsRequired(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '') // a client created here is OFF too (the trigger), as production has it ON
+      ensureMcdoUirsRequired(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '', made.data.id) // a client created here is OFF too (the trigger), as production has it ON
     }
     // detachments.area is NOT NULL; status 'operational' is an active status.
     const det = await s.from('detachments').insert({ id: detachmentId, name: DETACHMENT_NAME, status: 'operational', area: 'NCR', city: 'Manila' })

@@ -1,6 +1,6 @@
 // lib/doc201/__tests__/doc-keys-helper-body-parity.test.ts
 //
-// Migration 20270227090000 adds public.doc201_doc_keys() (the one SQL copy of lib/doc201/expiry.ts DOC201_DOC_KEYS, plus training_sbr) and re-creates the
+// Migration 20270227090000 adds public.doc201_doc_keys() (the one SQL copy of lib/doc201/expiry.ts DOC201_DOC_KEYS) and re-creates the
 // eight doc201 functions that spelled the seven keys by hand so they read dt.key = ANY (public.doc201_doc_keys()). A re-typed body silently drops whatever
 // the live function accumulated (the 20260825 trap), so each new body must equal the CURRENT one with exactly the enumerated replacement(s). These are
 // source-text tests: each names the operational failure it guards.
@@ -141,14 +141,13 @@ describe('20270227090000: the eight functions read the key list from doc201_doc_
     expect(NEW_MIGRATION).toMatch(/COMMENT ON FUNCTION public\.doc201_doc_keys\(\) IS[^;]*DOC201_DOC_KEYS/)
   })
 
-  it('the helper lists DOC201_DOC_KEYS in order, then training_sbr', () => {
-    // Catches: the SQL list and the TypeScript list drifting apart. The next PR adds training_sbr to DOC201_DOC_KEYS; this then becomes plain equality.
+  it('the helper lists DOC201_DOC_KEYS in order', () => {
+    // Catches: the SQL list and the TypeScript list drifting apart.
     const helper = statement(NEW_NAME, 'doc201_doc_keys')
     const literal = /ARRAY\[([^\]]*)\]/.exec(helper)
     expect(literal, 'ARRAY[...] literal in doc201_doc_keys()').not.toBeNull()
     const keys = [...literal![1].matchAll(/'([a-z_0-9]+)'/g)].map((m) => m[1])
-    const tsKeys: string[] = [...DOC201_DOC_KEYS]
-    expect(keys).toEqual(tsKeys.includes('training_sbr') ? tsKeys : [...tsKeys, 'training_sbr'])
+    expect(keys).toEqual([...DOC201_DOC_KEYS])
   })
 })
 

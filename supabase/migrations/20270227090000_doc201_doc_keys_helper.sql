@@ -2,12 +2,11 @@
 --
 -- WHY. Eight database functions spelled the tracked keys by hand as dt.key IN ('neuro_psych', ..., 'chest_xray'), a copy of DOC201_DOC_KEYS
 -- (lib/doc201/expiry.ts) that nothing kept in step. Adding a record type meant editing every body again, and a missed one silently dropped the new
--- type from that report. public.doc201_doc_keys() is now the one SQL copy; each function reads dt.key = ANY (public.doc201_doc_keys()), so a 9th key
--- is a one-line change to the helper. The helper also lists 'training_sbr' (an existing document_types row, 0 records live): the app starts
--- tracking it in the next PR, and the SQL side is ready first so that nothing is half-counted in between.
+-- type from that report. public.doc201_doc_keys() is now the one SQL copy; each function reads dt.key = ANY (public.doc201_doc_keys()), so a new
+-- key is a one-line change to the helper (made together with DOC201_DOC_KEYS).
 --
--- OUTPUT IS IDENTICAL TODAY. No training_sbr record exists yet (0 live), so every function returns exactly what it returned before (the
--- pgTAP section 8 of doc201_expired_by_detachment_selection.test.sql proves a training_sbr record is counted and a firearms_license record is not).
+-- OUTPUT IS IDENTICAL BY CONSTRUCTION. The helper returns exactly the seven keys the hand-spelled lists held, so every function returns what it
+-- returned before (section 8 of doc201_expired_by_detachment_selection.test.sql pins the helper's seven keys and that other keys stay uncounted).
 --
 -- WHAT. (1) public.doc201_doc_keys(): IMMUTABLE, SET search_path = '' (the body touches no object, like the other pure helpers), EXECUTE for
 -- authenticated + service_role only (every caller below is SECURITY INVOKER or service-role; the freeze definer runs as the owner). IMMUTABLE with a
@@ -30,11 +29,11 @@ LANGUAGE sql
 IMMUTABLE
 SET search_path = ''
 AS $$
-  SELECT ARRAY['neuro_psych','drug_test','nbi_clearance','barangay_clearance','police_clearance','medical_cert','chest_xray','training_sbr']::text[]
+  SELECT ARRAY['neuro_psych','drug_test','nbi_clearance','barangay_clearance','police_clearance','medical_cert','chest_xray']::text[]
 $$;
 
 COMMENT ON FUNCTION public.doc201_doc_keys() IS
-  'The 201 Expiring Files document keys (document_types.key), in DOC201_DOC_KEYS order then training_sbr: the one SQL copy of lib/doc201/expiry.ts DOC201_DOC_KEYS. The doc201 expiry RPCs filter on dt.key = ANY (public.doc201_doc_keys()). A new tracked key is added here and in DOC201_DOC_KEYS together.';
+  'The 201 Expiring Files document keys (document_types.key), in DOC201_DOC_KEYS order: the one SQL copy of lib/doc201/expiry.ts DOC201_DOC_KEYS. The doc201 expiry RPCs filter on dt.key = ANY (public.doc201_doc_keys()). A new tracked key is added here and in DOC201_DOC_KEYS together.';
 
 REVOKE ALL ON FUNCTION public.doc201_doc_keys() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.doc201_doc_keys() TO authenticated, service_role;

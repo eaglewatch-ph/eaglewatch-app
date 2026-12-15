@@ -6,8 +6,8 @@
 -- guards that must NOT count (resigned, pending renewal, nothing expired); detachment E holds one guard (isolation).
 -- Section 6 (migration 20270223090000): expiring_guard_sets = guards whose DUE-WITHIN-30-DAYS documents are exactly that set.
 -- Section 7 (same migration): a TEST-coded guard and an office_staff employee in D are out of BOTH the expired and the expiring legs.
--- Section 8 (migration 20270227090000): the key list now comes from public.doc201_doc_keys(): an expired training_sbr record counts (it is one of the
--- eight keys), an expired firearms_license record does not (it is not), and the helper is callable by signed-in sessions but not by anon.
+-- Section 8 (migration 20270227090000): the key list now comes from public.doc201_doc_keys(): the helper holds exactly the seven keys, so an expired
+-- training_sbr or firearms_license record is not counted, and the helper is callable by signed-in sessions but not by anon.
 begin;
 create extension if not exists pgtap with schema extensions;
 select plan(33);
@@ -234,13 +234,13 @@ insert into public.employees (id, employee_type, status, detachment_id, first_na
 insert into public.employee_document_records (employee_id, document_type_id, expiry_date) values
   (pg_temp.en(14), pg_temp.ty('training_sbr'),     '2026-06-10'),
   (pg_temp.en(15), pg_temp.ty('firearms_license'), '2026-06-10');
-select is((select per_type from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d04'),
-  '{"training_sbr":1}'::jsonb, '8a. ALLOW: an expired training_sbr record is counted (the helper lists it)');
+select is((select count(*)::int from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d04'), 0,
+  '8a. DENY: an expired training_sbr record is not counted (not in the helper list yet)');
 select is((select count(*)::int from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d05'), 0,
   '8b. DENY: an expired firearms_license record is not counted (not in the helper list)');
 select is(public.doc201_doc_keys(),
-  array['neuro_psych','drug_test','nbi_clearance','barangay_clearance','police_clearance','medical_cert','chest_xray','training_sbr']::text[],
-  '8c. the helper returns the eight keys in order');
+  array['neuro_psych','drug_test','nbi_clearance','barangay_clearance','police_clearance','medical_cert','chest_xray']::text[],
+  '8c. the helper returns the seven keys in order');
 select is(
   array[has_function_privilege('authenticated', 'public.doc201_doc_keys()', 'execute'),
         has_function_privilege('service_role',   'public.doc201_doc_keys()', 'execute'),

@@ -4,6 +4,9 @@ import { ModuleNav } from '../../ModuleNav'
 import { LessonPlayer } from './LessonPlayer'
 import { trainingLessonTitleForTab } from '@/lib/page-titles'
 import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { TrainingReadError } from '@/lib/training/read-error'
+import type { GuardLessonView } from '@/types/training'
 
 export async function generateMetadata({ params }: { params: Promise<{ lessonId: string }> }) {
   const { lessonId } = await params
@@ -21,7 +24,14 @@ export default async function LessonPage({
 }) {
   const { lessonId } = await params
   const { as } = await searchParams
-  const view = await getLessonForGuard(lessonId, as)
+  let view: GuardLessonView | null
+  try {
+    view = await getLessonForGuard(lessonId, as)
+  } catch (e) {
+    // Only a read error: anything else keeps propagating. A short read must not show a wrong next step.
+    if (!(e instanceof TrainingReadError)) throw e
+    return <LoadFailedAlert what="this lesson" />
+  }
   if (!view) notFound()
   const previewAs = view.preview ? as : undefined
   return (

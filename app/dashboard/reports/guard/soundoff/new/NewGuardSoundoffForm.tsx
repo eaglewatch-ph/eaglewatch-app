@@ -38,6 +38,7 @@ import type { UploadItem } from '@/lib/storage/use-eager-uploads'
 import type { QueueItem } from '@/lib/offline/queue'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
+import { PhtTime } from '@/components/datetime/PhtTime'
 
 type BuiltItem = Omit<QueueItem, 'v' | 'status' | 'attempts' | 'savedAt' | 'id' | 'clientSubmissionId'>
 
@@ -70,6 +71,8 @@ type SoundoffSubmitResult = {
     detachment_name: string | null
   }
   micro_shift?: { id: string; submitted_at: string; minutes: number }
+  // #3554: a second own Start on a day whose first duty can still be erased: the form asks, then re-submits with confirm_replace_day = token ('end-id[,start-id]@version': the pair the dialog shows plus a digest of the End's hours, so a correction in between asks again).
+  replace_day?: { token: string; start_at: string | null; end_at: string; hours: number | null }
 }
 
 interface Props {
@@ -190,6 +193,9 @@ export default function NewGuardSoundoffForm({
   // early-return before the network call.
   const formRef = useRef<HTMLFormElement>(null)
   const confirmMicroShiftRef = useRef(false)
+  // The erase-first-duty confirm (#3554): the End id the guard confirmed, set just before requestSubmit and captured one-shot at the top of handleSubmit, exactly like the micro-shift confirm.
+  const confirmReplaceDayRef = useRef<string | null>(null)
+  const [replaceDay, setReplaceDay] = useState<NonNullable<SoundoffSubmitResult['replace_day']> | null>(null)
   // Bumped to remount the photo uploader (drops its items + aborts uploads) on a user
   // type switch. The photo belongs to the sound-off it was taken for: a carried-over
   // End photo was being filed again on the next Start.
@@ -210,6 +216,8 @@ export default function NewGuardSoundoffForm({
     setType(next)
     setWarningsDismissed(true)
     confirmMicroShiftRef.current = false
+    confirmReplaceDayRef.current = null
+    setReplaceDay(null)
   }
 
   // Offline awareness: read the cached identity to get a fresh prescribed-hours
@@ -315,6 +323,8 @@ export default function NewGuardSoundoffForm({
     setWarningsDismissed(false)
     setDraftDismissed(true)
     confirmMicroShiftRef.current = false
+    confirmReplaceDayRef.current = null
+    setReplaceDay(null)
     setItems([])
     setPhotoState({ pending: false, hasError: false, hasUnsendableError: false, urls: [] })
     setPhotoResetKey((k) => k + 1)
@@ -494,6 +504,8 @@ export default function NewGuardSoundoffForm({
     // busy / photo pending / photo error) can't leave it set for a later submit.
     const confirmMicroShift = confirmMicroShiftRef.current
     confirmMicroShiftRef.current = false
+    const confirmReplaceDay = confirmReplaceDayRef.current
+    confirmReplaceDayRef.current = null
     if (isOnDuty && !isSuperAdmin) {
       const lat = (e.currentTarget.elements.namedItem('latitude') as HTMLInputElement | null)?.value
       if (!lat) {
@@ -512,6 +524,7 @@ export default function NewGuardSoundoffForm({
     // hidden photo_url input already carries the URL. Required for start/end.
     const fd = new FormData(e.currentTarget)
     if (confirmMicroShift) fd.set('confirm_micro_shift', '1')
+    if (confirmReplaceDay) fd.set('confirm_replace_day', confirmReplaceDay)
     if (isOnDuty) {
       const ridesQueue = photoRidesQueue(isOnline())
       if (photoState.pending && !ridesQueue) {
@@ -592,6 +605,7 @@ export default function NewGuardSoundoffForm({
           // Route duplicate/open_session/error into the existing state-driven UI.
           submit.set('error')
           setState(r)
+          setReplaceDay(r.replace_day ?? null)
         },
         buildQueueItem,
       })
@@ -1038,6 +1052,28 @@ export default function NewGuardSoundoffForm({
       )}
 
       {/* Portalled to <body>, so it is not inside the form's DOM. */}
+      <ConfirmActionDialog
+        open={replaceDay !== null}
+        onOpenChange={(o) => { if (!o) { setReplaceDay(null); setState({}) } }}
+        title="This will erase your first duty today"
+        description={replaceDay && (
+          <>
+            You already ended duty today
+            {replaceDay.start_at ? <>, started <PhtTime value={replaceDay.start_at} /> and ended </> : <>, ended </>}
+            <PhtTime value={replaceDay.end_at} />
+            {replaceDay.hours !== null ? <> ({replaceDay.hours} hrs)</> : null}.
+            Filing this Start erases that first duty and its hours. A super-admin can restore it from Trash: ask your SA if you need it back. Cancel to keep it.
+          </>
+        )}
+        confirmLabel="Erase and start again"
+        onConfirm={() => {
+          const token = replaceDay?.token
+          setReplaceDay(null)
+          if (!token) return
+          confirmReplaceDayRef.current = token
+          formRef.current?.requestSubmit()
+        }}
+      />
       <ConfirmActionDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}

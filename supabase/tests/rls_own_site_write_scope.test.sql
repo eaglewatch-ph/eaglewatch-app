@@ -498,10 +498,11 @@ select pg_temp.act(10);
 select is(pg_temp.insd(754, pg_temp.e(21), pg_temp.u(10), null,   pg_temp.at(-51), pg_temp.d(1)), '42501', 'plain guard G2: filing for another guard is refused by the INSERT policy, marker omitted');
 select is(pg_temp.insd(755, pg_temp.e(21), pg_temp.u(10), 'true', pg_temp.at(-50), pg_temp.d(1)), '42501', 'plain guard G2: filing for another guard is refused, sending filed_on_behalf = true');
 select pg_temp.act(6);
-select is(pg_temp.ins(756, pg_temp.e(28), pg_temp.u(6), 'false', '2026-02-06'), 'ok', 'admin: inserts for a guard it is a login of, marker false');
+-- #170 / R1-F1: an admin's OWN row is judged by the filing-time window like a guard's, so the two own-record probes below carry the server's time (the marker kept is what they pin)
+select is(pg_temp.insd(756, pg_temp.e(28), pg_temp.u(6), 'false', pg_temp.at(-48), pg_temp.d(1)), 'ok', 'admin: inserts for a guard it is a login of, marker false');
 select is(pg_temp.ins(757, pg_temp.e(21), pg_temp.u(6), 'true',  '2026-02-07'), 'ok', 'admin: inserts for another guard, marker true');
 select pg_temp.act(7);
-select is(pg_temp.ins(758, pg_temp.e(29), pg_temp.u(7), 'false', '2026-02-08'), 'ok', 'department_manager: inserts for a guard it is a login of, marker false');
+select is(pg_temp.insd(758, pg_temp.e(29), pg_temp.u(7), 'false', pg_temp.at(-47), pg_temp.d(1)), 'ok', 'department_manager: inserts for a guard it is a login of, marker false');
 reset role;
 -- 753 left e2 an open own Start: close it (a fixture End, triggers off) so the later own-report probe 772 is not the one-open-Start rule's
 set local session_replication_role = replica;
@@ -581,6 +582,8 @@ select ok(not has_function_privilege('anon', 'public.caller_owns_employee(uuid)'
 select ok(has_function_privilege('authenticated', 'public.caller_owns_employee(uuid)', 'execute'), 'caller_owns_employee: EXECUTE for authenticated');
 select ok((select p.prosecdef and exists (select 1 from unnest(p.proconfig) c where c = 'search_path=""')
              from pg_proc p where p.oid = 'public.caller_owns_employee(uuid)'::regprocedure), 'caller_owns_employee: SECURITY DEFINER with search_path pinned to empty');
+-- #3554: e(2)'s own Start 753 and its fixture End 722 are a closed first stint today; a second own Start the same work date is refused unless replaced, so the first stint goes to Trash before probe 796
+update public.guard_soundoffs set deleted_at = now() where id in (pg_temp.so(722), pg_temp.so(753));
 set local role authenticated;
 
 -- ==== period-lock backstop (guard_soundoffs_period_backstop_trg): staff-filed Start / Day-off by the row's PHT date; staff-filed End by its work date (#2355 F3) ====

@@ -347,7 +347,12 @@ export type RestoreOutcome =
   | { kind: 'busy' }
   /** The database refused the restore: it would put the guard at two stores on one work date (#2573). Never `busy`: asking again would loop. */
   | { kind: 'one-store'; error: unknown }
+  /** #170: restoring an End (or a Start that would pair with a later End) on the actor's OWN record; refused for every role. Fixed copy (OWN_RECORD_LOCKED_MESSAGE), never retried. */
+  | { kind: 'own-record-locked' }
   | { kind: 'error'; error: unknown }
+
+/** The fixed refusal copy for an End of Duty on the signed-in person's own record (every status of the own-record lock answers it). */
+export const OWN_RECORD_LOCKED_MESSAGE = "You can't change your own End of Duty. Ask another SA or admin."
 
 /** Super-admin Restore of ONE guard sound-off under the guard's lock (restore_guard_soundoff_locked: lock -> row FOR UPDATE ->
  *  still in Trash -> restore and the audit row in the same transaction; the one-day-off unique violation propagates as `error`). */
@@ -360,6 +365,7 @@ export async function restoreGuardSoundoffLocked(
   if (out.kind === 'error') return isOneStoreViolation(out.error) ? { kind: 'one-store', error: out.error } : { kind: 'error', error: out.error }
   if (out.status === 'ok') return { kind: 'restored' }
   if (out.status === 'gone') return { kind: 'gone' }
+  if (out.status === 'own_record_locked') return { kind: 'own-record-locked' }
   // The row moved to another guard while the lock was awaited (R1-B7): a second call locks its NEW guard; the caller asks again as for a busy guard.
   if (out.status === 'conflict') return { kind: 'busy' }
   return { kind: 'error', error: { message: `restore answered ${out.status}` } }

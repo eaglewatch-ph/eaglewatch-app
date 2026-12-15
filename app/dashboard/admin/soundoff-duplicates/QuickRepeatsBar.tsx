@@ -44,7 +44,7 @@ export default function QuickRepeatsBar({ pairCount, deleteIds }: { pairCount: n
         setMsg({
           // green only when every repeat was moved; amber when nothing or only part was
           tone: res.deleted === 0 || res.skipped > 0 ? 'warn' : 'ok',
-          text: `Moved ${res.deleted} to Trash.` + (res.skipped ? ` ${res.skipped} skipped — they changed since this page loaded, or sit in a submitted payroll period.` : ''),
+          text: `Moved ${res.deleted} to Trash.` + (res.skipped ? ` ${res.skipped} skipped — they changed since this page loaded, sit in a submitted payroll period, or are on your own record.` : ''),
         })
         // Re-read the page and the layout: the repeats leave the list and the
         // sidebar duplicates badge drops now (see DuplicatePairCard). This bar

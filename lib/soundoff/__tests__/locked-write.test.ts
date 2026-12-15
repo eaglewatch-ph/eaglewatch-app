@@ -276,6 +276,11 @@ describe('one-store refusal (EWS01) from the guard-sound-off trigger', () => {
     const out = await restoreGuardSoundoffLocked(failing({ code: 'EWS01', message: 'one_store_clash' }), 'actor', 'r1')
     expect(out).toMatchObject({ kind: 'one-store' })
   })
+  // Catches: the new own-record Restore refusal (#170) falling through to "restore answered own_record_locked" (the generic failure) instead of the fixed own-record copy.
+  it('a Restore answered own_record_locked is { kind: own-record-locked }, never a generic error', async () => {
+    const admin = { rpc: vi.fn(async () => ({ data: { status: 'own_record_locked' }, error: null })) }
+    expect(await restoreGuardSoundoffLocked(admin, 'actor', 'r1')).toEqual({ kind: 'own-record-locked' })
+  })
   it('the trigger\'s isolation and mixed-statement refusals are one-store family with the retry sentence; an unrelated P0001 is not', async () => {
     for (const message of ['one_store_isolation', 'one_store_mixed_statement']) {
       const out = await editGuardSoundoffLocked(failing({ code: 'P0001', message }), editArgs)

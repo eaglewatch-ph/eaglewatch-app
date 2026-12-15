@@ -459,6 +459,7 @@ describe('chasePdfCountsLine — the PDF-only counts line', () => {
     // Guards lead, documents in brackets: 3 guards hold the 6 expired documents (a guard with two is not two guards).
     expect(chasePdfCountsLine(c)).toBe('3 guards w/ expired (6 docs) · 2 not filed (4 docs) · 2 due ≤30d (2 docs) · 5 guards')
     expect(chasePdfCountsLine({ ...c, guards: 1 })).toMatch(/ · 1 guard$/)
+    expect(chasePdfCountsLine({ ...c, expiredGuards: 1 })).toMatch(/^1 guard w\/ expired \(6 docs\)/)
     expect(chasePdfCountsLine(c)).not.toMatch(/original/i)
     expect(chaseCountsLine(c)).toContain('4 never filed')
     expect(chaseCountsLine(c)).not.toContain('not filed')

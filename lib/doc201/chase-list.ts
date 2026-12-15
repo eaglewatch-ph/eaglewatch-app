@@ -336,7 +336,7 @@ export function chaseCountsLine(counts: Doc201ChaseListCounts): string {
  *  chaseCountsLine's "never filed" / "expiring" wording. Counts GUARDS first, the document total in brackets (the same as the tiles). */
 export function chasePdfCountsLine(counts: Doc201ChaseListCounts): string {
   return (
-    `${counts.expiredGuards} guards w/ expired (${counts.expiredDocs} docs) · ${counts.missingGuards} not filed (${counts.missingDocs} docs) · ` +
+    `${counts.expiredGuards} guard${counts.expiredGuards === 1 ? '' : 's'} w/ expired (${counts.expiredDocs} docs) · ${counts.missingGuards} not filed (${counts.missingDocs} docs) · ` +
     `${counts.expiringGuards} due ≤30d (${counts.expiringDocs} docs) · ${counts.guards} guard${counts.guards === 1 ? '' : 's'}`
   )
 }

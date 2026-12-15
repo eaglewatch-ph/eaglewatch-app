@@ -1032,10 +1032,10 @@ export default function RankedSection({
               />
             </label>
           ) : undefined}
-          chips={[<StatusChip key="expired" tone="danger"><Figure value={fig.guards} /> expired</StatusChip>]}
+          chips={[<StatusChip key="expired" tone="danger"><Figure value={fig.guards} /> guards w/ expired</StatusChip>]}
           fact={(
             <>
-              <span className="tabular-nums"><Figure value={fig.expiringGuards} /></span> expiring ≤30d
+              <span className="tabular-nums"><Figure value={fig.expiringGuards} /></span> guards expiring ≤30d
               {' · worst '}
               <span className="tabular-nums"><Figure value={fig.worst} suffix="d" /></span> overdue
             </>
@@ -1168,10 +1168,10 @@ export default function RankedSection({
           name={<>{g.label} <span className="text-xs font-normal text-muted-foreground">· {storeCountLabel(g.children.length)}</span></>}
           code={`#${rank}`}
           nameAction={groupTickBox(g, '-mr-2 -mt-2 shrink-0')}
-          chips={[<StatusChip key="expired" tone="danger"><Figure value={g.fig.guards} /> expired</StatusChip>]}
+          chips={[<StatusChip key="expired" tone="danger"><Figure value={g.fig.guards} /> guards w/ expired</StatusChip>]}
           fact={(
             <>
-              <span className="tabular-nums"><Figure value={g.fig.expiringGuards} /></span> expiring ≤30d
+              <span className="tabular-nums"><Figure value={g.fig.expiringGuards} /></span> guards expiring ≤30d
               {' · worst '}
               <span className="tabular-nums"><Figure value={g.fig.worst} suffix="d" /></span> overdue
             </>

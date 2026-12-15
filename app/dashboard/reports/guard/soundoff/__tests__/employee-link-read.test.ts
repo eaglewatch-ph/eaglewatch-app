@@ -6,12 +6,18 @@ import { describe, it, expect, vi } from 'vitest'
 let employeesRes: { data: unknown; error: unknown; status?: number } = { data: null, error: null }
 // The employee_type list the lookup filtered on (null = no .in('employee_type', …) was applied).
 let typeFilter: string[] | null = null
+const openStartGuards: string[] = []
 
-// Every filter returns the chain; the terminals resolve the scripted employees answer.
+// Every filter returns the chain. The terminals resolve the scripted employees answer: awaiting the chain yields every
+// scripted row; maybeSingle/single yield the first one (what .limit(1) over the ordered rows returns).
 const chain = (): unknown => new Proxy({}, {
   get: (_t, prop) => {
     if (prop === 'in') return (col: string, vals: string[]) => { if (col === 'employee_type') typeFilter = vals; return chain() }
-    return prop === 'maybeSingle' || prop === 'single' ? async () => employeesRes : () => chain()
+    if (prop === 'then') return (res: (v: unknown) => void) => res(employeesRes)
+    if (prop === 'maybeSingle' || prop === 'single') {
+      return async () => ({ ...employeesRes, data: Array.isArray(employeesRes.data) ? (employeesRes.data[0] ?? null) : employeesRes.data })
+    }
+    return () => chain()
   },
 })
 
@@ -23,6 +29,11 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }) },
     from: () => chain(),
+    // my_open_start: records which employee row the action filed under; the open Start ends the submit early.
+    rpc: async (_fn: string, args: { p_guard: string }) => {
+      openStartGuards.push(args.p_guard)
+      return { data: [{ id: 's1', submitted_at: '2026-12-15T00:00:00.000Z', shift: 'DS', detachment_id: null }], error: null }
+    },
   }),
 }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: () => chain() }), hasAdminClient: () => true }))
@@ -49,10 +60,25 @@ const fd = () => { const f = new FormData(); f.set('type', 'start'); return f }
 describe('submitGuardSoundoff: employee-link read failure', () => {
   it('a linked supervisor (employee_type supervisor) is not refused as "not linked"', async () => {
     typeFilter = null
-    employeesRes = { data: { id: 'sup-1', detachment_id: null }, error: null, status: 200 }
+    employeesRes = { data: [{ id: 'sup-1', detachment_id: null, user_id: 'u1', employee_type: 'supervisor' }], error: null, status: 200 }
     await submitGuardSoundoff({}, fd())
     // The lookup must admit supervisor rows: otherwise a linked Detachment Commander is told to ask an admin to link their account.
     expect(typeFilter).toContain('supervisor')
+  })
+  it('a login primary on a supervisor row and an alias on a guard row files under the supervisor row', async () => {
+    openStartGuards.length = 0
+    // Rows arrive in type order (guard first), as the query's ORDER BY gives them; the login owns only the supervisor row.
+    employeesRes = {
+      data: [
+        { id: 'guard-row', detachment_id: null, user_id: 'someone-else', employee_type: 'guard' },
+        { id: 'sup-row', detachment_id: null, user_id: 'u1', employee_type: 'supervisor' },
+      ],
+      error: null, status: 200,
+    }
+    const f = fd(); f.set('detachment_id', 'det-1')
+    await submitGuardSoundoff({}, f)
+    // The form page and offline identity resolve the primary row first; the action must too, or a Start is filed against another person's row.
+    expect(openStartGuards).toEqual(['sup-row'])
   })
   it('a Supabase error on the employees read is retryable, not "No employee record linked"', async () => {
     employeesRes = { data: null, error: { message: 'db down', code: '57P01' } }

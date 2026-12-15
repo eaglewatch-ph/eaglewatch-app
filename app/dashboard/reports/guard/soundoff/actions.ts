@@ -52,7 +52,7 @@ import { ROLE_CHECK_RETRY } from '@/lib/soundoff/soundoff-inspection-routes'
 import { checkOneStorePerDay, isOneStoreViolation, oneStoreDbMessage } from '@/lib/soundoff/one-store-per-day'
 import { closedStoreRefusalForSa } from '@/lib/detachments/served-on'
 import { loadOwnEmployeeIds } from '@/lib/sa-payroll/own-employees'
-import { SOUNDOFF_EMPLOYEE_TYPES } from '@/lib/soundoff/employee-types'
+import { SOUNDOFF_EMPLOYEE_TYPES, pickSoundoffEmployee } from '@/lib/soundoff/employee-types'
 
 const OWN_END_LOOKUP_ERROR = "Could not check whose hours these are — try again."
 
@@ -357,19 +357,18 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   if (!limit.allowed) return rateLimitError(limit, 'soundoff_submit')
 
   // Find this user's duty record. SAs (small detachments) and supervisors (Detachment Commanders who stand
-  // post) can also file guard sound-offs, so accept any SOUNDOFF_EMPLOYEE_TYPES. 'guard' < 'sa' < 'supervisor'
-  // alphabetically — ASC order prefers the guard row when a person has several.
-  const { data: guard, error: guardErr, status: guardStatus } = await supabase
+  // post) can also file guard sound-offs, so accept any SOUNDOFF_EMPLOYEE_TYPES. All matching rows are read and
+  // pickSoundoffEmployee chooses: the login's own (user_id) row first, else guard < sa < supervisor (same as offline identity).
+  const { data: guardRows, error: guardErr, status: guardStatus } = await supabase
     .from('employees')
-    .select('id, detachment_id')
+    .select('id, detachment_id, user_id, employee_type')
     .or(aliasMatchOr(user.id))
     .in('employee_type', [...SOUNDOFF_EMPLOYEE_TYPES])
     .order('employee_type', { ascending: true })
-    .limit(1)
-    .maybeSingle()
 
   // A failed read is "could not verify" (retryAfter: the replay handler keeps it queued), never "no record" (#2096).
   if (employeeReadFailed({ error: guardErr, status: guardStatus })) return { ...ROLE_CHECK_RETRY }
+  const guard = pickSoundoffEmployee(guardRows, user.id)
   if (!guard) {
     return { error: 'No employee record linked to your account. Ask an admin to link your account.' }
   }

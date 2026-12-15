@@ -133,7 +133,7 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   const advanceDecide = (a: SevenDayAdvance, outcome: Exclude<DecideOutcome, 'reopen'>) => setDecide({ target: { kind: 'advance', request: a }, outcome })
 
   const rowFor = (g: SevenDayGroup, s: SevenDayStatus, highlighted: boolean) => (
-    <StreakGroupRow key={`${g.guard_id}:${g.streak_start}:${s}:${filters.detachment}:${props.saSites?.join('+') ?? ''}:${g.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`}
+    <StreakGroupRow key={`${g.guard_id}:${g.streak_start}:${s}:${filters.detachment}:${props.saSites ? `[${props.saSites.join('+')}]` : '-'}:${g.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`}
       group={g} status={s} rights={rights} viewerId={viewerId} highlighted={highlighted} siteFilter={filters.detachment} saSites={props.saSites} actions={actions} />
   )
 

@@ -234,6 +234,19 @@ describe('what an approver sees before deciding, and paging and search after a w
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
   })
 
+  it('switching from no SA filter to an SA whose sites could not be read clears the old ticks on the same mounted row', () => {
+    const g = group([day('a', 'pending_sa', { work_date: '2026-10-07' }), day('b', 'pending_sa', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])
+    const open = { status: '', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }
+    const { rerender } = renderQueue({ page: pageOf([g]), saSites: null, filters: open })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).toBeChecked()
+    rerender(<SevenDayQueue clientKind="mcdonalds" today="2026-10-09" viewerId={ME} rights={SA} page={pageOf([g])} loadError={null} linkedGroup={null} caseRequested={false}
+      legacy={{}} linkedLoadFailed={false} legacyLoadFailed={false} saSites={[]} dutyWarnings={[]} warningsLoadFailed={false} saOptions={[]} canFilterBySa={false}
+      filters={{ ...open, sa: 'sa1' }} />)
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
+  })
+
   it('keeps Previous when the last page emptied after a decision (offset past the total)', () => {
     renderQueue({ page: { ...pageOf([]), total_groups: 25 }, filters: { status: 'for_approval', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 25, limit: 25 } })
     expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled()

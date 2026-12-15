@@ -106,9 +106,11 @@ export function DecideDialog({ target, outcome, onClose, onDone }: { target: Dec
         open
         onOpenChange={(o) => { if (!o) onClose() }}
         title={`${v.title} ${subject}?`}
-        description={outcome === 'approved'
-          ? 'The SA is told, and the days count as justified.'
-          : 'The days are marked for discipline. You can reopen them later with a note.'}
+        description={target.kind === 'advance'
+          ? (outcome === 'approved' ? 'The advance request is approved.' : 'The advance request is rejected. An advance request cannot be reopened.')
+          : (outcome === 'approved'
+            ? 'The days count as justified.'
+            : 'The days are marked for discipline. Another approver, not you, can reopen them with a note.')}
         confirmLabel={v.button}
         confirmVariant={outcome === 'rejected' ? 'destructive' : 'default'}
         pendingLabel={v.busy}

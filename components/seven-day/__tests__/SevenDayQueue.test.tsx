@@ -45,7 +45,7 @@ const ADMIN = sevenDayRights({ roles: ['admin'], viewSA: true, editSA: true })
 function renderQueue(over: Partial<SevenDayQueueProps> = {}) {
   const props: SevenDayQueueProps = {
     clientKind: 'mcdonalds', today: '2026-10-09', viewerId: ME, rights: SA, page: pageOf([]), loadError: null, linkedGroup: null, caseRequested: false,
-    legacy: {}, dutyWarnings: [], warningsLoadFailed: false, saOptions: [], canFilterBySa: false,
+    legacy: {}, linkedLoadFailed: false, legacyLoadFailed: false, dutyWarnings: [], warningsLoadFailed: false, saOptions: [], canFilterBySa: false,
     filters: { status: '', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }, ...over,
   }
   return render(<SevenDayQueue {...props} />)
@@ -199,6 +199,58 @@ describe('the day 5-6 panel and advance requests follow the matrix', () => {
     renderQueue({ dutyWarnings: [warn] })
     fireEvent.click(screen.getByRole('button', { name: 'Request ahead' }))
     expect(await screen.findByText('Request approval ahead')).toBeInTheDocument()
+  })
+})
+
+describe('what an approver sees before deciding, and paging and search after a write', () => {
+  const sub2 = { ...SUB, id: 's2', reason_text: 'Second reliever also absent.' }
+
+  it('shows the reason of EVERY justification in the row, not only the first day\'s', () => {
+    renderQueue({ rights: ADMIN, page: pageOf([group([
+      day('a', 'for_approval', { day_number: 7, current_submission: SUB }),
+      day('b', 'for_approval', { day_number: 8, work_date: '2026-10-08', current_submission: sub2 }),
+    ])]) })
+    expect(screen.getByText(/Reliever did not report for duty\./)).toBeInTheDocument()
+    expect(screen.getByText(/Second reliever also absent\./)).toBeInTheDocument()
+  })
+
+  it('with a site filter on, pre-ticks only that site\'s days of a streak that spans sites, and labels each day with its site', () => {
+    const g = group([day('a', 'pending_sa', { work_date: '2026-10-07' }), day('b', 'pending_sa', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])
+    renderQueue({ page: pageOf([g]), filters: { status: '', sa: '', detachment: 'det1', detachmentName: 'Store One', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 } })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
+    expect(screen.getAllByText('Store Two').length).toBeGreaterThan(0)
+  })
+
+  it('keeps Previous when the last page emptied after a decision (offset past the total)', () => {
+    renderQueue({ page: { ...pageOf([]), total_groups: 25 }, filters: { status: 'for_approval', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 25, limit: 25 } })
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled()
+  })
+
+  it('says so when more advance requests exist than the 200 listed', () => {
+    const adv = { id: 'r1', guard_id: 'g4', guard_full_name: 'Ramos, Dina', guard_code: 'G-0004', expected_date: '2026-10-10', expected_streak_start: '2026-10-04', detachment_id: 'det1', client_kind: 'mcdonalds' as const, status: 'for_approval' as const, version: 2, created_at: '2026-10-08T01:00:00Z', current_submission: SUB, current_decision: null }
+    renderQueue({ page: { ...pageOf([], [adv]), advance_total: 201 } })
+    expect(screen.getByText(/Showing 1 of 201 advance requests/)).toBeInTheDocument()
+  })
+
+  it('empties the search box when Clear filters is pressed', () => {
+    renderQueue({ filters: { status: '', sa: '', detachment: '', detachmentName: '', q: 'Dela Cruz', overdueOnly: false, showVoid: false, offset: 0, limit: 25 } })
+    expect(screen.getByRole('searchbox', { name: 'Search guard' })).toHaveValue('Dela Cruz')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
+    expect(screen.getByRole('searchbox', { name: 'Search guard' })).toHaveValue('')
+  })
+
+  it('shows a failed linked read as a load failure, not as a missing case', () => {
+    renderQueue({ caseRequested: true, linkedGroup: null, linkedLoadFailed: true })
+    expect(screen.queryByText(/not available to you/)).toBeNull()
+    expect(screen.getByText(/Couldn.t load this case/)).toBeInTheDocument()
+  })
+
+  it('warns in the history drawer when the old reasons could not be loaded', async () => {
+    renderQueue({ legacyLoadFailed: true, page: pageOf([group([day('a', 'pending_sa')])]) })
+    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    expect(await screen.findByText(/earlier reasons could not be loaded/i)).toBeInTheDocument()
+    expect(screen.queryByText('Nothing recorded yet.')).toBeNull()
   })
 })
 

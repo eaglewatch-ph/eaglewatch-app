@@ -39,6 +39,10 @@ export type SevenDayQueueProps = {
   /** The group a `?case=` link points at, even outside the filter; `caseRequested` without it = not readable. */
   linkedGroup: SevenDayGroup | null
   caseRequested: boolean
+  /** The `?case=` read FAILED (not 'not readable'): said so, never shown as a missing case. */
+  linkedLoadFailed: boolean
+  /** The old Non-Compliance reasons could not be read: the history drawer says so instead of 'Nothing recorded yet'. */
+  legacyLoadFailed: boolean
   legacy: Record<string, DeviationActionRecord[]>
   dutyWarnings: DutyStreakWarning[]
   warningsLoadFailed: boolean
@@ -51,8 +55,8 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   const { clientKind, today, viewerId, rights, page, loadError, linkedGroup, caseRequested, legacy, filters } = props
   const { writeParams } = useUrlParams()
   const [pending, startTransition] = useTransition()
-  const navigate = useCallback((u: Record<string, string | null>) => {
-    startTransition(() => writeParams((p) => { for (const [k, v] of Object.entries(u)) { if (v === null || v === '') p.delete(k); else p.set(k, v) } }, { push: true }))
+  const navigate = useCallback((u: Record<string, string | null>, opts: { push: boolean } = { push: true }) => {
+    startTransition(() => writeParams((p) => { for (const [k, v] of Object.entries(u)) { if (v === null || v === '') p.delete(k); else p.set(k, v) } }, opts))
   }, [writeParams])
 
   // Painted results: day id -> new status / version, dropped as soon as the server sends fresh data.
@@ -92,16 +96,34 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   useEffect(() => {
     const next = draft.trim()
     if (next === lastQ.current) return
-    const t = setTimeout(() => { lastQ.current = next; navigate({ q: next || null, offset: null }) }, SEARCH_DEBOUNCE_MS)
+    const t = setTimeout(() => { lastQ.current = next; // `q` is read by the server, so it navigates (replace: typing must not stack history entries).
+      navigate({ q: next || null, offset: null }, { push: false }) }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
   }, [draft, navigate])
+
+  // Back / Forward changes the URL (and the results) without typing: show that entry's q. Setting lastQ first keeps the debounce from navigating away.
+  useEffect(() => {
+    function onPopState() {
+      const q = new URLSearchParams(window.location.search).get('q') ?? ''
+      lastQ.current = q.trim()
+      setDraft(q)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   const showVoid = filters.showVoid || filters.status === 'void'
   const sections = SECTION_ORDER.filter((s) => (s !== 'void' || showVoid) && (!filters.status || filters.status === s))
   const counts = page?.counts
+  // A decision can shrink a filtered list while the URL keeps its offset: Previous then steps back to the last page that still has rows.
+  const lastPageOffset = page ? Math.max(0, Math.floor((page.total_groups - 1) / filters.limit) * filters.limit) : 0
   const failedEmpty = emptyTextFor(loadError ? FATAL : null, 'Nothing here.')
   const filtered = !!(filters.status || filters.sa || filters.detachment || filters.q || filters.overdueOnly)
-  const clearFilters = () => navigate({ status: null, sa: null, detachment: null, q: null, overdue: null, offset: null })
+  const clearFilters = () => {
+    setDraft('')
+    lastQ.current = ''
+    navigate({ status: null, sa: null, detachment: null, q: null, overdue: null, offset: null })
+  }
 
   async function bulkCopy() {
     try { await copySevenDayBulk(groups, today); toast.success('Copied') } catch { toast.error("Couldn't copy. Try again.") }
@@ -109,8 +131,8 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   const advanceDecide = (a: SevenDayAdvance, outcome: Exclude<DecideOutcome, 'reopen'>) => setDecide({ target: { kind: 'advance', request: a }, outcome })
 
   const rowFor = (g: SevenDayGroup, s: SevenDayStatus, highlighted: boolean) => (
-    <StreakGroupRow key={`${g.guard_id}:${g.streak_start}:${s}:${g.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`}
-      group={g} status={s} rights={rights} viewerId={viewerId} highlighted={highlighted} actions={actions} />
+    <StreakGroupRow key={`${g.guard_id}:${g.streak_start}:${s}:${filters.detachment}:${g.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`}
+      group={g} status={s} rights={rights} viewerId={viewerId} highlighted={highlighted} siteFilter={filters.detachment} actions={actions} />
   )
 
   return (
@@ -124,7 +146,9 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
           <ul className="space-y-2">{SECTION_ORDER.filter((s) => linked.days.some((d) => d.status === s)).map((s) => rowFor(linked, s, true))}</ul>
         </div>
       )}
-      {caseRequested && !linked && !loadError && <p role="status" className="rounded-lg border p-3 text-sm">This case is not available to you, or it no longer exists.</p>}
+      {caseRequested && !linked && !loadError && (props.linkedLoadFailed
+        ? <p role="status" className="rounded-lg border p-3 text-sm">Couldn't load this case — reload and try again.</p>
+        : <p role="status" className="rounded-lg border p-3 text-sm">This case is not available to you, or it no longer exists.</p>)}
 
       <div className={`grid gap-3 sm:grid-cols-2 lg:grid-cols-4 ${pending ? 'opacity-60' : ''}`}>
         <select aria-label="Status" value={filters.status} onChange={(e) => navigate({ status: e.target.value || null, offset: null })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
@@ -161,12 +185,16 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
         )
       })}
 
-      {page && page.total_groups > filters.limit && (
+      {page && (page.total_groups > filters.limit || filters.offset > 0) && (
         <div className="flex items-center gap-2">
-          <Button type="button" variant="outline" className={TAP_MD} disabled={filters.offset <= 0} onClick={() => navigate({ offset: String(Math.max(0, filters.offset - filters.limit)) })}>Previous</Button>
-          <span className="text-sm text-muted-foreground">{filters.offset + 1}–{Math.min(filters.offset + filters.limit, page.total_groups)} of {page.total_groups}</span>
+          <Button type="button" variant="outline" className={TAP_MD} disabled={filters.offset <= 0} onClick={() => navigate({ offset: String(Math.max(0, Math.min(filters.offset - filters.limit, lastPageOffset))) })}>Previous</Button>
+          <span className="text-sm text-muted-foreground">{filters.offset >= page.total_groups ? '0' : `${filters.offset + 1}–${Math.min(filters.offset + filters.limit, page.total_groups)}`} of {page.total_groups}</span>
           <Button type="button" variant="outline" className={TAP_MD} disabled={filters.offset + filters.limit >= page.total_groups} onClick={() => navigate({ offset: String(filters.offset + filters.limit) })}>Next</Button>
         </div>
+      )}
+
+      {page && page.advance_total > advance.length && (
+        <p role="status" className="text-sm text-muted-foreground">Showing {advance.length} of {page.advance_total} advance requests. Use the filters above to reach the rest; a guard listed under Request ahead may already have one that is not shown.</p>
       )}
 
       <DutyStreakWarningPanel
@@ -179,7 +207,7 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
 
       {submit && <SubmitDialog target={submit} onClose={() => setSubmit(null)} onDone={onDone} />}
       {decide && <DecideDialog target={decide.target} outcome={decide.outcome} onClose={() => setDecide(null)} onDone={onDone} />}
-      {history && <HistoryDrawer group={history} legacy={legacy} onClose={() => setHistory(null)} />}
+      {history && <HistoryDrawer group={history} legacy={legacy} legacyLoadFailed={props.legacyLoadFailed} onClose={() => setHistory(null)} />}
     </div>
   )
 }

@@ -24,23 +24,46 @@ export type RowActions = {
   onHistory: (group: SevenDayGroup) => void
 }
 
-export function StreakGroupRow({ group, status, rights, viewerId, highlighted, actions }: {
-  group: SevenDayGroup; status: SevenDayStatus; rights: SevenDayRights; viewerId: string; highlighted: boolean; actions: RowActions
+function distinctByDay(days: SevenDayDay[], pick: (d: SevenDayDay) => { id: string; text: string } | null | undefined) {
+  const out = new Map<string, { id: string; text: string; numbers: number[] }>()
+  for (const d of days) {
+    const p = pick(d)
+    if (!p) continue
+    const hit = out.get(p.id)
+    if (hit) hit.numbers.push(d.day_number)
+    else out.set(p.id, { ...p, numbers: [d.day_number] })
+  }
+  return [...out.values()].map((o) => ({ id: o.id, text: o.text, dayLabel: `${o.numbers.length === 1 ? 'day' : 'days'} ${o.numbers.join(', ')}` }))
+}
+
+export function StreakGroupRow({ group, status, rights, viewerId, highlighted, siteFilter, actions }: {
+  group: SevenDayGroup; status: SevenDayStatus; rights: SevenDayRights; viewerId: string; highlighted: boolean
+  /** The detachment filter in force ('' = none): the filter picks streaks, but a streak can span sites, so only days at that site are pre-ticked. */
+  siteFilter: string; actions: RowActions
 }) {
   const days = group.days.filter((d) => d.status === status)
   const decisionSection = status === 'for_approval' || status === 'approved' || status === 'rejected'
   // A day the viewer cannot decide (their own justification, or for a reopen their own decision) is shown but not selectable.
   const blocked = (d: SevenDayDay) => decisionSection && rights.canDecide && (isOwnSubmission(d, viewerId) || (status !== 'for_approval' && isOwnDecision(d, viewerId)))
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(days.filter((d) => !blocked(d)).map((d) => d.id)))
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(days.filter((d) => !blocked(d) && (!siteFilter || d.detachment_id === siteFilter)).map((d) => d.id)))
   const picked = days.filter((d) => selected.has(d.id))
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const tooMany = days.length > MAX_DAYS_PER_WRITE
-  const sites = [...new Set(days.map((d) => d.detachment_name ?? '—'))].join(', ')
+  const siteNames = [...new Set(days.map((d) => d.detachment_name ?? '—'))]
+  const sites = siteNames.join(', ')
+  const multiSite = new Set(group.days.map((d) => d.detachment_id)).size > 1 || siteNames.length > 1
   const canJustify = rights.canSubmit && (status === 'pending_sa' || status === 'returned')
   // Decide / reopen buttons are hidden when every day here is the viewer's own justification (or, for a reopen, their own decision).
   const anyDecidable = days.some((d) => !blocked(d))
   const canDecideNow = rights.canDecide && status === 'for_approval' && anyDecidable
   const canReopen = rights.canDecide && (status === 'approved' || status === 'rejected') && anyDecidable
+
+  // Each distinct justification (and return / rejection note) of the days here, labelled by its days: an extension day is justified on its own,
+  // so one row can hold several reasons and an approver must see every one they decide on.
+  const reasons = distinctByDay(days, (d) => d.current_submission && { id: d.current_submission.id, text: d.current_submission.reason_text })
+  const notes = status === 'returned' || status === 'rejected'
+    ? distinctByDay(days, (d) => d.current_decision?.note ? { id: d.current_decision.id, text: d.current_decision.note } : null)
+    : []
 
   async function copy() {
     try {
@@ -67,17 +90,18 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, a
           <li key={d.id} className="flex items-center gap-2 rounded-md border px-2 py-1 text-sm">
             <Checkbox checked={selected.has(d.id)} disabled={blocked(d)} onCheckedChange={() => toggle(d.id)} aria-label={`Select ${d.work_date}`} />
             <PhtDate ymd={d.work_date} /> <span className="text-xs text-muted-foreground">day {d.day_number}</span>
+            {multiSite && <span className="text-xs text-muted-foreground">{d.detachment_name ?? '—'}</span>}
             {d.overdue && <StatusChip tone="danger">Overdue</StatusChip>}
             {d.rejected && <StatusChip tone="danger">For discipline</StatusChip>}
           </li>
         ))}
       </ul>
-      {days.some((d) => d.current_decision?.note && (status === 'returned' || status === 'rejected')) && (
-        <p className="text-sm break-words">{status === 'returned' ? 'Returned' : 'Rejected'}: {days.find((d) => d.current_decision?.note)?.current_decision?.note}</p>
-      )}
-      {days.find((d) => d.current_submission) && (
-        <p className="text-sm text-muted-foreground break-words">Reason: {days.find((d) => d.current_submission)?.current_submission?.reason_text}</p>
-      )}
+      {notes.map((n) => (
+        <p key={n.id} className="text-sm break-words">{status === 'returned' ? 'Returned' : 'Rejected'}{notes.length > 1 ? ` (${n.dayLabel})` : ''}: {n.text}</p>
+      ))}
+      {reasons.map((r) => (
+        <p key={r.id} className="text-sm text-muted-foreground break-words">Reason{reasons.length > 1 ? ` (${r.dayLabel})` : ''}: {r.text}</p>
+      ))}
       <div className="flex flex-wrap items-center gap-2">
         {tooMany && (canJustify || canDecideNow || canReopen) ? (
           <p className="text-sm text-muted-foreground">Too many days — contact an admin</p>

@@ -20,7 +20,7 @@ const SUPERSEDED_TEXT: Record<NonNullable<SevenDayLink['superseded_reason']>, st
 }
 const LEGACY_TYPE: Record<DeviationActionRecord['actionType'], string> = { reason: 'Reason', for_discipline: 'For discipline', approved: 'Approved' }
 
-export function HistoryDrawer({ group, legacy, onClose }: { group: SevenDayGroup; legacy: Record<string, DeviationActionRecord[]>; onClose: () => void }) {
+export function HistoryDrawer({ group, legacy, legacyLoadFailed, onClose }: { group: SevenDayGroup; legacy: Record<string, DeviationActionRecord[]>; legacyLoadFailed: boolean; onClose: () => void }) {
   return (
     <Sheet open onOpenChange={(o) => { if (!o) onClose() }}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
@@ -34,7 +34,9 @@ export function HistoryDrawer({ group, legacy, onClose }: { group: SevenDayGroup
             return (
               <section key={day.id} aria-label={`History of ${day.work_date}`} className="space-y-2">
                 <h3 className="text-sm font-semibold"><PhtDate ymd={day.work_date} /> · day {day.day_number}</h3>
-                {day.links.length === 0 && old.length === 0 && <p className="text-sm text-muted-foreground">Nothing recorded yet.</p>}
+                {day.links.length === 0 && old.length === 0 && (legacyLoadFailed
+                  ? <p className="text-sm text-muted-foreground">Earlier reasons could not be loaded. Reload to try again.</p>
+                  : <p className="text-sm text-muted-foreground">Nothing recorded yet.</p>)}
                 {day.links.map((l) => (
                   <div key={l.id} className="rounded-md border p-3 text-sm space-y-1 break-words">
                     <div className="flex flex-wrap items-center gap-2">

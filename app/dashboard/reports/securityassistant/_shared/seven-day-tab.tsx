@@ -65,7 +65,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
 
   const pageData = 'error' in page ? null : page.data
   const linkedGroup = 'error' in linked ? null : linked.data
-  // Reasons and approvals recorded on the old Non-Compliance menu, for the history drawer (a failed read just shows none).
+  // Reasons and approvals recorded on the old Non-Compliance menu, for the history drawer (a failed read is passed on, never shown as none).
   const keys = [...(pageData?.groups ?? []), ...(linkedGroup ? [linkedGroup] : [])].flatMap((g) => g.days.map((d) => legacyKeyFor(g.guard_id, d.work_date)))
   const legacyRead = keys.length ? await fetchNonComplianceActions(supabase, { keys, detachmentIds: nc.scopeDetachmentIds }) : null
   const legacy = Object.fromEntries(legacyRead?.byKey ?? [])
@@ -79,7 +79,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
         <SevenDayQueue
           clientKind={clientKind} today={today} viewerId={user.id} rights={rights}
           page={pageData} loadError={'error' in page ? page.error : null}
-          linkedGroup={linkedGroup} caseRequested={!!caseId} legacy={legacy}
+          linkedGroup={linkedGroup} caseRequested={!!caseId} linkedLoadFailed={'error' in linked} legacy={legacy} legacyLoadFailed={!!legacyRead?.error}
           dutyWarnings={nc.dutyWarnings} warningsLoadFailed={!!nc.loadError?.fatal}
           saOptions={nc.saOptions} canFilterBySa={nc.canFilterBySa}
           filters={{

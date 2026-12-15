@@ -86,8 +86,8 @@ describe('vs target: one visibility condition (hasTargets && !narrowed)', () => 
   it('a remembered sort by vs target falls back to the default sort when there are no targets (and is honoured with them)', () => {
     localStorage.setItem('ef-ranked-sort', JSON.stringify({ key: 'distance', dir: 'desc' }))
     const { unmount } = renderIt({})
-    // Default sort = expired docs, high to low: Alpha first.
-    expect(sortedHeader()).toMatch(/Expired docs/)
+    // Default sort = guards with an expired document, high to low.
+    expect(sortedHeader()).toMatch(/Gds w\/ Expired/)
     unmount()
     renderIt()
     expect(sortedHeader()).toMatch(/vs target/)

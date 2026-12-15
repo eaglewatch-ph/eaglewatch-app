@@ -14,6 +14,7 @@ vi.mock('@/lib/supabase/server', () => ({
     from: (table: string) => ({
       select: () => {
         const q: any = {
+          eq: () => q,
           not: () => q,
           in: () => q,
           order: () => q,

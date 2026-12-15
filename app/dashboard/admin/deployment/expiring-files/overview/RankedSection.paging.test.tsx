@@ -240,8 +240,9 @@ describe('Expired — by detachment paging', () => {
 
   // A ?sel= link with no ?dpage=: the page is the one the DISPLAYED order puts the row on, after every remembered preference is applied (#2631).
   // `risingSites` arrives in the RPC's order (most expired first), which is the reverse of the name order: Site 30 is first there, last by name.
-  // Guards fall with the site number reversed (Site 30 has the fewest), so a Guards sort puts Site 30 on the last page.
-  const risingSites = (n: number): RankedDetachmentRow[] => sites(n).map((r, i) => ({ ...r, expiredDocs: 1000 + i, guardsAffected: n - i, perType: { drug_test: 1000 + i } })).reverse()
+  // Guards rise with the site number (Site 30 has the most), so the default order (guards with an expired document, high to low) leads with
+  // Site 30, and an ascending guards sort puts Site 30 on the last page.
+  const risingSites = (n: number): RankedDetachmentRow[] => sites(n).map((r, i) => ({ ...r, expiredDocs: 1000 + i, guardsAffected: 1 + i, perType: { drug_test: 1000 + i } })).reverse()
   const renderSel = (n: number, sel: number) => render(<RankedSection rows={risingSites(n)} selectedId={ID(sel)} onSelect={() => {}} typeIdByKey={{}} />)
 
   it('a shared ?sel= lands on the selected row\'s page in the REMEMBERED sort (first row of the RPC order, page 2 by name), and ?dpage= mirrors it', () => {
@@ -274,7 +275,9 @@ describe('Expired — by detachment paging', () => {
     localStorage.setItem('ef-ranked-sort', JSON.stringify({ key: 'name', dir: 'asc' }))
     renderSel(30, 30)
     expect(pager()).toMatch(/^Showing 16–30 of 30/)
-    fireEvent.click(within(table()).getByRole('button', { name: 'Guards' }))   // fewest guards: Site 30 sorts last
+    const guardsHeader = () => within(table()).getByRole('button', { name: 'Gds w/ Expired' })
+    fireEvent.click(guardsHeader())   // most guards first: Site 30 leads
+    fireEvent.click(guardsHeader())   // flipped: fewest guards first, Site 30 sorts last
     expect(pager()).toMatch(/^Showing 1–15 of 30/)
     expect(names()).not.toContain('Site 30')
     expect(new URLSearchParams(window.location.search).get('dpage')).toBeNull()
@@ -284,7 +287,7 @@ describe('Expired — by detachment paging', () => {
     const rows = risingSites(30)
     const { rerender } = render(<RankedSection rows={rows} selectedId={ID(30)} onSelect={() => {}} typeIdByKey={{}} />)
     expect(names()).toContain('Site 30')                                       // landed: Site 30 leads the default order
-    const demoted = rows.map((r) => (r.detachmentId === ID(30) ? { ...r, expiredDocs: 1 } : r))   // a refresh drops Site 30 to the last page
+    const demoted = rows.map((r) => (r.detachmentId === ID(30) ? { ...r, guardsAffected: 0 } : r))   // a refresh drops Site 30 to the last page
     rerender(<RankedSection rows={demoted} selectedId={ID(29)} onSelect={() => {}} typeIdByKey={{}} />)
     expect(pager()).toMatch(/^Showing 1–15 of 30/)
     expect(names()).toContain('Site 29')
@@ -308,12 +311,12 @@ describe('Expired — by detachment paging', () => {
   it('totals stay whole-list totals on every page', () => {
     renderIt()
     const foot = () => within(table()).getAllByRole('row').at(-1)!
-    const whole = (1000 * 27) - (27 * 26) / 2
+    const whole = '27'   // guards with an expired document: one per site, 27 sites (not the 15 on a page)
     expect(foot()).toHaveTextContent('all 27 detachments')
-    expect(within(foot()).getAllByRole('cell')[0]).toHaveTextContent(String(whole))
+    expect(within(foot()).getAllByRole('cell')[0]).toHaveTextContent(whole)
     goTo(2)
     expect(foot()).toHaveTextContent('all 27 detachments')
-    expect(within(foot()).getAllByRole('cell')[0]).toHaveTextContent(String(whole))
+    expect(within(foot()).getAllByRole('cell')[0]).toHaveTextContent(whole)
   })
 })
 

@@ -44,13 +44,13 @@ describe('aggregateRankedRows', () => {
 
 describe('groupFigures (exactness of group cells)', () => {
   it('no filter: sums and max, always exact', () => {
-    expect(groupFigures([A, B], null)).toEqual({ expired: 9, guards: 5, worst: 90 })
+    expect(groupFigures([A, B], null)).toEqual({ expired: 9, guards: 5, worst: 90, expiringGuards: null })
   })
 
   it('a selection: store figures add up (guards) / max (worst) when every store is exact', () => {
     // NBI+Police: A guards = 2 + 1 = 3, worst 40; B guards = 1 (the set with police), worst 90.
     const f = groupFigures([A, B], ['nbi_clearance', 'police_clearance'])
-    expect(f).toEqual({ expired: 5 + 1, guards: 3 + 1, worst: 90 })
+    expect(f).toEqual({ expired: 5 + 1, guards: 3 + 1, worst: 90, expiringGuards: null })
     expect(selectionFigures(A, ['nbi_clearance', 'police_clearance']).guards).toBe(3)
   })
 
@@ -67,8 +67,8 @@ describe('groupFigures (exactness of group cells)', () => {
   it('an old-RPC group is exact where every store is exact (single selected document)', () => {
     const o1 = row('o1', { expiredDocs: 3, guardsAffected: 3, worstDaysOverdue: 4, perType: { nbi_clearance: 2, lesc: 1 } })
     const o2 = row('o2', { expiredDocs: 2, guardsAffected: 2, worstDaysOverdue: 9, perType: { nbi_clearance: 2 } })
-    expect(groupFigures([o1, o2], ['nbi_clearance'])).toEqual({ expired: 4, guards: 4, worst: null }) // worst needs the full list for o1
-    expect(groupFigures([o2], ['nbi_clearance'])).toEqual({ expired: 2, guards: 2, worst: 9 })
+    expect(groupFigures([o1, o2], ['nbi_clearance'])).toEqual({ expired: 4, guards: 4, worst: null, expiringGuards: null }) // worst needs the full list for o1
+    expect(groupFigures([o2], ['nbi_clearance'])).toEqual({ expired: 2, guards: 2, worst: 9, expiringGuards: null })
   })
 })
 

@@ -330,7 +330,7 @@ describe('reports a masked shape, never a value', () => {
 // guard codes stay quiet. All names below are INVENTED and not in the demo world.
 describe('name next to a guard code — comments only', () => {
   const NAME = 'Vellamor, Quintin R.'
-  const names = (path: string, text: string) => hits(path, text).findings.filter((f) => f.kind === 'name')
+  const names = (path: string, text: string) => (hits(path, text).findings as { kind: string }[]).filter((f) => f.kind === 'name')
 
   it('an invented name beside a guard code in a comment is a finding with a masked shape', () => {
     const r = hits('x.ts', `// roster row ${NAME} guard 4821 was wrong\nconst a = 1`)

@@ -38,7 +38,7 @@ export default function AppraisalRowActions({
       }
     })
   return (
-    <span className="inline-flex items-center gap-2 text-xs">
+    <span className="inline-flex flex-wrap items-center gap-2 text-xs">
       {!acknowledged && (
         <button type="button" disabled={pending} onClick={acknowledge}
                 className={cn('inline-flex items-center text-link hover:underline disabled:opacity-50', TAP_MD)}>Mark acknowledged</button>

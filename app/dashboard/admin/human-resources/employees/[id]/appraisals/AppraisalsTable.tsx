@@ -3,29 +3,35 @@
 
 import type { RTColumn } from '@/components/cards/responsive-table'
 import { StatusChip } from '@/components/ui/status-chip'
-import { averageCriteriaScore } from '@/lib/employee-profile/appraisals'
 import RecordTable, { day } from '../_shared/RecordTable'
 import AttachmentLink from '../_shared/AttachmentLink'
 import AppraisalRowActions from './AppraisalRowActions'
-import type { Appraisal } from './queries'
+
+/** Only what the table renders: the server projects each row to this (rating already worked out; no criteria scores or creator name cross to the client). */
+export type AppraisalRow = {
+  id: string
+  period_start: string
+  period_end: string
+  rating: string
+  appraiser_name: string | null
+  recommendation: string | null
+  strengths: string | null
+  areas_for_improvement: string | null
+  attachment_path: string | null
+  acknowledged_at: string | null
+}
 
 const REC_LABEL: Record<string, string> = {
   retain: 'Retain', promote: 'Promote', retrain: 'Retrain', separate: 'Separate',
 }
 const wrap = (text: string | null) => <span className="break-words">{text ?? '—'}</span>
 
-function rating(r: Appraisal): string {
-  if (r.overall_rating != null) return `Overall ${r.overall_rating}`
-  const avg = averageCriteriaScore(r.criteria_scores)
-  return avg != null ? `Avg ${avg}` : '—'
-}
-
 /** The appraisals: phone list cards, a table from md with the attachment and row actions pinned right. Rows are plain data. */
 export default function AppraisalsTable({
   rows, employeeId, canEdit,
-}: { rows: Appraisal[]; employeeId: string; canEdit: boolean }) {
+}: { rows: AppraisalRow[]; employeeId: string; canEdit: boolean }) {
   const showActions = canEdit || rows.some((r) => r.attachment_path)
-  const columns: RTColumn<Appraisal>[] = [
+  const columns: RTColumn<AppraisalRow>[] = [
     {
       id: 'period',
       label: 'Period',
@@ -33,7 +39,7 @@ export default function AppraisalsTable({
       tdClassName: 'whitespace-nowrap',
       render: (r) => <>{day(r.period_start)} – {day(r.period_end)}</>,
     },
-    { id: 'rating', label: 'Rating', card: 'fact', tdClassName: 'whitespace-nowrap', render: (r) => rating(r) },
+    { id: 'rating', label: 'Rating', card: 'fact', tdClassName: 'whitespace-nowrap', render: (r) => r.rating },
     { id: 'appraiser', label: 'Appraiser', render: (r) => wrap(r.appraiser_name) },
     { id: 'recommendation', label: 'Recommendation', render: (r) => (r.recommendation ? (REC_LABEL[r.recommendation] ?? r.recommendation) : '—') },
     { id: 'strengths', label: 'Strengths', render: (r) => wrap(r.strengths) },
@@ -54,14 +60,13 @@ export default function AppraisalsTable({
           cardLabel: '',
           card: 'mainAction',
           pinEnd: '16rem',
-          tdClassName: 'whitespace-nowrap',
-          render: (r: Appraisal) => (
-            <span className="inline-flex items-center gap-2 text-xs">
+          render: (r: AppraisalRow) => (
+            <span className="inline-flex flex-wrap items-center gap-2 text-xs">
               {r.attachment_path && <AttachmentLink area="appraisals" employeeId={employeeId} path={r.attachment_path} ariaLabel="Open appraisal attachment">View attachment</AttachmentLink>}
               {canEdit && <AppraisalRowActions employeeId={employeeId} id={r.id} acknowledged={!!r.acknowledged_at} />}
             </span>
           ),
-        } satisfies RTColumn<Appraisal>]
+        } satisfies RTColumn<AppraisalRow>]
       : []),
   ]
   return <RecordTable columns={columns} rows={rows} />

@@ -7,7 +7,24 @@ import { clearanceCompleteness } from '@/lib/employee-profile/background-investi
 import RecordTable, { day } from '../_shared/RecordTable'
 import AttachmentLink from '../_shared/AttachmentLink'
 import DeleteBackgroundInvestigationButton from './DeleteBackgroundInvestigationButton'
-import type { BackgroundInvestigation } from './queries'
+
+/** Only what the table renders: the server projects each row to this before it crosses to the client (no reference contacts, findings notes or clearance numbers that are not shown). */
+export type BackgroundInvestigationRow = {
+  id: string
+  nbi_clearance_date: string | null
+  nbi_clearance_number: string | null
+  police_clearance_date: string | null
+  barangay_clearance_date: string | null
+  drug_test_date: string | null
+  drug_test_result: string | null
+  neighborhood_check_done: boolean
+  reference_names: string[]
+  conducted_by: string | null
+  overall_status: string
+  findings_summary: string | null
+  completed_at: string | null
+  attachment_path: string | null
+}
 
 const STATUS_TONE: Record<string, StatusTone> = {
   pending: 'neutral', in_progress: 'warning', cleared: 'success', flagged: 'danger',
@@ -17,13 +34,14 @@ const wrap = (text: string | null) => <span className="break-words">{text ?? 'â€
 /** The background investigations: phone list cards, a table from md with the attachment and delete pinned right. Rows are plain data. */
 export default function BackgroundInvestigationTable({
   rows, employeeId, canEdit,
-}: { rows: BackgroundInvestigation[]; employeeId: string; canEdit: boolean }) {
+}: { rows: BackgroundInvestigationRow[]; employeeId: string; canEdit: boolean }) {
   const showActions = canEdit || rows.some((r) => r.attachment_path)
-  const columns: RTColumn<BackgroundInvestigation>[] = [
+  const columns: RTColumn<BackgroundInvestigationRow>[] = [
     {
       id: 'status',
       label: 'Status',
       card: 'name',
+      tdClassName: 'whitespace-nowrap',
       render: (r) => <StatusChip tone={STATUS_TONE[r.overall_status] ?? 'neutral'}>{r.overall_status.replace(/_/g, ' ')}</StatusChip>,
     },
     {
@@ -52,7 +70,7 @@ export default function BackgroundInvestigationTable({
     {
       id: 'references',
       label: 'References',
-      render: (r) => wrap(r.character_references.length > 0 ? r.character_references.map((ref) => ref.name).join(', ') : null),
+      render: (r) => wrap(r.reference_names.length > 0 ? r.reference_names.join(', ') : null),
     },
     { id: 'findings', label: 'Findings', render: (r) => wrap(r.findings_summary) },
     {
@@ -73,13 +91,13 @@ export default function BackgroundInvestigationTable({
           card: 'mainAction',
           pinEnd: '11rem',
           tdClassName: 'whitespace-nowrap',
-          render: (r: BackgroundInvestigation) => (
+          render: (r: BackgroundInvestigationRow) => (
             <span className="inline-flex items-center gap-2 text-xs">
               {r.attachment_path && <AttachmentLink area="background-investigation" employeeId={employeeId} path={r.attachment_path} ariaLabel="Open background-investigation attachment">View attachment</AttachmentLink>}
               {canEdit && <DeleteBackgroundInvestigationButton employeeId={employeeId} id={r.id} />}
             </span>
           ),
-        } satisfies RTColumn<BackgroundInvestigation>]
+        } satisfies RTColumn<BackgroundInvestigationRow>]
       : []),
   ]
   return <RecordTable columns={columns} rows={rows} />

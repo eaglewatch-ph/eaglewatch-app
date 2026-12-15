@@ -1,4 +1,4 @@
--- Super Admin "Merge into another store": pgTAP for supabase/migrations/20270225100000_merge_detachment_as.sql.
+-- Super Admin "Merge into another store": pgTAP for supabase/migrations/20270225100300_merge_detachment_as.sql.
 -- Each assertion names the production failure it catches. Synthetic data only (fixed UUIDs, .invalid addresses); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;

@@ -1,7 +1,7 @@
 'use server'
 
 // Super Admin "Merge into another store": the preview (what will move) and the merge itself. The work is public.merge_detachment_as
-// (20270225100000): service_role only, it records the pressing admin as merged_by and refuses a non-admin-tier actor. The app gate here is
+// (20270225100300): service_role only, it records the pressing admin as merged_by and refuses a non-admin-tier actor. The app gate here is
 // Super Admin only (owner decision 2026-12-15): a section admin with Clients edit access may not merge.
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireSuperAdminAction } from '@/lib/admin-rbac/require'

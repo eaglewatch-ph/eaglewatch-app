@@ -30,6 +30,19 @@
 --
 -- ROLLBACK. Re-run the CREATE OR REPLACE of the list function from 20270222120000. No data to undo.
 
+-- Precondition: the list in place must already be the faster body (20270219100300 or its plain-ASCII re-ship 20270222120000). Applied live before it, this file would later be overwritten by
+-- that file's CREATE OR REPLACE with the older address rule and nothing would notice; refusing here makes an out-of-order apply stop with nothing changed. Every replay passes (both sort earlier).
+-- replay-ok: a shape check on the function an earlier file wrote, no target rows
+DO $pre$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_proc p
+                  WHERE p.oid = to_regprocedure('public.accessibility_old_site_differences_list(uuid, text, integer, integer)')
+                    AND position('addr_snap AS MATERIALIZED' in p.prosrc) > 0) THEN
+    RAISE EXCEPTION '20270222120100 precondition: the faster old-site differences list (20270222120000) is not in place yet; apply that file first';
+  END IF;
+END
+$pre$;
+
 CREATE OR REPLACE FUNCTION public.accessibility_old_site_differences_list(p_actor uuid, p_field text, p_limit integer DEFAULT NULL, p_offset integer DEFAULT 0)
 RETURNS TABLE (
   code text, total_count integer,

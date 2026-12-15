@@ -8,12 +8,17 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   audit: vi.fn(async () => undefined),
   fromCalls: 0,
+  limited: false,
 }))
 
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 vi.mock('@/lib/admin-rbac/access', () => ({
   getAdminAccess: async () => mocks.access,
   canViewSection: () => true, canEditSection: () => true, canEditSettings: () => true,
+}))
+vi.mock('@/lib/rate-limit/wrap', () => ({
+  gate: async () => (mocks.limited ? { allowed: false, retryAfter: 30 } : { allowed: true }),
+  rateLimitError: () => ({ error: 'rate_limit_exceeded', message: 'You’re submitting too quickly. Try again in 30 seconds.', retryAfter: 30 }),
 }))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: mocks.audit, AUDIT_ACTIONS: { detachment: { merge: 'detachment.merge' } } }))
 vi.mock('@/lib/supabase/admin', () => ({
@@ -38,6 +43,7 @@ const SECTION_ADMIN = { isSuperAdmin: false, userId: 'user-section' } // an admi
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.fromCalls = 0
+  mocks.limited = false
   mocks.access = SUPER
   mocks.names = { [SRC]: 'Old Plaza', [DST]: 'Kept Plaza' }
   mocks.rpc.mockResolvedValue({ data: null, error: null })
@@ -48,6 +54,13 @@ describe('mergeDetachment', () => {
     mocks.access = SECTION_ADMIN
     const r = await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' })
     expect(r).toMatchObject({ ok: false })
+    expect(mocks.fromCalls).toBe(0)
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+  it('stops a rate-limited Super Admin before any lookup or RPC and says why', async () => {
+    mocks.limited = true
+    expect(await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' })).toEqual({ ok: false, error: 'You’re submitting too quickly. Try again in 30 seconds.' })
+    expect(await previewDetachmentMerge(SRC)).toMatchObject({ ok: false })
     expect(mocks.fromCalls).toBe(0)
     expect(mocks.rpc).not.toHaveBeenCalled()
   })

@@ -5,6 +5,7 @@
 // Super Admin only (owner decision 2026-12-15): a section admin with Clients edit access may not merge.
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireSuperAdminAction } from '@/lib/admin-rbac/require'
+import { gate as rateGate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { logAuditEvent, AUDIT_ACTIONS } from '@/lib/audit-log'
 import { withoutCascadeLedgers, type DeleteBlocker } from '@/lib/detachments/delete-guard'
 import { failedText } from '@/lib/ui/failure-text'
@@ -25,6 +26,12 @@ export type MergeDetachmentResult =
   | { ok: true; data: { keptId: string; keptName: string } }
   | { ok: false; error: string }
 
+// A Super Admin who has passed the role gate is still capped per user (a stuck double-click must not run two merges).
+async function throttled(userId: string): Promise<string | null> {
+  const limit = await rateGate('default_server_action', `user:${userId}`, { userId })
+  return limit.allowed ? null : rateLimitError(limit, 'default_server_action').message
+}
+
 type RpcError = { code?: string; message?: string } | null
 type LooseAdmin = {
   from: (t: string) => {
@@ -36,6 +43,8 @@ type LooseAdmin = {
 export async function previewDetachmentMerge(srcId: string): Promise<PreviewDetachmentMergeResult> {
   const gate = await requireSuperAdminAction()
   if (!gate.ok) return { ok: false, error: gate.error }
+  const slow = await throttled(gate.userId)
+  if (slow) return { ok: false, error: slow }
   if (!UUID_RE.test(srcId)) return { ok: false, error: 'Store not found.' }
   const admin = createAdminClient() as unknown as LooseAdmin
   const { data: src, error } = await admin.from('detachments').select('name, client_id').eq('id', srcId).maybeSingle()
@@ -52,6 +61,8 @@ export async function previewDetachmentMerge(srcId: string): Promise<PreviewDeta
 export async function mergeDetachment(input: { srcId: string; dstId: string; confirmName: string }): Promise<MergeDetachmentResult> {
   const gate = await requireSuperAdminAction()
   if (!gate.ok) return { ok: false, error: gate.error }
+  const slow = await throttled(gate.userId)
+  if (slow) return { ok: false, error: slow }
   const { srcId, dstId } = input
   if (!UUID_RE.test(srcId) || !UUID_RE.test(dstId)) return { ok: false, error: 'Pick the store to keep.' }
   if (srcId === dstId) return { ok: false, error: 'Pick a different store to keep — a store can’t be merged into itself.' }

@@ -588,7 +588,7 @@ def main() -> int:
         for p in app_kept_rows:
             kept_listed.add(p.get('guard_code') or p.get('name'))
             ao = app_reassign_by_key.get(p.get('guard_code') or p.get('name')) or {}
-            print(f"  {p.get('guard_code') or '-':12} {'row ' + str(ao.get('sheet_row')) if ao.get('sheet_row') else '-':10} sheet {p.get('sheet_status') or '-':20} app {p.get('app_status') or '-':20} changed {p.get('changed_on') or '-'}")
+            print(f"  {p.get('guard_code') or (('employee ' + str(p['employee_id'])) if p.get('employee_id') else '-'):12} {'row ' + str(ao.get('sheet_row')) if ao.get('sheet_row') else '-':10} sheet {p.get('sheet_status') or '-':20} app {p.get('app_status') or '-':20} changed {p.get('changed_on') or '-'}")
             # 20270120100500 (#2945): a transfer the app made after the export day is kept too; show the two stores when they differ.
             # An Assignment-Order move had its sheet store blanked by suppress_app_reassigned_detachments above (the RPC then sees none), so the sheet's
             # store comes from that list (ids -> names via dets); with no store from either side there is nothing to show.
@@ -608,7 +608,7 @@ def main() -> int:
         print("\n=== BLOCKED LICENCE PUT ON DUTY ===")
         print(f"  {len(lic_blocked)} person(s) expired / no licence date, on a posted status (the reseed never skips them; HR must fix the date)")
         for p in lic_blocked:
-            print(f"  {p.get('guard_code') or '-':12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
+            print(f"  {p.get('guard_code') or (('employee ' + str(p['employee_id'])) if p.get('employee_id') else '-'):12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
 
         if post:
             print("\n=== POST-IMPORT DB STATE ===")

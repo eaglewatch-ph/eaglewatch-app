@@ -911,8 +911,11 @@ def list_unconfirmed_alias_moves(rows: list[dict], dets: list[dict], url: str, k
         return []                                       # nothing resolved via an unconfirmed alias
     by_code, by_name = fetch_employee_index(url, key, rpc_order=True)
     names = {str(d["id"]): d["name"] for d in dets}
-    moves = unconfirmed_alias_moves(rows, by_code, by_name, names)
-    tag_sheet_rows(moves, rows, "name")
+    moves = []
+    for row in rows:                                    # one row at a time: the move carries the row that qualified, not the first row with the same code + name
+        for m in unconfirmed_alias_moves([row], by_code, by_name, names):
+            m["sheet_row"] = row.get("_sheet_row")
+            moves.append(m)
     print_unconfirmed_alias_moves(moves)
     return moves
 
@@ -1268,7 +1271,7 @@ def main() -> int:
     print("\n=== BLOCKED LICENCE PUT ON DUTY ===")
     print(f"  {len(lic_blocked)} person(s) expired / no licence date, on a posted status (never skipped; HR must fix the date)")
     for p in lic_blocked:
-        print(f"  {p.get('guard_code') or '-':12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
+        print(f"  {p.get('guard_code') or (('employee ' + str(p['employee_id'])) if p.get('employee_id') else '-'):12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
 
     # confirmed-details protection (20261231300000): .get() so an older RPC still prints
     prot = result.get("protected_by_confirmation") or {}

@@ -509,6 +509,24 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     expect(r.keys).toEqual(['No Code, Pat', 'No Code, Pat'])
   })
 
+  // bug caught: a codeless employee in the licence / kept lists printed no identifier at all once names were removed
+  it('a licence or kept entry with no guard code is identified by its employee id, not left blank', () => {
+    const r = run(
+      [A()],
+      [[]],
+      true,
+      1,
+      [],
+      [],
+      false,
+      0,
+      [{ licence: [{ guard_code: null, employee_id: 'emp-0001', name: SHEET, employee_type: 'SG', state: 'active' }], kept: [{ guard_code: null, employee_id: 'emp-0002', name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' }] }],
+    )
+    expect(r.out.split('\n').filter((l) => l.includes('licence expired / no date'))[0]).toContain('employee emp-0001')
+    expect(r.out.split('\n').filter((l) => l.includes('changed 2026-12-01'))[0]).toContain('employee emp-0002')
+    expect(r.out).not.toContain(SHEET)
+  })
+
   it('the printed report lists and counts a guard once in both lists when two chunks report it under its old and its new code', () => {
     const lic = (guard_code: string) => ({ guard_code, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
     const kept = (guard_code: string) => ({ guard_code, name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' })

@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(474);
+select plan(482);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -1741,6 +1741,52 @@ select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8040), 'admin', '[]'::jsonb, '{
 -- a day-off made an End: no Start before it means nothing is re-anchored; with a Start before it the End after it would close that Start earlier
 select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(8051), 'admin', '{"type":"end","hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (#180): staff turning an orphan day-off into an End is not blocked by a pending report on the End after it');
 select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(8061), 'admin', '{"type":"end","hours_rendered":8,"edit_reason_code":"incorrect_soundoff_data"}'), 'end_report_pending', 'deny (#180): staff turning a day-off into an End after a Start while the End after it has a PENDING report is refused');
+
+-- R1-S1: an earlier Start that is already CLOSED by another End, and exact same-instant ties (fixed timestamps, so the ties are exact). Guards 547-554, same post d(30).
+-- Layout: S = Start, E0 = the End that closes it, X = the End removed or retyped, L = the later End carrying a PENDING report.
+insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(500 + k), 'guard', 'LW orphan End Guard ' || k, 'N3342-' || k from generate_series(47, 54) k;
+create function pg_temp.oe2(k int, n int, typ text, at_ts timestamptz, p_pending boolean default false) returns void language plpgsql as $$
+begin
+  insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered)
+  values (pg_temp.so(8000 + (k - 40) * 10 + n), pg_temp.g(500 + k), pg_temp.u(61), pg_temp.d(30), 'DS', typ, at_ts, case when typ = 'end' then 12 end);
+  if p_pending then
+    insert into public.duty_extensions (guard_id, submitted_by, detachment_id, soundoff_id, work_date, prescribed_hours, actual_hours, extension_hours, review_status)
+    values (pg_temp.g(500 + k), pg_temp.u(61), pg_temp.d(30), pg_temp.so(8000 + (k - 40) * 10 + n),
+            (select (submitted_at at time zone 'Asia/Manila')::date from public.guard_soundoffs where id = pg_temp.so(8000 + (k - 40) * 10 + n)), 8, 12, 4, 'pending');
+  end if;
+end $$;
+-- guards 547 / 548: S 10 Jun 08:00, E0 10 Jun 16:00 (closes S), X 11 Jun 08:00, L 11 Jun 16:00 pending
+select pg_temp.oe2(k, 0, 'start', '2026-06-10 08:00+08') from generate_series(47, 48) k;
+select pg_temp.oe2(k, 3, 'end', '2026-06-10 16:00+08') from generate_series(47, 48) k;
+select pg_temp.oe2(k, 1, 'end', '2026-06-11 08:00+08') from generate_series(47, 48) k;
+select pg_temp.oe2(k, 2, 'end', '2026-06-11 16:00+08', true) from generate_series(47, 48) k;
+-- guards 549 / 550: open Start S0 8 h before X, a second Start at X's own instant, X End, L End 8 h later (pending)
+select pg_temp.oe2(k, 0, 'start', '2026-06-10 00:00+08') from generate_series(49, 50) k;
+select pg_temp.oe2(k, 3, 'start', '2026-06-10 08:00+08') from generate_series(49, 50) k;
+select pg_temp.oe2(k, 1, 'end', '2026-06-10 08:00+08') from generate_series(49, 50) k;
+select pg_temp.oe2(k, 2, 'end', '2026-06-10 16:00+08', true) from generate_series(49, 50) k;
+-- guards 551 / 552: open Start S, X End and a second End X2 at X's own instant (X2 closes S either way), L End 8 h later (pending)
+select pg_temp.oe2(k, 0, 'start', '2026-06-10 00:00+08') from generate_series(51, 52) k;
+select pg_temp.oe2(k, 1, 'end', '2026-06-10 08:00+08') from generate_series(51, 52) k;
+select pg_temp.oe2(k, 3, 'end', '2026-06-10 08:00+08') from generate_series(51, 52) k;
+select pg_temp.oe2(k, 2, 'end', '2026-06-10 16:00+08', true) from generate_series(51, 52) k;
+-- guards 553 / 554: Start S and End E0 at the SAME instant (E0 does not close S), X End 8 h later, L End 8 h after that (pending): X still shields L from S
+select pg_temp.oe2(k, 0, 'start', '2026-06-10 00:00+08') from generate_series(53, 54) k;
+select pg_temp.oe2(k, 3, 'end', '2026-06-10 00:00+08') from generate_series(53, 54) k;
+select pg_temp.oe2(k, 1, 'end', '2026-06-10 08:00+08') from generate_series(53, 54) k;
+select pg_temp.oe2(k, 2, 'end', '2026-06-10 16:00+08', true) from generate_series(53, 54) k;
+-- FAILS IF every earlier Start is treated as open: real guards all have earlier Start / End pairs, and the orphan rule would never apply to them
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8071), 'admin', '[]'::jsonb, '{}'), 'ok', 'allow (#180): staff deleting an End whose earlier Start is already closed by another End is not blocked by a pending report on the End after it');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(8081), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (#180): ... and the same for retyping that End to a day-off');
+-- FAILS IF a Start at the End's own instant is read as re-anchored by the End (soundoff_work_date compares strictly: that Start anchors the later End either way)
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8091), 'admin', '[]'::jsonb, '{}'), 'ok', 'allow (#180): staff deleting an End tied with a Start at its own instant is not blocked by a pending report on the End after it');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(8101), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (#180): ... and the same for retyping it to a day-off');
+-- FAILS IF a second End at the removed End's own instant stops counting as closing the earlier Start (a strict instead of an inclusive comparison)
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8111), 'admin', '[]'::jsonb, '{}'), 'ok', 'allow (#180): staff deleting an End while another End at its own instant still closes the earlier Start is not blocked by a pending report on the End after it');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(8121), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'ok', 'allow (#180): ... and the same for retyping it to a day-off');
+-- FAILS IF an End at the SAME instant as the earlier Start is read as closing it (the End must be strictly later): X removed would leave L closing S, so the pending report decides first
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8131), 'admin', '[]'::jsonb, '{}'), 'end_report_pending', 'deny (#180): staff deleting an End whose earlier Start only has an End at the very same instant is still refused while the End after it has a PENDING report');
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(8141), 'admin', '{"type":"day_off","edit_reason_code":"incorrect_soundoff_data"}'), 'end_report_pending', 'deny (#180): ... and the same for retyping it to a day-off');
 
 -- ---- trash ------------------------------------------------------------------------------------------------------------------------------
 -- FAILS IF a guard can still delete (and refile) their own End, which would restart the 30 minutes and dodge the lock

@@ -165,9 +165,9 @@ describe('ExamFlow unanswered check and failed result', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Question 2, not answered' })) // jump to the last question
     fireEvent.click(await screen.findByRole('button', { name: 'Submit exam' }))
 
-    const dlg = await screen.findByRole('alertdialog')
-    expect(dlg.textContent).toContain('Submit with unanswered questions?')
-    expect(dlg.textContent).toContain('1 question is not answered (question 2)')
+    // The dialog is lazy: a "Loading…" shell shows first, so wait for its real content.
+    expect(await screen.findByText('Submit with unanswered questions?')).toBeTruthy()
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('1 question is not answered (question 2)')
     expect(h.submitExamAttempt).not.toHaveBeenCalled()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Submit anyway' }))

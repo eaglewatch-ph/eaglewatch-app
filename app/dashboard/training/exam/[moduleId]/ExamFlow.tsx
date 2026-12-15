@@ -1,13 +1,17 @@
 'use client'
 import { useState, useRef, useEffect, useCallback, useTransition } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   Volume2, Lightbulb, Clock, Eye, Check, X, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
+import { PageHeading } from '@/components/ui/page-heading'
+import { StatusChip } from '@/components/ui/status-chip'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { ModuleNav } from '../../ModuleNav'
-import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS, TAP_ICON_ALWAYS } from '@/lib/ui/tap-target'
 import { startExamAttempt, submitExamAttempt, getExamReview } from '../actions'
 import type { ExamIntro, ExamDrawResult, ExamSubmitResult, ExamReviewResult } from '@/types/training'
 import { readStorageJson, writeStorageJson, removeStorage } from '@/lib/safe-storage'
@@ -52,6 +56,8 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
   const [result, setResult] = useState<ExamSubmitResult | null>(null)
   const [review, setReview] = useState<ExamReviewResult | null>(null)
   const [remaining, setRemaining] = useState<number | null>(null)
+  // The "Submit with unanswered questions?" confirm. Only a manual Submit opens it: the countdown's auto-submit never does.
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const startedRef = useRef<number>(0)
   const submittedRef = useRef(false)
 
@@ -200,55 +206,52 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
       <div className="space-y-5">
         <ModuleNav toc={intro.toc} currentTitle="Module exam" as={previewAs} />
         {readOnly && (
-          <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
+          <div className="flex items-center gap-2 rounded-xl border border-warning-border bg-warning-surface px-4 py-2.5 text-sm text-warning-fg">
             <Eye className="size-4 shrink-0" aria-hidden="true" />
             <span><span className="font-semibold">Preview — read only.</span> Starting an exam is disabled.</span>
           </div>
         )}
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-400">Exam</p>
-          <h1 className="text-xl font-semibold text-slate-900">{intro.moduleTitle}</h1>
-        </div>
-        <div className="rounded-2xl border bg-white p-5 space-y-3 text-sm text-slate-700">
+        <PageHeading title={intro.moduleTitle} caption="Exam" />
+        <div className="rounded-2xl border bg-card p-5 space-y-3 text-sm text-foreground">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5">
-            <div className="flex items-baseline justify-between border-b border-slate-100 pb-2">
-              <dt className="text-slate-500">Questions</dt>
-              <dd className="font-semibold tabular-nums text-slate-900">{intro.drawCount}</dd>
+            <div className="flex items-baseline justify-between border-b pb-2">
+              <dt className="text-muted-foreground">Questions</dt>
+              <dd className="font-semibold tabular-nums text-foreground">{intro.drawCount}</dd>
             </div>
-            <div className="flex items-baseline justify-between border-b border-slate-100 pb-2">
-              <dt className="text-slate-500">Pass score</dt>
-              <dd className="font-semibold tabular-nums text-slate-900">{intro.passPct}%</dd>
+            <div className="flex items-baseline justify-between border-b pb-2">
+              <dt className="text-muted-foreground">Pass score</dt>
+              <dd className="font-semibold tabular-nums text-foreground">{intro.passPct}%</dd>
             </div>
             <div className="flex items-baseline justify-between">
-              <dt className="text-slate-500">Time limit</dt>
-              <dd className="font-semibold tabular-nums text-slate-900">{intro.timeLimitSeconds ? fmtClock(intro.timeLimitSeconds) : 'None'}</dd>
+              <dt className="text-muted-foreground">Time limit</dt>
+              <dd className="font-semibold tabular-nums text-foreground">{intro.timeLimitSeconds ? fmtClock(intro.timeLimitSeconds) : 'None'}</dd>
             </div>
             {intro.preview && (
               <div className="flex items-baseline justify-between">
-                <dt className="text-slate-500">Bank size</dt>
-                <dd className="font-semibold tabular-nums text-slate-900">{intro.questionBankSize}</dd>
+                <dt className="text-muted-foreground">Bank size</dt>
+                <dd className="font-semibold tabular-nums text-foreground">{intro.questionBankSize}</dd>
               </div>
             )}
           </dl>
           {intro.passed
-            ? <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 font-medium text-emerald-700"><CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />Passed{intro.bestScorePct != null ? ` · best ${intro.bestScorePct}%` : ''}. You may retake to improve.</p>
+            ? <p className="flex items-center gap-2 rounded-lg bg-success-bg px-3 py-2 font-medium text-success-fg"><CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />Passed{intro.bestScorePct != null ? ` · best ${intro.bestScorePct}%` : ''}. You may retake to improve.</p>
             : !intro.lessonsComplete
-              ? <p className="rounded-lg bg-amber-50 px-3 py-2 font-medium text-amber-700">Finish all lessons in this module to unlock the exam.</p>
+              ? <p className="rounded-lg bg-warning-bg px-3 py-2 font-medium text-warning-fg">Finish all lessons in this module to unlock the exam.</p>
               : intro.bestScorePct != null
-                ? <p className="rounded-lg bg-slate-50 px-3 py-2 text-slate-600">Last best: {intro.bestScorePct}%. Almost there — try again.</p>
+                ? <p className="rounded-lg bg-muted px-3 py-2 text-muted-foreground">Last best: {intro.bestScorePct}%. Almost there — try again.</p>
                 : null}
         </div>
 
         {intro.attempts.length > 0 && (
-          <div className="rounded-2xl border bg-white p-4">
-            <h2 className="mb-2 text-sm font-semibold text-slate-700">Your attempts</h2>
-            <ul className="divide-y divide-slate-100 text-sm">
+          <div className="rounded-2xl border bg-card p-4">
+            <h2 className="mb-2 text-sm font-semibold text-foreground">Your attempts</h2>
+            <ul className="divide-y text-sm">
               {intro.attempts.map((a, i) => (
-                <li key={a.id} className="flex items-center justify-between py-1.5">
-                  <span className="text-slate-500">Attempt {intro.attempts.length - i}</span>
-                  <span className={`flex items-center gap-1.5 tabular-nums font-medium ${a.passed ? 'text-emerald-700' : 'text-slate-600'}`}>
-                    {a.passed && <Check className="size-3.5" aria-hidden="true" />}
-                    {a.scorePct ?? '—'}%{a.passed ? ' · Passed' : ''}
+                <li key={a.id} className="flex items-center justify-between gap-2 py-1.5">
+                  <span className="text-muted-foreground">Attempt {intro.attempts.length - i}</span>
+                  <span className="flex items-center gap-2 tabular-nums font-medium text-foreground">
+                    {a.scorePct ?? '—'}%
+                    <StatusChip tone={a.passed ? 'success' : 'neutral'}>{a.passed ? 'Passed' : 'Not passed'}</StatusChip>
                   </span>
                 </li>
               ))}
@@ -256,8 +259,8 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
           </div>
         )}
 
-        {err && <p className="text-sm text-red-600" role="alert">{err}</p>}
-        <div className="flex flex-wrap gap-3">
+        {err && <p className="text-sm text-danger-fg" role="alert">{err}</p>}
+        <div className="flex flex-wrap gap-2">
           <Button className="min-h-[44px]" onClick={beginExam}
                   disabled={readOnly || pending || !intro.lessonsComplete}>
             {readOnly ? 'Read-only preview' : pending ? 'Starting…' : intro.passed ? 'Retake exam' : 'Start exam'}
@@ -268,7 +271,7 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
             </Button>
           )}
           <a href={`/dashboard/training${examLink}`}
-             className="inline-flex min-h-[44px] items-center rounded-lg border px-5 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50">
+             className="inline-flex min-h-[44px] items-center rounded-lg border px-5 py-2 text-sm font-medium text-foreground hover:bg-muted">
             Back to training
           </a>
         </div>
@@ -281,28 +284,49 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
     const q = draw.questions[idx]
     const total = draw.questions.length
     const answeredCount = draw.questions.filter((qq) => answers[qq.id]).length
+    const blanks = draw.questions.flatMap((qq, i) => (answers[qq.id] ? [] : [i + 1]))
     const isLast = idx === total - 1
     const hintShown = Boolean(hintsShown[q.id])
     // Past 0:00 the answers are fixed: Submit (the retry) shows on every question and the inputs lock.
     const expired = remaining != null && remaining <= 0
+    // A manual Submit with blanks asks first. The expired retry and the countdown's auto-submit call doSubmit directly.
+    const requestSubmit = () => { if (blanks.length > 0) setConfirmOpen(true); else doSubmit() }
+    const blankText = blanks.length === 1
+      ? `1 question is not answered (question ${blanks[0]}).`
+      : `${blanks.length} questions are not answered (questions ${blanks.join(', ')}).`
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between text-sm">
-          <span className="font-medium text-slate-600 tabular-nums">Question {idx + 1} of {total}</span>
+          <span className="font-medium text-muted-foreground tabular-nums">Question {idx + 1} of {total}</span>
           {remaining != null && (
-            <span className={`inline-flex items-center gap-1 tabular-nums font-semibold ${remaining <= 30 ? 'text-red-600' : 'text-slate-500'}`} aria-live="polite">
+            <span className={`inline-flex items-center gap-1 tabular-nums font-semibold ${remaining <= 30 ? 'text-danger-fg' : 'text-muted-foreground'}`} aria-live="polite">
               <Clock className="size-4" aria-hidden="true" /> {fmtClock(remaining)}
             </span>
           )}
         </div>
-        <Progress value={total ? (answeredCount / total) * 100 : 0} indicatorClassName="bg-indigo-600"
+        {remaining != null && remaining > 0 && remaining < 60 && (
+          <p role="status" className="text-sm font-medium text-warning-fg">Less than a minute left. The exam submits itself at 0:00.</p>
+        )}
+        <Progress value={total ? (answeredCount / total) * 100 : 0}
                   aria-label={`${answeredCount} of ${total} answered`} />
+        <nav aria-label="Questions" className="flex flex-wrap gap-2">
+          {draw.questions.map((qq, i) => (
+            <button key={qq.id} type="button" onClick={() => setIdx(i)}
+                    aria-label={`Question ${i + 1}, ${answers[qq.id] ? 'answered' : 'not answered'}`}
+                    aria-current={i === idx ? 'step' : undefined}
+                    className={`inline-flex items-center justify-center rounded-lg border text-sm font-medium tabular-nums ${TAP_ICON_ALWAYS} ${
+                      answers[qq.id] ? 'border-primary bg-primary text-primary-foreground' : 'bg-card text-foreground hover:bg-muted'
+                    } ${i === idx ? 'ring-2 ring-primary ring-offset-2' : ''}`}>
+              {i + 1}
+            </button>
+          ))}
+        </nav>
 
-        <div key={q.id} className="exam-fade-in rounded-2xl border bg-white p-4 space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <p className="text-base font-medium leading-relaxed text-slate-900">{q.stem}</p>
+        <div key={q.id} className="exam-fade-in rounded-2xl border bg-card p-4 space-y-4">
+          <div className="flex flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-3">
+            <p className="min-w-0 break-words text-base font-medium leading-relaxed text-foreground">{q.stem}</p>
             <button type="button" onClick={() => speakStem(q.stem, q.language)}
-                    className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50 ${TAP_ALWAYS}`}
+                    className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium text-foreground hover:bg-muted ${TAP_ALWAYS}`}
                     aria-label="Read question aloud">
               <Volume2 className="size-4" aria-hidden="true" /> Listen
             </button>
@@ -313,23 +337,23 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
               const selected = answers[q.id] === opt.key
               return (
                 <label key={opt.key}
-                       className={`flex ${TAP_ALWAYS} cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm transition-colors ${selected ? 'border-indigo-600 bg-indigo-50' : 'border-slate-200 bg-white hover:border-indigo-300'}`}>
+                       className={`flex ${TAP_ALWAYS} cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm transition-colors ${selected ? 'border-primary bg-info-bg' : 'bg-card hover:bg-muted'}`}>
                   {/* tap-ok: the radio dot itself must stay a small size-4 circle —
                       the wrapping <label> above carries TAP_ALWAYS and is the real
                       44px answer-option row a thumb lands on. */}
-                  <input type="radio" name={`q-${q.id}`} className="size-4 accent-indigo-600" checked={selected} disabled={expired}
+                  <input type="radio" name={`q-${q.id}`} className="size-4 accent-primary" checked={selected} disabled={expired}
                          onChange={() => choose(q.id, opt.key)} />
-                  <span className="text-slate-800">{opt.text}</span>
+                  <span className="text-foreground">{opt.text}</span>
                 </label>
               )
             })}
           </fieldset>
 
           {q.hint && (
-            <div className="border-t border-slate-100 pt-3">
+            <div className="border-t pt-3">
               <button type="button" onClick={() => setHintsShown((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
                       aria-expanded={hintShown} aria-controls={`hint-${q.id}`}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-indigo-700 hover:text-indigo-900">
+                      className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-link hover:underline">
                 <Lightbulb className="size-4" aria-hidden="true" />
                 {hintShown ? 'Hide hint' : 'Show hint'}
                 <ChevronDown className={`size-4 transition-transform duration-200 motion-reduce:transition-none ${hintShown ? 'rotate-180' : ''}`} aria-hidden="true" />
@@ -337,7 +361,7 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
               <div id={`hint-${q.id}`} aria-hidden={!hintShown}
                    className={`grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none ${hintShown ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
                 <div className="overflow-hidden">
-                  <p className="mt-2 flex gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
+                  <p className="mt-2 flex gap-2 rounded-lg bg-info-bg px-3 py-2 text-sm text-info-fg">
                     <Lightbulb className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                     <span>{q.hint}</span>
                   </p>
@@ -347,20 +371,29 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
           )}
         </div>
 
-        {err && <p className="text-sm text-red-600" role="alert">{err}</p>}
-        <div className="flex items-center justify-between gap-3">
+        {err && <p className="text-sm text-danger-fg" role="alert">{err}</p>}
+        <div className="flex items-center justify-between gap-2">
           <Button variant="outline" className="min-h-[44px]" onClick={() => setIdx((i) => Math.max(0, i - 1))} disabled={idx === 0}>
             <ArrowLeft className="size-4" aria-hidden="true" /> Back
           </Button>
           {isLast || expired
-            ? <Button className="min-h-[44px]" onClick={doSubmit} disabled={pending}>
+            ? <Button className="min-h-[44px]" onClick={expired ? doSubmit : requestSubmit} disabled={pending}>
                 {pending ? 'Submitting…' : 'Submit exam'}
               </Button>
             : <Button className="min-h-[44px]" onClick={() => setIdx((i) => Math.min(total - 1, i + 1))}>
                 Next <ArrowRight className="size-4" aria-hidden="true" />
               </Button>}
         </div>
-        <p className="text-center text-xs text-slate-400">{answeredCount} of {total} answered · unanswered count as wrong</p>
+        <p className="text-center text-sm text-muted-foreground">{answeredCount} of {total} answered · unanswered count as wrong</p>
+        <ConfirmActionDialog
+          open={confirmOpen && !expired}
+          onOpenChange={setConfirmOpen}
+          title="Submit with unanswered questions?"
+          description={`${blankText} Unanswered questions count as wrong.`}
+          confirmLabel="Submit anyway"
+          cancelLabel="Keep answering"
+          onConfirm={() => { setConfirmOpen(false); doSubmit() }}
+        />
       </div>
     )
   }
@@ -370,26 +403,40 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
     const canReview = result.passed
       ? result.showAnswersPolicy !== 'never'
       : result.showAnswersPolicy === 'always'
+    // Try again reruns the intro's start; not offered in preview or while lessons are unfinished (the intro disables it then too).
+    const canRetry = !result.passed && !readOnly && intro.lessonsComplete
+    const firstLesson = intro.toc.steps.find((st) => st.type !== 'exam')
     return (
       <div className="space-y-5 text-center">
-        <div className={`rounded-2xl border p-6 ${result.passed ? 'border-orange-200 bg-orange-50' : 'border-slate-200 bg-white'}`}>
-          {result.passed && <CheckCircle2 className="mx-auto mb-2 size-10 text-orange-500" aria-hidden="true" />}
-          <p className={`text-5xl font-bold tabular-nums ${result.passed ? 'text-orange-600' : 'text-slate-700'}`}>{result.scorePct}%</p>
-          <p className="mt-2 text-lg font-semibold text-slate-900">{result.passed ? 'Passed!' : 'Almost there'}</p>
-          <p className="mt-1 text-sm text-slate-600">
+        <div className={`rounded-2xl border p-6 ${result.passed ? 'bg-success-bg' : 'bg-card'}`}>
+          {result.passed && <CheckCircle2 className="mx-auto mb-2 size-10 text-success-fg" aria-hidden="true" />}
+          <p className={`text-5xl font-bold tabular-nums ${result.passed ? 'text-success-fg' : 'text-foreground'}`}>{result.scorePct}%</p>
+          <p className="mt-2 text-lg font-semibold text-foreground">{result.passed ? 'Passed!' : 'Almost there'}</p>
+          <p className="mt-1 text-sm text-muted-foreground">
             {result.correct} of {result.total} correct
             {!result.passed && ` · attempt ${result.attemptNumber}`}
           </p>
           {!result.passed && (
-            <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+            <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
               Review the module lessons, then try again. You&apos;ve got this.
             </p>
           )}
         </div>
-        {err && <p className="text-sm text-red-600" role="alert">{err}</p>}
-        <div className="flex flex-wrap justify-center gap-3">
+        {err && <p className="text-sm text-danger-fg" role="alert">{err}</p>}
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-center">
+          {canRetry && (
+            <Button className="min-h-[44px]" onClick={beginExam} disabled={pending}>
+              {pending ? 'Starting…' : 'Try again'}
+            </Button>
+          )}
+          {!result.passed && firstLesson && (
+            <Link href={firstLesson.href}
+                  className={`inline-flex items-center justify-center rounded-lg border px-5 py-2 text-sm font-medium text-foreground hover:bg-muted ${TAP_ALWAYS}`}>
+              Review lessons
+            </Link>
+          )}
           {canReview && (
-            <Button className="min-h-[44px]" onClick={() => openReview()} disabled={pending}>
+            <Button variant={result.passed ? 'default' : 'outline'} className="min-h-[44px]" onClick={() => openReview()} disabled={pending}>
               {pending ? 'Loading…' : 'Review answers'}
             </Button>
           )}
@@ -406,7 +453,7 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
     if (!review.allowed) {
       return (
         <div className="space-y-4">
-          <p className="rounded-xl border bg-white p-4 text-sm text-slate-600">
+          <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
             {review.reason === 'never'
               ? 'Answer review is turned off for this exam.'
               : 'Answers unlock after you pass. Review the lessons and try again.'}
@@ -418,18 +465,18 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
     return (
       <div className="space-y-4">
         <ModuleNav toc={intro.toc} currentTitle="Module exam" as={previewAs} />
-        <h1 className="text-lg font-semibold text-slate-900">Answer review · {review.scorePct}%</h1>
+        <h1 className="text-lg font-semibold text-foreground">Answer review · {review.scorePct}%</h1>
         <ol className="space-y-3">
           {review.items.map((it, i) => (
-            <li key={it.id} className="rounded-2xl border bg-white p-4 space-y-2">
-              <p className="text-sm font-medium text-slate-900">{i + 1}. {it.stem}</p>
+            <li key={it.id} className="rounded-2xl border bg-card p-4 space-y-2">
+              <p className="text-sm font-medium text-foreground">{i + 1}. {it.stem}</p>
               <ul className="space-y-1 text-sm">
                 {it.options.map((opt) => {
                   const isCorrect = opt.key === it.correctKey
                   const isChosen = opt.key === it.chosenKey
                   return (
                     <li key={opt.key}
-                        className={`flex items-center gap-2 rounded-lg px-3 py-2 ${isCorrect ? 'bg-emerald-50 text-emerald-800' : isChosen ? 'bg-red-50 text-red-700' : 'text-slate-600'}`}>
+                        className={`flex items-center gap-2 rounded-lg px-3 py-2 ${isCorrect ? 'bg-success-bg text-success-fg' : isChosen ? 'bg-danger-bg text-danger-fg' : 'text-muted-foreground'}`}>
                       {isCorrect
                         ? <Check className="size-4 shrink-0" aria-hidden="true" />
                         : isChosen
@@ -442,7 +489,7 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
                 })}
               </ul>
               {it.explanation && (
-                <p className="whitespace-pre-line rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-900"><span className="font-medium">Why: </span>{it.explanation}</p>
+                <p className="whitespace-pre-line rounded-lg bg-info-bg px-3 py-2 text-sm text-info-fg"><span className="font-medium">Why: </span>{it.explanation}</p>
               )}
             </li>
           ))}

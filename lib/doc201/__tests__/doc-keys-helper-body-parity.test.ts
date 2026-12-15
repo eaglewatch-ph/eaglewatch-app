@@ -154,7 +154,7 @@ describe('20270227090000: the eight functions read the key list from doc201_doc_
 describe('no latest function body spells the seven keys by hand', () => {
   it('after every migration, only doc201_doc_keys() holds the list', () => {
     // Catches: a migration sorted after 20270227090000 that re-creates one of these functions from an older body with the old IN list (e.g. an open PR
-    // written before this one): it would merge green and silently drop training_sbr from that report.
+    // written before this one): it would merge green and silently drop the next key added to the helper from that report.
     expect(handSpelled(ALL)).toEqual([])
   })
 

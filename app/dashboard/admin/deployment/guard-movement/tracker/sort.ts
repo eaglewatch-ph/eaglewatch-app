@@ -12,6 +12,7 @@
 
 import type { Row } from '../GuardMovementSection'
 import type { SortState } from '@/lib/movements/sort-state'
+import type { MobileSortOption } from '@/components/tables/MobileSortSelect'
 
 type SortKind = 'text' | 'date'
 
@@ -22,6 +23,12 @@ const SORT_KEYS: Record<string, { kind: SortKind; get: (r: Row) => string | null
   start_date: { kind: 'date', get: (r) => r.effective_date || r.out_since || null },
   end_date:   { kind: 'date', get: (r) => r.expected_return },
 }
+
+/** The phone's Sort list: the same columns the table headers sort (the cards have no headers). Keys are the SORT_KEYS above. */
+export const TRACKER_SORT_OPTIONS: MobileSortOption[] = [
+  { key: 'movement', label: 'Movement', kind: 'text' }, { key: 'name', label: 'Guard', kind: 'text' },
+  { key: 'detachment', label: 'Detachment', kind: 'text' }, { key: 'start_date', label: 'Date', kind: 'date' },
+]
 
 // Compare two raw cell values for a column kind, honouring direction. Missing
 // values always sort to the end (NOT flipped by `dir`) so a single null-date

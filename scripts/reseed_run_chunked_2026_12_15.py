@@ -256,7 +256,7 @@ def main() -> int:
     # http_get_all with a unique order: a short or reordered read would miss a holder and merge two employees' codes.
     employees = r.http_get_all(url, key, "employees?select=id,full_name,is_placeholder,guard_code,previous_guard_codes&order=id")
     code_owner: dict = {}
-    current_codes = {str(e["guard_code"]) for e in employees if e.get("guard_code")}
+    current_codes = {str(e["guard_code"]): e.get("id") for e in employees if e.get("guard_code")}
     for e in employees:
         for c in [e.get("guard_code"), *(e.get("previous_guard_codes") or [])]:
             if c and e.get("id") is not None:

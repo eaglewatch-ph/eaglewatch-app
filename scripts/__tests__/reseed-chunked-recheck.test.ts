@@ -291,6 +291,30 @@ describe('a same-name group whose codes belong to two different employees is not
     expect(r.out).toContain('held_back=1')
   })
 
+  // bug caught: a prev_code that is a current code only proves SOME match; the RPC sends the row to THAT employee. Here 20002 (B's old code) lists
+  // A's current code as a previous code, so it would land on A beside A's own row 10001 and B would get nothing
+  it('holds back a row whose prev_code points at ANOTHER employee than the one that held its own code', () => {
+    const r = run([same('10001'), same('20002', ['10001'])], [[]], false, 10, [
+      { id: 'e1', full_name: TAVOLO, guard_code: '10001' },
+      { id: 'e2', full_name: TAVOLO, guard_code: '30003', previous_guard_codes: ['20002'] },
+    ], [], false, 0, [], [], true)
+    expect(r.calls.rpc).toEqual([['10001']])
+    expect(r.out).toContain("HELD BACK (would match by name only, not sent): 20002 'Tavolo, Quenti V.'")
+  })
+
+  // bug caught: with every coded row of a kept-apart group held back, a CODELESS row of the same name survived and the RPC's name fallback wrote it
+  // onto the oldest namesake
+  it('also holds back a codeless row of the same name when the group is kept apart', () => {
+    const codeless = { guard_code: null, name: TAVOLO, status: 'on_duty', birth_date: null, prev_codes: [] as string[] }
+    const r = run([same('20002'), same('40004'), codeless], [[]], false, 10, [
+      { id: 'e1', full_name: TAVOLO, guard_code: '50005', previous_guard_codes: ['40004'] },
+      { id: 'e2', full_name: TAVOLO, guard_code: '30003', previous_guard_codes: ['20002'] },
+    ], [], false, 0, [], [], true)
+    expect(r.calls.rpc).toEqual([])
+    expect(r.out).toContain('HELD BACK (would match by name only, not sent): — ')
+    expect(r.out).toContain('held_back=3')
+  })
+
   // control: a prev_code that is a current code lets the RPC match by code, so that row stands
   it('keeps a row whose own code is an old code but whose prev_code is a current code (matchable by code)', () => {
     const r = run([same('10001'), same('20002', ['30003'])], [[]], false, 10, [

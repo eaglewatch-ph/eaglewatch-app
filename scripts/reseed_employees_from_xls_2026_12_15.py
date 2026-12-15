@@ -492,11 +492,14 @@ def dedupe(rows, code_owner=None, current_codes=None):
     keeps the plain merge. A group where at most one employee holds any code (old code held, new code unheld)
     is a reapplication and merges as before.
 
-    `current_codes` is the set of every employee's CURRENT guard_code. The RPC matches a row by its own code, then
-    by a prev_code, only against CURRENT codes (never previous_guard_codes), and otherwise falls back to the oldest
-    same-name employee. So in a kept-apart group a row whose own code is nobody's current code and none of whose
-    prev_codes is one would land on the wrong namesake by name: it is HELD BACK (dropped from the survivors) and
-    listed in the group's `held_back` ({code, name}). Rows the RPC can match by code stay. `None` holds nothing back.
+    `current_codes` maps every employee's CURRENT guard_code -> that employee's id. The RPC resolves a row in this
+    order, against CURRENT codes only (never previous_guard_codes): its own code is an employee's current code ->
+    that employee; else a prev_code is a current code -> the holder of the highest such code (ORDER BY guard_code
+    DESC); else the oldest same-name employee (the name fallback, no safe target). In a kept-apart group a row is
+    HELD BACK (dropped from the survivors, listed in the group's `held_back` as {code, name}) unless (a) it has a
+    code target, (b) that target is one of the employees that hold the row's own code (code_owner), and (c) no
+    other row of the group has the same target (rows sharing a target are all held back). A CODELESS row of the
+    group is always held back (code "—"): it can only match by name. `None` holds nothing back.
     """
     by_code = defaultdict(list)
     for r in rows:
@@ -531,10 +534,23 @@ def dedupe(rows, code_owner=None, current_codes=None):
                 if len(owners) > 1:
                     held = []
                     if current_codes is not None:
+                        targets = {}
                         for r in group:
-                            if r["guard_code"] and r["guard_code"] not in current_codes \
-                                    and not any(pc in current_codes for pc in r["prev_codes"]):
-                                held.append({"code": r["guard_code"], "name": r["name"]})
+                            own = r["guard_code"]
+                            if not own:
+                                continue
+                            if own in current_codes:
+                                tgt = current_codes[own]
+                            else:
+                                hit = [pc for pc in r["prev_codes"] if pc in current_codes]
+                                tgt = current_codes[max(hit)] if hit else None
+                            o = code_owner.get(own)
+                            o = set(o) if isinstance(o, (set, frozenset)) else ({o} if o is not None else set())
+                            targets[id(r)] = tgt if tgt is not None and tgt in o else None
+                        shared = Counter(t for t in targets.values() if t is not None)
+                        for r in group:
+                            if not r["guard_code"] or targets[id(r)] is None or shared[targets[id(r)]] > 1:
+                                held.append({"code": r["guard_code"] or "—", "name": r["name"]})
                                 drop_ids.add(id(r))
                     kept_namesakes.append({"name": group[0]["name"], "codes": list(dict.fromkeys(codes)),
                                            "employees": len(owners), "held_back": held})

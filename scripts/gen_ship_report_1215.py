@@ -80,7 +80,7 @@ if _drift:
     print("REFUSED: detachment resolution differs from the apply, so this report would no longer describe it "
           "(" + "; ".join(_drift) + "). Regenerate only against the apply-time detachments.", file=sys.stderr)
     sys.exit(2)
-rows, skipped_same_code, merged_same_name = m.dedupe(raw_rows)
+rows, skipped_same_code, merged_same_name, _kept_namesakes = m.dedupe(raw_rows)  # no DB read here: reproduces the dedup the apply ran
 # Same note as prior rounds: this local re-run drops the codeless shadow row but
 # KEEPS the codeless-unmatched row (that guard lives in the chunked runner and
 # needs DB names), so the survivor count here is 1 higher than the count

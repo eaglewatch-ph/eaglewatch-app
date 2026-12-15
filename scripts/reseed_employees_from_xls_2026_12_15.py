@@ -28,7 +28,9 @@ Matching cascade (server-side, in _reseed_employees_run):
 
 Within-xls dedup (here, before staging), identical to v1:
     - same guard_code -> 2+ distinct names  : skip entirely (data-quality issue)
-    - same name -> 2+ distinct codes        : keep highest code, absorb rest into prev_codes
+    - same name -> 2+ distinct codes        : keep highest code, absorb rest into prev_codes (a reapplication) --
+                                              UNLESS the DB shows those codes held by 2+ DIFFERENT employees (namesakes):
+                                              then no merge, every row stands and the group is reported (kept_namesakes)
     - guard_code 'Unknown'                   : code=NULL, rely on name match
 
 Run:
@@ -478,7 +480,17 @@ def load_rows(resolver: DetachmentResolver):
 # --------------------------------------------------------------------------
 
 
-def dedupe(rows):
+def dedupe(rows, code_owner=None):
+    """Within-sheet dedup. Returns (survivors, skipped_same_code, merged_same_name, kept_namesakes).
+
+    `code_owner` maps a guard code -> the employee id(s) (one id, or a set of ids) that hold it today (their
+    current guard_code or one of their previous_guard_codes). A same-name group whose codes belong to 2+ DIFFERENT
+    employees is namesakes, not a reapplicant: it is NOT merged (merging would drop one employee's update and
+    union its code into the other's previous_guard_codes), every row stays so each direct-matches its own
+    employee, and the group is returned in kept_namesakes. `None` (no DB read, e.g. this module's own dry run)
+    keeps the plain merge. A group where at most one employee holds any code (old code held, new code unheld)
+    is a reapplication and merges as before.
+    """
     by_code = defaultdict(list)
     for r in rows:
         if r["guard_code"]:
@@ -498,10 +510,20 @@ def dedupe(rows):
         if r["name"]:
             by_name[r["name"].lower().strip()].append(r)
     merged_same_name = []
+    kept_namesakes = []
     drop_ids = set()
     for name, group in by_name.items():
         codes = [r["guard_code"] for r in group if r["guard_code"]]
         if len(codes) > 1:
+            if code_owner:
+                owners = set()
+                for c in codes:
+                    o = code_owner.get(c)
+                    if o is not None:
+                        owners |= set(o) if isinstance(o, (set, frozenset)) else {o}
+                if len(owners) > 1:
+                    kept_namesakes.append({"name": group[0]["name"], "codes": list(dict.fromkeys(codes)), "employees": len(owners)})
+                    continue
             def code_key(c):
                 try:
                     return int(c)
@@ -518,7 +540,7 @@ def dedupe(rows):
                 drop_ids.add(id(dropped))
     survivors = [r for r in survivors if id(r) not in drop_ids]
 
-    return survivors, skipped_same_code, merged_same_name
+    return survivors, skipped_same_code, merged_same_name, kept_namesakes
 
 
 # --------------------------------------------------------------------------
@@ -1110,9 +1132,9 @@ def main() -> int:
           f"none/blank={resolver.none_or_blank} "
           f"unmatched={sum(resolver.unmatched.values())} ({len(resolver.unmatched)} distinct names)")
 
-    rows, skipped_same_code, merged_same_name = dedupe(raw_rows)
+    rows, skipped_same_code, merged_same_name, kept_namesakes = dedupe(raw_rows)
     print(f"  after dedup: {len(rows)}  (skipped same-code {len(skipped_same_code)}, "
-          f"merged same-name {len(merged_same_name)})")
+          f"merged same-name {len(merged_same_name)}, kept namesakes {len(kept_namesakes)})")
 
     # A codeless duplicate of a person the sheet also lists under a code would
     # name-match onto that same employee and overwrite their employment dates
@@ -1253,6 +1275,7 @@ def main() -> int:
     report_path = write_report(
         raw_count=len(raw_rows), survivor_count=len(rows),
         skipped_same_code=skipped_same_code, merged_same_name=merged_same_name,
+        kept_namesakes=kept_namesakes,
         resolver=resolver, match=match, changes=changes, trans=trans,
         samples=samples, post=post, applied=bool(result.get("applied")),
         code_supp=code_supp, codeless=codeless,
@@ -1299,7 +1322,7 @@ def render_unconfirmed_moves(moves) -> str:
 </details>"""
 
 
-def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_name,
+def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_name, kept_namesakes=(),
                  resolver: DetachmentResolver, match, changes, trans, samples, post, applied,
                  code_supp=0, codeless=(), markers=None, stale_exits=(),
                  name_code_conflicts=(), app_reassigns=(), unconfirmed_moves=None):
@@ -1369,7 +1392,9 @@ def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_na
     code_rows = "".join(
         f"<tr><td>{_esc(s.get('db_code'))}</td><td>{_esc(s.get('sheet_code'))}</td><td>{_esc(s.get('name'))}</td></tr>"
         for s in samp_code
-    ) or '<tr><td colspan="3" class="muted">None.</td></tr>'
+    ) or ('<tr><td colspan="3" class="muted">Not captured in this report — the count above is from the apply; '
+          'the guard-by-guard list is in the apply log.</td></tr>' if code_supp
+          else '<tr><td colspan="3" class="muted">None.</td></tr>')
 
     stale_exit_rows = "".join(
         f"<tr><td>{_esc(s.get('guard_code'))}</td><td>{_esc(s.get('name'))}</td>"
@@ -1412,6 +1437,11 @@ def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_na
         for m in merged_same_name[:300]
     ) or '<tr><td colspan="3" class="muted">None.</td></tr>'
 
+    namesake_rows = "".join(
+        f"<tr><td>{_esc(k['name'])}</td><td>{_esc(', '.join(k['codes']))}</td><td>{_esc(k['employees'])}</td></tr>"
+        for k in list(kept_namesakes)[:300]
+    ) or '<tr><td colspan="3" class="muted">None.</td></tr>'
+
     codeless_rows = "".join(
         f"<tr><td>{_esc(r.get('name'))}</td><td>{_esc(r.get('status') or '—')}</td>"
         f"<td>{_esc(r.get('date_hired') or '—')}</td></tr>"
@@ -1451,6 +1481,7 @@ Policy: <b>sheet is the master</b> (xls wins per-field; addresses protected) &mi
   {stat("After dedup", survivor_count)}
   {stat("Skipped (same code, diff names)", len(skipped_same_code))}
   {stat("Merged (same name, diff codes)", len(merged_same_name))}
+  {stat("Kept apart (namesakes)", len(kept_namesakes))}
 </div>
 
 <h2>Match cascade</h2>
@@ -1550,6 +1581,11 @@ every other field still imports. <b>Fix at source in Glide</b>, then the next ro
 <h2>Merged: same name, different codes <span class="pill pill-live">reapplied</span></h2>
 <details><summary>{len(merged_same_name)} row(s) — same person under different codes. Highest code kept; lower archived in previous_guard_codes.</summary>
 <table><thead><tr><th>Kept (current)</th><th>Dropped (archived)</th><th>Name</th></tr></thead><tbody>{merged_rows}</tbody></table>
+</details>
+
+<h2>Kept apart: same name, codes held by different employees <span class="pill pill-dry">namesakes</span></h2>
+<details {"open" if kept_namesakes else ""}><summary>{len(kept_namesakes)} name(s) — the database shows their codes held by 2+ different employees, so the rows were NOT merged: each row updates its own employee.</summary>
+<table><thead><tr><th>Name</th><th>Sheet codes</th><th>Employees holding them</th></tr></thead><tbody>{namesake_rows}</tbody></table>
 </details>
 
 <h2>Conventions applied</h2>

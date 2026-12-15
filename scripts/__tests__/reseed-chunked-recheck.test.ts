@@ -30,7 +30,7 @@ const DRIVER = [
   'spec.loader.exec_module(m)',
   'case = json.loads(sys.argv[3])',
   'reads = case["db_reads"]',
-  'calls = {"get": 0, "rpc": [], "det": [], "det_reads": 0, "touch": 0, "sweep": [], "probe": 0}',
+  'calls = {"get": 0, "rpc": [], "prev": [], "det": [], "det_reads": 0, "touch": 0, "sweep": [], "probe": 0}',
   'chunk_results = case.get("chunk_results") or []',
   'def http_get(url, key, path):',
   '    if "offset=0" not in path:',
@@ -44,6 +44,7 @@ const DRIVER = [
   '        calls["probe"] += 1',
   '    else:',
   '        calls["rpc"].append([b["guard_code"] for b in batch])',
+  '        calls["prev"].append([b.get("prev_codes") for b in batch])',
   '        calls["det"].append([b.get("detachment_id") for b in batch])',
   '    res = {"match": {"direct": len(batch)}}',
   '    if not case.get("old_rpc"):',
@@ -70,12 +71,13 @@ const DRIVER = [
   '        calls["det_reads"] += 1',
   '        return dr[min(calls["det_reads"] - 1, len(dr) - 1)]',
   '    # the name preflight read: the rows carry the placeholder flag and the guard code, so the runner (not the stub) decides which employees count',
-  '    return [{"full_name": e["full_name"], "is_placeholder": e.get("is_placeholder", False), "guard_code": e.get("guard_code")} for e in case.get("employees", [])]',
+  '    return [{"id": e.get("id"), "full_name": e["full_name"], "is_placeholder": e.get("is_placeholder", False), "guard_code": e.get("guard_code"), "previous_guard_codes": e.get("previous_guard_codes", [])} for e in case.get("employees", [])]',
   'r.http_get_all = http_get_all',
   'r.DetachmentResolver = lambda dets: types.SimpleNamespace(matched_exact=0, matched_strip=0, matched_alias=0,',
   '    matched_redirect=0, none_or_blank=0, unmatched={})',
   'r.load_rows = lambda resolver: case["rows"]',
-  'r.dedupe = lambda rows: (rows, [], [])',
+  'if not case.get("real_dedupe"):',
+  '    r.dedupe = lambda rows, code_owner=None: (rows, [], [], [])',
   'r.drop_codeless_shadow_rows = lambda rows: []',
   'r.suppress_app_reassigned_detachments = lambda rows, url, key: case.get("app_reassigns", [])',
   'r.suppress_stale_exit_dates = lambda rows, url, key: []',
@@ -93,7 +95,7 @@ const DRIVER = [
 
 type Out = {
   code: number
-  calls: { get: number; rpc: string[][]; det: Array<Array<string | null>>; det_reads: number; touch: number; sweep: Array<[string, string, boolean]>; probe: number }
+  calls: { get: number; rpc: string[][]; prev: string[][][]; det: Array<Array<string | null>>; det_reads: number; touch: number; sweep: Array<[string, string, boolean]>; probe: number }
   out: string
 }
 
@@ -120,17 +122,18 @@ function run(
   dbReads: Array<Array<Record<string, string>>>,
   apply: boolean,
   chunk = 1,
-  employees: Array<{ full_name: string; is_placeholder?: boolean; guard_code?: string }> = [],
+  employees: Array<{ id?: string; full_name: string; is_placeholder?: boolean; guard_code?: string; previous_guard_codes?: string[] }> = [],
   appReassigns: Array<Record<string, string>> = [],
   oldRpc = false,
   expectCode = 0,
   chunkResults: Array<{ licence?: Array<Record<string, string | null>>; kept?: Array<Record<string, string | null>> }> = [],
   detReads: Array<Array<{ id: string }>> = [],
+  realDedupe = false,
 ): Out {
   const sheet = join('/nonexistent', `${EXPORT_DAY}-guards.xlsx`)
   const out = execFileSync(
     PYTHON,
-    ['-c', DRIVER, join(SCRIPTS, runner), SCRIPTS, JSON.stringify({ rows, db_reads: dbReads, apply, chunk, sheet, employees, app_reassigns: appReassigns, old_rpc: oldRpc, chunk_results: chunkResults, det_reads: detReads })],
+    ['-c', DRIVER, join(SCRIPTS, runner), SCRIPTS, JSON.stringify({ rows, db_reads: dbReads, apply, chunk, sheet, employees, app_reassigns: appReassigns, old_rpc: oldRpc, chunk_results: chunkResults, det_reads: detReads, real_dedupe: realDedupe })],
     { encoding: 'utf8' },
   )
   const parsed = JSON.parse(out.trim().split('\n').pop() as string)
@@ -255,6 +258,42 @@ describe('a codeless row is admitted only by a NON-placeholder employee of that 
     const r = run([codeless()], [[]], false, 1, [{ full_name: 'Placeholder, Open', is_placeholder: true, guard_code: 'G-77' }])
     expect(r.calls.rpc).toEqual([['']])
     expect(r.out).not.toContain('SKIPPED')
+  })
+})
+
+// Review round 1 of #218 (R1-B1): the same-name merge needs evidence of ONE person, read from the database before dedupe runs.
+describe('a same-name group whose codes belong to two different employees is not merged (real dedupe, employees read first)', () => {
+  const same = (code: string, prev: string[] = []) => row(code, TAVOLO, prev)
+  // bug caught: two namesakes each holding their own code were merged into one "reapplicant": the lower-code row was dropped (its employee lost
+  // the update) and its code was written into the other employee's previous_guard_codes by the RPC's direct-match branch
+  it('keeps both rows standing with untouched prev_codes, and reports the group', () => {
+    const r = run([same('10001'), same('20002')], [[]], false, 10, [
+      { id: 'e1', full_name: TAVOLO, guard_code: '10001' },
+      { id: 'e2', full_name: TAVOLO, guard_code: '20002' },
+    ], [], false, 0, [], [], true)
+    expect(r.calls.rpc).toEqual([['10001', '20002']])
+    expect(r.calls.prev).toEqual([[[], []]])
+    expect(r.out).toContain('KEPT APART 1 same-name group(s)')
+    expect(r.out).toContain("'Tavolo, Quenti V.' codes=10001,20002 employees=2")
+    expect(r.out).toContain('kept_namesakes=1')
+  })
+
+  it('a code held as a PREVIOUS code by a second employee also counts as that employee\'s', () => {
+    const r = run([same('10001'), same('20002')], [[]], false, 10, [
+      { id: 'e1', full_name: TAVOLO, guard_code: '10001' },
+      { id: 'e2', full_name: TAVOLO, guard_code: '30003', previous_guard_codes: ['20002'] },
+    ], [], false, 0, [], [], true)
+    expect(r.calls.rpc).toEqual([['10001', '20002']])
+  })
+
+  // control: the reapplication path still merges when only ONE employee holds a code (old code held, new code unheld)
+  it('still merges a reapplicant: one employee holds the old code, the new code is unheld', () => {
+    const r = run([same('10001'), same('20002')], [[]], false, 10, [
+      { id: 'e1', full_name: TAVOLO, guard_code: '10001' },
+    ], [], false, 0, [], [], true)
+    expect(r.calls.rpc).toEqual([['20002']])
+    expect(r.calls.prev).toEqual([[['10001']]])
+    expect(r.out).not.toContain('KEPT APART')
   })
 })
 

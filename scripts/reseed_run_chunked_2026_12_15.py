@@ -251,7 +251,21 @@ def main() -> int:
     dets = r.http_get_all(url, key, "detachments?select=id,name,status&order=id")
     resolver = r.DetachmentResolver(dets)
     raw_rows = r.load_rows(resolver)
-    rows, skipped_same_code, merged_same_name = r.dedupe(raw_rows)
+    # One employees read, taken BEFORE dedupe: the codes each employee holds (current or previous) decide whether a same-name group is
+    # a reapplicant (merge) or namesakes (kept apart), and the same read feeds the codeless name preflight below. Paged through
+    # http_get_all with a unique order: a short or reordered read would miss a holder and merge two employees' codes.
+    employees = r.http_get_all(url, key, "employees?select=id,full_name,is_placeholder,guard_code,previous_guard_codes&order=id")
+    code_owner: dict = {}
+    for e in employees:
+        for c in [e.get("guard_code"), *(e.get("previous_guard_codes") or [])]:
+            if c and e.get("id") is not None:
+                code_owner.setdefault(str(c), set()).add(e.get("id"))
+    rows, skipped_same_code, merged_same_name, kept_namesakes = r.dedupe(raw_rows, code_owner)
+    if kept_namesakes:
+        print(f"KEPT APART {len(kept_namesakes)} same-name group(s): their codes are held by different employees, so no row was merged "
+              f"(each row updates its own employee):")
+        for k in kept_namesakes:
+            print(f"   - {k['name']!r} codes={','.join(k['codes'])} employees={k['employees']}")
 
     # SAFETY GUARD (2026-08-12): a CODELESS row duplicating a person the sheet ALSO
     # lists under a guard code is an older stint Glide never retired. dedupe() leaves
@@ -279,7 +293,7 @@ def main() -> int:
     # placeholder is skipped and reported here like any other unknown codeless row. A placeholder that has a guard code is a real guard and stays in.
     db_names = {
         (e["full_name"] or "").strip().lower()
-        for e in r.http_get_all(url, key, "employees?select=full_name,is_placeholder,guard_code&order=id")
+        for e in employees
         if e.get("full_name") and not (e.get("is_placeholder") and not e.get("guard_code"))
     }
     skipped_codeless = [x for x in rows
@@ -356,7 +370,7 @@ def main() -> int:
           f"detach: exact={resolver.matched_exact} strip={resolver.matched_strip} "
           f"alias={resolver.matched_alias} redirect={resolver.matched_redirect} "
           f"none={resolver.none_or_blank} unmatched={sum(resolver.unmatched.values())} "
-          f"| dedup: skipped_same_code={len(skipped_same_code)} merged={len(merged_same_name)}")
+          f"| dedup: skipped_same_code={len(skipped_same_code)} merged={len(merged_same_name)} kept_namesakes={len(kept_namesakes)}")
 
     # An apply against a database that still runs the old import (no app_status_kept in the result) would overwrite a status changed in the app after the
     # export day, and the first chunk would be committed before the report below could say so. Ask first, read-only (a dry run of the first chunk), and

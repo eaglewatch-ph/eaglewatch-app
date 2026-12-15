@@ -953,7 +953,10 @@ async function main() {
 
   // Production has McDonalds' UIRs-required switch ON with no start date; the client row is created above, after the migration that
   // turned it on, so switch it on here (local stacks only, see mcdo-uirs-required.mjs; a no-op when the client is absent or already ON).
-  ensureMcdoUirsRequired(URL)
+  // Only the row every section above uses (the oldest by that name, as clientIdByName picks it): clients.name is not unique.
+  const { data: mcdoRows, error: mcdoErr } = await sb.from('clients').select('id').eq('name', HEAD_SA_CLIENT_NAME).order('created_at').limit(1)
+  if (mcdoErr) die(`lookup client ${HEAD_SA_CLIENT_NAME} failed: ${mcdoErr.message}`)
+  ensureMcdoUirsRequired(URL, mcdoRows?.[0]?.id ?? null)
 
   console.log('[seed] done:', {
     adminId, supervisorUserId, SUPERVISOR_EMPLOYEE_ID, GUARD_ID, NCR_GUARD_ID,

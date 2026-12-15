@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isLocalOrPreviewSupabaseUrl, isLocalSupabaseUrl } from '../../e2e/fixtures/local-url.mjs'
-import { dbContainerForApiUrl, ensureMcdoUirsRequired, SKIP_HOSTED_MESSAGE } from '../../e2e/fixtures/mcdo-uirs-required.mjs'
+import { dbContainerForApiUrl, ensureMcdoUirsRequired, SKIP_HOSTED_MESSAGE, switchOnSql } from '../../e2e/fixtures/mcdo-uirs-required.mjs'
 
 describe('isLocalSupabaseUrl', () => {
   it.each(['http://127.0.0.1:54321', 'http://localhost:54321', 'https://localhost', 'http://127.0.0.1'])(
@@ -40,7 +40,8 @@ describe('isLocalOrPreviewSupabaseUrl', () => {
 })
 
 // #202. Catches: the trigger-bypassing McDonalds write landing in ANOTHER stack's database (a machine runs many), or being attempted
-// against a hosted preview project.
+// against a hosted preview project, or flipping EVERY same-named client (clients.name is not unique) and wiping another one's start date.
+const CLIENT_ID = 'e2e0c11e-0000-4000-8000-0000000000c1'
 describe('ensureMcdoUirsRequired', () => {
   const PS = [
     'supabase_db_eaglewatch-pipeline\t0.0.0.0:57302->5432/tcp',
@@ -64,7 +65,7 @@ describe('ensureMcdoUirsRequired', () => {
   it('a hosted preview target is skipped with the constant line and never reaches docker', () => {
     const logs: string[] = []
     const spawn = () => { throw new Error('docker must not be called') }
-    expect(ensureMcdoUirsRequired('https://abcdefgh-preview.supabase.co', { log: (m: string) => logs.push(m), spawn: spawn as never })).toBe('skipped-hosted')
+    expect(ensureMcdoUirsRequired('https://abcdefgh-preview.supabase.co', CLIENT_ID, { log: (m: string) => logs.push(m), spawn: spawn as never })).toBe('skipped-hosted')
     expect(logs).toEqual([SKIP_HOSTED_MESSAGE])
   })
 
@@ -75,16 +76,23 @@ describe('ensureMcdoUirsRequired', () => {
       return args[0] === 'ps' ? { status: 0, stdout: PS } : { status: 0, stdout: '1\n' }
     }
     const logs: string[] = []
-    expect(ensureMcdoUirsRequired('http://127.0.0.1:55321', { log: (m: string) => logs.push(m), spawn: spawn as never })).toBe('done')
+    expect(ensureMcdoUirsRequired('http://127.0.0.1:55321', CLIENT_ID, { log: (m: string) => logs.push(m), spawn: spawn as never })).toBe('done')
     expect(calls).toHaveLength(2)
     expect(calls[1].args.slice(0, 3)).toEqual(['exec', '-i', 'supabase_db_e2e-ci'])
     expect(calls[1].input).toMatch(/set session_replication_role = replica;/)
-    expect(calls[1].input).toMatch(/where name = 'McDonalds' and \(uirs_required is distinct from true or uirs_required_since is not null\)/)
+    expect(calls[1].input).toMatch(new RegExp(`where id = '${CLIENT_ID}' and \\(uirs_required is distinct from true or uirs_required_since is not null\\)`))
+    expect(calls[1].input).not.toMatch(/name\s*=/)
     expect(calls[1].input).not.toMatch(/alter table|disable trigger/i)
   })
 
   it('missing docker is logged and never fatal', () => {
     const spawn = () => ({ error: new Error('ENOENT'), status: null })
-    expect(ensureMcdoUirsRequired('http://127.0.0.1:55321', { log: () => {}, spawn: spawn as never })).toBe('skipped-no-docker')
+    expect(ensureMcdoUirsRequired('http://127.0.0.1:55321', CLIENT_ID, { log: () => {}, spawn: spawn as never })).toBe('skipped-no-docker')
+  })
+
+  it.each([null, undefined, '', "x' or true --", "e2e0c11e-0000-4000-8000-0000000000c1'; drop table clients; --"])('never reaches docker without a UUID client id (%s)', (id) => {
+    const spawn = () => { throw new Error('docker must not be called') }
+    expect(ensureMcdoUirsRequired('http://127.0.0.1:55321', id as never, { log: () => {}, spawn: spawn as never })).toBe('skipped-no-client')
+    expect(() => switchOnSql(id as never)).toThrow(/not a UUID/)
   })
 })

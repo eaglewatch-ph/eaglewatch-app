@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser } from '@/lib/auth'
 import { aliasMatchOr } from '@/lib/auth-link'
+import { SOUNDOFF_EMPLOYEE_TYPES } from '@/lib/soundoff/employee-types'
 import NewGuardSoundoffForm from './NewGuardSoundoffForm'
 import { submitGuardSoundoff } from '../actions'
 import {
@@ -32,13 +33,13 @@ export default async function NewGuardSoundoffPage() {
     { data: guard },
     { data: detachmentRows },
   ] = await Promise.all([
-    // Accept guard OR sa — SAs can cover guard duty at small detachments.
-    // 'guard' < 'sa' alphabetically, so ASC order picks the guard row if both exist.
+    // Accept guard, sa or supervisor (SAs cover small detachments; supervisors stand post).
+    // 'guard' < 'sa' < 'supervisor' alphabetically, so ASC order picks the guard row first.
     supabase
       .from('employees')
       .select('id, detachment_id, store_id, shift')
       .or(aliasMatchOr(user.id))
-      .in('employee_type', ['guard', 'sa'])
+      .in('employee_type', [...SOUNDOFF_EMPLOYEE_TYPES])
       .order('employee_type', { ascending: true })
       .limit(1)
       .maybeSingle(),

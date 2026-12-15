@@ -65,6 +65,11 @@ describe('getOfflineIdentity — employee resolution is alias-aware', () => {
     expect(linked?.userId).toBe('u1-linked')
   })
 
+  it('a linked supervisor-type employee (Detachment Commander) seeds an employee identity', async () => {
+    state.employees = [{ ...SA, id: 'sup1', employee_type: 'supervisor' }]; state.empError = null; state.login = 'u1'
+    expect((await getOfflineIdentity())?.employeeId).toBe('sup1')
+  })
+
   it('uid is primary on E1 and an alias on E2: E1 is the identity; an alias on two employees seeds none', async () => {
     const e2: Emp = { ...SA, id: 'e2', user_id: 'u2', linked_user_ids: ['u1'] }
     state.employees = [e2, SA]; state.empError = null; state.login = 'u1'

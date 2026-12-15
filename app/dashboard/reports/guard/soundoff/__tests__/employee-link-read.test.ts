@@ -1,13 +1,18 @@
 // #2096: submitGuardSoundoff is an offline replay handler ('guard-soundoff'). Its employees lookup used to drop the read error, so a
-// transient failure answered "No guard or SA record found" (permanent on replay). A failed read is now "could not verify" (retryAfter);
+// transient failure answered "No … record found" (permanent on replay). A failed read is now "could not verify" (retryAfter);
 // a genuine no-link keeps its message.
 import { describe, it, expect, vi } from 'vitest'
 
 let employeesRes: { data: unknown; error: unknown; status?: number } = { data: null, error: null }
+// The employee_type list the lookup filtered on (null = no .in('employee_type', …) was applied).
+let typeFilter: string[] | null = null
 
 // Every filter returns the chain; the terminals resolve the scripted employees answer.
 const chain = (): unknown => new Proxy({}, {
-  get: (_t, prop) => (prop === 'maybeSingle' || prop === 'single' ? async () => employeesRes : () => chain()),
+  get: (_t, prop) => {
+    if (prop === 'in') return (col: string, vals: string[]) => { if (col === 'employee_type') typeFilter = vals; return chain() }
+    return prop === 'maybeSingle' || prop === 'single' ? async () => employeesRes : () => chain()
+  },
 })
 
 vi.mock('next/navigation', () => ({
@@ -42,7 +47,14 @@ import { submitGuardSoundoff } from '../actions'
 const fd = () => { const f = new FormData(); f.set('type', 'start'); return f }
 
 describe('submitGuardSoundoff: employee-link read failure', () => {
-  it('a Supabase error on the employees read is retryable, not "No guard or SA record found"', async () => {
+  it('a linked supervisor (employee_type supervisor) is not refused as "not linked"', async () => {
+    typeFilter = null
+    employeesRes = { data: { id: 'sup-1', detachment_id: null }, error: null, status: 200 }
+    await submitGuardSoundoff({}, fd())
+    // The lookup must admit supervisor rows: otherwise a linked Detachment Commander is told to ask an admin to link their account.
+    expect(typeFilter).toContain('supervisor')
+  })
+  it('a Supabase error on the employees read is retryable, not "No employee record linked"', async () => {
     employeesRes = { data: null, error: { message: 'db down', code: '57P01' } }
     expect(await submitGuardSoundoff({}, fd())).toEqual({ error: 'Could not verify your access right now. Please try again.', retryAfter: 30 })
   })
@@ -52,6 +64,6 @@ describe('submitGuardSoundoff: employee-link read failure', () => {
   })
   it('a genuine no-link keeps its message, without retryAfter', async () => {
     employeesRes = { data: null, error: null, status: 200 }
-    expect(await submitGuardSoundoff({}, fd())).toEqual({ error: 'No guard or SA record found for your account. Ask an admin to link your account.' })
+    expect(await submitGuardSoundoff({}, fd())).toEqual({ error: 'No employee record linked to your account. Ask an admin to link your account.' })
   })
 })

@@ -52,6 +52,7 @@ import { ROLE_CHECK_RETRY } from '@/lib/soundoff/soundoff-inspection-routes'
 import { checkOneStorePerDay, isOneStoreViolation, oneStoreDbMessage } from '@/lib/soundoff/one-store-per-day'
 import { closedStoreRefusalForSa } from '@/lib/detachments/served-on'
 import { loadOwnEmployeeIds } from '@/lib/sa-payroll/own-employees'
+import { SOUNDOFF_EMPLOYEE_TYPES } from '@/lib/soundoff/employee-types'
 
 const OWN_END_LOOKUP_ERROR = "Could not check whose hours these are — try again."
 
@@ -355,15 +356,14 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   const limit = await gate('soundoff_submit', `user:${user.id}`, { userId: user.id })
   if (!limit.allowed) return rateLimitError(limit, 'soundoff_submit')
 
-  // Find this user's duty record. SAs can also file guard sound-offs when they
-  // cover guard duty at small detachments, so accept either employee_type.
-  // 'guard' < 'sa' alphabetically — ASC order prefers the guard row when a
-  // person happens to have both.
+  // Find this user's duty record. SAs (small detachments) and supervisors (Detachment Commanders who stand
+  // post) can also file guard sound-offs, so accept any SOUNDOFF_EMPLOYEE_TYPES. 'guard' < 'sa' < 'supervisor'
+  // alphabetically — ASC order prefers the guard row when a person has several.
   const { data: guard, error: guardErr, status: guardStatus } = await supabase
     .from('employees')
     .select('id, detachment_id')
     .or(aliasMatchOr(user.id))
-    .in('employee_type', ['guard', 'sa'])
+    .in('employee_type', [...SOUNDOFF_EMPLOYEE_TYPES])
     .order('employee_type', { ascending: true })
     .limit(1)
     .maybeSingle()
@@ -371,7 +371,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // A failed read is "could not verify" (retryAfter: the replay handler keeps it queued), never "no record" (#2096).
   if (employeeReadFailed({ error: guardErr, status: guardStatus })) return { ...ROLE_CHECK_RETRY }
   if (!guard) {
-    return { error: 'No guard or SA record found for your account. Ask an admin to link your account.' }
+    return { error: 'No employee record linked to your account. Ask an admin to link your account.' }
   }
 
   const type  = formData.get('type') as string

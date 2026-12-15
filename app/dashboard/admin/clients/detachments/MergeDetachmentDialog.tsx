@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import DetachmentPicker from '@/components/pickers/DetachmentPicker'
 import { Input } from '@/components/ui/input'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText, maybeDoneText, loadFailedText } from '@/lib/ui/failure-text'
@@ -93,7 +94,7 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
           <span className="block">
             Every record of “{srcName}” moves to the store you keep, and “{srcName}” is removed. This can’t be undone from the app.
           </span>
-          {preview.state === 'loading' && <span className="block text-gray-500">Checking what will move…</span>}
+          {preview.state === 'loading' && <span className="block text-muted-foreground">Checking what will move…</span>}
           {preview.state === 'error' && <span role="alert" className="block text-red-700">{preview.text}</span>}
           {preview.state === 'ready' && (
             <span className="block">
@@ -113,7 +114,7 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
     >
       <div className="space-y-3 text-sm">
         <div>
-          <div className="block text-xs font-medium text-gray-700 mb-1">Store to keep</div>
+          <div className="block text-xs font-medium text-foreground mb-1">Store to keep</div>
           <div>
             <DetachmentPicker
               name="keptDetachmentId"
@@ -125,12 +126,13 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
           </div>
         </div>
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="merge-confirm-name">Type the old store’s name to confirm: <span className="font-semibold">{srcName}</span></label>
+          <label className="block text-xs font-medium text-foreground mb-1" htmlFor="merge-confirm-name">Type the old store’s name to confirm: <span className="font-semibold">{srcName}</span></label>
           <Input
             id="merge-confirm-name"
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             autoComplete="off"
+            className={TAP_MD}
             disabled={pending}
           />
         </div>

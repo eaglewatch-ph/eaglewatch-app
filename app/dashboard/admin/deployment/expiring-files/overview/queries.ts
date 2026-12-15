@@ -486,12 +486,46 @@ export type RankedByDetachment = { ok: true; rows: RankedDetachmentRow[] } | { o
 /** `{ ok: false }` is a failed read, NOT an empty league table: callers must say "unavailable" and never "every active guard is current". */
 export async function loadRankedByDetachment(today: string): Promise<RankedByDetachment> {
   const supabase = await createClient()
-  const { data, error } = await (supabase as any).rpc('doc201_expired_by_detachment', { p_today: today })
-  if (error) {
-    console.error('[doc201] loadRankedByDetachment', { error })
-    return { ok: false }
+  // One response is capped at 1,000 rows and the expiring-only detachments sort last, so read every page. OFFSET paging over the RPC's
+  // ranking would skip a row whenever a renewal changes the ranking between two requests, so page by KEYSET on `detachment_id`: unique and
+  // independent of the ranking. A row that changes rank is still read once; one that stops qualifying is simply absent. The NULL
+  // "Unassigned" row (at most one) has its own request. The RPC's display order is rebuilt below.
+  const PAGE = 1000
+  const read = async (build: (q: any) => any): Promise<any[] | null> => {
+    try {
+      const { data: page, error, status } = await build((supabase as any).rpc('doc201_expired_by_detachment', { p_today: today }))
+      // An error-less status 0 reply never reached the server: unavailable, not an empty page (same rule as fetchAllRows).
+      if (error || status === 0) { console.error('[doc201] loadRankedByDetachment', { error }); return null }
+      return (page ?? []) as any[]
+    } catch (e) {
+      // A rejected request (network drop) is unavailable too, never an escaped throw.
+      console.error('[doc201] loadRankedByDetachment', { error: e })
+      return null
+    }
   }
-  return { ok: true, rows: (data ?? []).map((r: any) => ({
+  const data: any[] = []
+  const unassigned = await read((q) => q.is('detachment_id', null))
+  if (unassigned === null) return { ok: false }
+  data.push(...unassigned)
+  let lastId: string | null = null
+  for (;;) {
+    const page = await read((q) => {
+      let r = q.not('detachment_id', 'is', null).order('detachment_id', { ascending: true }).limit(PAGE)
+      if (lastId !== null) r = r.gt('detachment_id', lastId)
+      return r
+    })
+    if (page === null) return { ok: false }
+    data.push(...page)
+    if (page.length < PAGE) break
+    lastId = page[page.length - 1].detachment_id
+  }
+  // The RPC's display order: expired_docs desc, guards_affected desc, detachment_name asc, then detachment_id (NULL last).
+  data.sort((x, y) =>
+    Number(y.expired_docs) - Number(x.expired_docs)
+    || Number(y.guards_affected) - Number(x.guards_affected)
+    || String(x.detachment_name).localeCompare(String(y.detachment_name))
+    || (x.detachment_id === y.detachment_id ? 0 : x.detachment_id === null ? 1 : y.detachment_id === null ? -1 : x.detachment_id < y.detachment_id ? -1 : 1))
+  return { ok: true, rows: data.map((r: any) => ({
     detachmentId: r.detachment_id,
     detachmentName: r.detachment_name,
     expiredDocs: Number(r.expired_docs),

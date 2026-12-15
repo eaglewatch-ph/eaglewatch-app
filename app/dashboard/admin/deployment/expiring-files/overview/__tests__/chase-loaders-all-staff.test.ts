@@ -18,12 +18,26 @@ const h = vi.hoisted(() => {
   return { empRows, selects, pendingLicence, fetchAllRows: vi.fn() }
 })
 
-// The employees rows as the one read returns them: the pending licence marker embedded on the guard.
-const withPendingEmbed = () =>
-  h.empRows.map((e) => ({
+// The employees rows as the one read returns them. The pending licence marker is embedded on the guard ONLY when the query that asked
+// for them selected the embed AND narrowed it with both filters (as PostgREST would): a loader that drops the embed or a filter gets
+// plain rows back, so a pending licence shows as expired again and the tests below go red.
+const rowsFor = (q: { cols: string; eqs: string[]; nots: string[] }) => {
+  const asked =
+    q.cols.includes('employee_document_records(') &&
+    q.eqs.includes('employee_document_records.document_types.key=security_license') &&
+    q.nots.includes('employee_document_records.pending_renewal_id|is|null')
+  // The embedded record carries only the fields the embed's projection names, as PostgREST would: a loader that stops selecting
+  // pending_renewal_id or the nested document_types key gets a record hasPendingLicence cannot read, so the licence is chased again.
+  const embed = q.cols.match(/employee_document_records\((.*)\)\s*$/)?.[1] ?? ''
+  const record = {
+    ...(/\bpending_renewal_id\b/.test(embed) ? { pending_renewal_id: 'r1' } : {}),
+    ...(/document_types(!inner)?\(\s*key\s*\)/.test(embed) ? { document_types: { key: 'security_license' } } : {}),
+  }
+  return h.empRows.map((e) => ({
     ...e,
-    employee_document_records: h.pendingLicence.includes(e.id as string) ? [{ pending_renewal_id: 'r1', document_types: { key: 'security_license' } }] : [],
+    ...(asked ? { employee_document_records: h.pendingLicence.includes(e.id as string) ? [record] : [] } : {}),
   }))
+}
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
@@ -31,7 +45,10 @@ vi.mock('@/lib/supabase/server', () => ({
       select: (cols: string) => {
         h.selects.push(`${table}:${cols}`)
         const q: any = {
-          table, eq: () => q, not: () => q, in: () => q, order: () => q, limit: async () => ({ data: withPendingEmbed(), error: null }),
+          table, cols, eqs: [] as string[], nots: [] as string[],
+          eq: (col: string, v: unknown) => { q.eqs.push(`${col}=${v}`); return q },
+          not: (col: string, op: string, v: unknown) => { q.nots.push(`${col}|${op}|${v}`); return q },
+          in: () => q, order: () => q, limit: async () => ({ data: rowsFor(q), error: null }),
           // A SECOND, separate pending-marker query would answer "none pending", as a renewal approved between the two reads would. The
           // loaders must follow the employees read's own snapshot, never this.
           then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(resolve),
@@ -93,7 +110,10 @@ describe('chase loaders: a licence under a pending renewal is pending, not chase
   })
 
   it('loadAllDetachmentDocRows (bulk pack)', async () => {
-    h.fetchAllRows.mockImplementation(async (build: () => { table: string }) => (build().table === 'employees' ? withPendingEmbed() : []))
+    h.fetchAllRows.mockImplementation(async (build: () => any) => {
+      const q = build()
+      return q.table === 'employees' ? rowsFor(q) : []
+    })
     const [group] = await loadAllDetachmentDocRows('2026-11-09')
     expect(lescOf(group.rows, 'g1').cells.lesc.pending).toBe(true)
     expect(lescOf(group.rows, 'g1').expiredCount).toBe(0)

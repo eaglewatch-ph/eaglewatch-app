@@ -222,7 +222,8 @@ function VsTarget({
   const t = targetFor(targets, r)
   const id = r.detachmentId
   if (!t) {
-    if (id && canEdit) {
+    // The targets page lists a site only while it has a backlog (or a target), so a site with nothing expired has no row to set one on.
+    if (id && canEdit && r.expiredDocs > 0) {
       return (
         <Link
           href={targetsHref(id)}
@@ -301,8 +302,16 @@ function worstTypeCount(r: RankedDetachmentRow, keys: readonly Doc201GridKey[] |
   return max
 }
 
+/** A row stays under a document selection when it has an expired selected document OR a guard with a selected document due within 30 days. */
+function keepUnderSelection(r: RankedDetachmentRow, keys: readonly Doc201GridKey[]): boolean {
+  const f = selectionFigures(r, keys)
+  return f.expired > 0 || (f.expiringGuards ?? 0) > 0
+}
+
 /** A guards / expiring-guards / worst-overdue figure, or an honest dash where the selection can't be recounted from the per-document counts. */
-function Figure({ value, suffix = '' }: { value: number | null; suffix?: string }) {
+function Figure({ value, suffix = '', none = false }: { value: number | null; suffix?: string; none?: boolean }) {
+  // `none`: the row has nothing expired in the selection (an expiring-only site), so "worst overdue" is not "0d" but not applicable.
+  if (none) return <span className="text-muted-foreground">—</span>
   if (value == null) {
     return <span className="text-muted-foreground" title={RECOUNT_HINT} aria-label={RECOUNT_HINT}>—</span>
   }
@@ -582,10 +591,11 @@ export default function RankedSection({
     return storedSort
   }, [storedSort, showDistance, typeCols])
 
-  // Under a narrowed view a detachment with nothing expired in it is noise on
-  // the table, the phone cards and the CSV — hide it and say how many.
+  // Under a narrowed view a detachment with nothing expired AND nothing expiring in it is noise on the table, the phone cards and the
+  // CSV — hide it and say how many. A site with documents due soon but none expired (the RPC lists those too) stays: its expiring
+  // guards are part of the selection's figures. Unfiltered, every row shows.
   const visibleRows = useMemo(
-    () => (viewKeys ? rows.filter((r) => expiredIn(r, viewKeys) > 0) : rows),
+    () => (viewKeys ? rows.filter((r) => keepUnderSelection(r, viewKeys)) : rows),
     [rows, viewKeys],
   )
   const hiddenCount = rows.length - visibleRows.length
@@ -610,10 +620,13 @@ export default function RankedSection({
     for (const r of visibleRows) {
       const fig = selectionFigures(r, viewKeys)
       expiredDocs += fig.expired
-      // One unknown row makes the column total unknown: a partial sum would read as the whole.
-      guards = guards == null || fig.guards == null ? null : guards + fig.guards
+      // One unknown row makes the column total unknown: a partial sum would read as the whole. A row with nothing expired in the selection
+      // (listed for its expiring guards) has no expired guards and no overdue figure to be unsure about, so it never makes them unknown.
+      if (fig.expired > 0) {
+        guards = guards == null || fig.guards == null ? null : guards + fig.guards
+        worst = worst == null || fig.worst == null ? null : Math.max(worst, fig.worst)
+      }
       expiringGuards = expiringGuards == null || fig.expiringGuards == null ? null : expiringGuards + fig.expiringGuards
-      worst = worst == null || fig.worst == null ? null : Math.max(worst, fig.worst)
       for (const k of presentTypes) perType[k] = (perType[k] ?? 0) + (r.perType[k] ?? 0)
     }
     // Only sites that HAVE a target contribute to "still to clear" — summing
@@ -790,7 +803,8 @@ export default function RankedSection({
       guards_expired: selectionFigures(r, viewKeys).guards ?? '',
       guards_expiring: selectionFigures(r, viewKeys).expiringGuards ?? '',
       expired_docs: expiredIn(r, viewKeys),
-      worst_days_overdue: selectionFigures(r, viewKeys).worst ?? '',
+      // Blank for a site with nothing expired (an expiring-only row): "0 days overdue" would claim a figure.
+      worst_days_overdue: expiredIn(r, viewKeys) === 0 ? '' : selectionFigures(r, viewKeys).worst ?? '',
       // Raw numbers, never a "+123" display string: a `+`-leading cell is a
       // formula-injection vector, so the shared escaper text-marks it and
       // Excel then shows `'+123` literally. Emit at the producer (#930).
@@ -911,7 +925,7 @@ export default function RankedSection({
                         <Figure value={fig.expiringGuards} />
                       </td>
                       <td className={cn('border-b px-3 py-2 text-foreground', TABLE_NUM)}>
-                        <Figure value={fig.worst} suffix="d" />
+                        <Figure value={fig.worst} suffix="d" none={fig.expired === 0} />
                       </td>
                       {showDistance && (
                         <td className="border-b px-3 py-2 text-right text-xs">
@@ -1010,7 +1024,7 @@ export default function RankedSection({
     const details = [
       ...typeDetails(r, worst, true),
       // A card with no target and no right to set one says nothing; one that can be set offers "Set".
-      ...(showDistance && (hasTarget || (canEditTargets && r.detachmentId))
+      ...(showDistance && (hasTarget || (canEditTargets && r.detachmentId && r.expiredDocs > 0))
         ? [{ id: 'vs-target', label: hasTarget ? 'vs target' : 'Target', value: <VsTarget targets={targets} r={r} canEdit={canEditTargets} /> }]
         : []),
     ]
@@ -1037,7 +1051,7 @@ export default function RankedSection({
             <>
               <span className="tabular-nums"><Figure value={fig.expiringGuards} /></span> guards expiring ≤30d
               {' · worst '}
-              <span className="tabular-nums"><Figure value={fig.worst} suffix="d" /></span> overdue
+              <span className="tabular-nums"><Figure value={fig.worst} suffix="d" none={fig.expired === 0} /></span> overdue
             </>
           )}
           mainAction={clickable ? (
@@ -1131,7 +1145,7 @@ export default function RankedSection({
         <td className={cn('sticky left-[84px] z-10 border-b px-3 py-2', stickyBg)}>{groupToggle(e, g)}</td>
         <td className={cn('border-b px-3 py-2 font-bold text-destructive', TABLE_NUM)}><Figure value={g.fig.guards} /></td>
         <td className={cn('border-b px-3 py-2 text-foreground', TABLE_NUM)}><Figure value={g.fig.expiringGuards} /></td>
-        <td className={cn('border-b px-3 py-2 text-foreground', TABLE_NUM)}><Figure value={g.fig.worst} suffix="d" /></td>
+        <td className={cn('border-b px-3 py-2 text-foreground', TABLE_NUM)}><Figure value={g.fig.worst} suffix="d" none={g.fig.expired === 0} /></td>
         {showDistance && (
           <td className="border-b px-3 py-2 text-right text-xs"><GroupVsTarget expired={g.fig.expired} target={g.target} /></td>
         )}
@@ -1173,7 +1187,7 @@ export default function RankedSection({
             <>
               <span className="tabular-nums"><Figure value={g.fig.expiringGuards} /></span> guards expiring ≤30d
               {' · worst '}
-              <span className="tabular-nums"><Figure value={g.fig.worst} suffix="d" /></span> overdue
+              <span className="tabular-nums"><Figure value={g.fig.worst} suffix="d" none={g.fig.expired === 0} /></span> overdue
             </>
           )}
           mainAction={(
@@ -1512,7 +1526,7 @@ export default function RankedSection({
                     <Figure value={totals.expiringGuards} />
                   </td>
                   <td className="border-t bg-muted px-3 py-2 text-right tabular-nums font-normal text-muted-foreground" title={totals.worst == null ? RECOUNT_HINT : 'Longest overdue anywhere'}>
-                    {totals.worst == null ? '—' : `${totals.worst}d`}
+                    {totals.worst == null || totals.expiredDocs === 0 ? '—' : `${totals.worst}d`}
                   </td>
                   {showDistance && (
                     <td
@@ -1584,7 +1598,7 @@ export default function RankedSection({
                 {' · '}
                 <span className="tabular-nums"><Figure value={totals.expiringGuards} /></span> expiring ≤30d
                 {' · worst '}
-                <span className="tabular-nums"><Figure value={totals.worst} suffix="d" /></span>
+                <span className="tabular-nums"><Figure value={totals.worst} suffix="d" none={totals.expiredDocs === 0} /></span>
               </p>
             </li>
           </ul>

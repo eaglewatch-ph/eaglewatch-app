@@ -45,7 +45,9 @@ export default async function Page() {
   const byId = new Map<string, TargetRowData>()
   // A failed ranking read is "unavailable", never an empty backlog: with no rows every target would read as met.
   for (const r of ranked.ok ? ranked.rows : []) {
-    if (!r.detachmentId) continue
+    // The RPC also lists sites with only expiring documents (backlog 0): they carry no backlog, so they join the table only when they have
+    // a target (a met one), under their real name.
+    if (!r.detachmentId || (r.expiredDocs <= 0 && !targets.has(r.detachmentId))) continue
     byId.set(r.detachmentId, {
       detachmentId: r.detachmentId,
       detachmentName: r.detachmentName,

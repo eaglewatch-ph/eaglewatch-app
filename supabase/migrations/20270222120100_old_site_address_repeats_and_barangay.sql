@@ -1,4 +1,4 @@
--- 20270222100100_old_site_address_repeats_and_barangay.sql
+-- 20270222120100_old_site_address_repeats_and_barangay.sql
 --
 -- "Old site differences", address rows: a repeated NUMBER now counts, and the app's barangay and province are read too.
 --
@@ -13,7 +13,8 @@
 --      only (old_site_guard_details), so its side is unchanged.
 -- The owner's rule for 20270219100000 stands: a subset in either direction counts as the same address, and a blank app address stays listed.
 --
--- WHAT. public.accessibility_old_site_differences_list(uuid, text, integer, integer) is restated from 20270219100300 (the faster list) with these changes only:
+-- WHAT. public.accessibility_old_site_differences_list(uuid, text, integer, integer) is restated from 20270222120000 (the faster list of 20270219100300, re-spelt in plain ASCII; same logic)
+-- with these changes only. This file is numbered after 20270222120000 so a replay ends on this body, and it goes live after it:
 --   * the address branch computes its words INLINE (no helper call per row): each part in _old_site_norm_text's comparison form, split on non-alphanumerics, a number (all digits) kept as often
 --     as it occurs, any other word once. The app's words come from street, barangay, city and province, the old site's from street and city. Both directions are tested as multiset
 --     containment (every word occurs on the other side at least as often), in the listing rule and in the "superseded by a newer run" rule. app_value shows the non-blank street, barangay,
@@ -27,7 +28,7 @@
 --   Same signature, columns, codes, counts, order, paging, no_rows / bad_field / not_allowed rows; SECURITY DEFINER, search_path '', service role only (the REVOKE / GRANT below repeat
 --   20270219100300's). _old_site_address_words(text, text) is left as it is (the list no longer calls it).
 --
--- ROLLBACK. Re-run the CREATE OR REPLACE of the list function from 20270219100300. No data to undo.
+-- ROLLBACK. Re-run the CREATE OR REPLACE of the list function from 20270222120000. No data to undo.
 
 CREATE OR REPLACE FUNCTION public.accessibility_old_site_differences_list(p_actor uuid, p_field text, p_limit integer DEFAULT NULL, p_offset integer DEFAULT 0)
 RETURNS TABLE (
@@ -306,7 +307,7 @@ BEGIN
     problems := problems || format('the list answered %s for an unknown actor, expected not_allowed', v_row.code);
   END IF;
   IF array_length(problems, 1) > 0 THEN
-    RAISE EXCEPTION E'20270222100100 postcondition: % problem(s) found:\n  - %', array_length(problems, 1), array_to_string(problems, E'\n  - ');
+    RAISE EXCEPTION E'20270222120100 postcondition: % problem(s) found:\n  - %', array_length(problems, 1), array_to_string(problems, E'\n  - ');
   END IF;
 END
 $verify$;

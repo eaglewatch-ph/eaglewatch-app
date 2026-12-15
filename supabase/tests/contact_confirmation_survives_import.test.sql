@@ -17,7 +17,7 @@
 --      a page with no data row is one no_rows row that keeps the counts.
 --   7. (20270219100300) the list's speed: the word helper is not run for rows whose address is equal after normalising (call count, not a timing), and the answer equals the plain word rule on odd-space /
 --      no-value / split / subset rows.
---   8. (20270222100100) a number keeps its repeats (a changed number that already appears elsewhere is listed) while every other word counts once (a place name written in both the street and
+--   8. (20270222120100) a number keeps its repeats (a changed number that already appears elsewhere is listed) while every other word counts once (a place name written in both the street and
 --      the city cell adds nothing); the app's barangay and province are compared and shown; a newer run whose words equal the app's supersedes the row, one that differs in a repeated number does not.
 -- Synthetic fixtures only (obviously fake phones 0900..., guard codes CCI-nnn, .invalid addresses); everything rolls back. The import creates ON COMMIT DROP temp tables, so
 -- pg_temp.go() drops them after each call.
@@ -395,7 +395,7 @@ select is(pg_temp.adr(57), true, 'address words: a newer run whose words do not 
 select is((select string_agg(distinct l.guard_code, ',') from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) l where l.guard_code ~ '^CCI-05[0-9]$' and l.field = 'address'), 'CCI-054,CCI-055,CCI-057',
           'address words: of the nine new guards exactly the three that differ are listed');
 
--- ---- 8. (20270222100100) repeated words, the app's barangay and province ---------------------------------------------------------------
+-- ---- 8. (20270222120100) repeated words, the app's barangay and province ---------------------------------------------------------------
 -- Codes 60-66. mk7 adds the app's barangay and province to a mk6 guard. Snapshot = t_run; t_run2 is the open run.
 create function pg_temp.mk7(n int, p_street text, p_brgy text, p_city text, p_prov text, p_o_street text, p_o_city text) returns void language plpgsql as $f$
 begin
@@ -432,8 +432,8 @@ select is((select l.app_value from public.accessibility_old_site_differences_lis
 select is((select l.app_source from public.accessibility_old_site_differences_list(pg_temp.u(11), 'address', null, 0) l where l.guard_code = pg_temp.code(68)), 'other',
           'address source: a supervisor confirmation of the same street and city but another barangay is not the source of the address on file (catches: the confirmation match ignoring the barangay)');
 
--- (20270219100300, 20270222100100) speed. The list ran into the API's 8 s statement limit on the live data because a word helper (search_path '', so never inlined) ran for EVERY snapshot row, nearly all of
--- them with the same address on both sides. 20270222100100 computes the words inline, so no helper may run per snapshot row: a call count is the cheap, steady proof (a timing budget would depend on the
+-- (20270219100300, 20270222120100) speed. The list ran into the API's 8 s statement limit on the live data because a word helper (search_path '', so never inlined) ran for EVERY snapshot row, nearly all of
+-- them with the same address on both sides. 20270222120100 computes the words inline, so no helper may run per snapshot row: a call count is the cheap, steady proof (a timing budget would depend on the
 -- machine). 1,200 more guards, of which only 240 differ after normalising. Cell shapes by n % 20: 0 truly different; 1 split between street and city; 2 the old site adds words; 3-5 and 11-18 byte-equal
 -- (3-5 also carry an app barangay and province); 6 case / spacing; 7 no-break, tab and ideographic spaces; 8 the no-value spellings 'N/A' vs '-'; 9 blank app address vs an 'N/A' padded with every other
 -- character of the whitespace class (the inline class must trim them all, or the 'N/A' reads as the words n, a and the row is listed); 10 both blank; 19 odd spaces AND a different city.
@@ -465,7 +465,7 @@ create function pg_temp.within(p_a text[], p_b text[]) returns boolean language 
                       where ca.n > (select count(*) from unnest(p_b) as b(w) where b.w = ca.w))
 $f$;
 create function pg_temp.plain_rule_listed() returns text language sql as $f$
-  -- 20270222100100's address rule over every snapshot row with the reference normaliser on every row: the answer the inline list has to give
+  -- 20270222120100's address rule over every snapshot row with the reference normaliser on every row: the answer the inline list has to give
   select coalesce(string_agg(e.guard_code, ',' order by e.guard_code), '')
     from public.old_site_guard_details s
     join public.employees e on e.id = s.employee_id

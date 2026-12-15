@@ -21,24 +21,24 @@ select pg_temp.u(n), 'pgTAP as-merge site ' || n, 'NCR', 'Pgtap City', pg_temp.u
 set local session_replication_role = origin;
 
 -- catches (deny): any signed-in user (or the public) calling the wrapper straight from the browser and naming any actor
-select ok(not has_function_privilege('authenticated', 'public.merge_detachment_as(uuid,uuid,uuid)', 'EXECUTE'), 'deny: authenticated cannot execute merge_detachment_as');
-select ok(not has_function_privilege('anon', 'public.merge_detachment_as(uuid,uuid,uuid)', 'EXECUTE'), 'deny: anon cannot execute merge_detachment_as');
+select ok(not has_function_privilege('authenticated', 'public.merge_detachment_as(uuid,uuid,uuid,text)', 'EXECUTE'), 'deny: authenticated cannot execute merge_detachment_as');
+select ok(not has_function_privilege('anon', 'public.merge_detachment_as(uuid,uuid,uuid,text)', 'EXECUTE'), 'deny: anon cannot execute merge_detachment_as');
 -- catches (allow): the server action's service-role call losing its grant
-select ok(has_function_privilege('service_role', 'public.merge_detachment_as(uuid,uuid,uuid)', 'EXECUTE'), 'allow: service_role can execute merge_detachment_as');
+select ok(has_function_privilege('service_role', 'public.merge_detachment_as(uuid,uuid,uuid,text)', 'EXECUTE'), 'allow: service_role can execute merge_detachment_as');
 set local role authenticated;
-select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, %L)', pg_temp.u(10), pg_temp.u(11), pg_temp.u(1))), '42501', 'deny: a signed-in session is refused with permission denied');
+select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(10), pg_temp.u(11), pg_temp.u(1), 'pgTAP as-merge site 10')), '42501', 'deny: a signed-in session is refused with permission denied');
 reset role;
 
 -- catches (deny): a non-admin, inactive or unknown actor id getting a merge through the wrapper
-select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L)', pg_temp.u(10), pg_temp.u(11), pg_temp.u(2))), 'Only an admin can merge stores.', 'deny: a guard actor is refused');
-select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L)', pg_temp.u(10), pg_temp.u(11), pg_temp.u(3))), 'Only an admin can merge stores.', 'deny: an inactive admin actor is refused');
-select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L)', pg_temp.u(10), pg_temp.u(11), pg_temp.u(999))), 'Only an admin can merge stores.', 'deny: an unknown actor is refused');
+select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(10), pg_temp.u(11), pg_temp.u(2), 'pgTAP as-merge site 10')), 'Only an admin can merge stores.', 'deny: a guard actor is refused');
+select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(10), pg_temp.u(11), pg_temp.u(3), 'pgTAP as-merge site 10')), 'Only an admin can merge stores.', 'deny: an inactive admin actor is refused');
+select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(10), pg_temp.u(11), pg_temp.u(999), 'pgTAP as-merge site 10')), 'Only an admin can merge stores.', 'deny: an unknown actor is refused');
 select is((select count(*)::int from public.detachments where id = pg_temp.u(10)), 1, 'a refused call merged nothing');
 
 -- catches (allow + attribution): a merge recorded with merged_by NULL (the plain service-role call), or the wrapper not merging at all
 set local role service_role;
 select set_config('request.jwt.claims', json_build_object('role', 'service_role')::text, true);
-select lives_ok(format('select public.merge_detachment_as(%L, %L, %L)', pg_temp.u(10), pg_temp.u(11), pg_temp.u(1)), 'allow: service_role merges as an admin actor');
+select lives_ok(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(10), pg_temp.u(11), pg_temp.u(1), 'pgTAP as-merge site 10'), 'allow: service_role merges as an admin actor');
 reset role;
 select is((select merged_by from public.detachment_merges where src_id = pg_temp.u(10) and dst_id = pg_temp.u(11)), pg_temp.u(1), 'the merge record names the admin who pressed the button');
 select is((select count(*)::int from public.detachments where id = pg_temp.u(10)), 0, 'the old site is gone');
@@ -46,8 +46,25 @@ select is(current_setting('request.jwt.claims', true)::jsonb ->> 'role', 'servic
 
 -- catches: the merge function's own plain-English refusals being swallowed or reworded by the wrapper (the app shows P0001 text as is)
 set local role service_role;
-select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, %L)', pg_temp.u(12), pg_temp.u(12), pg_temp.u(1))), 'P0001', 'a refusal from merge_detachment keeps its P0001 code through the wrapper');
+select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(12), pg_temp.u(12), pg_temp.u(1), 'pgTAP as-merge site 12')), 'P0001', 'a refusal from merge_detachment keeps its P0001 code through the wrapper');
 reset role;
+
+-- catches (the race): a rename that commits between the app's name check and the RPC letting the merge delete a store whose current name was never
+-- confirmed. The name merge_detachment recorded under its own lock must equal the typed one, or the whole merge rolls back.
+set local role service_role;
+select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(13), pg_temp.u(14), pg_temp.u(1), 'A different name')),
+  'The store was renamed while you were merging — nothing was changed. Check the name and try again.', 'a mismatched expected name is refused with the renamed message');
+select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(13), pg_temp.u(14), pg_temp.u(1), 'A different name')), 'P0001', 'the mismatch refusal is P0001');
+select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(13), pg_temp.u(14), pg_temp.u(1), '   ')), 'P0001', 'a blank expected name is refused up front');
+select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(13), pg_temp.u(14), pg_temp.u(1), null::text)), 'P0001', 'a null expected name is refused up front');
+reset role;
+select is((select count(*)::int from public.detachments where id = pg_temp.u(13)), 1, 'a refused (mismatched) call leaves the old store in place');
+select is((select count(*)::int from public.detachment_merges where src_id = pg_temp.u(13)), 0, 'a refused (mismatched) call leaves no merge record');
+-- catches (allow): the friendly name check turning away a name that only differs in inner spacing (the page shows runs of spaces as one)
+set local role service_role;
+select lives_ok(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(13), pg_temp.u(14), pg_temp.u(1), '  pgTAP   as-merge  site 13 '), 'allow: a matching name with different inner spacing merges');
+reset role;
+select is((select count(*)::int from public.detachments where id = pg_temp.u(13)), 0, 'the old store is gone after the spaced-name merge');
 
 select * from finish();
 rollback;

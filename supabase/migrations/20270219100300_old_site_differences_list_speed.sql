@@ -135,6 +135,8 @@ BEGIN
          SELECT 1 FROM public.old_site_guard_details x
           CROSS JOIN LATERAL (SELECT public._old_site_address_words(x.street, x.city) AS xw) xx
           WHERE x.employee_id = sn.employee_id AND x.import_run_id > sn.run_id
+            -- cheap filter ahead of the word helper (every snapshot row's run_id is the latest run's): the helper never runs on older runs' rows
+            AND x.import_run_id > (SELECT l.run_id FROM latest l)
             AND cardinality(xx.xw) > 0 AND cardinality(w.aw) > 0
             AND (xx.xw <@ w.aw OR w.aw <@ xx.xw))
   ),

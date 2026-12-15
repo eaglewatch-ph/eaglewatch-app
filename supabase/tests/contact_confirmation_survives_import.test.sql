@@ -425,7 +425,7 @@ $f$;
 set local track_functions = 'all';
 create temp table t_calls as select coalesce(pg_stat_get_xact_function_calls('public._old_site_address_words(text,text)'::regprocedure), 0) as c0;
 create temp table t_fast as select * from public.accessibility_old_site_differences_list(pg_temp.u(11), 'address', null, 0);
-select is((select (coalesce(pg_stat_get_xact_function_calls('public._old_site_address_words(text,text)'::regprocedure), 0) - c0) < 10000 from t_calls), true,
+select is((select (coalesce(pg_stat_get_xact_function_calls('public._old_site_address_words(text,text)'::regprocedure), 0) - c0) < 2000 from t_calls), true,
           'speed: one list call puts only the rows whose address differs after normalising through the word helper, not every snapshot row (catches: the helper running per row again: about 167,000 calls here against about 1,300, the live 8 s timeout)');
 select is((select coalesce(string_agg(distinct guard_code, ',' order by guard_code), '') from t_fast where code = 'ok'), pg_temp.old_rule_listed(),
           'speed: the faster list returns exactly the guards the plain word rule lists, over the fixtures and the 1,200 odd-space / no-value / split / subset rows (catches: the prefilter dropping a row the rule lists, or listing one it does not)');

@@ -118,3 +118,4 @@ full record.
 - 2026-12-15 · #177 · McDonald's DTR: store shift times beside the name, and a Store & compliance section on a clicked day · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 4) · blocked · Codex 7d: 1279 runs (420 high)
 - 2026-12-15 · #184 · Employee profile: a history that can't load says so; edit history shows creation and deletion · risk medium · rounds 2 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1297 runs (424 high)
 - 2026-12-15 · #182 · Old site differences: match addresses by words, add a Field filter, fit a 1,200 px window · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1298 runs (424 high)
+- 2026-12-15 · #177 · McDonald's DTR: store shift times beside the name, and a Store & compliance section on a clicked day · risk high · rounds 6 · arbiter 6 (fix-verify 2, opus 5) · merged · Codex 7d: 1301 runs (427 high)

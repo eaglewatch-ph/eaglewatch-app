@@ -2,7 +2,8 @@
 
 // The super-admin list of UNCLEARED held movements (#212). Each row is a stacked card (it wraps on a phone and on a desktop alike) with the
 // movement's facts, a link to its page and a Clear button. Clear opens a ConfirmActionDialog that needs a non-blank note, then calls
-// clearHeldMovement. A success is repainted by the action's own revalidate (no refresh here); a rejected call gets the fixed text and one safe refresh (h34).
+// clearHeldMovement. A success is repainted by the action's own revalidate (no refresh here); a rejected call, or a returned 'uncertain' failure (the clear
+// may have landed, or the movement changed under the page), gets the fixed text, one safe refresh (h34) and closes the dialog. A definite returned refusal keeps the dialog open with the note, so a retry needs no retyping.
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -17,7 +18,7 @@ import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { TAP_MD } from '@/lib/ui/tap-target'
-import { HELD_ALREADY_CLEARED_MESSAGE, HELD_CLEARED_MESSAGE, HELD_CLEAR_REJECTED_MESSAGE, normalizeHeldNote } from '@/lib/movements/held-movements'
+import { HELD_ALREADY_CLEARED_MESSAGE, HELD_CLEARED_MESSAGE, HELD_CLEAR_REJECTED_MESSAGE, heldReasonText, normalizeHeldNote } from '@/lib/movements/held-movements'
 import { clearHeldMovement } from './actions'
 
 export type HeldRow = {
@@ -27,6 +28,8 @@ export type HeldRow = {
   storeName: string
   /** YYYY-MM-DD, or '' when the movement row could not be read. */
   effectiveDate: string
+  /** The movement's updated_at as read with the page ('' when the movement row could not be read): the clear is refused if it has changed since. */
+  updatedAt: string
   /** ISO instant the hold was listed. */
   listedAt: string
   reason: string
@@ -47,27 +50,32 @@ export default function HeldMovementsList({ rows }: { rows: HeldRow[] }) {
     if (!target || !normalizeHeldNote(note)) return
     const row = target
     start(async () => {
+      let res: Awaited<ReturnType<typeof clearHeldMovement>>
       try {
-        let res: Awaited<ReturnType<typeof clearHeldMovement>>
-        try {
-          res = await clearHeldMovement(row.movementId, note)
-        } catch (e) {
-          addBreadcrumbLazy('action.rejected', 'held-movement:clear')
-          // The call rejected (network drop, deploy, a refused session): the clear may have landed, so repaint once.
-          toast.error(actionFailureText(e, HELD_CLEAR_REJECTED_MESSAGE))
-          if (!isSignedOutRejection(e)) await safeRefresh()
-          return
-        }
-        const owed = noteServerReached()
-        if ('error' in res) {
-          toast.error(res.error)
-          if (owed) await safeRefresh() // a returned error revalidated nothing: run the owed recovery refresh
-          return
-        }
-        toast.success(res.data.status === 'cleared' ? HELD_CLEARED_MESSAGE : HELD_ALREADY_CLEARED_MESSAGE)
-      } finally {
+        res = await clearHeldMovement(row.movementId, note, row.updatedAt)
+      } catch (e) {
+        addBreadcrumbLazy('action.rejected', 'held-movement:clear')
+        // The call rejected (network drop, deploy, a refused session): the clear may have landed, so repaint once.
         close()
+        toast.error(actionFailureText(e, HELD_CLEAR_REJECTED_MESSAGE))
+        if (!isSignedOutRejection(e)) await safeRefresh()
+        return
       }
+      const owed = noteServerReached()
+      if ('error' in res) {
+        toast.error(res.error)
+        if (res.uncertain) {
+          // The reply proves nothing: the clear may have landed, so the list is re-read and the dialog closes.
+          close()
+          await safeRefresh()
+          return
+        }
+        // A definite refusal changed nothing: the dialog and the note stay for a retry.
+        if (owed) await safeRefresh() // a returned error revalidated nothing: run the owed recovery refresh
+        return
+      }
+      close()
+      toast.success(res.data.status === 'cleared' ? HELD_CLEARED_MESSAGE : HELD_ALREADY_CLEARED_MESSAGE)
     })
   }
 
@@ -92,7 +100,7 @@ export default function HeldMovementsList({ rows }: { rows: HeldRow[] }) {
                 <p className="break-words text-sm text-muted-foreground">
                   {row.storeName} · effective {row.effectiveDate ? <PhtDate ymd={row.effectiveDate} /> : 'date unknown'} · held since <PhtDate instant={row.listedAt} />
                 </p>
-                {row.reason && <p className="break-words text-sm text-muted-foreground">Why: {row.reason}</p>}
+                <p className="break-words text-sm text-muted-foreground">Why: {heldReasonText(row.reason)}</p>
                 <Link
                   href={`/dashboard/admin/deployment/guard-movement/${row.movementId}`}
                   className={`inline-flex items-center text-sm text-link underline-offset-2 hover:underline ${TAP_MD}`}

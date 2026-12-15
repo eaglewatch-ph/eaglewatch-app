@@ -135,3 +135,4 @@ full record.
 - 2026-12-15 · #218 · Roster import round 26: record the 2026-12-15 import scripts · risk high · rounds 5 · arbiter 5 (fix-verify 4, opus 4) · blocked · Codex 7d: 1456 runs (483 high)
 - 2026-12-15 · #222 · Data repair: merge the duplicate Planet Sports Tuguegarao store · risk high · rounds 4 · arbiter 4 (opus 3) · awaiting-owner-merge · Codex 7d: 1456 runs (483 high)
 - 2026-12-15 · #223 · Sound-off: a refused evening Start names the duty that blocks it (#205) · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1489 runs (494 high)
+- 2026-12-15 · #228 · Non-Compliance: a day-off sound-off filed before 8 AM no longer shows as missed · risk high · rounds 3 · arbiter 3 (opus 2) · awaiting-owner-merge · Codex 7d: 1489 runs (494 high)

@@ -6,9 +6,11 @@
 -- guards that must NOT count (resigned, pending renewal, nothing expired); detachment E holds one guard (isolation).
 -- Section 6 (migration 20270223090000): expiring_guard_sets = guards whose DUE-WITHIN-30-DAYS documents are exactly that set.
 -- Section 7 (same migration): a TEST-coded guard and an office_staff employee in D are out of BOTH the expired and the expiring legs.
+-- Section 8 (migration 20270227090000): the key list now comes from public.doc201_doc_keys(): an expired training_sbr record counts (it is one of the
+-- eight keys), an expired firearms_license record does not (it is not), and the helper is callable by signed-in sessions but not by anon.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(28);
+select plan(33);
 
 insert into auth.users (id, email, aud, role) values
   ('d0c20a00-0000-4000-b000-000000000001', 'pgtap-sel-admin@pgtap.invalid', 'authenticated', 'authenticated');
@@ -221,6 +223,31 @@ select is((select per_type from public.doc201_expired_by_detachment('2026-06-20'
 select is((select expiring_guard_sets from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
   '{"chest_xray":1,"medical_cert,police_clearance":1,"barangay_clearance,chest_xray":2,"lesc":1}'::jsonb,
   '7b. expiring leg: the TEST guard (medical_cert) and the office_staff licence date add nothing to expiring_guard_sets');
+-- ---- 8. the key list comes from doc201_doc_keys() --------------------------------------------------------------------------
+-- g14 (detachment G) holds one expired training_sbr record; g15 (detachment H) one expired firearms_license record.
+insert into public.detachments (id, name, area, city, client_id, start_date) values
+  ('d0c20a00-0000-4000-8000-000000000d04', 'pgTAP SEL G', 'NCR', 'Pgtap City', 'd0c20a00-0000-4000-8000-0000000000d1', '2025-01-01'),
+  ('d0c20a00-0000-4000-8000-000000000d05', 'pgTAP SEL H', 'NCR', 'Pgtap City', 'd0c20a00-0000-4000-8000-0000000000d1', '2025-01-01');
+insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name, start_date) values
+  (pg_temp.en(14), 'guard', 'on_duty', 'd0c20a00-0000-4000-8000-000000000d04', 'pgtap', 'sel-g14', '2025-01-01'),
+  (pg_temp.en(15), 'guard', 'on_duty', 'd0c20a00-0000-4000-8000-000000000d05', 'pgtap', 'sel-g15', '2025-01-01');
+insert into public.employee_document_records (employee_id, document_type_id, expiry_date) values
+  (pg_temp.en(14), pg_temp.ty('training_sbr'),     '2026-06-10'),
+  (pg_temp.en(15), pg_temp.ty('firearms_license'), '2026-06-10');
+select is((select per_type from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d04'),
+  '{"training_sbr":1}'::jsonb, '8a. ALLOW: an expired training_sbr record is counted (the helper lists it)');
+select is((select count(*)::int from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d05'), 0,
+  '8b. DENY: an expired firearms_license record is not counted (not in the helper list)');
+select is(public.doc201_doc_keys(),
+  array['neuro_psych','drug_test','nbi_clearance','barangay_clearance','police_clearance','medical_cert','chest_xray','training_sbr']::text[],
+  '8c. the helper returns the eight keys in order');
+select is(
+  array[has_function_privilege('authenticated', 'public.doc201_doc_keys()', 'execute'),
+        has_function_privilege('service_role',   'public.doc201_doc_keys()', 'execute'),
+        has_function_privilege('anon',           'public.doc201_doc_keys()', 'execute')],
+  array[true, true, false], '8d. EXECUTE on the helper: authenticated + service_role yes, anon no');
+select is((select p.provolatile::text || ',' || coalesce(array_to_string(p.proconfig, ','), '') from pg_proc p where p.oid = 'public.doc201_doc_keys()'::regprocedure),
+  'i,search_path=""', '8e. the helper is IMMUTABLE with an empty search_path');
 set local role anon;
 select throws_ok($$ select * from public.doc201_expired_by_detachment('2026-06-20') $$, '42501', null, '6e. anon cannot call the function');
 reset role;

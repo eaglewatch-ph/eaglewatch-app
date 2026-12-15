@@ -15,11 +15,13 @@
 --   6. (20270219100000) an address is compared as the word set of street + city together (same words split differently, one side's words inside the other's, case / punctuation: not listed;
 --      truly different or a blank app address: listed; a newer run's subset row supersedes); the field filter (own rows, own total, paging inside it, unknown field, deny); the per-field counts;
 --      a page with no data row is one no_rows row that keeps the counts.
+--   7. (20270219100300) the list's speed: the word helper is not run for rows whose address is equal after normalising (call count, not a timing), and the answer equals the plain word rule on odd-space /
+--      no-value / split / subset rows.
 -- Synthetic fixtures only (obviously fake phones 0900..., guard codes CCI-nnn, .invalid addresses); everything rolls back. The import creates ON COMMIT DROP temp tables, so
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(134);
+select plan(137);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -390,6 +392,45 @@ select is(pg_temp.adr(58), false, 'address words: a newer run holding fewer word
 select is(pg_temp.adr(57), true, 'address words: a newer run whose words do not match the app''s leaves the snapshot row listed (positive arm of the superseded rule)');
 select is((select string_agg(distinct l.guard_code, ',') from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) l where l.guard_code ~ '^CCI-05[0-9]$' and l.field = 'address'), 'CCI-054,CCI-055,CCI-057',
           'address words: of the nine new guards exactly the three that differ are listed');
+
+-- (20270219100300) speed. The list ran into the API's 8 s statement limit on the live data because the word helper (search_path '', so never inlined) ran for EVERY snapshot row, nearly all of them with the
+-- same address on both sides. A call count is the cheap, steady proof (a timing budget would depend on the machine): 1,200 more guards of which only 240 differ after normalising must not be put through
+-- the helper. Cell shapes by n % 20: 0 truly different; 1 split between street and city; 2 the old site adds words; 3-5 and 11-18 byte-equal; 6 case / spacing; 7 no-break, tab and ideographic spaces;
+-- 8 the no-value spellings 'N/A' vs '-'; 9 blank app address vs 'N/A'; 10 both blank; 19 odd spaces AND a different city. The old rule is restated below as the oracle.
+create temp table t_bulk as
+select n, 'CCX-' || lpad(n::text, 4, '0') as code, n % 20 as m,
+  case n % 20 when 2 then '12 Sample St Brgy X' when 9 then null when 10 then '' else '12 Sample St' end as e_street,
+  case n % 20 when 1 then 'Brgy X, Testville City' when 9 then null when 10 then '' when 8 then 'N/A' else 'Testville City' end as e_city,
+  case n % 20 when 0 then '9 Other Ave' when 1 then '12 Sample St Brgy X' when 2 then '12 Sample St' when 6 then '  12 SAMPLE   st '
+              when 7 then '12' || chr(160) || 'Sample' || chr(9) || 'St' || chr(12288) when 9 then 'N/A' when 10 then null
+              when 19 then '12' || chr(160) || 'Sample' || chr(9) || 'St' || chr(12288) else '12 Sample St' end as o_street,
+  case n % 20 when 0 then 'Otherton' when 6 then 'testville city' when 7 then 'Testville' || chr(8195) || 'City' when 8 then '-' when 9 then '-' when 10 then null
+              when 19 then 'Otherton' else 'Testville City' end as o_city
+  from generate_series(1, 1200) n;
+insert into public.employees (id, employee_type, status, first_name, last_name, guard_code, start_date, contact_number, civil_status, street, city)
+select pg_temp.eid(1000 + b.n), 'guard', 'reserve', 'Test', 'Guard1' || lpad(b.n::text, 4, '0'), b.code, date '2024-01-01', '09000000100', 'single', b.e_street, b.e_city from t_bulk b;
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day, contact_since, civil_status_since)
+select (select id from t_run), pg_temp.eid(1000 + b.n), '09000000100', null, b.o_street, b.o_city, pg_temp.d1(), pg_temp.d1(), pg_temp.d1() from t_bulk b;
+create function pg_temp.old_rule_listed() returns text language sql as $f$
+  -- 20270219100000's address rule over every snapshot row, word helper on every row: the answer the faster list has to keep
+  select coalesce(string_agg(e.guard_code, ',' order by e.guard_code), '')
+    from public.old_site_guard_details s
+    join public.employees e on e.id = s.employee_id
+    cross join lateral (select public._old_site_address_words(s.street, s.city) as ow, public._old_site_address_words(e.street, e.city) as aw) w
+   where s.import_run_id = (select id from t_run)
+     and cardinality(w.ow) > 0 and (cardinality(w.aw) = 0 or not (w.ow <@ w.aw or w.aw <@ w.ow))
+     and not exists (select 1 from public.old_site_guard_details x cross join lateral (select public._old_site_address_words(x.street, x.city) as xw) xx
+                      where x.employee_id = s.employee_id and x.import_run_id > s.import_run_id and cardinality(xx.xw) > 0 and cardinality(w.aw) > 0 and (xx.xw <@ w.aw or w.aw <@ xx.xw))
+$f$;
+set local track_functions = 'all';
+create temp table t_calls as select coalesce(pg_stat_get_xact_function_calls('public._old_site_address_words(text,text)'::regprocedure), 0) as c0;
+create temp table t_fast as select * from public.accessibility_old_site_differences_list(pg_temp.u(11), 'address', null, 0);
+select is((select (coalesce(pg_stat_get_xact_function_calls('public._old_site_address_words(text,text)'::regprocedure), 0) - c0) < 10000 from t_calls), true,
+          'speed: one list call puts only the rows whose address differs after normalising through the word helper, not every snapshot row (catches: the helper running per row again: about 167,000 calls here against about 1,300, the live 8 s timeout)');
+select is((select coalesce(string_agg(distinct guard_code, ',' order by guard_code), '') from t_fast where code = 'ok'), pg_temp.old_rule_listed(),
+          'speed: the faster list returns exactly the guards the plain word rule lists, over the fixtures and the 1,200 odd-space / no-value / split / subset rows (catches: the prefilter dropping a row the rule lists, or listing one it does not)');
+select is((select count(*)::int from t_fast f join t_bulk b on b.code = f.guard_code where b.m in (0, 19)) || ',' || (select count(*)::int from t_fast f join t_bulk b on b.code = f.guard_code where b.m not in (0, 19)),
+          '120,0', 'speed: of the bulk guards exactly the 120 truly different ones are listed, among them the odd-space row whose city differs (catches: a normalisation that is too loose hiding a difference)');
 
 -- the field filter and the per-field counts
 create function pg_temp.fl(p_field text, p_limit int default null, p_offset int default 0) returns table (code text, total int, cc int, vc int, ac int, f text, n text)

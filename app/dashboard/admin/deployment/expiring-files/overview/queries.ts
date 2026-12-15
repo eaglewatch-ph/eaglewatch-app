@@ -460,6 +460,8 @@ export interface RankedDetachmentRow {
   perTypeWorst?: Partial<Record<Doc201GridKey, number>>
   /** Guards per EXACT set of expired documents: { 'drug_test,lesc': 2 } (sorted, comma-joined keys). Absent like `perTypeWorst`. */
   guardSets?: Record<string, number>
+  /** Guards per EXACT set of documents due within 30 days (same key format as `guardSets`). Absent when the RPC predates migration 20270223090000. */
+  expiringGuardSets?: Record<string, number>
 }
 
 /** League table of detachments by expired-doc count — Task 1's
@@ -485,6 +487,7 @@ export async function loadRankedByDetachment(today: string): Promise<RankedByDet
     // Undefined (not {}) for an old RPC without the columns: an empty object would claim "no expired documents".
     perTypeWorst: r.per_type_worst ?? undefined,
     guardSets: r.guard_sets ?? undefined,
+    expiringGuardSets: r.expiring_guard_sets ?? undefined,
   })) }
 }
 

@@ -40,7 +40,7 @@ revoke all on function public.seven_day_decision_json(uuid) from public, anon;
 grant execute on function public.seven_day_decision_json(uuid) to authenticated, service_role;
 
 -- 2. one streak group: every day the caller can read (void ones only on request), each with its live and superseded links. null when the caller reads none of its days.
---    repeat_this_month = distinct non-void streaks of the guard with a day in the CURRENT PHT month (read time; the discipline notice is the reconcile `repeat` event).
+--    repeat_this_month = distinct non-void streaks of the guard with a day in the CURRENT PHT month, days still waiting out their void clock (missing_since) left out as the reconcile leaves them out (read time; the discipline notice is the reconcile `repeat` event).
 create or replace function public.seven_day_group_json(p_guard_id uuid, p_streak_start date, p_client_kind text, p_include_void boolean)
 returns jsonb
 language sql stable security invoker set search_path = ''
@@ -67,7 +67,7 @@ as $fn$
       'last_work_date', (select max(d.work_date) from d),
       'day_count', (select count(*) from d),
       'repeat_this_month', (select count(distinct r.streak_start) from public.seven_day_duties r, m
-                             where r.guard_id = p_guard_id and r.status <> 'void' and r.work_date >= m.first_day and r.work_date < (m.first_day + interval '1 month')::date),
+                             where r.guard_id = p_guard_id and r.status <> 'void' and r.missing_since is null and r.work_date >= m.first_day and r.work_date < (m.first_day + interval '1 month')::date),
       'days', (select jsonb_agg(
                  jsonb_build_object(
                    'id', d.id, 'work_date', d.work_date, 'detachment_id', d.detachment_id, 'client_kind', d.client_kind, 'shift', d.shift,
@@ -95,6 +95,7 @@ revoke all on function public.seven_day_group_json(uuid, date, text, boolean) fr
 grant execute on function public.seven_day_group_json(uuid, date, text, boolean) to authenticated, service_role;
 
 -- 3. the list
+--    groups are paged (offset / limit, total_groups); the open advance requests are one list capped at 200, advance_total is the count of all of them so a cut is visible.
 create or replace function public.seven_day_page(
   p_client_kind text default null, p_status text[] default null, p_detachment_id uuid default null, p_sa_id uuid default null, p_guard_id uuid default null,
   p_search text default null, p_overdue_only boolean default false, p_offset int default 0, p_limit int default 25)
@@ -158,6 +159,7 @@ begin
                'void',         (select count(*) from scope s where s.status = 'void')),
              'overdue', (select count(*) from scope s where s.is_overdue),
              'advance_for_approval', (select count(*) from adv where adv.status = 'for_approval')),
+           'advance_total', (select count(*) from adv),
            'advance', coalesce((select jsonb_agg(
                         jsonb_build_object(
                           'id', a.id, 'guard_id', a.guard_id,

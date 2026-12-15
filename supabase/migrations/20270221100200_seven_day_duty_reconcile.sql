@@ -320,6 +320,7 @@ begin
         select q.* from public.seven_day_advance_requests q
          where q.guard_id = s.guard_id and q.expected_date = s.work_date and s.day_number = 7 and q.expected_streak_start = s.streak_start
            and q.detachment_id = s.detachment_id and q.status in ('for_approval', 'returned', 'approved', 'rejected')
+           and v_today <= q.expected_date + 7   -- the grace week of the hourly expiry: a request past it never matches, whether or not that job ran yet
          order by q.created_at desc, q.id limit 1) r on true
      where s.guard_id = any (v_guards)
        and not exists (select 1 from public.seven_day_duties d where d.guard_id = s.guard_id and d.work_date = s.work_date)
@@ -371,7 +372,7 @@ begin
        group by 1, 2
     ) c
    where (select count(distinct x.streak_start) from public.seven_day_duties x
-           where x.guard_id = c.guard_id and x.status <> 'void' and x.work_date >= c.m and x.work_date < (c.m + interval '1 month')::date) >= 3
+           where x.guard_id = c.guard_id and x.status <> 'void' and x.missing_since is null and x.work_date >= c.m and x.work_date < (c.m + interval '1 month')::date) >= 3
   on conflict (guard_id, event_month) where event = 'repeat' do nothing;
   get diagnostics v_repeat = row_count;
   v_n := v_repeat;
@@ -391,6 +392,7 @@ declare
   v_gen  bigint;
   v_done bigint;
   v_ran  boolean;
+  v_held int;
 begin
   if auth.uid() is not null then
     raise exception 'Not allowed' using errcode = '42501';
@@ -399,8 +401,9 @@ begin
   if v_gen <= v_done then
     return;
   end if;
-  select r.ran into v_ran from public.seven_day_reconcile('recent') r;
-  if v_ran then
+  select r.ran, r.mass_void_blocked into v_ran, v_held from public.seven_day_reconcile('recent') r;
+  -- a held mass-void brake keeps the generation open: the next tick re-runs and re-reports SD001 until an admin's go (Cron Health only reads the newest run's window)
+  if v_ran and v_held = 0 then
     update public.seven_day_control set reconciled_generation = greatest(reconciled_generation, v_gen);
   end if;
 end;
@@ -433,13 +436,14 @@ begin
     return;
   end if;
 
-  -- (C) a request expires on a PROVEN mismatch (the guard has streak data on or after the expected date and none of it is a day 7 at the same site starting on the expected start)
+  -- (C) a request expires on a PROVEN mismatch: the guard has a streak row ON the expected date and it is not a day 7 at the same site starting on the expected start.
+  --     A later row with the expected date still unfiled proves nothing (a late filing is normal): such a request waits for the grace week.
   with m as (
     select r.id, r.status, r.current_submission_id as sub, r.current_decision_id as dec, r.detachment_id
       from public.seven_day_advance_requests r
      where r.status not in ('used', 'expired')
        and (v_today > r.expected_date + 7
-            or (exists (select 1 from public.v_dtr_consecutive_streaks s where s.guard_id = r.guard_id and s.work_date >= r.expected_date)
+            or (exists (select 1 from public.v_dtr_consecutive_streaks s where s.guard_id = r.guard_id and s.work_date = r.expected_date)
                 and not exists (select 1 from public.v_dtr_consecutive_streaks s
                                  where s.guard_id = r.guard_id and s.work_date = r.expected_date and s.duty_streak_days = 7
                                    and s.detachment_id = r.detachment_id and s.work_date - 6 = r.expected_streak_start)))

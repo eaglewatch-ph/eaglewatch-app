@@ -10,14 +10,14 @@
 --   BLIP                  a gap that closes within the hour changing anything (version, events).
 --   RESTORE               a voided day that comes back keeping its old approval, or keeping a live link (payroll would pay it).
 --   SITE                  a day moved to another site keeping its approval, losing the old link, or a merged-away site (chain of two) losing the approval.
---   ADVANCE               an advance request inherited by the wrong day, not inherited by a late-filed day 7, or expired on a missing / late DTR instead of a proven mismatch.
+--   ADVANCE               an advance request inherited by the wrong day, not inherited by a late-filed day 7, or expired on a missing / late DTR instead of a proven mismatch, a request past its grace still inherited, a later row expiring a request whose expected day is merely unfiled.
 --   REPEAT                the third streak of a month flagged twice, or not at all.
 --   OVERDUE               an overdue reminder written every hour, or not again for a new episode.
 --   MASS VOID             a run voiding more than 25 days at once, unseen; the run result Cron Health reads.
 --   ACL                   a session role (or a JWT-bearing caller) running reconcile.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(119);
+select plan(126);
 
 create function pg_temp.t0() returns date language sql stable as $$ select (now() at time zone 'Asia/Manila')::date $$;
 create function pg_temp.u() returns uuid language sql immutable as $$ select '27300000-0000-4000-8000-0000000a0001'::uuid $$;
@@ -250,6 +250,19 @@ select pg_temp.run();
 select is(pg_temp.st(12, 5), 'approved:1', 'advance: a late-filed day 7 inherits the approved request inside the grace window (Review Focus 5)');
 select is((select status from public.seven_day_advance_requests where id = (select v::uuid from kv where k = 'r_late')), 'used', 'advance: that request is used');
 select is((select expired from public.seven_day_hourly()), 0, 'hourly: a second run expires nothing more');
+-- a LATER row with the expected date still unfiled is no proof of a mismatch (guard 25: days 1-6, day 7 unfiled, then one row after it); a request past its grace never matches (guard 26)
+insert into kv select 'r_gap', pg_temp.adv(25, 1, 4, 'approved')::text;
+insert into kv select 'r_past', pg_temp.adv(26, 1, 9, 'approved')::text;
+select pg_temp.days(25, 1, 10, 5);
+select pg_temp.days(25, 1, 3, 3);
+select pg_temp.days(26, 1, 15, 9);   -- day 7 on the expected date, filed after the grace week and before the hourly job ran
+select pg_temp.run();
+select is(pg_temp.st(26, 9), 'pending_sa:1', 'advance: a request past its grace week is not inherited even before the hourly expiry ran (FAILS IF the match ignores the deadline the expiry applies)');
+select is((select expired from public.seven_day_hourly()), 1, 'hourly: only the request past its grace expires; a later row with the expected day unfiled proves nothing (FAILS IF any later row expires the request)');
+select is((select status from public.seven_day_advance_requests where id = (select v::uuid from kv where k = 'r_gap')), 'approved', 'advance: the request whose expected day is still unfiled stays approved');
+select pg_temp.days(25, 1, 4, 4);   -- the expected day is filed late
+select pg_temp.run();
+select is(pg_temp.st(25, 4), 'approved:1', 'advance: the day 7 filed late inherits the approval (FAILS IF a later row expired the request first)');
 
 -- ===== REPEAT (third streak of a PHT month) ==========================================================================================
 select pg_temp.dayson(10, 1, pg_temp.ms(), pg_temp.ms() + 6);
@@ -264,6 +277,18 @@ select is((select count(*) from public.seven_day_events where event = 'repeat' a
 select is((select repeat_flagged from last_run), 1, 'repeat: reconcile reports it');
 select pg_temp.run('full');
 select is((select count(*) from public.seven_day_events where event = 'repeat' and guard_id = pg_temp.g(10)), 1::bigint, 'repeat: running again never writes a second one (FAILS IF every run re-flags the guard)');
+
+-- a correction inside a second streak must not count a third one (guard 27: two streaks, the second 8 days; its first day is removed)
+select pg_temp.dayson(27, 1, pg_temp.ms(), pg_temp.ms() + 6);
+select pg_temp.dayson(27, 1, pg_temp.ms() + 8, pg_temp.ms() + 15);
+select pg_temp.run('full');
+delete from public.guard_soundoffs where guard_id = pg_temp.g(27) and (submitted_at at time zone 'Asia/Manila')::date = pg_temp.ms() + 8;
+select pg_temp.run('full');
+select ok((select d.missing_since is not null and d.status = 'pending_sa' from public.seven_day_duties d where d.guard_id = pg_temp.g(27) and d.work_date = pg_temp.ms() + 14),
+  'repeat: setup, the former day 7 of the shortened streak waits out its clock');
+select is((select count(*) from public.seven_day_events where event = 'repeat' and guard_id = pg_temp.g(27)), 0::bigint, 'repeat: a corrected second streak is no third streak (FAILS IF days awaiting void are counted next to the corrected streak)');
+select pg_temp.dayson(27, 1, pg_temp.ms() + 8, pg_temp.ms() + 8);   -- the day comes back: nothing stays on the missing clock for the mass-void block
+select pg_temp.run('full');
 
 -- ===== recent vs full window ==========================================================================================================
 select pg_temp.dayson(21, 1, pg_temp.t0() - 56, pg_temp.t0() - 50);
@@ -341,6 +366,8 @@ select is((select mass_void_blocked from last_run), 1, 'mass void: the run repor
 select is((select count(*) from public.seven_day_duties where guard_id between pg_temp.g(30) and pg_temp.g(56) and status = 'void'), 0::bigint, 'mass void: all 27 days are still live');
 select ok((select errors = 1 and first_sqlstate = 'SD001' from public.cron_run_results where job_name = 'seven-day-reconcile'), 'mass void: Cron Health''s run result says SD001 (errors = 1)');
 select ok((select count(*) = 1 from public.cron_run_result_history where job_name = 'seven-day-reconcile' and first_sqlstate = 'SD001'), 'mass void: and so does the run history Cron Health reads per run');
+select public.seven_day_reconcile_tick();
+select ok((select reconciled_generation < refresh_generation from public.seven_day_control), 'mass void: the tick keeps the generation open while the brake holds (FAILS IF the next idle tick clears the SD001 alarm)');
 select is(pg_temp.st_sql('select public.seven_day_reconcile(''bogus'', false)'), '22023', 'input: an unknown mode is refused (22023)');
 select pg_temp.run('full', true);
 select is((select voided from last_run), 27, 'mass void: the admin go (allow_mass_void) voids them');

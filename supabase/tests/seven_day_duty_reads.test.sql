@@ -12,10 +12,11 @@
 --   REGISTRY  a notifiable event kind without a (disabled, in-app only) registry row.
 -- Users: 1 SA of A · 2 SA of B · 3 supervisor-only of A · 4 coverer of A (01-10..12) · 5 admin (view + edit) · 6 read-restricted admin · 7 view-only admin · 8 unclassified admin ·
 --        9 read-restricted admin who is also sa + supervisor at A · 10 inactive SA · 11 guard · 12 department_manager. Sites A, B (McDonalds), P (Planet Sports).
--- Duties: 01 A 01-10 approved (old link at B) · 02 B 01-10 for_approval (old link at A) · 03 P 01-11 pending · 04 A 01-20 for_approval · 05 A 01-25 pending 3 days (overdue) · 11..13 guard 23, current month.
+-- Duties: 01 A 01-10 approved (old link at B) · 02 B 01-10 for_approval (old link at A) · 03 P 01-11 pending · 04 A 01-20 for_approval · 05 A 01-25 pending 3 days (overdue) · 11..13 guard 23 (current month) and 14, 15 guard 24 (previous month), both at P.
+-- The January 2027 days are fixed dates; everything that follows the clock sits at the Planet Sports site, so no McDonalds list, count or page position depends on today's date.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(91);
+select plan(93);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -111,19 +112,23 @@ insert into public.seven_day_events (duty_id, advance_request_id, event, to_stat
   (null, null, 'repeat', null, null, pg_temp.e(21), '2027-01-01');
 
 
--- extra fixtures for the reads: names / codes (search), an OVERDUE day at A (guard 22), and three streaks of guard 23 in the CURRENT PHT month (the read-time "3+ streaks" count)
+-- extra fixtures for the reads: names / codes (search), an OVERDUE day at A (guard 22), three streaks of guard 23 in the CURRENT PHT month and two of guard 24 in the PREVIOUS one, both at the Planet Sports site (the read-time "3+ streaks this month" count)
 update public.employees set full_name = 'Sdr Alpha', guard_code = 'SDR-21' where id = pg_temp.e(21);
 update public.employees set full_name = 'Sdr Bravo', guard_code = 'SDR-22' where id = pg_temp.e(22);
 insert into public.employees (id, employee_type, status, linked_user_ids, full_name, guard_code) values (pg_temp.e(23), 'guard', 'on_duty', '{}', 'Sdr Charlie', 'SDR-23');
 insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, pending_since) values
   (pg_temp.duty(5), pg_temp.e(22), '2027-01-25', pg_temp.d(1), 'mcdonalds', 'DS', '2027-01-19', true, 7, 'pending_sa', now() - interval '3 days');
+insert into public.employees (id, employee_type, status, linked_user_ids, full_name, guard_code) values (pg_temp.e(24), 'guard', 'on_duty', '{}', 'Sdr Delta', 'SDR-24');
 insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, pending_since)
-select pg_temp.duty(10 + n), pg_temp.e(23), (m + (n * 7 + 1))::date + 6, pg_temp.d(1), 'mcdonalds', 'DS', (m + (n * 7 + 1))::date, true, 7, 'pending_sa', now()
+select pg_temp.duty(10 + n), pg_temp.e(23), (m + (n * 7 + 1))::date + 6, pg_temp.d(3), 'planet-sports', 'DS', (m + (n * 7 + 1))::date, true, 7, 'pending_sa', now()
   from (select date_trunc('month', (now() at time zone 'Asia/Manila'))::date as m) x, generate_series(0, 2) n;
+insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, pending_since)
+select pg_temp.duty(14 + n), pg_temp.e(24), (m + (n * 7 + 1))::date + 6, pg_temp.d(3), 'planet-sports', 'DS', (m + (n * 7 + 1))::date, true, 7, 'pending_sa', now()
+  from (select (date_trunc('month', (now() at time zone 'Asia/Manila')) - interval '1 month')::date as m) x, generate_series(0, 1) n;
 create function pg_temp.gs(j jsonb) returns text language sql immutable as $$
   select coalesce(string_agg(right(g ->> 'guard_id', 2) || '@' || (g ->> 'streak_start') || '[' ||
            (select string_agg(right(dy ->> 'id', 2), ',' order by ord) from jsonb_array_elements(g -> 'days') with ordinality t(dy, ord)) || ']', ' ' order by o), '')
-    from jsonb_array_elements(j -> 'groups') with ordinality x(g, o) where (g ->> 'guard_id') not like '%0023' $$;
+    from jsonb_array_elements(j -> 'groups') with ordinality x(g, o) where (g ->> 'guard_id') not like '%0023' and (g ->> 'guard_id') not like '%0024' $$;
 create function pg_temp.lk(j jsonb) returns int language sql immutable as $$
   select coalesce(sum(jsonb_array_length(dy -> 'links')), 0)::int from jsonb_array_elements(j -> 'groups') g, jsonb_array_elements(g -> 'days') dy $$;
 create function pg_temp.pg(p_client text default 'mcdonalds', p_status text[] default null, p_det int default null, p_sa int default null, p_guard int default null,
@@ -138,7 +143,8 @@ grant execute on function pg_temp.gs(jsonb), pg_temp.lk(jsonb), pg_temp.pg(text,
 set local role authenticated;
 select pg_temp.act(5);
 select is(pg_temp.gs(pg_temp.pg()), '22@2027-01-19[05] 21@2027-01-14[04] 21@2027-01-04[01] 22@2027-01-04[02]', 'admin (view + edit): every McDonalds group, newest last day first');
-select is((pg_temp.pg() ->> 'total_groups')::int, 7, 'admin: total_groups counts every group of the filter (the 4 January groups + the 3 current-month streaks of guard 23)');
+select is((pg_temp.pg() ->> 'total_groups')::int, 4, 'admin: total_groups counts every group of the filter (the 4 McDonalds groups of January)');
+select is((pg_temp.pg() ->> 'advance_total')::int, 2, 'admin: advance_total counts every open advance request of the filter (FAILS IF a list cut at its cap cannot be seen)');
 select pg_temp.act(5);
 select is(pg_temp.gs(pg_temp.pg('planet-sports')), '21@2027-01-05[03]', 'admin: the Planet Sports list holds only Planet Sports days');
 select is(jsonb_array_length(pg_temp.pg() -> 'advance'), 2, 'admin: both open advance requests are listed');
@@ -170,7 +176,7 @@ select is(pg_temp.gs(pg_temp.pg()), '', 'guard: nothing');
 select pg_temp.act(5);
 select is(pg_temp.gs(pg_temp.pg(p_status => array['for_approval'])), '21@2027-01-14[04] 22@2027-01-04[02]', 'status filter: for_approval groups');
 select is(pg_temp.gs(pg_temp.pg(p_overdue => true)), '22@2027-01-19[05]', 'overdue only: the day waiting more than 48 h');
-select is(pg_temp.pg() -> 'counts' -> 'by_status', '{"void": 0, "approved": 1, "rejected": 0, "returned": 0, "pending_sa": 4, "for_approval": 2}'::jsonb, 'counts per status (days of the filter, not of the status)');
+select is(pg_temp.pg() -> 'counts' -> 'by_status', '{"void": 0, "approved": 1, "rejected": 0, "returned": 0, "pending_sa": 1, "for_approval": 2}'::jsonb, 'counts per status (days of the filter, not of the status)');
 select is((pg_temp.pg() -> 'counts' ->> 'overdue')::int, 1, 'counts: one overdue day');
 select is((pg_temp.pg() -> 'counts' ->> 'advance_for_approval')::int, 2, 'counts: two advance requests for approval');
 select is(pg_temp.gs(pg_temp.pg(p_det => 2)), '22@2027-01-04[02]', 'detachment filter');
@@ -180,11 +186,11 @@ select is(pg_temp.gs(pg_temp.pg(p_search => 'sdr-22')), '22@2027-01-19[05] 22@20
 select is(pg_temp.gs(pg_temp.pg(p_search => '%')), '', 'a LIKE wildcard is plain text in the search');
 select is(pg_temp.gs(pg_temp.pg(p_off => 0, p_lim => 1)) || '|' || pg_temp.gs(pg_temp.pg(p_off => 1, p_lim => 1)) || '|' || pg_temp.gs(pg_temp.pg(p_off => 2, p_lim => 1)) || '|' || pg_temp.gs(pg_temp.pg(p_off => 3, p_lim => 1)),
           '22@2027-01-19[05]|21@2027-01-14[04]|21@2027-01-04[01]|22@2027-01-04[02]', 'paging one group at a time walks the whole list once (the two groups tied on 01-10 keep their order)');
-select is(pg_temp.gs(pg_temp.pg(p_off => 7, p_lim => 1)), '', 'paging past the end is empty');
+select is(pg_temp.gs(pg_temp.pg(p_off => 4, p_lim => 1)), '', 'paging past the end is empty');
 select is(pg_temp.gs(pg_temp.pg(null, p_guard => 21)), '21@2027-01-14[04] 21@2027-01-05[03] 21@2027-01-04[01]', 'guard history: both clients with a null client and the guard');
 select is((select count(*)::int from jsonb_array_elements(pg_temp.pg(null, p_guard => 21) -> 'groups') g where g ->> 'client_kind' = 'planet-sports'), 1, 'guard history: includes the Planet Sports streak');
-select is((select (g ->> 'repeat_this_month')::int from jsonb_array_elements(pg_temp.pg('mcdonalds', null, null, null, 23) -> 'groups') g limit 1), 3, 'read-time repeat count: three streaks in the current month');
-select is((select (g ->> 'repeat_this_month')::int from jsonb_array_elements(pg_temp.pg('mcdonalds', null, null, null, 21) -> 'groups') g limit 1), 0, 'read-time repeat count: another guard with old streaks only: 0');
+select is((select (g ->> 'repeat_this_month')::int from jsonb_array_elements(pg_temp.pg('planet-sports', null, null, null, 23) -> 'groups') g limit 1), 3, 'read-time repeat count: three streaks in the current month');
+select is((select (g ->> 'repeat_this_month')::int from jsonb_array_elements(pg_temp.pg('planet-sports', null, null, null, 24) -> 'groups') g limit 1), 0, 'read-time repeat count: another guard with streaks of the previous month only: 0');
 select is(pg_temp.lk(pg_temp.pg()), 5, 'admin: every link, live and superseded (d1 has 2, d2 has 2, d4 has 1)');
 select pg_temp.act(1);
 select is(pg_temp.lk(pg_temp.pg()), 2, 'SA of A: the superseded links of the former site stay hidden (only the live links of d1 and d4)');
@@ -213,7 +219,7 @@ select pg_temp.act(5);
 select is(public.seven_day_pending_count(), 4, 'approver: 2 days + 2 advance requests for approval (both clients)');
 select is(public.seven_day_pending_count('planet-sports'), 0, 'approver: nothing for approval at Planet Sports');
 select pg_temp.act(1);
-select is(public.seven_day_pending_count('mcdonalds'), 4, 'SA of A: the pending days of the own site (the overdue one + guard 23''s three); the Planet Sports one is not theirs');
+select is(public.seven_day_pending_count('mcdonalds'), 1, 'SA of A: the pending day of the own site (the overdue one); the Planet Sports ones are not theirs');
 select pg_temp.act(2);
 select is(public.seven_day_pending_count('mcdonalds'), 0, 'SA of B: nothing pending');
 select pg_temp.act(7);
@@ -278,14 +284,18 @@ reset role;
 -- ===== LOOKUP (activated: case / pre_floor / awaiting_sync) ========================================================================
 create function pg_temp.fl() returns date language sql stable as $$ select ((now() at time zone 'Asia/Manila')::date - 10) $$;
 grant execute on function pg_temp.fl() to public;
--- a duty row before the floor and a void one, to prove 'case' needs a live row and 'pre_floor' only applies when no row exists
+-- guard 25 has no other rows: a day at B dated after the floor (relative to today), so the lookups never meet a fixed fixture date
+insert into public.employees (id, employee_type, status, linked_user_ids) values (pg_temp.e(25), 'guard', 'on_duty', '{}');
+insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, pending_since)
+values (pg_temp.duty(16), pg_temp.e(25), pg_temp.fl() + 5, pg_temp.d(2), 'mcdonalds', 'DS', pg_temp.fl() - 1, true, 7, 'pending_sa', now());
 set local role authenticated;
 select pg_temp.act(5);
 select is(pg_temp.lu(21, '2027-01-10'), 'case:approved', 'activated: a readable day is a case');
-select is(pg_temp.lu(21, (pg_temp.fl() - 1)::text), 'pre_floor:-', 'activated: no row and before the floor -> pre_floor');
-select is(pg_temp.lu(21, (pg_temp.fl())::text), 'awaiting_sync:-', 'activated: no row on or after the floor -> awaiting_sync (reconcile has not made it yet)');
+select is(pg_temp.lu(25, (pg_temp.fl() + 5)::text), 'case:pending_sa', 'activated: the admin reads the day at B that the SA of A cannot (so the SA answer below is the scope, not a missing row)');
+select is(pg_temp.lu(25, (pg_temp.fl() - 1)::text), 'pre_floor:-', 'activated: no row and before the floor -> pre_floor');
+select is(pg_temp.lu(25, (pg_temp.fl())::text), 'awaiting_sync:-', 'activated: no row on or after the floor -> awaiting_sync (reconcile has not made it yet)');
 select pg_temp.act(1);
-select is(pg_temp.lu(22, '2027-01-10'), 'awaiting_sync:-', 'SA of A: a day at B is not readable -> never a case (no leak of its status)');
+select is(pg_temp.lu(25, (pg_temp.fl() + 5)::text), 'awaiting_sync:-', 'SA of A: a day at B is not readable -> never a case (no leak of its status)');
 select is(pg_temp.lu(21, '2027-01-10'), 'case:approved', 'SA of A: its own site''s day is a case');
 select is((select count(*)::int from public.seven_day_lookup(jsonb_build_array(jsonb_build_object('guard_id', pg_temp.e(21), 'work_date', '2027-01-10'), jsonb_build_object('guard_id', pg_temp.e(21), 'work_date', '2027-01-10')))), 1, 'duplicate keys are folded');
 select is(pg_temp.st($$ select * from public.seven_day_lookup(null) $$), '22023', 'null keys -> 22023');

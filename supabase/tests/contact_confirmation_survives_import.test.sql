@@ -552,7 +552,7 @@ begin
     for i in 1 .. coalesce(array_length(ws, 1), 0) loop
       cell := c;
       tok := ws[i];
-      if ws[i] ~ '^[0-9]+$' and ((i >= 2 and ws[i - 1] = any (v_brgy)) or (i >= 3 and ws[i - 1] = any (v_fill) and ws[i - 2] = any (v_brgy)) or (c = p_brgy_cell and i = 1)) then
+      if ws[i] ~ '^[0-9]+$' and ((i >= 2 and ws[i - 1] = any (v_brgy)) or (i >= 3 and ws[i - 1] = any (v_fill) and ws[i - 2] = any (v_brgy)) or (c = p_brgy_cell and (i = 1 or (i = 2 and ws[1] = any (v_fill))))) then
         tok := 'b:' || ws[i];
       end if;
       return next;

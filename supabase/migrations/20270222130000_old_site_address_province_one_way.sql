@@ -16,7 +16,7 @@
 -- the latest-run pin, REVOKE / GRANT for the service role only).
 --   * Tagged words, built once per side. Each cell (the old site's street and city; the app's street, barangay, city and province) is normalised as before, split in order, and the previous
 --     word is looked up inside the same cell only. A number straight after a barangay word (brgy, bgy, brg, bry, brngy, barangay), or after one filler word (no, num, number, blg) that follows
---     one, becomes the tag b:N; so does the first word of the app's barangay cell when it is a number. Each distinct b:N counts ONCE per side. Any other number counts as often as it
+--     one, becomes the tag b:N; so does the first word of the app's barangay cell when it is a number, or the number after one filler word that opens that cell (No. 5). Each distinct b:N counts ONCE per side. Any other number counts as often as it
 --     occurs, any other word once. A barangay number is so never matched by a lot, house or zone number (App "Lot 5" + barangay "5" against old "Lot 6 Brgy 5" stays listed).
 --     If exactly one side holds no b: tag at all AND names no barangay word (brgy ...), the other side's b:N is read as the plain number N (the old site's bare "Sample St 5" against the app's
 --     barangay "5" stays the same address). A side that names a barangay without a numbered tag (a barangay word, or for the app any word in its barangay cell) keeps the other side's b:N apart from its plain numbers (App "Brgy 5 Sample St" + barangay "5"
@@ -206,7 +206,7 @@ BEGIN
                        row_number() OVER (PARTITION BY q.tok, q.cell <= 3) AS rc,
                        row_number() OVER (PARTITION BY q.tok, q.cell) AS ry
                   FROM (SELECT k.cell, CASE WHEN k.w ~ '^[0-9]+$' AND (k.pw = ANY (v_brgy) OR (k.pw = ANY (v_fill) AND k.ppw = ANY (v_brgy))
-                                    OR (k.cell = 2 AND k.pw IS NULL)) THEN 'b:' || k.w ELSE k.w END AS tok
+                                    OR (k.cell = 2 AND (k.pw IS NULL OR (k.pw = ANY (v_fill) AND k.ppw IS NULL)))) THEN 'b:' || k.w ELSE k.w END AS tok
                           FROM (SELECT p.cell, z.w, lag(z.w) OVER cw AS pw, lag(z.w, 2) OVER cw AS ppw
                                   FROM unnest(ARRAY[sn.e_street, sn.e_barangay, sn.e_city, sn.e_province]) WITH ORDINALITY AS p(part, cell)
                                   CROSS JOIN LATERAL (SELECT lower(btrim(regexp_replace(p.part, v_run, ' ', 'g'), ' ')) AS l) n

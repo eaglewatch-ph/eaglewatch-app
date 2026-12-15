@@ -581,17 +581,17 @@ begin
   ob := exists (select 1 from unnest(o) as e where e like 'b:%');
   ab := exists (select 1 from unnest(fl) as e where e like 'b:%');
   oh := exists (select 1 from unnest(o) as e where e = any (v_brgy));
-  ah := exists (select 1 from pg_temp.tok(p_app, 2) t where t.cell <= 3 and t.tok = any (v_brgy));
+  ah := exists (select 1 from pg_temp.tok(p_app, 2) t where t.cell = 2 or (t.cell <= 3 and t.tok = any (v_brgy)));
   if ob and not ab and not ah then
     o := pg_temp.untag(o); oy := pg_temp.untag(oy);
   elsif ab and not ob and not oh then
     core := pg_temp.untag(core); fl := pg_temp.untag(fl); city := pg_temp.untag(city);
   end if;
   -- the two city cells each hold a word the other lacks: a changed city
-  cf := exists (select 1 from unnest(city) as e where e <> all (oy)) and exists (select 1 from unnest(oy) as e where e <> all (city));
+  cf := exists (select 1 from unnest(city) as e where e <> all (oy)) and exists (select 1 from unnest(oy) as e where e <> all (city)) and cardinality(fl) > cardinality(core);
   if pg_temp.within(o, core)
-     or (cardinality(core) > 0 and pg_temp.within(core, o) and (not cf or pg_temp.within(fl, o)))
-     or (cardinality(city) > 0 and pg_temp.within(city, o) and pg_temp.within(o, fl)) then
+     or (cardinality(core) > 0 and pg_temp.within(core, o) and not cf)
+     or (cardinality(city) > 0 and pg_temp.within(city, o) and pg_temp.within(o, fl) and not cf) then
     return 'same';
   end if;
   return 'differ';

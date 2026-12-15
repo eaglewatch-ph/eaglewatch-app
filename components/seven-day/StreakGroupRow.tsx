@@ -36,16 +36,19 @@ function distinctByDay(days: SevenDayDay[], pick: (d: SevenDayDay) => { id: stri
   return [...out.values()].map((o) => ({ id: o.id, text: o.text, dayLabel: `${o.numbers.length === 1 ? 'day' : 'days'} ${o.numbers.join(', ')}` }))
 }
 
-export function StreakGroupRow({ group, status, rights, viewerId, highlighted, siteFilter, actions }: {
+export function StreakGroupRow({ group, status, rights, viewerId, highlighted, siteFilter, saSites, actions }: {
   group: SevenDayGroup; status: SevenDayStatus; rights: SevenDayRights; viewerId: string; highlighted: boolean
   /** The detachment filter in force ('' = none): the filter picks streaks, but a streak can span sites, so only days at that site are pre-ticked. */
-  siteFilter: string; actions: RowActions
+  siteFilter: string
+  /** The sites of the SA filter in force (null = no SA filter; empty = they could not be read): the SA filter also picks whole streaks, so only days at these sites are pre-ticked. */
+  saSites: string[] | null
+  actions: RowActions
 }) {
   const days = group.days.filter((d) => d.status === status)
   const decisionSection = status === 'for_approval' || status === 'approved' || status === 'rejected'
   // A day the viewer cannot decide (their own justification, or for a reopen their own decision) is shown but not selectable.
   const blocked = (d: SevenDayDay) => decisionSection && rights.canDecide && (isOwnSubmission(d, viewerId) || (status !== 'for_approval' && isOwnDecision(d, viewerId)))
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(days.filter((d) => !blocked(d) && (!siteFilter || d.detachment_id === siteFilter)).map((d) => d.id)))
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(days.filter((d) => !blocked(d) && (!siteFilter || d.detachment_id === siteFilter) && (!saSites || saSites.includes(d.detachment_id))).map((d) => d.id)))
   const picked = days.filter((d) => selected.has(d.id))
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const tooMany = days.length > MAX_DAYS_PER_WRITE

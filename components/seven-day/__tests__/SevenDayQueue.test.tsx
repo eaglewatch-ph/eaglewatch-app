@@ -45,7 +45,7 @@ const ADMIN = sevenDayRights({ roles: ['admin'], viewSA: true, editSA: true })
 function renderQueue(over: Partial<SevenDayQueueProps> = {}) {
   const props: SevenDayQueueProps = {
     clientKind: 'mcdonalds', today: '2026-10-09', viewerId: ME, rights: SA, page: pageOf([]), loadError: null, linkedGroup: null, caseRequested: false,
-    legacy: {}, linkedLoadFailed: false, legacyLoadFailed: false, dutyWarnings: [], warningsLoadFailed: false, saOptions: [], canFilterBySa: false,
+    legacy: {}, linkedLoadFailed: false, legacyLoadFailed: false, saSites: null, dutyWarnings: [], warningsLoadFailed: false, saOptions: [], canFilterBySa: false,
     filters: { status: '', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }, ...over,
   }
   return render(<SevenDayQueue {...props} />)
@@ -222,6 +222,18 @@ describe('what an approver sees before deciding, and paging and search after a w
     expect(screen.getAllByText('Store Two').length).toBeGreaterThan(0)
   })
 
+  it('with an SA filter on, pre-ticks only days at that SA\'s sites, and nothing when the SA\'s sites could not be read', () => {
+    const g = group([day('a', 'pending_sa', { work_date: '2026-10-07' }), day('b', 'pending_sa', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])
+    const filters = { status: '', sa: 'sa1', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }
+    const { unmount } = renderQueue({ page: pageOf([g]), saSites: ['det1'], filters })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
+    unmount()
+    renderQueue({ page: pageOf([g]), saSites: [], filters })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
+  })
+
   it('keeps Previous when the last page emptied after a decision (offset past the total)', () => {
     renderQueue({ page: { ...pageOf([]), total_groups: 25 }, filters: { status: 'for_approval', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 25, limit: 25 } })
     expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled()
@@ -251,6 +263,13 @@ describe('what an approver sees before deciding, and paging and search after a w
     fireEvent.click(screen.getByRole('button', { name: 'History' }))
     expect(await screen.findByText(/earlier reasons could not be loaded/i)).toBeInTheDocument()
     expect(screen.queryByText('Nothing recorded yet.')).toBeNull()
+  })
+
+  it('still warns about the old reasons when the day already has a newer justification', async () => {
+    const link = { id: 'l1', submission_id: 's1', decision_id: null, work_date: '2026-10-07', detachment_id_snapshot: 'det1', detachment_name_snapshot: 'Store One', client_kind_snapshot: 'mcdonalds' as const, day_number_snapshot: 7, streak_start_snapshot: '2026-10-01', shift_snapshot: 'DS', linked_at: '2026-10-08T01:00:00Z', superseded_at: null, superseded_reason: null, live: true, submission: SUB, decision: null }
+    renderQueue({ legacyLoadFailed: true, page: pageOf([group([day('a', 'pending_sa', { links: [link] })])]) })
+    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    expect(await screen.findByText(/earlier reasons could not be loaded/i)).toBeInTheDocument()
   })
 })
 

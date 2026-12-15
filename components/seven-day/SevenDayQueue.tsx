@@ -44,6 +44,8 @@ export type SevenDayQueueProps = {
   /** The old Non-Compliance reasons could not be read: the history drawer says so instead of 'Nothing recorded yet'. */
   legacyLoadFailed: boolean
   legacy: Record<string, DeviationActionRecord[]>
+  /** The chosen SA's sites (`?sa=`), read on the server; null = no SA filter, empty = the read failed. Only days at these sites are pre-ticked. */
+  saSites: string[] | null
   dutyWarnings: DutyStreakWarning[]
   warningsLoadFailed: boolean
   saOptions: { id: string; name: string }[]
@@ -131,8 +133,8 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   const advanceDecide = (a: SevenDayAdvance, outcome: Exclude<DecideOutcome, 'reopen'>) => setDecide({ target: { kind: 'advance', request: a }, outcome })
 
   const rowFor = (g: SevenDayGroup, s: SevenDayStatus, highlighted: boolean) => (
-    <StreakGroupRow key={`${g.guard_id}:${g.streak_start}:${s}:${filters.detachment}:${g.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`}
-      group={g} status={s} rights={rights} viewerId={viewerId} highlighted={highlighted} siteFilter={filters.detachment} actions={actions} />
+    <StreakGroupRow key={`${g.guard_id}:${g.streak_start}:${s}:${filters.detachment}:${props.saSites?.join('+') ?? ''}:${g.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`}
+      group={g} status={s} rights={rights} viewerId={viewerId} highlighted={highlighted} siteFilter={filters.detachment} saSites={props.saSites} actions={actions} />
   )
 
   return (

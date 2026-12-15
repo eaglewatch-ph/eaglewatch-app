@@ -70,6 +70,14 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
   const legacyRead = keys.length ? await fetchNonComplianceActions(supabase, { keys, detachmentIds: nc.scopeDetachmentIds }) : null
   const legacy = Object.fromEntries(legacyRead?.byKey ?? [])
 
+  // The chosen SA's sites (the same source seven_day_page filters on): the SA filter picks streaks, but a streak can span sites, so the row
+  // pre-ticks only days at these. A failed read leaves it empty: nothing is pre-ticked, the days stay visible and tickable by hand.
+  let saSites: string[] | null = null
+  if (params.sa) {
+    const { data: sup, error: supError } = await supabase.from('detachment_supervisors').select('detachment_id').eq('employee_id', params.sa)
+    saSites = supError ? [] : [...new Set((sup ?? []).map((r: { detachment_id: string }) => r.detachment_id))]
+  }
+
   const TabBar = clientKind === 'mcdonalds' ? McDonaldsTabBar : PlanetSportsTabBar
   return (
     <div>
@@ -79,7 +87,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
         <SevenDayQueue
           clientKind={clientKind} today={today} viewerId={user.id} rights={rights}
           page={pageData} loadError={'error' in page ? page.error : null}
-          linkedGroup={linkedGroup} caseRequested={!!caseId} linkedLoadFailed={'error' in linked} legacy={legacy} legacyLoadFailed={!!legacyRead?.error}
+          linkedGroup={linkedGroup} caseRequested={!!caseId} linkedLoadFailed={'error' in linked} legacy={legacy} legacyLoadFailed={!!legacyRead?.error} saSites={saSites}
           dutyWarnings={nc.dutyWarnings} warningsLoadFailed={!!nc.loadError?.fatal}
           saOptions={nc.saOptions} canFilterBySa={nc.canFilterBySa}
           filters={{

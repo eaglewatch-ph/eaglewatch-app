@@ -35,9 +35,11 @@ export const REVIEW_TWIN_APPLIED_MESSAGE =
 /** gm_revert_movement 22023 `use_review`: the report is not applied (or the edge is not a revert), so the review entry point owns it. Nothing was committed. */
 export const REVERT_USE_REVIEW_MESSAGE =
   'This report is not in a state that can be reversed — nothing was changed. Reload and try again.'
+/** Where a super admin lifts a hold (the Held movements screen); appended to every refusal that says a report is held. */
+export const HELD_CLEAR_HINT = 'A super admin can clear it under Guard Movement → Held movements.'
 /** 22023 `provenance_unverified`: the report is held for a super-admin check. Nothing was committed. */
 export const REVERT_PROVENANCE_MESSAGE =
-  'This report is held for a super-admin check and cannot be reversed yet — nothing was changed. A super admin can clear it under Guard Movement → Held movements.'
+  `This report is held for a super-admin check and cannot be reversed yet — nothing was changed. ${HELD_CLEAR_HINT}`
 /** 22023 `prior_store_missing`: the store this guard came from can no longer be proven. Nothing was committed. */
 export const REVERT_PRIOR_STORE_MESSAGE =
   'The store this guard came from can no longer be confirmed, so the guard was not moved back — nothing was changed. Reassign the guard instead.'

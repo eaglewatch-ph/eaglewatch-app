@@ -21,6 +21,7 @@ import {
   findMarkers,
   findShapes,
   isDataFile,
+  isSyntheticName,
   isSyntheticEmailLocal,
   isSyntheticId,
   isSyntheticPhone,
@@ -321,6 +322,65 @@ describe('reports a masked shape, never a value', () => {
     const r = hits('x.ts', `const a = '${sp('0917_000_0142')}'`)
     expect(r.findings).toEqual([{ line: 1, col: 12, kind: 'phone', shape: '#### ### ####' }])
     expect(JSON.stringify(r)).not.toContain('0142')
+  })
+})
+
+// Rule P, name. Catches: a person's "Surname, Given M." pasted into a code comment beside their guard code
+// (the way a real roster row reaches a public repo), while the string fixtures that pair invented names with
+// guard codes stay quiet. All names below are INVENTED and not in the demo world.
+describe('name next to a guard code — comments only', () => {
+  const NAME = 'Vellamor, Quintin R.'
+  const names = (path: string, text: string) => (hits(path, text).findings as { kind: string }[]).filter((f) => f.kind === 'name')
+
+  it('an invented name beside a guard code in a comment is a finding with a masked shape', () => {
+    const r = hits('x.ts', `// roster row ${NAME} guard 4821 was wrong\nconst a = 1`)
+    expect(r.findings).toEqual([{ line: 1, col: 15, kind: 'name', shape: 'Xxxxxxxx, Xxxxxxx X.' }])
+    expect(JSON.stringify(r)).not.toContain('Vellamor')
+  })
+
+  it.each([
+    ['ts block comment', 'x.ts', `/*\n * ${NAME} 4821\n */`],
+    ['sql line comment', 'x.sql', `-- ${NAME} (4821)`],
+    ['py comment', 'x.py', `# ${NAME} 4821`],
+    ['label form', 'x.ts', `// ${NAME}, guard code G17`],
+    ['two given names and an initial', 'x.ts', '// Dela Cruz, Maria Teresa S. 4821'],
+  ])('%s', (_label, path, text) => {
+    expect(names(path, text)).toHaveLength(1)
+  })
+
+  it('the same name and code in a string, a template or a fixture object is not looked at', () => {
+    const text = `const a = '${NAME} 4821'\nconst b = \`${NAME} 4821\`\nconst c = { full_name: '${NAME}', guard_code: '4821' }`
+    expect(hits('x.ts', text).findings).toEqual([])
+  })
+
+  it('a demo-world name (scripts/guides/guide-world.mjs) and a placeholder are excused and counted', () => {
+    expect(isSyntheticName('Magbanua', 'Leopoldo')).toBe(true)
+    expect(isSyntheticName('Dimaculangan', 'Lorenzo')).toBe(true)
+    const r = hits('x.ts', '// Magbanua, Leopoldo S. 90100\n// Doe, John 4821')
+    expect(r.findings).toEqual([])
+    expect(r.synthetic).toBe(2)
+  })
+
+  it('a compound surname is excused only as a whole pair: "De Magbanua, Leopoldo" is not the demo-world "Magbanua, Leopoldo"', () => {
+    const r = hits('x.ts', '// De Magbanua, Leopoldo 4821')
+    expect((r.findings as { kind: string }[]).filter((x) => x.kind === 'name')).toHaveLength(1)
+    expect(r.synthetic).toBe(0)
+  })
+
+  it.each([
+    ['no guard code on the line', `// ${NAME} was moved`],
+    ['a year is not a guard code', `// ${NAME} 2026`],
+    ['an issue number is not a guard code', `// ${NAME} (#4821)`],
+    ['a sentence word in the surname slot', '// Otherwise, Guard 4821 is skipped'],
+    ['a place with a trailing capitalised word', '// Caloocan, Metro Manila 4821'],
+    ['upper-case words are not names', '// SECURITY DEFINER, SET 4821'],
+  ])('is not a hit: %s', (_label, text) => {
+    expect(names('x.ts', text)).toEqual([])
+  })
+
+  it('a valid marker excuses it, a reasonless one does not', () => {
+    expect(names('x.ts', `// ${M} invented control value\n// ${NAME} 4821`)).toEqual([])
+    expect(names('x.ts', `// ${M}\n// ${NAME} 4821`)).toHaveLength(1)
   })
 })
 

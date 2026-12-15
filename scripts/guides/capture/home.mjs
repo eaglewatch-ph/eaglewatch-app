@@ -1,5 +1,6 @@
 // scripts/guides/capture/home.mjs — the two "Home at a glance" figures, on a phone, signed in as the guide supervisor
 // (all three sites in scope; the cards come from every other section's rows plus world/home.mjs).
+// pii-ok: card titles, not people
 //   home-cards.png       the "At a glance" section: Guard Requests, Today's DAR, Open AWOL, Manpower Deviation (780 px wide clip)
 //   home-deep-cards.png  the deeper cards the caption names (DEEP_CARDS), in page order; the cards between them are hidden
 //                        for the clip, since the whole grid would be ~5600 px tall

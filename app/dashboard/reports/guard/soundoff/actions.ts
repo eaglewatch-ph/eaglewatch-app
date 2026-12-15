@@ -19,7 +19,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
-import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor } from '@/lib/datetime/pht'
+import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeIso } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import {
   anyAnchoredOn, resolveAnchor, editCellsToLock, lockStateForOperation, loadGuardStartEndRows, anchorFromSnapshot, simulateRows,
@@ -213,7 +213,7 @@ const reportRefusalMessage = (r: 'missing' | 'blank' | 'too_long') =>
   r === 'missing' ? REPORT_REASON_MISSING_MESSAGE : r === 'blank' ? REPORT_REASON_BLANK_MESSAGE : REPORT_REASON_TOO_LONG_MESSAGE
 // #3342: the own End window and the staff rules (edit_guard_soundoff_locked / trash_guard_soundoff_locked answer these; fixed copy, never the raw error)
 const END_LOCKED_MESSAGE = "This End of Duty can no longer be changed here. Ask your SA to correct it."
-const DAY_ALREADY_ENDED_MESSAGE = "You already ended duty today. Ask your SA or admin."
+const DAY_ALREADY_ENDED_MESSAGE = "You already ended duty today. Ask your SA to file this Start for you."
 const END_REPLACE_DAY_CONFIRM_MESSAGE = "You already ended duty today. Confirm to replace your first duty."
 const END_REPORT_LINKED_MESSAGE = "This End of Duty already has a report. Ask your SA to correct it."
 const END_STORE_REQUIRED_MESSAGE = "Choose a store for this End of Duty."
@@ -407,6 +407,55 @@ async function replaceDayResult(guardId: string, tokenRaw: string | undefined | 
       hours: hours !== null && Number.isFinite(hours) ? hours : null,
     },
   }
+}
+
+/**
+ * #205: the duty that blocks a guard's own Start (day_already_ended carries no ids): the guard's newest live End filed today (Manila) and the live Start it closes (the latest live own Start before it with no
+ * other live own End in between, the rule of soundoff_work_date), used only when that Start is also on today's Manila date. Read with the service role, every read pinned to the guard. Anything missing, ambiguous
+ * or unreadable answers the fixed copy: this only adds detail to a refusal, it never throws and never retries.
+ */
+async function dayAlreadyEndedResult(guardId: string, today: string): Promise<SubmitResult> {
+  const fixed: SubmitResult = { error: DAY_ALREADY_ENDED_MESSAGE }
+  if (!hasAdminClient()) return fixed
+  const admin = createAdminClient()
+  const { gteUtc, lteUtc } = phtDayBoundsUtc(today)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: ends, error: endsErr } = await (admin as any)
+    .from('guard_soundoffs')
+    .select('id, submitted_at')
+    .eq('guard_id', guardId)
+    .eq('type', 'end')
+    .is('deleted_at', null)
+    .gte('submitted_at', gteUtc)
+    .lte('submitted_at', lteUtc)
+    .order('submitted_at', { ascending: false })
+    .limit(3)
+  const end = !endsErr && Array.isArray(ends) ? (ends[0] as { id: string; submitted_at: string } | undefined) : undefined
+  if (!end) return fixed
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: start, error: startErr } = await (admin as any)
+    .from('guard_soundoffs')
+    .select('id, submitted_at')
+    .eq('guard_id', guardId)
+    .eq('type', 'start')
+    .is('deleted_at', null)
+    .lt('submitted_at', end.submitted_at)
+    .order('submitted_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (startErr || !start || phtDateOf(start.submitted_at as string) !== today) return fixed
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: between, error: betweenErr } = await (admin as any)
+    .from('guard_soundoffs')
+    .select('id')
+    .eq('guard_id', guardId)
+    .eq('type', 'end')
+    .is('deleted_at', null)
+    .gt('submitted_at', start.submitted_at)
+    .lt('submitted_at', end.submitted_at)
+    .limit(1)
+  if (betweenErr || !Array.isArray(between) || between.length > 0) return fixed
+  return { error: `You already had a duty today, ${formatPhtTimeIso(start.submitted_at as string)} to ${formatPhtTimeIso(end.submitted_at)}. Ask your SA to file this Start for you.` }
 }
 
 async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult> {
@@ -792,7 +841,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
     if (isEndReportFailedViolation(insertErr)) return { error: REPORT_NOT_FILED_MESSAGE }
     if (isEndNotAfterStartViolation(insertErr)) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
     // #3554: a second own Start on a work date that already has an End (guard_soundoffs_replace_day). Fixed copy, never the raw trigger text.
-    if (isDayAlreadyEndedViolation(insertErr)) return { error: DAY_ALREADY_ENDED_MESSAGE }
+    if (isDayAlreadyEndedViolation(insertErr)) return await dayAlreadyEndedResult(guard.id, today)
     if (isEndReplaceDayViolation(insertErr)) return await replaceDayResult(guard.id, (insertErr as { details?: string }).details)
     if (isLaterStartByStaffViolation(insertErr)) return { error: LATER_START_BY_STAFF_MESSAGE }
     // The database's one-store judgment under the guard lock (#2573): the guard's own refusal sentence, never the raw trigger text.

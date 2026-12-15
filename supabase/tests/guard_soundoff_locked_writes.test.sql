@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(524);
+select plan(525);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -1845,7 +1845,10 @@ create function pg_temp.mk3554(k int, p_ago interval, p_end_by int default null)
 create function pg_temp.start3554(k int) returns text language sql as $$
   select format($q$ insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values (%L, %L, %L, %L, 'DS', 'start', now() - interval '5 seconds') $q$,
     pg_temp.ts(7200 + k), pg_temp.tg(60 + k), pg_temp.tu(60 + k), pg_temp.td(1)) $$;
-create function pg_temp.hdr3554(p_end uuid, p_start uuid default null) returns text language sql as $$ select json_build_object('x-ew-replace-day', p_end::text || coalesce(',' || p_start::text, ''))::text $$;
+-- the confirmation the dialog would hold: 'end-id[,start-id]@version', the version read from the End row as it is now (a row that is not there reads as an empty End)
+create function pg_temp.hdr3554(p_end uuid, p_start uuid default null) returns text language sql security definer as $$
+  select json_build_object('x-ew-replace-day', p_end::text || coalesce(',' || p_start::text, '')
+           || '@' || md5(coalesce((select e.hours_rendered::text from public.guard_soundoffs e where e.id = p_end), '') || '|' || coalesce((select extract(epoch from e.updated_at)::text from public.guard_soundoffs e where e.id = p_end), '')))::text $$;
 select pg_temp.mk3554(1, interval '5 minutes');
 select pg_temp.mk3554(2, interval '5 minutes');
 select pg_temp.mk3554(3, interval '5 minutes');

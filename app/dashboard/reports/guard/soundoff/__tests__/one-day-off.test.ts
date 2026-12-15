@@ -488,6 +488,8 @@ describe('a deadlock on the one insert request', () => {
   // #3554 (guard_soundoffs_replace_day, EWS04): a second own Start on a work date that already has an End.
   const END_ID = '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f'
   const START_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
+  const VERSION = 'abcdef0123456789abcdef0123456789' // the database's digest of the End's hours and edit time
+  const TOKEN = `${END_ID},${START_ID}@${VERSION}`
   const SECOND_START_TABLES = (insertErr: unknown, endRead: unknown, startRead: unknown, dupReads: unknown[] = [{ data: null }]) => {
     const tables = submitTables(null, null)
     // table reads in order: duplicate check (a candidate is followed by its "closed by an End" read), 4 one-store reads, photo reuse, then (after the refused insert) the End by id and the Start by id
@@ -500,12 +502,12 @@ describe('a deadlock on the one insert request', () => {
 
   // FAILS IF a guard filing a second Start on an ended day is never shown what would be erased (the form needs the first stint's times and hours), or the dialog carries no `error` (a queued replay would then be treated as success or retried instead of failing with fixed copy).
   it('guard submit (Start): EWS04 end_replace_day_confirm -> the first stint to confirm, read for THIS guard by the End id, plus fixed copy', async () => {
-    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: `${END_ID},${START_ID}` }, { data: END_ROW }, { data: STINT_START })
+    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: TOKEN }, { data: END_ROW }, { data: STINT_START })
     fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [], error: null } } })
     const res = await submitGuardSoundoff({}, startForm('start'))
     expect(res).toEqual({
       error: 'You already ended duty today. Confirm to replace your first duty.',
-      replace_day: { token: `${END_ID},${START_ID}`, start_at: STINT_START.submitted_at, end_at: END_ROW.submitted_at, hours: 8 },
+      replace_day: { token: TOKEN, start_at: STINT_START.submitted_at, end_at: END_ROW.submitted_at, hours: 8 },
     })
     expect(inserts()[0].headers).toBeUndefined()
     const endRead = fake.calls.filter((c) => c.table === 'guard_soundoffs' && c.op === 'select').find((c) => c.filters.some((f) => f[0] === 'eq' && f[1] === 'id' && f[2] === END_ID))
@@ -523,7 +525,7 @@ describe('a deadlock on the one insert request', () => {
     ['the Start read fails', { data: END_ROW }, { data: null, error: { code: '57014', message: 'timeout' } }],
     ['the Start is gone', { data: END_ROW }, { data: null }],
   ])('guard submit (Start): EWS04 confirm but %s -> fixed busy copy, no dialog', async (_n, endRead, startRead) => {
-    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: `${END_ID},${START_ID}` }, endRead, startRead)
+    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: TOKEN }, endRead, startRead)
     fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [], error: null } } })
     expect(await submitGuardSoundoff({}, startForm('start'))).toEqual({ error: BUSY, retryAfter: 30 })
   })
@@ -539,11 +541,11 @@ describe('a deadlock on the one insert request', () => {
   // Delete & refile is refused, and an offline replay reads the duplicate as saved though the new Start never was.
   it('guard submit (Start): a Start closed by an End is not a duplicate: the second Start reaches the database and its confirm dialog', async () => {
     const CLOSED = { id: 'st-closed', type: 'start', shift: 'DS', submitted_at: '2026-09-30T00:00:00Z' }
-    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: `${END_ID},${START_ID}` }, { data: END_ROW }, { data: STINT_START }, [{ data: CLOSED }, { data: { id: END_ID } }])
+    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: TOKEN }, { data: END_ROW }, { data: STINT_START }, [{ data: CLOSED }, { data: { id: END_ID } }])
     fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [], error: null } } })
     const res = await submitGuardSoundoff({}, startForm('start'))
     expect(res.duplicate).toBeUndefined()
-    expect(res.replace_day?.token).toBe(`${END_ID},${START_ID}`)
+    expect(res.replace_day?.token).toBe(TOKEN)
     expect(inserts()).toHaveLength(1)
   })
 
@@ -567,12 +569,14 @@ describe('a deadlock on the one insert request', () => {
       expect(await submitGuardSoundoff({}, fd)).toEqual({ ok: true })
       return inserts()[0].headers
     }
-    expect(await send('start', END_ID.toUpperCase())).toEqual({ 'x-ew-replace-day': END_ID })
-    expect(await send('start', `${END_ID.toUpperCase()},${START_ID}`)).toEqual({ 'x-ew-replace-day': `${END_ID},${START_ID}` })
-    expect(await send('start', `${END_ID},not-a-uuid`)).toBeUndefined()
-    expect(await send('start', `${END_ID},${START_ID},${START_ID}`)).toBeUndefined()
+    expect(await send('start', `${END_ID.toUpperCase()}@${VERSION}`)).toEqual({ 'x-ew-replace-day': `${END_ID}@${VERSION}` })
+    expect(await send('start', `${END_ID.toUpperCase()},${START_ID}@${VERSION.toUpperCase()}`)).toEqual({ 'x-ew-replace-day': TOKEN })
+    expect(await send('start', END_ID)).toBeUndefined() // a token without the End's version is not a confirmation
+    expect(await send('start', `${END_ID},${START_ID}`)).toBeUndefined()
+    expect(await send('start', `${END_ID},not-a-uuid@${VERSION}`)).toBeUndefined()
+    expect(await send('start', `${END_ID},${START_ID},${START_ID}@${VERSION}`)).toBeUndefined()
     expect(await send('start', 'not-a-uuid')).toBeUndefined()
-    expect(await send('end', END_ID)).toEqual({ 'x-ew-expected-start': 'st-1' })
+    expect(await send('end', `${END_ID}@${VERSION}`)).toEqual({ 'x-ew-expected-start': 'st-1' })
   })
 
   // FAILS IF the admin tier can still back-fill on its OWN record (the #3224 exemption, removed by #170) or the check stops failing closed; the allow case proves it does not simply refuse everyone.

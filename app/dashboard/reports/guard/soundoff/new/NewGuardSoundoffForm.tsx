@@ -71,7 +71,7 @@ type SoundoffSubmitResult = {
     detachment_name: string | null
   }
   micro_shift?: { id: string; submitted_at: string; minutes: number }
-  // #3554: a second own Start on a day whose first duty can still be erased: the form asks, then re-submits with confirm_replace_day = token ('end-id[,start-id]', the pair the dialog shows).
+  // #3554: a second own Start on a day whose first duty can still be erased: the form asks, then re-submits with confirm_replace_day = token ('end-id[,start-id]@version': the pair the dialog shows plus a digest of the End's hours, so a correction in between asks again).
   replace_day?: { token: string; start_at: string | null; end_at: string; hours: number | null }
 }
 

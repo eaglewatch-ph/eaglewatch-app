@@ -15,10 +15,10 @@
 --      soundoff_self_backfill_refused, and a row with no marker meets the 60-second filing-time window like a guard's own filing (the non-admin rule of #3224, now for everyone). An admin's own plain filing at now() is unchanged.
 --   4. #3554: guard_soundoffs_open_start_check calls public.guard_soundoffs_replace_day(new) at the end of the own-Start branch. When a live End of the guard already has the Start's work date (soundoff_work_date):
 --        - exactly one, the guard's own (not filed_on_behalf), still inside the 30-minute own window (clock_timestamp() < submitted_at + interval '30 minutes', the literal PR #176 hard-codes in the edit RPC; there is no SQL helper
---          to reuse) and with no report of any status linked: without request header x-ew-replace-day = 'end-id[,start-id]' (the End and the Start it closes, as the app showed them) the Start is refused EWS04
+--          to reuse) and with no report of any status linked: without request header x-ew-replace-day = 'end-id[,start-id]@version' (the End and the Start it closes, and a digest of the End's hours / edit time, as the app showed them) the Start is refused EWS04
 --          end_replace_day_confirm (detail = that token); with it, the End and the Start it closed are soft-deleted (Trash, audit-logged soundoff.soft_delete) in the same transaction, so the day's DTR cell is rebuilt from
---          the new Start only. Nothing else is deleted: the rebuild reaches every work date within 2 days of either row, and a confirmed cell or one in a closed payroll period there refuses the Start with day_already_ended
---          (as the Trash RPC refuses it); when another own Start is still open after the erase the whole thing is undone and refused day_already_ended.
+--          the new Start only. Nothing else is deleted: the rebuild reaches every work date within 2 days of either row, and a cell there that is confirmed, in a closed payroll period or has ANY confirmation history (dtr_confirmation_audit rows go with a deleted cell) refuses the Start with day_already_ended
+--          (as the Trash RPC refuses the first two); when another own Start is still open after the erase the whole thing is undone and refused day_already_ended.
 --        - anything else (window over, a report linked, a staff-filed End, more than one End): EWS04 day_already_ended.
 --      Fixed messages; the app maps each to fixed copy. A Start on another work date, a staff-filed Start and the service role are not judged.
 --
@@ -135,8 +135,8 @@ begin
        limit 1;
       v_ids := array_remove(array[v_e.id, v_s], null);
       -- R1-B1: the soft delete fires the neighbourhood rebuild (rederive_dtr_neighborhood: every work date of a live Start / End within 2 days of either row), which deletes and recreates each
-      -- soundoff-derived cell without looking at its confirmation (the confirmation audit rows go with the cell). A cell there that is confirmed, or sits in a closed payroll period, is not rewritten by
-      -- this path: refused (the trash RPC refuses the same two cases).
+      -- soundoff-derived cell without looking at its confirmation (the confirmation audit rows go with the cell). A cell there that is confirmed, sits in a closed payroll period, or has ANY confirmation
+      -- audit history (R2-B2: confirmed once and unconfirmed since) is not rewritten by this path: refused (the trash RPC refuses the first two cases).
       if exists (
         select 1 from public.dtr_entries d
          where d.guard_id = p_new.guard_id
@@ -147,15 +147,19 @@ begin
                     and (g.submitted_at between v_e.submitted_at - interval '2 days' and v_e.submitted_at + interval '2 days'
                          or g.submitted_at between v_s_at - interval '2 days' and v_s_at + interval '2 days'))
            and (d.confirmed_at is not null or d.confirmed_by is not null
+                or exists (select 1 from public.dtr_confirmation_audit ca where ca.dtr_entry_id = d.id)
                 or exists (select 1 from public.detachments dt
                              join public.payroll_periods pp on pp.batch_id = dt.batch_id
                             where dt.id = d.detachment_id and pp.status = 'closed' and d.work_date between pp.start_date and pp.end_date))
       ) then
         raise exception using errcode = 'EWS04', message = 'day_already_ended';
       end if;
-      -- the confirmation the guard gave: the End AND the Start the app showed, 'end-id[,start-id]' (jsonb, read as the other header checks do; anything undecodable reads as "not sent").
+      -- the confirmation the guard gave: the End AND the Start the app showed, 'end-id[,start-id]@version' (jsonb, read as the other header checks do; anything undecodable reads as "not sent").
       -- R1-B2: a Start that appeared or changed after the dialog opened is a different erase, so the token no longer matches and the dialog is asked again.
-      v_tok := v_e.id::text || coalesce(',' || v_s::text, '');
+      -- R2-B1: version = a digest of the End's hours and last edit time (updated_at is set by every staff or own edit, and is null on a never-edited row): a correction made after the dialog opened
+      -- changes it, so the old confirmation no longer matches and the dialog is asked again with the new figures.
+      v_tok := v_e.id::text || coalesce(',' || v_s::text, '')
+               || '@' || md5(coalesce(v_e.hours_rendered::text, '') || '|' || coalesce(extract(epoch from v_e.updated_at)::text, ''));
       v_hdr := nullif(current_setting('request.headers', true), '');
       if v_hdr is not null and pg_input_is_valid(v_hdr, 'jsonb') then
         v_rd := v_hdr::jsonb ->> 'x-ew-replace-day';
@@ -311,7 +315,8 @@ begin
   select p.prosrc, p.prosecdef, p.proconfig into v_src, v_def, v_cfg from pg_proc p where p.oid = 'public.guard_soundoffs_replace_day(public.guard_soundoffs)'::regprocedure;
   if v_def is not true or v_cfg is distinct from array['search_path=""'] or strpos(v_src, 'EWS04') = 0 or strpos(v_src, 'end_replace_day_confirm') = 0 or strpos(v_src, 'day_already_ended') = 0
      or strpos(v_src, 'x-ew-replace-day') = 0 or strpos(v_src, 'interval ''30 minutes''') = 0 or strpos(v_src, 'soundoff.soft_delete') = 0
-     or strpos(v_src, 'payroll_periods') = 0 or strpos(v_src, 'confirmed_at') = 0 or strpos(v_src, 'guard_soundoffs__own_open_start') = 0 then
+     or strpos(v_src, 'payroll_periods') = 0 or strpos(v_src, 'confirmed_at') = 0 or strpos(v_src, 'guard_soundoffs__own_open_start') = 0
+     or strpos(v_src, 'dtr_confirmation_audit') = 0 or strpos(v_src, 'md5(') = 0 or strpos(v_src, 'hours_rendered') = 0 then
     v_problems := v_problems || format('guard_soundoffs_replace_day is not SECURITY DEFINER with search_path "" or lost one of its rules (%s)', v_cfg);
   end if;
   if has_function_privilege('authenticated', 'public.guard_soundoffs_replace_day(public.guard_soundoffs)', 'EXECUTE') or has_function_privilege('anon', 'public.guard_soundoffs_replace_day(public.guard_soundoffs)', 'EXECUTE')

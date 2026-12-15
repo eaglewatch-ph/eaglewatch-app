@@ -252,9 +252,17 @@ const isEndReportMissingViolation = (e: unknown) => (e as { code?: string; messa
 const isEndReportFailedViolation = (e: unknown) => (e as { code?: string; message?: string } | null)?.code === 'EWR03' && (e as { message?: string }).message === 'end_report_failed'
 const isEndNotAfterStartViolation = (e: unknown) => (e as { code?: string; message?: string } | null)?.code === 'EWS03' && (e as { message?: string }).message === 'end_not_after_start'
 const isLaterStartByStaffViolation = (e: unknown) => (e as { code?: string; message?: string } | null)?.code === 'EWS03' && (e as { message?: string }).message === 'later_start_by_staff'
+// the confirmation token the database issues and checks: 'end-id[,start-id]@version' (version = md5 hex of the End's hours and last edit time: a correction after the dialog opened makes it stale)
+const REPLACE_DAY_TOKEN = /^([0-9a-f-]{36})(?:,([0-9a-f-]{36}))?@[0-9a-f]{32}$/
+const parseReplaceDayToken = (raw: string): { endId: string; startId: string | null; token: string } | null => {
+  const token = raw.trim().toLowerCase()
+  const m = REPLACE_DAY_TOKEN.exec(token)
+  if (!m || !isUuid(m[1]) || (m[2] !== undefined && !isUuid(m[2]))) return null
+  return { endId: m[1], startId: m[2] ?? null, token }
+}
 /**
  * SQLSTATE EWS04 (#3554, guard_soundoffs_replace_day): the guard's own Start on a work date that already has an End. message end_replace_day_confirm = the first stint is the guard's own End,
- * inside its 30-minute window with no report (details = that End's id): the Start goes through only with the x-ew-replace-day header naming it; message day_already_ended = anything else (window passed, a report, staff-filed).
+ * inside its 30-minute window with no report (details = the confirmation token, see parseReplaceDayToken): the Start goes through only with the x-ew-replace-day header carrying it; message day_already_ended = anything else (window passed, a report, staff-filed).
  */
 const isEndReplaceDayViolation = (e: unknown) => (e as { code?: string; message?: string } | null)?.code === 'EWS04' && (e as { message?: string }).message === 'end_replace_day_confirm'
 const isDayAlreadyEndedViolation = (e: unknown) => (e as { code?: string; message?: string } | null)?.code === 'EWS04' && (e as { message?: string }).message === 'day_already_ended'
@@ -361,9 +369,9 @@ async function openSessionResult(supabase: any, openStart: OpenStart): Promise<S
  * dialog (nothing is ever confirmed blind). The token goes back to the database as the confirmation, so it names exactly what the dialog shows.
  */
 async function replaceDayResult(guardId: string, tokenRaw: string | undefined | null): Promise<SubmitResult> {
-  const parts = (tokenRaw ?? '').trim().toLowerCase().split(',')
-  const [endId, startId] = parts
-  if (parts.length > 2 || !isUuid(endId) || (parts.length === 2 && !isUuid(startId)) || !hasAdminClient()) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+  const parsed = parseReplaceDayToken(tokenRaw ?? '')
+  if (!parsed || !hasAdminClient()) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+  const { endId, startId } = parsed
   const admin = createAdminClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: end, error: endErr } = await (admin as any)
@@ -393,7 +401,7 @@ async function replaceDayResult(guardId: string, tokenRaw: string | undefined | 
   return {
     error: END_REPLACE_DAY_CONFIRM_MESSAGE,
     replace_day: {
-      token: startId ? `${endId},${startId}` : endId,
+      token: parsed.token,
       start_at: startAt,
       end_at: end.submitted_at as string,
       hours: hours !== null && Number.isFinite(hours) ? hours : null,
@@ -492,9 +500,8 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // Absent (an older cached form) = judged against the open Start read here, as before.
   const expectedStartId = type === 'end' ? ((formData.get('expected_start_id') as string | null) ?? '').trim().toLowerCase() || null : null
   const replaceDayRaw = type === 'start' ? ((formData.get('confirm_replace_day') as string | null) ?? '').trim().toLowerCase() : ''
-  // 'end-id' or 'end-id,start-id', every part a uuid; anything else is "not confirmed"
-  const replaceDayParts = replaceDayRaw.split(',')
-  const replaceDayToken = replaceDayParts.length <= 2 && replaceDayParts.every((p) => isUuid(p)) ? replaceDayRaw : null
+  // 'end-id[,start-id]@version' as the database issued it; anything else is "not confirmed"
+  const replaceDayToken = parseReplaceDayToken(replaceDayRaw)?.token ?? null
   if (type === 'start' || type === 'end') {
     const firstRead = await readOpenStart(supabase, guard.id)
     if (firstRead === OPEN_START_UNREADABLE) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }

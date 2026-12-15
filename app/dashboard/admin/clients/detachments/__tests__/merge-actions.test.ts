@@ -103,6 +103,29 @@ describe('mergeDetachment', () => {
     expect(await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' }))
       .toEqual({ ok: false, error: 'Merging isn’t available yet — try again in a few minutes.' })
   })
+  // catches: a lost reply (status 0, no code) after a committed merge shown as a plain "Merge failed", leaving the dialog open on a store that is gone
+  it('flags a lost reply as may-be-done (dialog closes and refreshes) instead of a definite failure', async () => {
+    mocks.rpc.mockResolvedValue({ data: null, status: 0, error: { code: '', message: 'TypeError: fetch failed' } })
+    const r = await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' })
+    expect(r).toMatchObject({ ok: false, mayBeDone: true })
+    expect((r as { error: string }).error).toMatch(/may already be done/)
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+  it('flags a connection-class error code as may-be-done, but a definite refusal is not', async () => {
+    mocks.rpc.mockResolvedValue({ data: null, status: 503, error: { code: 'PGRST000', message: 'could not connect' } })
+    expect(await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' })).toMatchObject({ ok: false, mayBeDone: true })
+    mocks.rpc.mockResolvedValue({ data: null, status: 400, error: { code: 'P0001', message: 'refused' } })
+    expect(await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' })).toEqual({ ok: false, error: 'refused' })
+  })
+  it('flags a rejected RPC call as may-be-done', async () => {
+    mocks.rpc.mockRejectedValue(new Error('socket hang up'))
+    expect(await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' })).toMatchObject({ ok: false, mayBeDone: true })
+  })
+  // catches: a store saved with a double inner space whose name the admin can never type (HTML shows one space)
+  it('accepts the typed name with whitespace runs collapsed', async () => {
+    mocks.names = { [SRC]: 'Old  Plaza', [DST]: 'Kept Plaza' }
+    expect(await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' })).toMatchObject({ ok: true })
+  })
   it('still reports success when only the audit write fails (the merge has landed)', async () => {
     mocks.audit.mockRejectedValueOnce(new Error('audit down'))
     expect(await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' })).toMatchObject({ ok: true })

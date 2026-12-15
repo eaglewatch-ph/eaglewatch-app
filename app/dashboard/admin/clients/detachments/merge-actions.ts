@@ -8,8 +8,9 @@ import { requireSuperAdminAction } from '@/lib/admin-rbac/require'
 import { gate as rateGate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { logAuditEvent, AUDIT_ACTIONS } from '@/lib/audit-log'
 import { withoutCascadeLedgers, type DeleteBlocker } from '@/lib/detachments/delete-guard'
-import { failedText } from '@/lib/ui/failure-text'
+import { failedText, maybeDoneText } from '@/lib/ui/failure-text'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
+import { isDefiniteRefusal } from '@/lib/supabase/idempotency'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -17,6 +18,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Shown when the code is deployed a few minutes before the owner's merge applies the function. */
 const MERGE_NOT_READY_TEXT = 'Merging isn’t available yet — try again in a few minutes.'
 const MERGE_FAILED_TEXT = failedText('Merge')
+/** A lost reply can follow a merge that committed: the dialog closes and refreshes instead of inviting a blind retry. */
+const MERGE_UNCERTAIN_TEXT = maybeDoneText('Merge', 'done')
+/** Names compare with runs of whitespace collapsed: the dialog shows the name as HTML, which collapses them. */
+const collapse = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 export type PreviewDetachmentMergeResult =
   | { ok: true; data: { name: string; clientId: string | null; blockers: DeleteBlocker[] } }
@@ -24,7 +29,7 @@ export type PreviewDetachmentMergeResult =
 
 export type MergeDetachmentResult =
   | { ok: true; data: { keptId: string; keptName: string } }
-  | { ok: false; error: string }
+  | { ok: false; error: string; mayBeDone?: true }
 
 // A Super Admin who has passed the role gate is still capped per user (a stuck double-click must not run two merges).
 async function throttled(userId: string): Promise<string | null> {
@@ -37,7 +42,7 @@ type LooseAdmin = {
   from: (t: string) => {
     select: (c: string) => { eq: (c: string, v: string) => { maybeSingle: () => Promise<{ data: { name: string | null; client_id: string | null } | null; error: RpcError }> } }
   }
-  rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: RpcError }>
+  rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: RpcError; status?: number }>
 }
 
 export async function previewDetachmentMerge(srcId: string): Promise<PreviewDetachmentMergeResult> {
@@ -68,6 +73,7 @@ export async function mergeDetachment(input: { srcId: string; dstId: string; con
   if (srcId === dstId) return { ok: false, error: 'Pick a different store to keep — a store can’t be merged into itself.' }
 
   const admin = createAdminClient() as unknown as LooseAdmin
+  let rpcSent = false
   try {
     // The typed name is checked against the DB name, not only in the dialog (cheap defence against a stale or forged call).
     const [{ data: src, error: srcErr }, { data: dst, error: dstErr }] = await Promise.all([
@@ -77,14 +83,20 @@ export async function mergeDetachment(input: { srcId: string; dstId: string; con
     if (srcErr || dstErr) return { ok: false, error: MERGE_FAILED_TEXT }
     if (!src) return { ok: false, error: 'The old store no longer exists — refresh the page.' }
     if (!dst) return { ok: false, error: 'The store to keep no longer exists — pick another.' }
-    if (input.confirmName.trim() !== (src.name ?? '').trim() || (src.name ?? '').trim() === '') {
+    if (collapse(input.confirmName) !== collapse(src.name ?? '') || collapse(src.name ?? '') === '') {
       return { ok: false, error: 'The typed name doesn’t match the old store’s name.' }
     }
 
-    const { error } = await admin.rpc('merge_detachment_as', { p_src: srcId, p_dst: dstId, p_actor: gate.userId })
+    rpcSent = true
+    const { error, status } = await admin.rpc('merge_detachment_as', { p_src: srcId, p_dst: dstId, p_actor: gate.userId })
     if (error) {
       // The function is applied right after the owner's merge, so the code can be live a few minutes before it.
       if (error.code === 'PGRST202' || error.code === '42883') return { ok: false, error: MERGE_NOT_READY_TEXT }
+      // Only a coded reply that really came back proves the merge was refused; a lost reply (status 0, no code) may follow a committed merge.
+      if (!isDefiniteRefusal(error, status)) {
+        console.error('[detachments] merge outcome unknown', { storeId: srcId, code: error.code })
+        return { ok: false, error: MERGE_UNCERTAIN_TEXT, mayBeDone: true }
+      }
       // merge_detachment raises its refusals in plain English with errcode P0001 (shown as is); anything else becomes the fixed text.
       if (error.code !== 'P0001') console.error('[detachments] merge failed', { storeId: srcId, code: error.code })
       return { ok: false, error: userFacingDbError(error, MERGE_FAILED_TEXT) }
@@ -106,6 +118,7 @@ export async function mergeDetachment(input: { srcId: string; dstId: string; con
   } catch (e) {
     if (isNextRedirect(e)) throw e
     console.error('[detachments] merge threw', { storeId: srcId, error: e })
-    return { ok: false, error: MERGE_FAILED_TEXT }
+    // A throw after the RPC was sent (a dropped connection) may follow a committed merge; before it, nothing was changed.
+    return rpcSent ? { ok: false, error: MERGE_UNCERTAIN_TEXT, mayBeDone: true } : { ok: false, error: MERGE_FAILED_TEXT }
   }
 }

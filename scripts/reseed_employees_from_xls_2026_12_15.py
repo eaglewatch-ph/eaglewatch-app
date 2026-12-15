@@ -1524,7 +1524,7 @@ Policy: <b>sheet is the master</b> (xls wins per-field; addresses protected) &mi
   {stat("Skipped (same code, diff names)", len(skipped_same_code))}
   {stat("Merged (same name, diff codes)", len(merged_same_name))}
   {stat("Kept apart (namesakes)", len(kept_namesakes))}
-  {stat("Held back (would not reach its own employee)", sum(len(k.get('held_back', [])) for k in kept_namesakes))}
+  {stat("Held back (not sent, see reason)", sum(len(k.get('held_back', [])) for k in kept_namesakes))}
 </div>
 
 <h2>Match cascade</h2>
@@ -1628,7 +1628,7 @@ every other field still imports. <b>Fix at source in Glide</b>, then the next ro
 
 <h2>Kept apart: same name, codes held by different employees <span class="pill pill-dry">namesakes</span></h2>
 <details {"open" if kept_namesakes else ""}><summary>{len(kept_namesakes)} name(s) — the database shows their codes held by 2+ different employees, so the rows were NOT merged: each row updates its own employee, except the rows listed under "Held back".</summary>
-<div class="sub"><b>Held back</b> rows are not sent, because the import matches by CURRENT code, then by name, and would not put them on their own employee. The reason is shown per row: <i>would match by name only</i> (no code of the row is anyone's current code, or it has no code: it would land on the oldest same-name employee); <i>would land on another employee</i> (its previous-code link points at an employee that does not own its sheet code); <i>same target as another row</i> (two rows of the group would update the same employee). Fix those by hand.</div>
+<div class="sub"><b>Held back</b> rows are not sent, because the import (which matches by CURRENT code, then by name) could not safely tell which employee each one belongs to. The reason is shown per row: <i>would match by name only</i> (no code of the row is anyone's current code, or it has no code: it would land on the oldest same-name employee); <i>would land on another employee</i> (its previous-code link points at an employee that does not own its sheet code); <i>same target as another row</i> (two rows of the group would update the same employee). Fix those by hand.</div>
 <table><thead><tr><th>Name</th><th>Sheet codes</th><th>Employees holding them</th><th>Held back (reason)</th></tr></thead><tbody>{namesake_rows}</tbody></table>
 </details>
 

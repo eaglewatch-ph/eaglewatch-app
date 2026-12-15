@@ -82,7 +82,7 @@ export default function CellComplianceSection({ surface, detachmentId, guardId, 
 }
 
 function Ready({ data }: { data: DtrCellCompliance }) {
-  const { duty, ownShift, violations, uir } = data
+  const { duty, ownShift, violations, lateStartUnchecked, uir } = data
   return (
     <>
       <div>
@@ -114,6 +114,9 @@ function Ready({ data }: { data: DtrCellCompliance }) {
               </li>
             ))}
           </ul>
+        )}
+        {lateStartUnchecked && (
+          <p className="mt-1 text-muted-foreground">Shift times not saved for this store — Late start isn&apos;t checked. Save them on the Store Shifts tab.</p>
         )}
       </div>
 

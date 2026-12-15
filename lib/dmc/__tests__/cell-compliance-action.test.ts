@@ -98,6 +98,7 @@ describe('loadDtrCellCompliance', () => {
     expect(r.data.duty.manhoursText).toBe('2 DS × 12h + 1 NS × 12h = 36 manhours')
     expect(r.data.ownShift).toBe('DS')
     expect(r.data.violations.map((v) => v.text)).toEqual(['Late by 32 min (started 7:32 AM, store start 7:00 AM)'])
+    expect(r.data.lateStartUnchecked).toBe(false)
     expect(r.data.uir).toEqual({ state: 'lacking', filed: 1, uirs: [{ id: 'u1', ref: 'UIR-1', status: 'pending' }] })
   })
 
@@ -177,6 +178,14 @@ describe('loadDtrCellCompliance', () => {
     expect(r.data.uir.state).toBe('ok')
     expect(r.data.uir.filed).toBe(2)
     expect(r.data.uir.uirs.map((u) => u.id)).toEqual(['a', 'b'])
+  })
+
+  it('a store with no saved shift times gets no Late flag and says so (a false Late judged against the 7 AM default)', async () => {
+    h.tables.detachments = [{ ...detRow(DET), duty_ds_start: null, duty_ds_end: null, duty_ns_start: null, duty_ns_end: null }, detRow(OTHER_DET)]
+    const r = await loadDtrCellCompliance(input()) // the 07:32 Start would be 32 min late against the derived 7 AM window
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.violations.map((v) => v.kind)).not.toContain('late_start')
+    expect(r.data.lateStartUnchecked).toBe(true)
   })
 
   it('does not judge a Start filed for the other shift against the entry\'s shift window (no "Late by 710 min")', async () => {

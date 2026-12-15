@@ -26,6 +26,7 @@ describe('CellComplianceSection', () => {
         duty: { ds: { range: '7AM-7PM', hours: 12, count: 2 }, ns: { range: '7PM-7AM', hours: 12, count: 1 }, manhoursText: '2 DS × 12h + 1 NS × 12h = 36 manhours' },
         ownShift: 'NS',
         violations: [{ kind: 'late_start', text: 'Late by 20 min (started 7:20 PM, store start 7:00 PM)' }],
+        lateStartUnchecked: false,
         uir: { state: 'lacking', filed: 1, uirs: [{ id: 'u-1', ref: 'UIR-1', status: 'for_revision' }] },
       },
     })
@@ -52,5 +53,24 @@ describe('CellComplianceSection', () => {
     await waitFor(() => expect(screen.getByText(/UIR lacking: 0 of 2 filed/)).toBeInTheDocument())
     expect(screen.queryByText('No violations on this date.')).toBeNull()
     expect(screen.getByText('No sound-off violations on this date.')).toBeInTheDocument()
+  })
+
+  it('a store without saved shift times shows the neutral "not checked" line beside the all-clear, and a store with them does not', async () => {
+    const data = (lateStartUnchecked: boolean) => ({
+      ok: true,
+      data: {
+        duty: { ds: { range: '7AM-7PM', hours: 12, count: 1 }, ns: null, manhoursText: '1 DS × 12h = 12 manhours' },
+        ownShift: 'DS', violations: [], lateStartUnchecked, uir: { state: 'not_required', filed: 0, uirs: [] },
+      },
+    })
+    load.mockResolvedValue(data(true))
+    render(<CellComplianceSection {...props} />)
+    expect(await screen.findByText(/Shift times not saved for this store/)).toHaveTextContent("Late start isn't checked. Save them on the Store Shifts tab.")
+    expect(screen.getByText('No sound-off violations on this date.')).toBeInTheDocument()
+    cleanup()
+    load.mockResolvedValue(data(false))
+    render(<CellComplianceSection {...props} />)
+    await waitFor(() => expect(screen.getByText('No sound-off violations on this date.')).toBeInTheDocument())
+    expect(screen.queryByText(/Shift times not saved/)).toBeNull()
   })
 })

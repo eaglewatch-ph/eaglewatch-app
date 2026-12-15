@@ -163,6 +163,7 @@ export async function loadDtrCellCompliance(input: DtrCellComplianceInput): Prom
       data: {
         duty: { ds: strip(duty.ds), ns: strip(duty.ns), manhoursText: duty.manhoursText },
         ownShift: shiftLabel,
+        lateStartUnchecked: ownWindow?.source === 'derived',
         violations: computeCellViolations({ workDate: date, today, entry, start: startForShift, hasDayOffSoundoff, window: ownWindow }),
         uir,
       },

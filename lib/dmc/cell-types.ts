@@ -151,5 +151,7 @@ export type DtrCellCompliance = {
   /** The guard's own shift from the DTR entry, highlighted in the duty hours; null when unknown. */
   ownShift: 'DS' | 'NS' | null
   violations: { kind: string; text: string }[]
+  /** The guard's shift has a post but the store never saved its shift times: Late start is not checked (shown as a neutral line, not a violation). */
+  lateStartUnchecked: boolean
   uir: DtrCellUir
 }

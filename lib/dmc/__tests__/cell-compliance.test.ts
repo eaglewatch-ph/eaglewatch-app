@@ -8,8 +8,9 @@ const present = (over: Partial<CellEntryFacts> = {}): CellEntryFacts => ({
   status: 'present', shift: 'DS', time_in: '06:00', time_out: '18:00', source: 'soundoff', edit_reason_code: null, ...over,
 })
 const run = (over: Partial<Parameters<typeof computeCellViolations>[0]> = {}) =>
-  computeCellViolations({ workDate: DATE, today: TODAY, entry: present(), start: null, hasDayOffSoundoff: false, window: { startH: 6 }, ...over })
+  computeCellViolations({ workDate: DATE, today: TODAY, entry: present(), start: null, hasDayOffSoundoff: false, window: saved(6), ...over })
 const startAt = (hhmm: string, date = DATE) => ({ submittedAt: `${date}T${hhmm}:00+08:00`, shift: null })
+const saved = (startH: number) => ({ startH, source: 'explicit' as const })
 const kinds = (v: { kind: string }[]) => v.map((x) => x.kind)
 
 describe('late start (owner decision 2026-12-14: more than 15 min after the store shift start)', () => {
@@ -20,7 +21,7 @@ describe('late start (owner decision 2026-12-14: more than 15 min after the stor
   })
 
   it('judges a night shift against its own start on the work date, never wrapping to "late by 23h"', () => {
-    const ns = { startH: 22 } // store NS starts 10 PM
+    const ns = saved(22) // store NS starts 10 PM
     expect(run({ start: startAt('22:20'), window: ns }).find((v) => v.kind === 'late_start')?.text)
       .toBe('Late by 20 min (started 10:20 PM, store start 10:00 PM)')
     expect(run({ start: startAt('23:50'), window: ns }).find((v) => v.kind === 'late_start')?.text)
@@ -30,19 +31,25 @@ describe('late start (owner decision 2026-12-14: more than 15 min after the stor
   })
 
   it('a derived night window starting at midnight (startH 24) still flags a 12:20 AM Start on the work date as 20 min late', () => {
-    expect(run({ start: startAt('00:20'), window: { startH: 24 } }).find((v) => v.kind === 'late_start')?.text)
+    expect(run({ start: startAt('00:20'), window: saved(24) }).find((v) => v.kind === 'late_start')?.text)
       .toBe('Late by 20 min (started 12:20 AM, store start 12:00 AM)')
   })
 
   it('compares at whole-minute precision: 06:15:30 is not late (labels show exactly 15), 06:16:20 reads 16 min, as its labels do', () => {
     const at = (hms: string) => ({ submittedAt: `${DATE}T${hms}+08:00`, shift: null })
     expect(kinds(run({ start: at('06:15:30') }))).not.toContain('late_start')
-    expect(run({ start: at('07:32:14'), window: { startH: 7 } }).find((v) => v.kind === 'late_start')?.text)
+    expect(run({ start: at('07:32:14'), window: saved(7) }).find((v) => v.kind === 'late_start')?.text)
       .toBe('Late by 32 min (started 7:32 AM, store start 7:00 AM)')
   })
 
   it('a Start more than 12 h from the shift start is not comparable (no flag)', () => {
-    expect(kinds(run({ start: startAt('20:00'), window: { startH: 6 } }))).not.toContain('late_start')
+    expect(kinds(run({ start: startAt('20:00'), window: saved(6) }))).not.toContain('late_start')
+  })
+
+  it('a DERIVED window (store never saved its shift times) raises no late flag, however late the Start (a false "Late" at stores that start at their own time)', () => {
+    expect(kinds(run({ start: startAt('09:30'), window: { startH: 6, source: 'derived' } }))).not.toContain('late_start')
+    // The same Start against a saved window of the same hour IS late: only the source differs.
+    expect(kinds(run({ start: startAt('09:30'), window: saved(6) }))).toContain('late_start')
   })
 
   it('no window (the store has no post on the shift) -> no late flag, not a fabricated 12 h window', () => {
@@ -50,7 +57,7 @@ describe('late start (owner decision 2026-12-14: more than 15 min after the stor
   })
 
   it('an SA-backfilled Start (noon-PHT date anchor, not a real filing time) is never late', () => {
-    expect(kinds(run({ start: startAt('12:00'), window: { startH: 6 } }))).not.toContain('late_start')
+    expect(kinds(run({ start: startAt('12:00'), window: saved(6) }))).not.toContain('late_start')
   })
 })
 

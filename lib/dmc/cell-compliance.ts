@@ -10,6 +10,8 @@
 //                            near or after midnight compares against its own start, never against "yesterday's" 10 PM. A Start more
 //                            than 12 h from the shift start (either side) is not comparable and raises no flag; neither does an
 //                            SA-backfilled Start (a noon-PHT date anchor, not a real filing time) or a shift with no window.
+//                            Only a SAVED (explicit) window is checked, as the view does (20270218100400_noncompliance_late_start_pht.sql):
+//                            a derived window (shift_cutoff_time / 7 AM default) raises no flag; the action tells the user so instead.
 //   missing_start / missing_end / sa_corrected_no_soundoff / missed_day_off_soundoff
 //                            the definitions of the view v_dtr_noncompliance_incidents (20261109100001_non_compliance_view.sql):
 //                              missing_start  present, time_in NULL, time_out set
@@ -19,6 +21,7 @@
 //                            missing_start / missing_end are sound-off-flow rules: a DAR-sourced entry (source = 'dar') carries its
 //                            hours from the DAR, so it is never flagged for them.
 import { isNoonPhtAnchor, phtDayBoundsUtc } from '@/lib/datetime/pht'
+import type { WindowSource } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 
 export const LATE_GRACE_MINUTES = 15
 /** A Start further than this from the shift start is a different shift / a stray row: no comparison. */
@@ -94,12 +97,12 @@ export function computeCellViolations(input: {
   start: { submittedAt: string; shift: string | null } | null
   /** The guard has a day-off sound-off on this PHT date (any store, as the view reads it). */
   hasDayOffSoundoff: boolean
-  /** The store's window for the guard's shift (null = the store has no post on it: no late check). */
-  window: { startH: number } | null
+  /** The store's window for the guard's shift (null = the store has no post on it: no late check). Only an 'explicit' (saved) window is checked. */
+  window: { startH: number; source: WindowSource } | null
 }): CellViolation[] {
   const { workDate, today, entry, start, hasDayOffSoundoff, window } = input
   const out: CellViolation[] = []
-  if (start && window) {
+  if (start && window && window.source === 'explicit') {
     const gap = minutesAfterShiftStart({ startedAt: start.submittedAt, workDate, startH: window.startH })
     if (gap && gap.minutes > LATE_GRACE_MINUTES) {
       out.push({

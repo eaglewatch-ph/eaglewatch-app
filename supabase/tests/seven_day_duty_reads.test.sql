@@ -16,7 +16,7 @@
 -- The January 2027 days are fixed dates; everything that follows the clock sits at the Planet Sports site, so no McDonalds list, count or page position depends on today's date.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(93);
+select plan(95);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -335,6 +335,19 @@ select is((select count(*)::int from public.notification_registry where key like
 select is((select count(*)::int from public.notification_registry r, pg_constraint c
             where r.key like 'seven_day.%' and c.conrelid = 'public.seven_day_events'::regclass and c.contype = 'c' and pg_get_constraintdef(c.oid) like '%''' || substr(r.key, 11) || '''%'
               and pg_get_constraintdef(c.oid) like '%event = ANY%'), 15, 'every registry key is the name of a real seven_day_events.event');
+
+-- ===== ADVANCE LIST CAP: 201 open requests of one site, only the first 200 are listed =============================================
+-- last on purpose: the extra rows (a Planet Sports guard, d3) sit after every check that counts advance requests
+insert into public.employees (id, employee_type, status, linked_user_ids, full_name, guard_code) values (pg_temp.e(25), 'guard', 'on_duty', '{}', 'Sdr Echo', 'SDR-25');
+insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set, on_behalf, advance_request_id)
+select pg_temp.sub(100 + n), 'client_request', 'cap fixture ' || n, pg_temp.u(1), pg_temp.e(1), array[pg_temp.e(1)], false, pg_temp.adv(100 + n) from generate_series(1, 201) n;
+insert into public.seven_day_advance_requests (id, guard_id, expected_date, expected_streak_start, detachment_id, client_kind, status, current_submission_id)
+select pg_temp.adv(100 + n), pg_temp.e(25), date '2027-03-01' + n, date '2027-03-01' + n - 6, pg_temp.d(3), 'planet-sports', 'for_approval', pg_temp.sub(100 + n) from generate_series(1, 201) n;
+set local role authenticated;
+select pg_temp.act(5);
+select is((pg_temp.pg('planet-sports') ->> 'advance_total')::int, 201, 'admin: advance_total counts all 201 open advance requests (FAILS IF advance_total counts the capped list)');
+select is(jsonb_array_length(pg_temp.pg('planet-sports') -> 'advance'), 200, 'admin: the advance list is cut at 200 (FAILS IF the cap is dropped or lowered)');
+reset role;
 
 select * from finish();
 rollback;

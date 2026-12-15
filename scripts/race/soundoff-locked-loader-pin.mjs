@@ -250,7 +250,8 @@ try {
   // 7 edit_guard_soundoff_locked, admin, with the editJudgement cells / dates
   await run('7 edit admin (hours_rendered on the End) with editJudgement cells + dates', async () => {
     const j = await judge(SO(54))
-    const got = await callEdit(j, { hours_rendered: 8 })
+    // #3342: an admin's hours change of an End is a material correction and carries a reason at the database boundary (reason_required without one)
+    const got = await callEdit(j, { hours_rendered: 8, edit_reason_code: 'incorrect_soundoff_data' })
     const wrote = state(SO(54)).endsWith('|8.00')
     return { got: got === 'ok' && wrote ? 'ok' : `${got}${wrote ? '' : ' (hours_rendered not written)'}`, want: 'ok' }
   })

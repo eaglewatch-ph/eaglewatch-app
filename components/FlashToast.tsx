@@ -33,6 +33,9 @@ const MESSAGES: Record<string, { kind: 'success' | 'info' | 'error'; text: strin
   soundoff_served_check_unavailable: { kind: 'error', text: "Couldn't check whether this detachment was in service on that date — try again." },
   // Another writer held this guard's lock (History delete, `busy`). Wording = LOCKED_WRITE_BUSY in lib/soundoff/locked-write.ts.
   soundoff_write_busy:           { kind: 'error',   text: "Another change to this guard's sound-offs was in progress. Try again in a moment." },
+  soundoff_end_locked:           { kind: 'error',   text: "This End of Duty can no longer be changed here. Ask your SA to correct it." },
+  soundoff_start_has_end:        { kind: 'error',   text: "This Start of Duty has an End of Duty after it, so it can't be deleted here. Ask your SA." },
+  soundoff_report_pending:       { kind: 'error',   text: "Review the guard's pending report first, then correct the hours." },
   // Master-list edits
   saved:                         { kind: 'success', text: 'Saved.' },
   deleted:                       { kind: 'success', text: 'Deleted.' },

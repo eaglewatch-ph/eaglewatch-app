@@ -33,7 +33,7 @@ import { isOnline, useOnlineStatus } from '@/lib/offline/use-online-status'
 import { useSubmitTelemetry } from '@/lib/monitoring/use-submit-telemetry'
 import { getAdmittedIdentity, readPrescribedMap } from '@/lib/offline/identity'
 import { prescribedForPick, classifyDivergence } from '@/lib/soundoff/prescribed'
-import { Textarea } from '@/components/ui/textarea'
+import EndReportFields, { RadioDot } from '@/components/reports/EndReportFields'
 import type { UploadItem } from '@/lib/storage/use-eager-uploads'
 import type { QueueItem } from '@/lib/offline/queue'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
@@ -109,26 +109,6 @@ interface Props {
   // and the device clock (guard phones are often skewed) can disagree and
   // fail hydration. Seeds a ticking client clock below.
   nowMs: number
-}
-
-/**
- * Visual radio dot for a `sr-only` radio — the label (already `px-4 py-3` =
- * 44px, or `TAP_ALWAYS` where it isn't padded) is the real tap target, same
- * idea as the `CheckRow` checkbox pattern in SAInspectionSPForm.tsx. Purely
- * CSS (`peer-checked:`), so it works for both the controlled Type/Shift
- * radios and the uncontrolled relief-arrived radios without extra state.
- */
-function RadioDot({ color }: { color: 'blue' | 'amber' | 'sky' }) {
-  const checkedCls = {
-    blue: 'peer-checked:bg-blue-600 peer-checked:border-blue-600',
-    amber: 'peer-checked:bg-amber-600 peer-checked:border-amber-600',
-    sky: 'peer-checked:bg-sky-600 peer-checked:border-sky-600',
-  }[color]
-  return (
-    <span
-      className={`flex-shrink-0 w-5 h-5 rounded-full border-2 border-gray-300 bg-white transition-colors peer-checked:ring-4 peer-checked:ring-inset peer-checked:ring-white ${checkedCls}`}
-    />
-  )
 }
 
 function computeSuggestedHours(startTime: string | null, now: number): number | null {
@@ -880,81 +860,13 @@ export default function NewGuardSoundoffForm({
             </p>
           )}
 
-          {/* Extension fields — revealed when hours exceed prescribed */}
-          {showExtension && (
-            <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-3">
-              <p className="text-sm font-medium text-amber-800">
-                ⚠ Exceeds prescribed {effectivePrescribedHours} hrs — please complete the Duty Extension below.
-              </p>
-              <div>
-                <label className="block text-xs font-medium text-amber-900 mb-1">
-                  Reason for Extension <span className="text-red-500">*</span>
-                </label>
-                <Textarea
-                  name="extension_reason"
-                  required={showExtension}
-                  maxLength={1000}
-                  value={extensionReason}
-                  onChange={(e) => setExtensionReason(e.target.value)}
-                  placeholder="e.g. Relief guard did not arrive on time"
-                  className="w-full border-amber-300 rounded-lg bg-white focus:ring-amber-400"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-amber-900 mb-2">
-                  Did the relief guard arrive?
-                </label>
-                <div className="flex gap-4">
-                  {[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }].map((opt) => (
-                    <label key={opt.value} className={`flex items-center gap-2 cursor-pointer ${TAP_ALWAYS}`}>
-                      <input type="radio" name="relief_arrived" value={opt.value} required={showExtension} className="peer sr-only" />
-                      <RadioDot color="amber" />
-                      <span className="text-sm text-amber-900">{opt.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-              <input type="hidden" name="prescribed_hours" value={effectivePrescribedHours ?? ''} />
-            </div>
-          )}
-
-          {/* Undertime fields — revealed when hours below prescribed */}
-          {showUndertime && (
-            <div className="mt-3 rounded-lg border border-sky-300 bg-sky-50 p-4 space-y-3">
-              <p className="text-sm font-medium text-sky-800">
-                ⚠ Below prescribed {effectivePrescribedHours} hrs — please complete the Undertime Report below.
-              </p>
-              <div>
-                <label className="block text-xs font-medium text-sky-900 mb-1">
-                  Reason for Undertime <span className="text-red-500">*</span>
-                </label>
-                <Textarea
-                  name="undertime_reason"
-                  required={showUndertime}
-                  maxLength={1000}
-                  value={undertimeReason}
-                  onChange={(e) => setUndertimeReason(e.target.value)}
-                  placeholder="e.g. Reliever arrived early, medical emergency"
-                  className="w-full border-sky-300 rounded-lg bg-white focus:ring-sky-400"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-sky-900 mb-2">
-                  Did the relief guard arrive?
-                </label>
-                <div className="flex gap-4">
-                  {[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }].map((opt) => (
-                    <label key={opt.value} className={`flex items-center gap-2 cursor-pointer ${TAP_ALWAYS}`}>
-                      <input type="radio" name="undertime_relief_arrived" value={opt.value} required={showUndertime} className="peer sr-only" />
-                      <RadioDot color="sky" />
-                      <span className="text-sm text-sky-900">{opt.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-              <input type="hidden" name="prescribed_hours" value={effectivePrescribedHours ?? ''} />
-            </div>
-          )}
+          {/* Extension / undertime fields — revealed when hours differ from prescribed */}
+          <EndReportFields
+            kind={showExtension ? 'extension' : showUndertime ? 'undertime' : 'none'}
+            prescribedHours={effectivePrescribedHours}
+            reason={showExtension ? extensionReason : undertimeReason}
+            onReasonChange={showExtension ? setExtensionReason : setUndertimeReason}
+          />
         </div>
       )}
 
@@ -1055,7 +967,9 @@ export default function NewGuardSoundoffForm({
             Same type ({state.duplicate.type.replace('_', ' ')}
             {state.duplicate.shift ? `, ${state.duplicate.shift}` : ''}) was submitted at{' '}
             <PhtDateTime value={new Date(state.duplicate.submitted_at)} preset="medium" />.
-            Edit it if it's wrong, or delete it to file a fresh one.
+            {state.duplicate.type === 'end'
+              ? "You can fix it from Edit for 30 minutes after filing; after that, ask your SA to correct it."
+              : "Edit it if it's wrong, or delete it to file a fresh one."}
           </p>
           <div className="flex flex-wrap gap-3 pt-1">
             <Link
@@ -1064,14 +978,17 @@ export default function NewGuardSoundoffForm({
             >
               Edit the existing sound-off →
             </Link>
-            <button
-              type="button"
-              disabled={isDeleting}
-              onClick={() => { setDeleteDupId(state.duplicate!.id); setDeleteOpen(true) }}
-              className={`inline-flex items-center text-sm font-medium text-red-700 underline hover:text-red-900 disabled:opacity-60 ${TAP_ALWAYS}`}
-            >
-              {isDeleting ? 'Deleting…' : 'Delete & refile'}
-            </button>
+            {/* an End of Duty is never deleted by its own guard (the database refuses it): no Delete & refile for one */}
+            {state.duplicate.type !== 'end' && (
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => { setDeleteDupId(state.duplicate!.id); setDeleteOpen(true) }}
+                className={`inline-flex items-center text-sm font-medium text-red-700 underline hover:text-red-900 disabled:opacity-60 ${TAP_ALWAYS}`}
+              >
+                {isDeleting ? 'Deleting…' : 'Delete & refile'}
+              </button>
+            )}
           </div>
         </div>
       )}

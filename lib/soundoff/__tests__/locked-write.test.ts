@@ -229,7 +229,7 @@ describe('runGuardTrashPass', () => {
       rows, recheck: async () => false,
       trashOne: async (row) => ({ kind: 'refused', reason: reasons[Number(row.id.slice(1))] }),
     })
-    expect(pass.skippedBy).toEqual({ noRight: 1, otherSite: 1, locked: 1, notServed: 1, unknown: 2, gone: 1, busy: 1 })
+    expect(pass.skippedBy).toEqual({ noRight: 1, otherSite: 1, locked: 1, notServed: 1, unknown: 2, gone: 1, busy: 1, reportPending: 0 })
   })
 })
 
@@ -288,5 +288,34 @@ describe('one-store refusal (EWS01) from the guard-sound-off trigger', () => {
   it('the sentence: guard wording for the guard\'s own submit, staff wording otherwise', () => {
     expect(oneStoreDbMessage({ code: 'EWS01' })).toBe(ONE_STORE_DB_REFUSAL)
     expect(oneStoreDbMessage({ code: 'EWS01' }, true)).toBe(ONE_STORE_DB_REFUSAL_SELF)
+  })
+})
+
+// ---- #3342: the own End window statuses -------------------------------------------------------------------------------------------
+describe('own End window statuses (20270218100300)', () => {
+  const answering = (data: unknown) => ({ rpc: vi.fn(async () => ({ data, error: null })) })
+  const row = { id: 'r1', guard_id: 'g1', type: 'end', detachment_id: 'd1', submitted_at: '2026-11-02T00:00:00Z', submitted_by: 'u', filed_on_behalf: false }
+  const editArgs = { actorId: 'a', right: 'own-report' as const, row, patch: { hours_rendered: 8 }, rows: [], cells: [], dates: [], unconfirmDate: null }
+
+  // Catches: the generic "edit answered end_locked" failure text, which would send every refused guard to "Try again".
+  it.each(['end_locked', 'own_record_locked', 'end_report_linked', 'end_store_required', 'report_reason_missing', 'reason_required', 'end_report_pending'])(
+    'an edit answered %s keeps its own status',
+    async (status) => {
+      expect((await editGuardSoundoffLocked(answering({ status }), editArgs)).status).toBe(status)
+    },
+  )
+
+  // Catches: `data` dropped by callLockedRpc, so the audit event could never say that a report was filed.
+  it('an ok edit carries the database report answer', async () => {
+    expect(await editGuardSoundoffLocked(answering({ status: 'ok', report: 'filed' }), editArgs)).toMatchObject({ status: 'ok', report: 'filed' })
+    expect(await editGuardSoundoffLocked(answering({ status: 'ok' }), editArgs)).toMatchObject({ status: 'ok', report: 'none' })
+  })
+
+  // Catches: a bulk skip for a locked End / pending report landing in the wrong bucket (wrong count text).
+  it('trash refusals map to skip buckets: locked Ends and Starts under no-right, a pending report to its own bucket', async () => {
+    const { skipKeyOf } = await import('@/lib/soundoff/locked-write')
+    expect(skipKeyOf('end-locked')).toBe('noRight')
+    expect(skipKeyOf('start-has-end')).toBe('noRight')
+    expect(skipKeyOf('report-pending')).toBe('reportPending')
   })
 })

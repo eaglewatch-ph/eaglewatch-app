@@ -25,6 +25,9 @@ import {
   anyAnchoredOn, resolveAnchor, editCellsToLock, lockStateForOperation, loadGuardStartEndRows, anchorFromSnapshot, simulateRows,
 } from '@/lib/soundoff/edit-lock'
 import { classifyDivergence } from '@/lib/soundoff/prescribed'
+import { parseEndReportForm } from '@/lib/soundoff/end-report-form'
+import { readEndEditStatus } from '@/lib/soundoff/end-edit-gate'
+import type { EndEditStatus } from '@/lib/soundoff/end-edit-window'
 import { isSoundoffHoursInRange, SOUNDOFF_HOURS_ERROR, isCorrectionHoursInRange, CORRECTION_HOURS_ERROR } from '@/lib/soundoff/hours-range'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
@@ -185,10 +188,33 @@ const REPORT_REASON_MISSING_MESSAGE = "Your hours need a duty extension or under
 const REPORT_REASON_BLANK_MESSAGE = "Please write the reason for your duty extension or undertime."
 // R1-B1: the database could not file the extension / undertime report that goes with the End, so it refused the whole End: fixed copy, never the raw error; not retryable by itself.
 const REPORT_NOT_FILED_MESSAGE = "Your End of Duty was not saved because its duty extension or undertime report could not be filed. Please try again, and tell your supervisor if it keeps failing."
-/** The longest reason the End carries in the x-ew-end-report header. The form caps the two reason fields at this length; a longer one is refused (R2-B3), never cut. The database cuts at the same length as a backstop for direct API calls. */
-const END_REPORT_REASON_MAX = 1000
 // R2-B3: a reason over the cap is refused before anything is written, so no guard is told "saved" about an explanation that lost its end. Fixed, non-retryable.
 const REPORT_REASON_TOO_LONG_MESSAGE = "Your reason is too long. Please keep it under 1000 characters."
+const reportRefusalMessage = (r: 'missing' | 'blank' | 'too_long') =>
+  r === 'missing' ? REPORT_REASON_MISSING_MESSAGE : r === 'blank' ? REPORT_REASON_BLANK_MESSAGE : REPORT_REASON_TOO_LONG_MESSAGE
+// #3342: the own End window and the staff rules (edit_guard_soundoff_locked / trash_guard_soundoff_locked answer these; fixed copy, never the raw error)
+const END_LOCKED_MESSAGE = "This End of Duty can no longer be changed here. Ask your SA to correct it."
+const OWN_RECORD_LOCKED_MESSAGE = "You can't change your own End of Duty. Ask another SA or admin."
+const END_REPORT_LINKED_MESSAGE = "This End of Duty already has a report. Ask your SA to correct it."
+const END_STORE_REQUIRED_MESSAGE = "Choose a store for this End of Duty."
+const REASON_REQUIRED_MESSAGE = "Choose a reason for this correction."
+const END_REPORT_PENDING_MESSAGE = "Review the guard's pending report first, then correct the hours."
+const START_HAS_END_MESSAGE = "This Start of Duty has an End of Duty after it, so it can't be deleted here. Ask your SA."
+const END_REPORT_NEEDED_MESSAGE = "These hours need a duty extension or undertime report. Reload the page and try again."
+const END_REPORT_NEEDED_ON_EDIT_PAGE_MESSAGE = "These hours need a duty extension or undertime report. Change them from Edit on this End of Duty in Sound-off History, where the report questions are asked."
+/** The fixed copy of an End edit status the database (or the app-side belt, lib/soundoff/end-edit-gate) refused with; null for ok. */
+const endEditStatusMessage = (st: EndEditStatus | 'unreadable'): string | null => {
+  switch (st) {
+    case 'ok': return null
+    case 'unreadable': return LOCKED_WRITE_BUSY
+    case 'own_record_locked': return OWN_RECORD_LOCKED_MESSAGE
+    case 'end_locked': return END_LOCKED_MESSAGE
+    case 'end_report_linked': return END_REPORT_LINKED_MESSAGE
+    case 'end_store_required': return END_STORE_REQUIRED_MESSAGE
+    case 'reason_required': return REASON_REQUIRED_MESSAGE
+    case 'end_report_pending': return END_REPORT_PENDING_MESSAGE
+  }
+}
 const SOUNDOFF_BUSY_RETRY = "The system was busy and your sound-off was not saved. Please try again."
 const BUSY_SQLSTATES = new Set(['57014', '55P03', '40P01'])
 /** SQLSTATE EWS02 / message open_start_exists: guard_soundoffs_open_start_check refused a guard's own Start while an earlier Start of theirs has no End. */
@@ -506,10 +532,6 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // trusted (defect D3, and a tamper hole: the field is client-supplied). work_date anchors to the open Start the same way soundoff_work_date
   // does, so this row and its DTR cell agree (D4).
   const prescribedRaw = formData.get('prescribed_hours') as string | null
-  const extensionReason = formData.get('extension_reason') as string | null
-  const extensionReliefArrived = formData.get('relief_arrived') as string | null
-  const undertimeReason = formData.get('undertime_reason') as string | null
-  const undertimeReliefArrived = formData.get('undertime_relief_arrived') as string | null
   let anchoredWorkDate: string | null = null
   let prescribed: number | null = null
   let kind: ReturnType<typeof classifyDivergence> = 'none'
@@ -531,22 +553,12 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
       : Number(prescribedRpc)
 
     kind = classifyDivergence(hoursRendered, prescribed)
-    // A stale form can prompt for the wrong one (the guard changed store after
-    // typing). File what the SERVER's arithmetic says and carry across whichever
-    // reason the guard actually gave, rather than dropping their explanation.
-    reportReason = (kind === 'extension' ? extensionReason  : undertimeReason)
-                ?? (kind === 'extension' ? undertimeReason  : extensionReason)
-    reportRelief = (kind === 'extension' ? extensionReliefArrived : undertimeReliefArrived)
-                ?? (kind === 'extension' ? undertimeReliefArrived : extensionReliefArrived)
-    // A cross-carried reason can be blank while the other field is not: take the first non-blank one.
-    if (!reportReason?.trim()) {
-      const other = kind === 'extension' ? undertimeReason : extensionReason
-      if (other?.trim()) reportReason = other
-    }
-    if (kind !== 'none' && !reportReason?.trim()) {
-      return { error: extensionReason !== null || undertimeReason !== null ? REPORT_REASON_BLANK_MESSAGE : REPORT_REASON_MISSING_MESSAGE }
-    }
-    if (kind !== 'none' && Array.from(reportReason?.trim() ?? '').length > END_REPORT_REASON_MAX) return { error: REPORT_REASON_TOO_LONG_MESSAGE }
+    // A stale form can prompt for the wrong one (the guard changed store after typing): file what the SERVER's arithmetic says and carry across
+    // whichever reason the guard actually gave, rather than dropping their explanation.
+    const parsed = parseEndReportForm(formData, kind)
+    if (!parsed.ok) return { error: reportRefusalMessage(parsed.refusal) }
+    reportReason = parsed.reason
+    reportRelief = parsed.relief
   }
 
   // Photo: prefer the browser-direct upload result (one network hop, much
@@ -830,7 +842,7 @@ export async function updateGuardSoundoff(
 
   // One full judgment from fresh reads: the row, the right, the served / neighbour / one-store / period checks on ONE snapshot of the
   // guard's start/end rows, then the locked write. A `conflict` (the guard's rows changed under the judgment) judges again, once.
-  const attempt = async (): Promise<{ status: 'ok' | 'conflict' | 'error'; error?: string }> => {
+  const attempt = async (): Promise<{ status: 'ok' | 'conflict' | 'error'; error?: string; report?: 'filed' | 'none'; changed?: string[] }> => {
     const { data: record } = await supabase
       .from('guard_soundoffs')
       .select('id, submitted_by, filed_on_behalf, type, guard_id, detachment_id, submitted_at, shift, hours_rendered')
@@ -949,23 +961,74 @@ export async function updateGuardSoundoff(
       if (lockMessage) return { status: 'error', error: lockMessage }
     }
 
+    // #3342: is this a material change to an End (hours / shift / store / type of a row that is, or becomes, an End)? Judged on the row as read; the database re-judges it under the lock.
+    const round2 = (n: number | null) => (n === null || Number.isNaN(n) ? null : Math.round(Number(n) * 100) / 100)
+    const endChanged = (record.type === 'end' || type === 'end')
+      && (type !== record.type || shift !== record.shift || detachmentId !== record.detachment_id || round2(hoursRendered) !== round2(record.hours_rendered === null ? null : Number(record.hours_rendered)))
+    // A privileged (admin) material End change carries a reason from the form's reason fields: the database requires one, and a made-up code would put a false reason in the audit trail.
+    const reasonCode = isAdmin && endChanged ? ((formData.get('edit_reason_code') as string | null) ?? '').trim() : ''
+    const reasonCodeValid = (REASON_CODES as readonly string[]).includes(reasonCode)
+    // The app-side belt (same precedence as the database): a refusal the RPC would give comes back as fixed copy before the call, from fresh reads. An unreadable answer fails closed.
+    if (endChanged) {
+      const refusal = endEditStatusMessage(await readEndEditStatus(admin, {
+        actorId: user.id, right: direct, soundoffId: id, guardId: record.guard_id, submittedAt: record.submitted_at, storeId: detachmentId, hasReason: !isAdmin || reasonCodeValid,
+      }))
+      if (refusal) return { status: 'error', error: refusal }
+    }
+    let editReason: { code: ReasonCode; detail: string | null } | null = null
+    if (isAdmin && endChanged) {
+      const detail = ((formData.get('edit_reason_detail') as string | null) ?? '').trim()
+      if (reasonCode === 'other' && !detail) return { status: 'error', error: 'Please describe the reason.' }
+      editReason = { code: reasonCode as ReasonCode, detail: detail || null }
+    }
+    // An own in-window End edit whose new hours owe a duty extension / undertime report carries the guard's reason (the same form fields as the filing form); the database files the report.
+    let endReport: { reason: string; relief: string } | null = null
+    if (direct === 'own-report' && endChanged && type === 'end' && hoursRendered !== null && !Number.isNaN(hoursRendered) && detachmentId) {
+      const anchored = await recordWorkDate()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data: prescribedRpc, error: prescribedErr } = await (supabase as any).rpc('prescribed_hours_for_shift', { p_detachment_id: detachmentId, p_work_date: anchored, p_shift: shift })
+      if (prescribedErr || !anchored) return { status: 'error', error: SOUNDOFF_BUSY_RETRY }
+      const kind = classifyDivergence(hoursRendered, prescribedRpc === null || prescribedRpc === undefined ? null : Number(prescribedRpc))
+      if (kind !== 'none') {
+        const parsed = parseEndReportForm(formData, kind)
+        if (!parsed.ok) return { status: 'error', error: reportRefusalMessage(parsed.refusal) }
+        endReport = { reason: parsed.reason ?? '', relief: parsed.relief ?? 'no' }
+      }
+    }
+    // The field names this save really changed (the audit event records those, never the values).
+    const changed = [
+      ...(isAdmin && type !== record.type ? ['type'] : []),
+      ...(shift !== record.shift ? ['shift'] : []),
+      ...(detachmentId !== record.detachment_id ? ['detachment_id'] : []),
+      ...(round2(hoursRendered) !== round2(record.hours_rendered === null ? null : Number(record.hours_rendered)) ? ['hours_rendered'] : []),
+    ]
     const patch: Record<string, unknown> = {
       shift,
       detachment_id: detachmentId,
       hours_rendered: hoursRendered,
       // `type` is an admin-only key of the RPC; a non-admin's type is unchanged (refused above), so it is left out.
       ...(isAdmin ? { type } : {}),
+      // #3342: a privileged (non-own-report) End change carries its reason at the database boundary
+      ...(editReason ? { edit_reason_code: editReason.code, edit_reason_detail: editReason.detail } : {}),
+      ...(endReport ? { end_report: endReport } : {}),
     }
     const res = await editGuardSoundoffLocked(admin, {
       actorId: user.id, right: direct, row: record, patch, rows,
       cells: cells?.cells ?? [], dates: cells?.dates ?? [], unconfirmDate: null, loaded,
     })
     switch (res.status) {
-      case 'ok': return { status: 'ok' }
+      case 'ok': return { status: 'ok', report: res.report, changed }
       case 'conflict': return { status: 'conflict' }
       case 'busy': return { status: 'error', error: LOCKED_WRITE_BUSY }
       case 'period_closed': return { status: 'error', error: periodLockMessage('closed')! }
       case 'report_linked': return { status: 'error', error: isAdmin ? REPORT_LINKED_ADMIN_MESSAGE : REPORT_LINKED_MESSAGE }
+      case 'end_locked': return { status: 'error', error: END_LOCKED_MESSAGE }
+      case 'own_record_locked': return { status: 'error', error: OWN_RECORD_LOCKED_MESSAGE }
+      case 'end_report_linked': return { status: 'error', error: END_REPORT_LINKED_MESSAGE }
+      case 'end_store_required': return { status: 'error', error: END_STORE_REQUIRED_MESSAGE }
+      case 'report_reason_missing': return { status: 'error', error: END_REPORT_NEEDED_MESSAGE }
+      case 'reason_required': return { status: 'error', error: REASON_REQUIRED_MESSAGE }
+      case 'end_report_pending': return { status: 'error', error: END_REPORT_PENDING_MESSAGE }
       case 'unknown': return { status: 'error', error: periodLockMessage('unknown')! }
       case 'refused': return { status: 'error', error: 'You do not have permission to edit this sound-off.' }
       case 'gone': return { status: 'error', error: "This sound-off wasn't saved — it may have just been deleted, or you can no longer change it. Refresh and try again." }
@@ -983,7 +1046,7 @@ export async function updateGuardSoundoff(
     action: AUDIT_ACTIONS.soundoff.edit,
     resourceType: 'guard_soundoffs',
     resourceId: id,
-    metadata: { changed: ['type', 'shift', 'detachment_id', 'hours_rendered'] },
+    metadata: { changed: result.changed ?? [], report: result.report ?? 'none' },
   }).catch(() => {})
 
   revalidatePath('/dashboard/reports/guard/soundoff')
@@ -1185,6 +1248,15 @@ export async function editGuardSoundoffWithReason(input: {
     // Shift only meaningful on Start/End; null for day_off.
     const shift = existing.type === 'day_off' ? null : input.shift
 
+    // #3342 app-side belt, same precedence as the database: a material End change (hours or shift; the store and type stay) is refused here with fixed copy before the RPC.
+    const round2Hours = (n: number | null | undefined) => (n === null || n === undefined || Number.isNaN(Number(n)) ? null : Math.round(Number(n) * 100) / 100)
+    if (existing.type === 'end' && (shift !== (existing.shift ?? null) || round2Hours(hours) !== round2Hours(existing.hours_rendered))) {
+      const refusal = endEditStatusMessage(await readEndEditStatus(admin, {
+        actorId: user.id, right, soundoffId: input.soundoffId, guardId: existing.guard_id, submittedAt: existing.submitted_at, storeId: existing.detachment_id, hasReason: true,
+      }))
+      if (refusal) return { status: 'error', error: refusal }
+    }
+
     // A data-changing edit (hours/shift/type/detachment) re-derives the affected dtr cell via trg_rederive_dtr_after_update, which
     // also clears confirmed_by/confirmed_at. A reason-only edit doesn't trip that trigger's WHEN clause, so the RPC also un-confirms
     // the ANCHORED cell (p_unconfirm_date) in the SAME transaction, to force DMC re-review on every edit.
@@ -1205,6 +1277,14 @@ export async function editGuardSoundoffWithReason(input: {
       case 'period_closed': return { status: 'error', error: periodLockMessage('closed')! }
       case 'unknown': return { status: 'error', error: periodLockMessage('unknown')! }
       case 'refused': return { status: 'error', error: SOUNDOFF_CHANGE_REFUSED }
+      case 'own_record_locked': return { status: 'error', error: OWN_RECORD_LOCKED_MESSAGE }
+      case 'end_locked': return { status: 'error', error: END_LOCKED_MESSAGE }
+      case 'end_report_linked': return { status: 'error', error: END_REPORT_LINKED_MESSAGE }
+      case 'end_report_pending': return { status: 'error', error: END_REPORT_PENDING_MESSAGE }
+      case 'end_store_required': return { status: 'error', error: END_STORE_REQUIRED_MESSAGE }
+      // this card has no report fields (an own End edit inside its 30 minutes can reach it): a reload can never satisfy the database, so point at the End's own edit page
+      case 'report_reason_missing': return { status: 'error', error: END_REPORT_NEEDED_ON_EDIT_PAGE_MESSAGE }
+      case 'reason_required': return { status: 'error', error: REASON_REQUIRED_MESSAGE }
       case 'gone': return { status: 'error', error: "This sound-off wasn't saved — it may have just been deleted. Refresh and try again." }
       case 'one-day-off': return { status: 'error', error: ONE_DAY_OFF_MESSAGE }
       case 'one-store': return { status: 'error', error: oneStoreDbMessage(res.error) }
@@ -1296,6 +1376,9 @@ export async function deleteGuardSoundoff(id: string, redirectTo?: string): Prom
       case 'lock-unknown': redirect(lockRefusalUrl('unknown', redirectTo))
       case 'busy': redirect(flashRefusalUrl('soundoff_write_busy', redirectTo))
       case 'not-served': redirect(flashRefusalUrl('soundoff_neighbour_not_served', redirectTo))
+      case 'end-locked': redirect(flashRefusalUrl('soundoff_end_locked', redirectTo))
+      case 'start-has-end': redirect(flashRefusalUrl('soundoff_start_has_end', redirectTo))
+      case 'report-pending': redirect(flashRefusalUrl('soundoff_report_pending', redirectTo))
       case 'served-unavailable': redirect(flashRefusalUrl('soundoff_served_check_unavailable', redirectTo))
       // Matched nothing: another delete already moved it to Trash. Not a success of ours, so no audit entry; same landing as a row
       // that is no longer there.
@@ -1360,6 +1443,9 @@ export async function deleteGuardSoundoffSilent(
       case 'lock-unknown': return { error: periodLockMessage('unknown')! }
       case 'busy': return { error: LOCKED_WRITE_BUSY }
       case 'not-served': return { error: NEIGHBOUR_NOT_SERVED_ERROR }
+      case 'end-locked': return { error: END_LOCKED_MESSAGE }
+      case 'start-has-end': return { error: START_HAS_END_MESSAGE }
+      case 'report-pending': return { error: END_REPORT_PENDING_MESSAGE }
       case 'served-unavailable': return { error: SERVED_CHECK_UNAVAILABLE }
       // Moved to Trash between the read and the write. Not our success.
       case 'gone': return { error: 'This sound-off is already in Trash or no longer exists.' }

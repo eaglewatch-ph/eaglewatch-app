@@ -10,9 +10,13 @@ import {
   soleConfiguredShift,
   type ShiftKey,
 } from '@/lib/soundoff/configured-shifts'
-import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS, TAP_SELECT_ALWAYS } from '@/lib/ui/tap-target'
 import { MIN_SOUNDOFF_HOURS, MAX_SOUNDOFF_HOURS, MAX_CORRECTION_HOURS } from '@/lib/soundoff/hours-range'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
+import { PhtTime } from '@/components/datetime/PhtTime'
+import { classifyDivergence, prescribedForPick } from '@/lib/soundoff/prescribed'
+import EndReportFields from '@/components/reports/EndReportFields'
+import { REASON_CODES, REASON_LABELS, type ReasonCode } from '@/lib/dtr-reason'
 
 const TYPES = [
   { value: 'start',   label: 'Start of Duty' },
@@ -47,6 +51,9 @@ interface Props {
     duty_ds_end?: string | null
     duty_ns_start?: string | null
     duty_ns_end?: string | null
+    /** #3342: the store's prescribed hours (only shipped while the own edit window is open: the extension / undertime question). */
+    prescribed_ds?: number | null
+    prescribed_ns?: number | null
   }[]
   auditHistory?: AuditEntry[]
   /** Admins can change any field including type. Guards (default) can only
@@ -59,6 +66,10 @@ interface Props {
    *  "View" link) but may not save it — updateGuardSoundoff admits only the
    *  admin tier and the submitter. The edit history stays visible. */
   readOnly?: boolean
+  /** #3342: ISO instant the guard's own 30-minute edit window closes (an own End inside the window only). */
+  windowEndsAt?: string | null
+  /** #3342: why this End can no longer be changed here (fixed sentence from the page); shown with the view-only note. */
+  lockNote?: string | null
 }
 
 /**
@@ -85,6 +96,8 @@ export default function EditGuardSoundoffForm({
   auditHistory = [],
   canEditType = false,
   readOnly = false,
+  windowEndsAt = null,
+  lockNote = null,
 }: Props) {
   const [state, formAction, isPending] = useActionState(updateGuardSoundoff, {})
   // The values the form LOADED, captured together with the draft below (R1-B8): a server refresh that hands this still-mounted form
@@ -93,6 +106,11 @@ export default function EditGuardSoundoffForm({
   const [type, setType] = useState(initialType)
   const [shift, setShift] = useState(initialShift)
   const [hours, setHours] = useState(initialHours != null ? String(initialHours) : '')
+  // one draft per report kind, like the filing form: an extension explanation must not arrive pre-filled in an undertime question (or the reverse)
+  const [extensionReason, setExtensionReason] = useState('')
+  const [undertimeReason, setUndertimeReason] = useState('')
+  const [correctionCode, setCorrectionCode] = useState<ReasonCode>('incorrect_soundoff_data')
+  const [correctionDetail, setCorrectionDetail] = useState('')
   // Tracked so the shift radios can show the picked store's duty windows and
   // warn when the shift being saved isn't one the store posts. Unlike the new-
   // sound-off form this never auto-selects: an edit already has a shift, and
@@ -105,6 +123,15 @@ export default function EditGuardSoundoffForm({
   const shiftIsUnposted = isUnpostedShift(selectedDetachment, shift as ShiftKey | '')
 
   const isDayOff = type === 'day_off'
+  // #3342: inside the own window, hours / shift / store that differ from what loaded ask the same extension / undertime question as at filing (the server re-judges and files the report)
+  const hoursNum = hours.trim() === '' ? NaN : Number(hours)
+  const changedEnd = type === 'end' && windowEndsAt !== null
+    && (shift !== loaded.shift || detachmentId !== loaded.detachmentId || hoursNum !== (loaded.hours ?? NaN))
+  const divergence = changedEnd ? classifyDivergence(hoursNum, prescribedForPick(selectedDetachment, shift as ShiftKey | '')) : 'none'
+  // Admin mode: a type / hours / shift / store change of a row that is or becomes an End is a correction that records why (the same reason codes as the DMC card's Edit)
+  const endCorrection = canEditType && !readOnly && (type === 'end' || loaded.type === 'end')
+    && (type !== loaded.type || shift !== loaded.shift || detachmentId !== loaded.detachmentId
+      || (type === 'end' && !(hoursNum === (loaded.hours ?? NaN))))
   // Page has no layout switch (single-column edit form) → TAP_ALWAYS.
   const inputCls = `w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_ALWAYS}`
 
@@ -118,7 +145,12 @@ export default function EditGuardSoundoffForm({
 
       {readOnly && (
         <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-4 py-3">
-          View only. Corrections to this sound-off are made from the DMC sound-off card's ✎ Edit by someone with edit access for this store, which records a reason.
+          {lockNote ?? "View only. Corrections to this sound-off are made from the DMC sound-off card's ✎ Edit by someone with edit access for this store, which records a reason."}
+        </p>
+      )}
+      {!readOnly && windowEndsAt && (
+        <p className="text-sm text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">
+          You can change this until <PhtTime value={windowEndsAt} />.
         </p>
       )}
 
@@ -255,6 +287,48 @@ export default function EditGuardSoundoffForm({
             inputMode="decimal"
             className={inputCls}
           />
+        </div>
+      )}
+      <EndReportFields
+        kind={divergence}
+        prescribedHours={prescribedForPick(selectedDetachment, shift as ShiftKey | '')}
+        reason={divergence === 'extension' ? extensionReason : undertimeReason}
+        onReasonChange={divergence === 'extension' ? setExtensionReason : setUndertimeReason}
+      />
+      {endCorrection && (
+        <div className="rounded-lg border bg-muted px-4 py-3 space-y-3">
+          <p className="text-sm font-medium text-foreground">This changes an End of Duty: say why.</p>
+          <div>
+            <label htmlFor="edit-reason-code" className="block text-sm font-medium text-foreground mb-1">Reason</label>
+            <select
+              id="edit-reason-code"
+              name="edit_reason_code"
+              required
+              value={correctionCode}
+              title={REASON_LABELS[correctionCode]}
+              onChange={(e) => setCorrectionCode(e.target.value as ReasonCode)}
+              className={`w-full border rounded-lg pl-3 pr-8 py-2 text-base md:text-sm text-ellipsis focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_SELECT_ALWAYS}`}
+            >
+              {REASON_CODES.map((code) => (
+                <option key={code} value={code}>{REASON_LABELS[code]}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="edit-reason-detail" className="block text-sm font-medium text-foreground mb-1">
+              Details {correctionCode === 'other' && <span className="text-red-600">*</span>}
+            </label>
+            <textarea
+              id="edit-reason-detail"
+              name="edit_reason_detail"
+              required={correctionCode === 'other'}
+              value={correctionDetail}
+              onChange={(e) => setCorrectionDetail(e.target.value)}
+              rows={2}
+              placeholder="Optional context for the edit"
+              className={inputCls}
+            />
+          </div>
         </div>
       )}
       </fieldset>

@@ -208,7 +208,7 @@ describe('updateGuardSoundoff — correction at an auto-closed store', () => {
       } })
       adminFake = fakeSupabase({ tables: { guard_soundoffs: { select: anchorRead as never } } })
     }
-    const formAs = (type: string) => { const fd = form('d1'); fd.set('type', type); fd.set('expected_type', 'end'); /* the record is an End */ if (type === 'end') fd.set('hours_rendered', '8'); return fd }
+    const formAs = (type: string) => { const fd = form('d1'); fd.set('type', type); fd.set('expected_type', 'end'); /* the record is an End */ if (type === 'end') fd.set('hours_rendered', '8'); fd.set('edit_reason_code', 'other'); fd.set('edit_reason_detail', 'x') /* an admin's End change carries a reason (#3342); this file's dtr-scope mock lists only forgot / other */; return fd }
 
     it('End anchored on end_date edited into a Start on end_date + 1 -> refused', async () => {
       setupEnd([{ data: [startRow], error: null }, { data: [], error: null }])

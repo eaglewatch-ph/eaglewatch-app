@@ -235,6 +235,17 @@ describe('tagAsStartEnd — guard rows commit under the guard lock (R1-B1)', () 
     expect(updates).toEqual([])
   })
 
+  // R1-F2. Catches: the database's own-record / pending-report refusals of the retag falling to the generic "check your connection and try again", a retry that can never work.
+  it.each([
+    ['own_record_locked', "You can't change your own End of Duty. Ask another SA or admin."],
+    ['end_report_pending', "Review the guard's pending report first, then correct the hours."],
+  ])('the locked edit answering %s returns its fixed sentence, not the retry text', async (status, copy) => {
+    rows = guardPair()
+    editLocked.mockResolvedValue({ status })
+    expect(await tagAsStartEnd({ source: 'guard', earlierId: E, laterId: L })).toEqual({ ok: false, error: copy })
+    expect(editLocked).toHaveBeenCalledTimes(1)
+  })
+
   it('a failed locked edit returns fixed copy (no raw text)', async () => {
     rows = guardPair()
     editLocked.mockResolvedValue({ status: 'failed', error: { code: '22023', message: 'violates constraint secret_check' } })

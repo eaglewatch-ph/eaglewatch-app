@@ -10,8 +10,10 @@
 -- If the anchor is missing or appears more than once the view changed under this migration: it stops (regenerate it from the live
 -- text, never force). CREATE OR REPLACE VIEW keeps the grants; security_invoker is re-stated.
 --
--- Rollback: run the same DO block with the two expressions swapped (replace
--- "(s.submitted_at AT TIME ZONE 'Asia/Manila'::text)::date = d.work_date AND s.deleted_at IS NULL" back to "s.submitted_at::date = d.work_date").
+-- Rollback: pg_get_viewdef puts "AND s.deleted_at IS NULL" on its own line, so a plain-text anchor of the two terms joined by one
+-- space does not match the live text. Match it whitespace-tolerantly, e.g. regexp_replace(v_def,
+-- '\(s\.submitted_at AT TIME ZONE ''Asia/Manila''::text\)::date = d\.work_date\s+AND s\.deleted_at IS NULL', 's.submitted_at::date = d.work_date')
+-- (check it hits exactly once first), then CREATE OR REPLACE VIEW ... WITH (security_invoker = true) AS the result.
 DO $mig$
 DECLARE
   v_old     constant text := 's.submitted_at::date = d.work_date';

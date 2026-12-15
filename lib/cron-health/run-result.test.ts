@@ -131,10 +131,10 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 const borrowedReport = async () => (await readCronHealth(fakeClient())).find((r) => r.cron.key === 'borrowed-auto-return')!
 
 describe('registry', () => {
-  it('only borrowedAutoReturn and the 201 freeze read a run result', () => {
+  it('only borrowedAutoReturn, the 201 freeze and the two 7th-day reconcile jobs read a run result', () => {
     expect(borrowedAutoReturn).toMatchObject({ mode: 'pg_cron', runResult: true, jobName: 'borrowed-auto-return' })
     expect(doc201FreezeExpiredHistory).toMatchObject({ mode: 'pg_cron', runResult: true, jobName: 'doc201-freeze-expired-history', runResultText: doc201MonthListText })
-    expect(MONITORED_CRONS.filter((c) => c.mode === 'pg_cron' && c.runResult).map((c) => c.key)).toEqual(['borrowed-auto-return', 'doc201-freeze-expired-history'])
+    expect(MONITORED_CRONS.filter((c) => c.mode === 'pg_cron' && c.runResult).map((c) => c.key)).toEqual(['borrowed-auto-return', 'seven-day-reconcile', 'seven-day-reconcile-full', 'doc201-freeze-expired-history'])
     expect(borrowedAutoReturn).not.toHaveProperty('runResultText')
     expect(definePgCron({ key: 'x', label: 'X', schedule: '* * * * *' })).not.toHaveProperty('runResult')
   })
@@ -311,7 +311,7 @@ describe('readCronHealth: borrowed auto-return', () => {
 
   it('the reads are bounded: history = this job, the window range, failing rows only, newest first, a limit; latest = this job, one row (no unbounded table read)', async () => {
     await borrowedReport()
-    // two jobs read a run result (borrowed auto-return, the 201 freeze): each makes exactly the same bounded reads for its own job_name
+    // four jobs read a run result (borrowed auto-return, the 201 freeze, the two 7th-day reconcile jobs): each makes exactly the same bounded reads for its own job_name
     const bounded = (job: string) => [
       `eq job_name ${job}`,
       `gte run_started_at ${iso(RUN_START - WINDOW_SLACK_MS)}`,
@@ -320,8 +320,8 @@ describe('readCronHealth: borrowed auto-return', () => {
       'order run_started_at desc',
       `limit ${RUN_RESULT_READ_LIMIT}`,
     ]
-    expect([...h.resultCalls].sort()).toEqual([...bounded('borrowed-auto-return'), ...bounded('doc201-freeze-expired-history')].sort())
-    expect([...h.legacyCalls].sort()).toEqual(['eq job_name borrowed-auto-return', 'eq job_name doc201-freeze-expired-history', 'maybeSingle', 'maybeSingle'])
+    expect([...h.resultCalls].sort()).toEqual([...bounded('borrowed-auto-return'), ...bounded('doc201-freeze-expired-history'), ...bounded('seven-day-reconcile'), ...bounded('seven-day-reconcile-full')].sort())
+    expect([...h.legacyCalls].sort()).toEqual(['eq job_name borrowed-auto-return', 'eq job_name doc201-freeze-expired-history', 'eq job_name seven-day-reconcile', 'eq job_name seven-day-reconcile-full', 'maybeSingle', 'maybeSingle', 'maybeSingle', 'maybeSingle'])
   })
 
   describe('the latest-call cron_run_results row beside the history (#2063, compatible transition)', () => {

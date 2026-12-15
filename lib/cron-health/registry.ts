@@ -518,6 +518,43 @@ export const refreshConsecutiveStreaks = definePgCron({
   defaultFailStreak: 3,
 })
 
+/** Cron Health wording for the 7th-Day Duty reconcile's run result: SD001 = the mass-void brake held a run that would have voided more than 25 days. */
+export function sevenDayReconcileText(p: PartialFailure): string {
+  return p.firstSqlstate === 'SD001'
+    ? 'A run that would void more than 25 duty days was held back (nothing was voided); check the DTR data, then an admin runs the full reconcile with the mass-void go'
+    : `${p.errors} reconcile error${p.errors === 1 ? '' : 's'}`
+}
+
+/** 7th-Day Duty reconcile, chained on the streak refresh (pg_cron, minutes 1,6,11 ... one minute after each refresh). A raise inside it is a failed run (the refresh is untouched);
+ *  the mass-void brake writes a run result (SD001) instead. */
+export const sevenDayReconcile = definePgCron({
+  key: 'seven-day-reconcile',
+  label: '7th-Day Duty reconcile',
+  schedule: '1-59/5 * * * *',
+  defaultStaleHours: 2,
+  defaultFailStreak: 3,
+  runResult: true,
+  runResultText: sevenDayReconcileText,
+})
+
+/** 7th-Day Duty nightly full reconcile (pg_cron, daily 02:30 PHT): refreshes the streak matview, then reconciles every day since the floor. */
+export const sevenDayReconcileFull = definePgCron({
+  key: 'seven-day-reconcile-full',
+  label: '7th-Day Duty full reconcile',
+  schedule: '30 18 * * *',
+  runResult: true,
+  runResultText: sevenDayReconcileText,
+})
+
+/** 7th-Day Duty hourly steps (pg_cron, hourly at :10): advance request expiry and the overdue events. */
+export const sevenDayHourly = definePgCron({
+  key: 'seven-day-hourly',
+  label: '7th-Day Duty hourly',
+  schedule: '10 * * * *',
+  defaultStaleHours: 3,
+  defaultFailStreak: 3,
+})
+
 /** Nightly DAR roster snapshot (pg_cron, daily 00:30 PHT). */
 export const computeDarRosterSnapshotNightly = definePgCron({
   key: 'compute_dar_roster_snapshot_nightly',
@@ -944,6 +981,9 @@ export const MONITORED_CRONS: MonitoredCron[] = [
   disciplineStalledNudge,
   borrowedAutoReturn,
   refreshConsecutiveStreaks,
+  sevenDayReconcile,
+  sevenDayReconcileFull,
+  sevenDayHourly,
   computeDarRosterSnapshotNightly,
   masterSheetCheck,
   demandDailySnapshot,

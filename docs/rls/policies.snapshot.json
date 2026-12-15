@@ -5355,6 +5355,78 @@
     },
     {
       "schema": "public",
+      "table": "seven_day_advance_requests",
+      "name": "seven_day_advance_requests: read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ((( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_reports_sa_section() AS can_view_reports_sa_section)) OR ((NOT ( SELECT is_admin_tier() AS is_admin_tier)) AND ((detachment_id = ANY (( SELECT viewer_scope_detachment_ids() AS viewer_scope_detachment_ids)::uuid[])) OR (EXISTS ( SELECT 1\n   FROM UNNEST(( SELECT viewer_coverage_window_detachments() AS viewer_coverage_window_detachments), ( SELECT viewer_coverage_window_froms() AS viewer_coverage_window_froms), ( SELECT viewer_coverage_window_untils() AS viewer_coverage_window_untils)) w(d, f, u)\n  WHERE ((w.d = seven_day_advance_requests.detachment_id) AND ((seven_day_advance_requests.expected_date >= w.f) AND (seven_day_advance_requests.expected_date <= w.u)))))))))",
+      "check": null
+    },
+    {
+      "schema": "public",
+      "table": "seven_day_decisions",
+      "name": "seven_day_decisions: read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ((( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_reports_sa_section() AS can_view_reports_sa_section)) OR (EXISTS ( SELECT 1\n   FROM seven_day_submissions s\n  WHERE (s.id = seven_day_decisions.submission_id)))))",
+      "check": null
+    },
+    {
+      "schema": "public",
+      "table": "seven_day_duties",
+      "name": "seven_day_duties: read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ((( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_reports_sa_section() AS can_view_reports_sa_section)) OR ((NOT ( SELECT is_admin_tier() AS is_admin_tier)) AND ((detachment_id = ANY (( SELECT viewer_scope_detachment_ids() AS viewer_scope_detachment_ids)::uuid[])) OR (EXISTS ( SELECT 1\n   FROM UNNEST(( SELECT viewer_coverage_window_detachments() AS viewer_coverage_window_detachments), ( SELECT viewer_coverage_window_froms() AS viewer_coverage_window_froms), ( SELECT viewer_coverage_window_untils() AS viewer_coverage_window_untils)) w(d, f, u)\n  WHERE ((w.d = seven_day_duties.detachment_id) AND ((seven_day_duties.work_date >= w.f) AND (seven_day_duties.work_date <= w.u)))))))))",
+      "check": null
+    },
+    {
+      "schema": "public",
+      "table": "seven_day_duty_links",
+      "name": "seven_day_duty_links: read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND (EXISTS ( SELECT 1\n   FROM seven_day_duties d\n  WHERE (d.id = seven_day_duty_links.duty_id))) AND ((superseded_at IS NULL) OR (( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_reports_sa_section() AS can_view_reports_sa_section)) OR ((NOT ( SELECT is_admin_tier() AS is_admin_tier)) AND (detachment_id_snapshot = ANY (( SELECT viewer_scope_detachment_ids() AS viewer_scope_detachment_ids)::uuid[])))))",
+      "check": null
+    },
+    {
+      "schema": "public",
+      "table": "seven_day_events",
+      "name": "seven_day_events: read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ((( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_reports_sa_section() AS can_view_reports_sa_section)) OR ((duty_id IS NOT NULL) AND (EXISTS ( SELECT 1\n   FROM seven_day_duties d\n  WHERE (d.id = seven_day_events.duty_id)))) OR ((advance_request_id IS NOT NULL) AND (EXISTS ( SELECT 1\n   FROM seven_day_advance_requests a\n  WHERE (a.id = seven_day_events.advance_request_id))))))",
+      "check": null
+    },
+    {
+      "schema": "public",
+      "table": "seven_day_submissions",
+      "name": "seven_day_submissions: read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ((( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_reports_sa_section() AS can_view_reports_sa_section)) OR (EXISTS ( SELECT 1\n   FROM seven_day_duty_links l\n  WHERE (l.submission_id = seven_day_submissions.id))) OR (EXISTS ( SELECT 1\n   FROM seven_day_advance_requests a\n  WHERE (a.id = seven_day_submissions.advance_request_id)))))",
+      "check": null
+    },
+    {
+      "schema": "public",
       "table": "storage_cleanup_log",
       "name": "storage_cleanup_log: admin/supervisor read",
       "cmd": "SELECT",

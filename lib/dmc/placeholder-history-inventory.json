@@ -52,7 +52,9 @@
     { "table": "employee_memorandums", "column": "employee_id", "seenBy": "admin" },
     { "table": "biometric_unmapped_scans", "column": "resolved_to_employee_id", "seenBy": "admin" },
     { "table": "arrival_discipline_escalations", "column": "guard_id", "seenBy": "service" },
-    { "table": "single_post_recon_escalations", "column": "guard_id", "seenBy": "service" }
+    { "table": "single_post_recon_escalations", "column": "guard_id", "seenBy": "service" },
+    { "table": "seven_day_duties", "column": "guard_id", "seenBy": "admin" },
+    { "table": "seven_day_advance_requests", "column": "guard_id", "seenBy": "admin" }
   ],
   "skipped": [
     { "table": "accessibility_reports", "column": "employee_id", "reason": "self-service" },

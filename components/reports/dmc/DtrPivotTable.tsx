@@ -27,6 +27,7 @@ import { CELL_SOURCE_BADGE, darHrefPath } from '@/lib/dmc/dar-source'
 import { portalScopeHref } from '@/components/nav/portal-nav-config'
 import { dtrRawExportHref } from '@/lib/dtr/raw-export-href'
 import GroupChip from '@/components/store-groups/GroupChip'
+import { formatShiftTimes } from '@/lib/dmc/shift-times-label'
 import type { DmcDayCell as DayCell, DmcGuardRow as GuardRow, DmcDetachmentBlock as DetachmentBlock, DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
@@ -127,6 +128,11 @@ interface Props {
   canResolveConflicts: boolean
   /** Set when the DAR sound-off comparisons could not be loaded for DAR-owned sites (shown as a notice; the grid itself still renders). */
   darNotice?: string | null
+  /**
+   * McDonald's DTR page only (opt-in; Planet Sports and the supervisors portal omit it and render exactly as before): a clicked cell's card /
+   * modal gets a lazy "Store & compliance" section (loadDtrCellCompliance). The store-name shift label is driven by `block.shiftTimes`.
+   */
+  dtrCompliance?: boolean
 }
 
 const STATUS_CHIPS: { id: string; label: string }[] = [
@@ -283,6 +289,7 @@ export default function DtrPivotTable({
   rosterEditableDetachmentIds,
   canResolveConflicts,
   darNotice,
+  dtrCompliance = false,
 }: Props) {
   // Non-admins lose write access on closed periods; admins keep access but
   // see a warning chip so they know they're acting on a billed period.
@@ -664,6 +671,7 @@ export default function DtrPivotTable({
           revalidatePath={revalidatePath}
           onClose={handleModalClose}
           ownRecord={isOwnDtrCell(viewer, editTarget.guardId)}
+          complianceSurface={dtrCompliance ? soundoffSurface : undefined}
         />
       )}
       {cardTarget && (
@@ -672,6 +680,7 @@ export default function DtrPivotTable({
           revalidatePath={revalidatePath}
           onClose={handleCardClose}
           viewer={viewer}
+          showCompliance={dtrCompliance}
         />
       )}
 
@@ -1106,6 +1115,11 @@ export default function DtrPivotTable({
                           <td className="px-3 py-2 font-semibold text-slate-800 sticky left-0 z-20 bg-slate-100">
                             <span>{block.detachmentName}</span>
                             <GroupChip label={block.groupLabel ?? null} />
+                            {formatShiftTimes(block.shiftTimes) && (
+                              <span data-testid="store-shift-times" className="block text-xs font-normal leading-tight text-muted-foreground sm:ml-2 sm:inline">
+                                {formatShiftTimes(block.shiftTimes)}
+                              </span>
+                            )}
                             {block.dar && (
                               <span
                                 className="ml-2 inline-flex items-center rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700"

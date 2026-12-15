@@ -43,6 +43,13 @@ export type DmcDetachment = {
   status: string
   /** A closed store's inclusive last day served (null for an active or legacy undated one). */
   end_date: string | null
+  // The duty-window inputs the McDonald's DTR page reads for the store-name shift label (lib/dmc/store-duty-info.ts). Optional: the
+  // other pages' fixtures and consumers never need them.
+  duty_ds_start?: string | null
+  shift_cutoff_time?: string | null
+  ds_count?: number | null
+  ns_count?: number | null
+  start_date?: string | null
 }
 
 export type DmcSaAssignmentRow = {
@@ -251,7 +258,7 @@ export async function loadDmcScope(
     !clientId ? Promise.resolve({ data: [] as DmcDetachment[] }) : (() => {
       const q = supabase
         .from('detachments')
-        .select('id, name, store_group, batch_id, duty_ds_end, duty_ns_end, duty_ns_start, status, end_date')
+        .select('id, name, store_group, batch_id, duty_ds_start, duty_ds_end, duty_ns_end, duty_ns_start, shift_cutoff_time, ds_count, ns_count, start_date, status, end_date')
         .eq('client_id', clientId)
       // Terminated stores are not operational work (CLAUDE.md #9), except as history: with a termFloor the DTR also carries the
       // closed stores that ran on or after it (a coarse filter; narrowDmcScopeToPeriod makes it exact for the shown period).

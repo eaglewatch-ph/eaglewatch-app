@@ -93,7 +93,7 @@ describe('submitGuardSoundoff: employee-link read failure', () => {
     const f = fd(); f.set('detachment_id', 'det-1')
     const res = await submitGuardSoundoff({}, f)
     // Offline identity seeds no employee for this login; the action must not pick a row the form page and the offline form would not.
-    expect(res).toEqual({ error: 'More than one employee record linked to your account. Ask an admin to link your account.' })
+    expect(res).toEqual({ error: 'More than one employee record linked to your account. Ask an admin to fix the duplicate links.' })
     expect(isAccountNotLinkedError((res as { error: string }).error)).toBe(true)
     expect(openStartGuards).toEqual([])
   })

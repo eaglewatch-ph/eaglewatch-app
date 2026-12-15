@@ -370,7 +370,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   if (employeeReadFailed({ error: guardErr, status: guardStatus })) return { ...ROLE_CHECK_RETRY }
   const guard = pickSoundoffEmployee(guardRows, user.id)
   if (!guard && guardRows?.length) {
-    return { error: 'More than one employee record linked to your account. Ask an admin to link your account.' }
+    return { error: 'More than one employee record linked to your account. Ask an admin to fix the duplicate links.' }
   }
   if (!guard) {
     return { error: 'No employee record linked to your account. Ask an admin to link your account.' }

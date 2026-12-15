@@ -5,9 +5,10 @@
 -- Today = 2026-06-20. Detachment D holds four counted guards (a two-key set twice, a one-key set, a three-key set) and three
 -- guards that must NOT count (resigned, pending renewal, nothing expired); detachment E holds one guard (isolation).
 -- Section 6 (migration 20270223090000): expiring_guard_sets = guards whose DUE-WITHIN-30-DAYS documents are exactly that set.
+-- Section 7 (same migration): a TEST-coded guard and an office_staff employee in D are out of BOTH the expired and the expiring legs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(28);
 
 insert into auth.users (id, email, aud, role) values
   ('d0c20a00-0000-4000-b000-000000000001', 'pgtap-sel-admin@pgtap.invalid', 'authenticated', 'authenticated');
@@ -100,6 +101,17 @@ update public.employees e set license_expiry_date = x.due from x_due x where x.d
 -- g6's licence is under review: the pending marker is a security_license record (the existing nbi submission row is reused as the marker id)
 insert into public.employee_document_records (employee_id, document_type_id, expiry_date, pending_renewal_id) values
   (pg_temp.en(6), pg_temp.ty('security_license'), '2026-07-01', 'd0c20a00-0000-4000-c000-000000000106');
+
+-- Section 7 fixtures: out of scope by the compliance rule (partitionComplianceScope): g12 has a TEST-prefixed guard_code, g13 has status
+-- office_staff. Each holds one expired and one due-soon document in D (g13's due-soon one is the licence date); none may be counted.
+insert into public.employees (id, employee_type, status, detachment_id, guard_code, first_name, last_name, start_date) values
+  (pg_temp.en(12), 'guard', 'on_duty',      'd0c20a00-0000-4000-8000-000000000d01', 'TEST-G900', 'pgtap', 'sel-g12', '2025-01-01'),
+  (pg_temp.en(13), 'guard', 'office_staff', 'd0c20a00-0000-4000-8000-000000000d01', null,         'pgtap', 'sel-g13', '2025-01-01');
+insert into public.employee_document_records (employee_id, document_type_id, expiry_date) values
+  (pg_temp.en(12), pg_temp.ty('barangay_clearance'), '2026-06-01'),
+  (pg_temp.en(12), pg_temp.ty('medical_cert'),       '2026-06-25'),
+  (pg_temp.en(13), pg_temp.ty('police_clearance'),   '2026-06-02');
+update public.employees set license_expiry_date = '2026-06-26' where id = pg_temp.en(13);
 
 -- ---- 1. the existing columns keep their values -----------------------------------------------------------------------------
 select is((select expired_docs from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
@@ -202,6 +214,13 @@ select is((select count(*)::int from (values
     ('{lesc,chest_xray,barangay_clearance,medical_cert,police_clearance}'), ('{neuro_psych}')) s(sel)
    where pg_temp.derived_expiring(s.sel) = pg_temp.direct_expiring(s.sel)), 6,
   '6d. selection equivalence: the intersecting-set sum equals a direct distinct-guard count for six selections (three guards hold those documents, not the five a per-document sum would give)');
+-- ---- 7. population scope: TEST-coded guard and office_staff are out of both legs -------------------------------------------
+select is((select per_type from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  '{"drug_test":3,"neuro_psych":3,"nbi_clearance":1,"lesc":1}'::jsonb,
+  '7a. expired leg: the TEST guard (barangay_clearance) and the office_staff employee (police_clearance) add nothing to per_type');
+select is((select expiring_guard_sets from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  '{"chest_xray":1,"medical_cert,police_clearance":1,"barangay_clearance,chest_xray":2,"lesc":1}'::jsonb,
+  '7b. expiring leg: the TEST guard (medical_cert) and the office_staff licence date add nothing to expiring_guard_sets');
 set local role anon;
 select throws_ok($$ select * from public.doc201_expired_by_detachment('2026-06-20') $$, '42501', null, '6e. anon cannot call the function');
 reset role;

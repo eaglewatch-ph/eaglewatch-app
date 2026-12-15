@@ -13,7 +13,19 @@
 -- "Due within 30 days" is exactly the chase list's `expiring` state (lib/doc201/expiry.ts classifyExpiry, window
 -- DOC201_EXPIRING_WINDOW_DAYS = 30 - keep the literal below in step): p_today <= expiry_date <= p_today + 30 (due today counts), a
 -- document under a pending renewal is excluded (records leg `pending_renewal_id IS NULL`; LESC leg NOT EXISTS the pending
--- security_license marker), the same active-guard status filter, the same seven record types + the LESC licence date on employees.
+-- security_license marker), the same active-guard status filter (plus the compliance scope above), the same seven record types + the LESC licence date on employees.
+--
+-- POPULATION SCOPE (changes the EXPIRED figures too): all four legs (expired + expiring, records + LESC) now exclude the employees the
+-- compliance PDFs / chase sheets leave out (lib/employees/document-compliance-scope.ts partitionComplianceScope, used by both chase
+-- loaders in overview/queries.ts): status 'office_staff' (EMPLOYEE_TRAINING_ONLY_STATUSES) and a guard_code starting with TEST
+-- (case-insensitive; isFixtureGuardCode). Without it the table and the PDF count different people (a TEST fixture or office employee
+-- with a due document showed in the table's expiring column but on no sheet). Every column of a row narrows with it: expired_docs,
+-- guards_affected, per_type, per_type_worst, guard_sets, severe_docs and worst_days_overdue lose those employees too, and a detachment
+-- whose only expired documents belong to them no longer returns a row. Callers (the by-detachment table, the doc201-expired-load anomaly
+-- rule, the targets action) read the RPC and simply see the smaller figures. The expired-history chart is NOT driven by this function
+-- (doc201_expired_history_snapshots / the history functions of 20261015120000 carry their own copy of the status filter and are not
+-- changed here): frozen months keep their stored counts, and the current month's history figure can differ from the table by those
+-- employees until the history functions take the same exclusion.
 --
 -- Adding an OUT column needs DROP + CREATE (CREATE OR REPLACE cannot change the row type). Checked on the replayed local stack before
 -- dropping: nothing depends on the function (pg_depend: no view, function, trigger or policy; no other public function's source names
@@ -65,14 +77,16 @@ AS $$
       AND r.expiry_date < p_today
       AND r.pending_renewal_id IS NULL
       AND dt.key IN ('neuro_psych','drug_test','nbi_clearance','barangay_clearance','police_clearance','medical_cert','chest_xray')
-      AND e.status NOT IN ('dismissed','backout','resigned','awol_permanent','deceased')
+      AND e.status NOT IN ('dismissed','backout','resigned','awol_permanent','deceased','office_staff')
+      AND coalesce(upper(e.guard_code), '') NOT LIKE 'TEST%'
     UNION ALL
     SELECT e.detachment_id, e.id AS employee_id, 'lesc' AS doc_key,
            (p_today - e.license_expiry_date)::int AS days_overdue
     FROM public.employees e
     WHERE e.license_expiry_date IS NOT NULL
       AND e.license_expiry_date < p_today
-      AND e.status NOT IN ('dismissed','backout','resigned','awol_permanent','deceased')
+      AND e.status NOT IN ('dismissed','backout','resigned','awol_permanent','deceased','office_staff')
+      AND coalesce(upper(e.guard_code), '') NOT LIKE 'TEST%'
       AND (NOT (SELECT row_security_active('public.employee_document_records'::regclass)) OR (((SELECT public.is_active_user()) AND ((SELECT public.is_admin_tier()) OR ((SELECT EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = (SELECT auth.uid()) AND p.roles && ARRAY['supervisor', 'sa']::text[])) AND (SELECT EXISTS (SELECT 1 FROM public.employees me WHERE me.id = (SELECT public.doc201_caller_employee_id())
                           AND (me.status IS NULL OR me.status NOT IN ('dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased')))) AND EXISTS (SELECT 1 FROM public.employees tg WHERE tg.id = e.id AND tg.detachment_id IN (SELECT ds.detachment_id FROM public.detachment_supervisors ds WHERE ds.employee_id = (SELECT public.doc201_caller_employee_id())
                   UNION SELECT cov.detachment_id FROM public.dar_supervisor_coverage cov
@@ -101,14 +115,16 @@ AS $$
       AND r.expiry_date <= p_today + 30
       AND r.pending_renewal_id IS NULL
       AND dt.key IN ('neuro_psych','drug_test','nbi_clearance','barangay_clearance','police_clearance','medical_cert','chest_xray')
-      AND e.status NOT IN ('dismissed','backout','resigned','awol_permanent','deceased')
+      AND e.status NOT IN ('dismissed','backout','resigned','awol_permanent','deceased','office_staff')
+      AND coalesce(upper(e.guard_code), '') NOT LIKE 'TEST%'
     UNION ALL
     SELECT e.detachment_id, e.id AS employee_id, 'lesc' AS doc_key
     FROM public.employees e
     WHERE e.license_expiry_date IS NOT NULL
       AND e.license_expiry_date >= p_today
       AND e.license_expiry_date <= p_today + 30
-      AND e.status NOT IN ('dismissed','backout','resigned','awol_permanent','deceased')
+      AND e.status NOT IN ('dismissed','backout','resigned','awol_permanent','deceased','office_staff')
+      AND coalesce(upper(e.guard_code), '') NOT LIKE 'TEST%'
       AND (NOT (SELECT row_security_active('public.employee_document_records'::regclass)) OR (((SELECT public.is_active_user()) AND ((SELECT public.is_admin_tier()) OR ((SELECT EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = (SELECT auth.uid()) AND p.roles && ARRAY['supervisor', 'sa']::text[])) AND (SELECT EXISTS (SELECT 1 FROM public.employees me WHERE me.id = (SELECT public.doc201_caller_employee_id())
                           AND (me.status IS NULL OR me.status NOT IN ('dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased')))) AND EXISTS (SELECT 1 FROM public.employees tg WHERE tg.id = e.id AND tg.detachment_id IN (SELECT ds.detachment_id FROM public.detachment_supervisors ds WHERE ds.employee_id = (SELECT public.doc201_caller_employee_id())
                   UNION SELECT cov.detachment_id FROM public.dar_supervisor_coverage cov

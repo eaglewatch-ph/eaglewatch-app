@@ -4,9 +4,9 @@ import { render, screen } from '@testing-library/react'
 // A failed read must never read as a cleared backlog: the ranking RPC and the per-detachment drill both return an explicit "unavailable".
 const h = vi.hoisted(() => ({
   rpc: { data: null as unknown, error: null as unknown },
-  rpcOrders: [] as string[],
-  rpcRanges: [] as string[],
-  rpcFailRange: null as string | null,
+  rpcRequests: 0,
+  rpcFailRequest: null as number | null,
+  afterFirstPage: null as (() => void) | null,
   empRead: { data: null as unknown, error: null as unknown },
   access: { userId: 'u1' } as unknown,
   docRows: vi.fn(),
@@ -14,17 +14,37 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
-    // Mirrors PostgREST: an un-ranged call answers at most the first 1,000 rows (max_rows); .range() serves that slice.
+    // Mirrors PostgREST over a LIVE dataset: filters (is / not / gt), order, then limit or range; one response is capped at 1,000 rows (max_rows).
     rpc: () => {
-      const slice = (from: number, to: number) => ({ ...h.rpc, data: Array.isArray(h.rpc.data) ? h.rpc.data.slice(from, to + 1) : h.rpc.data })
+      const f = { isNull: false, notNull: false, gt: null as string | null, limit: null as number | null, orders: [] as { col: string; asc: boolean }[] }
+      const run = (range?: [number, number]) => {
+        h.rpcRequests += 1
+        if (h.rpcFailRequest === h.rpcRequests) return { data: null, error: { message: 'boom' }, status: 500 }
+        if (!Array.isArray(h.rpc.data)) return { ...h.rpc, status: 200 }
+        let rows = (h.rpc.data as any[]).filter((r) => (!f.isNull || r.detachment_id === null) && (!f.notNull || r.detachment_id !== null)
+          && (f.gt === null || (r.detachment_id !== null && r.detachment_id > f.gt)))
+        rows = [...rows].sort((x, y) => {
+          for (const { col, asc } of f.orders) {
+            const xv = x[col], yv = y[col]
+            if (xv === yv) continue
+            const c = xv === null ? 1 : yv === null ? -1 : xv < yv ? -1 : 1 // NULLs last, like Postgres ASC
+            return asc ? c : -c
+          }
+          return 0
+        })
+        const page = range ? rows.slice(range[0], range[1] + 1) : rows.slice(0, Math.min(f.limit ?? 1000, 1000))
+        const isFirstPage = !f.isNull && (range ? range[0] === 0 : f.gt === null)
+        if (isFirstPage && h.afterFirstPage) { const hook = h.afterFirstPage; h.afterFirstPage = null; hook() }
+        return { ...h.rpc, data: page, status: 200 }
+      }
       const q: any = {
-        order: (col: string) => { h.rpcOrders.push(col); return q },
-        range: async (from: number, to: number) => {
-          h.rpcRanges.push(`${from}-${to}`)
-          const failedPage = h.rpcFailRange === `${from}-${to}`
-          return failedPage ? { data: null, error: { message: 'boom' }, status: 500 } : { ...slice(from, to), status: 200 }
-        },
-        then: (resolve: (v: unknown) => unknown) => Promise.resolve(slice(0, 999)).then(resolve),
+        is: () => { f.isNull = true; return q },
+        not: () => { f.notNull = true; return q },
+        gt: (_col: string, v: string) => { f.gt = v; return q },
+        limit: (n: number) => { f.limit = n; return q },
+        order: (col: string, o?: { ascending?: boolean }) => { f.orders.push({ col, asc: o?.ascending !== false }); return q },
+        range: async (from: number, to: number) => run([from, to]),
+        then: (resolve: (v: unknown) => unknown) => Promise.resolve(run()).then(resolve),
       }
       return q
     },
@@ -51,9 +71,9 @@ import RankedSection from '../RankedSection'
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   h.rpc = { data: [], error: null }
-  h.rpcOrders = []
-  h.rpcRanges = []
-  h.rpcFailRange = null
+  h.rpcRequests = 0
+  h.rpcFailRequest = null
+  h.afterFirstPage = null
   h.empRead = { data: [], error: null }
 })
 
@@ -78,23 +98,36 @@ describe('loadRankedByDetachment', () => {
   })
 
   // PostgREST caps one response at 1,000 rows; the RPC's expiring-only detachments sort last, so an un-paged read dropped them silently.
-  const manyRows = (n: number) => Array.from({ length: n }, (_, i) => ({
-    detachment_id: `d${i}`, detachment_name: `Det ${i}`, expired_docs: 0, guards_affected: 0, worst_days_overdue: 0, per_type: {},
-  }))
+  // Row i ranks i-th (expired_docs falls with i); ids are zero-padded so their text order is the numeric order. The NULL row ranks last.
+  const id = (i: number) => `d${String(i).padStart(4, '0')}`
+  const manyRows = (n: number) => [
+    ...Array.from({ length: n }, (_, i) => ({
+      detachment_id: id(i), detachment_name: `Det ${i}`, expired_docs: 5000 - i, guards_affected: 1, worst_days_overdue: 0, per_type: {},
+    })),
+    { detachment_id: null, detachment_name: 'Unassigned', expired_docs: 0, guards_affected: 0, worst_days_overdue: 0, per_type: {} },
+  ]
 
-  it('reads past the 1,000-row response cap, in a total order ending on the unique detachment id', async () => {
+  it('reads past the 1,000-row response cap and returns every row, Unassigned included, in display order', async () => {
     h.rpc = { data: manyRows(1001), error: null }
     const out = await loadRankedByDetachment('2026-11-13')
-    expect(out.ok && out.rows).toHaveLength(1001)
-    expect(out.ok && out.rows[1000].detachmentId).toBe('d1000')
-    expect(h.rpcRanges).toEqual(['0-999', '1000-1999'])
-    expect(h.rpcOrders.slice(0, 4)).toEqual(['expired_docs', 'guards_affected', 'detachment_name', 'detachment_id'])
+    expect(out.ok && out.rows.map((r) => r.detachmentId)).toEqual([...Array.from({ length: 1001 }, (_, i) => id(i)), null])
   })
 
   it('a failed later page is unavailable, never a table missing its tail', async () => {
     h.rpc = { data: manyRows(1001), error: null }
-    h.rpcFailRange = '1000-1999'
+    h.rpcFailRequest = 3 // keyset: 1 = Unassigned row, 2 = first page, 3 = second page
     expect(await loadRankedByDetachment('2026-11-13')).toEqual({ ok: false })
+  })
+
+  // R2-B1: a renewal between two page requests removes a row from the ranking; OFFSET paging then shifted every later row up by one and
+  // silently skipped the one at the page boundary while the read reported success.
+  it('a row leaving the ranking between two page requests never makes another row disappear', async () => {
+    h.rpc = { data: manyRows(1001), error: null }
+    h.afterFirstPage = () => { h.rpc = { data: (h.rpc.data as any[]).filter((r) => r.detachment_id !== id(5)), error: null } }
+    const out = await loadRankedByDetachment('2026-11-13')
+    // d0005 was already read on the first page (before it left), so it stays; the point is that no OTHER row is lost.
+    // The old OFFSET read lost the last row here: the second page started one row too late.
+    expect(out.ok && out.rows.map((r) => r.detachmentId)).toEqual([...Array.from({ length: 1001 }, (_, i) => id(i)), null])
   })
 })
 

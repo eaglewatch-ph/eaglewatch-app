@@ -127,3 +127,4 @@ full record.
 - 2026-12-15 · #198 · List & screen fixes: New Guards dates, phone sort, UIR import history, AWOL stale actions, two speed-ups · risk high · rounds 1 · arbiter 1 · merged · Codex 7d: 1411 runs (465 high)
 - 2026-12-15 · #195 · Sound-offs: nobody changes their own End through the duplicate tools, Restore or back-fill; a second Start on an ended day asks before erasing the first duty · risk high · rounds 4 · arbiter 4 (opus 1) · awaiting-owner-merge · Codex 7d: 1419 runs (466 high)
 - 2026-12-15 · #206 · Old site differences: re-ship the list speed-up as plain text so it can go live · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1421 runs (465 high)
+- 2026-12-15 · #193 · Non-Compliance: Late start judged in Manila time against each store's saved shift start · risk high · rounds 12 · arbiter 12 (opus 10) · awaiting-owner-merge · Codex 7d: 1420 runs (464 high)

@@ -12,11 +12,14 @@
 --      a link's number HR has since edited is not shown as the source; a link newer than the run's own write releases the run's ownership of a number it filled (import section).
 --   5. (20270218100000) per-field rows: civil status and address differences list as their own rows (blank app address listed, blank app civil status not, normalised-equal / no-value / unreadable /
 --      superseded cells not), with source and will_keep per field; accessibility_civil_use_old_site allow + deny (stale app, stale old, not listed, superseded, no HR edit right, non-admin).
+--   6. (20270219100000) an address is compared as the word set of street + city together (same words split differently, one side's words inside the other's, case / punctuation: not listed;
+--      truly different or a blank app address: listed; a newer run's subset row supersedes); the field filter (own rows, own total, paging inside it, unknown field, deny); the per-field counts;
+--      a page with no data row is one no_rows row that keeps the counts.
 -- Synthetic fixtures only (obviously fake phones 0900..., guard codes CCI-nnn, .invalid addresses); everything rolls back. The import creates ON COMMIT DROP temp tables, so
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(105);
+select plan(133);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -136,7 +139,7 @@ select is(pg_temp.phone(12), '09000000021', 'case 12: a link confirmation newer 
 -- ---- 2. the list ------------------------------------------------------------------------------------------------------------
 create function pg_temp.lst(p_actor uuid, p_limit int default null, p_offset int default 0) returns table (code text, total int, n text, src text, will_keep boolean, old text, app text, det text)
 language sql as $f$
-  select l.code, l.total_count, l.guard_code, l.app_source, l.will_keep, l.old_site_value, l.app_value, l.detachment_name from public.accessibility_old_site_differences_list(p_actor, p_limit, p_offset) l
+  select l.code, l.total_count, l.guard_code, l.app_source, l.will_keep, l.old_site_value, l.app_value, l.detachment_name from public.accessibility_old_site_differences_list(p_actor, null, p_limit, p_offset) l
 $f$;
 select is((select string_agg(n, ',' order by n) from pg_temp.lst(pg_temp.u(11))), 'CCI-001,CCI-004,CCI-005,CCI-006',
           'list (allow): an active admin sees exactly the guards whose number the import left different from the old site (1, 4, 5, 6 kept; 2, 3, 7, 9 were overwritten, 8 and 10 never differed)');
@@ -149,7 +152,7 @@ select is((select (select count(*)::int from pg_temp.lst(pg_temp.u(11))) = (sele
 select is((select count(*)::int from pg_temp.lst(pg_temp.u(11), 2, 0)), 2, 'list: the page is cut in SQL (limit 2)');
 select is((select max(total) from pg_temp.lst(pg_temp.u(11), 2, 0)), 4, 'list: a cut page still reports the whole view''s size');
 select is((select string_agg(n, ',' order by n) from pg_temp.lst(pg_temp.u(11), 2, 2)), 'CCI-005,CCI-006', 'list: the next page continues in the same unique order');
-select is((select count(*)::int from pg_temp.lst(pg_temp.u(11), 2, 10)), 0, 'list: an offset past the end returns no rows');
+select is((select count(*)::int from pg_temp.lst(pg_temp.u(11), 2, 10) where code = 'ok'), 0, 'list: an offset past the end returns no data rows (the one no_rows row is checked in section 6)');
 -- deny: non-admin, inactive admin, unknown actor each get ONE not_allowed row and no data
 select is((select string_agg(code, ',') from pg_temp.lst(pg_temp.u(14))), 'not_allowed', 'list (deny): a guard account gets one not_allowed row');
 select is((select string_agg(code, ',') from pg_temp.lst(pg_temp.u(13))), 'not_allowed', 'list (deny): an inactive admin gets one not_allowed row');
@@ -179,7 +182,7 @@ values (pg_temp.eid(14), '09000000040', clock_timestamp() - interval '1 hour', p
 insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, export_day, contact_since)
 values ((select id from t_run), pg_temp.eid(14), '09000000042', pg_temp.d1(), pg_temp.d1());
 select is((select src from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-014'), 'other', 'list: a number HR typed after the link is not labelled as set at the link (catches: the source chosen by timestamps alone)');
-select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) l where l.guard_code = 'CCI-014' and l.app_source_at is null), 1, 'list: and it carries no confirmation date');
+select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) l where l.guard_code = 'CCI-014' and l.app_source_at is null), 1, 'list: and it carries no confirmation date');
 -- R2-B1: a guard's report of another number is not the source of a number HR typed later
 select pg_temp.mk(16, '09000000063', 'single');
 insert into public.accessibility_reports (employee_id, submitted_by, submitted_at, had_changes, contact_number)
@@ -187,7 +190,7 @@ values (pg_temp.eid(16), pg_temp.u(1), pg_temp.pht(pg_temp.d1(), interval '3 day
 insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, export_day, contact_since)
 values ((select id from t_run), pg_temp.eid(16), '09000000062', pg_temp.d1(), pg_temp.d1());
 select is((select src from pg_temp.lst(pg_temp.u(11)) where n = 'CCI-016'), 'other', 'list: a number HR typed after the guard''s report of another number is not labelled as confirmed by the guard (catches: any report counting as the source)');
-select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) l where l.guard_code = 'CCI-016' and l.app_source_at is null), 1, 'list: and it carries no confirmation date');
+select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) l where l.guard_code = 'CCI-016' and l.app_source_at is null), 1, 'list: and it carries no confirmation date');
 -- R3-B2: a no-value app number ('N/A') and a report that gave no number are not a match, so the guard is not the source
 select pg_temp.mk(17, 'N/A', 'single');
 insert into public.accessibility_reports (employee_id, submitted_by, submitted_at, had_changes, contact_number)
@@ -240,7 +243,7 @@ end $f$;
 create function pg_temp.fld(p_actor uuid, p_limit int default null, p_offset int default 0) returns table (n text, fld text, app text, old text, src text, src_at timestamptz, will_keep boolean, total int)
 language sql as $f$
   select l.guard_code, l.field, l.app_value, l.old_site_value, l.app_source, l.app_source_at, l.will_keep, l.total_count
-    from public.accessibility_old_site_differences_list(p_actor, p_limit, p_offset) l where l.guard_code ~ '^CCI-0(2|3)[0-9]$'
+    from public.accessibility_old_site_differences_list(p_actor, null, p_limit, p_offset) l where l.guard_code ~ '^CCI-0(2|3)[0-9]$'
 $f$;
 select pg_temp.mk5(20, 'single', '1 Test Street', 'Testville', 'Married', '1 Test Street', 'Testville');       -- 20: civil differs, the guard's own report carries 'single' after D
 insert into public.accessibility_reports (employee_id, submitted_by, submitted_at, had_changes, contact_number, civil_status)
@@ -287,7 +290,7 @@ select is((select max(total) from pg_temp.fld(pg_temp.u(11))) = (select count(*)
 -- will_keep follows the importer's dating: the newest run's saved set, an open or dead run included (A on the finished sheet, B in a newer run, then A again would be a change that re-dates it).
 -- 40 / 42 have such a newer run; 41 / 43 are the same guards with no newer run (the forecast is unchanged: kept). Codes sit outside pg_temp.fld's range on purpose.
 create function pg_temp.keep(n int, p_fld text) returns boolean language sql as $f$
-  select l.will_keep from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) l where l.guard_code = pg_temp.code(n) and l.field = p_fld
+  select l.will_keep from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) l where l.guard_code = pg_temp.code(n) and l.field = p_fld
 $f$;
 select pg_temp.mk5(40, 'single', '1 Test Street', 'Testville', null, '1 Test Street', 'Testville');
 select pg_temp.mk5(41, 'single', '1 Test Street', 'Testville', null, '1 Test Street', 'Testville');
@@ -326,11 +329,11 @@ values ((select id from t_run2), pg_temp.eid(44), '09000000145', 'single', pg_te
 select is(pg_temp.keep(45, 'contact') and pg_temp.keep(45, 'civil_status'), true, 'will_keep: a two-value snapshot set and no newer run: kept');
 select is(pg_temp.keep(44, 'contact'), false, 'will_keep (contact): the newer run saved only one of the snapshot''s two numbers: the next sheet re-dates both (catches: a forecast that checks only the winning number)');
 select is(pg_temp.keep(44, 'civil_status'), false, 'will_keep (civil status): the newer run saved only one of the snapshot''s two values: the next sheet re-dates both (catches: a forecast that checks only the winning value)');
-select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), 3, 0)) || ',' || (select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) where code = 'ok'),
-          '3,' || (select max(total_count)::text from public.accessibility_old_site_differences_list(pg_temp.u(11), 3, 0)), 'fields: a cut page carries the size of the whole list across the three fields');
-select is((select count(*)::int from (select (guard_code || field) k, count(*) from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 0) group by 1 having count(*) > 1) d), 0, 'fields: never two rows for one guard and field');
-select is((select string_agg(l.code, ',') from public.accessibility_old_site_differences_list(pg_temp.u(14), null, 0) l), 'not_allowed', 'fields (deny): a guard account gets one not_allowed row');
-select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(14), null, 0) where code = 'ok'), 0, 'fields (deny): and no data');
+select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 3, 0)) || ',' || (select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) where code = 'ok'),
+          '3,' || (select max(total_count)::text from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 3, 0)), 'fields: a cut page carries the size of the whole list across the three fields');
+select is((select count(*)::int from (select (guard_code || field) k, count(*) from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) group by 1 having count(*) > 1) d), 0, 'fields: never two rows for one guard and field');
+select is((select string_agg(l.code, ',') from public.accessibility_old_site_differences_list(pg_temp.u(14), null, null, 0) l), 'not_allowed', 'fields (deny): a guard account gets one not_allowed row');
+select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(14), null, null, 0) where code = 'ok'), 0, 'fields (deny): and no data');
 
 create function pg_temp.use_civil(p_actor uuid, n int, p_app text, p_old text) returns text language sql as $f$
   select public.accessibility_civil_use_old_site(p_actor, pg_temp.eid(n), p_app, p_old) ->> 'code'
@@ -355,14 +358,80 @@ select is((select count(*)::int from pg_temp.fld(pg_temp.u(11)) where n = 'CCI-0
 select is(pg_temp.use_civil(pg_temp.u(15), 32, 'single', 'widowed'), 'ok', 'civil use (allow): a super admin may accept too');
 select is(pg_temp.civil(32), 'widowed', 'civil use: the value stored is the old site''s');
 
+-- ---- 6. (20270219100000) address words, the field filter and the per-field counts -----------------------------------------------------
+-- Codes 50-59 sit outside pg_temp.fld's range. Each guard's contact and civil status agree with the old site, so only the address decides. Snapshot = t_run; t_run2 is the open run.
+create function pg_temp.mk6(n int, p_street text, p_city text, p_o_street text, p_o_city text) returns void language sql as $f$
+  select pg_temp.mk5(n, 'single', p_street, p_city, null, p_o_street, p_o_city)
+$f$;
+create function pg_temp.adr(n int) returns boolean language sql as $f$
+  select exists (select 1 from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) l where l.guard_code = pg_temp.code(n) and l.field = 'address')
+$f$;
+select pg_temp.mk6(50, '12 Sample St', 'Brgy X, Testville City', '12 Sample St Brgy X', 'Testville City');          -- 50: the same words, split differently between street and city
+select pg_temp.mk6(51, '12 Sample St', 'Testville City', '12 Sample St Brgy X', 'Testville City');                  -- 51: the old site adds words (a barangay)
+select pg_temp.mk6(52, '12 Sample St Brgy X', 'Testville City', '12 Sample St', 'Testville City');                  -- 52: the app adds words
+select pg_temp.mk6(53, '12-A Sample St.', 'TESTVILLE  CITY', '12 a sample st', 'testville city');                    -- 53: case and punctuation only
+select pg_temp.mk6(54, '12 Sample St', 'Otherton City', '12 Sample St', 'Testville City');                          -- 54: words truly differ (some are shared)
+select pg_temp.mk6(55, null, null, '12 Sample St', 'Testville City');                                            -- 55: blank app address
+select pg_temp.mk6(56, '12 Sample St', 'Testville City', '9 Other Ave', 'Otherton');                               -- 56: differs, but a newer run's words sit inside the app's
+select pg_temp.mk6(57, '12 Sample St', 'Testville City', '9 Other Ave', 'Otherton');                               -- 57: differs, and the newer run's words do not match the app's either
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day)
+values ((select id from t_run2), pg_temp.eid(56), '09000000100', null, '12 Sample St Brgy X', 'Testville City', pg_temp.d1()),
+       ((select id from t_run2), pg_temp.eid(57), '09000000100', null, '7 Third Rd', 'Thirdton', pg_temp.d1());
+select is(pg_temp.adr(50), false, 'address words: the same words split differently between street and city are not listed (catches: street and city compared separately)');
+select is(pg_temp.adr(51), false, 'address words: an old site that only adds words (a barangay) is not listed (catches: an exact word-set comparison)');
+select is(pg_temp.adr(52), false, 'address words: an app address that only adds words is not listed (catches: a one-way subset test)');
+select is(pg_temp.adr(53), false, 'address words: case, punctuation and spacing differences alone are not listed');
+select is(pg_temp.adr(54), true, 'address words: words that truly differ are listed even when some are shared (catches: an overlap test instead of a subset test)');
+select is(pg_temp.adr(55), true, 'address words: a blank app address with an old-site address is listed (catches: an empty set counting as a subset of everything)');
+select is(pg_temp.adr(56), false, 'address words: a newer run whose words sit inside the app''s supersedes the snapshot row (catches: the superseded check still comparing street to street)');
+select is(pg_temp.adr(57), true, 'address words: a newer run whose words do not match the app''s leaves the snapshot row listed (positive arm of the superseded rule)');
+select is((select string_agg(distinct l.guard_code, ',') from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) l where l.guard_code ~ '^CCI-05[0-9]$' and l.field = 'address'), 'CCI-054,CCI-055,CCI-057',
+          'address words: of the eight new guards exactly the three that differ are listed');
+
+-- the field filter and the per-field counts
+create function pg_temp.fl(p_field text, p_limit int default null, p_offset int default 0) returns table (code text, total int, cc int, vc int, ac int, f text, n text)
+language sql as $f$
+  select l.code, l.total_count, l.contact_count, l.civil_status_count, l.address_count, l.field, l.guard_code from public.accessibility_old_site_differences_list(pg_temp.u(11), p_field, p_limit, p_offset) l
+$f$;
+select is((select count(*)::int from pg_temp.fl('address') where code <> 'ok' or f is distinct from 'address'), 0, 'field filter: address returns only address rows (catches: the filter being ignored)');
+select is((select count(*)::int from pg_temp.fl('contact') where code <> 'ok' or f is distinct from 'contact'), 0, 'field filter: contact returns only contact rows');
+select is((select count(*)::int from pg_temp.fl('civil_status') where code <> 'ok' or f is distinct from 'civil_status'), 0, 'field filter: civil_status returns only civil status rows');
+select is((select min(total) = max(total) and max(total) = max(ac) and count(*) = max(ac) and max(total) < (select max(total) from pg_temp.fl(null)) from pg_temp.fl('address')), true,
+          'field filter: total_count is the filtered list''s size (= address_count), smaller than the whole list (catches: total_count staying the unfiltered size)');
+select is((select string_agg(n, ',' order by n) from pg_temp.fl('address', 2, 1)), (select string_agg(n, ',' order by n) from (select n from pg_temp.fl('address') order by n offset 1 limit 2) x),
+          'field filter: paging runs inside the filtered list in the same order (catches: paging the whole list, then filtering the page)');
+select is((select contact_count || ',' || civil_status_count || ',' || address_count from public.accessibility_old_site_differences_list(pg_temp.u(11), null, 1, 0) limit 1),
+          (select (count(*) filter (where field = 'contact'))::text || ',' || (count(*) filter (where field = 'civil_status'))::text || ',' || (count(*) filter (where field = 'address'))::text
+             from public.accessibility_old_site_differences_list(pg_temp.u(11), null, null, 0) where code = 'ok'),
+          'counts: the three counts equal a group-by of the unfiltered list, even on a one-row page (catches: counts of the page, not the list)');
+select is((select count(distinct (cc, vc, ac))::int from (select * from pg_temp.fl(null) union all select * from pg_temp.fl('address') union all select * from pg_temp.fl('contact', 1, 0)) z), 1,
+          'counts: every row carries the same three counts whatever the filter and page');
+select is((select string_agg(code, ',') || ',' || count(*)::text || ',' || coalesce(max(f), '-') from pg_temp.fl('phone')), 'bad_field,1,-', 'bad field: an unknown field gives one bad_field row and no data (catches: an unknown value reaching the filter as "all")');
+select is((select string_agg(code, ',') from public.accessibility_old_site_differences_list(pg_temp.u(14), 'address', null, 0)), 'not_allowed', 'field filter (deny): a guard account with a field gets one not_allowed row');
+select is((select string_agg(code, ',') from public.accessibility_old_site_differences_list(pg_temp.u(14), 'phone', null, 0)), 'not_allowed', 'field filter (deny): the actor is checked before the field: a guard account with a bad field is still not_allowed');
+select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(13), 'address', null, 0) where code = 'ok'), 0, 'field filter (deny): an inactive admin gets no data');
+select is((select count(*)::int from public.accessibility_old_site_differences_list(pg_temp.u(12), 'address', null, 0) where code = 'ok'), (select max(ac) from pg_temp.fl('address')), 'field filter (allow): an admin without the HR edit right may still read a field');
+
+-- no data row: an offset past the end, and a field with no rows, each give ONE no_rows row that still carries the sizes (old-site streets and cities are emptied last, so address has no rows)
+select is((select string_agg(code, ',') || ',' || max(total)::text from pg_temp.fl('contact', 2, 10000)), 'no_rows,' || (select max(cc)::text from pg_temp.fl('contact')),
+          'no_rows: an offset past the end gives one no_rows row whose total_count is the filtered list''s size (catches: the page losing its counts)');
+update public.old_site_guard_details set street = null, city = null;
+select is((select code || ',' || total || ',' || ac || ',' || (cc > 0)::text || ',' || (vc > 0)::text || ',' || coalesce(f, '-') || ',' || coalesce(n, '-') from pg_temp.fl('address')), 'no_rows,0,0,true,true,-,-',
+          'no_rows: a field with no rows gives one no_rows row carrying total 0 and the other fields'' counts, with no data columns (catches: an empty field leaving the screen without its counts)');
+select is((select count(*)::int from pg_temp.fl('address')), 1, 'no_rows: and it is the only row');
+select is((select count(*)::int from pg_temp.fl(null) where code = 'no_rows'), 0, 'no_rows: a list that has rows never returns one');
+
 -- grants: both functions closed to sessions, the table too
-select is((has_function_privilege('anon', 'public.accessibility_old_site_differences_list(uuid,integer,integer)', 'EXECUTE')
-           or has_function_privilege('authenticated', 'public.accessibility_old_site_differences_list(uuid,integer,integer)', 'EXECUTE')
+select is((has_function_privilege('anon', 'public.accessibility_old_site_differences_list(uuid,text,integer,integer)', 'EXECUTE')
+           or has_function_privilege('authenticated', 'public.accessibility_old_site_differences_list(uuid,text,integer,integer)', 'EXECUTE')
            or has_function_privilege('anon', 'public.accessibility_contact_use_old_site(uuid,uuid,text,text)', 'EXECUTE')
            or has_function_privilege('authenticated', 'public.accessibility_contact_use_old_site(uuid,uuid,text,text)', 'EXECUTE')
            or has_function_privilege('anon', 'public.accessibility_civil_use_old_site(uuid,uuid,text,text)', 'EXECUTE')
            or has_function_privilege('authenticated', 'public.accessibility_civil_use_old_site(uuid,uuid,text,text)', 'EXECUTE')), false, 'deny: no session role may call the list or either write function');
 select is(to_regprocedure('public.accessibility_contact_differs_list(uuid,integer,integer)') is null, true, 'the old contact-only list function is gone (no shim)');
+select is((has_function_privilege('anon', 'public._old_site_address_words(text,text)', 'EXECUTE') or has_function_privilege('authenticated', 'public._old_site_address_words(text,text)', 'EXECUTE')), false, 'deny: no session role may call the address-words helper');
+select is((has_function_privilege('service_role', 'public._old_site_address_words(text,text)', 'EXECUTE') and has_function_privilege('service_role', 'public.accessibility_old_site_differences_list(uuid,text,integer,integer)', 'EXECUTE')), true, 'allow: the service role may call the list and the helper');
+select is(to_regprocedure('public.accessibility_old_site_differences_list(uuid,integer,integer)') is null, true, 'the 3-argument list is gone (the after-deploy file drops it, so the API cannot see two overloads)');
 select is(has_table_privilege('authenticated', 'public.employee_contact_confirmations', 'SELECT') or has_table_privilege('anon', 'public.employee_contact_confirmations', 'SELECT'), false, 'deny: no session role may read employee_contact_confirmations');
 
 select * from finish();

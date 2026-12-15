@@ -23,6 +23,11 @@ vi.mock('@/components/settings/DisplayPrefsProvider', () => ({
 import AddressFlagsPanel from '@/components/accessibility/address-flags/AddressFlagsPanel'
 import type { HrAddressRow } from '@/lib/accessibility/address-check/types'
 
+// the Field filter's props (the Old site differences view reads them; the other views ignore them)
+const fieldProps = {
+  oldSiteCounts: { contact: 1, civilStatus: 0, address: 3 }, oldSiteField: null,
+  oldSiteFieldHrefs: { all: '?view=old-site', contact: '?view=old-site&field=contact', civil_status: '?view=old-site&field=civil-status', address: '?view=old-site&field=address' },
+}
 const noAddress = { street: null, barangay: null, city: null }
 function row(i: number): HrAddressRow {
   return {
@@ -48,7 +53,7 @@ describe('AddressFlagsPanel footer', () => {
     const { container } = render(
       <AddressFlagsPanel
         view="cases" rows={rows} total={26} page={1} perPage={25}
-        prevHref={null} nextHref="?page=2" casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" oldSiteRows={[]} oldSiteCount={0} canEditOldSite={false}
+        prevHref={null} nextHref="?page=2" casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" {...fieldProps} oldSiteRows={[]} oldSiteCount={0} canEditOldSite={false}
         casesCount={26} needsHrCount={0} loadFailed={false} cityOptions={[]} cityDegraded={false}
       />,
     )
@@ -67,7 +72,7 @@ describe('AddressFlagsPanel footer', () => {
     render(
       <AddressFlagsPanel
         view="cases" rows={[row(1), row(2)]} total={2} page={1} perPage={25}
-        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" oldSiteRows={[]} oldSiteCount={0} canEditOldSite={false}
+        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" {...fieldProps} oldSiteRows={[]} oldSiteCount={0} canEditOldSite={false}
         casesCount={2} needsHrCount={0} loadFailed={false} cityOptions={[]} cityDegraded={false}
       />,
     )
@@ -89,7 +94,7 @@ describe('AddressFlagsPanel footer', () => {
     const { container } = render(
       <AddressFlagsPanel
         view="cases" rows={[]} total={0} page={1} perPage={25}
-        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" oldSiteRows={[]} oldSiteCount={0} canEditOldSite={false}
+        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" {...fieldProps} oldSiteRows={[]} oldSiteCount={0} canEditOldSite={false}
         casesCount={null} needsHrCount={null} loadFailed cityOptions={[]} cityDegraded={false}
       />,
     )
@@ -114,7 +119,7 @@ describe('AddressFlagsPanel old site differences view', () => {
   const panel = (canEdit: boolean) => (
     <AddressFlagsPanel
       view="old-site" rows={[]} total={2} page={1} perPage={25}
-      prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" oldSiteRows={oldSiteRows} oldSiteCount={2} canEditOldSite={canEdit}
+      prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" {...fieldProps} oldSiteRows={oldSiteRows} oldSiteCount={2} canEditOldSite={canEdit}
       casesCount={0} needsHrCount={0} loadFailed={false} cityOptions={[]} cityDegraded={false} canViewEmployees
     />
   )
@@ -137,6 +142,24 @@ describe('AddressFlagsPanel old site differences view', () => {
   })
 
   // Catches: a read-only HR viewer being offered the write (the action and the database refuse it, but the menu must not invite it).
+  // Catches: a filtered field with no rows saying "Nothing differs from the old site's latest export" (a false all-clear while other fields still differ), or the filter tabs losing their counts / current marker.
+  it('the Field filter shows each field\'s count, marks the current one, and an empty field names itself', () => {
+    mm()
+    const { container } = render(
+      <AddressFlagsPanel
+        view="old-site" rows={[]} total={0} page={1} perPage={25}
+        prevHref={null} nextHref={null} casesHref="?" needsHrHref="?view=needs-hr" oldSiteHref="?view=old-site" oldSiteRows={[]} oldSiteCount={4} canEditOldSite={false}
+        {...fieldProps} oldSiteField="civil_status"
+        casesCount={0} needsHrCount={0} loadFailed={false} cityOptions={[]} cityDegraded={false} canViewEmployees
+      />,
+    )
+    const nav = screen.getByRole('navigation', { name: 'Field' })
+    expect(Array.from(nav.querySelectorAll('a')).map((a) => a.textContent)).toEqual(['All (4)', 'Contact number (1)', 'Civil status (0)', 'Address (3)'])
+    expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe('Civil status (0)')
+    expect(container.textContent).toContain('No civil status differs from the old site\'s latest export.')
+    expect(container.textContent).not.toContain('Nothing differs')
+  })
+
   it('a viewer without the HR edit right gets no "Use old site\'s value"', () => {
     mm()
     render(panel(false))

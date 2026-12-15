@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { displayOldSiteValue, isWritableField, mapOldSiteDiffRow, oldSiteSourceLabel, type OldSiteDiffRowRaw } from './types'
+import { displayOldSiteValue, isWritableField, mapOldSiteDiffRow, oldSiteFieldCountsOf, oldSiteSourceLabel, type OldSiteDiffRowRaw } from './types'
 
 const raw = (over: Partial<OldSiteDiffRowRaw> = {}): OldSiteDiffRowRaw => ({
   code: 'ok', total_count: 3, employee_id: 'e1', guard_name: 'Test Guard', guard_code: 'T-001', detachment_name: 'Det A',
   field: 'contact', app_value: '09000000001', app_source: 'account_link', app_source_at: '2026-01-09T00:00:00Z',
-  old_site_value: '09000000002', old_site_export_day: '2026-01-05', will_keep: true, ...over,
+  old_site_value: '09000000002', old_site_export_day: '2026-01-05', will_keep: true,
+  contact_count: 1, civil_status_count: 1, address_count: 1, ...over,
 })
 
 describe('mapOldSiteDiffRow', () => {
@@ -27,8 +28,21 @@ describe('mapOldSiteDiffRow', () => {
     expect(r?.source).toBe('other')
     expect(r?.willKeep).toBe(false)
   })
+  it('does not turn the no_rows answer (an empty field, or a page past the end) into a guard row', () => {
+    expect(mapOldSiteDiffRow(raw({ code: 'no_rows', employee_id: null, field: null, app_value: null, old_site_value: null, old_site_export_day: null, will_keep: null }))).toBeNull()
+  })
   it('gives two fields of one guard two different keys (a row key that repeats makes the list drop or merge a row)', () => {
     expect(mapOldSiteDiffRow(raw({ field: 'civil_status' }))?.key).not.toBe(mapOldSiteDiffRow(raw())?.key)
+  })
+})
+
+describe('oldSiteFieldCountsOf', () => {
+  it('reads the three sizes off a no_rows answer too, so an empty field still shows the other tabs\' counts', () => {
+    expect(oldSiteFieldCountsOf(raw({ code: 'no_rows', total_count: 0, contact_count: 7, civil_status_count: 2, address_count: 0 }))).toEqual({ contact: 7, civilStatus: 2, address: 0 })
+  })
+  it('gives no counts when one is missing (an older answer), never a made-up zero', () => {
+    expect(oldSiteFieldCountsOf(raw({ address_count: null }))).toBeNull()
+    expect(oldSiteFieldCountsOf(undefined)).toBeNull()
   })
 })
 

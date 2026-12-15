@@ -2563,6 +2563,8 @@ select pg_temp.mkg(5958); select pg_temp.mktr(5958, 5958, 1, 2); select pg_temp.
 select pg_temp.mkg(5959, 2); select pg_temp.mktr(5959, 5959, 1, 2); select pg_temp.mkxe(5959, 'on_duty_borrowed', 0, 3, 'borrowed'); select pg_temp.setst(5959, 'borrowed', 3);
 update public.guard_movement_reports set prior_status = 'on_duty', prior_detachment_id = pg_temp.dt(2) where guard_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959)) and movement_type = 'on_duty_borrowed';
 update public.licence_applied_ops set superseded_at = now() where employee_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959)) and superseded_at is null;
+-- the unnoted setst above moved the transfer's row on to C; the real writer leaves it as the transfer posted it (home -> B) when the loan supersedes it
+update public.licence_applied_ops set applied_status = 'on_duty', applied_detachment_id = pg_temp.dt(2) where employee_id in (pg_temp.g(5957), pg_temp.g(5958)) and request_id is not null;
 insert into public.licence_applied_ops (employee_id, movement_id, prior_status, prior_detachment_id, applied_status, applied_detachment_id, applied_txid)
   select m.guard_id, m.id, 'on_duty', pg_temp.dt(2), 'borrowed', pg_temp.dt(3), txid_current() - 1 from public.guard_movement_reports m where m.guard_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959)) and m.movement_type = 'on_duty_borrowed';
 update public.licence_applied_ops t set superseded_by = l.id from public.licence_applied_ops l

@@ -11,12 +11,14 @@
 --   LIFECYCLE  return then resubmit then approve keeps every superseded link with its decision.
 --   REOPEN     approved / rejected back to for_approval only by another approver than the original decider and the submitter, with a note; old link superseded, new link same submission.
 --   ADVANCE    day-5/6 requests derived from the real streak data: wrong streak, stale latest day, old day, duplicate; resubmit of a returned request; the same identity rules on decide.
+--   ADVANCE-LEAK  a caller with no scope over the guard learning from the error code whether that guard has a current streak, its latest work date or its length: every refusal
+--              for an out-of-scope caller is the one identical 42501 'Not allowed', whatever the guard's streak state.
 -- Users: 1 SA of A (primary on e1) · 2 SA of B · 3 supervisor-only of A · 4 admin linked to no employee · 5 admin (e5) · 6 admin whose login is an ALIAS of e1 (the SA's second login) ·
 --        7 view-only admin · 8 SA with an AMBIGUOUS login (alias of two employees) · 9 SA (primary e9, alias of e9b) · 10 admin, primary login of e9b · 11 inactive SA ·
---        12 admin with an AMBIGUOUS login · 13 SA who submits then is read for P0409 races is not needed (sequential only; the two-session race is a sql-arms spec).
+--        12 admin with an AMBIGUOUS login · 13 SA with an employee row but NO detachment assignment (no submit scope anywhere). The two-session race is a sql-arms spec.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(148);
+select plan(160);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -33,6 +35,9 @@ create function pg_temp.dec(p int[], v int[], o text, note text default null) re
 begin perform * from public.seven_day_decide(pg_temp.ids(p), v, o, note); return 'ok'; exception when others then return sqlstate; end $$;
 create function pg_temp.asub(g int, latest date, preset text default 'client_request', txt text default 'a valid advance reason') returns text language plpgsql as $$
 begin perform * from public.seven_day_advance_submit(pg_temp.e(g), latest, preset, txt); return 'ok'; exception when others then return sqlstate; end $$;
+-- the SQLSTATE and message together: the out-of-scope refusals must be indistinguishable
+create function pg_temp.asubm(g int, latest date) returns text language plpgsql as $$
+begin perform * from public.seven_day_advance_submit(pg_temp.e(g), latest, 'client_request', 'a valid advance reason'); return 'ok'; exception when others then return sqlstate || ':' || sqlerrm; end $$;
 -- state readers run as the table owner (the session role has no read on some of this)
 create function pg_temp.sta(n int) returns text language sql stable security definer as $$ select status || ':' || version from public.seven_day_duties where id = pg_temp.dut(n) $$;
 create function pg_temp.cnt(p_sql text) returns bigint language plpgsql security definer as $$ declare v bigint; begin execute p_sql into v; return v; end $$;
@@ -44,24 +49,25 @@ begin perform * from public.seven_day_advance_resubmit(pg_temp.req(g), v, preset
 create function pg_temp.adec(g int, v int, o text, note text default null) returns text language plpgsql as $$
 begin perform * from public.seven_day_advance_decide(pg_temp.req(g), v, o, note); return 'ok'; exception when others then return sqlstate; end $$;
 grant execute on function pg_temp.u(int), pg_temp.e(int), pg_temp.d(int), pg_temp.dut(int), pg_temp.act(int), pg_temp.st(text), pg_temp.ids(int[]),
-  pg_temp.sub(int[], int[], text, text), pg_temp.dec(int[], int[], text, text), pg_temp.asub(int, date, text, text), pg_temp.sta(int), pg_temp.cnt(text), pg_temp.req(int),
+  pg_temp.sub(int[], int[], text, text), pg_temp.dec(int[], int[], text, text), pg_temp.asub(int, date, text, text), pg_temp.asubm(int, date), pg_temp.sta(int), pg_temp.cnt(text), pg_temp.req(int),
   pg_temp.rv(int), pg_temp.ares(int, int, text, text), pg_temp.adec(int, int, text, text) to public;
 
 -- ---- fixtures ---------------------------------------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role)
-select pg_temp.u(n), 'pgtap-sdw-' || n || '@pgtap.invalid', 'authenticated', 'authenticated' from generate_series(1, 12) n;
+select pg_temp.u(n), 'pgtap-sdw-' || n || '@pgtap.invalid', 'authenticated', 'authenticated' from generate_series(1, 13) n;
 alter table public.profiles drop constraint if exists profiles_elevated_implies_admin;
-update public.profiles set roles = array['sa','supervisor'], status = 'active' where id in (pg_temp.u(1), pg_temp.u(2), pg_temp.u(8), pg_temp.u(9));
+update public.profiles set roles = array['sa','supervisor'], status = 'active' where id in (pg_temp.u(1), pg_temp.u(2), pg_temp.u(8), pg_temp.u(9), pg_temp.u(13));
 update public.profiles set roles = array['supervisor'], status = 'active' where id = pg_temp.u(3);
 update public.profiles set roles = array['admin'], status = 'active', admin_classifications = array['deployment'] where id in (pg_temp.u(4), pg_temp.u(5), pg_temp.u(6), pg_temp.u(10), pg_temp.u(12));
 update public.profiles set roles = array['admin'], status = 'active', admin_classifications = array['operations'] where id = pg_temp.u(7);
 update public.profiles set roles = array['sa','supervisor'], status = 'inactive' where id = pg_temp.u(11);
 delete from public.admin_section_restrictions where section_key = 'reports-sa' and classification in ('deployment', 'operations');
 insert into public.admin_section_restrictions (classification, section_key, restricted_action) values ('operations', 'reports-sa', 'write');
-insert into public.clients (id, name) values ('27200000-0000-4000-8000-0000000c0001', 'McDonalds');
+insert into public.clients (id, name) values ('27200000-0000-4000-8000-0000000c0001', 'McDonalds'), ('27200000-0000-4000-8000-0000000c0002', 'pgTAP Other Client');
 insert into public.detachments (id, name, area, city, client_id, start_date) values
   (pg_temp.d(1), 'pgTAP SDW A', 'NCR', 'Pgtap City', '27200000-0000-4000-8000-0000000c0001', '2025-01-01'),
-  (pg_temp.d(2), 'pgTAP SDW B', 'NCR', 'Pgtap City', '27200000-0000-4000-8000-0000000c0001', '2025-01-01');
+  (pg_temp.d(2), 'pgTAP SDW B', 'NCR', 'Pgtap City', '27200000-0000-4000-8000-0000000c0001', '2025-01-01'),
+  (pg_temp.d(3), 'pgTAP SDW C', 'NCR', 'Pgtap City', '27200000-0000-4000-8000-0000000c0002', '2025-01-01');
 -- triggers off for the employee rows only: the ambiguous-login fixtures (one login on two employees) are exactly what employees_one_holder_per_account forbids going forward;
 -- legacy rows like them exist, and the routines must refuse them
 set local session_replication_role = replica;
@@ -76,7 +82,8 @@ insert into public.employees (id, employee_type, status, user_id, linked_user_id
   (pg_temp.e(91), 'supervisor', 'on_duty', pg_temp.u(10), array[pg_temp.u(9)]),
   (pg_temp.e(11), 'supervisor', 'on_duty', pg_temp.u(11), '{}'),
   (pg_temp.e(151), 'supervisor', 'on_duty', null, array[pg_temp.u(12)]),
-  (pg_temp.e(152), 'supervisor', 'on_duty', null, array[pg_temp.u(12)]);
+  (pg_temp.e(152), 'supervisor', 'on_duty', null, array[pg_temp.u(12)]),
+  (pg_temp.e(13), 'sa', 'on_duty', pg_temp.u(13), '{}');
 set local session_replication_role = origin;
 insert into public.detachment_supervisors (detachment_id, employee_id, position) values
   (pg_temp.d(1), pg_temp.e(1), 'Security Assistant'), (pg_temp.d(2), pg_temp.e(2), 'Security Assistant'),
@@ -100,6 +107,9 @@ set local session_replication_role = replica;
 insert into public.dtr_entries (guard_id, detachment_id, work_date, status)
 select pg_temp.e(g), pg_temp.d(1), ((now() at time zone 'Asia/Manila')::date - o), 'present'
   from (values (60, 0, 5), (61, 0, 3), (62, 0, 6), (63, 3, 7), (65, 0, 4), (66, 0, 4), (67, 0, 4)) v(g, a, b), generate_series(v.a, v.b) o;
+-- guard 68: a valid five-day streak at a detachment of a client the feature does not cover
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status)
+select pg_temp.e(68), pg_temp.d(3), ((now() at time zone 'Asia/Manila')::date - o), 'present' from generate_series(0, 4) o;
 set local session_replication_role = origin;
 refresh materialized view public.v_dtr_consecutive_streaks;
 
@@ -279,7 +289,7 @@ select is(pg_temp.asub(60, (now() at time zone 'Asia/Manila')::date), 'P0409', '
 select is(pg_temp.asub(61, (now() at time zone 'Asia/Manila')::date), 'P0002', 'streak of 4 -> P0002');
 select is(pg_temp.asub(62, (now() at time zone 'Asia/Manila')::date), 'P0002', 'streak of 7 -> P0002');
 select is(pg_temp.asub(63, (now() at time zone 'Asia/Manila')::date - 3), 'P0002', 'an old latest day -> P0002');
-select is(pg_temp.asub(64, (now() at time zone 'Asia/Manila')::date), 'P0002', 'no streak data -> P0002');
+select is(pg_temp.asub(64, (now() at time zone 'Asia/Manila')::date), '42501', 'no streak row for the guard: the same 42501 an out-of-scope caller gets (an in-scope caller cannot tell a missing row either)');
 select is(pg_temp.asub(65, (now() at time zone 'Asia/Manila')::date - 1), 'P0409', 'a stale latest_work_date -> P0409');
 select is(pg_temp.asub(65, (now() at time zone 'Asia/Manila')::date, 'emergency', 'short'), '22023', 'a short reason -> 22023');
 select is(pg_temp.st($$select * from public.seven_day_advance_submit(null, current_date, 'emergency', 'a valid advance reason')$$), '22023', 'a null guard -> 22023');
@@ -296,6 +306,23 @@ select pg_temp.act(4);
 select is(pg_temp.asub(65, (now() at time zone 'Asia/Manila')::date), 'ok', 'an admin files on behalf');
 select pg_temp.act(1);
 select is(pg_temp.asub(66, (now() at time zone 'Asia/Manila')::date), 'ok', 'setup: u1 files a request for guard 66');
+-- ADVANCE-LEAK: who may ask is judged BEFORE any streak state is read, and every refusal for a caller without scope over the guard is one identical error
+-- (without it any active user could probe a guard id for a current streak, its latest work date and its 5/6 length from the P0002 / P0409 codes)
+select pg_temp.act(13);
+select is(pg_temp.asubm(67, (now() at time zone 'Asia/Manila')::date), '42501:Not allowed', 'SA with no scope anywhere: a guard with a valid 5/6 streak -> 42501');
+select is(pg_temp.asubm(64, (now() at time zone 'Asia/Manila')::date), '42501:Not allowed', 'SA with no scope anywhere: a guard with no streak row -> the same 42501');
+select is(pg_temp.asubm(65, (now() at time zone 'Asia/Manila')::date - 1), '42501:Not allowed', 'SA with no scope anywhere: a wrong latest date (would be P0409) -> the same 42501');
+select is(pg_temp.asubm(61, (now() at time zone 'Asia/Manila')::date), '42501:Not allowed', 'SA with no scope anywhere: a streak of 4 (would be P0002) -> the same 42501');
+select pg_temp.act(2);
+select is(pg_temp.asubm(67, (now() at time zone 'Asia/Manila')::date), '42501:Not allowed', 'SA of B, guard at A with a valid streak -> 42501 Not allowed');
+select is(pg_temp.asubm(64, (now() at time zone 'Asia/Manila')::date), '42501:Not allowed', 'SA of B, guard with no streak row -> the identical error');
+select is(pg_temp.asubm(65, (now() at time zone 'Asia/Manila')::date - 1), '42501:Not allowed', 'SA of B, stale latest date (would be P0409) -> the identical error');
+select is(pg_temp.asubm(61, (now() at time zone 'Asia/Manila')::date), '42501:Not allowed', 'SA of B, streak of 4 (would be P0002) -> the identical error');
+select is(pg_temp.asubm(62, (now() at time zone 'Asia/Manila')::date), '42501:Not allowed', 'SA of B, streak of 7 (would be P0002) -> the identical error');
+select is(pg_temp.asubm(63, (now() at time zone 'Asia/Manila')::date - 3), '42501:Not allowed', 'SA of B, a streak that ended 3 days ago (would be P0002) -> the identical error');
+select is(pg_temp.asubm(68, (now() at time zone 'Asia/Manila')::date), '42501:Not allowed', 'SA of B, guard at a client the feature does not cover -> the identical error');
+select pg_temp.act(1);
+select is(pg_temp.asubm(68, (now() at time zone 'Asia/Manila')::date), '42501:Not allowed', 'SA of A in scope of A only: a guard at a client the feature does not cover -> 42501');
 -- decide
 select pg_temp.act(1);
 select is(pg_temp.adec(60, 1, 'approved'), '42501', 'SA: cannot decide a request');

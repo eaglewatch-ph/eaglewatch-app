@@ -17,6 +17,9 @@
 --     the decider's own employee set overlaps it. An admin login linked to no employee may decide (compared by login only). A reopen is also refused for the original decider.
 --   * order of checks: P0002 (an id does not exist) -> 42501 (not allowed) -> 22023 (mixed guards or streaks) -> lock -> P0409 (stale version or state, or the caller lost access
 --     meanwhile) -> P0403 (self-decision). Locks: duty rows `FOR UPDATE ... ORDER BY id` (no guard advisory lock); the advance request row first for the advance routines.
+--   * seven_day_advance_submit judges the caller BEFORE it reads any streak state: 42501 up front when the caller can submit nowhere, then the streak row is read and a missing row, an
+--     uncovered client or a detachment the caller may not submit for is the same constant 42501 'Not allowed'; only after that P0409 (stale latest date) and P0002 (streak not 5/6, too old).
+--     So a caller without scope over a guard learns nothing about that guard's streak from the error code.
 --   * results are rows (id, status, version); everything is atomic (a raise leaves nothing behind).
 -- Messages are constants; nothing from the arguments is echoed.
 --
@@ -402,7 +405,9 @@ $fn$;
 revoke all on function public.seven_day_decide(uuid[], int[], text, text) from public, anon;
 grant execute on function public.seven_day_decide(uuid[], int[], text, text) to authenticated, service_role;
 
--- 8. seven_day_advance_submit: re-derive the guard's CURRENT streak (the same source as get_current_duty_streaks, read unscoped so a refusal is a precise 42501)
+-- 8. seven_day_advance_submit: re-derive the guard's CURRENT streak (the same source as get_current_duty_streaks). The view is unscoped, so the caller's right is judged first:
+--    a caller who can submit nowhere is refused up front; a missing row, an uncovered client or an out-of-scope detachment is one identical 42501 'Not allowed' (never a streak-state code);
+--    P0409 / P0002 are reachable only by a caller who may submit for the guard's detachment.
 create or replace function public.seven_day_advance_submit(p_guard_id uuid, p_latest_work_date date, p_reason_preset text, p_reason_text text)
 returns table (id uuid, status text, version int, expected_date date)
 language plpgsql volatile security definer set search_path = ''
@@ -415,6 +420,7 @@ declare
   v_text    text := btrim(p_reason_text);
   v_s       record;
   v_client  text;
+  v_have    boolean;
   v_today   date := (now() at time zone 'Asia/Manila')::date;
   v_exp     date;
   v_start   date;
@@ -438,22 +444,30 @@ begin
     raise exception 'Not allowed' using errcode = '42501';
   end if;
 
+  -- may the caller submit anywhere at all? (the same rule as seven_day_caller_can('submit'): an admin by the reports-sa view + edit right, anyone else an `sa` with a current scope)
+  if v_admin then
+    if not ((select public.can_view_reports_sa_section()) and coalesce((select public.can_edit_reports_sa_section()), false)) then
+      raise exception 'Not allowed' using errcode = '42501';
+    end if;
+  elsif not (exists (select 1 from public.profiles p where p.id = v_uid and 'sa' = any (coalesce(p.roles, '{}'::text[])))
+             and cardinality(coalesce((select public.viewer_scope_detachment_ids())::uuid[], '{}'::uuid[])) > 0) then
+    raise exception 'Not allowed' using errcode = '42501';
+  end if;
+
   select c.* into v_s from public.v_dtr_duty_streak_current c where c.guard_id = p_guard_id;
-  if not found then
-    raise exception 'Not found' using errcode = 'P0002';
+  v_have := found;
+  if v_have then
+    v_client := public.seven_day_client_kind(v_s.detachment_id);
+  end if;
+  if not v_have or v_client is null
+     or not public.seven_day_caller_can('submit', v_s.detachment_id, v_s.latest_work_date, v_client) then
+    raise exception 'Not allowed' using errcode = '42501';
   end if;
   if v_s.latest_work_date <> p_latest_work_date then
     raise exception 'Changed since opened' using errcode = 'P0409';
   end if;
   if v_s.latest_work_date < v_today - 1 or v_s.current_duty_streak not in (5, 6) then
     raise exception 'Not found' using errcode = 'P0002';
-  end if;
-  v_client := public.seven_day_client_kind(v_s.detachment_id);
-  if v_client is null then
-    raise exception 'Not found' using errcode = 'P0002';
-  end if;
-  if not public.seven_day_caller_can('submit', v_s.detachment_id, v_s.latest_work_date, v_client) then
-    raise exception 'Not allowed' using errcode = '42501';
   end if;
 
   v_exp := v_s.latest_work_date + (7 - v_s.current_duty_streak::int);

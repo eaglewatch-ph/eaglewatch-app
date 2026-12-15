@@ -26,7 +26,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(175);
+select plan(177);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -507,6 +507,14 @@ select is(pg_temp.adr(92), true, 'address barangay number: a newer run with the 
 select is(pg_temp.adr(93), true, 'address province: conflicting city cells stay listed although the street holds the app''s city name and the old city is the app''s province (catches: the FULL and city arms passing around the city conflict)');
 select is(pg_temp.adr(94), true, 'address province: a newer run with the conflicting city does not supersede the row (catches: the city conflict missing in the superseded rule)');
 select is(pg_temp.adr(95), false, 'address province: without a province the same words stay the same address, as before (catches: the city conflict reaching rows without a province)');
+-- (round 3) 96-97: the app's barangay cell is written 'No. 5' (a filler word, then the number) and the old site's street says 'Brgy No. 5': the same barangay number, so the address is unchanged
+-- (97: a newer run holds 96's old words and supersedes the row).
+select pg_temp.mk7(96, '12 Sample St', 'No. 5', 'Testville', null, '12 Sample St Brgy No. 5', 'Testville');                         -- 96: the barangay cell opens with a filler word
+select pg_temp.mk7(97, '12 Sample St', 'No. 5', 'Testville', null, '9 Other Ave', 'Otherton');                                      -- 97: a newer run holds 96's old words
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day)
+values ((select id from t_run2), pg_temp.eid(97), '09000000100', null, '12 Sample St Brgy No. 5', 'Testville', pg_temp.d1());
+select is(pg_temp.adr(96), false, 'address barangay number: a barangay cell No. 5 is the same barangay as the old site''s Brgy No. 5 (catches: a filler word before the number in the barangay cell leaving the number untagged, so the unchanged address is listed)');
+select is(pg_temp.adr(97), false, 'address barangay number: a newer run holding Brgy No. 5 supersedes the row for a barangay cell No. 5 (catches: the same untagged number in the superseded rule)');
 
 -- (20270219100300, 20270222120100) speed. The list ran into the API's 8 s statement limit on the live data because a word helper (search_path '', so never inlined) ran for EVERY snapshot row, nearly all of
 -- them with the same address on both sides. 20270222120100 computes the words inline, so no helper may run per snapshot row: a call count is the cheap, steady proof (a timing budget would depend on the

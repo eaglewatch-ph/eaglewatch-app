@@ -125,3 +125,4 @@ full record.
 - 2026-12-15 · #185 · 7th-Day Duty approval, part A: database layer (ships switched off) · risk high · rounds 5 · arbiter 5 (opus 3) · awaiting-owner-merge · Codex 7d: 1397 runs (460 high)
 - 2026-12-15 · #195 · Sound-offs: nobody changes their own End through the duplicate tools, Restore or back-fill; a second Start on an ended day asks before erasing the first duty · risk high · rounds 3 · arbiter 3 (opus 1) · awaiting-owner-merge · Codex 7d: 1397 runs (460 high)
 - 2026-12-15 · #198 · List & screen fixes: New Guards dates, phone sort, UIR import history, AWOL stale actions, two speed-ups · risk high · rounds 1 · arbiter 1 · merged · Codex 7d: 1411 runs (465 high)
+- 2026-12-15 · #195 · Sound-offs: nobody changes their own End through the duplicate tools, Restore or back-fill; a second Start on an ended day asks before erasing the first duty · risk high · rounds 4 · arbiter 4 (opus 1) · awaiting-owner-merge · Codex 7d: 1419 runs (466 high)

@@ -3,7 +3,7 @@
 -- the run) repeat the ones of resignation_overdue_movement.test.sql, which proves the run itself.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(78);
+select plan(79);
 
 insert into auth.users (id, email, aud, role)
 select ('e7a00000-0000-4000-b000-' || lpad(n::text, 12, '0'))::uuid, 'pgtap-rm-' || n || '@pgtap.invalid', 'authenticated', 'authenticated'
@@ -309,6 +309,9 @@ select pg_temp.lk(pg_temp.try_q(pg_temp.commit(jsonb_set(pg_temp.pl(32, 4, 'canc
 select pg_temp.as_user(1);
 select is(pg_temp.try_q(pg_temp.commit(pg_temp.pl(60, 1, 'acknowledged'))), 'committed', 'G16a setup: the run row of guard 60 is acknowledged (resigned)');
 select is(pg_temp.try_q(pg_temp.commit(pg_temp.pl(61, 1, 'acknowledged'))), 'committed', 'G16b setup: the run row of guard 61 is acknowledged (resigned)');
+select pg_temp.noclaims();
+create temp table g16_early on commit drop as select pg_temp.person_row(62, 'dismissed', 'acknowledged', true) as id;   -- an exit of 62 applied BEFORE its Resignation (lower apply sequence)
+select pg_temp.as_user(1);
 select is(pg_temp.try_q(pg_temp.commit(pg_temp.pl(62, 1, 'acknowledged'))), 'committed', 'G16c setup: the run row of guard 62 is acknowledged (resigned)');
 select pg_temp.noclaims();
 update public.employees set status = 'on_duty' where id in (pg_temp.eid(60), pg_temp.eid(62));   -- rehired
@@ -320,6 +323,11 @@ select is(pg_temp.try_q(pg_temp.commit(pg_temp.pl(60, 4, 'cancelled', false))), 
 select ok((pg_temp.mrow(60)).review_status = 'cancelled' and pg_temp.estatus(60) = 'dismissed', 'G16e ... the old record is cancelled and the guard stays dismissed');
 select pg_temp.lk(pg_temp.try_q(pg_temp.commit(pg_temp.pl(61, 4, 'cancelled', false))), '23514 resignation_sweep_row_not_applied%', 'G16f DENY: record-only Cancel while THIS movement is the guard''s current exit is still refused (the guard would stay resigned)');
 select pg_temp.lk(pg_temp.try_q(pg_temp.commit(pg_temp.pl(62, 4, 'cancelled', false))), '23514 resignation_sweep_row_not_applied%', 'G16g DENY: a newer exit with no movement behind it cannot be proven: the Cancel is refused (fail closed)');
+select pg_temp.noclaims();
+update public.employee_employment_episodes x set exit_movement_id = (select id from g16_early), exit_reason = coalesce(x.exit_reason, 'dismissed')
+ where x.id = (select y.id from public.employee_employment_episodes y where y.employee_id = pg_temp.eid(62) order by y.start_date desc nulls last, y.created_at desc, y.id desc limit 1);
+select pg_temp.as_user(4);
+select pg_temp.lk(pg_temp.try_q(pg_temp.commit(pg_temp.pl(62, 4, 'cancelled', false))), '23514 resignation_sweep_row_not_applied%', 'G16h DENY: the latest episode names an exit applied BEFORE this Resignation (lower apply sequence): not a newer exit, the Cancel is refused');
 
 -- G5 (last): the letter is deleted; the next run still recognises and withdraws the edited row (identification survives every allowed edit)
 select pg_temp.noclaims();

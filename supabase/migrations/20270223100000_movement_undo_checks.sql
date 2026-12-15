@@ -31,9 +31,15 @@ BEGIN
   SELECT m.review_status, m.applied_to_status INTO v_status, v_applied FROM public.guard_movement_reports m WHERE m.id = NEW.id;
   IF NOT FOUND THEN RETURN NULL; END IF;
   SELECT e.status INTO v_gstatus FROM public.employees e WHERE e.id = NEW.guard_id;
-  -- #214: the guard's terminal status belongs to a NEWER movement when the latest episode is closed and its exit movement is another one (fail closed: no link / no episode / this movement = not proven)
-  SELECT coalesce((SELECT x.exit_reason IS NOT NULL AND x.exit_movement_id IS NOT NULL AND x.exit_movement_id <> NEW.id
-                     FROM public.employee_employment_episodes x WHERE x.employee_id = NEW.guard_id
+  -- #214: the guard's terminal status belongs to a NEWER movement when the latest episode is closed and its exit movement is another one (fail closed: no link / no episode / this movement = not proven).
+  -- The episode order alone is not trusted (start_date is admin-editable): the linked exit must be a live, applied movement of THIS guard applied AFTER this one by the apply sequence; a missing sequence on
+  -- either side cannot prove it (refused). The link itself is written only by the movement and status-change functions (employee_episodes_exit_link_guard).
+  SELECT coalesce((SELECT x.end_date IS NOT NULL AND x.exit_reason IS NOT NULL AND o.id IS NOT NULL
+                     FROM public.employee_employment_episodes x
+                     LEFT JOIN public.guard_movement_reports o
+                       ON o.id = x.exit_movement_id AND o.id <> NEW.id AND o.guard_id = NEW.guard_id AND o.applied_to_status = true
+                      AND o.review_status NOT IN ('cancelled', 'withdrawn') AND o.applied_seq IS NOT NULL AND OLD.applied_seq IS NOT NULL AND o.applied_seq > OLD.applied_seq
+                    WHERE x.employee_id = NEW.guard_id
                     ORDER BY x.start_date DESC NULLS LAST, x.created_at DESC, x.id DESC LIMIT 1), false) INTO v_newer;
   IF (v_status = 'acknowledged' AND (v_applied IS NOT TRUE OR v_gstatus IS DISTINCT FROM 'resigned'))
      OR (v_status = 'cancelled' AND OLD.review_status = 'acknowledged' AND public.resignation_status_is_terminal(v_gstatus) AND NOT v_newer) THEN

@@ -253,7 +253,7 @@ export function LessonPlayer({ view, previewAs }: { view: GuardLessonView; previ
           {lesson.ack_requires_signature && (
             <div className="space-y-1">
               <label htmlFor="ack-sig" className="text-sm font-medium text-foreground">Type your full name to sign</label>
-              <Input id="ack-sig" autoComplete="name" value={signature} onChange={(e) => setSignature(e.target.value)} disabled={readOnly} />
+              <Input id="ack-sig" autoComplete="name" className={TAP_ALWAYS} value={signature} onChange={(e) => setSignature(e.target.value)} disabled={readOnly} />
             </div>
           )}
           <Button className="min-h-[44px]" onClick={sign} disabled={readOnly || pending || ackDone || (lesson.ack_requires_signature && !signature.trim())}>

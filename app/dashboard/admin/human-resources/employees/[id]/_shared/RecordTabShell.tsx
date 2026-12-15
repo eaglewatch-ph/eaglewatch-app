@@ -4,7 +4,7 @@
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { buildServerTabHref, type ServerTabSlug } from '@/lib/employee-profile/server-tab-href'
-import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
 export default function RecordTabShell({
@@ -32,16 +32,13 @@ export default function RecordTabShell({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-medium text-gray-700">
-          {title} <span className="text-gray-400">({count})</span>
+        <h3 className="text-sm font-medium text-foreground">
+          {title} <span className="text-muted-foreground">({count})</span>
         </h3>
         {canEdit && !form && (
-          <Link
-            href={addHref}
-            className={cn(TAP_MD, 'inline-flex items-center rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800')}
-          >
-            Add
-          </Link>
+          <Button asChild size="sm" className={TAP_MD}>
+            <Link href={addHref} className={TAP_MD}>Add</Link>
+          </Button>
         )}
       </div>
       {form}

@@ -11,6 +11,11 @@ export type UniformReleaseRow = {
   unit_value: number | null
 }
 
+/** Pesos for the tab's value text, e.g. ₱1,250.00. */
+export function peso(n: number): string {
+  return `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
 /** Most-recent issued_at across rows (mirror of sync_latest_uniform_release). */
 export function latestReleaseDate(rows: { issued_at: string | null }[]): string | null {
   const dates = rows.map((r) => r.issued_at).filter((d): d is string => Boolean(d))

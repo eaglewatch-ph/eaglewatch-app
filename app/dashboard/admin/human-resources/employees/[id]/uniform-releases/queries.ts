@@ -1,5 +1,6 @@
 // app/dashboard/admin/human-resources/employees/[id]/uniform-releases/queries.ts
 import { createClient } from '@/lib/supabase/server'
+import { readFailed } from '../read-status'
 
 export type UniformRelease = {
   id: string
@@ -17,10 +18,11 @@ export type UniformRelease = {
   created_by_name: string
 }
 
-export async function listUniformReleases(employeeId: string): Promise<UniformRelease[]> {
+/** `null` = the read failed (the tab shows an alert instead of a list); `[]` is a real "none on file". */
+export async function listUniformReleases(employeeId: string): Promise<UniformRelease[] | null> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const res = await (supabase as any)
     .from('uniform_releases')
     .select(`
       id, item_name, item_category, size, quantity, unit_value, issued_at,
@@ -30,8 +32,8 @@ export async function listUniformReleases(employeeId: string): Promise<UniformRe
     .eq('employee_id', employeeId)
     .order('issued_at', { ascending: false })
     .order('created_at', { ascending: false })
-  if (error) throw error
-  return (data ?? []).map((r: Record<string, unknown>) => ({
+  if (readFailed(res) || !res.data) return null
+  return (res.data as Record<string, unknown>[]).map((r) => ({
     id: String(r.id),
     item_name: String(r.item_name),
     item_category: r.item_category ? String(r.item_category) : null,

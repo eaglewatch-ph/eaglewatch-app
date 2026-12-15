@@ -11,9 +11,27 @@ vi.mock('@/components/ui/load-failed-alert', () => ({ LoadFailedAlert: ({ what }
 vi.mock('../offenses/OffenseForm', () => ({ default: () => <div>offense form</div> }))
 vi.mock('../offenses/DeleteOffenseButton', () => ({ default: () => null }))
 vi.mock('../awol-cases/NoticePdfLink', () => ({ default: () => null }))
+// The four server tabs read through their queries; each test sets what the read returns (null = failed).
+const reads = vi.hoisted(() => ({ work: vi.fn(), appraisals: vi.fn(), bi: vi.fn(), uniform: vi.fn() }))
+vi.mock('../work-experience/queries', () => ({ listWorkExperience: reads.work }))
+vi.mock('../appraisals/queries', () => ({ listAppraisals: reads.appraisals }))
+vi.mock('../background-investigation/queries', () => ({ listBackgroundInvestigations: reads.bi }))
+vi.mock('../uniform-releases/queries', () => ({ listUniformReleases: reads.uniform }))
+vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canEditSection: () => true }))
+vi.mock('@/lib/episodes/load', () => ({ loadEmployeeEpisodes: async () => [] }))
+vi.mock('@/components/admin/profile/EmploymentHistoryTimeline', () => ({ default: () => <div>episodes timeline</div> }))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-12-14' }))
+vi.mock('../work-experience/WorkExperienceForm', () => ({ default: () => <div>work experience form</div> }))
+vi.mock('../appraisals/AppraisalForm', () => ({ default: () => <div>appraisal form</div> }))
+vi.mock('../background-investigation/BackgroundInvestigationForm', () => ({ default: () => <div>background investigation form</div> }))
+vi.mock('../uniform-releases/UniformReleaseForm', () => ({ default: () => <div>uniform release form</div> }))
 
 import OffensesTab from '../offenses/OffensesTab'
 import AwolCasesTab from '../awol-cases/AwolCasesTab'
+import WorkExperienceTab from '../work-experience/WorkExperienceTab'
+import AppraisalsTab from '../appraisals/AppraisalsTab'
+import BackgroundInvestigationTab from '../background-investigation/BackgroundInvestigationTab'
+import UniformReleasesTab from '../uniform-releases/UniformReleasesTab'
 
 afterEach(cleanup)
 
@@ -62,5 +80,31 @@ describe('AwolCasesTab', () => {
     render(<AwolCasesTab {...awolProps} cases={[c]} />)
     expect(screen.getByText('March 2, 2026')).toBeTruthy()
     expect(screen.queryByText(/March 1, 2026/)).toBeNull()
+  })
+})
+
+// Failure caught: these four queries threw on an error (blanking the whole admin page) or, on a network failure with no error object,
+// came back [] so the tab said "No … on file." with a "(0)" count and an Add form for a list that never loaded.
+describe.each([
+  { name: 'WorkExperienceTab', read: reads.work, Tab: WorkExperienceTab, extra: { currentEmployeeId: 'e1' }, what: 'the work experience records', empty: 'No prior work experience on file.', form: 'work experience form' },
+  { name: 'AppraisalsTab', read: reads.appraisals, Tab: AppraisalsTab, extra: {}, what: 'the appraisals', empty: 'No appraisals on file.', form: 'appraisal form' },
+  { name: 'BackgroundInvestigationTab', read: reads.bi, Tab: BackgroundInvestigationTab, extra: {}, what: 'the background investigations', empty: 'No background investigation on file.', form: 'background investigation form' },
+  { name: 'UniformReleasesTab', read: reads.uniform, Tab: UniformReleasesTab, extra: {}, what: 'the uniform releases', empty: 'No uniform items issued.', form: 'uniform release form' },
+])('$name', ({ read, Tab, extra, what, empty, form }) => {
+  const props = { employeeId: 'e1', showForm: true, ...extra } as never
+  it('deny: a failed read (null) shows the alert, not the empty sentence, a count or the add form', async () => {
+    read.mockResolvedValue(null)
+    render(await Tab(props))
+    expect(screen.getByText(`Couldn't load ${what}`)).toBeTruthy()
+    expect(screen.queryByText(empty)).toBeNull()
+    expect(screen.queryByText('(0)')).toBeNull()
+    expect(screen.queryByText(form)).toBeNull()
+  })
+  it('allow: a good empty read still says there is nothing, with the count and no alert', async () => {
+    read.mockResolvedValue([])
+    render(await Tab(props))
+    expect(screen.getByText(empty)).toBeTruthy()
+    expect(screen.getByText('(0)')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

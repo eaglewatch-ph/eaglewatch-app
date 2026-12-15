@@ -187,9 +187,12 @@ DECLARE
   v_anchor constant text := $anc$          IF v_rows = 0 THEN RAISE EXCEPTION 'gm_revert_request_bound: the open loan to repoint was not updated' USING ERRCODE = 'P0002'; END IF;   -- R1-F1: the whole undo rolls back, never a kept loan still returning to the cancelled store$anc$;
   v_ins    constant text := $ins$
           -- #216: the licence ledger's live row for this loan remembers the cancelled transfer's store as its prior store too (licence_grant_reversal_core compares a return's store with it): repoint it with the loan, so a licence-enforced
-          -- return to the home store is provable. Only this guard's live row of this loan that still names the transfer's store; no row (mode off, no ledger) is fine. This DEFINER function is the owner-side writer of the ledger.
+          -- return to the home store is provable. Only this guard's live row of this loan that still names the transfer's store, and only when the transfer's OWN ledger row proves it moved the guard home -> its store and was superseded by
+          -- this loan's row (a transfer that posted nothing, the guard already at its store, wrote no row: the ledger is left alone and the return stays unprovable). No row (mode off, no ledger) is fine. This DEFINER function is the owner-side writer of the ledger.
           UPDATE public.licence_applied_ops l SET prior_detachment_id = v_rdet
-           WHERE l.employee_id = v_req.subject_guard_id AND l.superseded_at IS NULL AND l.movement_id = v_loan AND l.prior_detachment_id = v_tstore;$ins$;
+           WHERE l.employee_id = v_req.subject_guard_id AND l.superseded_at IS NULL AND l.movement_id = v_loan AND l.prior_detachment_id = v_tstore
+             AND EXISTS (SELECT 1 FROM public.licence_applied_ops t WHERE t.employee_id = l.employee_id AND t.request_id = v_req.id AND t.movement_id = v_mid
+                            AND t.prior_detachment_id = v_rdet AND t.applied_detachment_id = v_tstore AND t.superseded_by = l.id);$ins$;
 BEGIN
   v_def := pg_get_functiondef(v_oid);   -- header, every SET and SECURITY mode exactly as live: CREATE OR REPLACE restates them, grants and comment survive
   IF position(v_ins IN v_def) > 0 THEN
@@ -219,7 +222,8 @@ BEGIN
       ('public.guard_movement_resignation_sweep_applied()', 'v_newer', false, false),
       ('public.gm_revert_movement(jsonb)', 'au.old_row->>''applied_seq'' = v_m.applied_seq::text', true, true),
       ('public.bulk_undo_guard_movement_rows(uuid[],uuid[],boolean,text)', 'au.old_row->>''applied_seq'' = v_seq::text', true, true),
-      ('public.gm_revert_request_bound(uuid,text,jsonb,jsonb,boolean,text,uuid,uuid)', 'UPDATE public.licence_applied_ops l SET prior_detachment_id = v_rdet', true, true)) AS v(sig, needle, auth_ok, _x)
+      ('public.gm_revert_request_bound(uuid,text,jsonb,jsonb,boolean,text,uuid,uuid)', 'UPDATE public.licence_applied_ops l SET prior_detachment_id = v_rdet', true, true),
+      ('public.gm_revert_request_bound(uuid,text,jsonb,jsonb,boolean,text,uuid,uuid)', 'AND t.prior_detachment_id = v_rdet AND t.applied_detachment_id = v_tstore AND t.superseded_by = l.id', true, true)) AS v(sig, needle, auth_ok, _x)
   LOOP
     IF to_regprocedure(r.sig) IS NULL THEN problems := problems || format('%s is missing', r.sig); CONTINUE; END IF;
     IF position(r.needle IN (SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure(r.sig))) = 0 THEN problems := problems || format('%s does not hold its new block', r.sig); END IF;

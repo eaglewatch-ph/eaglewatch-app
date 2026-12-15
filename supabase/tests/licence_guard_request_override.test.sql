@@ -34,7 +34,7 @@ create function pg_temp.core_ct(p jsonb) returns jsonb language sql security def
 create function pg_temp.core_cr(p jsonb) returns jsonb language sql security definer as $shim$ select public.gm_commit_revert_checked(p) $shim$;
 create function pg_temp.core_au(a uuid, b text, c jsonb) returns integer language sql security definer as $shim$ select public.gm_apply_update(a, b, c) $shim$;
 create extension if not exists pgtap with schema extensions;
-select plan(690);
+select plan(691);
 
 insert into auth.users (id, email, aud, role) values
   ('a8a8a8a8-0000-4000-8000-0000000000a1', 'pgtap-lgr-editor@pgtap.invalid',     'authenticated', 'authenticated'),
@@ -2548,7 +2548,9 @@ select pg_temp.mkg(5952); select pg_temp.mktr(5952, 5952, 1, 2); select pg_temp.
 update public.guard_movement_reports set prior_status = 'on_duty', prior_detachment_id = pg_temp.dt(5) where guard_id = pg_temp.g(5952) and movement_type = 'on_duty_borrowed';
 -- M7L (#216, BUG). Failure caught: the transfer undo repointed the kept loan's return store B -> A but left the licence ledger's live row of that loan (owner-only licence_applied_ops) naming B, so with an expired licence in enforce
 -- the loan's return to home A was refused licence_unprovable (the ledger's prior store is what licence_grant_reversal_core compares). 5957 = the undone transfer + loan with its ledger row; 5958 = a second guard of the same shape
--- whose transfer is NOT undone (deny: its ledger row stays at B). The ledger rows are written by hand (the fixtures write status with plain UPDATEs, which leave no op note).
+-- whose transfer is NOT undone (deny: its ledger row stays at B). 5959 = deny: a transfer that posted nothing (the guard already sat at B, so materialize wrote no ledger row) and a loan from B: the transfer proves nothing about
+-- A, so the undo leaves the loan's ledger row at B and the return home stays licence_unprovable (the L3b control shape). The loan's ledger row is written by hand (the fixtures write status with plain UPDATEs, which leave no op note) and
+-- linked as the real writer links it: the transfer's row is superseded_by the loan's row.
 create function pg_temp.retb(p_gd int) returns text language plpgsql as $f$
 declare r jsonb;
 begin
@@ -2558,11 +2560,14 @@ exception when others then return 'ERR ' || sqlstate;
 end $f$;
 select pg_temp.mkg(5957); select pg_temp.mktr(5957, 5957, 1, 2); select pg_temp.mkxe(5957, 'on_duty_borrowed', 0, 3, 'borrowed'); select pg_temp.setst(5957, 'borrowed', 3);
 select pg_temp.mkg(5958); select pg_temp.mktr(5958, 5958, 1, 2); select pg_temp.mkxe(5958, 'on_duty_borrowed', 0, 3, 'borrowed'); select pg_temp.setst(5958, 'borrowed', 3);
-update public.guard_movement_reports set prior_status = 'on_duty', prior_detachment_id = pg_temp.dt(2) where guard_id in (pg_temp.g(5957), pg_temp.g(5958)) and movement_type = 'on_duty_borrowed';
-update public.licence_applied_ops set superseded_at = now() where employee_id in (pg_temp.g(5957), pg_temp.g(5958)) and superseded_at is null;
+select pg_temp.mkg(5959, 2); select pg_temp.mktr(5959, 5959, 1, 2); select pg_temp.mkxe(5959, 'on_duty_borrowed', 0, 3, 'borrowed'); select pg_temp.setst(5959, 'borrowed', 3);
+update public.guard_movement_reports set prior_status = 'on_duty', prior_detachment_id = pg_temp.dt(2) where guard_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959)) and movement_type = 'on_duty_borrowed';
+update public.licence_applied_ops set superseded_at = now() where employee_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959)) and superseded_at is null;
 insert into public.licence_applied_ops (employee_id, movement_id, prior_status, prior_detachment_id, applied_status, applied_detachment_id, applied_txid)
-  select m.guard_id, m.id, 'on_duty', pg_temp.dt(2), 'borrowed', pg_temp.dt(3), txid_current() - 1 from public.guard_movement_reports m where m.guard_id in (pg_temp.g(5957), pg_temp.g(5958)) and m.movement_type = 'on_duty_borrowed';
-select pg_temp.expire(5957);
+  select m.guard_id, m.id, 'on_duty', pg_temp.dt(2), 'borrowed', pg_temp.dt(3), txid_current() - 1 from public.guard_movement_reports m where m.guard_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959)) and m.movement_type = 'on_duty_borrowed';
+update public.licence_applied_ops t set superseded_by = l.id from public.licence_applied_ops l
+ where t.employee_id = l.employee_id and l.superseded_at is null and t.superseded_at is not null and t.superseded_by is null and t.employee_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959));
+select pg_temp.expire(5957); select pg_temp.expire(5959);
 -- M7a (BUG, R1-B1): transfer A->B, a standalone Assignment Order to B (a later placement that owns B), the loan B->C, undo. Failure caught: the undo repointed that loan's return store to the home store A although the later
 -- Assignment Order made B the guard's store, so the loan's return put the guard back at A over B (the loan must keep returning to B).
 -- M7n (BUG, R1-B5): the loan has no destination and the guard row has no store: two NULLs were read as 'the guard is at the loan's store', so the undo kept a loan it could not match and repointed it. Failure caught: that match; the undo goes home to A as before.
@@ -2648,6 +2653,11 @@ insert into t_x values ('m7lp', (select right(l.prior_detachment_id::text, 1) fr
   ('m7lo', (select right(l.prior_detachment_id::text, 1) from public.licence_applied_ops l where l.employee_id = pg_temp.g(5958) and l.superseded_at is null));
 select pg_temp.as_user('a8a8a8a8-0000-4000-8000-0000000000a1'); set local role authenticated;
 insert into t_x values ('m7lr', pg_temp.retb(5957));
+insert into t_x values ('m7lq', pg_temp.out(5959, 5959, 'cancelled'));
+reset role;
+insert into t_x values ('m7lqp', (select right(l.prior_detachment_id::text, 1) from public.licence_applied_ops l where l.employee_id = pg_temp.g(5959) and l.superseded_at is null));
+select pg_temp.as_user('a8a8a8a8-0000-4000-8000-0000000000a1'); set local role authenticated;
+insert into t_x values ('m7lqr', pg_temp.retb(5959));
 reset role;
 update public.licence_posting_settings set mode = 'report' where id;
 select is((select v from t_x where k = 'u1a') || ':' || (pg_temp.mvof(5001) is null)::text || ':' || (select status from public.guard_requests where id = pg_temp.q(5002)) || ':' || (pg_temp.mvof(5002) is not null)::text,
@@ -2709,6 +2719,7 @@ select is((select v from t_x where k = 'm9'), 'restored:on_duty@3:cancelled', '#
 select is((select v from t_x where k = 'm7l') || '|' || (select v from t_x where k = 'm7lp'), 'restored:borrowed@3:cancelled|1', '#216 M7L BUG: the same undo repoints the guard''s live licence ledger row of the kept loan from the cancelled transfer''s store B to the home store A');
 select is((select v from t_x where k = 'm7lr'), 'returned::on_duty@1', '#216 M7L BUG: with an expired licence in enforce the loan''s return to home A is provable after the undo (the ledger names A), not refused licence_unprovable');
 select is((select v from t_x where k = 'm7lo'), '2', '#216 M7L deny: the ledger row of another guard''s loan (its transfer not undone) is untouched');
+select is((select v from t_x where k = 'm7lq') || '|' || (select v from t_x where k = 'm7lqp') || '|' || (select v from t_x where k = 'm7lqr'), 'restored:borrowed@3:cancelled|2|conflict:licence_unprovable:borrowed@3', '#216 M7L deny: a transfer that posted nothing (no ledger row of its own: the guard already sat at B) proves nothing about A: the loan''s ledger row stays at B and the expired-licence return home is refused licence_unprovable');
 select is((select v from t_x where k = 'sk7') || '|' || (select v from t_x where k = 'sk8') || '|' || (select v from t_x where k = 'sk9') || '|' || (select v from t_x where k = 'sk0'), 'true|false|true|false',
   '#3291 / #3358 store helper (as the editor the app probe reads it): a later Assignment Order keeps the store, and so does the one unreturned loan of the transfer''s store (its return store is repointed by the undo); a returned loan and no later entry do not');
 select is((select v from t_x where k = 'm10'), 'restored:on_sick_leave@1:cancelled', '#3291 M10 BUG: a transfer undone after a later sick-leave entry keeps the sick leave and the guard goes to home A');

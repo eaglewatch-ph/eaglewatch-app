@@ -15,6 +15,7 @@ const NEW_NAME = '20261220100000_doc201_month_end_list.sql'
 const NEW_MIGRATION = read(NEW_NAME)
 const COUNTS_MIGRATION_NAME = '20261108140200_doc201_expired_counts_issue_date.sql'
 const COUNTS_MIGRATION = read(COUNTS_MIGRATION_NAME)
+const KEYS_MIGRATION_NAME = '20270227090000_doc201_doc_keys_helper.sql'
 const FREEZE_ORIGIN = read('20261015120000_doc201_expired_history_snapshots.sql')
 const ROLLBACK = readFileSync(join(process.cwd(), 'docs/runbooks/2026-11-27-doc201-month-end-list-rollback.sql'), 'utf8')
 
@@ -64,13 +65,19 @@ describe('doc201_expired_items_asof follows doc201_expired_counts_asof', () => {
     expect(itemsBody.split(issuePredicate).length - 1).toBe(2 * (countsBody.split(issuePredicate).length - 1))
   })
 
-  it('20261108140200 is still the LATEST migration that defines doc201_expired_counts_asof', () => {
+  it('20270227090000 is still the LATEST migration that defines doc201_expired_counts_asof, and it changed only the key list', () => {
     // Catches: a later counts change that the items twin would silently not follow (the freeze would then mismatch every month, or save a wrong list).
+    // 20270227090000 moved the seven-key IN list into public.doc201_doc_keys() for BOTH functions, and nothing else.
     const definers = readdirSync(MIGRATIONS)
       .filter((f) => f.endsWith('.sql'))
       .filter((f) => /CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+public\.doc201_expired_counts_asof\s*\(/i.test(read(f)))
       .sort()
-    expect(definers.at(-1)).toBe(COUNTS_MIGRATION_NAME)
+    expect(definers.at(-1)).toBe(KEYS_MIGRATION_NAME)
+    const keys = "dt.key IN ('neuro_psych','drug_test','nbi_clearance','barangay_clearance','police_clearance','medical_cert','chest_xray')"
+    const helper = 'dt.key = ANY (public.doc201_doc_keys())'
+    const keysMigration = read(KEYS_MIGRATION_NAME)
+    expect(functionStatement(keysMigration, 'doc201_expired_counts_asof')).toBe(countsBody.split(keys).join(helper))
+    expect(functionStatement(keysMigration, 'doc201_expired_items_asof')).toBe(itemsBody.split(keys).join(helper))
   })
 
   it('the new migration does not redefine the counts function', () => {

@@ -431,7 +431,8 @@ async function dayAlreadyEndedResult(guardId: string, today: string): Promise<Su
     .order('submitted_at', { ascending: false })
     .limit(3)
   const end = !endsErr && Array.isArray(ends) ? (ends[0] as { id: string; submitted_at: string } | undefined) : undefined
-  if (!end) return fixed
+  // a staff backfill is stamped at the noon PHT anchor, a time nobody recorded: never shown as a duty time
+  if (!end || isNoonPhtAnchor(end.submitted_at)) return fixed
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: start, error: startErr } = await (admin as any)
     .from('guard_soundoffs')
@@ -443,7 +444,7 @@ async function dayAlreadyEndedResult(guardId: string, today: string): Promise<Su
     .order('submitted_at', { ascending: false })
     .limit(1)
     .maybeSingle()
-  if (startErr || !start || phtDateOf(start.submitted_at as string) !== today) return fixed
+  if (startErr || !start || isNoonPhtAnchor(start.submitted_at as string) || phtDateOf(start.submitted_at as string) !== today) return fixed
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: between, error: betweenErr } = await (admin as any)
     .from('guard_soundoffs')

@@ -425,5 +425,24 @@ set local role authenticated;
 select pg_temp.as_user(2);
 select is((select r.rbtd_approved_seq::text from public.guard_movement_reports r where r.id = pg_temp.m(370)), (select v from t_w where k = 'r4stamp'), 'allow: the walk-back from back_to_duty keeps its original stamp');
 
+-- ---- #215: "edited after apply" is decided by the applied_seq the audit rows carry, never by their changed_at ------------------------------------------------
+reset role;
+insert into public.employees (id, employee_type, status, detachment_id) select pg_temp.g(n), 'guard', 'on_sick_leave', pg_temp.d1() from generate_series(41, 42) n;
+select pg_temp.mk(n * 10, n, 'on_sick_leave', 'acknowledged', jsonb_build_object('applied_to_status', true, 'prior_status', 'on_vacation_leave')) from generate_series(41, 42) n;
+-- 41: an edit of the type under the CURRENT applied_seq whose audit time (the editing transaction's START) sorts before the apply
+insert into public.guard_movement_audit (movement_id, op, old_row, new_row, changed_fields, changed_at)
+  select r.id, 'update', to_jsonb(r), to_jsonb(r) || jsonb_build_object('movement_type', 'on_vacation_leave'), array['movement_type'], now() - interval '3 hours' from public.guard_movement_reports r where r.id = pg_temp.m(410);
+-- 42: an edit left from a PREVIOUS apply cycle (older applied_seq) whose audit time sorts after the apply
+insert into public.guard_movement_audit (movement_id, op, old_row, new_row, changed_fields, changed_at)
+  select r.id, 'update', jsonb_set(to_jsonb(r), '{applied_seq}', to_jsonb(r.applied_seq - 1)),
+         jsonb_set(to_jsonb(r), '{applied_seq}', to_jsonb(r.applied_seq - 1)) || jsonb_build_object('movement_type', 'on_vacation_leave'), array['movement_type'], now() + interval '1 hour' from public.guard_movement_reports r where r.id = pg_temp.m(420);
+set local role authenticated;
+select pg_temp.as_user(2);
+-- catches a real revert of a record edited after it applied whose audit row sorts before the apply row (the guard would be put back from a record that no longer says what was applied)
+select pg_temp.lk(pg_temp.call(2, 'gm_revert_movement', pg_temp.rp(410, 'acknowledged', 'cancelled')), '%"reason": "record_edited"%', 'deny: an edit under the current applied_seq is record_edited whatever its audit time (changed_at before the apply)');
+select is(pg_temp.est(41) || '|' || (select r.review_status from public.guard_movement_reports r where r.id = pg_temp.m(410)), 'on_sick_leave|acknowledged', 'and nothing was written');
+-- catches an old application's edit blocking the real revert of the re-applied record for ever
+select is(pg_temp.call(2, 'gm_revert_movement', pg_temp.rp(420, 'acknowledged', 'cancelled')) like '%"status": "committed"%', true, 'allow: an edit that carries an older applied_seq is not an edit of this application, the revert commits');
+
 select * from finish();
 rollback;

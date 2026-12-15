@@ -29,7 +29,7 @@
 -- claims, so the fixtures run as the privileged connection with a claims GUC (RLS is not under test here).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(149);
+select plan(153);
 
 insert into auth.users (id, email, aud, role) values
   ('b7b7b7b7-0000-4000-8000-0000000000a1', 'pgtap-bug-admin@pgtap.invalid', 'authenticated', 'authenticated');
@@ -397,6 +397,31 @@ update public.guard_movement_reports set detachment_id = 'd7d7d7d7-0000-4000-800
 select results_eq($$ select o_undone, o_skip_reason from public.bulk_undo_guard_movement_rows(array[pg_temp.mid(81)], array[null]::uuid[]) $$,
                   $$ values (false, 'guard_moved'::text) $$, 'bulk_undo_edited_back_record: an AO whose destination was edited away and back to the apply-time store is still skipped guard_moved');
 select is((select count(*)::int from public.guard_movement_reports where id = pg_temp.mid(81)), 1, 'bulk_undo_edited_back_record: the movement row is KEPT');
+
+-- (c4) #215. Failure caught: "edited after apply" was decided by audit changed_at order, which is the START of the writing transaction. An edit whose transaction began before the apply
+-- (its audit row sorts BEFORE the apply row) was not seen, so a bulk undo reverted a record that was edited after it applied. The edit now counts when its audit row carries the movement's CURRENT
+-- applied_seq on both sides (fixture: the audit row's changed_at is forged to sort before the apply). Deny side: the sick leave (mid 200) is skipped guard_moved and kept.
+insert into public.employees (id, employee_type, status, detachment_id)
+  select pg_temp.g(n), 'guard', 'on_sick_leave', 'd7d7d7d7-0000-4000-8000-000000000001' from generate_series(200, 201) n;
+select pg_temp.mv(pg_temp.mid(200), 200, 'on_sick_leave', 'acknowledged', true, 'on_duty');
+insert into public.guard_movement_audit (movement_id, op, old_row, new_row, changed_fields, changed_at)
+  select r.id, 'update', to_jsonb(r), to_jsonb(r) || jsonb_build_object('movement_type', 'on_vacation_leave'), array['movement_type'], now() - interval '3 hours'
+    from public.guard_movement_reports r where r.id = pg_temp.mid(200);
+select results_eq($$ select o_undone, o_skip_reason from public.bulk_undo_guard_movement_rows(array[pg_temp.mid(200)], array[null]::uuid[]) $$,
+                  $$ values (false, 'guard_moved'::text) $$, 'bulk_undo_edit_before_apply_stamp: an edit of the type under the current applied_seq whose audit time sorts BEFORE the apply is still an edit: skipped guard_moved');
+select is((select count(*)::int from public.guard_movement_reports where id = pg_temp.mid(200)), 1, 'bulk_undo_edit_before_apply_stamp: the movement row is KEPT');
+
+-- (c5) #215 allow side. Failure caught: an edit left over from a PREVIOUS apply cycle (an older applied_seq) blocked the undo of the re-applied record for ever because its audit time sorts after
+-- the apply. Fixture: an audit update on mid 201 whose old / new rows carry applied_seq - 1 and whose changed_at sorts after the apply: not an edit of this application, the undo goes ahead.
+select pg_temp.mv(pg_temp.mid(201), 201, 'on_sick_leave', 'acknowledged', true, 'on_duty');
+update public.employees set status = 'on_sick_leave' where id = pg_temp.g(201);
+insert into public.guard_movement_audit (movement_id, op, old_row, new_row, changed_fields, changed_at)
+  select r.id, 'update', jsonb_set(to_jsonb(r), '{applied_seq}', to_jsonb(r.applied_seq - 1)),
+         jsonb_set(to_jsonb(r), '{applied_seq}', to_jsonb(r.applied_seq - 1)) || jsonb_build_object('movement_type', 'on_vacation_leave'), array['movement_type'], now() + interval '1 hour'
+    from public.guard_movement_reports r where r.id = pg_temp.mid(201);
+select results_eq($$ select o_undone, o_skip_reason from public.bulk_undo_guard_movement_rows(array[pg_temp.mid(201)], array[null]::uuid[]) $$,
+                  $$ values (true, null::text) $$, 'bulk_undo_edit_previous_cycle: an edit carrying an older applied_seq is not an edit of this application: the undo goes ahead');
+select is((select count(*)::int from public.guard_movement_reports where id = pg_temp.mid(201)), 0, 'bulk_undo_edit_previous_cycle: the movement is deleted');
 
 -- (d) a pending-time edit is legitimate: filed applied, moved back to pending, retyped while pending, re-acknowledged => trusted (only the audit rows from the
 -- most recent apply event on count), so the undo goes ahead

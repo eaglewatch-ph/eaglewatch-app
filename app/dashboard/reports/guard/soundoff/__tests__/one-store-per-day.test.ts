@@ -63,7 +63,7 @@ describe('submitGuardSoundoff — one store per day', () => {
   function useSubmit(guardSelects: unknown[], over: Record<string, TableScript> = {}, openStart: unknown[] = []) {
     fake = fakeSupabase({
       tables: {
-        employees: { select: { data: { id: 'g1', store_id: 's1', detachment_id: 'dA' } } },
+        employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'dA' }] } },
         detachments: { select: [ACTIVE, NAMES] },
         guard_soundoffs: { select: guardSelects as never, insert: { data: { id: 'n1' } } },
         ...over,
@@ -219,7 +219,7 @@ describe('createGuardSoundoffAsSA — one store per day', () => {
 // supabase/tests/guard_soundoff_locked_writes.test.sql). The app never sends one: a store looked up here and sent along was stale when a
 // store was relinked in between, and a guard's own employees.store_id (one guard's stale home-store link) disagreed with the post.
 describe('guard sound-off store is left to the database', () => {
-  const HOME = { data: { id: 'g1', store_id: 'sHome', detachment_id: 'dA' } }
+  const HOME = { data: [{ id: 'g1', store_id: 'sHome', detachment_id: 'dA' }] }
 
   function submitWith(type: 'start' | 'end', inserted: unknown, extra: Record<string, TableScript> = {}, insertError?: { code: string; message: string }) {
     vi.setSystemTime(new Date('2026-10-12T11:00:00.000Z'))

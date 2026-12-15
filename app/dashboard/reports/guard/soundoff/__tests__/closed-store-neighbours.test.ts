@@ -44,7 +44,7 @@ describe('#1950 submitGuardSoundoff: the terminated check fails closed', () => {
     session = fakeSupabase({
       user: { id: 'u1' },
       tables: {
-        employees: { select: { data: { id: 'g1', detachment_id: 'd1' } } },
+        employees: { select: { data: [{ id: 'g1', detachment_id: 'd1' }] } },
         detachments: { select: { data: null, error: { message: 'boom', code: 'XX000' } } },
       },
     })

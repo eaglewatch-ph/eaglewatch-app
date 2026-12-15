@@ -57,7 +57,7 @@ const EXISTING = { id: 'existing-1', type: 'day_off', shift: null, submitted_at:
 
 function submitTables(insertErr: unknown, refetch: unknown): Record<string, TableScript> {
   return {
-    employees: { select: { data: { id: 'g1', store_id: 's1', detachment_id: 'd1' } } },
+    employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
     detachments: { select: { data: { status: 'active' } } },
     guard_soundoffs: {
       // 1: client_submission_id lookup (only when the form sends one),

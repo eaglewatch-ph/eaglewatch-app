@@ -486,12 +486,23 @@ export type RankedByDetachment = { ok: true; rows: RankedDetachmentRow[] } | { o
 /** `{ ok: false }` is a failed read, NOT an empty league table: callers must say "unavailable" and never "every active guard is current". */
 export async function loadRankedByDetachment(today: string): Promise<RankedByDetachment> {
   const supabase = await createClient()
-  const { data, error } = await (supabase as any).rpc('doc201_expired_by_detachment', { p_today: today })
-  if (error) {
+  // One response is capped at 1,000 rows and the expiring-only detachments sort last, so read every page. The RPC's own ORDER BY is not
+  // unique: repeat it on the request and end on `detachment_id` (unique per row; the NULL "Unassigned" row appears once).
+  let data: any[]
+  try {
+    data = await fetchAllRows<any>(
+      () => (supabase as any).rpc('doc201_expired_by_detachment', { p_today: today })
+        .order('expired_docs', { ascending: false })
+        .order('guards_affected', { ascending: false })
+        .order('detachment_name', { ascending: true }),
+      1000,
+      { tiebreak: 'detachment_id' },
+    )
+  } catch (error) {
     console.error('[doc201] loadRankedByDetachment', { error })
     return { ok: false }
   }
-  return { ok: true, rows: (data ?? []).map((r: any) => ({
+  return { ok: true, rows: data.map((r: any) => ({
     detachmentId: r.detachment_id,
     detachmentName: r.detachment_name,
     expiredDocs: Number(r.expired_docs),

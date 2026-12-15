@@ -15,6 +15,7 @@ import { ALL_TRACKER_MOVEMENTS } from '@/app/dashboard/admin/deployment/guard-mo
 import { statusOnlyRow, type OutGuardEmployee } from '@/app/dashboard/admin/deployment/guard-movement/tracker/status-only-row'
 import { ADMIN_TIER_ROLES } from '@/lib/roles'
 import { newerPendingForRecord } from './newer-pending-report'
+import { phtDateOf } from '@/lib/datetime/pht'
 
 const OVERDUE_VIEW_COLS = 'id, effective_date, expected_return, movement_type, review_status, notes, reviewer_notes, reviewer_id, reviewed_at, created_at, updated_at, edited_by, detachment_id, guard_id, submitted_by'
 
@@ -63,6 +64,21 @@ export function statusSinceFromAudit(
     }
   }
   return since
+}
+
+/** First PHT day `employees_status_audit` existed (migration 20260427080100). Earlier employees have no audit trail. */
+export const STATUS_AUDIT_START_PHT = '2026-04-28'
+
+/**
+ * The "in this stage since" date for one employee: the audit date when there is one, else (a guard INSERTed straight into
+ * its status, which the AFTER UPDATE trigger never logs) the PHT day the record was created, but only when the audit
+ * table already existed then. Older records stay null ("start date not recorded").
+ */
+export function statusSinceOrCreated(auditSince: string | undefined, createdAt: string | null | undefined): string | null {
+  if (auditSince) return auditSince
+  if (!createdAt) return null
+  const created = phtDateOf(createdAt)
+  return created >= STATUS_AUDIT_START_PHT ? created : null
 }
 
 /** The chunked `employees_status_audit` read behind "out since" / "in this stage since". A failed chunk throws OutGuardsLoadError. */

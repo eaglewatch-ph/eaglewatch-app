@@ -25,7 +25,7 @@
 -- attach to another day, and no rule can tell those cases apart safely. There were none when this was written, so this migration does not
 -- try to move keys: it REFUSES. deviation_actions is ALWAYS locked (SHARE) first, so an in-flight record_deviation_action insert cannot slip
 -- past the check, and an EXACT fingerprint of the late_start-keyed rows is computed under that lock: '<count>:<md5>', where md5 is taken over
--- string_agg of one line per row, ORDER BY id: id | deviation_key | action_type | guard_id | detachment_id | submitted_at (UTC ISO text).
+-- string_agg of to_jsonb(row)::text, ORDER BY id: every column of every such row.
 -- No such rows: the migration continues. Otherwise it aborts the whole migration (nothing is changed) unless the session setting
 -- app.late_start_actions_reviewed equals that exact fingerprint. Path: review the actions (re-date by hand where needed), then re-run this
 -- migration in a session with SET app.late_start_actions_reviewed = '<fingerprint from the refusal message>'. Any insert, delete or edit of
@@ -44,14 +44,11 @@ DECLARE
 BEGIN
   -- Blocks concurrent inserts/updates until this transaction commits, so an uncommitted record_deviation_action insert cannot be missed.
   LOCK TABLE public.deviation_actions IN SHARE MODE;
-  -- Exact fingerprint: count + md5 of every late_start-keyed row (id, key, action type, guard, detachment, submitted_at as UTC ISO text).
+  -- Exact fingerprint: count + md5 of every column of every late_start-keyed row (the whole row as jsonb text).
   SELECT count(*),
-         count(*)::text || ':' || coalesce(md5(string_agg(
-           format('%s|%s|%s|%s|%s|%s', a.id, a.deviation_key, a.action_type, a.guard_id, a.detachment_id,
-                  to_char(a.submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
-           E'\n' ORDER BY a.id)), 'none')
+         count(*)::text || ':' || coalesce(md5(string_agg(to_jsonb(d)::text, E'\n' ORDER BY d.id)), 'none')
     INTO v_n, v_fp
-    FROM public.deviation_actions a WHERE starts_with(a.deviation_key, 'late_start:');
+    FROM public.deviation_actions d WHERE starts_with(d.deviation_key, 'late_start:');
   IF v_n = 0 THEN
     RETURN;
   END IF;

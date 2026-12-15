@@ -26,7 +26,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(170);
+select plan(175);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -491,6 +491,22 @@ select is(pg_temp.adr(87), true, 'address barangay number: a newer run whose lot
 select is(pg_temp.adr(88), true, 'address province: a changed city is listed although its name sits in the street on both sides and the app has a province (catches: the province-free comparison hiding a city change)');
 select is(pg_temp.adr(89), true, 'address province: a newer run with the changed city does not supersede the row (catches: the province-free comparison in the superseded rule)');
 select is(pg_temp.adr(90), false, 'address province: without a province the same words stay the same address, as before (catches: a province-less row behaving differently from 20270222120100)');
+-- (round 2) 91-92: the app's barangay cell holds a named barangay (no number, no barangay word) and the old site's barangay is numbered: the old barangay 5 must not turn into a plain 5 that the app's
+-- lot 5 satisfies (92: a newer run holds 91's old words). 93-94: the city cells conflict (Testville City against Samplia City) while the old city names the app's province and the street names the
+-- app's city: still a changed city (94: a newer run). 95: the same without a province stays hidden, as on 20270222120100.
+select pg_temp.mk7(91, 'Lot 5 Sample St', 'North', 'Testville', null, 'Lot 6 Brgy 5 North Sample St', 'Testville');                -- 91: app lot 5 + named barangay; old lot 6 + barangay 5 North
+select pg_temp.mk7(92, 'Lot 5 Sample St', 'North', 'Testville', null, '9 Other Ave', 'Otherton');                                  -- 92: a newer run holds 91's old words
+select pg_temp.mk7(93, '12 Testville St', null, 'Testville City', 'Samplia', '12 Testville St', 'Samplia City');                  -- 93: the old city is the app's province, the street repeats the app's city name
+select pg_temp.mk7(94, '12 Testville St', null, 'Testville City', 'Samplia', '9 Other Ave', 'Otherton');                           -- 94: a newer run holds 93's old words
+select pg_temp.mk7(95, '12 Testville St', null, 'Testville City', null, '12 Testville St', 'Samplia City');                       -- 95: no province: the old words hold the app's, as before
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day)
+values ((select id from t_run2), pg_temp.eid(92), '09000000100', null, 'Lot 6 Brgy 5 North Sample St', 'Testville', pg_temp.d1()),
+       ((select id from t_run2), pg_temp.eid(94), '09000000100', null, '12 Testville St', 'Samplia City', pg_temp.d1());
+select is(pg_temp.adr(91), true, 'address barangay number: a changed lot is listed when the app''s barangay cell holds a named barangay and the old site''s barangay is numbered (catches: the named barangay not counting, so the old 5 read as the lot 5)');
+select is(pg_temp.adr(92), true, 'address barangay number: a newer run with the changed lot does not supersede the row when the app''s barangay is a named one (catches: the same fallback in the superseded rule)');
+select is(pg_temp.adr(93), true, 'address province: conflicting city cells stay listed although the street holds the app''s city name and the old city is the app''s province (catches: the FULL and city arms passing around the city conflict)');
+select is(pg_temp.adr(94), true, 'address province: a newer run with the conflicting city does not supersede the row (catches: the city conflict missing in the superseded rule)');
+select is(pg_temp.adr(95), false, 'address province: without a province the same words stay the same address, as before (catches: the city conflict reaching rows without a province)');
 
 -- (20270219100300, 20270222120100) speed. The list ran into the API's 8 s statement limit on the live data because a word helper (search_path '', so never inlined) ran for EVERY snapshot row, nearly all of
 -- them with the same address on both sides. 20270222120100 computes the words inline, so no helper may run per snapshot row: a call count is the cheap, steady proof (a timing budget would depend on the

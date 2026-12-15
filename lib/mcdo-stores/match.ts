@@ -61,6 +61,7 @@ function levRatio(a: string, b: string): number {
 
 // 0..100 blended score. Jaccard on token sets is the primary signal; a
 // substring-containment bonus rescues province-suffix / prefix noise
+// pii-ok: place names, not people
 // (Lubao ⊂ Lubao Pampanga, Lagro ⊂ Store 131); Levenshtein on the joined
 // normalized string is the tie-breaker.
 export function scoreMatch(detName: string, storeName: string): number {

@@ -7,6 +7,7 @@
  *
  * - A numeric-code row WITH an RGM/DM marker is always a store, even when its
  *   email column holds an @ph.mcd.com address (a few RGMs have head-office-style
+ *   pii-ok: store names (a place and a mall), not people
  *   addresses: 055 "Lipa, Ayala", 201 "Davao Ilustre", 1063 "Hinigaran",
  *   1082 "Binalbagan"; the 510-row May seed lacks them because the original
  *   parser consumed them as OC separators). It is emitted with rgm_email as

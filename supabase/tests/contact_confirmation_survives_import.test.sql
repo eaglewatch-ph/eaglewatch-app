@@ -21,6 +21,7 @@
 --      the city cell adds nothing); the app's barangay and province are compared and shown; a newer run whose words equal the app's supersedes the row, one that differs in a repeated number does not.
 --      (20270222130000) the app's province counts only next to its city (it is not a word the old site lacks, and it never stands in for the city); a barangay number is its own kind of word and
 --      counts once per side (typed in the street and the barangay cell, with or without 'No'), never matched by a lot, house or zone number; the same rule decides a newer run's supersede.
+--      (round 1) the bare-number fallback stops when the untagged side names a barangay; a street word hides no changed city next to a province (the app without a province is judged as before).
 -- Synthetic fixtures only (obviously fake phones 0900..., guard codes CCI-nnn, .invalid addresses); everything rolls back. The import creates ON COMMIT DROP temp tables, so
 -- pg_temp.go() drops them after each call.
 begin;
@@ -551,9 +552,11 @@ create function pg_temp.rel(p_o text[], p_app text[]) returns text language plpg
 -- 20270222130000's address rule between an old-site address (street, city) and the app's (street, barangay, city, province), spelt out step by step:
 -- 'old_empty' (no old-site words), 'app_empty' (no app words: listed), 'same' or 'differ'
 declare
-  o text[]; core text[]; fl text[]; city text[]; ob boolean; ab boolean;
+  o text[]; oy text[]; core text[]; fl text[]; city text[]; ob boolean; ab boolean; oh boolean; ah boolean; cf boolean;
+  v_brgy text[] := array['brgy', 'bgy', 'brg', 'bry', 'brngy', 'barangay'];
 begin
   o := pg_temp.ms(array(select t.tok from pg_temp.tok(p_o, 0) t));
+  oy := pg_temp.ms(array(select t.tok from pg_temp.tok(p_o, 0) t where t.cell = 2));
   core := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t where t.cell <= 3));
   fl := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t));
   city := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t where t.cell = 3));
@@ -561,13 +564,17 @@ begin
   if cardinality(fl) = 0 then return 'app_empty'; end if;
   ob := exists (select 1 from unnest(o) as e where e like 'b:%');
   ab := exists (select 1 from unnest(fl) as e where e like 'b:%');
-  if ob and not ab then
-    o := pg_temp.untag(o);
-  elsif ab and not ob then
+  oh := exists (select 1 from unnest(o) as e where e = any (v_brgy));
+  ah := exists (select 1 from pg_temp.tok(p_app, 2) t where t.cell <= 3 and t.tok = any (v_brgy));
+  if ob and not ab and not ah then
+    o := pg_temp.untag(o); oy := pg_temp.untag(oy);
+  elsif ab and not ob and not oh then
     core := pg_temp.untag(core); fl := pg_temp.untag(fl); city := pg_temp.untag(city);
   end if;
+  -- the two city cells each hold a word the other lacks: a changed city
+  cf := exists (select 1 from unnest(city) as e where e <> all (oy)) and exists (select 1 from unnest(oy) as e where e <> all (city));
   if pg_temp.within(o, core)
-     or (cardinality(core) > 0 and pg_temp.within(core, o))
+     or (cardinality(core) > 0 and pg_temp.within(core, o) and (not cf or pg_temp.within(fl, o)))
      or (cardinality(city) > 0 and pg_temp.within(city, o) and pg_temp.within(o, fl)) then
     return 'same';
   end if;

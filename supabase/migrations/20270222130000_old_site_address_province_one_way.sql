@@ -18,11 +18,16 @@
 --     word is looked up inside the same cell only. A number straight after a barangay word (brgy, bgy, brg, bry, brngy, barangay), or after one filler word (no, num, number, blg) that follows
 --     one, becomes the tag b:N; so does the first word of the app's barangay cell when it is a number. Each distinct b:N counts ONCE per side. Any other number counts as often as it
 --     occurs, any other word once. A barangay number is so never matched by a lot, house or zone number (App "Lot 5" + barangay "5" against old "Lot 6 Brgy 5" stays listed).
---     If exactly one side holds no b: tag at all, the other side's b:N is read as the plain number N (the old site's bare "Sample St 5" against the app's barangay "5" stays the same address).
+--     If exactly one side holds no b: tag at all AND names no barangay word (brgy ...), the other side's b:N is read as the plain number N (the old site's bare "Sample St 5" against the app's
+--     barangay "5" stays the same address). A side that names a barangay without a numbered tag keeps the other side's b:N apart from its plain numbers (App "Brgy 5 Sample St" + barangay "5"
+--     against old "Lot 5 Brgy North Sample St" stays listed, and so in the other direction and for a newer run's words).
 --   * The province only matches next to the app's city. CORE = the app's street, barangay and city words (built from those cells alone), FULL = CORE plus the province's words, CITY = the
---     city cell's own words, OLD = the old site's. Same address when OLD sits inside CORE, or CORE (not empty) sits inside OLD, or (CITY not empty, CITY sits inside OLD and OLD sits inside
+--     city cell's own words, OLD = the old site's. Same address when OLD sits inside CORE, or (CORE (not empty) sits inside OLD, unless the city cells conflict, then FULL sits inside OLD), or (CITY not empty, CITY sits inside OLD and OLD sits inside
 --     FULL). Listed when OLD is not empty and (FULL is empty or the addresses are not the same). A province written in the old site's city cell next to the app's own city is so the same
 --     address, while an app city named differently from the old site's, or an app city named like its province, stays listed. A province-only app address has no city to compare: listed.
+--     The CORE-inside-OLD test ignores the province only while the two city cells do not each hold a word the other lacks (App "12 Testville St" + city "Testville City" + province against old
+--     "12 Testville St" + city "Otherton City": a street word hides no changed city); then the province counts again (FULL inside OLD, as in 20270222120100). An app address without a province
+--     (CORE and FULL equal) is so judged exactly as in 20270222120100.
 --   * The newer-run test uses the same rule with the newer run's words in place of OLD, still only when the newer words and FULL are not empty.
 --   * The prefilter stays sound: a row whose street and city are equal after normalising has old cells that are the app's street and city cells, so its OLD words (with the same tags: the
 --     look-back is per cell and the cells are the same) sit inside CORE (a number counted as often as in CORE's cells, a b:N tag once, every other word once). If the old side holds no b:
@@ -176,9 +181,11 @@ BEGIN
       FROM addr_snap sn
       CROSS JOIN LATERAL (
         SELECT COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.rn = 1 OR t.tok ~ '^[0-9]+$'), '{}'::text[]) AS ow,
-               COALESCE(bool_or(t.tok LIKE 'b:%'), false) AS ob
-          FROM (SELECT q.tok, row_number() OVER (PARTITION BY q.tok) AS rn
-                  FROM (SELECT CASE WHEN k.w ~ '^[0-9]+$' AND (k.pw = ANY (v_brgy) OR (k.pw = ANY (v_fill) AND k.ppw = ANY (v_brgy))) THEN 'b:' || k.w ELSE k.w END AS tok
+               COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell = 2 AND (t.ry = 1 OR t.tok ~ '^[0-9]+$')), '{}'::text[]) AS oy,
+               COALESCE(bool_or(t.tok LIKE 'b:%'), false) AS ob,
+               COALESCE(bool_or(t.tok = ANY (v_brgy)), false) AS oh
+          FROM (SELECT q.cell, q.tok, row_number() OVER (PARTITION BY q.tok) AS rn, row_number() OVER (PARTITION BY q.tok, q.cell) AS ry
+                  FROM (SELECT k.cell, CASE WHEN k.w ~ '^[0-9]+$' AND (k.pw = ANY (v_brgy) OR (k.pw = ANY (v_fill) AND k.ppw = ANY (v_brgy))) THEN 'b:' || k.w ELSE k.w END AS tok
                           FROM (SELECT p.cell, z.w, lag(z.w) OVER cw AS pw, lag(z.w, 2) OVER cw AS ppw
                                   FROM unnest(ARRAY[sn.o_street, sn.o_city]) WITH ORDINALITY AS p(part, cell)
                                   CROSS JOIN LATERAL (SELECT lower(btrim(regexp_replace(p.part, v_run, ' ', 'g'), ' ')) AS l) n
@@ -190,7 +197,8 @@ BEGIN
         SELECT COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell <= 3 AND (t.rc = 1 OR t.isn)), '{}'::text[]) AS core,
                COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.rf = 1 OR t.isn), '{}'::text[]) AS fl,
                COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell = 3 AND (t.ry = 1 OR t.isn)), '{}'::text[]) AS city,
-               COALESCE(bool_or(t.tok LIKE 'b:%'), false) AS ab
+               COALESCE(bool_or(t.tok LIKE 'b:%'), false) AS ab,
+               COALESCE(bool_or(t.cell <= 3 AND t.tok = ANY (v_brgy)), false) AS ah
           FROM (SELECT q.cell, q.tok, q.tok ~ '^[0-9]+$' AS isn,
                        row_number() OVER (PARTITION BY q.tok) AS rf,
                        row_number() OVER (PARTITION BY q.tok, q.cell <= 3) AS rc,
@@ -205,25 +213,34 @@ BEGIN
                                 WINDOW cw AS (PARTITION BY p.cell ORDER BY z.i)) k) q) t
       ) ap
       CROSS JOIN LATERAL (
-        SELECT CASE WHEN o.ob AND NOT ap.ab THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(o.ow) AS s(e)) ELSE o.ow END AS o2,
-               CASE WHEN ap.ab AND NOT o.ob THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.core) AS s(e)) ELSE ap.core END AS c2,
-               CASE WHEN ap.ab AND NOT o.ob THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.fl) AS s(e)) ELSE ap.fl END AS f2,
-               CASE WHEN ap.ab AND NOT o.ob THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.city) AS s(e)) ELSE ap.city END AS y2
+        -- the bare-number fallback (a b:N read as the plain number N) applies only when the untagged side names no barangay: a side that names one without a numbered tag means its numbers are not the barangay's
+        SELECT CASE WHEN o.ob AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(o.ow) AS s(e)) ELSE o.ow END AS o2,
+               CASE WHEN o.ob AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(o.oy) AS s(e)) ELSE o.oy END AS oy2,
+               CASE WHEN ap.ab AND NOT o.ob AND NOT o.oh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.core) AS s(e)) ELSE ap.core END AS c2,
+               CASE WHEN ap.ab AND NOT o.ob AND NOT o.oh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.fl) AS s(e)) ELSE ap.fl END AS f2,
+               CASE WHEN ap.ab AND NOT o.ob AND NOT o.oh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.city) AS s(e)) ELSE ap.city END AS y2
+      ) m0
+      CROSS JOIN LATERAL (
+        -- the two city cells each hold a word the other lacks: a changed city, which a word of the street must not hide
+        SELECT (EXISTS (SELECT 1 FROM unnest(m0.y2) AS a(w) WHERE a.w <> ALL (m0.oy2)) AND EXISTS (SELECT 1 FROM unnest(m0.oy2) AS a(w) WHERE a.w <> ALL (m0.y2))) AS cf
       ) m
      WHERE cardinality(o.ow) > 0
        AND (cardinality(ap.fl) = 0
-            OR NOT (NOT EXISTS (SELECT 1 FROM unnest(m.o2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(m.c2) AS b(w) WHERE b.w = a.w))
-                OR (cardinality(m.c2) > 0 AND NOT EXISTS (SELECT 1 FROM unnest(m.c2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(m.o2) AS b(w) WHERE b.w = a.w)))
-                OR (cardinality(m.y2) > 0 AND NOT EXISTS (SELECT 1 FROM unnest(m.y2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(m.o2) AS b(w) WHERE b.w = a.w))
-                    AND NOT EXISTS (SELECT 1 FROM unnest(m.o2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(m.f2) AS b(w) WHERE b.w = a.w)))))
+            OR NOT (NOT EXISTS (SELECT 1 FROM unnest(m0.o2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(m0.c2) AS b(w) WHERE b.w = a.w))
+                OR (cardinality(m0.c2) > 0 AND NOT EXISTS (SELECT 1 FROM unnest(m0.c2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(m0.o2) AS b(w) WHERE b.w = a.w))
+                    AND (NOT m.cf OR NOT EXISTS (SELECT 1 FROM unnest(m0.f2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(m0.o2) AS b(w) WHERE b.w = a.w))))
+                OR (cardinality(m0.y2) > 0 AND NOT EXISTS (SELECT 1 FROM unnest(m0.y2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(m0.o2) AS b(w) WHERE b.w = a.w))
+                    AND NOT EXISTS (SELECT 1 FROM unnest(m0.o2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(m0.f2) AS b(w) WHERE b.w = a.w)))))
        -- a newer run (open or dead) holds a row whose words are the same address as the app's by the rule above: the import has written that address, the snapshot's is superseded
        AND NOT EXISTS (
          SELECT 1 FROM public.old_site_guard_details x
           CROSS JOIN LATERAL (
             SELECT COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.rn = 1 OR t.tok ~ '^[0-9]+$'), '{}'::text[]) AS xw,
-                   COALESCE(bool_or(t.tok LIKE 'b:%'), false) AS xb
-              FROM (SELECT q.tok, row_number() OVER (PARTITION BY q.tok) AS rn
-                      FROM (SELECT CASE WHEN k.w ~ '^[0-9]+$' AND (k.pw = ANY (v_brgy) OR (k.pw = ANY (v_fill) AND k.ppw = ANY (v_brgy))) THEN 'b:' || k.w ELSE k.w END AS tok
+                   COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell = 2 AND (t.ry = 1 OR t.tok ~ '^[0-9]+$')), '{}'::text[]) AS xy,
+                   COALESCE(bool_or(t.tok LIKE 'b:%'), false) AS xb,
+                   COALESCE(bool_or(t.tok = ANY (v_brgy)), false) AS xh
+              FROM (SELECT q.cell, q.tok, row_number() OVER (PARTITION BY q.tok) AS rn, row_number() OVER (PARTITION BY q.tok, q.cell) AS ry
+                      FROM (SELECT k.cell, CASE WHEN k.w ~ '^[0-9]+$' AND (k.pw = ANY (v_brgy) OR (k.pw = ANY (v_fill) AND k.ppw = ANY (v_brgy))) THEN 'b:' || k.w ELSE k.w END AS tok
                               FROM (SELECT p.cell, z.w, lag(z.w) OVER cw AS pw, lag(z.w, 2) OVER cw AS ppw
                                       FROM unnest(ARRAY[x.street, x.city]) WITH ORDINALITY AS p(part, cell)
                                       CROSS JOIN LATERAL (SELECT lower(btrim(regexp_replace(p.part, v_run, ' ', 'g'), ' ')) AS l) n
@@ -232,19 +249,24 @@ BEGIN
                                     WINDOW cw AS (PARTITION BY p.cell ORDER BY z.i)) k) q) t
           ) xx
           CROSS JOIN LATERAL (
-            SELECT CASE WHEN xx.xb AND NOT ap.ab THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(xx.xw) AS s(e)) ELSE xx.xw END AS o2,
-                   CASE WHEN ap.ab AND NOT xx.xb THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.core) AS s(e)) ELSE ap.core END AS c2,
-                   CASE WHEN ap.ab AND NOT xx.xb THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.fl) AS s(e)) ELSE ap.fl END AS f2,
-                   CASE WHEN ap.ab AND NOT xx.xb THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.city) AS s(e)) ELSE ap.city END AS y2
+            SELECT CASE WHEN xx.xb AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(xx.xw) AS s(e)) ELSE xx.xw END AS o2,
+                   CASE WHEN xx.xb AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(xx.xy) AS s(e)) ELSE xx.xy END AS oy2,
+                   CASE WHEN ap.ab AND NOT xx.xb AND NOT xx.xh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.core) AS s(e)) ELSE ap.core END AS c2,
+                   CASE WHEN ap.ab AND NOT xx.xb AND NOT xx.xh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.fl) AS s(e)) ELSE ap.fl END AS f2,
+                   CASE WHEN ap.ab AND NOT xx.xb AND NOT xx.xh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.city) AS s(e)) ELSE ap.city END AS y2
+          ) xm0
+          CROSS JOIN LATERAL (
+            SELECT (EXISTS (SELECT 1 FROM unnest(xm0.y2) AS a(w) WHERE a.w <> ALL (xm0.oy2)) AND EXISTS (SELECT 1 FROM unnest(xm0.oy2) AS a(w) WHERE a.w <> ALL (xm0.y2))) AS cf
           ) xm
           WHERE x.employee_id = sn.employee_id AND x.import_run_id > sn.run_id
             -- cheap filter ahead of the word computation (every snapshot row's run_id is the latest run's): older runs' rows are never split into words
             AND x.import_run_id > (SELECT l.run_id FROM latest l)
             AND cardinality(xx.xw) > 0 AND cardinality(ap.fl) > 0
-            AND (NOT EXISTS (SELECT 1 FROM unnest(xm.o2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(xm.c2) AS b(w) WHERE b.w = a.w))
-                 OR (cardinality(xm.c2) > 0 AND NOT EXISTS (SELECT 1 FROM unnest(xm.c2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(xm.o2) AS b(w) WHERE b.w = a.w)))
-                 OR (cardinality(xm.y2) > 0 AND NOT EXISTS (SELECT 1 FROM unnest(xm.y2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(xm.o2) AS b(w) WHERE b.w = a.w))
-                     AND NOT EXISTS (SELECT 1 FROM unnest(xm.o2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(xm.f2) AS b(w) WHERE b.w = a.w)))))
+            AND (NOT EXISTS (SELECT 1 FROM unnest(xm0.o2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(xm0.c2) AS b(w) WHERE b.w = a.w))
+                 OR (cardinality(xm0.c2) > 0 AND NOT EXISTS (SELECT 1 FROM unnest(xm0.c2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(xm0.o2) AS b(w) WHERE b.w = a.w))
+                     AND (NOT xm.cf OR NOT EXISTS (SELECT 1 FROM unnest(xm0.f2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(xm0.o2) AS b(w) WHERE b.w = a.w))))
+                 OR (cardinality(xm0.y2) > 0 AND NOT EXISTS (SELECT 1 FROM unnest(xm0.y2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(xm0.o2) AS b(w) WHERE b.w = a.w))
+                     AND NOT EXISTS (SELECT 1 FROM unnest(xm0.o2) AS a(w) GROUP BY a.w HAVING count(*) > (SELECT count(*) FROM unnest(xm0.f2) AS b(w) WHERE b.w = a.w)))))
   ),
   cnt AS (
     -- the size of each field's list, and of the list the caller asked for (p_field NULL = all three)

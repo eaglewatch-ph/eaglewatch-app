@@ -129,8 +129,11 @@ BEGIN
   SELECT coalesce(array_agg(id::text), '{}') INTO v_so_ok   FROM public.guard_soundoffs WHERE detachment_id = c_dst;
   SELECT coalesce(array_agg(id::text), '{}') INTO v_dtr_ok  FROM public.dtr_entries     WHERE detachment_id = c_dst;
   SELECT coalesce(array_agg(id::text), '{}') INTO v_idof_ok FROM public.idof_entries    WHERE detachment_id = c_dst;
+  -- A movement that also names src counts only through the backup (it may have arrived after the backup ran).
   SELECT coalesce(array_agg(id::text), '{}') INTO v_mov_ok  FROM public.guard_movement_reports
-   WHERE detachment_id = c_dst OR prior_detachment_id = c_dst OR borrowed_to_detachment_id = c_dst;
+   WHERE (detachment_id = c_dst OR prior_detachment_id = c_dst OR borrowed_to_detachment_id = c_dst)
+     AND detachment_id IS DISTINCT FROM c_src AND prior_detachment_id IS DISTINCT FROM c_src
+     AND borrowed_to_detachment_id IS DISTINCT FROM c_src;
   v_so_ok   := v_so_ok   || coalesce((SELECT array_agg(b.row_data->>'id') FROM public.detachment_merge_backup_20270216 b
                                        WHERE b.table_name = 'guard_soundoffs'), '{}');
   v_dtr_ok  := v_dtr_ok  || coalesce((SELECT array_agg(b.row_data->>'id') FROM public.detachment_merge_backup_20270216 b

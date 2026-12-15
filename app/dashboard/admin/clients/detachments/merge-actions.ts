@@ -8,6 +8,7 @@ import { requireSuperAdminAction } from '@/lib/admin-rbac/require'
 import { logAuditEvent, AUDIT_ACTIONS } from '@/lib/audit-log'
 import { withoutCascadeLedgers, type DeleteBlocker } from '@/lib/detachments/delete-guard'
 import { failedText } from '@/lib/ui/failure-text'
+import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -71,12 +72,11 @@ export async function mergeDetachment(input: { srcId: string; dstId: string; con
 
     const { error } = await admin.rpc('merge_detachment_as', { p_src: srcId, p_dst: dstId, p_actor: gate.userId })
     if (error) {
-      // merge_detachment raises its refusals in plain English with errcode P0001: user-facing by design, shown as is.
-      if (error.code === 'P0001' && error.message) return { ok: false, error: error.message }
       // The function is applied right after the owner's merge, so the code can be live a few minutes before it.
       if (error.code === 'PGRST202' || error.code === '42883') return { ok: false, error: MERGE_NOT_READY_TEXT }
-      console.error('[detachments] merge failed', { storeId: srcId, code: error.code })
-      return { ok: false, error: MERGE_FAILED_TEXT }
+      // merge_detachment raises its refusals in plain English with errcode P0001 (shown as is); anything else becomes the fixed text.
+      if (error.code !== 'P0001') console.error('[detachments] merge failed', { storeId: srcId, code: error.code })
+      return { ok: false, error: userFacingDbError(error, MERGE_FAILED_TEXT) }
     }
 
     // The merge has landed: an audit failure must not turn it into a "failed" answer.

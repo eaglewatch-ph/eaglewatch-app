@@ -4,9 +4,10 @@
 -- Run by `supabase test db`; everything rolls back, synthetic fixtures only (.invalid address, fixed UUIDs).
 -- Today = 2026-06-20. Detachment D holds four counted guards (a two-key set twice, a one-key set, a three-key set) and three
 -- guards that must NOT count (resigned, pending renewal, nothing expired); detachment E holds one guard (isolation).
+-- Section 6 (migration 20270223090000): expiring_guard_sets = guards whose DUE-WITHIN-30-DAYS documents are exactly that set.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(21);
+select plan(26);
 
 insert into auth.users (id, email, aud, role) values
   ('d0c20a00-0000-4000-b000-000000000001', 'pgtap-sel-admin@pgtap.invalid', 'authenticated', 'authenticated');
@@ -57,6 +58,48 @@ insert into public.employee_document_records (employee_id, document_type_id, exp
   (pg_temp.en(5), pg_temp.ty('nbi_clearance'), '2026-01-01', null),
   (pg_temp.en(6), pg_temp.ty('nbi_clearance'), '2026-01-01', 'd0c20a00-0000-4000-c000-000000000106'),
   (pg_temp.en(7), pg_temp.ty('nbi_clearance'), '2030-01-01', null);
+
+-- Section 6 fixtures (documents due 2026-06-20 .. 2026-07-20 are 'expiring'; none of them is expired, so sections 1-5 are unchanged).
+-- g9, g10: nothing expired in D, two documents due each (same set, so the set is counted twice); g11: an extra detachment F that
+-- has NO expired document (so it must return no row at all).
+insert into public.detachments (id, name, area, city, client_id, start_date) values
+  ('d0c20a00-0000-4000-8000-000000000d03', 'pgTAP SEL F', 'NCR', 'Pgtap City', 'd0c20a00-0000-4000-8000-0000000000d1', '2025-01-01');
+insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name, start_date)
+select pg_temp.en(g.n), 'guard', 'on_duty', g.det::uuid, 'pgtap', 'sel-g' || g.n, '2025-01-01'
+  from (values
+    (9,  'd0c20a00-0000-4000-8000-000000000d01'),
+    (10, 'd0c20a00-0000-4000-8000-000000000d01'),
+    (11, 'd0c20a00-0000-4000-8000-000000000d03')
+  ) g(n, det);
+
+-- The documents due soon that we expect to count (x_due.counts) and the ones that must not.
+create temp table x_due (guard int not null, doc text not null, due date not null, counts boolean not null) on commit drop;
+insert into x_due values
+  (1,  'chest_xray',         date '2026-07-05', true),    -- g1 also has expired docs: {chest_xray} is its expiring set
+  (2,  'medical_cert',       date '2026-06-20', true),    -- due today counts
+  (2,  'police_clearance',   date '2026-07-20', true),    -- day 30 counts: g2 = {medical_cert, police_clearance}
+  (3,  'barangay_clearance', date '2026-07-21', false),   -- day 31 is outside the window
+  (4,  'chest_xray',         date '2026-06-25', false),   -- pending renewal: excluded
+  (5,  'barangay_clearance', date '2026-06-25', false),   -- resigned guard
+  (9,  'barangay_clearance', date '2026-06-25', true),    -- g9, g10 = {barangay_clearance, chest_xray} each
+  (9,  'chest_xray',         date '2026-07-01', true),
+  (10, 'barangay_clearance', date '2026-06-26', true),
+  (10, 'chest_xray',         date '2026-07-02', true),
+  (7,  'lesc',               date '2026-07-10', true),    -- g7: licence date due soon, nothing pending: {lesc}
+  (6,  'lesc',               date '2026-07-01', false),   -- g6: licence due soon but a security_license renewal is pending
+  (8,  'drug_test',          date '2026-06-21', true),    -- g8 (detachment E)
+  (11, 'drug_test',          date '2026-06-22', true);    -- g11 (detachment F, nothing expired there)
+
+insert into public.doc201_renewal_submissions (id, employee_id, document_type_id, proposed_expiry, file_path, submitted_by) values
+  ('d0c20a00-0000-4000-c000-000000000104', pg_temp.en(4), pg_temp.ty('chest_xray'), '2032-01-01', 'pgtap-sel/stub-4', 'd0c20a00-0000-4000-b000-000000000001');
+insert into public.employee_document_records (employee_id, document_type_id, expiry_date, pending_renewal_id)
+select pg_temp.en(x.guard), pg_temp.ty(x.doc), x.due,
+       case when x.guard = 4 then 'd0c20a00-0000-4000-c000-000000000104'::uuid end
+  from x_due x where x.doc <> 'lesc';
+update public.employees e set license_expiry_date = x.due from x_due x where x.doc = 'lesc' and e.id = pg_temp.en(x.guard);
+-- g6's licence is under review: the pending marker is a security_license record (the existing nbi submission row is reused as the marker id)
+insert into public.employee_document_records (employee_id, document_type_id, expiry_date, pending_renewal_id) values
+  (pg_temp.en(6), pg_temp.ty('security_license'), '2026-07-01', 'd0c20a00-0000-4000-c000-000000000106');
 
 -- ---- 1. the existing columns keep their values -----------------------------------------------------------------------------
 select is((select expired_docs from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
@@ -139,6 +182,29 @@ select is(
   (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname = 'doc201_expired_by_detachment'),
   1, '5c. exactly one overload (the drop + create left no stale copy)');
+
+-- ---- 6. expiring_guard_sets -----------------------------------------------------------------------------------------------
+select is((select expiring_guard_sets from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d01'),
+  '{"chest_xray":1,"medical_cert,police_clearance":1,"barangay_clearance,chest_xray":2,"lesc":1}'::jsonb,
+  '6a. expiring_guard_sets: a guard with two documents due lands once, under the sorted two-key set; equal sets add up; due-today and day-30 count, day-31, pending-renewal, resigned and pending-licence do not');
+select is((select expiring_guard_sets from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d02'),
+  '{"drug_test":1}'::jsonb, '6b. another detachment has its own expiring sets (no bleed between detachments)');
+select is((select count(*)::int from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d03'), 0,
+  '6c. a detachment with documents due soon but none expired is still not returned (rows stay driven by expired documents)');
+create function pg_temp.derived_expiring(sel text[]) returns bigint language sql stable as $$
+  select coalesce(sum(j.value::bigint), 0)::bigint
+    from public.doc201_expired_by_detachment('2026-06-20') d cross join lateral jsonb_each_text(d.expiring_guard_sets) j
+   where d.detachment_id = 'd0c20a00-0000-4000-8000-000000000d01' and string_to_array(j.key, ',') && sel $$;
+create function pg_temp.direct_expiring(sel text[]) returns bigint language sql stable as $$
+  select count(distinct x.guard)::bigint from x_due x where x.counts and x.guard <= 10 and x.doc = any (sel) $$;
+select is((select count(*)::int from (values
+    ('{chest_xray}'::text[]), ('{barangay_clearance,chest_xray}'), ('{medical_cert,lesc}'), ('{police_clearance}'),
+    ('{lesc,chest_xray,barangay_clearance,medical_cert,police_clearance}'), ('{neuro_psych}')) s(sel)
+   where pg_temp.derived_expiring(s.sel) = pg_temp.direct_expiring(s.sel)), 6,
+  '6d. selection equivalence: the intersecting-set sum equals a direct distinct-guard count for six selections (three guards hold those documents, not the five a per-document sum would give)');
+set local role anon;
+select throws_ok($$ select * from public.doc201_expired_by_detachment('2026-06-20') $$, '42501', null, '6e. anon cannot call the function');
+reset role;
 
 select * from finish();
 rollback;

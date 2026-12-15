@@ -22,10 +22,11 @@
 --   May:  25 haircut inspections with the SAME submitted_at (paging / keyset ties)
 --   June: 2026-06-10 mix of timed (late starts) and NULL-time (unmanned, missing_end) attendance rows (keyset NULL arms)
 --   D5:   earliest-date fixture (soundoff 01-10 23:30Z, inspection 01-09 17:00Z)
+--   D8-D10 (November, outside every scope above): late-start-in-Manila-time proofs read straight from v_dtr_noncompliance_incidents
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(118);
+select plan(130);
 
 set local timezone = 'UTC';
 
@@ -46,11 +47,12 @@ update public.profiles set roles = array['admin', 'department_manager'], status 
 alter table public.clients disable trigger clients_uirs_required_since_guard;
 insert into public.clients (id, name, uirs_required) values ('a9c00004-0000-4000-8000-000000000001', 'pgTAP NC Client', true);
 alter table public.clients enable trigger clients_uirs_required_since_guard;
+insert into public.detachments (id, name, area, city, client_id, start_date, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end) values
+  ('a9c00003-0000-4000-8000-000000000001', 'pgTAP NC Alpha Store',      'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01', '08:00', '16:00', null, null),
+  ('a9c00003-0000-4000-8000-000000000002', 'pgTAP NC Beta 100% Store',  'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01', '09:00', '17:00', '20:00', '04:00'),
+  ('a9c00003-0000-4000-8000-000000000005', 'pgTAP NC Earliest Store',   'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01', null, null, '07:00', '19:00');
 insert into public.detachments (id, name, area, city, client_id, start_date) values
-  ('a9c00003-0000-4000-8000-000000000001', 'pgTAP NC Alpha Store',      'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01'),
-  ('a9c00003-0000-4000-8000-000000000002', 'pgTAP NC Beta 100% Store',  'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01'),
   ('a9c00003-0000-4000-8000-000000000003', 'pgTAP NC Gamma Store',      'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01'),
-  ('a9c00003-0000-4000-8000-000000000005', 'pgTAP NC Earliest Store',   'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01'),
   ('a9c00003-0000-4000-8000-000000000006', 'pgTAP NC Empty Store',      'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01');
 
 -- SA1 'Zeta, Sam' (user US1), SA2 'Alpha, Amy' (user US2); guards G1..G8, GW (warning only), GL (UIR-lacking only).
@@ -78,7 +80,9 @@ insert into public.detachment_supervisors (detachment_id, employee_id, position)
   ('a9c00003-0000-4000-8000-000000000001', 'a9c00002-0000-4000-8000-000000000002', 'Security Assistant');
 alter table public.detachment_supervisors enable trigger user;
 
--- Sound-offs (starts). 09:00Z DS is past the 08:30Z DS cut-off = a late start; GL's two are on time.
+-- Sound-offs (starts), judged in Manila time against the store's SAVED shift start (grace 15 min). D1 saves DS 08:00: its 09:00Z / 09:30Z /
+-- 10:00Z starts (17:00-18:00 PHT) are late. D2 saves DS 09:00 and NS 20:00: GL's 01:00Z DS (09:00 PHT) and 12:00Z NS (20:00 PHT) are on time.
+-- D5 saves NS 07:00: the 23:30Z NS start (07:30 PHT on the NEXT Manila date) is 30 minutes late (cross-midnight date proof).
 alter table public.guard_soundoffs disable trigger user;
 insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
   ('a9c00005-0000-4000-8000-000000000001', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000001', 'DS', 'start', '2026-03-10 09:00+00'),
@@ -89,6 +93,30 @@ insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, s
   ('a9c00005-0000-4000-8000-000000000006', 'a9c00002-0000-4000-8000-000000000014', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000001', 'DS', 'start', '2026-06-10 10:00+00'),
   ('a9c00005-0000-4000-8000-000000000007', 'a9c00002-0000-4000-8000-000000000015', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000001', 'DS', 'start', '2026-06-10 09:00+00'),
   ('a9c00005-0000-4000-8000-000000000008', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000005', 'NS', 'start', '2026-01-10 23:30+00');
+alter table public.guard_soundoffs enable trigger user;
+
+-- Manila-time late-start fixtures (November, stores D8-D12 sit outside every scope above; they are read straight from the incidents view).
+--   D8  saved DS 09:00        D9  saved DS 07:30, NO NS window     D10 saved NS 18:00      D11 saved NS 00:00
+--   D12 DS start saved WITHOUT its end (not a saved window) and no NS window at all
+insert into public.detachments (id, name, area, city, client_id, start_date, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end) values
+  ('a9c00003-0000-4000-8000-000000000008', 'pgTAP NC Late D8',  'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01', '09:00', '17:00', null,    null),
+  ('a9c00003-0000-4000-8000-000000000009', 'pgTAP NC Late D9',  'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01', '07:30', '15:30', null,    null),
+  ('a9c00003-0000-4000-8000-00000000000a', 'pgTAP NC Late D10', 'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01', null,    null,    '18:00', '06:00'),
+  ('a9c00003-0000-4000-8000-00000000000b', 'pgTAP NC Late D11', 'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01', null,    null,    '00:00', '08:00'),
+  ('a9c00003-0000-4000-8000-00000000000c', 'pgTAP NC Late D12', 'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01', '09:00', null,    null,    null);
+alter table public.guard_soundoffs disable trigger user;
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
+  ('a9c00005-0000-4000-8000-0000000000a1', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000008', 'DS', 'start', '2026-11-02 01:15+00'),
+  ('a9c00005-0000-4000-8000-0000000000a2', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000008', 'DS', 'start', '2026-11-03 01:16+00'),
+  ('a9c00005-0000-4000-8000-0000000000a3', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000008', 'DS', 'start', '2026-11-04 01:15:59+00'),
+  ('a9c00005-0000-4000-8000-0000000000b1', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000009', 'DS', 'start', '2026-11-05 23:30+00'),
+  ('a9c00005-0000-4000-8000-0000000000b2', 'a9c00002-0000-4000-8000-000000000012', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000009', 'DS', 'start', '2026-11-05 23:50+00'),
+  ('a9c00005-0000-4000-8000-0000000000b3', 'a9c00002-0000-4000-8000-000000000013', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000009', 'DS', 'start', '2026-11-07 02:00+00'),
+  ('a9c00005-0000-4000-8000-0000000000b4', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000009', 'NS', 'start', '2026-11-06 12:00+00'),
+  ('a9c00005-0000-4000-8000-0000000000c1', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000a', 'NS', 'start', '2026-11-09 16:40+00'),
+  ('a9c00005-0000-4000-8000-0000000000d1', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000b', 'NS', 'start', '2026-11-10 15:55+00'),
+  ('a9c00005-0000-4000-8000-0000000000e1', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000c', 'DS', 'start', '2026-11-11 04:00+00'),
+  ('a9c00005-0000-4000-8000-0000000000e2', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000c', 'NS', 'start', '2026-11-12 12:00+00');
 alter table public.guard_soundoffs enable trigger user;
 
 -- DTR cells: G7 seven present days (seven_day on 03-07); G8 two day-offs (two_off on 03-11); GW five present days (a duty warning
@@ -245,6 +273,32 @@ select is((select a.attname::text from pg_attribute a where a.attrelid = 'public
           'source_id', 'source_id is the LAST column of v_dtr_noncompliance_incidents');
 select is((select count(*)::int from public.v_dtr_noncompliance_incidents where source_id is null), 0,
           'every incident branch carries a real source_id');
+
+-- ===== late_start is judged in Manila time against the store's SAVED shift start (grace 15 minutes) ========================
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id in ('a9c00005-0000-4000-8000-0000000000a1')), 0,
+          'late_start: a Start exactly 15 minutes after the saved start (09:15 PHT, saved 09:00) is NOT late');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id in ('a9c00005-0000-4000-8000-0000000000a2')), 1,
+          'late_start: a Start 16 minutes after the saved start (09:16 PHT) IS late');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id in ('a9c00005-0000-4000-8000-0000000000a3')), 0,
+          'late_start: whole minutes - 09:15:59 PHT is still 15 minutes, not late');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id in ('a9c00005-0000-4000-8000-0000000000b1')), 0,
+          'late_start: a 07:30 PHT Start (23:30 UTC the day before) at a store saving 07:30 is not late (the UTC clock flagged it)');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id in ('a9c00005-0000-4000-8000-0000000000b2')), 1,
+          'late_start: a 07:50 PHT Start at a store saving 07:30 is late');
+select is((select incident_date from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id = 'a9c00005-0000-4000-8000-0000000000b2'), '2026-11-06'::date,
+          'late_start: incident_date is the Manila date (23:50 UTC on 11-05 = 07:50 PHT on 11-06), not the UTC date');
+select is((select incident_at from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id = 'a9c00005-0000-4000-8000-0000000000b2'), '2026-11-05 23:50+00'::timestamptz,
+          'late_start: incident_at stays the sound-off instant');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id in ('a9c00005-0000-4000-8000-0000000000b3')), 1,
+          'late_start: a 10:00 PHT Start at a store saving 07:30 IS late (the UTC clock missed it)');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id in ('a9c00005-0000-4000-8000-0000000000b4', 'a9c00005-0000-4000-8000-0000000000e2')), 0,
+          'late_start: no saved NS window (none, or D12) -> no late_start row, whatever the time');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id in ('a9c00005-0000-4000-8000-0000000000e1')), 0,
+          'late_start: a DS start saved WITHOUT its end is not a saved window -> no late_start row');
+select is((select incident_date from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id = 'a9c00005-0000-4000-8000-0000000000c1'), '2026-11-10'::date,
+          'late_start: NS saved 18:00, Start 00:40 PHT next day -> late (midnight wrap), dated the Manila date');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id in ('a9c00005-0000-4000-8000-0000000000d1')), 0,
+          'late_start: saved start 00:00, Start 23:55 PHT is 5 minutes EARLY across midnight, not late');
 select ok(not has_function_privilege('anon', 'public.non_compliance_view(uuid[], date, date, text, uuid, text, jsonb)', 'execute')
           and not has_function_privilege('anon', 'public.non_compliance_rows(uuid[], date, date, text, uuid)', 'execute')
           and not has_function_privilege('anon', 'public.non_compliance_actions(text[], uuid[])', 'execute')

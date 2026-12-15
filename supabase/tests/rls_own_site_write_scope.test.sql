@@ -15,7 +15,7 @@
 -- non_compliance_view.test.sql); every key / guard / date used below is read back from non_compliance_rows / non_compliance_view, never typed.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(253);
+select plan(300);
 
 set local timezone = 'UTC';
 
@@ -708,6 +708,142 @@ select is((select count(*)::int from pg_trigger where tgrelid = 'public.guard_so
 select is((select count(*)::int from pg_policies where schemaname = 'public' and tablename = 'guard_soundoffs' and cmd in ('UPDATE', 'DELETE', 'ALL')), 0, 'R1-B1: guard_soundoffs has NO session UPDATE / DELETE policy (migration 20261223100100): the locked RPCs are the only writers');
 select ok((select count(*) filter (where cmd = 'SELECT') >= 1 and count(*) filter (where cmd = 'INSERT') >= 1 from pg_policies where schemaname = 'public' and tablename = 'guard_soundoffs'),
           'R1-B1 allow: the SELECT and INSERT policies stay (reads and own / staff filing are untouched; the service-role writers are covered by the service-role assertions above)');
+
+-- ==== 7th-Day Duty legacy closure (migration 20270221100300_seven_day_duty_legacy_closure.sql) ============================================
+-- What each assertion catches (the production failure):
+--   never activated   the closure bites before the feature is switched on (the SA loses today's justification path with nothing to replace it)
+--   active            an SA (who also holds supervisor), a DC or an admin keeps approving / justifying a post-floor 7th-day row through the old path, so the same day is decided twice
+--   forged hint       a caller-sent client kind steering which client the database thinks a row belongs to (closing too much for another client, or too little for the two)
+--   floor crossing    a streak that crosses the floor is judged as a whole (pre-floor days wrongly closed, or post-floor days left open)
+--   for_discipline / late_start   the closure swallowing actions and kinds the plan leaves alone
+--   paused / resumed  a pause reopening self-approval (the plan's four-state case: never activated -> active -> paused -> resumed)
+-- Fixtures: guard 61 at A (client C1, renamed 'McDonalds' here) on duty 2026-04-01..04-09, so the seven_day rows 04-07 / 04-08 / 04-09 cross a floor of 2026-04-08; guard 62 at D (client C2,
+-- not one of the two clients) on duty 2026-04-10..04-16. No seven_day_duties row exists anywhere: the closure reads only the control row and the stored detachment.
+create function pg_temp.rdah(p_key text, p_det uuid, p_date date, p_guard uuid, p_hint text, p_type text default 'reason', p_reason text default 'because')
+returns text language plpgsql as $$
+begin perform public.record_deviation_action(p_key, p_det, p_date, p_guard, p_hint, p_type, p_reason); return 'ok';
+exception when others then return sqlstate; end $$;
+-- the seven_day row of guard n on a day (typed key: the reader's own key shape seven_day:<guard>:<date>); hint = the client kind the caller claims
+create function pg_temp.sd(p_det int, p_guard int, p_day text, p_type text default 'reason', p_hint text default 'mcdonalds') returns text language sql as $$
+  select pg_temp.rdah('seven_day:' || pg_temp.e(p_guard) || ':' || p_day, pg_temp.d(p_det), p_day::date, pg_temp.e(p_guard), p_hint, p_type, case when p_type = 'for_discipline' then null else 'because' end) $$;
+create function pg_temp.wn(p_type text default 'reason') returns text language sql as $$
+  select pg_temp.rdah(pg_temp.evk(1, 'warning:duty:' || pg_temp.e(25) || '%'), pg_temp.d(1), pg_temp.evd(1, 'warning:duty:' || pg_temp.e(25) || '%'), pg_temp.e(25), 'mcdonalds', p_type,
+                      case when p_type = 'for_discipline' then null else 'because' end) $$;
+grant execute on function pg_temp.rdah(text, uuid, date, uuid, text, text, text), pg_temp.sd(int, int, text, text, text), pg_temp.wn(text) to public;
+
+insert into public.employees (id, employee_type, full_name, guard_code) values (pg_temp.e(61), 'guard', 'OSW Guard 61', 'OSW-61'), (pg_temp.e(62), 'guard', 'OSW Guard 62', 'OSW-62');
+set local session_replication_role = replica;
+insert into public.dtr_entries (guard_id, work_date, status, detachment_id, shift, time_in, time_out)
+select pg_temp.e(61), d::date, 'present', pg_temp.d(1), 'DS', d + time '00:00', d + time '09:00' from generate_series('2026-04-01'::date, '2026-04-09'::date, interval '1 day') d;
+insert into public.dtr_entries (guard_id, work_date, status, detachment_id, shift, time_in, time_out)
+select pg_temp.e(62), d::date, 'present', pg_temp.d(3), 'DS', d + time '00:00', d + time '09:00' from generate_series('2026-04-10'::date, '2026-04-16'::date, interval '1 day') d;
+set local session_replication_role = origin;
+refresh materialized view public.v_dtr_consecutive_streaks;
+update public.clients set name = 'McDonalds' where id = '26300000-0000-4000-8000-0000000c0001';
+set local role authenticated;
+select pg_temp.act(6);
+insert into pg_temp.ev (row_key, guard_id, detachment_id, row_date, category, kind, row_uid)
+select r.row_key, r.guard_id, r.detachment_id, r.row_date, r.category, r.kind, r.row_uid
+  from public.non_compliance_rows(array[pg_temp.d(1), pg_temp.d(3)], '2026-04-01', '2026-04-30', 'mcdonalds') r where r.kind = 'seven_day';
+reset role;
+select is((select string_agg(row_date::text, ',' order by row_date) from pg_temp.ev where kind = 'seven_day' and guard_id = pg_temp.e(61)), '2026-04-07,2026-04-08,2026-04-09',
+          'closure fixture: the 9-day streak of guard 61 gives one seven_day row per day from day 7');
+select is((select string_agg(row_date::text, ',' order by row_date) from pg_temp.ev where kind = 'seven_day' and guard_id = pg_temp.e(62)), '2026-04-16', 'closure fixture: the 7-day streak of guard 62 at D gives one row');
+select is((select count(*)::int from public.seven_day_duties), 0, 'closure fixture: no seven_day_duties row exists (the closure never needs one)');
+select is((select active::text || '/' || coalesce(floor::text, '-') || '/' || paused::text from public.seven_day_status()), 'false/-/false', 'closure fixture: the feature starts never activated');
+
+-- never activated: unchanged (the same calls are refused below once active)
+set local role authenticated;
+select pg_temp.act(2);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), 'ok', 'never activated: SA of A approves a seven_day row (today''s behaviour, unchanged)');
+select is(pg_temp.sd(1, 61, '2026-04-09', 'reason'),   'ok', 'never activated: SA of A justifies a seven_day row (unchanged)');
+reset role;
+
+-- activate with a floor in the middle of guard 61's streak (a DEFINER-free superuser write, as the activation function would do)
+update public.seven_day_control set activated_at = now(), floor = '2026-04-08' where id;
+select is((select active::text || '/' || floor::text || '/' || paused::text from public.seven_day_status()), 'true/2026-04-08/false', 'closure fixture: activated with floor 2026-04-08');
+
+set local role authenticated;
+-- the legacy approvers of a post-floor row
+select pg_temp.act(2);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'active: SA of A (sa + supervisor) approving a post-floor seven_day row -> 42501');
+select is(pg_temp.sd(1, 61, '2026-04-08', 'reason'),   '42501', 'active: SA of A justifying a post-floor seven_day row -> 42501');
+select pg_temp.act(1);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'active: DC of A (supervisor) approving a post-floor seven_day row -> 42501');
+select pg_temp.act(6);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'active: admin approving a post-floor seven_day row -> 42501 (the closure is not a role rule)');
+select is(pg_temp.sd(1, 61, '2026-04-09', 'reason'),   '42501', 'active: admin justifying a post-floor seven_day row -> 42501');
+-- a forged client hint
+select pg_temp.act(2);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved', 'planet-sports'), '42501', 'forged hint planet-sports for a McDonalds row: still refused');
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved', null),            '42501', 'forged hint null: still refused');
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved', 'not-a-client'),  '42501', 'forged hint of an unknown client: still refused');
+select pg_temp.act(6);
+select is(pg_temp.sd(3, 62, '2026-04-16', 'approved', 'mcdonalds'), 'ok', 'a post-floor row at a client that is neither McDonalds nor Planet Sports stays open, whatever hint the caller sends');
+select is(pg_temp.sd(3, 62, '2026-04-16', 'reason', 'planet-sports'), 'ok', '... and so does a justification with a Planet Sports hint (the database decides the client)');
+-- pre-floor and the streak that crosses the floor: each day by its own work date
+select pg_temp.act(2);
+select is(pg_temp.sd(1, 61, '2026-04-07', 'approved'), 'ok',    'floor-crossing streak: the pre-floor day (04-07) can still be approved');
+select is(pg_temp.sd(1, 61, '2026-04-07', 'reason'),   'ok',    'floor-crossing streak: the pre-floor day can still be justified');
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'floor-crossing streak: the day ON the floor (04-08) is refused');
+select is(pg_temp.sd(1, 61, '2026-04-09', 'approved'), '42501', 'floor-crossing streak: the post-floor day (04-09) is refused');
+select is(pg_temp.sd(1, 24, '2026-03-07', 'approved'), 'ok',    'pre-floor: an older seven_day row (03-07) works');
+-- actions and kinds that stay open
+select is(pg_temp.sd(1, 61, '2026-04-08', 'for_discipline'), 'ok', 'active: for_discipline on a post-floor seven_day row still works');
+select pg_temp.act(6);
+select is(pg_temp.sd(1, 61, '2026-04-09', 'for_discipline'), 'ok', 'active: admin for_discipline on a post-floor seven_day row still works');
+select pg_temp.act(2);
+select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'), 'ok', 'active: late_start approved still works');
+select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%'),             'ok', 'active: late_start reason still works');
+select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'for_discipline', null), 'ok', 'active: late_start for_discipline still works');
+select is(pg_temp.try(1, 'two_off:%', 'approved'), 'ok', 'active: another attendance kind (two_off) approved still works');
+-- warning:duty keys are closed for every action
+select is(pg_temp.wn('reason'),         '42501', 'active: a duty warning cannot be justified through the old path');
+select is(pg_temp.wn('approved'),       '42501', 'active: a duty warning cannot be approved through the old path');
+select is(pg_temp.wn('for_discipline'), '42501', 'active: every warning:duty key is refused, for_discipline too');
+select pg_temp.act(6);
+select is(pg_temp.wn('approved'),       '42501', 'active: admin approving a duty warning -> 42501');
+-- the closure comes after the existing gates: a caller who could not act anyway still gets the same code, a missing row is still P0002
+select pg_temp.act(9);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'reason'), '42501', 'active: a plain guard is refused as before');
+select pg_temp.act(2);
+select is(pg_temp.rdah('seven_day:' || pg_temp.e(61) || ':2026-04-20', pg_temp.d(1), '2026-04-20', pg_temp.e(61), 'mcdonalds', 'approved', 'because'), 'P0002', 'active: a seven_day row that does not exist is still P0002 (identity before the closure)');
+reset role;
+
+-- the refusals wrote nothing; only the two pre-activation rows and the allowed ones exist
+select is((select count(*)::int from public.deviation_actions where deviation_key in ('seven_day:' || pg_temp.e(61) || ':2026-04-08', 'seven_day:' || pg_temp.e(61) || ':2026-04-09')
+                                                                    and action_type in ('approved', 'reason')), 2,
+          'only the two pre-activation approvals / reasons exist for the post-floor days: every refused call wrote nothing');
+select is((select count(*)::int from public.deviation_actions where deviation_key like 'warning:duty:%' and deviation_category = 'warning' and guard_id is not null), 4,
+          'no warning:duty action was written after activation (still the 4 rows of the pre-activation calls)');
+
+-- paused: the closure stays (only activated_at is read)
+update public.seven_day_control set reconcile_paused = true where id;
+select is((select active::text || '/' || paused::text from public.seven_day_status()), 'true/true', 'closure fixture: reconcile paused');
+set local role authenticated;
+select pg_temp.act(2);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'paused: SA approving a post-floor seven_day row is STILL refused (a pause never reopens the legacy path)');
+select is(pg_temp.sd(1, 61, '2026-04-09', 'reason'),   '42501', 'paused: justifying a post-floor row is still refused');
+select is(pg_temp.wn('reason'),                         '42501', 'paused: a duty warning is still refused');
+select is(pg_temp.sd(1, 61, '2026-04-07', 'approved'), 'ok',    'paused: the pre-floor day is still open');
+reset role;
+-- resumed
+update public.seven_day_control set reconcile_paused = false where id;
+set local role authenticated;
+select pg_temp.act(2);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'resumed: SA approving a post-floor seven_day row is still refused');
+select is(pg_temp.wn('approved'),                       '42501', 'resumed: a duty warning is still refused');
+select is(pg_temp.sd(1, 61, '2026-04-07', 'reason'),   'ok',    'resumed: the pre-floor day is still open');
+reset role;
+
+-- the function keeps its signature, SET and grants (h28 / h33): replaced in place, not recreated
+select is((select p.prosecdef::text || '/' || p.provolatile::text || '/' || array_to_string(p.proconfig, ',') from pg_proc p where p.oid = 'public.record_deviation_action(text, uuid, date, uuid, text, text, text)'::regprocedure),
+          'true/v/search_path=""', 'record_deviation_action after the closure: SECURITY DEFINER, VOLATILE, search_path still pinned empty');
+select is((select coalesce(string_agg(r.rolname, ',' order by r.rolname), '') from pg_proc p, aclexplode(p.proacl) a join pg_roles r on r.oid = a.grantee
+            where p.oid = 'public.record_deviation_action(text, uuid, date, uuid, text, text, text)'::regprocedure and a.privilege_type = 'EXECUTE' and a.grantee <> p.proowner),
+          'authenticated,service_role', 'record_deviation_action after the closure: EXECUTE for exactly authenticated + service_role besides the owner (no PUBLIC, no anon)');
+select is((select count(*)::int from pg_proc p, aclexplode(p.proacl) a where p.oid = 'public.record_deviation_action(text, uuid, date, uuid, text, text, text)'::regprocedure and a.grantee = 0),
+          0, 'record_deviation_action after the closure: no PUBLIC grant');
 
 select * from finish();
 rollback;

@@ -8,8 +8,9 @@ import { isLocalSupabaseUrl } from './local-url.mjs'
 //   ADMIN 2  a DIFFERENT throwaway admin who approves it
 //   guard    a throwaway guard with ONE pending 7th-day duty yesterday (a day-7 row, as reconcile would create it)
 // The 7th-day tables are append-only (their guard triggers refuse deletes), so nothing is purged: every run re-uses the same fixed ids and
-// RESETS the duty row to "pending SA" (the earlier submissions and decisions stay as history, which the tab handles). The write functions do
-// not need the feature to be activated, so no control row is touched.
+// RESETS the duty row to "pending SA" (the earlier submissions and decisions stay as history, which the tab handles). The write functions refuse
+// unless the feature is activated, and the activation migration is a no-op off Production, so the seed switches the feature on itself once
+// (service_role holds UPDATE on the control row; activation is durable and immutable, so a run that finds it already on leaves it alone).
 function db(): SupabaseClient {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ''
   if (!isLocalSupabaseUrl(url)) throw new Error(`seven-day e2e refuses non-local Supabase: ${url}`)
@@ -54,6 +55,8 @@ export async function seedSevenDay() {
 
   const workDate = addDaysPHT(todayPHT(), -1)
   const streakStart = addDaysPHT(workDate, -6)
+  const ctl = await s.from('seven_day_control').update({ activated_at: new Date().toISOString(), floor: streakStart }).eq('id', true).is('activated_at', null)
+  if (ctl.error) throw new Error(`activate: ${ctl.error.message}`)
   const duty = await s.from('seven_day_duties').upsert({
     guard_id: GUARD_ID, work_date: workDate, detachment_id: detachmentId, client_kind: 'mcdonalds', shift: 'DS', streak_start: streakStart, streak_bounded: true,
     day_number: 7, status: 'pending_sa', pending_since: new Date().toISOString(), current_submission_id: null, current_decision_id: null, version: 1, missing_since: null,

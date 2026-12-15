@@ -10,7 +10,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: () => {
       // One builder per query. The light index reads by keyset (.or cursor + .limit), the heavy read by .in chunks paged with .range, and the
-      // no-search page by .range with an exact count (like the real API: a range past the end is a 416 / PGRST103, no rows and no count).
+      // no-search page by .range with an exact count (like the real API: an offset strictly past the row count is a 416 / PGRST103, no rows and no count; an offset equal to it is a 200 with no rows and the count).
       const st: { ids: string[] | null; cursor: { at: string; id: string } | null; eq: Array<[string, unknown]>; count: boolean; cols: string } = { ids: null, cursor: null, eq: [], count: false, cols: '' }
       const q: Record<string, unknown> = {}
       for (const m of ['not', 'order']) q[m] = () => q
@@ -34,7 +34,7 @@ vi.mock('@/lib/supabase/server', () => ({
           const c = st.cursor
           if (c) rows = rows.filter((r) => r.closed_at < c.at || (r.closed_at === c.at && r.id < c.id))
         }
-        if (st.count && from > 0 && from >= rows.length) {
+        if (st.count && from > 0 && from > rows.length) {
           return Promise.resolve({ data: null, count: null, status: 416, error: { code: 'PGRST103', message: 'Requested range not satisfiable' } })
         }
         return Promise.resolve({ ...caseRead.result, data: rows.slice(from, Math.min(to + 1, from + 1000)), ...(st.count ? { count: rows.length } : {}) })
@@ -177,5 +177,13 @@ describe('AWOL Resolved page reads', () => {
     expect(html).toContain('data-total="60"')
     expect(html).toContain('data-rows="10"')
     expect(html).toContain('data-names="Guard 50|')
+  })
+
+  it('without a search, a page whose offset equals the total (an empty 200, not a 416) still shows the last page', async () => {
+    // Catches: ?page=2 with exactly 50 cases at 50 per page answering 200 with [] and count 50: the list said "No resolved AWOL cases." with no pager.
+    caseRead.result = { data: Array.from({ length: 50 }, (_, i) => closedCase(i)), error: null, status: 200 }
+    const html = await render({ page: '2', pageSize: '50' })
+    expect(html).toContain('data-total="50"')
+    expect(html).toContain('data-rows="50"')
   })
 })

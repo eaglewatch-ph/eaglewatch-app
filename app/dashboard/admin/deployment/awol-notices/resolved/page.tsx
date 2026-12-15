@@ -77,10 +77,14 @@ export default async function ResolvedNoticesPage({
       let res = await readRange(requestedPage)
       page = requestedPage
       if (res.error?.code === PAGE_OUT_OF_RANGE) {
-        // A page past the end answers 416 with no count: take the total from the first row, then read the last page (the index path clamps the same way).
+        // An offset past the last row answers 416 with no count: take the total from the first row, then read the last page (the index path clamps the same way).
         const first = await closedCases('id', { count: 'exact' }).order('closed_at', { ascending: false }).order('id', { ascending: false }).range(0, 0)
         if (first.error || first.status === 0 || typeof first.count !== 'number') throw first.error ?? new Error('awol resolved count read never reached the server')
         page = Math.max(1, Math.ceil(first.count / pageSize))
+        res = await readRange(page)
+      } else if (!res.error && res.status !== 0 && Array.isArray(res.data) && res.data.length === 0 && typeof res.count === 'number' && res.count > 0 && page > 1) {
+        // An offset exactly equal to the count is NOT a 416: it answers 200 with no rows and the count. Clamp to the last page the count allows, as above.
+        page = Math.max(1, Math.ceil(res.count / pageSize))
         res = await readRange(page)
       }
       if (res.error) throw res.error

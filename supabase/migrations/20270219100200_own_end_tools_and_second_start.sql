@@ -11,12 +11,14 @@
 --      or a Start whose first later live Start / End instant (ignoring the listed rows) is an End (the trash RPC's start_has_end rule). SECURITY INVOKER, service_role only.
 --   2. The four writers call it under the guard lock the moment before they write: delete_duplicate_copy answers 'own_record_locked'; keep_earliest_delete_rest answers {status:'own_record_locked'}, nothing deleted;
 --      restore_guard_soundoff_locked answers {status:'own_record_locked'}; delete_quick_repeats SKIPS a blocked group (never returned, so the app counts it as skipped; it is a bulk call, not a refusal). Applies to every role, super admin included.
---   3. guard_soundoffs_filing_time: an admin-tier session that files a back-fill (filed_on_behalf or an edit_reason_code) Start / End on a record it owns is refused 42501 soundoff_self_backfill_refused (the non-admin rule of #3224,
---      now for everyone). An admin's own plain filing (no marker, own time) is unchanged.
+--   3. guard_soundoffs_filing_time: an admin-tier session that files a Start / End on a record it owns is no longer exempt: a back-fill marker (filed_on_behalf or an edit_reason_code) is refused 42501
+--      soundoff_self_backfill_refused, and a row with no marker meets the 60-second filing-time window like a guard's own filing (the non-admin rule of #3224, now for everyone). An admin's own plain filing at now() is unchanged.
 --   4. #3554: guard_soundoffs_open_start_check calls public.guard_soundoffs_replace_day(new) at the end of the own-Start branch. When a live End of the guard already has the Start's work date (soundoff_work_date):
 --        - exactly one, the guard's own (not filed_on_behalf), still inside the 30-minute own window (clock_timestamp() < submitted_at + interval '30 minutes', the literal PR #176 hard-codes in the edit RPC; there is no SQL helper
---          to reuse) and with no report of any status linked: without request header x-ew-replace-day = that End's id the Start is refused EWS04 end_replace_day_confirm (detail = the End id); with it, the End and the
---          Start it closed are soft-deleted (Trash, audit-logged soundoff.soft_delete) in the same transaction, so the day's DTR cell is rebuilt from the new Start only. Nothing else is deleted.
+--          to reuse) and with no report of any status linked: without request header x-ew-replace-day = 'end-id[,start-id]' (the End and the Start it closes, as the app showed them) the Start is refused EWS04
+--          end_replace_day_confirm (detail = that token); with it, the End and the Start it closed are soft-deleted (Trash, audit-logged soundoff.soft_delete) in the same transaction, so the day's DTR cell is rebuilt from
+--          the new Start only. Nothing else is deleted: the rebuild reaches every work date within 2 days of either row, and a confirmed cell or one in a closed payroll period there refuses the Start with day_already_ended
+--          (as the Trash RPC refuses it); when another own Start is still open after the erase the whole thing is undone and refused day_already_ended.
 --        - anything else (window over, a report linked, a staff-filed End, more than one End): EWS04 day_already_ended.
 --      Fixed messages; the app maps each to fixed copy. A Start on another work date, a staff-filed Start and the service role are not judged.
 --
@@ -100,6 +102,8 @@ declare
   v_ends uuid[];
   v_e    public.guard_soundoffs;
   v_s    uuid;
+  v_s_at timestamptz;
+  v_tok  text;
   v_ids  uuid[];
   v_hdr  text;
   v_rd   text;
@@ -120,30 +124,55 @@ begin
        and clock_timestamp() < v_e.submitted_at + interval '30 minutes'
        and not exists (select 1 from public.duty_extensions x where x.soundoff_id = v_e.id)
        and not exists (select 1 from public.undertime_reports u where u.soundoff_id = v_e.id) then
-      -- the confirmation the guard gave: the End the app showed (jsonb, read as the other header checks do; anything undecodable reads as "not sent")
+      -- the Start this End closes (the rule of soundoff_work_date): the latest live Start before it with no live End between
+      select s.id, s.submitted_at into v_s, v_s_at
+        from public.guard_soundoffs s
+       where s.guard_id = v_e.guard_id and s.type = 'start' and s.deleted_at is null and s.submitted_at < v_e.submitted_at
+         and not exists (select 1 from public.guard_soundoffs x
+                          where x.guard_id = v_e.guard_id and x.type = 'end' and x.deleted_at is null
+                            and x.submitted_at > s.submitted_at and x.submitted_at < v_e.submitted_at)
+       order by s.submitted_at desc, s.id desc
+       limit 1;
+      v_ids := array_remove(array[v_e.id, v_s], null);
+      -- R1-B1: the soft delete fires the neighbourhood rebuild (rederive_dtr_neighborhood: every work date of a live Start / End within 2 days of either row), which deletes and recreates each
+      -- soundoff-derived cell without looking at its confirmation (the confirmation audit rows go with the cell). A cell there that is confirmed, or sits in a closed payroll period, is not rewritten by
+      -- this path: refused (the trash RPC refuses the same two cases).
+      if exists (
+        select 1 from public.dtr_entries d
+         where d.guard_id = p_new.guard_id
+           and d.work_date in (
+                 select public.soundoff_work_date(g.guard_id, g.type, g.submitted_at)
+                   from public.guard_soundoffs g
+                  where g.guard_id = p_new.guard_id and g.type in ('start', 'end') and g.deleted_at is null
+                    and (g.submitted_at between v_e.submitted_at - interval '2 days' and v_e.submitted_at + interval '2 days'
+                         or g.submitted_at between v_s_at - interval '2 days' and v_s_at + interval '2 days'))
+           and (d.confirmed_at is not null or d.confirmed_by is not null
+                or exists (select 1 from public.detachments dt
+                             join public.payroll_periods pp on pp.batch_id = dt.batch_id
+                            where dt.id = d.detachment_id and pp.status = 'closed' and d.work_date between pp.start_date and pp.end_date))
+      ) then
+        raise exception using errcode = 'EWS04', message = 'day_already_ended';
+      end if;
+      -- the confirmation the guard gave: the End AND the Start the app showed, 'end-id[,start-id]' (jsonb, read as the other header checks do; anything undecodable reads as "not sent").
+      -- R1-B2: a Start that appeared or changed after the dialog opened is a different erase, so the token no longer matches and the dialog is asked again.
+      v_tok := v_e.id::text || coalesce(',' || v_s::text, '');
       v_hdr := nullif(current_setting('request.headers', true), '');
       if v_hdr is not null and pg_input_is_valid(v_hdr, 'jsonb') then
         v_rd := v_hdr::jsonb ->> 'x-ew-replace-day';
       end if;
-      if v_rd is null or lower(btrim(v_rd)) is distinct from v_e.id::text then
-        raise exception using errcode = 'EWS04', message = 'end_replace_day_confirm', detail = v_e.id::text;
+      if v_rd is null or lower(btrim(v_rd)) is distinct from v_tok then
+        raise exception using errcode = 'EWS04', message = 'end_replace_day_confirm', detail = v_tok;
       end if;
       begin
-        -- the Start this End closes (the rule of soundoff_work_date): the latest live Start before it with no live End between
-        select s.id into v_s
-          from public.guard_soundoffs s
-         where s.guard_id = v_e.guard_id and s.type = 'start' and s.deleted_at is null and s.submitted_at < v_e.submitted_at
-           and not exists (select 1 from public.guard_soundoffs x
-                            where x.guard_id = v_e.guard_id and x.type = 'end' and x.deleted_at is null
-                              and x.submitted_at > s.submitted_at and x.submitted_at < v_e.submitted_at)
-         order by s.submitted_at desc, s.id desc
-         limit 1;
-        v_ids := array_remove(array[v_e.id, v_s], null);
         -- the existing re-derive triggers rebuild the day's DTR cell inside this transaction
         update public.guard_soundoffs s set deleted_at = now(), deleted_by = auth.uid() where s.id = any (v_ids) and s.deleted_at is null;
         insert into public.audit_log (actor_id, actor_email, actor_role, action, resource_type, resource_id, ip, user_agent, metadata)
         values (auth.uid(), (select lower(pr.email) from public.profiles pr where pr.id = auth.uid()), 'guard', 'soundoff.soft_delete', 'guard_soundoffs', v_e.id::text, null, null,
                 jsonb_build_object('count', cardinality(v_ids), 'ids', to_jsonb(v_ids), 'guard_id', p_new.guard_id, 'detachment_id', v_e.detachment_id, 'reason', 'second_start_same_day'));
+        -- R1-B2: the open-Start rule is re-judged AFTER the erase (the caller's check ran before it): when another own Start is still open, the new Start would be a second open one; the sub-transaction undoes the erase
+        if exists (select 1 from public.guard_soundoffs__own_open_start(p_new.guard_id, least(now(), p_new.submitted_at))) then
+          raise exception 'another own Start is still open';
+        end if;
       exception
         when query_canceled or lock_not_available or deadlock_detected then
           raise;   -- busy: the app retries the whole Start
@@ -198,12 +227,13 @@ declare
     $n$continue when public.soundoff_own_end_blocked(p_actor, k.guard_id, array(select r.id from public.guard_soundoffs r
          where r.id = any (v_locked) and r.id = any (p_delete_ids) and r.id <> v_keep and r.deleted_at is null));
     return query$n$ || chr(10) || $n$      with u as ($n$ || chr(10) || $n$        update public.guard_soundoffs r$n$,
-    -- #170: an admin-tier session may not back-fill a Start / End on a record it owns (a back-fill carries filed_on_behalf or an edit_reason_code; the admin tier's own plain filing is untouched)
-    $n$if new.type in ('start', 'end') and (new.filed_on_behalf or new.edit_reason_code is not null)
-     and (select public.is_admin_tier()) and public.caller_owns_employee(new.guard_id) then
-    raise exception using errcode = '42501', message = 'soundoff_self_backfill_refused';
-  end if;
-  if (select public.is_admin_tier()) then$n$,
+    -- #170: an admin-tier session may not back-fill a Start / End on a record it owns: a back-fill carries filed_on_behalf or an edit_reason_code (refused here), and without a marker the admin's own row is no longer exempt
+    -- (R1-F1): it falls through to the guard's own rules below, so a back-dated own row is refused by the 60-second filing-time window. The admin's own plain filing at now() passes it.
+    $n$if new.type in ('start', 'end') and (select public.is_admin_tier()) and public.caller_owns_employee(new.guard_id) then
+    if new.filed_on_behalf or new.edit_reason_code is not null then
+      raise exception using errcode = '42501', message = 'soundoff_self_backfill_refused';
+    end if;
+  elsif (select public.is_admin_tier()) then$n$,
     $n$message = 'open_start_exists';
   end if;
   -- #3554: a second own Start on a work date that already has an End
@@ -280,7 +310,8 @@ begin
 
   select p.prosrc, p.prosecdef, p.proconfig into v_src, v_def, v_cfg from pg_proc p where p.oid = 'public.guard_soundoffs_replace_day(public.guard_soundoffs)'::regprocedure;
   if v_def is not true or v_cfg is distinct from array['search_path=""'] or strpos(v_src, 'EWS04') = 0 or strpos(v_src, 'end_replace_day_confirm') = 0 or strpos(v_src, 'day_already_ended') = 0
-     or strpos(v_src, 'x-ew-replace-day') = 0 or strpos(v_src, 'interval ''30 minutes''') = 0 or strpos(v_src, 'soundoff.soft_delete') = 0 then
+     or strpos(v_src, 'x-ew-replace-day') = 0 or strpos(v_src, 'interval ''30 minutes''') = 0 or strpos(v_src, 'soundoff.soft_delete') = 0
+     or strpos(v_src, 'payroll_periods') = 0 or strpos(v_src, 'confirmed_at') = 0 or strpos(v_src, 'guard_soundoffs__own_open_start') = 0 then
     v_problems := v_problems || format('guard_soundoffs_replace_day is not SECURITY DEFINER with search_path "" or lost one of its rules (%s)', v_cfg);
   end if;
   if has_function_privilege('authenticated', 'public.guard_soundoffs_replace_day(public.guard_soundoffs)', 'EXECUTE') or has_function_privilege('anon', 'public.guard_soundoffs_replace_day(public.guard_soundoffs)', 'EXECUTE')
@@ -295,7 +326,7 @@ begin
   end if;
   select p.prosrc, p.prosecdef, p.proconfig into v_src, v_def, v_cfg from pg_proc p where p.oid = 'public.guard_soundoffs_filing_time()'::regprocedure;
   if v_def is not true or v_cfg is distinct from array['search_path=""'] or strpos(v_src, 'soundoff_filing_time_refused') = 0 or strpos(v_src, 'soundoff_self_backfill_refused') = 0
-     or strpos(v_src, 'caller_owns_employee') = 0 then
+     or strpos(v_src, 'caller_owns_employee') = 0 or strpos(v_src, 'elsif (select public.is_admin_tier())') = 0 then
     v_problems := v_problems || format('guard_soundoffs_filing_time lost a rule or the admin own-record refusal (%s)', v_cfg);
   end if;
   if has_function_privilege('authenticated', 'public.guard_soundoffs_filing_time()', 'EXECUTE') or has_function_privilege('anon', 'public.guard_soundoffs_filing_time()', 'EXECUTE')

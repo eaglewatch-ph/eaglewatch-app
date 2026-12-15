@@ -268,6 +268,14 @@ export const AUDIT_ACTIONS = {
     acknowledged: 'beyond_12.acknowledged',
     reopened:     'beyond_12.reopened',
   },
+  /** 7th-Day Duty approval (lib/seven-day/actions.ts). Metadata is ids, counts and enums only; never a reason or a note. */
+  seven_day: {
+    submit:           'seven_day.submit',
+    decide:           'seven_day.decide',
+    advance_submit:   'seven_day.advance_submit',
+    advance_resubmit: 'seven_day.advance_resubmit',
+    advance_decide:   'seven_day.advance_decide',
+  },
   memorandum: {
     upload: 'memorandum.upload',
   },

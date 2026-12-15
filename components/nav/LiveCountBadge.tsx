@@ -68,11 +68,17 @@ export function LiveCountBadge({
   source,
   noun = 'pending',
   tone = 'red',
+  client,
+  fetchOnMount = false,
 }: {
   initialCount: number | null
   source: LiveCountKey
   noun?: string
   tone?: 'red' | 'gray' | 'orange'
+  /** sevenDayPending only: count one client's tab instead of both (sent as ?client=). */
+  client?: 'mcdonalds' | 'planet-sports'
+  /** For a badge mounted with no server seed (a client tab bar): read once at mount instead of waiting out the first poll interval. */
+  fetchOnMount?: boolean
 }) {
   const [count, setCount] = useState<number>(initialCount ?? 0)
   // Re-seed when the server hands down a new count (a router.refresh after the admin's own action): without this
@@ -116,7 +122,7 @@ export function LiveCountBadge({
       // request dispatched then is harmless for a route handler, but the wait is
       // cheap and keeps the first paint's network quiet.
       await whenStreamSettled()
-      const res = await fetch(`/api/nav/count?key=${encodeURIComponent(source)}`, { cache: 'no-store' })
+      const res = await fetch(`/api/nav/count?key=${encodeURIComponent(source)}${client ? `&client=${encodeURIComponent(client)}` : ''}`, { cache: 'no-store' })
       // ALWAYS consume the body: an unread body stays in flight forever against
       // `next start` in Chromium.
       const body: unknown = await res.json().catch(() => null)
@@ -385,12 +391,13 @@ export function LiveCountBadge({
     const stop = startBackoffPoll({
       ...trackLoop(pollRun),
       onFirstFailure: reportOnce,
+      immediate: fetchOnMount,
     })
     return () => {
       cancelled = true
       stop()
     }
-  }, [source, instanceId])
+  }, [source, instanceId, client, fetchOnMount])
 
   // Still hidden at 0 even when stale: the badge's whole contract is that it
   // occupies no space when there's nothing to report, and a nav full of "can't

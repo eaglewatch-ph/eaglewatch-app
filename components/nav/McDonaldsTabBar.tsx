@@ -5,9 +5,10 @@ import { usePathname } from 'next/navigation'
 import { activeTabHref } from '@/lib/nav/active-tab'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import TabPendingIndicator from './TabPendingIndicator'
+import { LiveCountBadge } from './LiveCountBadge'
 import { INSPECTION_LIST_PATH } from '@/lib/soundoff/soundoff-inspection-routes'
 
-const TABS: { label: string; href: string; title?: string }[] = [
+const TABS: { label: string; href: string; title?: string; sevenDayBadge?: boolean }[] = [
   { label: 'Dashboard',         href: '/dashboard/reports/securityassistant/mcdonalds/dashboard' },
   { label: 'Territories',       href: '/dashboard/reports/securityassistant/mcdonalds/territories', title: "Who covers which McDonald's stores, with each SA's territory on a map" },
   { label: 'Manpower',          href: '/dashboard/reports/securityassistant/mcdonalds/manpower' },
@@ -18,6 +19,7 @@ const TABS: { label: string; href: string; title?: string }[] = [
   { label: 'Inspection',        href: INSPECTION_LIST_PATH.mcdo },
   { label: 'UIR',               href: '/dashboard/reports/securityassistant/uir' },
   { label: 'Non-Compliance',    href: '/dashboard/reports/securityassistant/mcdonalds/noncompliance' },
+  { label: '7th-Day Duty',      href: '/dashboard/reports/securityassistant/mcdonalds/seven-day-duty', title: 'Justify and approve 7th-day duty', sevenDayBadge: true },
   { label: 'Manhour Deviation', href: '/dashboard/reports/securityassistant/mcdonalds/manhour-deviation' },
   { label: 'GADC Exams',        href: '/dashboard/reports/securityassistant/mcdonalds/exam-summary', title: 'GADC quarterly exam scores beside the guard’s EWI App exam results' },
   { label: 'ROG Chart',         href: '/dashboard/reports/securityassistant/mcdonalds/stores', title: 'Restaurant Operations Group — store directory with PC & RGM contacts' },
@@ -45,6 +47,11 @@ export default function McDonaldsTabBar() {
               }`}
             >
               {tab.label}
+              {tab.sevenDayBadge && (
+                <span className="ml-2 inline-flex">
+                  <LiveCountBadge initialCount={null} source="sevenDayPending" client="mcdonalds" noun="to do" fetchOnMount />
+                </span>
+              )}
               <TabPendingIndicator />
             </Link>
           )

@@ -112,7 +112,7 @@ vi.mock('@/app/dashboard/reports/securityassistant/_shared/noncompliance-loader'
   defaultPeriod: () => ({ start: '2026-10-01', end: '2026-10-31' }),
   // canFilterBySa mirrors the real loader for these viewers: the admin tier (isAdmin) may filter by SA, anyone else here may not.
   loadNonComplianceData: vi.fn(async (a: { isAdmin: boolean }) => ({
-    attendance: [], uir: [], inspection: [], dutyWarnings: [], saOptions: [], detachments: [],
+    attendance: [], uir: [], inspection: [], saOptions: [], detachments: [],
     canFilterBySa: a.isAdmin, currentSaFilter: null, periodStart: '2026-10-01', periodEnd: '2026-10-31', loadError: null,
   })),
 }))

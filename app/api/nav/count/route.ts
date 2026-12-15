@@ -8,7 +8,7 @@
 // service worker never caches /api/* (app/sw.ts) and the answer is `no-store`.
 //
 // Admin-only, like the action it replaces (the nav items these badges decorate
-// only render for admins), and active: a deactivated or pending profile is refused. A non-admin or signed-out caller gets a JSON 403 —
+// only render for admins; the one exception, sevenDayPending, is below), and active: a deactivated or pending profile is refused. A non-admin or signed-out caller gets a JSON 403 —
 // never requireAdmin()'s redirect, which a fetch would follow and parse as HTML.
 //
 // STRICT: a database error is a 500, never `{ count: 0 }`. A confident 0 would
@@ -32,9 +32,19 @@ export async function GET(request: Request) {
     // two reads can never be authorised by the stale one. A deactivated or pending profile reads as a non-admin there
     // (roles [], mirrors is_active_user()): middleware only enforces status under /dashboard, not on this /api path.
     const access = await getAdminAccess()
-    if (!access?.isAdmin) return json({ error: 'Forbidden.' }, 403)
+    const url = new URL(request.url)
+    key = url.searchParams.get('key')
 
-    key = new URL(request.url).searchParams.get('key')
+    // The one count an SA reads too (the 7th-Day Duty tab's badge): any ACTIVE profile may ask, because the count comes from the caller's own
+    // session (RLS-scoped, 0 for anyone with nothing to act on), never from the service role. Optional ?client= narrows it to one client's tab.
+    if (key === 'sevenDayPending') {
+      if (!access?.isActive) return json({ error: 'Forbidden.' }, 403)
+      const client = url.searchParams.get('client')
+      if (client !== null && client !== 'mcdonalds' && client !== 'planet-sports') return json({ error: 'Bad request.' }, 400)
+      return json({ count: await readLiveCount(key, { sevenDayClient: client }) })
+    }
+
+    if (!access?.isAdmin) return json({ error: 'Forbidden.' }, 403)
     if (!isLiveCountKey(key)) return json({ error: 'Bad request.' }, 400)
 
     // Section gate for EVERY key (#2637): the count is served only to an admin who sees the nav link / tab that shows

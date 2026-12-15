@@ -44,7 +44,7 @@ describe('NonComplianceDashboard — flagged inspection rows', () => {
   // The tables are server-paged now: the page hands down page 1 of each table and the summary counts.
   const props = {
     clientKind: 'mcdonalds' as const, allStart: null, search: '',
-    dutyWarnings: [], saOptions: [], detachments: [],
+    saOptions: [], detachments: [],
     isAdmin: true, canApprove: true, writableDetachmentIds: null, currentSaFilter: null, currentDetachment: '', currentGuard: '',
     periodStart: '2026-10-01', periodEnd: '2026-10-31', today: '2026-10-06',
   }

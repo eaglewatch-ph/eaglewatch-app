@@ -1,0 +1,308 @@
+'use server'
+//
+// The five writes of the 7th-day duty approval. Each one is a checked database function (seven_day_submit / _decide / _advance_submit /
+// _advance_resubmit / _advance_decide): the authorization matrix, the self-decision rule, the version check and the locks are enforced THERE.
+// These actions add the app-side layer:
+//   - authorization (h13): the reports-sa section gate (view and edit axes) plus the role rule (admin tier or SA); a denial THROWS, it is never a result;
+//   - input checks before the round trip: a text under 10 or over 1000 characters never reaches the database;
+//   - the answer in fixed words (errors.ts), never database or exception text (h34); NEXT_REDIRECT is rethrown;
+//   - one audit row per write with ids, counts and enums only: never a reason or a note;
+//   - one batched revalidate at the end (both clients' tab and Non-Compliance page, and the guard's deviations page).
+import * as Sentry from '@sentry/nextjs'
+import { revalidatePath } from 'next/cache'
+import { assertSectionView, requireSectionEdit } from '@/lib/admin-rbac/require'
+import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
+import { getAuthUser } from '@/lib/auth'
+import { isNextControlFlowError } from '@/lib/pdf/error-response'
+import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
+import { isAdminRole } from '@/lib/roles'
+import { getCurrentUserRoles } from '@/lib/settings/get-display-prefs'
+import { createClient } from '@/lib/supabase/server'
+import { sevenDayDb, type SevenDayDb } from './db'
+import { isUuid } from '@/lib/uuid'
+import { SEVEN_DAY_GENERIC_ERROR, SEVEN_DAY_NOTE_ERROR, SEVEN_DAY_REASON_ERROR, sevenDayErrorText } from './errors'
+import { isReasonPreset, isValidReasonText } from './presets'
+import type {
+  SevenDayAdvanceOutcome,
+  SevenDayAdvanceSubmitRow,
+  SevenDayAdvanceWriteRow,
+  SevenDayOutcome,
+  SevenDayWriteResult,
+  SevenDayWriteRow,
+} from './types'
+
+const MAX_DAYS = 100
+const SECTION = 'reports-sa'
+const BASE = '/dashboard/reports/securityassistant'
+
+/**
+ * Section gate (view + edit axes), then the role rule: only the admin tier and SAs can write here (the database matrix agrees: a supervisor
+ * alone has no write right). Denials throw, as in the Non-Compliance actions. Returns the signed-in user.
+ */
+async function authorize(): Promise<{ id: string }> {
+  await assertSectionView(SECTION)
+  const edit = await requireSectionEdit(SECTION)
+  if (!edit.ok) throw new Error(`Forbidden: ${edit.error}`)
+  const user = await getAuthUser()
+  if (!user) throw new Error('Forbidden: not signed in')
+  const roles = (await getCurrentUserRoles()) as string[]
+  if (!isAdminRole(roles) && !roles.includes('sa')) throw new Error('Forbidden: SA or admin role required')
+  return { id: user.id }
+}
+
+/** The fixed failure result, plus a breadcrumb naming the action (a constant, never a caught value). */
+function failed(action: string, text: string = SEVEN_DAY_GENERIC_ERROR): { error: string } {
+  try {
+    Sentry.addBreadcrumb({ category: 'action.rejected', message: action, level: 'warning' })
+  } catch {
+    // Best effort: this runs on an error path.
+  }
+  return { error: text }
+}
+
+/** One revalidate pass, after the write: both clients' tab and Non-Compliance page, plus the guard's deviations page when the guard is known. */
+function revalidateSevenDay(guardId: string | null): void {
+  for (const client of ['mcdonalds', 'planet-sports']) {
+    revalidatePath(`${BASE}/${client}/seven-day-duty`)
+    revalidatePath(`${BASE}/${client}/noncompliance`)
+  }
+  if (guardId) revalidatePath(`/dashboard/employees/${guardId}/deviations`)
+}
+
+/** The guard of a day or request, read after the write only to know which deviations page to refresh. A failed read just skips that page. */
+async function guardOf(db: SevenDayDb, table: 'seven_day_duties' | 'seven_day_advance_requests', id: string): Promise<string | null> {
+  try {
+    const { data, error } = await db.from(table).select('guard_id').eq('id', id).maybeSingle()
+    if (error) return null
+    const g = (data as { guard_id?: unknown } | null)?.guard_id
+    return isUuid(g) ? g : null
+  } catch (e) {
+    if (isNextControlFlowError(e)) throw e
+    return null
+  }
+}
+
+type DayInput = { ids: string[]; versions: number[] } | null
+
+/** 1..100 distinct uuids, one integer version each. */
+function parseDays(dutyIds: unknown, versions: unknown): DayInput {
+  if (!Array.isArray(dutyIds) || !Array.isArray(versions)) return null
+  if (dutyIds.length < 1 || dutyIds.length > MAX_DAYS || dutyIds.length !== versions.length) return null
+  if (!dutyIds.every(isUuid) || new Set(dutyIds).size !== dutyIds.length) return null
+  if (!versions.every((v) => Number.isInteger(v) && v >= 0 && v <= 2_147_483_647)) return null
+  return { ids: dutyIds as string[], versions: versions as number[] }
+}
+
+const validVersion = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 2_147_483_647
+const validDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+
+/** Rate limit, one consumption per write call (a 100-day selection is one call). */
+async function limited(userId: string): Promise<{ error: string } | null> {
+  const limit = await gate('default_server_action', `user:${userId}`, { userId })
+  return limit.allowed ? null : { error: rateLimitError(limit, 'default_server_action').message }
+}
+
+type RpcOutcome = { rows: unknown[] } | { code: unknown }
+
+async function callRpc(db: SevenDayDb, fn: string, args: Record<string, unknown>): Promise<RpcOutcome> {
+  const { data, error } = await db.rpc(fn, args)
+  if (error) return { code: error.code }
+  return { rows: Array.isArray(data) ? data : data == null ? [] : [data] }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// days
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** An SA (or an admin on behalf) justifies days of ONE guard and streak: preset + reason (10..1000 characters). */
+export async function submitSevenDay(
+  dutyIds: string[],
+  versions: number[],
+  preset: string,
+  text: string,
+): Promise<SevenDayWriteResult<SevenDayWriteRow[]>> {
+  const user = await authorize()
+  const days = parseDays(dutyIds, versions)
+  if (!days || !isReasonPreset(preset)) return failed('seven-day:submit:input')
+  if (!isValidReasonText(text)) return failed('seven-day:submit:text', SEVEN_DAY_REASON_ERROR)
+  const blocked = await limited(user.id)
+  if (blocked) return blocked
+  try {
+    const db = sevenDayDb(await createClient())
+    const r = await callRpc(db, 'seven_day_submit', {
+      p_duty_ids: days.ids,
+      p_expected_versions: days.versions,
+      p_reason_preset: preset,
+      p_reason_text: text.trim(),
+    })
+    if ('code' in r) return failed('seven-day:submit', sevenDayErrorText(r.code))
+    await logAuditEvent({
+      action: AUDIT_ACTIONS.seven_day.submit,
+      resourceType: 'seven_day_duty',
+      resourceId: days.ids[0],
+      metadata: { dutyIds: days.ids, count: days.ids.length, preset },
+    })
+    revalidateSevenDay(await guardOf(db, 'seven_day_duties', days.ids[0]))
+    return { ok: true, data: r.rows as SevenDayWriteRow[] }
+  } catch (e) {
+    if (isNextControlFlowError(e)) throw e
+    return failed('seven-day:submit')
+  }
+}
+
+/** An approver approves / returns / rejects days that are for approval, or reopens approved / rejected ones (a note of 10..1000 characters is required for everything but approve). */
+export async function decideSevenDay(
+  dutyIds: string[],
+  versions: number[],
+  outcome: SevenDayOutcome,
+  note: string | null,
+): Promise<SevenDayWriteResult<SevenDayWriteRow[]>> {
+  const user = await authorize()
+  const days = parseDays(dutyIds, versions)
+  if (!days || !['approved', 'returned', 'rejected', 'reopen'].includes(outcome)) return failed('seven-day:decide:input')
+  const noteText = typeof note === 'string' ? note.trim() : ''
+  if (outcome !== 'approved' && !isValidReasonText(noteText)) return failed('seven-day:decide:note', SEVEN_DAY_NOTE_ERROR)
+  if (noteText.length > 1000) return failed('seven-day:decide:note', SEVEN_DAY_NOTE_ERROR)
+  const blocked = await limited(user.id)
+  if (blocked) return blocked
+  try {
+    const db = sevenDayDb(await createClient())
+    const r = await callRpc(db, 'seven_day_decide', {
+      p_duty_ids: days.ids,
+      p_expected_versions: days.versions,
+      p_outcome: outcome,
+      p_note: noteText || null,
+    })
+    if ('code' in r) return failed('seven-day:decide', sevenDayErrorText(r.code))
+    await logAuditEvent({
+      action: AUDIT_ACTIONS.seven_day.decide,
+      resourceType: 'seven_day_duty',
+      resourceId: days.ids[0],
+      metadata: { dutyIds: days.ids, count: days.ids.length, outcome },
+    })
+    revalidateSevenDay(await guardOf(db, 'seven_day_duties', days.ids[0]))
+    return { ok: true, data: r.rows as SevenDayWriteRow[] }
+  } catch (e) {
+    if (isNextControlFlowError(e)) throw e
+    return failed('seven-day:decide')
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// advance requests (the guard's expected day 7, filed on day 5 or 6)
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** Files an advance request for the guard's expected day 7. `latestWorkDate` is the guard's latest duty date as the SA saw it (a stale date answers P0409). */
+export async function submitAdvance(
+  guardId: string,
+  latestWorkDate: string,
+  preset: string,
+  text: string,
+): Promise<SevenDayWriteResult<SevenDayAdvanceSubmitRow>> {
+  const user = await authorize()
+  if (!isUuid(guardId) || !validDate(latestWorkDate) || !isReasonPreset(preset)) return failed('seven-day:advance-submit:input')
+  if (!isValidReasonText(text)) return failed('seven-day:advance-submit:text', SEVEN_DAY_REASON_ERROR)
+  const blocked = await limited(user.id)
+  if (blocked) return blocked
+  try {
+    const db = sevenDayDb(await createClient())
+    const r = await callRpc(db, 'seven_day_advance_submit', {
+      p_guard_id: guardId,
+      p_latest_work_date: latestWorkDate,
+      p_reason_preset: preset,
+      p_reason_text: text.trim(),
+    })
+    if ('code' in r) return failed('seven-day:advance-submit', sevenDayErrorText(r.code))
+    const row = r.rows[0] as SevenDayAdvanceSubmitRow | undefined
+    if (!row) return failed('seven-day:advance-submit')
+    await logAuditEvent({
+      action: AUDIT_ACTIONS.seven_day.advance_submit,
+      resourceType: 'seven_day_advance_request',
+      resourceId: row.id,
+      metadata: { guardId, preset },
+    })
+    revalidateSevenDay(guardId)
+    return { ok: true, data: row }
+  } catch (e) {
+    if (isNextControlFlowError(e)) throw e
+    return failed('seven-day:advance-submit')
+  }
+}
+
+/** A returned advance request goes back for approval with a new preset + reason. */
+export async function resubmitAdvance(
+  requestId: string,
+  version: number,
+  preset: string,
+  text: string,
+): Promise<SevenDayWriteResult<SevenDayAdvanceWriteRow>> {
+  const user = await authorize()
+  if (!isUuid(requestId) || !validVersion(version) || !isReasonPreset(preset)) return failed('seven-day:advance-resubmit:input')
+  if (!isValidReasonText(text)) return failed('seven-day:advance-resubmit:text', SEVEN_DAY_REASON_ERROR)
+  const blocked = await limited(user.id)
+  if (blocked) return blocked
+  try {
+    const db = sevenDayDb(await createClient())
+    const r = await callRpc(db, 'seven_day_advance_resubmit', {
+      p_request_id: requestId,
+      p_expected_version: version,
+      p_reason_preset: preset,
+      p_reason_text: text.trim(),
+    })
+    if ('code' in r) return failed('seven-day:advance-resubmit', sevenDayErrorText(r.code))
+    const row = r.rows[0] as SevenDayAdvanceWriteRow | undefined
+    if (!row) return failed('seven-day:advance-resubmit')
+    await logAuditEvent({
+      action: AUDIT_ACTIONS.seven_day.advance_resubmit,
+      resourceType: 'seven_day_advance_request',
+      resourceId: requestId,
+      metadata: { preset },
+    })
+    revalidateSevenDay(await guardOf(db, 'seven_day_advance_requests', requestId))
+    return { ok: true, data: row }
+  } catch (e) {
+    if (isNextControlFlowError(e)) throw e
+    return failed('seven-day:advance-resubmit')
+  }
+}
+
+/** An approver approves / returns / rejects an advance request that is for approval (a note of 10..1000 characters is required for return and reject). */
+export async function decideAdvance(
+  requestId: string,
+  version: number,
+  outcome: SevenDayAdvanceOutcome,
+  note: string | null,
+): Promise<SevenDayWriteResult<SevenDayAdvanceWriteRow>> {
+  const user = await authorize()
+  if (!isUuid(requestId) || !validVersion(version) || !['approved', 'returned', 'rejected'].includes(outcome)) {
+    return failed('seven-day:advance-decide:input')
+  }
+  const noteText = typeof note === 'string' ? note.trim() : ''
+  if (outcome !== 'approved' && !isValidReasonText(noteText)) return failed('seven-day:advance-decide:note', SEVEN_DAY_NOTE_ERROR)
+  if (noteText.length > 1000) return failed('seven-day:advance-decide:note', SEVEN_DAY_NOTE_ERROR)
+  const blocked = await limited(user.id)
+  if (blocked) return blocked
+  try {
+    const db = sevenDayDb(await createClient())
+    const r = await callRpc(db, 'seven_day_advance_decide', {
+      p_request_id: requestId,
+      p_expected_version: version,
+      p_outcome: outcome,
+      p_note: noteText || null,
+    })
+    if ('code' in r) return failed('seven-day:advance-decide', sevenDayErrorText(r.code))
+    const row = r.rows[0] as SevenDayAdvanceWriteRow | undefined
+    if (!row) return failed('seven-day:advance-decide')
+    await logAuditEvent({
+      action: AUDIT_ACTIONS.seven_day.advance_decide,
+      resourceType: 'seven_day_advance_request',
+      resourceId: requestId,
+      metadata: { outcome },
+    })
+    revalidateSevenDay(await guardOf(db, 'seven_day_advance_requests', requestId))
+    return { ok: true, data: row }
+  } catch (e) {
+    if (isNextControlFlowError(e)) throw e
+    return failed('seven-day:advance-decide')
+  }
+}

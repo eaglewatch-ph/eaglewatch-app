@@ -45,7 +45,7 @@ const DEFAULT_RESULT = {
   summary: { totals: { attendance: 0, uir: 0, inspection: 0 }, kindCounts: { attendance: {}, uir: {}, inspection: {} }, leaders: { attendance: {}, uir: {}, inspection: {} } },
   pages: { attendance: { total: 0, rows: [] }, uir: { total: 0, rows: [] }, inspection: { total: 0, rows: [] } },
   allStart: '2025-03-01', search: 'cruz',
-  dutyWarnings: [], saOptions: [], detachments: [],
+  saOptions: [], detachments: [],
   canFilterBySa: false, currentSaFilter: '', periodStart: '2026-09-06', periodEnd: '2026-10-06', loadError: null,
 }
 

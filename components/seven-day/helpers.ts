@@ -1,0 +1,83 @@
+// Small pure helpers shared by the 7th-Day Duty tab's components.
+import type { StatusTone } from '@/components/ui/status-chip'
+import type { ReasonPreset, SevenDayAdvanceStatus, SevenDayDay, SevenDayGroup, SevenDayStatus, SevenDaySubmission } from '@/lib/seven-day/types'
+
+/** The sections of the queue, in the order they are listed (Void sits behind a toggle). */
+export const SECTION_ORDER: readonly SevenDayStatus[] = ['pending_sa', 'for_approval', 'returned', 'approved', 'rejected', 'void']
+
+export const SECTION_TITLES: Record<SevenDayStatus, string> = {
+  pending_sa: 'Pending SA',
+  for_approval: 'For approval',
+  returned: 'Returned',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  void: 'Void',
+}
+
+export const STATUS_TONE: Record<SevenDayStatus, StatusTone> = {
+  pending_sa: 'warning',
+  for_approval: 'info',
+  returned: 'warning',
+  approved: 'success',
+  rejected: 'danger',
+  void: 'neutral',
+}
+
+/** One group may select at most this many days in a single write (the server refuses more). */
+export const MAX_DAYS_PER_WRITE = 100
+
+/** The key under which the old Non-Compliance menu stored reasons and approvals for a 7th-day row (deviation_actions.deviation_key). */
+export const legacyKeyFor = (guardId: string, workDate: string): string => `seven_day:${guardId}:${workDate}`
+
+/** True when the day's current justification was filed by the viewer's own login: they may not decide it (the database says P0403). */
+export function isOwnSubmission(day: SevenDayDay, viewerId: string): boolean {
+  return day.current_submission?.submitted_by_login === viewerId
+}
+
+/** True when the viewer made the day's current decision: they may not reopen it (another approver must). */
+export function isOwnDecision(day: SevenDayDay, viewerId: string): boolean {
+  return day.current_decision?.decided_by_login === viewerId
+}
+
+/** The newest justification anywhere in the streak, used to pre-fill a form for days that come after an earlier one (an extension day). */
+export function lastSubmissionOf(group: SevenDayGroup): SevenDaySubmission | null {
+  let best: SevenDaySubmission | null = null
+  for (const d of group.days) {
+    const s = d.current_submission
+    if (s && (!best || s.created_at > best.created_at)) best = s
+  }
+  return best
+}
+
+export type ReasonDraft = { preset: ReasonPreset | ''; text: string }
+
+/** What a justification form starts with: the days' own latest reason (a returned day), else the streak's last one (an extension day), else empty. */
+export function prefillFor(group: SevenDayGroup, days: readonly SevenDayDay[]): ReasonDraft {
+  let own: SevenDaySubmission | null = null
+  for (const d of days) {
+    const s = d.current_submission
+    if (s && (!own || s.created_at > own.created_at)) own = s
+  }
+  const s = own ?? lastSubmissionOf(group)
+  return s ? { preset: s.reason_preset, text: s.reason_text } : { preset: '', text: '' }
+}
+
+/** "Last, First" when both are known, else the full name, else a dash. */
+export function guardLabel(g: { guard_last_name?: string | null; guard_first_name?: string | null; guard_full_name: string | null }): string {
+  if (g.guard_last_name && g.guard_first_name) return `${g.guard_last_name}, ${g.guard_first_name}`
+  return g.guard_full_name || '—'
+}
+
+/** What a finished write tells the queue, so it can paint the new status and version before the page re-reads (h22). */
+export type WriteDone =
+  | { kind: 'days'; rows: { id: string; status: SevenDayStatus; version: number }[] }
+  | { kind: 'advance'; row: { id: string; status: SevenDayAdvanceStatus; version: number }; guardId: string }
+
+export const ADVANCE_STATUS_LABELS: Record<SevenDayAdvanceStatus, string> = {
+  for_approval: 'For approval',
+  returned: 'Returned',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  expired: 'Expired',
+  used: 'Used',
+}

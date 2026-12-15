@@ -83,7 +83,6 @@ export default async function NonCompliancePage({
         pages={result.pages}
         allStart={result.allStart}
         search={result.search}
-        dutyWarnings={result.dutyWarnings}
         lateStartUncheckedStores={result.lateStartUncheckedStores}
         saOptions={result.saOptions}
         detachments={result.detachments}

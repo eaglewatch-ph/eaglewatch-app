@@ -4,6 +4,8 @@ import 'server-only'
 import { readNavCounts } from './nav-counts'
 import { countOutGuards, countOutGuardsNeedingAction, countOpenNcTags, countNewWebsiteLeads } from './extra-counts'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { loadSevenDayPendingCount } from '@/lib/seven-day/load'
+import type { SevenDayClientKind } from '@/lib/seven-day/types'
 
 /**
  * The server side of <LiveCountBadge>'s in-place refresh, served by
@@ -23,6 +25,7 @@ export const LIVE_COUNT_KEYS = [
   'openNcTags',
   'newWebsiteLeads',
   'pendingUsers',
+  'sevenDayPending',
 ] as const
 
 export type LiveCountKey = (typeof LIVE_COUNT_KEYS)[number]
@@ -62,7 +65,7 @@ export async function readPendingUsersCount({ strict = false }: { strict?: boole
  * folded into a 0. The tolerant SSR readers (`loadNavBadges`) call the same
  * query functions without `strict`.
  */
-export async function readLiveCount(key: LiveCountKey): Promise<number> {
+export async function readLiveCount(key: LiveCountKey, opts: { sevenDayClient?: SevenDayClientKind | null } = {}): Promise<number> {
   switch (key) {
     case 'pendingMovements':
       return (await readNavCounts({ strict: true })).pendingMovements
@@ -76,5 +79,12 @@ export async function readLiveCount(key: LiveCountKey): Promise<number> {
       return await countNewWebsiteLeads({ strict: true })
     case 'pendingUsers':
       return await readPendingUsersCount({ strict: true })
+    case 'sevenDayPending': {
+      // The viewer's own count (an SA: their pending + returned days, an approver: days and advance requests for approval; the database
+      // answers 0 to anyone else), read with the CALLER's session, never the service role. A failed read throws: never a confident 0.
+      const r = await loadSevenDayPendingCount(opts.sevenDayClient ?? null)
+      if ('error' in r) throw new Error('seven_day_pending_count failed')
+      return r.data
+    }
   }
 }

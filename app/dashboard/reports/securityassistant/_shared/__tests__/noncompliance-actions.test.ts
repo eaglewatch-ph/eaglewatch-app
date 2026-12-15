@@ -313,6 +313,67 @@ describe('loadNonCompliancePage', () => {
   })
 })
 
+describe('loadNonCompliancePage — 7th-day duty rows', () => {
+  const sd = (g: string) => rawRow({
+    kind: 'seven_day', row_key: `seven_day:${g}:2026-03-02`, row_uid: `streak:seven_day:${g}`, guard_id: g, guard_name: `Guard ${g}`,
+    row_at: null, shift: null, duty_streak_days: 7,
+  })
+  const lookupRow = (g: string, eligible: string, over: Record<string, unknown> = {}) => (
+    { guard_id: g, work_date: '2026-03-02', duty_id: null, status: null, client_kind: 'mcdonalds', eligible, ...over })
+  type Out = { sevenDay?: { state: string; dutyId?: string; status?: string } }
+  const rowsOf = (res: unknown) => (res as { data: { rows: Out[] } }).data.rows
+
+  function answer(lookup: (keys: unknown) => { data: unknown; error: unknown }, viewRows: unknown[]) {
+    rpc.mockImplementation(async (fn: string, args: Record<string, unknown>) =>
+      fn === 'non_compliance_view' ? { data: viewWith(viewRows, 40), error: null }
+      : fn === 'seven_day_lookup' ? lookup(args.p_keys)
+      : fn === 'non_compliance_actions' ? { data: {}, error: null }
+      : { data: null, error: null })
+  }
+
+  // Failure caught: page 2+ comes back through this action, so a row left unattached there would show the old approve / reason menu
+  // on a day the 7th-Day Duty tab now owns (the same day decided twice).
+  it('page 2 (offset 10) rows are attached too: each eligible value maps to its state, and only seven_day rows are looked up', async () => {
+    answer(() => ({
+      data: [
+        lookupRow('g1', 'case', { duty_id: 'duty-1', status: 'for_approval' }),
+        lookupRow('g2', 'pre_floor'),
+        lookupRow('g3', 'awaiting_sync'),
+        lookupRow('g4', 'inactive'),
+      ],
+      error: null,
+    }), [sd('g1'), sd('g2'), sd('g3'), sd('g4'), rawRow()])
+    const res = await loadNonCompliancePage(input({ offset: 10 }))
+    const rows = rowsOf(res)
+    expect(rows[0].sevenDay).toEqual({ state: 'case', dutyId: 'duty-1', status: 'for_approval' })
+    expect(rows[1].sevenDay).toBeUndefined() // pre_floor: legacy menu
+    expect(rows[2].sevenDay).toEqual({ state: 'queued' })
+    expect(rows[3].sevenDay).toBeUndefined() // inactive: legacy menu
+    expect(rows[4].sevenDay).toBeUndefined() // a late_start row is never looked up
+    const keys = callsOf('seven_day_lookup')[0][1].p_keys as Array<{ guard_id: string }>
+    expect(keys.map((k) => k.guard_id)).toEqual(['g1', 'g2', 'g3', 'g4'])
+  })
+
+  // Failure caught: a lookup error read as "no case" would hand back the legacy menu for a day the database may already own.
+  it('a failed lookup marks every seven_day row unavailable (no menu), a failed read never reads as "no case"', async () => {
+    answer(() => ({ data: null, error: { code: '57014' } }), [sd('g1'), sd('g2')])
+    const res = await loadNonCompliancePage(input())
+    expect(rowsOf(res).map((r) => r.sevenDay)).toEqual([{ state: 'unavailable' }, { state: 'unavailable' }])
+  })
+
+  it('an answer that does not cover a row fails closed for that row only', async () => {
+    answer(() => ({ data: [lookupRow('g1', 'pre_floor')], error: null }), [sd('g1'), sd('g2')])
+    const rows = rowsOf(await loadNonCompliancePage(input()))
+    expect(rows[0].sevenDay).toBeUndefined()
+    expect(rows[1].sevenDay).toEqual({ state: 'unavailable' })
+  })
+
+  it('a page with no seven_day row makes no lookup call', async () => {
+    await loadNonCompliancePage(input())
+    expect(callsOf('seven_day_lookup')).toHaveLength(0)
+  })
+})
+
 describe('exportNonComplianceBatch', () => {
   const cursor = { row_date: '2026-03-02', row_at: '2026-03-01T23:30:00+00:00', row_uid: 'inc:late_start:s1' }
 

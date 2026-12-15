@@ -492,10 +492,16 @@ export async function loadRankedByDetachment(today: string): Promise<RankedByDet
   // "Unassigned" row (at most one) has its own request. The RPC's display order is rebuilt below.
   const PAGE = 1000
   const read = async (build: (q: any) => any): Promise<any[] | null> => {
-    const { data: page, error, status } = await build((supabase as any).rpc('doc201_expired_by_detachment', { p_today: today }))
-    // An error-less status 0 reply never reached the server: unavailable, not an empty page (same rule as fetchAllRows).
-    if (error || status === 0) { console.error('[doc201] loadRankedByDetachment', { error }); return null }
-    return (page ?? []) as any[]
+    try {
+      const { data: page, error, status } = await build((supabase as any).rpc('doc201_expired_by_detachment', { p_today: today }))
+      // An error-less status 0 reply never reached the server: unavailable, not an empty page (same rule as fetchAllRows).
+      if (error || status === 0) { console.error('[doc201] loadRankedByDetachment', { error }); return null }
+      return (page ?? []) as any[]
+    } catch (e) {
+      // A rejected request (network drop) is unavailable too, never an escaped throw.
+      console.error('[doc201] loadRankedByDetachment', { error: e })
+      return null
+    }
   }
   const data: any[] = []
   const unassigned = await read((q) => q.is('detachment_id', null))

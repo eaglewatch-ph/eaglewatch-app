@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   rpc: { data: null as unknown, error: null as unknown },
   rpcRequests: 0,
   rpcFailRequest: null as number | null,
+  rpcThrowRequest: null as number | null,
   afterFirstPage: null as (() => void) | null,
   empRead: { data: null as unknown, error: null as unknown },
   access: { userId: 'u1' } as unknown,
@@ -19,6 +20,7 @@ vi.mock('@/lib/supabase/server', () => ({
       const f = { isNull: false, notNull: false, gt: null as string | null, limit: null as number | null, orders: [] as { col: string; asc: boolean }[] }
       const run = (range?: [number, number]) => {
         h.rpcRequests += 1
+        if (h.rpcThrowRequest === h.rpcRequests) throw new Error('network down')
         if (h.rpcFailRequest === h.rpcRequests) return { data: null, error: { message: 'boom' }, status: 500 }
         if (!Array.isArray(h.rpc.data)) return { ...h.rpc, status: 200 }
         let rows = (h.rpc.data as any[]).filter((r) => (!f.isNull || r.detachment_id === null) && (!f.notNull || r.detachment_id !== null)
@@ -73,6 +75,7 @@ beforeEach(() => {
   h.rpc = { data: [], error: null }
   h.rpcRequests = 0
   h.rpcFailRequest = null
+  h.rpcThrowRequest = null
   h.afterFirstPage = null
   h.empRead = { data: [], error: null }
 })
@@ -117,6 +120,25 @@ describe('loadRankedByDetachment', () => {
     h.rpc = { data: manyRows(1001), error: null }
     h.rpcFailRequest = 3 // keyset: 1 = Unassigned row, 2 = first page, 3 = second page
     expect(await loadRankedByDetachment('2026-11-13')).toEqual({ ok: false })
+  })
+
+  // R3-B1: fetchAllRows' throw used to be caught and become "unavailable"; a rejected request must not escape the loader.
+  it('a rejected page request is unavailable, never an escaped throw', async () => {
+    h.rpc = { data: manyRows(1001), error: null }
+    h.rpcThrowRequest = 2
+    expect(await loadRankedByDetachment('2026-11-13')).toEqual({ ok: false })
+  })
+
+  // R3-S1: ids ascend a..e but the ranking is e, c, b, a, d: dropping the expired_docs, guards_affected or name comparison reorders it.
+  it('orders by expired docs, then guards affected, then name, not by id', async () => {
+    const row = (detachment_id: string, detachment_name: string, expired_docs: number, guards_affected: number) =>
+      ({ detachment_id, detachment_name, expired_docs, guards_affected, worst_days_overdue: 0, per_type: {} })
+    h.rpc = {
+      data: [row('dA', 'Zulu', 5, 1), row('dB', 'Alpha', 5, 1), row('dC', 'Mid', 5, 3), row('dD', 'Low', 2, 9), row('dE', 'Top', 9, 0)],
+      error: null,
+    }
+    const out = await loadRankedByDetachment('2026-11-13')
+    expect(out.ok && out.rows.map((r) => r.detachmentId)).toEqual(['dE', 'dC', 'dB', 'dA', 'dD'])
   })
 
   // R2-B1: a renewal between two page requests removes a row from the ranking; OFFSET paging then shifted every later row up by one and

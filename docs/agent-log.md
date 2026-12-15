@@ -136,3 +136,4 @@ full record.
 - 2026-12-15 · #222 · Data repair: merge the duplicate Planet Sports Tuguegarao store · risk high · rounds 4 · arbiter 4 (opus 3) · awaiting-owner-merge · Codex 7d: 1456 runs (483 high)
 - 2026-12-15 · #223 · Sound-off: a refused evening Start names the duty that blocks it (#205) · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1489 runs (494 high)
 - 2026-12-15 · #228 · Non-Compliance: a day-off sound-off filed before 8 AM no longer shows as missed · risk high · rounds 3 · arbiter 3 (opus 2) · awaiting-owner-merge · Codex 7d: 1489 runs (494 high)
+- 2026-12-15 · #224 · Old site differences: an app province or a repeated barangay number no longer lists an unchanged address · risk high · rounds 4 · arbiter 4 (opus 3) · awaiting-owner-merge · Codex 7d: 1490 runs (494 high)

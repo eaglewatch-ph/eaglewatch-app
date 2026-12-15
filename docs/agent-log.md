@@ -122,3 +122,4 @@ full record.
 - 2026-12-15 · #186 · Sound-offs: a stray End of Duty can be removed even when a later End has a pending report · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1371 runs (454 high)
 - 2026-12-15 · #197 · Old site differences: the list loads again (faster address comparison, same results) · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1390 runs (458 high)
 - 2026-12-15 · #203 · Tooling & tests: name check in comments, bounded lock waits in McDo undo scripts, McDonald's UIR switch on seeded stacks · risk medium · rounds 3 · arbiter 2 · awaiting-owner-merge · Codex 7d: 1397 runs (460 high)
+- 2026-12-15 · #185 · 7th-Day Duty approval, part A: database layer (ships switched off) · risk high · rounds 5 · arbiter 5 (opus 3) · awaiting-owner-merge · Codex 7d: 1397 runs (460 high)

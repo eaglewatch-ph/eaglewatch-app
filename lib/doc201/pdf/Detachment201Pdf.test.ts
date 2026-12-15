@@ -468,7 +468,7 @@ describe('rows per page (measured on a rendered sheet: plain rows AND rows with 
     for (const make of [plain, full]) expect(perPage(await runs(make, 80, 'LETTER'))).toEqual([20, 28, 28, 4])
   }, 60000)
 
-  it('LEGAL: 28 rows on page one (the tiles' "(N docs)" line costs one row), 37 on each later page — more than LETTER', async () => {
+  it('LEGAL: 28 rows on page one (the tiles' docs line costs one row), 37 on each later page — more than LETTER', async () => {
     for (const make of [plain, full]) expect(perPage(await runs(make, 80, 'LEGAL'))).toEqual([28, 37, 15])
   }, 60000)
 })

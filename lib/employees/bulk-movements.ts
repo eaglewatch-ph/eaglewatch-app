@@ -44,6 +44,10 @@ export type UndoRow = {
   o_guard_id?: string | null
 }
 
+/** The skip reasons folded into `keptMovedOn` that carry their own sentence (everything but `guard_moved`). */
+export const SPECIFIC_KEPT_REASONS = ['prior_store_missing', 'episode_unproven', 'provenance_unverified', 'linked_request'] as const
+export type SpecificKeptReason = (typeof SPECIFIC_KEPT_REASONS)[number]
+
 /** What an undo server action returns. `keptClosed` is present only when some rows were refused because the old store has closed: its
  *  `token` (same {movementIds, episodeIds} shape as the apply token, for ONLY those rows) is what the "Undo without a store" confirm sends back. */
 export type BulkUndoOutcome = {
@@ -57,6 +61,9 @@ export type BulkUndoOutcome = {
   /** Rows left as they are because the guard has moved on since the movement was applied, the movement was edited since, or a newer live movement of
    *  the guard exists (#1752: nothing was written for them; no retry token, they can only be undone one at a time). */
   keptMovedOn?: number
+  /** Of `keptMovedOn`, the rows whose skip reason is NOT the generic `guard_moved`, counted per reason (#213): the single undo refuses these too, so
+   *  the toast must not tell the user to "undo them one at a time". Absent when every kept row is a plain `guard_moved`. */
+  keptReasons?: Partial<Record<SpecificKeptReason, number>>
   /** Rows the confirm path undid WITHOUT a store (the guard now has no store and needs a new one). */
   unassigned?: number
 }
@@ -73,6 +80,8 @@ export function summarizeUndoRows(
   licenceBlocked: { movementIds: string[]; episodeIds: (string | null)[] }
   /** Movement ids skipped as `guard_moved` (#1752); never counted as undone, never retried in bulk. */
   keptMovedOn: string[]
+  /** Per-reason counts of the keptMovedOn rows other than `guard_moved` (#213). */
+  keptReasons: Partial<Record<SpecificKeptReason, number>>
   unassigned: { movementId: string; closedStoreId: string | null; guardId: string | null }[]
 } {
   const episodeOf = new Map<string, string | null>()
@@ -80,6 +89,7 @@ export function summarizeUndoRows(
   const keptClosed = { movementIds: [] as string[], episodeIds: [] as (string | null)[] }
   const licenceBlocked = { movementIds: [] as string[], episodeIds: [] as (string | null)[] }
   const keptMovedOn: string[] = []
+  const keptReasons: Partial<Record<SpecificKeptReason, number>> = {}
   const unassigned: { movementId: string; closedStoreId: string | null; guardId: string | null }[] = []
   let undone = 0
   for (const r of rows) {
@@ -96,14 +106,28 @@ export function summarizeUndoRows(
     } else if (r.o_skip_reason === 'guard_moved' || r.o_skip_reason === 'prior_store_missing' || r.o_skip_reason === 'episode_unproven' || r.o_skip_reason === 'provenance_unverified' || r.o_skip_reason === 'linked_request') {
       // The guard moved on (or the record was edited, or a newer movement follows), or the database could not PROVE the undo (#2900 PR 3: the prior store, the exit's episode, a held report, a completed back-to-duty request that links to the order): nothing was written for the row.
       keptMovedOn.push(r.o_movement_id)
+      if (r.o_skip_reason !== 'guard_moved') keptReasons[r.o_skip_reason] = (keptReasons[r.o_skip_reason] ?? 0) + 1
     }
   }
-  return { undone, keptClosed, licenceBlocked, keptMovedOn, unassigned }
+  return { undone, keptClosed, licenceBlocked, keptMovedOn, keptReasons, unassigned }
 }
 
-/** Toast text after an undo that skipped guards who have moved on (#1752). With some rows undone it leads with that count. */
-export function undoMovedOnMessage(undone: number, kept: number): string {
-  const skipped = `${kept} not undone: the guard has moved on or the movement was edited since — undo them one at a time`
+/** Toast text after an undo that skipped guards who have moved on (#1752). With some rows undone it leads with that count. `reasons` (#213)
+ *  names the rows kept for a specific reason (held, prior store missing, ...): each gets its own sentence, and the generic "undo them one at a
+ *  time" advice covers only the rest, since the single undo refuses the specific ones too. */
+export function undoMovedOnMessage(undone: number, kept: number, reasons?: Partial<Record<SpecificKeptReason, number>>): string {
+  const specific = SPECIFIC_KEPT_REASONS.flatMap((code) => {
+    const n = reasons?.[code] ?? 0
+    return n > 0 ? [{ code, n }] : []
+  })
+  const generic = kept - specific.reduce((sum, r) => sum + r.n, 0)
+  const parts: string[] = []
+  if (generic > 0) parts.push(`${generic} not undone: the guard has moved on or the movement was edited since — undo them one at a time`)
+  for (const { code, n } of specific) {
+    const sentence = describeSkipReason(code)
+    parts.push(`${n} not undone: ${sentence.charAt(0).toLowerCase()}${sentence.slice(1)}`)
+  }
+  const skipped = parts.join('. ')
   return undone > 0 ? `${undone} undone. ${skipped}` : skipped
 }
 
@@ -255,7 +279,7 @@ export function describeSkipReason(code: string): string {
   if (code === 'guard_moved') return 'The guard has moved on or the movement was edited since — undo it one at a time'
   if (code === 'prior_store_missing') return 'The store this guard came from can no longer be confirmed — reassign the guard instead'
   if (code === 'episode_unproven') return 'The exit record this undo would reopen cannot be proven — undo it one at a time'
-  if (code === 'provenance_unverified') return 'Held for a super-admin check — it cannot be undone yet'
+  if (code === 'provenance_unverified') return 'Held for a super-admin check — it cannot be undone yet; a super admin can clear it under Guard Movement → Held movements'
   if (code === 'linked_request') return 'A completed back-to-duty request links to this order — cancel it one at a time so the request is reopened'
   if (code === 'licence_blocked') return "Security licence expired and the undo cannot be proven — file this one individually with a reason"
   if (code.startsWith('illegal:')) return `Not allowed from "${code.slice('illegal:'.length)}"`

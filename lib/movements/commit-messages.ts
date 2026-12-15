@@ -37,7 +37,7 @@ export const REVERT_USE_REVIEW_MESSAGE =
   'This report is not in a state that can be reversed — nothing was changed. Reload and try again.'
 /** 22023 `provenance_unverified`: the report is held for a super-admin check. Nothing was committed. */
 export const REVERT_PROVENANCE_MESSAGE =
-  'This report is held for a super-admin check and cannot be reversed yet — nothing was changed.'
+  'This report is held for a super-admin check and cannot be reversed yet — nothing was changed. A super admin can clear it under Guard Movement → Held movements.'
 /** 22023 `prior_store_missing`: the store this guard came from can no longer be proven. Nothing was committed. */
 export const REVERT_PRIOR_STORE_MESSAGE =
   'The store this guard came from can no longer be confirmed, so the guard was not moved back — nothing was changed. Reassign the guard instead.'

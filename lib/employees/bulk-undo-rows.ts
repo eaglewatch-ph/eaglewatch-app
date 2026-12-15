@@ -57,7 +57,7 @@ export async function runBulkUndoRows({ supabase, token, unassignIfStoreClosed, 
   }
 
   const rows = (Array.isArray(data) ? data : []) as UndoRow[]
-  const { undone, keptClosed, licenceBlocked, keptMovedOn, unassigned } = summarizeUndoRows(rows, token.movementIds, token.episodeIds)
+  const { undone, keptClosed, licenceBlocked, keptMovedOn, keptReasons, unassigned } = summarizeUndoRows(rows, token.movementIds, token.episodeIds)
 
   await logAuditEvent({
     action: AUDIT_ACTIONS.movement.bulk_apply_undo,
@@ -90,5 +90,6 @@ export async function runBulkUndoRows({ supabase, token, unassignIfStoreClosed, 
       ? { licenceBlocked: { token: JSON.stringify(licenceBlocked), count: licenceBlocked.movementIds.length } }
       : {}),
     ...(keptMovedOn.length > 0 ? { keptMovedOn: keptMovedOn.length } : {}),
+    ...(Object.keys(keptReasons).length > 0 ? { keptReasons } : {}),
   }
 }

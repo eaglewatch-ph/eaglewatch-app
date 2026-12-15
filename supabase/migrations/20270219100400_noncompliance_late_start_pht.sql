@@ -21,11 +21,14 @@
 -- of 20261109100001 (non_compliance_earliest) takes least(UTC date, PHT date) for late starts: still correct (conservative), left alone.
 --
 -- ACTION KEYS. A late_start row is keyed late_start:<guard>:<incident_date>, and the date moved from the UTC date to the Manila date, so an
--- existing reason / for-discipline / approved action would attach to the wrong day. rekey_late_start_actions() (below, run once here) moves
--- such an action to the Manila date when the Starts of that guard at that store that the OLD view could have flagged on that UTC date
--- (DS after 08:30 UTC, NS after 20:30 UTC; soft-deleted ones too, the old view had no deleted filter) and that were submitted no later than the
--- key's newest action all fall on ONE Manila date, that date differs from the old one, and the target key is free at that store; anything else
--- (including no such Start at all) is left alone with a count in a NOTICE. A no-op on an empty table. It runs ONCE: a marker comment on the function makes
+-- existing reason / for-discipline / approved action would attach to the wrong day. rekey_late_start_actions() (below, run once here) is
+-- conservative: it moves the key late_start:<guard>:<D> at a store to the Manila date D' ONLY when ALL hold:
+--   1. exactly ONE Start of that guard at that store (live OR trashed, filed before or after the actions) matches the OLD view's predicate on
+--      the UTC date D (DS after 08:30 UTC, NS after 20:30 UTC; the old view had no deleted filter);
+--   2. that one Start is live (the new view drops trashed Starts, so a trashed one has no incident to attach to);
+--   3. it was submitted no later than the EARLIEST action on the key (the move takes every action on the key along);
+--   4. its Manila date D' differs from D, and no action at that store already uses the D' key.
+-- Anything else is left alone and only counted in a NOTICE. A no-op on an empty table. It runs ONCE: a marker comment on the function makes
 -- every later call return 0 and move nothing (a replay would otherwise shift an already corrected action one more day).
 -- COUNT. late_start_unchecked_store_count() backs the "Late start is not checked at N stores" note with one scoped count (it replaces a TS
 -- download of every Start).
@@ -112,7 +115,6 @@ CREATE OR REPLACE FUNCTION public.rekey_late_start_actions()
 AS $function$
 DECLARE
   r        record;
-  v_new    text;
   v_moved  int := 0;
   v_left   int := 0;
 BEGIN
@@ -120,14 +122,17 @@ BEGIN
     RETURN 0;
   END IF;
   -- Newest date first, so a chain (a key moving onto a date whose own key is moving on) resolves forward.
+  -- n_match counts EVERY Start (live or trashed, filed before or after the actions) of that guard at that store that the OLD view's predicate
+  -- could have flagged on the UTC date of the key, the old view having had no deleted_at filter.
   FOR r IN
-    SELECT k.guard_id, k.detachment_id, k.deviation_key, k.old_d,
-           count(DISTINCT (s.submitted_at AT TIME ZONE 'Asia/Manila')::date)::int AS n_dates,
-           count(s.id) FILTER (WHERE (s.submitted_at AT TIME ZONE 'Asia/Manila')::date <> k.old_d)::int AS n_diff,
-           min((s.submitted_at AT TIME ZONE 'Asia/Manila')::date) AS new_d
+    SELECT k.guard_id, k.detachment_id, k.deviation_key, k.old_d, k.first_action_at,
+           count(s.id)::int AS n_match,
+           coalesce(bool_and(s.deleted_at IS NULL), false) AS start_live,
+           max(s.submitted_at) AS start_at,
+           max((s.submitted_at AT TIME ZONE 'Asia/Manila')::date) AS new_d
       FROM (SELECT a.guard_id, a.detachment_id, a.deviation_key,
                    substring(a.deviation_key from '([0-9]{4}-[0-9]{2}-[0-9]{2})$')::date AS old_d,
-                   max(a.submitted_at) AS last_action_at
+                   min(a.submitted_at) AS first_action_at
               FROM public.deviation_actions a
              WHERE a.guard_id IS NOT NULL AND a.detachment_id IS NOT NULL
                AND a.deviation_key ~ ('^late_start:' || a.guard_id::text || ':[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -136,23 +141,21 @@ BEGIN
         ON s.guard_id = k.guard_id AND s.detachment_id = k.detachment_id
        AND s.type = 'start'
        AND (s.submitted_at AT TIME ZONE 'UTC')::date = k.old_d
-       -- a Start filed after every action on the key cannot be what those actions were about
-       AND s.submitted_at <= k.last_action_at
-       -- the OLD view's predicate, on the UTC clock it ran under, with no deleted_at filter (the old view had none, so a trashed Start
-       -- could have produced the action too): only such a Start could have produced the action
+       -- the OLD view's predicate, on the UTC clock it ran under
        AND ((s.shift = 'DS' AND (EXTRACT(hour FROM (s.submitted_at AT TIME ZONE 'UTC'))::int * 60
                                  + EXTRACT(minute FROM (s.submitted_at AT TIME ZONE 'UTC'))::int) > 510)
          OR (s.shift = 'NS' AND (EXTRACT(hour FROM (s.submitted_at AT TIME ZONE 'UTC'))::int * 60
                                  + EXTRACT(minute FROM (s.submitted_at AT TIME ZONE 'UTC'))::int) > 1230))
-     GROUP BY k.guard_id, k.detachment_id, k.deviation_key, k.old_d
+     GROUP BY k.guard_id, k.detachment_id, k.deviation_key, k.old_d, k.first_action_at
      ORDER BY k.old_d DESC, k.guard_id, k.detachment_id
   LOOP
-    CONTINUE WHEN r.n_dates > 0 AND r.n_diff = 0;
-    v_new := 'late_start:' || r.guard_id::text || ':' || to_char(r.new_d, 'YYYY-MM-DD');
-    IF r.n_dates = 1 AND NOT EXISTS (
+    -- The move rule is deliberately strict: leaving a key alone is always safe, a wrong move attaches an action to another incident.
+    IF r.n_match = 1 AND r.start_live AND r.start_at <= r.first_action_at AND r.new_d <> r.old_d AND NOT EXISTS (
          SELECT 1 FROM public.deviation_actions a
-          WHERE a.deviation_key = v_new AND a.detachment_id = r.detachment_id) THEN
-      UPDATE public.deviation_actions a SET deviation_key = v_new
+          WHERE a.deviation_key = 'late_start:' || r.guard_id::text || ':' || to_char(r.new_d, 'YYYY-MM-DD')
+            AND a.detachment_id = r.detachment_id) THEN
+      UPDATE public.deviation_actions a
+         SET deviation_key = 'late_start:' || r.guard_id::text || ':' || to_char(r.new_d, 'YYYY-MM-DD')
        WHERE a.deviation_key = r.deviation_key AND a.detachment_id = r.detachment_id
          AND a.guard_id = r.guard_id;
       v_moved := v_moved + 1;
@@ -161,7 +164,7 @@ BEGIN
     END IF;
   END LOOP;
   COMMENT ON FUNCTION public.rekey_late_start_actions() IS 'ran once: late_start keys re-dated to Manila';
-  RAISE NOTICE 'late_start action keys: % re-keyed to the Manila date, % ambiguous and left as is', v_moved, v_left;
+  RAISE NOTICE 'late_start action keys: % re-keyed to the Manila date, % left as is', v_moved, v_left;
   RETURN v_moved;
 END
 $function$;

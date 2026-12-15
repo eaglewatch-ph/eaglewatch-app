@@ -115,6 +115,7 @@ export const PAGE_ROUTES: readonly string[] = [
   '/dashboard/admin/deployment/guard-movement/borrowed',
   '/dashboard/admin/deployment/guard-movement/calendar',
   '/dashboard/admin/deployment/guard-movement/deployment-report',
+  '/dashboard/admin/deployment/guard-movement/held',
   '/dashboard/admin/deployment/guard-movement/import',
   '/dashboard/admin/deployment/guard-movement/new-guards',
   '/dashboard/admin/deployment/guard-movement/print-batch',

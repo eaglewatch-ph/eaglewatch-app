@@ -84,4 +84,18 @@ describe('authorised manhours', () => {
     expect(d.manhoursTotal).toBe(4)
     expect(d.manhoursText).toBe('0 DS (4h) = 4 manhours')
   })
+
+  it('a saved-count store prices its temporary line at the line\'s own hours: 1 saved DS under a 12h window + an 8h temporary DS = 20 manhours (not 2 x 12)', () => {
+    const d = storeDutyOnDate({ ...det, ds_count: 1, ns_count: 0 }, [
+      idof({ id: 't', post_type: 'temporary', ...allDays(1, 0), hours_per_day: 8 }),
+    ], DATE)
+    expect(d.manhoursTotal).toBe(20)
+    expect(d.ds).toMatchObject({ count: 2, manhours: 20 })
+  })
+
+  it('a saved-count store: an 8h temporary decrease takes 8h off the 12h baseline, and never drops below 0', () => {
+    const idofs = [idof({ id: 't', post_type: 'temporary', request_type: 'decrease', ...allDays(1, 0), hours_per_day: 8 })]
+    expect(storeDutyOnDate({ ...det, ds_count: 2, ns_count: 0 }, idofs, DATE).manhoursTotal).toBe(16)
+    expect(storeDutyOnDate({ ...det, ds_count: 1, ns_count: 0 }, idofs, DATE).manhoursTotal).toBe(4)
+  })
 })

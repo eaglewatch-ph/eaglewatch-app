@@ -7,8 +7,8 @@
 //             store-wide label, an authorised count > 0 for a given date).
 //   hours     where a permanent IDOF decides the store, the LEDGER's hours (authorizedHoursForDate: each line's own hours_per_day, so a
 //             10h line under a 12h window is 10h) plus the temporary delta from computeTemporaryHoursByShift (each temporary line at
-//             its own hours_per_day, clamp(perm+temp,0) - clamp(perm,0)), whatever the net headcount; a saved-count store has no rate,
-//             so its window hours are the only option.
+//             its own hours_per_day, clamp(perm+temp,0) - clamp(perm,0)), whatever the net headcount; a saved-count store has no rate, so its
+//             saved baseline is priced at the window length, with its temporary lines still at their own hours_per_day.
 //   counts    CLAUDE.md invariant #3: countLedgerForStore (permanent IDOF rows decide; else the saved counts) + the live temporary
 //             delta, clamped per shift (authorizedGdsForDateWithTemp) - never a raw ds_count / ns_count.
 // `idofs` must be ALL the store's IDOF rows (permanent + temporary).
@@ -90,22 +90,25 @@ export function storeDutyOnDate(det: DutyDetachment, idofs: IdofEntry[], date: s
   )
   const windows = expectedShiftWindows(windowInput(det), idofs, { date })
   const covered = idofCoversStore(idofs)
-  const tempHours = covered
-    ? computeTemporaryHoursByShift(
-        idofs.filter((i) => i.post_type === 'permanent') as unknown as BilledIdofRow[],
-        idofs.filter((i) => i.post_type === 'temporary') as unknown as BilledIdofRow[],
-        date,
-        date,
-      )
-    : null
+  const temps = idofs.filter((i) => i.post_type === 'temporary') as unknown as BilledIdofRow[]
+  // A covered store's permanent side is the ledger rows themselves. A saved-count store has no rate, so its saved baseline is priced at
+  // the shift's window length: a one-row stand-in carrying that baseline as hours (hours_per_day 1) goes through the same
+  // clamp(perm+temp,0) - clamp(perm,0) delta, so each temporary line still counts at its own hours_per_day.
+  const baseHours = (shift: Shift) => authorizedGdsForDateWithTemp(ledger, date, shift === 'ds' ? 'day' : 'night').permanent * windows[shift].hours
+  const permRows: BilledIdofRow[] = covered
+    ? (idofs.filter((i) => i.post_type === 'permanent') as unknown as BilledIdofRow[])
+    : [{
+        request_type: 'increase', start_date: null, end_date: null, hours_per_day: 1,
+        ...Object.fromEntries(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].flatMap((d) => [[`${d}_ds_count`, baseHours('ds')], [`${d}_ns_count`, baseHours('ns')]])),
+      }]
+  const tempHours = computeTemporaryHoursByShift(permRows, temps, date, date)
   const one = (shift: Shift) => {
     const auth = authorizedGdsForDateWithTemp(ledger, date, shift === 'ds' ? 'day' : 'night')
     const count = auth.effective
     const w = windows[shift]
     // A zero net headcount can still carry ledger hours (a 12h increase and an 8h decrease = 4h): read them before deciding to skip.
-    const manhours = tempHours
-      ? Math.max(0, authorizedHoursForDate(idofs, date, shift === 'ds' ? 'day' : 'night') + tempHours[shift])
-      : count * w.hours
+    const baseline = covered ? authorizedHoursForDate(idofs, date, shift === 'ds' ? 'day' : 'night') : baseHours(shift)
+    const manhours = Math.max(0, baseline + tempHours[shift])
     return { count, manhours, w }
   }
   const dsAuth = one('ds')

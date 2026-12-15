@@ -6,7 +6,7 @@
 -- ORDER: run this FIRST, before docs/runbooks/2027-01-13-mcdo-loose-bulk-undo-rollback.sql, docs/runbooks/2026-12-24-mcdo-clear-duplicate-keep-tier1-rollback.sql and docs/runbooks/2026-12-24-mcdo-loose-duplicates-rollback.sql:
 -- the last two refuse while this migration is live (the full one would leave the triggers dropped here behind, and this runbook cannot repair that afterwards).
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 drop trigger if exists mcdo_import_rows_undone_rejection on public.mcdo_form_import_rows;
 drop function if exists public.mcdo_import_row_undone_rejection();
@@ -159,3 +159,5 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;

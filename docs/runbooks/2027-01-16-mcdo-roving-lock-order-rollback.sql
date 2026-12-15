@@ -6,7 +6,7 @@
 -- ORDER: newest first. If 20270118150000_mcdo_save_expected.sql is live, run docs/runbooks/2027-01-18-mcdo-save-expected-rollback.sql before this file (the guard below refuses while the 8-argument mcdo_save_store exists). Run THIS file before docs/runbooks/2027-01-12-mcdo-store-edit-keeps-unchanged-rollback.sql, docs/runbooks/2027-01-08-mcdo-keep-unchanged-pick-held-rollback.sql
 -- and docs/runbooks/2026-12-28-mcdo-roving-rollback.sql. It refuses to run once the 2027-01-08 rollback has been run (the guard below): roll 20270108100600 forward again first.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $guard$
 begin
@@ -487,3 +487,5 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;

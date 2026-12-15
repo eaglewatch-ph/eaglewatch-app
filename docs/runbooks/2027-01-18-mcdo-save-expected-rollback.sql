@@ -5,7 +5,7 @@
 -- ORDER: run this file FIRST, before docs/runbooks/2027-01-16-mcdo-roving-lock-order-rollback.sql (that one refuses while the 8-argument save exists), and roll the APP back before it:
 -- the new app sends p_expected_detachment_id / p_check_expected, which this file removes. It refuses to run unless the 8-argument save exists.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $guard$
 begin
@@ -231,3 +231,5 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;

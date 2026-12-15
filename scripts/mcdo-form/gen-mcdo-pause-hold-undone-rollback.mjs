@@ -29,6 +29,12 @@
 //     Run it BEFORE the 2027-01-20 fence rollback; the 2027-01-20 import-commit rollback then finds the restored 9-argument function it needs.
 // from the files that define the PRE-migration bodies, never typed by hand. Same signatures: grants stay, restated. Every body keeps its own SET clause (h33).
 // --check exits 1 when a committed runbook differs from what the sources generate.
+// LOCK TIMEOUT (#201). The runbooks are hand-run, and `psql -f` without a begin; is autocommit: a top-level `set local lock_timeout` then only warns and the DDL below it
+// (drop trigger, alter table, create or replace function) waits for its ACCESS EXCLUSIVE lock without a bound while the McDo pages queue behind it. So a top-level
+// statement is the SESSION-level `set lock_timeout = '5s';` (in force under autocommit and inside begin; ... commit;), undone by a closing `reset lock_timeout;` so a
+// committed run does not leave the operator's connection with a 5 s limit (a rolled-back dry run undoes the SET with the rollback). A lock taken by a standalone LOCK
+// TABLE would need the same session-level SET before it; the audit runbook instead takes its locks INSIDE DO blocks, each with its own `set local lock_timeout` (the DO
+// block is its own transaction under autocommit), and has no top-level SET. The unit test lib/mcdo-stores/__tests__/roving-rollback-runbook.test.ts pins both forms.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -72,7 +78,7 @@ const pickText = `-- ROLLBACK for 20270108100600_mcdo_keep_unchanged_pick_held.s
 -- is live, docs/runbooks/2027-01-12-mcdo-store-edit-keeps-unchanged-rollback.sql (then roll forward 20270108100600, 20270112100500 and 20270116100200 again, in that order, if a later rollback is undone).
 -- This file refuses to run while mcdo_lock_send_rows exists (the lock-order save body calls it) or while the 7-argument mcdo_change_classification of 20270112100500 exists.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $guard$
 begin
@@ -102,6 +108,8 @@ begin
   end loop;
 end
 $rb$;
+
+reset lock_timeout;
 `
 
 const HELD = '20270108100600_mcdo_keep_unchanged_pick_held.sql'
@@ -115,7 +123,7 @@ const keepsText = `-- ROLLBACK for 20270112100500_mcdo_store_edit_keeps_unchange
 -- mcdo_change_classification loses its p_seen_stores parameter: the 7-argument overload is dropped and the 6-argument one of 20261226100000 is back (the Reconcile card's
 -- list check is gone: deploy the reverted app first, the current app passes the extra argument).
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 -- pre-image (${HELD})
 ${extract(HELD, 'mcdo_apply_state_rules', { markerOk: true })}
@@ -151,6 +159,8 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;
 `
 
 const KEEP = '20261224100200_mcdo_clear_duplicate_keep_tier1.sql'
@@ -164,7 +174,7 @@ const clearText = `-- ROLLBACK for 20270108100700_mcdo_duplicate_rejections.sql 
 -- ORDER: run this FIRST, before docs/runbooks/2027-01-13-mcdo-loose-bulk-undo-rollback.sql, docs/runbooks/2026-12-24-mcdo-clear-duplicate-keep-tier1-rollback.sql and docs/runbooks/2026-12-24-mcdo-loose-duplicates-rollback.sql:
 -- the last two refuse while this migration is live (the full one would leave the triggers dropped here behind, and this runbook cannot repair that afterwards).
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 drop trigger if exists mcdo_import_rows_undone_rejection on public.mcdo_form_import_rows;
 drop function if exists public.mcdo_import_row_undone_rejection();
@@ -204,6 +214,8 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;
 `
 
 const RPCS = '20261224100100_mcdo_loose_duplicates_rpcs.sql'
@@ -215,7 +227,7 @@ const undoText = `-- ROLLBACK for 20270113100100_mcdo_loose_bulk_undo_not_a_reje
 -- (through mcdo_clear_duplicate and the undone trigger), so the preview never proposes those pairs again. Pairs already removed or recorded stay as they are. The 5-argument signature
 -- (p_preview_id) is dropped and the 4-argument one restored with its grants. Run it AFTER the app that sends p_preview_id is rolled back (that app's call would find no such function).
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $drop$
 begin
@@ -242,6 +254,8 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;
 `
 
 const SAVE8_SIG = 'public.mcdo_save_store(uuid, uuid, jsonb, text, uuid, uuid, uuid, boolean)'
@@ -259,7 +273,7 @@ const lockOrderText = `-- ROLLBACK for 20270116100200_mcdo_roving_lock_order.sql
 -- ORDER: newest first. If 20270118150000_mcdo_save_expected.sql is live, run docs/runbooks/2027-01-18-mcdo-save-expected-rollback.sql before this file (the guard below refuses while the 8-argument mcdo_save_store exists). Run THIS file before docs/runbooks/2027-01-12-mcdo-store-edit-keeps-unchanged-rollback.sql, docs/runbooks/2027-01-08-mcdo-keep-unchanged-pick-held-rollback.sql
 -- and docs/runbooks/2026-12-28-mcdo-roving-rollback.sql. It refuses to run once the 2027-01-08 rollback has been run (the guard below): roll 20270108100600 forward again first.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $guard$
 begin
@@ -324,6 +338,8 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;
 `
 
 const LOCKMIG = '20270116100200_mcdo_roving_lock_order.sql'
@@ -334,7 +350,7 @@ const saveExpectedText = `-- ROLLBACK for 20270118150000_mcdo_save_expected.sql 
 -- ORDER: run this file FIRST, before docs/runbooks/2027-01-16-mcdo-roving-lock-order-rollback.sql (that one refuses while the 8-argument save exists), and roll the APP back before it:
 -- the new app sends p_expected_detachment_id / p_check_expected, which this file removes. It refuses to run unless the 8-argument save exists.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $guard$
 begin
@@ -371,6 +387,8 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;
 `
 
 const IMPORT_COMMIT_SIG = 'public.mcdo_import_commit(uuid, uuid, integer, uuid, jsonb, jsonb, jsonb, jsonb, jsonb)'
@@ -380,7 +398,7 @@ const importCommitText = `-- ROLLBACK for 20270120110000_mcdo_import_commit.sql 
 -- ORDER: roll the APP back FIRST (the import-commit PR B2 calls this function; without it a confirm fails), and run B2's fence rollback before this file. Run this file BEFORE
 -- docs/runbooks/2027-01-18-mcdo-save-expected-rollback.sql. It refuses to run unless the function exists.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $guard$
 begin
@@ -407,6 +425,8 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;
 `
 
 const AUDIT_MIG = '20270122110200_mcdo_import_commit_audit_outbox.sql'
@@ -436,7 +456,7 @@ const fenceRollbackText = `-- ROLLBACK for 20270120130000_mcdo_import_fence.sql 
 --   select count(*) from public.mcdo_store_imports where status = 'preview' and pre_image is not null  =  0, and no import Undo started or in flight on the old app
 --   across the switch (admins reload the Import page): an old-app Undo is not stopped by the fence), and only then redeploy B2.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 ${FENCE_GUARD}
 
@@ -458,6 +478,8 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;
 `
 
 const AUDIT_COLS = ['notices', 'notices_done', 'notices_emailed', 'notices_claim', 'notices_claimed_at', 'notices_sent_at']

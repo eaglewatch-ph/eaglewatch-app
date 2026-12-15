@@ -4,7 +4,7 @@
 -- (through mcdo_clear_duplicate and the undone trigger), so the preview never proposes those pairs again. Pairs already removed or recorded stay as they are. The 5-argument signature
 -- (p_preview_id) is dropped and the 4-argument one restored with its grants. Run it AFTER the app that sends p_preview_id is rolled back (that app's call would find no such function).
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $drop$
 begin
@@ -51,3 +51,5 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;

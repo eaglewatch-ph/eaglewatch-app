@@ -4,7 +4,7 @@
 -- ORDER: roll the APP back FIRST (the import-commit PR B2 calls this function; without it a confirm fails), and run B2's fence rollback before this file. Run this file BEFORE
 -- docs/runbooks/2027-01-18-mcdo-save-expected-rollback.sql. It refuses to run unless the function exists.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $guard$
 begin
@@ -31,3 +31,5 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;

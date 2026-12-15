@@ -6,7 +6,7 @@
 -- is live, docs/runbooks/2027-01-12-mcdo-store-edit-keeps-unchanged-rollback.sql (then roll forward 20270108100600, 20270112100500 and 20270116100200 again, in that order, if a later rollback is undone).
 -- This file refuses to run while mcdo_lock_send_rows exists (the lock-order save body calls it) or while the 7-argument mcdo_change_classification of 20270112100500 exists.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $guard$
 begin
@@ -384,3 +384,5 @@ begin
   end loop;
 end
 $rb$;
+
+reset lock_timeout;

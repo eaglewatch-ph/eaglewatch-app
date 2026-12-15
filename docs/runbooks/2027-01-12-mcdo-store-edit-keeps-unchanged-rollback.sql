@@ -5,7 +5,7 @@
 -- mcdo_change_classification loses its p_seen_stores parameter: the 7-argument overload is dropped and the 6-argument one of 20261226100000 is back (the Reconcile card's
 -- list check is gone: deploy the reverted app first, the current app passes the extra argument).
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 -- pre-image (20270108100600_mcdo_keep_unchanged_pick_held.sql)
 create or replace function public.mcdo_apply_state_rules(
@@ -212,3 +212,5 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;

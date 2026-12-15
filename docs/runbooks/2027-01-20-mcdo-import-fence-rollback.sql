@@ -9,7 +9,7 @@
 --   select count(*) from public.mcdo_store_imports where status = 'preview' and pre_image is not null  =  0, and no import Undo started or in flight on the old app
 --   across the switch (admins reload the Import page): an old-app Undo is not stopped by the fence), and only then redeploy B2.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 do $guard$
 begin
@@ -40,3 +40,5 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;

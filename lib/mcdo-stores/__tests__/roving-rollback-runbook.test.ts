@@ -5,7 +5,7 @@
 // matters: a recovery that takes posts or reports before the store rows deadlocks against a link or a store save (the stores come first everywhere else), and one that
 // skips the newest-first rollback order or a roll-forward migration leaves bodies of different eras behind. The import fence and revert function (20270120130000) are named in the order, the
 // roll-forward and the catalog check: an operator who redeploys the import app with either missing sees the new confirm refused or Undo fail only in production.
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -61,5 +61,45 @@ describe('2026-12-28 roving rollback runbook, lock order of the roll-forward ste
     for (const marker of ['mcdo_lock_send_rows(', 'p_check_expected', 'public.mcdo_save_store(uuid,uuid,jsonb,text,uuid,uuid,uuid,boolean)', 'public.mcdo_import_commit(uuid,uuid,integer,uuid,jsonb,jsonb,jsonb,jsonb,jsonb,uuid,jsonb,jsonb)', 'public.mcdo_import_revert(uuid,uuid,uuid,jsonb)', 'mcdo_store_imports_fence_trg', 'app.mcdo_store_edit', 'public.mcdo_edit_roving_store(uuid,uuid,uuid,boolean,uuid)', 'v_locked', 'SELECT p_store_id AS id', "'plpgsql'", 'r.chain_group is not distinct from v_group', "has_function_privilege('service_role'"]) {
       expect(block).toContain(marker)
     }
+  })
+})
+
+// #201. Catches: a runbook that opens with `set local lock_timeout` and then runs DDL or a standalone LOCK TABLE at top level. Under `psql -f` (autocommit) SET LOCAL only
+// warns, so the 5 s bound is silently absent and the statement waits for its ACCESS EXCLUSIVE lock indefinitely while the McDo pages queue behind it.
+function lockTimeoutProblems(sql: string): string[] {
+  const code = sql.replace(/^--.*$/gm, '')
+  const problems: string[] = []
+  // top level = column 0 (DO blocks and function bodies indent their statements)
+  if (/^set local lock_timeout\b/im.test(code)) problems.push('a top-level SET LOCAL lock_timeout has no effect under autocommit')
+  const session = code.search(/^set lock_timeout = '5s';$/im)
+  const standalone = code.search(/^lock table\b/im)
+  if (standalone >= 0 && (session < 0 || session > standalone)) problems.push('a standalone LOCK TABLE is not preceded by a session-level SET lock_timeout')
+  if (session >= 0 && !/^reset lock_timeout;$/im.test(code)) problems.push('a session-level SET lock_timeout is never reset')
+  // a DO block that takes its own lock bounds it with its own SET LOCAL, before the lock
+  for (const m of code.matchAll(/do \$(\w+)\$([\s\S]*?)\$\1\$/gi)) {
+    const lock = m[2].search(/\block table\b/i)
+    if (lock >= 0 && !/set local lock_timeout = '5s';/i.test(m[2].slice(0, lock))) problems.push('a DO block takes a lock before its own SET LOCAL lock_timeout')
+  }
+  return problems
+}
+
+describe('generated McDo rollback runbooks, lock_timeout (#201)', () => {
+  it('the checker fails a standalone lock preceded only by set local, and accepts the session-level form and the DO-block form', () => {
+    const local = "set local lock_timeout = '5s';\nlock table public.t in access exclusive mode;\n"
+    expect(lockTimeoutProblems(local)).toHaveLength(2)
+    const session = "set lock_timeout = '5s';\nlock table public.t in access exclusive mode;\nreset lock_timeout;\n"
+    expect(lockTimeoutProblems(session)).toEqual([])
+    const doBlock = "do $g$\nbegin\n  set local lock_timeout = '5s';\n  lock table public.t in access exclusive mode;\nend\n$g$;\n"
+    expect(lockTimeoutProblems(doBlock)).toEqual([])
+    expect(lockTimeoutProblems(doBlock.replace("  set local lock_timeout = '5s';\n", ''))).toHaveLength(1)
+    expect(lockTimeoutProblems("set lock_timeout = '5s';\ndrop table public.t;\n")).toEqual(['a session-level SET lock_timeout is never reset'])
+  })
+
+  it('every runbook the generator writes is sound', () => {
+    const dir = join(process.cwd(), 'docs/runbooks')
+    const generated = readdirSync(dir).filter((f) => f.endsWith('.sql')).map((f) => [f, readFileSync(join(dir, f), 'utf8')] as const)
+      .filter(([, sql]) => sql.includes('gen-mcdo-pause-hold-undone-rollback.mjs: fix the generator'))
+    expect(generated.length).toBe(9)
+    for (const [file, sql] of generated) expect({ file, problems: lockTimeoutProblems(sql) }).toEqual({ file, problems: [] })
   })
 })

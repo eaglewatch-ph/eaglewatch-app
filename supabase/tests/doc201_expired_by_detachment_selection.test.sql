@@ -5,10 +5,11 @@
 -- Today = 2026-06-20. Detachment D holds four counted guards (a two-key set twice, a one-key set, a three-key set) and three
 -- guards that must NOT count (resigned, pending renewal, nothing expired); detachment E holds one guard (isolation).
 -- Section 6 (migration 20270223090000): expiring_guard_sets = guards whose DUE-WITHIN-30-DAYS documents are exactly that set.
+-- Section 6c/6f/6g (migration 20270226090000): a detachment (or the NULL one) with documents due soon but none expired now has a row too.
 -- Section 7 (same migration): a TEST-coded guard and an office_staff employee in D are out of BOTH the expired and the expiring legs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(28);
+select plan(30);
 
 insert into auth.users (id, email, aud, role) values
   ('d0c20a00-0000-4000-b000-000000000001', 'pgtap-sel-admin@pgtap.invalid', 'authenticated', 'authenticated');
@@ -201,8 +202,22 @@ select is((select expiring_guard_sets from public.doc201_expired_by_detachment('
   '6a. expiring_guard_sets: a guard with two documents due lands once, under the sorted two-key set; equal sets add up; due-today and day-30 count, day-31, pending-renewal, resigned and pending-licence do not');
 select is((select expiring_guard_sets from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d02'),
   '{"drug_test":1}'::jsonb, '6b. another detachment has its own expiring sets (no bleed between detachments)');
-select is((select count(*)::int from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d03'), 0,
-  '6c. a detachment with documents due soon but none expired is still not returned (rows stay driven by expired documents)');
+select is((select jsonb_build_array(expired_docs, guards_affected, severe_docs, worst_days_overdue, per_type, per_type_worst, guard_sets, expiring_guard_sets)
+             from public.doc201_expired_by_detachment('2026-06-20') where detachment_id = 'd0c20a00-0000-4000-8000-000000000d03'),
+  '[0, 0, 0, 0, {}, {}, {}, {"drug_test": 1}]'::jsonb,
+  '6c. a detachment with documents due soon but none expired IS returned (owner decision 2026-12-15): every expired figure is a non-null 0 / {}, expiring_guard_sets carries its guard');
+-- g14 has no detachment: the "Unassigned" row is driven by its due-soon document alone and appears once.
+insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name, start_date)
+  values (pg_temp.en(14), 'guard', 'on_duty', null, 'pgtap', 'sel-g14', '2025-01-01');
+insert into public.employee_document_records (employee_id, document_type_id, expiry_date) values (pg_temp.en(14), pg_temp.ty('drug_test'), '2026-06-23');
+select is((select jsonb_build_array(count(*), min(detachment_name), min(expired_docs), min(expiring_guard_sets::text))
+             from public.doc201_expired_by_detachment('2026-06-20') where detachment_id is null),
+  '[1, "Unassigned", 0, "{\"drug_test\": 1}"]'::jsonb,
+  '6f. the NULL (Unassigned) detachment is one row, listed for its expiring guard alone');
+select ok((select max(t.ord) filter (where t.expired_docs > 0) < min(t.ord) filter (where t.expired_docs = 0)
+             from public.doc201_expired_by_detachment('2026-06-20') with ordinality as t(detachment_id, detachment_name, expired_docs, guards_affected,
+               worst_days_overdue, severe_docs, per_type, per_type_worst, guard_sets, expiring_guard_sets, ord)),
+  '6g. expiring-only rows sink below every row that has expired documents');
 create function pg_temp.derived_expiring(sel text[]) returns bigint language sql stable as $$
   select coalesce(sum(j.value::bigint), 0)::bigint
     from public.doc201_expired_by_detachment('2026-06-20') d cross join lateral jsonb_each_text(d.expiring_guard_sets) j

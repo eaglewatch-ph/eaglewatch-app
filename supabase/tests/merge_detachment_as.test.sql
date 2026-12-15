@@ -60,11 +60,16 @@ select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, 
 reset role;
 select is((select count(*)::int from public.detachments where id = pg_temp.u(13)), 1, 'a refused (mismatched) call leaves the old store in place');
 select is((select count(*)::int from public.detachment_merges where src_id = pg_temp.u(13)), 0, 'a refused (mismatched) call leaves no merge record');
--- catches (allow): the friendly name check turning away a name that only differs in inner spacing (the page shows runs of spaces as one)
+-- catches (allow): a stored name with repeated or non-breaking spaces (the page shows them as plain single spaces) being refused with a false
+-- "renamed" message: the app sends the exact name it read, and the comparison is exact
+set local session_replication_role = replica;
+update public.detachments set name = 'pgTAP  as-merge' || chr(160) || 'site 13 ' where id = pg_temp.u(13);
+set local session_replication_role = origin;
 set local role service_role;
-select lives_ok(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(13), pg_temp.u(14), pg_temp.u(1), '  pgTAP   as-merge  site 13 '), 'allow: a matching name with different inner spacing merges');
+select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(13), pg_temp.u(14), pg_temp.u(1), 'pgTAP as-merge site 13')), 'P0001', 'deny: a name that is not exactly the stored name is refused');
+select lives_ok(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(13), pg_temp.u(14), pg_temp.u(1), 'pgTAP  as-merge' || chr(160) || 'site 13 '), 'allow: the exact stored name (repeated, non-breaking and trailing spaces) merges');
 reset role;
-select is((select count(*)::int from public.detachments where id = pg_temp.u(13)), 0, 'the old store is gone after the spaced-name merge');
+select is((select count(*)::int from public.detachments where id = pg_temp.u(13)), 0, 'the old store is gone after the exact-name merge');
 
 select * from finish();
 rollback;

@@ -2,7 +2,7 @@
 
 // Super Admin "Merge into another store": the preview (what will move) and the merge itself. The work is public.merge_detachment_as
 // (20270225100300): service_role only, it records the pressing admin as merged_by, refuses a non-admin-tier actor and rolls the merge back if the
-// store was renamed since the typed name was checked (p_expected_name). The app gate here is
+// store was renamed since its name was read here (p_expected_name, the exact DB name). The app gate here is
 // Super Admin only (owner decision 2026-12-15): a section admin with Clients edit access may not merge.
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireSuperAdminAction } from '@/lib/admin-rbac/require'
@@ -89,7 +89,7 @@ export async function mergeDetachment(input: { srcId: string; dstId: string; con
     }
 
     rpcSent = true
-    const { error, status } = await admin.rpc('merge_detachment_as', { p_src: srcId, p_dst: dstId, p_actor: gate.userId, p_expected_name: input.confirmName })
+    const { error, status } = await admin.rpc('merge_detachment_as', { p_src: srcId, p_dst: dstId, p_actor: gate.userId, p_expected_name: src.name })
     if (error) {
       // The function is applied right after the owner's merge, so the code can be live a few minutes before it.
       if (error.code === 'PGRST202' || error.code === '42883') return { ok: false, error: MERGE_NOT_READY_TEXT }

@@ -57,8 +57,8 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
   const searchOpts = useMemo(() => ({ clientId: clientId ?? undefined, excludeIds: [srcId] }), [clientId, srcId])
 
   // The name to type is the one the preview just read (a rename in another tab changes it); whitespace runs collapse, as the page shows them.
-  const confirmTarget = collapse(preview.state === 'ready' && preview.name.trim() !== '' ? preview.name : srcName)
-  const nameMatches = confirmTarget !== '' && collapse(typed) === confirmTarget
+  const name = collapse(preview.state === 'ready' && preview.name.trim() !== '' ? preview.name : srcName)
+  const nameMatches = name !== '' && collapse(typed) === name
   const canConfirm = preview.state === 'ready' && dstId !== '' && nameMatches
 
   async function run() {
@@ -69,7 +69,7 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
       // mergeDetachment revalidates nothing: the ok path repaints below; every other result owes the refresh of an earlier rejection.
       const refreshOwed = noteServerReached()
       if (r.ok) {
-        toast.success(`Merged “${srcName}” into “${r.data.keptName}”`)
+        toast.success(`Merged “${name}” into “${r.data.keptName}”`)
         onOpenChange(false)
         void safeRefresh()
         return
@@ -99,12 +99,13 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
     <ConfirmActionDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={`Merge “${srcName}” into another store?`}
+      title={`Merge “${name}” into another store?`}
       description={
         <span className="block space-y-2">
           <span className="block">
-            Records linked to “{srcName}” move to the store you keep, except where the store you keep already has its own (its Security Assistant, guard slots and
-            inspection settings): those stay, and the old store’s are dropped. Then “{srcName}” is removed. This can’t be undone from the app.
+            Records linked to “{name}” move to the store you keep, except where the store you keep already has its own (its Security Assistant, guard slots and
+            inspection settings): those stay, and the old store’s are dropped. Some of the old store’s settings and history (for example its DAR hours history and
+            its own claims) are dropped too and kept only in the merge record. Then “{name}” is removed. This can’t be undone from the app.
           </span>
           {preview.state === 'ready' && preview.clientId === null && (
             <span className="block">This store has no company, so it can only be merged into another store that has no company.</span>
@@ -141,7 +142,7 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
           </div>
         </div>
         <div>
-          <label className="block text-xs font-medium text-foreground mb-1" htmlFor="merge-confirm-name">Type the old store’s name to confirm: <span className="font-semibold">{confirmTarget}</span></label>
+          <label className="block text-xs font-medium text-foreground mb-1" htmlFor="merge-confirm-name">Type the old store’s name to confirm: <span className="font-semibold">{name}</span></label>
           <Input
             id="merge-confirm-name"
             value={typed}

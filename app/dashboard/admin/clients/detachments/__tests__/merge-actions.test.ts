@@ -82,7 +82,7 @@ describe('mergeDetachment', () => {
   it('merges as the pressing Super Admin (p_actor) and audits it, returning the kept store', async () => {
     const r = await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: '  Old Plaza ' })
     expect(r).toEqual({ ok: true, data: { keptId: DST, keptName: 'Kept Plaza' } })
-    expect(mocks.rpc).toHaveBeenCalledWith('merge_detachment_as', { p_src: SRC, p_dst: DST, p_actor: 'user-super', p_expected_name: '  Old Plaza ' })
+    expect(mocks.rpc).toHaveBeenCalledWith('merge_detachment_as', { p_src: SRC, p_dst: DST, p_actor: 'user-super', p_expected_name: 'Old Plaza' })
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'detachment.merge', resourceId: DST }))
   })
   it('shows a P0001 refusal verbatim (user-facing by design) and audits nothing', async () => {
@@ -125,6 +125,8 @@ describe('mergeDetachment', () => {
   it('accepts the typed name with whitespace runs collapsed', async () => {
     mocks.names = { [SRC]: 'Old  Plaza', [DST]: 'Kept Plaza' }
     expect(await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' })).toMatchObject({ ok: true })
+    // the database compares exactly, so it is sent the stored name, not the typed one (a false "renamed" refusal otherwise)
+    expect(mocks.rpc).toHaveBeenCalledWith('merge_detachment_as', expect.objectContaining({ p_expected_name: 'Old  Plaza' }))
   })
   it('still reports success when only the audit write fails (the merge has landed)', async () => {
     mocks.audit.mockRejectedValueOnce(new Error('audit down'))

@@ -17,7 +17,8 @@ vi.mock('../merge-actions', () => ({
 }))
 vi.mock('../bulk-actions', () => ({ undoDetachmentStatusChange: vi.fn() }))
 vi.mock('@/lib/datetime/today-context', () => ({ useToday: () => '2026-10-07' }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
+const refresh = vi.hoisted(() => vi.fn())
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push: vi.fn() }) }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: vi.fn() }))
 vi.mock('../DetachmentCommandDrawer', () => ({ default: () => null }))
 // The real picker searches through a server action; this stand-in just picks one store.
@@ -105,6 +106,9 @@ describe('Merge into another store', () => {
     expect(merge).toBeDisabled()
     fireEvent.change(box, { target: { value: 'Alpha Mall 2' } })
     await waitFor(() => expect(merge).toBeEnabled())
+    // one name everywhere: the title, the description and the prompt all use the name the preview read, not the stale list name
+    expect(await dialog()).toHaveTextContent('Merge “Alpha Mall 2” into another store?')
+    expect(await dialog()).not.toHaveTextContent('Alpha Mall”')
   })
 
   // catches: a lost reply after a committed merge leaving the dialog open on a store that is gone (an admin retry hits "no longer exists")
@@ -116,6 +120,7 @@ describe('Merge into another store', () => {
     fireEvent.click(merge)
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Merge failed. It may already be done.'))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   })
 
   // catches: a blocked Delete leaving a Super Admin with only "Terminate" for a duplicate, or offering merge to someone the server refuses

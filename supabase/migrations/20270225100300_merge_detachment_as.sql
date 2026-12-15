@@ -4,10 +4,10 @@
 -- puts the actor into the transaction-local claims (keeping the existing role claim) and calls it.
 -- The app gate is Super Admin (requireSuperAdminAction); the check below is the database backstop: the actor must be an active
 -- profile in the admin tier (has_admin_tier_role). Closed to every session role, open to service_role only.
--- p_expected_name is the old store's name the admin typed. The app checks it in a separate read first, but a rename can commit between that
--- read and this call; so AFTER the merge, the name merge_detachment recorded (src_name, read from the source row under its own lock) is
--- compared with it (trim + collapse runs of spaces, tabs and line breaks, as the app does). A mismatch raises, which rolls the whole merge back. Nothing is
--- locked or read before the merge, so merge_detachment's lock order stays first.
+-- p_expected_name is the old store's name exactly as the app just read it from the database (after checking the admin's typed name against it).
+-- A rename can commit between that read and this call; so AFTER the merge, the name merge_detachment recorded (src_name, read from the source
+-- row under its own lock) is compared with it EXACTLY. A mismatch raises, which rolls the whole merge back. Nothing is locked or read before
+-- the merge, so merge_detachment's lock order stays first.
 create or replace function public.merge_detachment_as(p_src uuid, p_dst uuid, p_actor uuid, p_expected_name text)
 returns void
 language plpgsql
@@ -34,7 +34,7 @@ begin
   -- the record this call just wrote carries the source name as read under merge_detachment's lock
   select m.src_name into v_name from detachment_merges m where m.src_id = p_src and m.merge_txid = txid_current() order by m.merged_at desc, m.id limit 1;
   if not found
-     or regexp_replace(btrim(coalesce(v_name, '')), '[ ' || chr(9) || chr(10) || chr(13) || ']+', ' ', 'g') is distinct from regexp_replace(btrim(p_expected_name), '[ ' || chr(9) || chr(10) || chr(13) || ']+', ' ', 'g') then
+     or v_name is distinct from p_expected_name then
     raise exception 'The store was renamed while you were merging — nothing was changed. Check the name and try again.' using errcode = 'P0001';
   end if;
 end

@@ -19,15 +19,20 @@ vi.mock('@/lib/supabase/server', () => ({
       h.fromTables.push(table)
       let ids: string[] | null = null
       let idCol = 'id'
+      let cap: number | null = null
+      let wantCount = false
       const q: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'is', 'not', 'gte', 'lte', 'order', 'range', 'limit']) q[m] = () => q
+      for (const m of ['eq', 'is', 'not', 'gte', 'lte', 'order', 'range']) q[m] = () => q
+      q.select = (_c?: string, o?: { count?: string }) => { wantCount = o?.count === 'exact'; return q }
+      q.limit = (n: number) => { cap = n; return q }
       q.in = (col: string, v: string[]) => { if (col === 'id' || col === 'detachment_id') { ids = v; idCol = col } return q }
       const rows = () => {
         const all = h.tables[table] ?? []
         return ids ? all.filter((r) => ids!.includes(r[idCol] as string)) : all
       }
       q.maybeSingle = () => Promise.resolve({ data: rows()[0] ?? null, error: null })
-      q.then = (res: (v: { data: unknown[]; error: null }) => unknown) => res({ data: rows(), error: null })
+      q.then = (res: (v: { data: unknown[]; error: null; count?: number }) => unknown) =>
+        res({ data: cap === null ? rows() : rows().slice(0, cap), error: null, ...(wantCount ? { count: rows().length } : {}) })
       return q
     },
     rpc: () => {
@@ -129,6 +134,17 @@ describe('loadDtrCellCompliance', () => {
     expect(r.data.uir.filed).toBe(2)
     expect(r.data.uir.uirs).toHaveLength(2)
     expect(h.fromTables).not.toContain('v_uir_deviations')
+  })
+
+  it('counts every UIR filed on the duty day, not just the 50 it links: 60 filed read "60 filed", with the linked list kept under 100 ids', async () => {
+    h.tables.v_uir_shortfall_daily = [{ uir_count: 60 }]
+    h.tables.v_uir_duty_day = Array.from({ length: 60 }, (_, i) => ({ uir_id: `u${i}` }))
+    h.tables.guard_uirs = Array.from({ length: 60 }, (_, i) => ({ id: `u${i}`, uir_ref: `UIR-${i}`, review_status: 'pending' }))
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir.state).toBe('ok')
+    expect(r.data.uir.filed).toBe(60)
+    expect(r.data.uir.uirs).toHaveLength(50)
   })
 
   it('does not judge a Start filed for the other shift against the entry\'s shift window (no "Late by 710 min")', async () => {

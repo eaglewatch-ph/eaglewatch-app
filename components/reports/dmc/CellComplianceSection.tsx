@@ -126,7 +126,7 @@ function Ready({ data }: { data: DtrCellCompliance }) {
             {uir.state === 'lacking' && (
               <p className="text-amber-900"><span aria-hidden>⚠ </span>UIR lacking: {uir.filed} of 2 filed</p>
             )}
-            {uir.state === 'ok' && <p className="text-foreground">{uir.filed} of 2 UIRs filed.</p>}
+            {uir.state === 'ok' && <p className="text-foreground">{uir.filed > 2 ? `${uir.filed} UIRs filed.` : `${uir.filed} of 2 UIRs filed.`}</p>}
             {uir.state === 'none_owed' && <p className="text-muted-foreground">No UIR owed: no counted duty day for this guard on this date.</p>}
           </>
         )}

@@ -69,11 +69,11 @@ async function loadUir(
   sb: any,
   p: { guardId: string; detachmentId: string; date: string },
 ): Promise<DtrCellUir> {
-  // Count, verdict and links all come from the SAME list (v_uir_duty_day -> guard_uirs): a second filing between parallel reads could
+  // Count, verdict and links all come from the SAME query (v_uir_duty_day -> guard_uirs): a second filing between parallel reads could
   // otherwise print "1 of 2 filed" beside two linked reports. v_uir_shortfall_daily only decides whether UIRs are owed on the day.
   const [shortfall, dutyDay] = await Promise.all([
     sb.from('v_uir_shortfall_daily').select('uir_count').eq('guard_id', p.guardId).eq('detachment_id', p.detachmentId).eq('report_date', p.date),
-    sb.from('v_uir_duty_day').select('uir_id').eq('guard_id', p.guardId).eq('duty_date', p.date).is('deleted_at', null).limit(50),
+    sb.from('v_uir_duty_day').select('uir_id', { count: 'exact' }).eq('guard_id', p.guardId).eq('duty_date', p.date).is('deleted_at', null).limit(50),
   ])
   const counted = rows<{ uir_count: number | null }>(shortfall)
   const uirIds = rows<{ uir_id: string }>(dutyDay).map((r) => r.uir_id)
@@ -82,7 +82,8 @@ async function loadUir(
     : rows<{ id: string; uir_ref: string | null; review_status: string | null }>(
         await sb.from('guard_uirs').select('id, uir_ref, review_status').in('id', uirIds).is('deleted_at', null).order('incident_date', { ascending: true }),
       ).map((u) => ({ id: u.id, ref: u.uir_ref ?? null, status: u.review_status ?? 'pending' }))
-  const filed = uirs.length
+  // The exact count of the same query (the list is capped at 50 and only feeds the links: .in() stays under 100 ids, h12).
+  const filed = typeof dutyDay.count === 'number' ? dutyDay.count : uirs.length
 
   if (counted.length > 0) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, uirs }
 

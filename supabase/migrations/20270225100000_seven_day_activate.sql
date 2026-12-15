@@ -1,0 +1,12 @@
+-- pipeline: apply-after-deploy
+-- 7th-Day Duty activation (PR B, the LAST file). It switches the feature on: from the stamp of this file, a 7th-day streak day on or after the floor is justified and approved
+-- on the 7th-Day Duty tab, and the old Non-Compliance menu (record_deviation_action) refuses those days. Applied by the pipeline only after the code that shows the tab and the
+-- Non-Compliance status links is live on Production, so a day never loses its justification path with nothing to replace it. The PR body names this file as the owner's go.
+--
+-- WHAT: public.seven_day_activate() (20270221100400) stamps seven_day_control once. Floor = the earliest start_date among the payroll periods that cover today (PHT), that is the
+--   queue starts at the current payroll period. Already activated: it returns the stored floor and changes nothing, so a re-run is harmless.
+-- REPLAY: no migration and no seed inserts payroll_periods, so a replay (every db reset, migration-replay, e2e) reaches this file with an empty table. The function then writes a NOTICE
+--   and returns null: nothing is activated and the pgTAP "never activated" fixtures keep their state. Periods that exist but none covers today make the function RAISE (P0002) on
+--   purpose: on Production that must stop this file rather than leave it applied without an activation. The owner then gives a new go once the calendar is fixed.
+-- RECOVERY: pausing (seven_day_control.paused) stops reconcile only; the closure of the old path stays (it reads activated_at, which is durable).
+select public.seven_day_activate();

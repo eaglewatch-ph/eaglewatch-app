@@ -78,7 +78,6 @@ function props(over: Over = {}) {
     },
     allStart: '2025-01-01' as string | null,
     search: '',
-    dutyWarnings: [],
     saOptions: [],
     detachments: [{ id: 'd1', name: 'Store One' }],
     isAdmin: true,
@@ -438,5 +437,70 @@ describe('NonComplianceDashboard — search draft', () => {
   it('Clear filters stays hidden on the default view', () => {
     render(<NonComplianceDashboard {...props({ periodStart: '2026-09-06' })} />)
     expect(screen.queryByText('Clear filters')).toBeNull()
+  })
+})
+
+describe('NonComplianceDashboard — Type select', () => {
+  // One Type select per table (attendance, UIR, inspection): the first is the attendance table's.
+  const typeSelect = (i = 0) => screen.getAllByRole('combobox', { name: 'Type' })[i] as HTMLSelectElement
+
+  // Failure caught: a select that is not bound to the chip state leaves two controls showing different filters (the table follows the
+  // chip, the select says "All types"), or a pick in the select that never reaches the page action.
+  it('a pick in the select filters like the chip (page action, header badge, leaderboard)', async () => {
+    loadNonCompliancePage.mockResolvedValue(ok(5, rows(31, 5)))
+    render(<NonComplianceDashboard {...props()} />)
+    expect(typeSelect().value).toBe('')
+    fireEvent.change(typeSelect(), { target: { value: 'missing_end' } })
+    await waitFor(() => expect(loadNonCompliancePage).toHaveBeenCalledWith(expect.objectContaining({ category: 'attendance', kind: 'missing_end', offset: 0 })))
+    expect(screen.getByText((_, el) => el?.tagName === 'SPAN' && /^Filtered: No end-of-duty/i.test(el.textContent ?? ''))).toBeTruthy()
+    expect(screen.getByText(/with no end-of-duty/)).toBeTruthy() // the leaderboard follows the pick too
+    expect(typeSelect(1).value).toBe('') // the other tables are unaffected
+  })
+
+  it('a chip click is shown in the select; "All types" and the clear-filter x both reset it', async () => {
+    loadNonCompliancePage.mockResolvedValue(ok(20, rows(31, 10)))
+    render(<NonComplianceDashboard {...props()} />)
+    fireEvent.click(screen.getByRole('button', { name: /Late start: 20/ }))
+    await waitFor(() => expect(typeSelect().value).toBe('late_start'))
+    fireEvent.change(typeSelect(), { target: { value: '' } })
+    await waitFor(() => expect(typeSelect().value).toBe(''))
+    expect(screen.queryByText(/Filtered:/)).toBeNull()
+    fireEvent.change(typeSelect(), { target: { value: 'late_start' } })
+    fireEvent.click(screen.getByLabelText('Clear filter'))
+    await waitFor(() => expect(typeSelect().value).toBe(''))
+  })
+})
+
+describe('NonComplianceDashboard — 7th-day rows', () => {
+  const sdRow = (g: string, sevenDay?: DeviationRow['sevenDay']) =>
+    ({ ...row(Number(g)), id: `seven_day:g${g}:2026-10-01`, rowUid: `streak:g${g}`, kind: 'seven_day', sevenDay }) as DeviationRow & { kind: string }
+  const sevenDayProps = (rs: Array<DeviationRow & { kind: string }>) => {
+    const p = props({ total: rs.length })
+    p.pages.attendance = { total: rs.length, rows: rs as never }
+    return p
+  }
+
+  // Failure caught: any of these states rendering the old menu (the same day decided on two screens) or hiding the link to the case.
+  it('case = status chip + Open case link, queued = chip with no menu, unavailable = notice with no menu, pre-floor / inactive = the legacy menu', () => {
+    render(<NonComplianceDashboard {...sevenDayProps([
+      sdRow('1', { state: 'case', dutyId: 'duty-1', status: 'for_approval' }),
+      sdRow('2', { state: 'queued' }),
+      sdRow('3', { state: 'unavailable' }),
+      sdRow('4'),
+    ])} />)
+    const link = screen.getByRole('link', { name: /Open case/ })
+    expect(link.getAttribute('href')).toBe('/dashboard/reports/securityassistant/mcdonalds/seven-day-duty?case=duty-1')
+    expect(screen.getByText('For approval')).toBeTruthy()
+    expect(screen.getByText('Queued')).toBeTruthy()
+    expect(screen.getByText('Status unavailable')).toBeTruthy()
+    expect(screen.queryByTestId('acts-seven_day:g1:2026-10-01')).toBeNull()
+    expect(screen.queryByTestId('acts-seven_day:g2:2026-10-01')).toBeNull()
+    expect(screen.queryByTestId('acts-seven_day:g3:2026-10-01')).toBeNull()
+    expect(screen.getByTestId('acts-seven_day:g4:2026-10-01')).toBeTruthy()
+  })
+
+  it('the case link follows the page client (planet-sports)', () => {
+    render(<NonComplianceDashboard {...sevenDayProps([sdRow('1', { state: 'case', dutyId: 'duty-9', status: 'approved' })])} clientKind="planet-sports" />)
+    expect(screen.getByRole('link', { name: /Open case/ }).getAttribute('href')).toBe('/dashboard/reports/securityassistant/planet-sports/seven-day-duty?case=duty-9')
   })
 })

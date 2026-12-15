@@ -1244,7 +1244,7 @@
   "components/reports/McdoSendPanel.tsx": 16,
   "components/reports/McdoUrlPager.tsx": 11,
   "components/reports/MiniIncidentTable.tsx": 21,
-  "components/reports/NonComplianceDashboard.tsx": 113,
+  "components/reports/NonComplianceDashboard.tsx": 73,
   "components/reports/PhotoInput.tsx": 1,
   "components/reports/RatingAnchorsPopover.tsx": 3,
   "components/reports/RatingInput.tsx": 4,

@@ -1,0 +1,189 @@
+// Readers of the 7th-day duty feature. Server-only, and NOT 'use server': the pages and loaders that call them gate the viewer first (the page calls
+// requireSectionViewPage('reports-sa'), the way every report page does). What a viewer may SEE is decided in the database: the seven_day_* read
+// functions are SECURITY INVOKER, so the RLS of the seven_day tables applies to this session client.
+//
+// A failed read is an `{ error }`, never an empty list (an empty queue must not hide a load failure). The names the database does not return
+// (detachment, submitter, decider) are looked up here, best effort: a name that cannot be read is null and the screen shows a dash.
+import 'server-only'
+import { createClient } from '@/lib/supabase/server'
+import { sevenDayDb } from './db'
+import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
+import { isNextControlFlowError } from '@/lib/pdf/error-response'
+import { isUuid } from '@/lib/uuid'
+import { loadFailedText } from '@/lib/ui/failure-text'
+import type {
+  SevenDayAdvance,
+  SevenDayClientKind,
+  SevenDayControlStatus,
+  SevenDayDecision,
+  SevenDayGroup,
+  SevenDayLoadResult,
+  SevenDayLookupKey,
+  SevenDayLookupRow,
+  SevenDayPage,
+  SevenDayPageInput,
+  SevenDaySubmission,
+} from './types'
+
+export const SEVEN_DAY_LOOKUP_CHUNK = 500
+const DEFAULT_LIMIT = 25
+const SEARCH_MAX = 200
+
+const loadError = (what: string) => ({ error: loadFailedText(what) })
+
+function rethrowControlFlow(e: unknown): void {
+  if (isNextControlFlowError(e)) throw e
+}
+
+type Supa = Awaited<ReturnType<typeof createClient>>
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// names
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+type NameRow = { id: string; name: string | null }
+type NameRead = PromiseLike<{ data: NameRow[] | null; error: unknown }>
+
+async function nameMap(ids: string[], read: (chunk: string[]) => NameRead): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  if (ids.length === 0) return out
+  try {
+    const rows = await selectInChunksStrict<NameRow>(ids, read)
+    for (const r of rows) if (r.name) out.set(r.id, r.name)
+  } catch {
+    // Names are display-only: a failed lookup leaves them null rather than failing the page.
+  }
+  return out
+}
+
+/** Add `detachment_name`, `submitted_by_name` and `decided_by_name` to every day / submission / decision in the groups and advance requests (in place; they are fresh JSON). */
+async function attachNames(supabase: Supa, groups: SevenDayGroup[], advance: SevenDayAdvance[]): Promise<void> {
+  const submissions: SevenDaySubmission[] = []
+  const decisions: SevenDayDecision[] = []
+  const detachmentIds = new Set<string>()
+  const addSub = (s: SevenDaySubmission | null) => { if (s) submissions.push(s) }
+  const addDec = (d: SevenDayDecision | null) => { if (d) decisions.push(d) }
+  for (const g of groups) {
+    for (const day of g.days) {
+      detachmentIds.add(day.detachment_id)
+      addSub(day.current_submission)
+      addDec(day.current_decision)
+      for (const l of day.links) { addSub(l.submission); addDec(l.decision) }
+    }
+  }
+  for (const a of advance) { addSub(a.current_submission); addDec(a.current_decision) }
+
+  // A person with an employee row is named from it; an admin login linked to no employee from the profile.
+  const employeeIds = new Set<string>()
+  const loginIds = new Set<string>()
+  for (const s of submissions) { if (s.submitted_by_employee) employeeIds.add(s.submitted_by_employee); else loginIds.add(s.submitted_by_login) }
+  for (const d of decisions) { if (d.decided_by_employee) employeeIds.add(d.decided_by_employee); else loginIds.add(d.decided_by_login) }
+
+  const [detachments, employees, logins] = await Promise.all([
+    nameMap([...detachmentIds], (c) => supabase.from('detachments').select('id, name').in('id', c) as unknown as NameRead),
+    nameMap([...employeeIds], (c) => supabase.from('employees').select('id, name:full_name').in('id', c) as unknown as NameRead),
+    nameMap([...loginIds], (c) => supabase.from('profiles').select('id, name:full_name').in('id', c) as unknown as NameRead),
+  ])
+
+  for (const s of submissions) s.submitted_by_name = (s.submitted_by_employee ? employees.get(s.submitted_by_employee) : logins.get(s.submitted_by_login)) ?? null
+  for (const d of decisions) d.decided_by_name = (d.decided_by_employee ? employees.get(d.decided_by_employee) : logins.get(d.decided_by_login)) ?? null
+  for (const g of groups) for (const day of g.days) day.detachment_name = detachments.get(day.detachment_id) ?? null
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// readers
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** One page of streak groups with the open advance requests and the counts (seven_day_page). */
+export async function loadSevenDayPage(input: SevenDayPageInput): Promise<SevenDayLoadResult<SevenDayPage>> {
+  try {
+    const supabase = await createClient()
+    const args: Record<string, unknown> = {
+      p_client_kind: input.clientKind,
+      p_overdue_only: input.overdueOnly === true,
+      p_offset: Math.max(0, Math.trunc(input.offset ?? 0)),
+      p_limit: Math.min(100, Math.max(1, Math.trunc(input.limit ?? DEFAULT_LIMIT))),
+    }
+    if (input.statuses?.length) args.p_status = input.statuses
+    if (input.detachmentId) args.p_detachment_id = input.detachmentId
+    if (input.saId) args.p_sa_id = input.saId
+    if (input.guardId) args.p_guard_id = input.guardId
+    const search = input.search?.trim().slice(0, SEARCH_MAX)
+    if (search) args.p_search = search
+    const { data, error } = await sevenDayDb(supabase).rpc('seven_day_page', args)
+    if (error || !data) return loadError('the 7th-day duty list')
+    const page = data as unknown as SevenDayPage
+    await attachNames(supabase, page.groups, page.advance)
+    return { ok: true, data: page }
+  } catch (e) {
+    rethrowControlFlow(e)
+    return loadError('the 7th-day duty list')
+  }
+}
+
+/** The group a `?case=<dutyId>` deep link points at, even when it is outside the list's filter. `data` is null when the day is not readable (not found or no access). */
+export async function loadSevenDayById(dutyId: string): Promise<SevenDayLoadResult<SevenDayGroup | null>> {
+  if (!isUuid(dutyId)) return { ok: true, data: null }
+  try {
+    const supabase = await createClient()
+    const { data, error } = await sevenDayDb(supabase).rpc('seven_day_by_id', { p_duty_id: dutyId })
+    if (error) return error.code === 'P0002' ? { ok: true, data: null } : loadError('this case')
+    if (!data) return { ok: true, data: null }
+    const group = data as unknown as SevenDayGroup
+    await attachNames(supabase, [group], [])
+    return { ok: true, data: group }
+  } catch (e) {
+    rethrowControlFlow(e)
+    return loadError('this case')
+  }
+}
+
+/** Which (guard, work date) keys have a case, and why not when they have none (seven_day_lookup, 500 keys per call; duplicates folded). */
+export async function lookupSevenDay(keys: SevenDayLookupKey[]): Promise<SevenDayLoadResult<SevenDayLookupRow[]>> {
+  const unique = new Map<string, { guard_id: string; work_date: string }>()
+  for (const k of keys) unique.set(`${k.guardId}|${k.workDate}`, { guard_id: k.guardId, work_date: k.workDate })
+  const all = [...unique.values()]
+  if (all.length === 0) return { ok: true, data: [] }
+  try {
+    const supabase = await createClient()
+    const chunks: { guard_id: string; work_date: string }[][] = []
+    for (let i = 0; i < all.length; i += SEVEN_DAY_LOOKUP_CHUNK) chunks.push(all.slice(i, i + SEVEN_DAY_LOOKUP_CHUNK))
+    const answers = await Promise.all(chunks.map((c) => sevenDayDb(supabase).rpc('seven_day_lookup', { p_keys: c })))
+    const rows: SevenDayLookupRow[] = []
+    for (const a of answers) {
+      if (a.error) return loadError('the 7th-day duty cases')
+      rows.push(...((a.data ?? []) as unknown as SevenDayLookupRow[]))
+    }
+    return { ok: true, data: rows }
+  } catch (e) {
+    rethrowControlFlow(e)
+    return loadError('the 7th-day duty cases')
+  }
+}
+
+/** The tab badge: an SA counts the pending + returned days of their own sites, an approver counts days and advance requests for approval, anyone else 0. Null client = both clients. */
+export async function loadSevenDayPendingCount(clientKind: SevenDayClientKind | null): Promise<SevenDayLoadResult<number>> {
+  try {
+    const supabase = await createClient()
+    const { data, error } = await sevenDayDb(supabase).rpc('seven_day_pending_count', clientKind ? { p_client_kind: clientKind } : {})
+    if (error || typeof data !== 'number') return loadError('the 7th-day duty count')
+    return { ok: true, data }
+  } catch (e) {
+    rethrowControlFlow(e)
+    return loadError('the 7th-day duty count')
+  }
+}
+
+/** The switch: `active` false means the feature is not live yet (Non-Compliance keeps its old menu); `floor` is the first work date covered. */
+export async function loadSevenDayStatus(): Promise<SevenDayLoadResult<SevenDayControlStatus>> {
+  try {
+    const supabase = await createClient()
+    const { data, error } = await sevenDayDb(supabase).rpc('seven_day_status')
+    if (error) return loadError('the 7th-day duty status')
+    const row = (Array.isArray(data) ? data[0] : data) as SevenDayControlStatus | null | undefined
+    return { ok: true, data: { active: row?.active === true, floor: row?.floor ?? null, paused: row?.paused === true } }
+  } catch (e) {
+    rethrowControlFlow(e)
+    return loadError('the 7th-day duty status')
+  }
+}

@@ -14,6 +14,9 @@ import {
   type InspectionKind,
 } from '@/lib/deviations/labels'
 import DeviationActionMenu from './DeviationActionMenu'
+import { StatusChip } from '@/components/ui/status-chip'
+import { STATUS_TONE } from '@/components/seven-day/helpers'
+import { SEVEN_DAY_STATUS_LABELS, type SevenDayStatus } from '@/lib/seven-day/types'
 import { exportRowsToXlsx } from '@/lib/export-xlsx'
 import PeriodFilterChips from '@/components/PeriodFilterChips'
 import DeviationLoadBanner, { emptyTextFor } from '@/components/deviations/DeviationLoadBanner'
@@ -43,6 +46,16 @@ export type DeviationActionRecord = {
   submittedAt: string
 }
 
+/**
+ * What the 7th-day duty tab knows about a `seven_day` row (attached by the loader and the page action from `lookupSevenDay`):
+ * `case` = it has a case (status + link), `queued` = the day is in scope but not synced yet, `unavailable` = the lookup failed.
+ * Absent (pre-floor day, feature not active, other kinds) = the legacy action menu.
+ */
+export type SevenDayRowState =
+  | { state: 'case'; dutyId: string; status: SevenDayStatus }
+  | { state: 'queued' }
+  | { state: 'unavailable' }
+
 export type DeviationRow = {
   id: string
   /** Unique per row (`row_uid`): React key and paging identity. `id` is the legacy deviation key and may repeat (DS + NS). */
@@ -65,6 +78,8 @@ export type DeviationRow = {
   href?: string
   /** Past actions taken on this row (most recent first). */
   actions?: DeviationActionRecord[]
+  /** `seven_day` rows only: see SevenDayRowState. */
+  sevenDay?: SevenDayRowState
 }
 
 export type { AttendanceKind, UirKind, InspectionKind }
@@ -101,7 +116,6 @@ interface Props {
   allStart: string | null
   /** The `q` search param the server applied. */
   search: string
-  dutyWarnings: DutyStreakWarning[]
   /** Stores with no saved shift times that have Starts in the period (Late start is not checked there); null / 0 = no note. */
   lateStartUncheckedStores?: number | null
   saOptions: { id: string; name: string }[]
@@ -158,7 +172,6 @@ export default function NonComplianceDashboard({
   pages,
   allStart,
   search,
-  dutyWarnings,
   lateStartUncheckedStores = null,
   saOptions,
   detachments,
@@ -392,14 +405,13 @@ export default function NonComplianceDashboard({
         />
       </div>
 
-      {/* 7th-Day Duty Warning — guards on their 5th or 6th consecutive day */}
-      <DutyStreakWarningPanel
-        rows={dutyWarnings}
-        clientKind={clientKind}
-        canApprove={canApprove}
-        writableDetachmentIds={writableDetachmentIds}
-        emptyText={emptyTextFor(loadError, 'No guards approaching the 7th-day threshold.')}
-      />
+      <p data-testid="seven-day-link" className="text-sm text-muted-foreground">
+        7th-day duty reasons, approvals and the guards on day 5–6 are on the{' '}
+        <Link href={`/dashboard/reports/securityassistant/${clientKind}/seven-day-duty`} className={`${TAP_MD} inline-flex items-center text-link hover:underline`}>
+          7th-Day Duty tab
+        </Link>
+        .
+      </p>
 
       {lateStartUncheckedStores != null && lateStartUncheckedStores > 0 && (
         <p data-testid="late-start-unchecked-note" className="text-sm text-muted-foreground">
@@ -473,237 +485,6 @@ function useMobileDefaultPageSize(setPageSize: (updater: (cur: number) => number
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 }
-
-function DutyStreakWarningPanel({
-  rows,
-  clientKind,
-  canApprove,
-  writableDetachmentIds,
-  emptyText = 'No guards approaching the 7th-day threshold.',
-}: { rows: DutyStreakWarning[]; clientKind: NcClientKind; canApprove: boolean; writableDetachmentIds: string[] | null; emptyText?: string }) {
-  const [expanded, setExpanded] = useState(true)
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
-  useMobileDefaultPageSize(setPageSize)
-  const [dayFilter, setDayFilter] = useState<5 | 6 | null>(null)
-  const filteredRows = useMemo(
-    () => (dayFilter ? rows.filter((r) => r.currentStreak === dayFilter) : rows),
-    [rows, dayFilter],
-  )
-  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize))
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages)
-  }, [page, totalPages])
-  useEffect(() => { setPage(1) }, [dayFilter])
-  const pageStart = (page - 1) * pageSize
-  const visibleRows = filteredRows.slice(pageStart, pageStart + pageSize)
-  const day6 = rows.filter((r) => r.currentStreak === 6).length
-  const day5 = rows.filter((r) => r.currentStreak === 5).length
-  return (
-    <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 flex-wrap gap-2">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => setExpanded((v) => !v)}
-            className={`${TAP_MD} text-gray-500 hover:text-gray-800`}
-            aria-label={expanded ? 'Collapse' : 'Expand'}
-          >
-            {expanded ? '▾' : '▸'}
-          </button>
-          <h2 className="text-base font-semibold text-gray-900">7th-Day Duty Warning</h2>
-          <span className="text-sm text-gray-500">
-            {dayFilter ? `${filteredRows.length} of ${rows.length}` : rows.length}
-          </span>
-          {filteredRows.length > 0 && (
-            <button
-              onClick={() => exportRowsToXlsx(
-                '7th-day-duty-warning',
-                '7th-Day Duty Warning',
-                ['Day', 'Last duty', 'Shift', 'Guard', 'Code', 'Detachment', 'SA'],
-                filteredRows.map((r) => [
-                  `Day ${r.currentStreak}`,
-                  r.latestWorkDate,
-                  r.shift ?? '',
-                  r.guardName,
-                  r.guardCode ?? '',
-                  r.detachmentName,
-                  r.saName ?? '',
-                ]),
-              )}
-              className={`${TAP_MD} text-xs text-blue-600 hover:underline`}
-            >
-              Export Excel
-            </button>
-          )}
-        </div>
-        {rows.length > 0 && (
-          <div className="flex items-center gap-1.5 flex-wrap text-xs">
-            <button
-              onClick={() => setDayFilter(null)}
-              className={`${TAP_MD} font-medium px-2 py-0.5 rounded-full border transition ${
-                dayFilter === null
-                  ? 'bg-gray-900 text-white border-gray-900'
-                  : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-              }`}
-            >
-              All
-            </button>
-            {day6 > 0 && (
-              <button
-                onClick={() => setDayFilter(dayFilter === 6 ? null : 6)}
-                className={`${TAP_MD} font-medium px-2 py-0.5 rounded-full border transition bg-red-100 text-red-700 border-red-300 ${
-                  dayFilter === 6 ? 'ring-2 ring-offset-1 ring-blue-500' : 'opacity-80 hover:opacity-100'
-                }`}
-              >
-                6th day: {day6}
-              </button>
-            )}
-            {day5 > 0 && (
-              <button
-                onClick={() => setDayFilter(dayFilter === 5 ? null : 5)}
-                className={`${TAP_MD} font-medium px-2 py-0.5 rounded-full border transition bg-amber-100 text-amber-700 border-amber-300 ${
-                  dayFilter === 5 ? 'ring-2 ring-offset-1 ring-blue-500' : 'opacity-80 hover:opacity-100'
-                }`}
-              >
-                5th day: {day5}
-              </button>
-            )}
-            {filteredRows.length > pageSize && (
-              <button
-                onClick={() => { setPageSize(filteredRows.length); setPage(1) }}
-                className={`${TAP_MD} text-xs text-blue-600 hover:underline ml-1`}
-              >
-                View all ({filteredRows.length})
-              </button>
-            )}
-            {pageSize > DEFAULT_PAGE_SIZE && filteredRows.length > DEFAULT_PAGE_SIZE && (
-              <button
-                onClick={() => setPageSize(DEFAULT_PAGE_SIZE)}
-                className={`${TAP_MD} text-xs text-gray-500 hover:underline ml-1`}
-              >
-                Paginate
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-      {expanded && (
-        rows.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-gray-500">{emptyText}</p>
-        ) : (
-        <div className="overflow-x-auto overflow-auto overscroll-contain max-h-[70dvh]">
-          <table className="text-sm table-fixed">
-            <thead className="bg-gray-50 text-xs uppercase tracking-wider text-gray-600 sticky top-0 z-10 [&_th]:bg-gray-50 [&_th]:shadow-[inset_0_-1px_0_#e5e7eb]">
-              <tr>
-                <th className="px-2 sm:px-3 py-2 text-left w-44">Day</th>
-                <th className="px-2 sm:px-3 py-2 text-left w-32">Last duty</th>
-                <th className="px-2 sm:px-3 py-2 text-left w-56">Guard</th>
-                <th className="hidden md:table-cell px-3 py-2 text-left w-80">Detachment</th>
-                <th className="hidden lg:table-cell px-3 py-2 text-left w-44">SA</th>
-                <th className="px-2 sm:px-3 py-2 text-left w-20">Detail</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {visibleRows.map((r) => {
-                const urgent = r.currentStreak === 6
-                const consecutiveHref = `/dashboard/employees/${r.guardId}/consecutive-duty?around=${r.latestWorkDate}`
-                return (
-                  <tr key={r.guardId} className="hover:bg-gray-50">
-                    <td className="px-2 sm:px-3 py-2 whitespace-nowrap align-top">
-                      <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full border ${
-                        urgent
-                          ? 'bg-red-100 text-red-700 border-red-300'
-                          : 'bg-amber-100 text-amber-700 border-amber-300'
-                      }`}>
-                        Day {r.currentStreak}
-                      </span>
-                    </td>
-                    <td className="px-2 sm:px-3 py-2 whitespace-nowrap text-gray-700 align-top">
-                      <div>{r.latestWorkDate}</div>
-                      {r.shift && <div className="text-xs text-gray-500">{r.shift}</div>}
-                    </td>
-                    <td className="px-2 sm:px-3 py-2 align-top">
-                      <Link
-                        href={`/dashboard/employees/${r.guardId}/deviations`}
-                        className={`${TAP_MD} inline-flex items-center md:inline font-medium text-gray-900 hover:underline`}
-                      >
-                        {r.guardName}
-                      </Link>
-                      {r.guardCode && <div className="text-xs text-gray-500">{r.guardCode}</div>}
-                      <div className="md:hidden text-xs text-gray-500 mt-0.5">{r.detachmentName}</div>
-                      {r.saName && <div className="lg:hidden text-xs text-gray-400">SA: {r.saName}</div>}
-                    </td>
-                    <td className="hidden md:table-cell px-3 py-2 text-gray-700 align-top">{r.detachmentName}</td>
-                    <td className="hidden lg:table-cell px-3 py-2 whitespace-nowrap text-gray-700 align-top">{r.saName ?? '—'}</td>
-                    <td className="px-2 sm:px-3 py-2 align-top">
-                      <div className="flex flex-col items-start gap-1.5">
-                        <Link href={consecutiveHref} className={`${TAP_MD} block text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap`}>
-                          View
-                        </Link>
-                        {canRecordAt(writableDetachmentIds, r.detachmentId) && (
-                          <DeviationActionMenu
-                            isAdmin={canApprove}
-                            actions={r.actions}
-                            payload={{
-                              deviationKey: `warning:duty:${r.guardId}:${r.latestWorkDate}`,
-                              guardId: r.guardId,
-                              detachmentId: r.detachmentId,
-                              // The latest work date in the key; the database re-derives the 5th/6th-day streak from it.
-                              rowDate: r.latestWorkDate,
-                              clientKind,
-                            }}
-                          />
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-gray-50 border-t border-gray-200 text-xs text-gray-600">
-            <div className="flex items-center gap-3">
-              <span>
-                {pageStart + 1}–{Math.min(pageStart + pageSize, filteredRows.length)} of {filteredRows.length}
-              </span>
-              <label className="flex items-center gap-1.5">
-                <span>Rows per page:</span>
-                <select
-                  value={pageSize}
-                  onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1) }}
-                  className={`${TAP_SELECT_MD} px-1.5 py-0.5 rounded border border-gray-300 bg-white`}
-                >
-                  {PAGE_SIZE_OPTIONS.map((n) => (
-                    <option key={n} value={n}>{n}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {totalPages > 1 && (
-              <div className="flex items-center gap-1">
-                <button onClick={() => setPage(1)} disabled={page === 1}
-                  className={`${TAP_MD} px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed`}
-                  aria-label="First page">«</button>
-                <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1}
-                  className={`${TAP_MD} px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed`}
-                  aria-label="Previous page">‹</button>
-                <span className="px-2">Page {page} of {totalPages}</span>
-                <button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page === totalPages}
-                  className={`${TAP_MD} px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed`}
-                  aria-label="Next page">›</button>
-                <button onClick={() => setPage(totalPages)} disabled={page === totalPages}
-                  className={`${TAP_MD} px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed`}
-                  aria-label="Last page">»</button>
-              </div>
-            )}
-          </div>
-        </div>
-        )
-      )}
-    </div>
-  )
-}
-
 
 const ACCENT_CLASSES: Record<'rose' | 'amber' | 'indigo', { badge: string; count: string }> = {
   rose:   { badge: 'bg-rose-100 text-rose-700',     count: 'text-rose-700' },
@@ -1003,6 +784,19 @@ function DeviationSection<K extends string>({
           <span className="text-sm text-gray-500">
             {awaiting ? '…' : kindFilter ? `${total} of ${categoryTotal}` : total}
           </span>
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span>Type</span>
+            <select
+              value={kindFilter ?? ''}
+              onChange={(e) => onKindFilterChange(e.target.value === '' ? null : (e.target.value as K))}
+              className={`${TAP_SELECT_MD} px-1.5 py-0.5 rounded border border-border bg-background text-foreground`}
+            >
+              <option value="">All types</option>
+              {(Object.keys(labelMap) as K[]).map((k) => (
+                <option key={k} value={k}>{labelMap[k]}</option>
+              ))}
+            </select>
+          </label>
           {kindFilter && (
             <span className={`text-xs font-medium px-2 py-0.5 rounded-full border ${KIND_BADGE_CLASSES[kindFilter] ?? 'bg-gray-100 text-gray-700 border-gray-300'}`}>
               Filtered: {labelMap[kindFilter]}
@@ -1147,7 +941,21 @@ function DeviationSection<K extends string>({
                         ) : (
                           <span className="text-xs text-gray-400">—</span>
                         )}
-                        {canRecordAt(writableDetachmentIds, r.detachmentId) && (
+                        {r.sevenDay?.state === 'case' ? (
+                          <div className="flex flex-col items-start gap-1">
+                            <StatusChip tone={STATUS_TONE[r.sevenDay.status]}>{SEVEN_DAY_STATUS_LABELS[r.sevenDay.status]}</StatusChip>
+                            <Link
+                              href={`/dashboard/reports/securityassistant/${filters.clientKind}/seven-day-duty?case=${r.sevenDay.dutyId}`}
+                              className={`${TAP_MD} inline-flex items-center text-xs font-medium text-link hover:underline whitespace-nowrap`}
+                            >
+                              Open case →
+                            </Link>
+                          </div>
+                        ) : r.sevenDay?.state === 'queued' ? (
+                          <StatusChip tone="info">Queued</StatusChip>
+                        ) : r.sevenDay?.state === 'unavailable' ? (
+                          <StatusChip tone="neutral">Status unavailable</StatusChip>
+                        ) : canRecordAt(writableDetachmentIds, r.detachmentId) && (
                           <DeviationActionMenu
                             isAdmin={canApprove}
                             actions={r.actions}

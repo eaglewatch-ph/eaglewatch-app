@@ -5,9 +5,10 @@ import { usePathname } from 'next/navigation'
 import { activeTabHref } from '@/lib/nav/active-tab'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import TabPendingIndicator from './TabPendingIndicator'
+import { LiveCountBadge } from './LiveCountBadge'
 import { INSPECTION_LIST_PATH } from '@/lib/soundoff/soundoff-inspection-routes'
 
-const TABS: { label: string; href: string; title?: string }[] = [
+const TABS: { label: string; href: string; title?: string; sevenDayBadge?: boolean }[] = [
   { label: 'Dashboard',         href: '/dashboard/reports/securityassistant/planet-sports/dashboard' },
   { label: 'Territories',       href: '/dashboard/reports/securityassistant/planet-sports/territories', title: "Who covers which Planet Sports stores, with each SA's territory on a map" },
   { label: 'Manpower',          href: '/dashboard/reports/securityassistant/planet-sports/manpower' },
@@ -17,6 +18,7 @@ const TABS: { label: string; href: string; title?: string }[] = [
   { label: 'Inspection',        href: INSPECTION_LIST_PATH.planet_sports },
   { label: 'UIR',               href: '/dashboard/reports/securityassistant/planet-sports/uir' },
   { label: 'Non-Compliance',    href: '/dashboard/reports/securityassistant/planet-sports/noncompliance' },
+  { label: '7th-Day Duty',      href: '/dashboard/reports/securityassistant/planet-sports/seven-day-duty', title: 'Justify and approve 7th-day duty', sevenDayBadge: true },
   { label: 'Manhour Deviation', href: '/dashboard/reports/securityassistant/planet-sports/manhour-deviation' },
 ]
 
@@ -42,6 +44,11 @@ export default function PlanetSportsTabBar() {
               }`}
             >
               {tab.label}
+              {tab.sevenDayBadge && (
+                <span className="ml-2 inline-flex">
+                  <LiveCountBadge initialCount={null} source="sevenDayPending" client="planet-sports" noun="to do" fetchOnMount />
+                </span>
+              )}
               <TabPendingIndicator />
             </Link>
           )

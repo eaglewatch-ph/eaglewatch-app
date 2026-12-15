@@ -19,7 +19,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => mocks.admin.cu
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: mocks.audit }))
 vi.mock('@/lib/notifications/admin-notify', () => ({ notifyAdmins: vi.fn(async () => {}) }))
 vi.mock('@/lib/doc201/parse', () => ({
-  parseDoc201Workbook: () => ({ rows: [], totalRows: 0, absentOptionalColumns: [] }),
+  parseDoc201Workbook: () => ({ rows: [], totalRows: 0, absentOptionalColumns: [], ignoredDateColumns: [] }),
 }))
 vi.mock('../unfinished', async (orig) => ({ ...(await orig<typeof import('../unfinished')>()), unfinishedImportBlock: mocks.block }))
 

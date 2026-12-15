@@ -48,7 +48,7 @@ const stats = {
 }
 const preview = {
   importId: 'new-1', stats, fileDate: '2026-10-30', sourceFilename: 'new.xls', renewalConflicts: [], datesMovedEarlier: [],
-  absentOptionalColumns: [], fileDateConflict: null, inferredAsOf: null, asOfStaleness: null,
+  absentOptionalColumns: [], ignoredDateColumns: [], fileDateConflict: null, inferredAsOf: null, asOfStaleness: null,
 }
 const BLOCK = 'An earlier import (old.xls) stopped halfway. Finish it first (the Finish import button on this page), then upload this file again.'
 

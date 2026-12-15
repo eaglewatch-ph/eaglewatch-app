@@ -127,7 +127,7 @@ describe('20270227090000: the eight functions read the key list from doc201_doc_
       for (const line of c.grants) expect(NEW_MIGRATION, line).toContain(line)
       const prevSql = read(c.prev)
       const sig = /^REVOKE ALL ON FUNCTION (public\.[a-z_0-9]+\([^)]*\))/.exec(c.grants[0])![1]
-      const comment = new RegExp(`COMMENT ON FUNCTION ${sig.replace(/[().]/g, '\\$&')} IS[\\s\\S]*?;\\n`).exec(prevSql)
+      const comment = new RegExp(`COMMENT ON FUNCTION ${sig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} IS[\\s\\S]*?;\\n`).exec(prevSql)
       if (comment) expect(NEW_MIGRATION).toContain(comment[0])
     })
   }

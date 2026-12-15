@@ -8,7 +8,7 @@ import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { Button } from '@/components/ui/button'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
-import { actionFailureText } from '@/lib/ui/failure-text'
+import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import OptionListCombobox from '@/components/managed-combobox/OptionListCombobox'
 import { useOptionList } from '@/components/managed-combobox/useOptionList'
@@ -31,7 +31,12 @@ export default function UniformReleaseForm({ employeeId }: { employeeId: string 
 
   return (
     <form
-      action={(formData) => {
+      // onSubmit (not action={...}) so a FAILED save keeps the typed values and the chosen file: React resets an
+      // action-form's fields on submit, before the async action resolves. Reset the captured form only on ok.
+      onSubmit={(e) => {
+        e.preventDefault()
+        const formEl = e.currentTarget
+        const formData = new FormData(formEl)
         setError(null); setSuccess(false)
         formData.set('employee_id', employeeId)
         startTransition(async () => {
@@ -41,7 +46,7 @@ export default function UniformReleaseForm({ employeeId }: { employeeId: string 
           } catch (e) {
             addBreadcrumbLazy('action.rejected', 'uniform-release-form:save')
             // The call itself rejected (network drop, deploy, server crash). The save may have landed with only the reply lost, so re-read once.
-            setError(actionFailureText(e, 'Save failed — check your connection and try again.'))
+            setError(actionFailureText(e, maybeDoneText('Save', 'saved')))
             // Inside the transition that locks the form: the lock holds until the probe decides.
             if (!isSignedOutRejection(e)) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
             return
@@ -50,6 +55,7 @@ export default function UniformReleaseForm({ employeeId }: { employeeId: string 
           const refreshOwed = noteServerReached()
           if (res.ok) {
             setSuccess(true)
+            formEl.reset()
             return
           }
           setError(res.error)

@@ -65,9 +65,10 @@ describe('UniformReleaseForm managed Item name picker', () => {
 })
 
 // Failure caught: a save whose call rejected (network drop, deploy) left an unhandled rejection, no message and a form that never
-// told the user whether the record landed.
+// told the user whether the record landed; and with <form action>, React cleared the typed fields so the retry toast's "your changes
+// are still here" was false.
 describe('UniformReleaseForm rejected save', () => {
-  it('shows the fixed retry text and Save comes back (not stuck on "Saving…")', async () => {
+  it('shows the fixed retry text, keeps the typed values and Save comes back (not stuck on "Saving…")', async () => {
     fetchList.mockResolvedValue({ ok: true, options: [{ id: '1', label: 'Polo shirt', count: 5 }], perms: { canAdd: false, canManage: false } })
     createRelease.mockRejectedValue(new Error('fetch failed: secret-host'))
     const { container } = render(<UniformReleaseForm employeeId="emp-1" />)
@@ -75,9 +76,15 @@ describe('UniformReleaseForm rejected save', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Item name' }))
     fireEvent.click(await screen.findByRole('option', { name: /Polo shirt/ }))
     fireEvent.change(container.querySelector('input[name="issued_at"]') as HTMLInputElement, { target: { value: '2026-12-01' } })
+    fireEvent.change(container.querySelector('input[name="size"]') as HTMLInputElement, { target: { value: 'XL' } })
+    fireEvent.change(container.querySelector('textarea[name="remarks"]') as HTMLTextAreaElement, { target: { value: 'Two sets' } })
     fireEvent.submit(container.querySelector('form') as HTMLFormElement)
-    expect(await screen.findByText('Save failed — check your connection and try again.')).toBeTruthy()
+    expect(await screen.findByText('Save failed — check your connection and try again. It may already be saved.')).toBeTruthy()
     expect(screen.queryByText(/secret-host/)).toBeNull()
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false))
+    expect((container.querySelector('input[name="size"]') as HTMLInputElement).value).toBe('XL')
+    expect((container.querySelector('textarea[name="remarks"]') as HTMLTextAreaElement).value).toBe('Two sets')
+    expect((container.querySelector('input[name="issued_at"]') as HTMLInputElement).value).toBe('2026-12-01')
     await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false))
   })
 })

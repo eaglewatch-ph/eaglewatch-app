@@ -8,7 +8,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { Button } from '@/components/ui/button'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
-import { actionFailureText } from '@/lib/ui/failure-text'
+import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
 const inputCls = cn('mt-0.5 block w-full rounded border border-input px-2 py-1 text-base md:text-sm', TAP_MD)
@@ -22,7 +22,12 @@ export default function WorkExperienceForm({ employeeId }: { employeeId: string 
 
   return (
     <form
-      action={(formData) => {
+      // onSubmit (not action={...}) so a FAILED save keeps the typed values and the chosen file: React resets an
+      // action-form's fields on submit, before the async action resolves. Reset the captured form only on ok.
+      onSubmit={(e) => {
+        e.preventDefault()
+        const formEl = e.currentTarget
+        const formData = new FormData(formEl)
         setError(null)
         setSuccess(false)
         formData.set('employee_id', employeeId)
@@ -33,7 +38,7 @@ export default function WorkExperienceForm({ employeeId }: { employeeId: string 
           } catch (e) {
             addBreadcrumbLazy('action.rejected', 'work-experience-form:save')
             // The call itself rejected (network drop, deploy, server crash). The save may have landed with only the reply lost, so re-read once.
-            setError(actionFailureText(e, 'Save failed — check your connection and try again.'))
+            setError(actionFailureText(e, maybeDoneText('Save', 'saved')))
             // Inside the transition that locks the form: the lock holds until the probe decides.
             if (!isSignedOutRejection(e)) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
             return
@@ -42,6 +47,7 @@ export default function WorkExperienceForm({ employeeId }: { employeeId: string 
           const refreshOwed = noteServerReached()
           if (res.ok) {
             setSuccess(true)
+            formEl.reset()
             return
           }
           setError(res.error)

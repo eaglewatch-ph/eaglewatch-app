@@ -23,7 +23,11 @@ export default function ReturnUniformReleaseButton({ employeeId, id }: { employe
   return (
     <form
       className="inline-flex flex-wrap items-center gap-2 text-xs"
-      action={(fd) => {
+      // onSubmit (not action={...}) so a FAILED save keeps the typed date and condition: React resets an
+      // action-form's fields on submit, before the async action resolves.
+      onSubmit={(e) => {
+        e.preventDefault()
+        const fd = new FormData(e.currentTarget)
         fd.set('employee_id', employeeId); fd.set('id', id)
         startTransition(async () => {
           let res: Awaited<ReturnType<typeof returnUniformRelease>>

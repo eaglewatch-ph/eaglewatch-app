@@ -17,9 +17,13 @@
 -- addr_snap prefilter and the latest-run pin, REVOKE / GRANT for the service role only).
 --   * Lead-in words fold into the tag. On every side (the old site, the app, a newer run) a barangay word (brgy, bgy, brg, bry, brngy, barangay) or a filler word (no, num, number, blg) whose next word in the
 --     SAME cell is a b:N tag, and a barangay word followed by a filler word followed by a b:N tag, is dropped from the word lists; the tag stays. The flags that say a side names a barangay (ob, ab, oh, ah and the
---     newer run's xb, xh) are still read from every word, before the drop, so the bare-number fallback below behaves as before. The look-ahead is per cell, like the look-back.
---   * Generic city words are ignored by the changed-city check. A word of city, municipality or of (v_citygen) is skipped on BOTH sides when asking whether the app's city cell holds a word the old city cell lacks
---     and the other way round (app "Testville City" against old "Testville Samplia" is no conflict; app "Testville City" against old "Samplia City" still is).
+--     newer run's xb, xh) are still read from every word, before the drop. The look-ahead is per cell, like the look-back. The drop does NOT apply to a side the bare-number fallback below untags (the side whose
+--     b:N becomes the plain number N: the old site or a newer run when the app holds no tag and names no barangay word, the app when the other side holds no tag and names no barangay word): that side keeps its
+--     lead-in words, so its barangay word is a word the other side has to hold too, and a barangay number never matches a lot or block number unseen (app lot 6 + barangay Brgy 5 against old Blk 5 Lot 6 stays
+--     listed, and so does the app's lot 5 against the old site's Brgy 5). Both lists are built per side and the one that fits the case is read.
+--   * The changed-city check needs a real extra word. The two city cells conflict when the app's city cell holds a word the old city cell lacks, the old city cell holds a word the app's lacks, and at least one
+--     of those extra words (on either side) is real: not a word of city, municipality or of (v_citygen) and not a word of the app's province cell. App "Testville City" + province "Samplia" against old "Testville
+--     Samplia" is no conflict (the extra words are City and Samplia); against old "Samplia City" or old "New Testville" it still is (Testville, New). A generic word on one side never hides a real extra word on the other.
 --   * The changed-city check runs whenever the app has a province (its province cell holds any word), not only when the province adds a word to the street, barangay and city words. An app address without a
 --     province is judged exactly as in 20270222120100, so the prefilter argument below is unchanged.
 --   The rest of the rule is 20270222130000's, restated:
@@ -38,7 +42,7 @@
 --     province name stays listed.
 --   * The newer-run test uses the same rule with the newer run's words in place of OLD, still only when the newer words and FULL are not empty.
 --   * The prefilter stays sound: a row whose street and city are equal after normalising has old cells that are the app's street and city cells, so its OLD words (with the same tags and the same dropped words: the
---     look-back and the look-ahead are per cell and the cells are the same) sit inside CORE (a number counted as often as in CORE's cells, a b:N tag once, every other word once). If the old side holds no b:
+--     look-back and the look-ahead are per cell and the cells are the same) sit inside CORE (a number counted as often as in CORE's cells, a b:N tag once, every other word once). A side the fallback untags reads its kept-words list: the old side then holds no dropped word (a drop needs a tag in its cell) and the app's street and city cells' words all sit in its kept CORE. If the old side holds no b:
 --     tag the app side's b:N come from its barangay cell alone and are read plain, which only adds plain numbers to CORE. So such a row is never listed and skips the word computation.
 --   * No helper function runs per row: the words are computed inline, once per side, from one pass over the cells.
 --   Documented limits (still listed, as before): glued or mixed tokens (Brgy176, 5A against 5-A, 05 against 5, Brgy IV against 4), barrio / bo, a province typed into the app's city or street
@@ -181,7 +185,7 @@ BEGIN
     -- and filler words that only lead into that tag are dropped from the word lists (the flags ob / ab / oh / ah still read every word). Any other
     -- number counts as often as it occurs, any other word once. CORE = the app's street, barangay and city words; FULL = CORE plus the province's; CITY = the city cell's own words. Same address when
     -- the old words sit inside CORE, or CORE (not empty) sits inside the old words, or the app's city words sit inside the old words and the old words sit inside FULL (the province only counts
-    -- next to the city). The two city cells conflict when each holds a word the other lacks, not counting city / municipality / of, and the app has a province. If exactly one side holds no b: tag, the other side's b:N read as the plain number N. The import never writes an existing guard's street or city
+    -- next to the city). The two city cells conflict when each holds a word the other lacks, at least one of those words is no generic city word and no word of the app's province cell, and the app has a province. If exactly one side holds no b: tag, the other side's b:N read as the plain number N. The import never writes an existing guard's street or city
     SELECT sn.employee_id, sn.full_name, sn.guard_code, sn.detachment_id, sn.user_id, sn.linked_user_ids, sn.e_contact, sn.e_civil, sn.e_street, sn.e_barangay, sn.e_city, sn.export_day,
            'address'::text, 3,
            concat_ws(', ', CASE WHEN sn.e_street !~ v_blank THEN btrim(sn.e_street) END, CASE WHEN sn.e_barangay !~ v_blank THEN btrim(sn.e_barangay) END,
@@ -193,9 +197,12 @@ BEGIN
       CROSS JOIN LATERAL (
         SELECT COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE NOT t.dr AND (t.rn = 1 OR t.tok ~ '^[0-9]+$')), '{}'::text[]) AS ow,
                COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell = 2 AND NOT t.dr AND (t.ry = 1 OR t.tok ~ '^[0-9]+$')), '{}'::text[]) AS oy,
+               COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.rk = 1 OR t.tok ~ '^[0-9]+$'), '{}'::text[]) AS owk,
+               COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell = 2 AND (t.rky = 1 OR t.tok ~ '^[0-9]+$')), '{}'::text[]) AS oyk,
                COALESCE(bool_or(t.tok LIKE 'b:%'), false) AS ob,
                COALESCE(bool_or(t.tok = ANY (v_brgy)), false) AS oh
-          FROM (SELECT q.cell, q.tok, q.dr, row_number() OVER (PARTITION BY q.tok, q.dr) AS rn, row_number() OVER (PARTITION BY q.tok, q.dr, q.cell) AS ry
+          FROM (SELECT q.cell, q.tok, q.dr, row_number() OVER (PARTITION BY q.tok, q.dr) AS rn, row_number() OVER (PARTITION BY q.tok, q.dr, q.cell) AS ry,
+                       row_number() OVER (PARTITION BY q.tok) AS rk, row_number() OVER (PARTITION BY q.tok, q.cell) AS rky
                   FROM (SELECT k.cell, CASE WHEN k.w ~ '^[0-9]+$' AND (k.pw = ANY (v_brgy) OR (k.pw = ANY (v_fill) AND k.ppw = ANY (v_brgy))) THEN 'b:' || k.w ELSE k.w END AS tok,
                                     COALESCE((k.w = ANY (v_brgy) AND (k.nw ~ '^[0-9]+$' OR (k.nw = ANY (v_fill) AND k.nnw ~ '^[0-9]+$')))
                                       OR (k.w = ANY (v_fill) AND k.nw ~ '^[0-9]+$' AND k.pw = ANY (v_brgy)), false) AS dr
@@ -210,13 +217,20 @@ BEGIN
         SELECT COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell <= 3 AND NOT t.dr AND (t.rc = 1 OR t.isn)), '{}'::text[]) AS core,
                COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE NOT t.dr AND (t.rf = 1 OR t.isn)), '{}'::text[]) AS fl,
                COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell = 3 AND NOT t.dr AND (t.ry = 1 OR t.isn)), '{}'::text[]) AS city,
+               COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell <= 3 AND (t.rck = 1 OR t.isn)), '{}'::text[]) AS corek,
+               COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.rfk = 1 OR t.isn), '{}'::text[]) AS flk,
+               COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell = 3 AND (t.ryk = 1 OR t.isn)), '{}'::text[]) AS cityk,
+               COALESCE(array_agg(DISTINCT t.tok) FILTER (WHERE t.cell = 4), '{}'::text[]) AS pv,
                COALESCE(bool_or(t.tok LIKE 'b:%'), false) AS ab,
                COALESCE(bool_or(t.cell = 2 OR (t.cell <= 3 AND t.tok = ANY (v_brgy))), false) AS ah,
                COALESCE(bool_or(t.cell = 4), false) AS aprov
           FROM (SELECT q.cell, q.tok, q.dr, q.tok ~ '^[0-9]+$' AS isn,
                        row_number() OVER (PARTITION BY q.tok, q.dr) AS rf,
                        row_number() OVER (PARTITION BY q.tok, q.dr, q.cell <= 3) AS rc,
-                       row_number() OVER (PARTITION BY q.tok, q.dr, q.cell) AS ry
+                       row_number() OVER (PARTITION BY q.tok, q.dr, q.cell) AS ry,
+                       row_number() OVER (PARTITION BY q.tok, q.cell <= 3) AS rck,
+                       row_number() OVER (PARTITION BY q.tok) AS rfk,
+                       row_number() OVER (PARTITION BY q.tok, q.cell) AS ryk
                   FROM (SELECT k.cell, CASE WHEN k.w ~ '^[0-9]+$' AND (k.pw = ANY (v_brgy) OR (k.pw = ANY (v_fill) AND k.ppw = ANY (v_brgy))
                                     OR (k.cell = 2 AND (k.pw IS NULL OR (k.pw = ANY (v_fill) AND k.ppw IS NULL)))) THEN 'b:' || k.w ELSE k.w END AS tok,
                                     COALESCE((k.w = ANY (v_brgy) AND (k.nw ~ '^[0-9]+$' OR (k.nw = ANY (v_fill) AND k.nnw ~ '^[0-9]+$')))
@@ -229,16 +243,19 @@ BEGIN
                                 WINDOW cw AS (PARTITION BY p.cell ORDER BY z.i)) k) q) t
       ) ap
       CROSS JOIN LATERAL (
-        -- the bare-number fallback (a b:N read as the plain number N) applies only when the untagged side names no barangay: a side that names one without a numbered tag means its numbers are not the barangay's
-        SELECT CASE WHEN o.ob AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(o.ow) AS s(e)) ELSE o.ow END AS o2,
-               CASE WHEN o.ob AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(o.oy) AS s(e)) ELSE o.oy END AS oy2,
-               CASE WHEN ap.ab AND NOT o.ob AND NOT o.oh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.core) AS s(e)) ELSE ap.core END AS c2,
-               CASE WHEN ap.ab AND NOT o.ob AND NOT o.oh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.fl) AS s(e)) ELSE ap.fl END AS f2,
-               CASE WHEN ap.ab AND NOT o.ob AND NOT o.oh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.city) AS s(e)) ELSE ap.city END AS y2
+        -- the bare-number fallback (a b:N read as the plain number N) applies only when the untagged side names no barangay: a side that names one without a numbered tag means its numbers are not the barangay's.
+        -- A side the fallback untags keeps its lead-in words (the *k lists): its barangay word is then a word the other side has to match too, so a barangay number never turns into a lot or block number unseen
+        SELECT CASE WHEN o.ob AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(o.owk) AS s(e)) ELSE o.ow END AS o2,
+               CASE WHEN o.ob AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(o.oyk) AS s(e)) ELSE o.oy END AS oy2,
+               CASE WHEN ap.ab AND NOT o.ob AND NOT o.oh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.corek) AS s(e)) ELSE ap.core END AS c2,
+               CASE WHEN ap.ab AND NOT o.ob AND NOT o.oh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.flk) AS s(e)) ELSE ap.fl END AS f2,
+               CASE WHEN ap.ab AND NOT o.ob AND NOT o.oh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.cityk) AS s(e)) ELSE ap.city END AS y2
       ) m0
       CROSS JOIN LATERAL (
-        -- the two city cells each hold a word the other lacks (the generic words city / municipality / of do not count), and the app has a province: a changed city, which a word of the street or the province must not hide (then only the old words inside the app's CORE hide the row)
-        SELECT (EXISTS (SELECT 1 FROM unnest(m0.y2) AS a(w) WHERE a.w <> ALL (m0.oy2) AND a.w <> ALL (v_citygen)) AND EXISTS (SELECT 1 FROM unnest(m0.oy2) AS a(w) WHERE a.w <> ALL (m0.y2) AND a.w <> ALL (v_citygen)) AND ap.aprov) AS cf
+        -- the two city cells each hold a word the other lacks, at least one of those extra words (on either side) is real (not a generic word city / municipality / of, not a word of the app's province cell), and the app has a province: a changed city, which a word of the street or the province must not hide (then only the old words inside the app's CORE hide the row)
+        SELECT (EXISTS (SELECT 1 FROM unnest(m0.y2) AS a(w) WHERE a.w <> ALL (m0.oy2)) AND EXISTS (SELECT 1 FROM unnest(m0.oy2) AS a(w) WHERE a.w <> ALL (m0.y2)) AND ap.aprov
+                AND EXISTS (SELECT 1 FROM (SELECT a.w FROM unnest(m0.y2) AS a(w) WHERE a.w <> ALL (m0.oy2) UNION ALL SELECT a.w FROM unnest(m0.oy2) AS a(w) WHERE a.w <> ALL (m0.y2)) AS x(w)
+                             WHERE x.w <> ALL (v_citygen) AND x.w <> ALL (ap.pv))) AS cf
       ) m
      WHERE cardinality(o.ow) > 0
        AND (cardinality(ap.fl) = 0
@@ -253,9 +270,12 @@ BEGIN
           CROSS JOIN LATERAL (
             SELECT COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE NOT t.dr AND (t.rn = 1 OR t.tok ~ '^[0-9]+$')), '{}'::text[]) AS xw,
                    COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell = 2 AND NOT t.dr AND (t.ry = 1 OR t.tok ~ '^[0-9]+$')), '{}'::text[]) AS xy,
+                   COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.rk = 1 OR t.tok ~ '^[0-9]+$'), '{}'::text[]) AS xwk,
+                   COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell = 2 AND (t.rky = 1 OR t.tok ~ '^[0-9]+$')), '{}'::text[]) AS xyk,
                    COALESCE(bool_or(t.tok LIKE 'b:%'), false) AS xb,
                    COALESCE(bool_or(t.tok = ANY (v_brgy)), false) AS xh
-              FROM (SELECT q.cell, q.tok, q.dr, row_number() OVER (PARTITION BY q.tok, q.dr) AS rn, row_number() OVER (PARTITION BY q.tok, q.dr, q.cell) AS ry
+              FROM (SELECT q.cell, q.tok, q.dr, row_number() OVER (PARTITION BY q.tok, q.dr) AS rn, row_number() OVER (PARTITION BY q.tok, q.dr, q.cell) AS ry,
+                           row_number() OVER (PARTITION BY q.tok) AS rk, row_number() OVER (PARTITION BY q.tok, q.cell) AS rky
                       FROM (SELECT k.cell, CASE WHEN k.w ~ '^[0-9]+$' AND (k.pw = ANY (v_brgy) OR (k.pw = ANY (v_fill) AND k.ppw = ANY (v_brgy))) THEN 'b:' || k.w ELSE k.w END AS tok,
                                     COALESCE((k.w = ANY (v_brgy) AND (k.nw ~ '^[0-9]+$' OR (k.nw = ANY (v_fill) AND k.nnw ~ '^[0-9]+$')))
                                       OR (k.w = ANY (v_fill) AND k.nw ~ '^[0-9]+$' AND k.pw = ANY (v_brgy)), false) AS dr
@@ -267,14 +287,16 @@ BEGIN
                                     WINDOW cw AS (PARTITION BY p.cell ORDER BY z.i)) k) q) t
           ) xx
           CROSS JOIN LATERAL (
-            SELECT CASE WHEN xx.xb AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(xx.xw) AS s(e)) ELSE xx.xw END AS o2,
-                   CASE WHEN xx.xb AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(xx.xy) AS s(e)) ELSE xx.xy END AS oy2,
-                   CASE WHEN ap.ab AND NOT xx.xb AND NOT xx.xh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.core) AS s(e)) ELSE ap.core END AS c2,
-                   CASE WHEN ap.ab AND NOT xx.xb AND NOT xx.xh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.fl) AS s(e)) ELSE ap.fl END AS f2,
-                   CASE WHEN ap.ab AND NOT xx.xb AND NOT xx.xh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.city) AS s(e)) ELSE ap.city END AS y2
+            SELECT CASE WHEN xx.xb AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(xx.xwk) AS s(e)) ELSE xx.xw END AS o2,
+                   CASE WHEN xx.xb AND NOT ap.ab AND NOT ap.ah THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(xx.xyk) AS s(e)) ELSE xx.xy END AS oy2,
+                   CASE WHEN ap.ab AND NOT xx.xb AND NOT xx.xh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.corek) AS s(e)) ELSE ap.core END AS c2,
+                   CASE WHEN ap.ab AND NOT xx.xb AND NOT xx.xh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.flk) AS s(e)) ELSE ap.fl END AS f2,
+                   CASE WHEN ap.ab AND NOT xx.xb AND NOT xx.xh THEN ARRAY(SELECT regexp_replace(s.e, '^b:', '') FROM unnest(ap.cityk) AS s(e)) ELSE ap.city END AS y2
           ) xm0
           CROSS JOIN LATERAL (
-            SELECT (EXISTS (SELECT 1 FROM unnest(xm0.y2) AS a(w) WHERE a.w <> ALL (xm0.oy2) AND a.w <> ALL (v_citygen)) AND EXISTS (SELECT 1 FROM unnest(xm0.oy2) AS a(w) WHERE a.w <> ALL (xm0.y2) AND a.w <> ALL (v_citygen)) AND ap.aprov) AS cf
+            SELECT (EXISTS (SELECT 1 FROM unnest(xm0.y2) AS a(w) WHERE a.w <> ALL (xm0.oy2)) AND EXISTS (SELECT 1 FROM unnest(xm0.oy2) AS a(w) WHERE a.w <> ALL (xm0.y2)) AND ap.aprov
+                    AND EXISTS (SELECT 1 FROM (SELECT a.w FROM unnest(xm0.y2) AS a(w) WHERE a.w <> ALL (xm0.oy2) UNION ALL SELECT a.w FROM unnest(xm0.oy2) AS a(w) WHERE a.w <> ALL (xm0.y2)) AS x(w)
+                                 WHERE x.w <> ALL (v_citygen) AND x.w <> ALL (ap.pv))) AS cf
           ) xm
           WHERE x.employee_id = sn.employee_id AND x.import_run_id > sn.run_id
             -- cheap filter ahead of the word computation (every snapshot row's run_id is the latest run's): older runs' rows are never split into words
@@ -373,7 +395,7 @@ BEGIN
 END
 $fn$;
 COMMENT ON FUNCTION public.accessibility_old_site_differences_list(uuid, text, integer, integer) IS
-  'One row per guard and field (contact, civil_status, address) where the newest finished-ok import run''s old-site value differs from the one on file; an address differs unless the old site''s words sit inside the app''s street, barangay and city words, those inside the old site''s, or the app''s city words sit inside the old site''s and the old site''s inside those plus the province (a barangay number counts once per side, its lead-in words Brgy / No are dropped, any other number as often as it occurs, any other word once; the generic city words city / municipality / of never make a changed city). p_field NULL = every field, else one of them (any other value: one bad_field row). Each row carries the whole list''s per-field sizes; a page with no data row is one no_rows row carrying the sizes. Any active admin, paged in SQL (total_count = the filtered list); one not_allowed row otherwise. SECURITY DEFINER, service role only.';
+  'One row per guard and field (contact, civil_status, address) where the newest finished-ok import run''s old-site value differs from the one on file; an address differs unless the old site''s words sit inside the app''s street, barangay and city words, those inside the old site''s, or the app''s city words sit inside the old site''s and the old site''s inside those plus the province (a barangay number counts once per side, its lead-in words Brgy / No are dropped unless the bare-number fallback reads its tag as a plain number, any other number as often as it occurs, any other word once; a changed city needs an extra word that is no generic city word and no province word). p_field NULL = every field, else one of them (any other value: one bad_field row). Each row carries the whole list''s per-field sizes; a page with no data row is one no_rows row carrying the sizes. Any active admin, paged in SQL (total_count = the filtered list); one not_allowed row otherwise. SECURITY DEFINER, service role only.';
 
 REVOKE ALL ON FUNCTION public.accessibility_old_site_differences_list(uuid, text, integer, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.accessibility_old_site_differences_list(uuid, text, integer, integer) TO service_role;

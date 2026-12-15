@@ -49,12 +49,12 @@ export const DETACHMENT_TAXONOMY: StatusTaxonomyEntry[] = [
 ]
 
 type BuildOpts = {
-  canEdit: boolean; canRoster: boolean; canFileMovement?: boolean
+  canEdit: boolean; canRoster: boolean; canFileMovement?: boolean; canMerge?: boolean
   /** false while no Client Group exists: the Group column would be all dashes. Defaults to true. */
   showClientGroup?: boolean
 }
 
-export function buildDetachmentColumns({ canEdit, canRoster, canFileMovement, showClientGroup = true }: BuildOpts): ColumnDef<DetachmentRow>[] {
+export function buildDetachmentColumns({ canEdit, canRoster, canFileMovement, canMerge, showClientGroup = true }: BuildOpts): ColumnDef<DetachmentRow>[] {
   return [
     {
       id: 'detachment_id',
@@ -120,6 +120,7 @@ export function buildDetachmentColumns({ canEdit, canRoster, canFileMovement, sh
           canEdit={canEdit}
           canRoster={canRoster}
           canFileMovement={canFileMovement}
+          canMerge={canMerge}
           detachment={{
             id: r.id, detachment_id: r.detachment_id, name: r.name, status: r.status,
             contact_number: r.contact_number, email: r.email,
@@ -137,7 +138,7 @@ export function buildDetachmentColumns({ canEdit, canRoster, canFileMovement, sh
   ]
 }
 
-export function buildDetachmentMobileFields({ canEdit, canRoster, canFileMovement }: BuildOpts): MobileFieldsConfig<DetachmentRow> {
+export function buildDetachmentMobileFields({ canEdit, canRoster, canFileMovement, canMerge }: BuildOpts): MobileFieldsConfig<DetachmentRow> {
   return {
     primary: (r) => (
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -171,6 +172,7 @@ export function buildDetachmentMobileFields({ canEdit, canRoster, canFileMovemen
           canEdit={canEdit}
           canRoster={canRoster}
           canFileMovement={canFileMovement}
+          canMerge={canMerge}
           detachment={{
             id: r.id, detachment_id: r.detachment_id, name: r.name, status: r.status,
             contact_number: r.contact_number, email: r.email,

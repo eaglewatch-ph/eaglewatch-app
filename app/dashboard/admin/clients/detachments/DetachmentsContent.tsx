@@ -355,6 +355,8 @@ export default async function DetachmentsContent({ params }: { params: SearchPar
   // Filing a movement needs Deployment EDIT (adminSubmitMovement -> requireSectionEdit('deployment')); a Deployment
   // viewer keeps "File request" but gets the request modal pinned to requests (lockKind), as on the roster.
   const canFileMovement = canEditSection(access, 'deployment')
+  // Merging a duplicate store is Super Admin only (merge-actions.ts enforces it again).
+  const canMerge = access?.isSuperAdmin === true
   // Map lenses this admin may see (Coverage = clients; Workforce = deployment OR
   // discipline). Plain data across the RSC boundary — the lens loaders re-gate
   // server-side as defense-in-depth.
@@ -430,6 +432,7 @@ export default async function DetachmentsContent({ params }: { params: SearchPar
         canEdit={canEdit}
         canRoster={canRoster}
         canFileMovement={canFileMovement}
+        canMerge={canMerge}
         accessibleLenses={accessibleLenses}
         heatSections={heatSections}
         troubleAccess={troubleAccess}

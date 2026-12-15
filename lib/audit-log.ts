@@ -337,6 +337,7 @@ export const AUDIT_ACTIONS = {
   detachment: {
     status_update:    'detachment.status_update',
     delete:           'detachment.delete',
+    merge:            'detachment.merge',
     bulk_status:      'detachment.bulk_status',
     bulk_status_undo: 'detachment.bulk_status_undo',
     bulk_min_years:      'detachment.bulk_min_years',

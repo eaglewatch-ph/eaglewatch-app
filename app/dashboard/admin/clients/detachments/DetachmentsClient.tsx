@@ -55,6 +55,7 @@ type Props = {
   canRoster?: boolean
   /** Deployment EDIT: gates the drawer's "File movement" and unlocks the request modal's kind toggle. */
   canFileMovement?: boolean
+  canMerge?: boolean
   filter: DetachmentFilter
   clientNames: Record<string, string>
   groupNames: Record<string, string>
@@ -281,8 +282,8 @@ export default function DetachmentsClient(props: Props) {
     allowedTransitions: {},
     transitionsRequiringReason: new Set<string>(),
     transitionsWithOptionalReason: new Set<string>(),
-    columns: buildDetachmentColumns({ canEdit: props.canEdit, canRoster: props.canRoster ?? false, canFileMovement: props.canFileMovement ?? false, showClientGroup: props.hasClientGroups }),
-    mobileFields: buildDetachmentMobileFields({ canEdit: props.canEdit, canRoster: props.canRoster ?? false, canFileMovement: props.canFileMovement ?? false }),
+    columns: buildDetachmentColumns({ canEdit: props.canEdit, canRoster: props.canRoster ?? false, canFileMovement: props.canFileMovement ?? false, canMerge: props.canMerge ?? false, showClientGroup: props.hasClientGroups }),
+    mobileFields: buildDetachmentMobileFields({ canEdit: props.canEdit, canRoster: props.canRoster ?? false, canFileMovement: props.canFileMovement ?? false, canMerge: props.canMerge ?? false }),
     filterConfig: {
       search: { placeholder: 'Search by name…', defaultValue: props.filter.q ?? '', label: 'Detachment' },
       extraSlots: (

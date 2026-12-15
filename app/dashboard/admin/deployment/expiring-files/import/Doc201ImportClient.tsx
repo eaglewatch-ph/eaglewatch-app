@@ -1164,8 +1164,8 @@ function PreviewNotices({
             {ignoredDateColumns.length === 1 ? 'A column this import does not read' : 'Columns this import does not read'}
           </p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
-            {ignoredDateColumns.map((name) => (
-              <li key={name}>
+            {ignoredDateColumns.map((name, i) => (
+              <li key={`${i}-${name}`}>
                 &ldquo;{name}&rdquo;: its dates are not saved.
               </li>
             ))}

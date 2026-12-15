@@ -64,6 +64,17 @@ describe('Doc201ImportClient — columns the file does not carry', () => {
     expect(screen.getByText(/Chest X-Ray \(PA\): those dates are skipped this round — not changed and not cleared\./)).toBeInTheDocument()
   })
 
+  // Failure caught: the early `return null` in PreviewNotices hides the notice
+  // when a new HR expiry column is the only thing to say about the file.
+  it('names expiry columns the import does not read, in file order, when it is the only notice', async () => {
+    await openPreview({ ignoredDateColumns: ['License Training Certificates Expiration', 'Firearm Permit Expiration'] })
+    expect(screen.getByText('Columns this import does not read')).toBeInTheDocument()
+    const items = screen.getAllByText(/its dates are not saved\./)
+    expect(items).toHaveLength(2)
+    expect(items[0]).toHaveTextContent('License Training Certificates Expiration')
+    expect(items[1]).toHaveTextContent('Firearm Permit Expiration')
+  })
+
   it('reads "not in this file" for an absent Chest PA row in the per-type table, zeros for the rest', async () => {
     await openPreview({ absentOptionalColumns: ['chest_xray'], stats: { absentOptionalColumns: ['chest_xray'] } })
     const rows = screen.getAllByText('Not in this file — left as it is')

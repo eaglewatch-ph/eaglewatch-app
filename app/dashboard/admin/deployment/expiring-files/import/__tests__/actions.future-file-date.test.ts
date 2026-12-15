@@ -52,7 +52,7 @@ const staged = (chains: Array<{ table: string; calls: Call[] }>) =>
 beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(NOW)
-  mocks.parseWorkbook.mockReturnValue({ rows: [], totalRows: 0, absentOptionalColumns: [] })
+  mocks.parseWorkbook.mockReturnValue({ rows: [], totalRows: 0, absentOptionalColumns: [], ignoredDateColumns: [] })
   mocks.audit.mockResolvedValue(undefined)
 })
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks() })

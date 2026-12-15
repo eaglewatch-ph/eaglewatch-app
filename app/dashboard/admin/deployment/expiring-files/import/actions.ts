@@ -109,6 +109,9 @@ export interface Doc201PreviewResult {
    *  preview names them so a header renamed at source shows up as a visible
    *  choice rather than a silent column of nulls. */
   absentOptionalColumns: Doc201OptionalColumnKey[]
+  /** Expiry-date columns this file carries that the import does not read; the
+   *  preview names them so a new HR column is noticed, not silently skipped. */
+  ignoredDateColumns: string[]
   /** Set when this file's as-of date is already committed, or falls behind the
    *  newest committed one — both silent until now, and both only cheap to fix
    *  before Confirm. Null on the ordinary path. */
@@ -321,6 +324,7 @@ async function buildPreviewStats(
     rows: Doc201ParsedRow[]
     totalRows: number
     absentOptionalColumns: Doc201OptionalColumnKey[]
+    ignoredDateColumns: string[]
     fileDate: string | null
     /** Exclude this preview row from the history checks (it is already staged). */
     excludeBatchId?: string
@@ -365,6 +369,7 @@ async function buildPreviewStats(
       licensesUpdated: diff.stats.licensesUpdated,
       perType: diff.stats.perType,
       absentOptionalColumns: input.absentOptionalColumns,
+      ignoredDateColumns: input.ignoredDateColumns,
       renewed: diff.stats.renewed,
       newlyExpired: diff.stats.newlyExpired,
       wentBlank: diff.stats.wentBlank,
@@ -416,13 +421,14 @@ export const parseDoc201Import = withRateLimit(null, async (
     rows: parsed.rows,
     totalRows: parsed.totalRows,
     absentOptionalColumns: parsed.absentOptionalColumns,
+    ignoredDateColumns: parsed.ignoredDateColumns,
     fileDate,
   })
 
   // Stage the preview batch row (holds parsed rows for re-diff on commit).
   // The conflict verdict rides along so the commit can tell "the admin saw this
   // and chose to proceed" apart from "this appeared while the tab sat open".
-  const payload = { rows: parsed.rows as Doc201ParsedRow[], fileDate, absentOptionalColumns: parsed.absentOptionalColumns, fileDateConflict, inferredAsOf }
+  const payload = { rows: parsed.rows as Doc201ParsedRow[], fileDate, absentOptionalColumns: parsed.absentOptionalColumns, ignoredDateColumns: parsed.ignoredDateColumns, fileDateConflict, inferredAsOf }
   const { data, error } = await (admin as any)
     .from('doc201_import_batches')
     .insert({ status: 'preview', source_filename: file.name, file_date: fileDate, parsed_payload: payload, stats })
@@ -435,7 +441,7 @@ export const parseDoc201Import = withRateLimit(null, async (
   await pruneAbandonedPreviews(admin, data.id).catch((e) => {
     console.error('[doc201 import] preview prune threw:', e)
   })
-  return { ok: true, preview: { importId: data.id, stats, fileDate, sourceFilename: file.name, renewalConflicts: renewalConflictRows, datesMovedEarlier: datesMovedEarlierRows, absentOptionalColumns: parsed.absentOptionalColumns, fileDateConflict, ignoredFutureFileDate: ignoredFutureDate, invalidFileDate, inferredAsOf, asOfStaleness: staleness } }
+  return { ok: true, preview: { importId: data.id, stats, fileDate, sourceFilename: file.name, renewalConflicts: renewalConflictRows, datesMovedEarlier: datesMovedEarlierRows, absentOptionalColumns: parsed.absentOptionalColumns, ignoredDateColumns: parsed.ignoredDateColumns, fileDateConflict, ignoredFutureFileDate: ignoredFutureDate, invalidFileDate, inferredAsOf, asOfStaleness: staleness } }
 })
 
 // ---- setDoc201PreviewAsOfDate: correct a staged preview's as-of date ----
@@ -474,9 +480,11 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
   const payload = batch.parsed_payload as {
     rows: Doc201ParsedRow[]
     absentOptionalColumns?: Doc201OptionalColumnKey[]
+    ignoredDateColumns?: string[]
     inferredAsOf?: Doc201InferredAsOf | null
   }
   const absentOptionalColumns = payload.absentOptionalColumns ?? []
+  const ignoredDateColumns = payload.ignoredDateColumns ?? []
   const inferredAsOf = payload.inferredAsOf ?? null
 
   const { stats, renewalConflictRows, datesMovedEarlierRows, fileDateConflict } = await buildPreviewStats(admin, {
@@ -486,11 +494,12 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
     // re-dated preview reporting the same total as the upload that made it.
     totalRows: (batch.stats as Doc201BatchStats | null)?.rowsRead ?? payload.rows.length,
     absentOptionalColumns,
+    ignoredDateColumns,
     fileDate: input.fileDate,
     excludeBatchId: input.importId,
   })
 
-  const nextPayload = { ...payload, fileDate: input.fileDate, absentOptionalColumns, fileDateConflict, inferredAsOf }
+  const nextPayload = { ...payload, fileDate: input.fileDate, absentOptionalColumns, ignoredDateColumns, fileDateConflict, inferredAsOf }
   const { error } = await (admin as any)
     .from('doc201_import_batches')
     .update({ file_date: input.fileDate, parsed_payload: nextPayload, stats })
@@ -510,6 +519,7 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
       renewalConflicts: renewalConflictRows,
       datesMovedEarlier: datesMovedEarlierRows,
       absentOptionalColumns,
+      ignoredDateColumns,
       fileDateConflict,
       inferredAsOf,
       asOfStaleness: asOfStaleness(input.fileDate, inferredAsOf),
@@ -664,6 +674,7 @@ async function commitClaimedBatch(
     rows: Doc201ParsedRow[]
     fileDate: string | null
     absentOptionalColumns?: Doc201OptionalColumnKey[]
+    ignoredDateColumns?: string[]
     fileDateConflict?: FileDateConflict | null
   }
   const fileDate: string | null = batch.file_date ?? payload.fileDate ?? null
@@ -877,6 +888,7 @@ async function commitClaimedBatch(
     // predates the field — same "carried everything" default the freshness
     // reader applies to a batch with no key at all.
     absentOptionalColumns: payload.absentOptionalColumns ?? [],
+    ignoredDateColumns: payload.ignoredDateColumns ?? [],
     renewed: plan.diffStats.renewed, newlyExpired: plan.diffStats.newlyExpired, wentBlank: plan.diffStats.wentBlank,
     totalExpiredActiveScope,
     renewalConflicts: plan.diffStats.renewalConflicts,

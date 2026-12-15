@@ -82,6 +82,9 @@ export interface Doc201ParseResult {
   /** Optional columns this file did not carry (see
    *  DOC201_OPTIONAL_COLUMN_LABELS). Empty for a current 24-column export. */
   absentOptionalColumns: Doc201OptionalColumnKey[]
+  /** Headers (file's own text, file order) that mention an expiry but that the
+   *  import does not read. Empty for a current export without extra date columns. */
+  ignoredDateColumns: string[]
 }
 
 /** Thrown by parse when the file shape is wrong (missing headers, no sheet). */
@@ -268,6 +271,9 @@ export interface Doc201BatchStats {
    *  reads as "carried everything" — correct for every export that predates
    *  the 2026-08-12 file that first dropped a column. */
   absentOptionalColumns?: Doc201OptionalColumnKey[]
+  /** Expiry-date columns in the file that the import does not read. Absent on
+   *  batches committed before this existed — readers use `?? []`. */
+  ignoredDateColumns?: string[]
   renewed: number
   newlyExpired: number
   wentBlank: number

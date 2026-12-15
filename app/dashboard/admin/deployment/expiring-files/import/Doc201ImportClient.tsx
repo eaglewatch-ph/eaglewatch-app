@@ -1068,6 +1068,7 @@ function PreviewNotices({
   fileDate,
   sourceFilename,
   absentOptionalColumns,
+  ignoredDateColumns,
   fileDateConflict,
   ignoredFutureFileDate,
   invalidFileDate,
@@ -1079,6 +1080,7 @@ function PreviewNotices({
   fileDate: string | null
   sourceFilename: string
   absentOptionalColumns: Doc201OptionalColumnKey[]
+  ignoredDateColumns: string[]
   fileDateConflict: FileDateConflict | null
   ignoredFutureFileDate: string | null
   invalidFileDate: string | null
@@ -1090,7 +1092,7 @@ function PreviewNotices({
   // `staleByDays === null` is the no-date-in-filename case, which the notice
   // below already covers — it is not a staleness finding of its own.
   const showStaleness = staleness !== null && staleness.staleByDays !== null
-  if (fileDate !== null && absentOptionalColumns.length === 0 && !fileDateConflict && !showStaleness) return null
+  if (fileDate !== null && absentOptionalColumns.length === 0 && ignoredDateColumns.length === 0 && !fileDateConflict && !showStaleness) return null
   return (
     <div className="space-y-2">
       <AsOfStalenessNotice
@@ -1153,6 +1155,23 @@ function PreviewNotices({
           </ul>
           <p className="mt-1">
             If this is a current export, a header was probably renamed at source.
+          </p>
+        </div>
+      )}
+      {ignoredDateColumns.length > 0 && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <p className="font-medium">
+            {ignoredDateColumns.length === 1 ? 'A column this import does not read' : 'Columns this import does not read'}
+          </p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {ignoredDateColumns.map((name, i) => (
+              <li key={`${i}-${name}`}>
+                &ldquo;{name}&rdquo;: its dates are not saved.
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1">
+            HR may have added {ignoredDateColumns.length === 1 ? 'this column' : 'these columns'} to the export. The rest of the file imports as usual.
           </p>
         </div>
       )}
@@ -1258,6 +1277,7 @@ function PreviewView({
         fileDate={preview.fileDate}
         sourceFilename={preview.sourceFilename}
         absentOptionalColumns={preview.absentOptionalColumns}
+        ignoredDateColumns={preview.ignoredDateColumns}
         fileDateConflict={preview.fileDateConflict}
         ignoredFutureFileDate={preview.ignoredFutureFileDate ?? null}
         invalidFileDate={preview.invalidFileDate ?? null}

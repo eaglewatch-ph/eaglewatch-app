@@ -31,7 +31,7 @@ export async function clearHeldMovement(
   if (typeof movementId !== 'string' || !UUID_RE.test(movementId)) return { error: HELD_CLEAR_FAILED_MESSAGE }
 
   const supabase = await createClient()
-  const { data, error } = await supabase.rpc('gm_clear_untrusted_movement', { p_id: movementId, p_note: cleanNote })
+  const { data, error } = await (supabase as any).rpc('gm_clear_untrusted_movement', { p_id: movementId, p_note: cleanNote })
   if (error) {
     // Constant line + the code only (h14); the database text never reaches the screen (h34).
     console.error('[held-movements] clear failed', { code: error.code })

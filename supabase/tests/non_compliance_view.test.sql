@@ -26,7 +26,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(148);
+select plan(150);
 
 set local timezone = 'UTC';
 
@@ -134,20 +134,30 @@ insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, s
   -- f9 / fa: guard 15 at D12 on UTC 11-26: 09:00Z (11-26 PHT) and 23:30Z (11-27 PHT), both past 08:30Z -> two Manila dates, truly ambiguous.
   -- fa is also the UNCOVERED Start that is late on a UTC day (Manila date 11-27): it proves the unchecked count uses Manila-day bounds
   ('a9c00005-0000-4000-8000-0000000000f9', 'a9c00002-0000-4000-8000-000000000015', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000c', 'DS', 'start', '2026-11-26 09:00+00'),
-  ('a9c00005-0000-4000-8000-0000000000fa', 'a9c00002-0000-4000-8000-000000000015', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000c', 'DS', 'start', '2026-11-26 23:30+00');
+  ('a9c00005-0000-4000-8000-0000000000fa', 'a9c00002-0000-4000-8000-000000000015', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000c', 'DS', 'start', '2026-11-26 23:30+00'),
+  -- fb: guard 13 at D9 on UTC 12-01, 23:30Z (07:30 PHT 12-02, on time): filed AFTER the only action on the 12-01 key, so it cannot be what that action was about
+  ('a9c00005-0000-4000-8000-0000000000fb', 'a9c00002-0000-4000-8000-000000000013', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000009', 'DS', 'start', '2026-12-01 23:30+00'),
+  -- fc / fd: guard 13 at D9 on UTC 12-05: fc (09:00Z, 12-05 PHT) is trashed later, fd (23:30Z = 07:30 PHT 12-06, on time) was filed BEFORE the action.
+  -- The old view counted trashed Starts, so the key had two possible Manila dates (12-05, 12-06), not one
+  ('a9c00005-0000-4000-8000-0000000000fc', 'a9c00002-0000-4000-8000-000000000013', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000009', 'DS', 'start', '2026-12-05 09:00+00'),
+  ('a9c00005-0000-4000-8000-0000000000fd', 'a9c00002-0000-4000-8000-000000000013', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000009', 'DS', 'start', '2026-12-05 23:30+00');
 update public.guard_soundoffs set deleted_at = '2026-11-14 00:00+00', deleted_by = 'a9c00001-0000-4000-8000-000000000001'
- where id in ('a9c00005-0000-4000-8000-0000000000f2', 'a9c00005-0000-4000-8000-0000000000f3');
+ where id in ('a9c00005-0000-4000-8000-0000000000f2', 'a9c00005-0000-4000-8000-0000000000f3', 'a9c00005-0000-4000-8000-0000000000fc');
 alter table public.guard_soundoffs enable trigger user;
 
 -- late_start action keys filed under the OLD UTC date: A1 = b2 (UTC 11-05, Manila 11-06) -> must move to 11-06 (its stored kind is a legacy free-text
 -- value: the kind is not a filter); A2 = guard 13 on UTC 11-20: only f5 could have been flagged (Manila 11-21) -> moves to 11-21; A3 = b3 (UTC and Manila
--- date both 11-07) -> stays; A4 = guard 14's two Starts, both Manila 11-25 -> moves to 11-25; A5 = guard 15's Starts on two Manila dates -> stays.
+-- date both 11-07) -> stays; A4 = guard 14's two Starts, both Manila 11-25 -> moves to 11-25; A5 = guard 15's Starts on two Manila dates -> stays;
+-- A6 = a key whose only candidate Start (fb) was filed after the action -> stays; A7 = key whose trashed Start (fc) and live Start (fd) sit on two
+-- Manila dates -> stays (only the live one must not be taken as unambiguous).
 insert into public.deviation_actions (id, deviation_key, action_type, reason, submitted_by, submitted_at, guard_id, detachment_id, deviation_category, deviation_kind) values
   ('a9c0000a-0000-4000-8000-0000000000a1', 'late_start:a9c00002-0000-4000-8000-000000000012:2026-11-05', 'reason', 'approved late start', 'a9c00001-0000-4000-8000-000000000001', '2026-11-08 01:00+00', 'a9c00002-0000-4000-8000-000000000012', 'a9c00003-0000-4000-8000-000000000009', 'attendance', 'Late arrival'),
   ('a9c0000a-0000-4000-8000-0000000000a2', 'late_start:a9c00002-0000-4000-8000-000000000013:2026-11-20', 'reason', 'only f5 could be flagged', 'a9c00001-0000-4000-8000-000000000001', '2026-11-22 01:00+00', 'a9c00002-0000-4000-8000-000000000013', 'a9c00003-0000-4000-8000-000000000009', 'attendance', 'late_start'),
   ('a9c0000a-0000-4000-8000-0000000000a3', 'late_start:a9c00002-0000-4000-8000-000000000013:2026-11-07', 'reason', 'same day both clocks', 'a9c00001-0000-4000-8000-000000000001', '2026-11-08 02:00+00', 'a9c00002-0000-4000-8000-000000000013', 'a9c00003-0000-4000-8000-000000000009', 'attendance', 'late_start'),
   ('a9c0000a-0000-4000-8000-0000000000a4', 'late_start:a9c00002-0000-4000-8000-000000000014:2026-11-24', 'reason', 'double submit', 'a9c00001-0000-4000-8000-000000000001', '2026-11-26 01:00+00', 'a9c00002-0000-4000-8000-000000000014', 'a9c00003-0000-4000-8000-00000000000c', 'attendance', 'late_start'),
-  ('a9c0000a-0000-4000-8000-0000000000a5', 'late_start:a9c00002-0000-4000-8000-000000000015:2026-11-26', 'reason', 'two Manila dates', 'a9c00001-0000-4000-8000-000000000001', '2026-11-28 01:00+00', 'a9c00002-0000-4000-8000-000000000015', 'a9c00003-0000-4000-8000-00000000000c', 'attendance', 'late_start');
+  ('a9c0000a-0000-4000-8000-0000000000a5', 'late_start:a9c00002-0000-4000-8000-000000000015:2026-11-26', 'reason', 'two Manila dates', 'a9c00001-0000-4000-8000-000000000001', '2026-11-28 01:00+00', 'a9c00002-0000-4000-8000-000000000015', 'a9c00003-0000-4000-8000-00000000000c', 'attendance', 'late_start'),
+  ('a9c0000a-0000-4000-8000-0000000000a6', 'late_start:a9c00002-0000-4000-8000-000000000013:2026-12-01', 'reason', 'action predates the only candidate Start', 'a9c00001-0000-4000-8000-000000000001', '2026-12-01 10:00+00', 'a9c00002-0000-4000-8000-000000000013', 'a9c00003-0000-4000-8000-000000000009', 'attendance', 'late_start'),
+  ('a9c0000a-0000-4000-8000-0000000000a7', 'late_start:a9c00002-0000-4000-8000-000000000013:2026-12-05', 'reason', 'trashed Start counted by the old view', 'a9c00001-0000-4000-8000-000000000001', '2026-12-06 01:00+00', 'a9c00002-0000-4000-8000-000000000013', 'a9c00003-0000-4000-8000-000000000009', 'attendance', 'late_start');
 
 -- DTR cells: G7 seven present days (seven_day on 03-07); G8 two day-offs (two_off on 03-11); GW five present days (a duty warning
 -- and NO deviation row); G3 two open cells (missing_end on 03-15 at D2 and on 06-10 at D2).
@@ -349,6 +359,10 @@ select is((select deviation_key from public.deviation_actions where id = 'a9c000
           'rekey: two Starts that land on the same Manila date are one possible target day -> moved');
 select is((select deviation_key from public.deviation_actions where id = 'a9c0000a-0000-4000-8000-0000000000a5'), 'late_start:a9c00002-0000-4000-8000-000000000015:2026-11-26',
           'rekey: candidates on two different Manila dates -> ambiguous, key untouched');
+select is((select deviation_key from public.deviation_actions where id = 'a9c0000a-0000-4000-8000-0000000000a6'), 'late_start:a9c00002-0000-4000-8000-000000000013:2026-12-01',
+          'rekey: a Start filed after every action on the key is not a candidate -> key untouched, not moved onto the later incident');
+select is((select deviation_key from public.deviation_actions where id = 'a9c0000a-0000-4000-8000-0000000000a7'), 'late_start:a9c00002-0000-4000-8000-000000000013:2026-12-05',
+          'rekey: a trashed Start the old view could have flagged still counts, so a trashed + a live Start on two Manila dates is ambiguous -> untouched');
 -- A second call (a retried apply, a hand run) must not push the corrected 11-06 key on to 11-07 (f6 is a UTC-11-06 Start of the same guard).
 select is(public.rekey_late_start_actions(), 0, 'rekey: a second call moves nothing');
 select is((select deviation_key from public.deviation_actions where id = 'a9c0000a-0000-4000-8000-0000000000a1'), 'late_start:a9c00002-0000-4000-8000-000000000012:2026-11-06',

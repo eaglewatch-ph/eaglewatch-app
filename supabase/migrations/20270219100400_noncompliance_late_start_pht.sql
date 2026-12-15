@@ -22,9 +22,10 @@
 --
 -- ACTION KEYS. A late_start row is keyed late_start:<guard>:<incident_date>, and the date moved from the UTC date to the Manila date, so an
 -- existing reason / for-discipline / approved action would attach to the wrong day. rekey_late_start_actions() (below, run once here) moves
--- such an action to the Manila date when the live Starts of that guard at that store that the OLD view could have flagged on that UTC date
--- (DS after 08:30 UTC, NS after 20:30 UTC) all fall on ONE Manila date, that date differs from the old one, and the target key is free at that
--- store; anything else is left alone with a count in a NOTICE. A no-op on an empty table. It runs ONCE: a marker comment on the function makes
+-- such an action to the Manila date when the Starts of that guard at that store that the OLD view could have flagged on that UTC date
+-- (DS after 08:30 UTC, NS after 20:30 UTC; soft-deleted ones too, the old view had no deleted filter) and that were submitted no later than the
+-- key's newest action all fall on ONE Manila date, that date differs from the old one, and the target key is free at that store; anything else
+-- (including no such Start at all) is left alone with a count in a NOTICE. A no-op on an empty table. It runs ONCE: a marker comment on the function makes
 -- every later call return 0 and move nothing (a replay would otherwise shift an already corrected action one more day).
 -- COUNT. late_start_unchecked_store_count() backs the "Late start is not checked at N stores" note with one scoped count (it replaces a TS
 -- download of every Start).
@@ -124,16 +125,21 @@ BEGIN
            count(DISTINCT (s.submitted_at AT TIME ZONE 'Asia/Manila')::date)::int AS n_dates,
            count(s.id) FILTER (WHERE (s.submitted_at AT TIME ZONE 'Asia/Manila')::date <> k.old_d)::int AS n_diff,
            min((s.submitted_at AT TIME ZONE 'Asia/Manila')::date) AS new_d
-      FROM (SELECT DISTINCT a.guard_id, a.detachment_id, a.deviation_key,
-                   substring(a.deviation_key from '([0-9]{4}-[0-9]{2}-[0-9]{2})$')::date AS old_d
+      FROM (SELECT a.guard_id, a.detachment_id, a.deviation_key,
+                   substring(a.deviation_key from '([0-9]{4}-[0-9]{2}-[0-9]{2})$')::date AS old_d,
+                   max(a.submitted_at) AS last_action_at
               FROM public.deviation_actions a
              WHERE a.guard_id IS NOT NULL AND a.detachment_id IS NOT NULL
-               AND a.deviation_key ~ ('^late_start:' || a.guard_id::text || ':[0-9]{4}-[0-9]{2}-[0-9]{2}$')) k
+               AND a.deviation_key ~ ('^late_start:' || a.guard_id::text || ':[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+             GROUP BY a.guard_id, a.detachment_id, a.deviation_key) k
       LEFT JOIN public.guard_soundoffs s
         ON s.guard_id = k.guard_id AND s.detachment_id = k.detachment_id
-       AND s.type = 'start' AND s.deleted_at IS NULL
+       AND s.type = 'start'
        AND (s.submitted_at AT TIME ZONE 'UTC')::date = k.old_d
-       -- the OLD view's predicate, on the UTC clock it ran under: only such a Start could have produced the action
+       -- a Start filed after every action on the key cannot be what those actions were about
+       AND s.submitted_at <= k.last_action_at
+       -- the OLD view's predicate, on the UTC clock it ran under, with no deleted_at filter (the old view had none, so a trashed Start
+       -- could have produced the action too): only such a Start could have produced the action
        AND ((s.shift = 'DS' AND (EXTRACT(hour FROM (s.submitted_at AT TIME ZONE 'UTC'))::int * 60
                                  + EXTRACT(minute FROM (s.submitted_at AT TIME ZONE 'UTC'))::int) > 510)
          OR (s.shift = 'NS' AND (EXTRACT(hour FROM (s.submitted_at AT TIME ZONE 'UTC'))::int * 60
@@ -141,7 +147,7 @@ BEGIN
      GROUP BY k.guard_id, k.detachment_id, k.deviation_key, k.old_d
      ORDER BY k.old_d DESC, k.guard_id, k.detachment_id
   LOOP
-    CONTINUE WHEN r.n_diff = 0;
+    CONTINUE WHEN r.n_dates > 0 AND r.n_diff = 0;
     v_new := 'late_start:' || r.guard_id::text || ':' || to_char(r.new_d, 'YYYY-MM-DD');
     IF r.n_dates = 1 AND NOT EXISTS (
          SELECT 1 FROM public.deviation_actions a

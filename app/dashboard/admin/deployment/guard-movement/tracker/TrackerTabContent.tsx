@@ -206,7 +206,8 @@ export default function TrackerTabContent({
       <div className="rounded-lg border border-gray-200 bg-white">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-200 px-3.5 py-3">
           <h2 className={cn('text-[15px] font-bold', group.tone === 'orange' ? 'text-orange-800' : 'text-gray-900')}>{group.title}</h2>
-          <span className="text-sm text-gray-600">{group.sortHint}</span>
+          {/* The hint names the default order: it would contradict the cards once a sort is picked. */}
+          {!(isPhone ? phoneSort : sort) && <span className="text-sm text-gray-600">{group.sortHint}</span>}
           {isPhone && <div className="[&_select]:min-h-[44px]"><MobileSort options={TRACKER_SORT_OPTIONS} state={phoneSort} setSort={setPhoneSort} /></div>}
           {noRecordInGroup > 0 && (
             <span className="ml-auto text-xs text-gray-600">{noRecordInGroup} have no record on file</span>

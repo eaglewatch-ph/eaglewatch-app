@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
 import type { EpisodeWithContext } from './types'
 import { sortEpisodesForTimeline } from './sort'
+import { readFailed } from '@/app/dashboard/admin/human-resources/employees/[id]/read-status'
 
 /**
  * Load all episodes for the employee at `employeeId` AND all episodes from
@@ -16,10 +17,11 @@ import { sortEpisodesForTimeline } from './sort'
  * employees.detachment_id's name.
  *
  * Returned in display order (open first, then by start_date DESC).
+ * null = a read failed (the caller says so; [] would read as "no history").
  */
 export async function loadEmployeeEpisodes(
   employeeId: string,
-): Promise<EpisodeWithContext[]> {
+): Promise<EpisodeWithContext[] | null> {
   if (!employeeId) return []
 
   // Had no check of any kind. Both call sites are the HR employee profile
@@ -39,11 +41,16 @@ export async function loadEmployeeEpisodes(
   // so we do two trips: (1) get the employee's person_group_id, (2) fetch
   // all episodes whose employee_id is in the set of person_group siblings.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: emp } = await (supabase as any)
+  const empRes = await (supabase as any)
     .from('employees')
     .select('person_group_id')
     .eq('id', employeeId)
     .maybeSingle()
+  if (readFailed(empRes)) {
+    console.error('[employee-episodes] person-group read failed', empRes?.error)
+    return null
+  }
+  const emp = empRes?.data
   const pgid: string | null = emp?.person_group_id ?? null
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,7 +60,12 @@ export async function loadEmployeeEpisodes(
   siblingIdsQuery = pgid
     ? siblingIdsQuery.eq('person_group_id', pgid)
     : siblingIdsQuery.eq('id', employeeId)
-  const { data: siblings } = await siblingIdsQuery
+  const siblingsRes = await siblingIdsQuery
+  if (readFailed(siblingsRes)) {
+    console.error('[employee-episodes] sibling employees read failed', siblingsRes?.error)
+    return null
+  }
+  const siblings = siblingsRes?.data
   const siblingRows = (siblings ?? []) as Array<{
     id: string
     full_name: string | null
@@ -64,10 +76,15 @@ export async function loadEmployeeEpisodes(
   const empByIdMap = new Map(siblingRows.map((r) => [r.id, r]))
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: episodes } = await (supabase as any)
+  const episodesRes = await (supabase as any)
     .from('employee_employment_episodes')
     .select('*, detachments:detachment_id(name)')
     .in('employee_id', siblingIds)
+  if (readFailed(episodesRes)) {
+    console.error('[employee-episodes] episodes read failed', episodesRes?.error)
+    return null
+  }
+  const episodes = episodesRes?.data
 
   // Fetch detachment names for the current-detachment fallback (open episodes)
   const detIds = Array.from(

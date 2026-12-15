@@ -19,6 +19,7 @@
 --     keys ascending) taken BEFORE the backup, for every guard with a sound-off or DTR row at either store or
 --     posted at either store, so no known guard can file at either store between the backup and the move; the
 --     routine re-takes the src subset (advisory locks are re-entrant) and refuses a guard that was not locked;
+--     then src's own row (FOR UPDATE), so no new row can reference src between the backup and the move;
 --   * a full backup of every row that points at src (every single-column foreign key to detachments, plus the
 --     site columns the routine rewrites that have no foreign key), plus the kept store's row as it was before,
 --     taken before the merge (undo aid);
@@ -109,6 +110,12 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('guard_soundoff_guard:' || v_g::text, 0));
     v_locked := v_locked || v_g;
   END LOOP;
+  -- Lock the source store row before the backup (R1-B2): every insert or re-point of a row that references src through a
+  -- foreign key (notifications included, which take none of the advisory locks above) must key-share-lock that row, so it
+  -- waits until this transaction ends, and the backup below holds every such row the routine will re-point. The routine
+  -- re-takes this lock at its step 9 (row locks are re-entrant). A wait past lock_timeout, or a deadlock with such a writer,
+  -- aborts the whole migration with nothing changed; it is safe to run again.
+  PERFORM 1 FROM public.detachments WHERE id = c_src FOR UPDATE;
 
   -- Backup: every row in every table that references src through a single-column foreign key ...
   FOR v_fk IN

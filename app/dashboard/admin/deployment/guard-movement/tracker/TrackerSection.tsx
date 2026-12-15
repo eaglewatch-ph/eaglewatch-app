@@ -463,8 +463,10 @@ export default function TrackerSection({
                             <div className="whitespace-nowrap">{dateRange}</div>
                             {dayLabel && <div className="mt-0.5 whitespace-nowrap text-xs text-gray-600">({dayLabel})</div>}
                             {r.out_since && (
-                              <div className="mt-0.5 whitespace-nowrap text-xs text-gray-600">
-                                Since {fmtLongDate(r.out_since)}{n != null ? ` · ${n}d` : ''}
+                              // The column is narrow (and Linux text is wider): the line wraps between "Since", the date and "· 3d", never inside the date.
+                              <div className="mt-0.5 text-xs text-gray-600">
+                                Since <span className="whitespace-nowrap">{fmtLongDate(r.out_since)}</span>
+                                {n != null && <>{' '}<span className="whitespace-nowrap">· {n}d</span></>}
                               </div>
                             )}
                           </>

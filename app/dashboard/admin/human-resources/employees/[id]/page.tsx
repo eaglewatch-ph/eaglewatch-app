@@ -977,7 +977,7 @@ export default async function EmployeeProfilePage({
   // terminal status — a lingering open episode on a permanent-out row is a
   // data problem, not a return.
   const boomerangReturn: BoomerangStint | null =
-    isGuardEmployee && !isPermanentOutStatus(employee.status as string)
+    isGuardEmployee && !isPermanentOutStatus(employee.status as string) && episodes
       ? boomerangStint(episodes)
       : null
 
@@ -986,7 +986,8 @@ export default async function EmployeeProfilePage({
   // cleared; episodes are the durable last-posting source). Restrict to THIS
   // employee's own episodes — loadEmployeeEpisodes also returns typo-pair
   // siblings' episodes via person_group_id.
-  const ownLastClosed = pickLastClosedDetachment(episodes.filter((ep) => ep.employee_id === id))
+  // A failed episodes read (null) leaves no last-posting fallback.
+  const ownLastClosed = episodes ? pickLastClosedDetachment(episodes.filter((ep) => ep.employee_id === id)) : null
   const effectiveDetachmentId: string | null =
     (employee.detachment_id as string | null) ?? ownLastClosed?.detachment_id ?? null
   const effectiveDetachmentName: string =

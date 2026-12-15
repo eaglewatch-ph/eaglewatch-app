@@ -2,6 +2,7 @@
 import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
 import { loadEmployeeEpisodes } from '@/lib/episodes/load'
 import EmploymentHistoryTimeline from '@/components/admin/profile/EmploymentHistoryTimeline'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import RecordTabShell from '../_shared/RecordTabShell'
 import AttachmentLink from '../_shared/AttachmentLink'
 import { listWorkExperience } from './queries'
@@ -43,7 +44,11 @@ export default async function WorkExperienceTab({
       context={
         <section>
           <h3 className="text-sm font-medium text-gray-700 mb-1">Employment episodes (internal)</h3>
-          <EmploymentHistoryTimeline episodes={episodes} currentEmployeeId={currentEmployeeId} />
+          {episodes === null ? (
+            <LoadFailedAlert what="the employment history" />
+          ) : (
+            <EmploymentHistoryTimeline episodes={episodes} currentEmployeeId={currentEmployeeId} />
+          )}
         </section>
       }
     >

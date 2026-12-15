@@ -84,6 +84,28 @@ describe('EmployeeProfile failed reads', () => {
     expect(screen.getByText('No previous employment on file.')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
   })
+  // Failure caught: a failed employment-episodes read was turned into [] and the Overview drew the employees-row fallback table
+  // (or the Employment tab an empty timeline) as if that were the whole history.
+  it('deny: a failed employment-history read shows the alert on Overview, not the fallback table', () => {
+    renderIt('Overview', { episodes: null })
+    expect(screen.getByText("Couldn't load the employment history")).toBeTruthy()
+    expect(screen.queryByText('Employment type')).toBeNull()
+  })
+  it('allow: an empty but successful employment-history read on Overview shows the fallback table, no alert', () => {
+    renderIt('Overview', { episodes: [] })
+    expect(screen.queryByText("Couldn't load the employment history")).toBeNull()
+    expect(screen.getAllByText('Employment type').length).toBeGreaterThan(0)
+  })
+  it('deny: a failed employment-history read shows the alert on the Employment tab, not "No employment episodes on file"', () => {
+    renderIt('Employment', { episodes: null })
+    expect(screen.getByText("Couldn't load the employment history")).toBeTruthy()
+    expect(screen.queryByText('No employment episodes on file.')).toBeNull()
+  })
+  it('allow: an empty but successful employment-history read on the Employment tab still says none on file', () => {
+    renderIt('Employment', { episodes: [] })
+    expect(screen.getByText('No employment episodes on file.')).toBeTruthy()
+    expect(screen.queryByText("Couldn't load the employment history")).toBeNull()
+  })
   it('deny: a failed last-action read is flagged in the header', () => {
     renderIt('Overview', { lastActionFailed: true })
     expect(screen.getByText("Couldn't load the last action")).toBeTruthy()

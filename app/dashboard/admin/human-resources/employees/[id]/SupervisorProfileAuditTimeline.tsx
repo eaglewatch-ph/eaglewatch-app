@@ -53,10 +53,11 @@ export default async function SupervisorProfileAuditTimeline({ employeeId }: { e
   const more = allRows.length > SHOWN
   const entries = allRows.slice(0, SHOWN)
 
-  // Hide rows whose changed_fields are entirely in the dropped allowance set —
-  // those represent edits to columns that no longer have UI.
+  // Hide update rows whose changed_fields are entirely in the dropped allowance
+  // set — those represent edits to columns that no longer have UI. Insert and
+  // delete rows carry no changed_fields, so they always show.
   const visibleRows = entries.filter(
-    (r) => !(r.changed_fields ?? []).every((f: string) => DROPPED_ALLOWANCE_FIELDS.has(f))
+    (r) => r.op !== 'update' || !(r.changed_fields ?? []).every((f: string) => DROPPED_ALLOWANCE_FIELDS.has(f))
   )
 
   // Batch-fetch the email for every distinct actor so the timeline shows

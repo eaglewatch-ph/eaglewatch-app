@@ -7,7 +7,7 @@
 -- Step (1) refuses while 20270108100700 is live, before anything is changed (arms: scripts/sql-arms/20270114100100-mcdo-keep-tier1-rollback-order.mjs).
 -- After it: deploy the previous app build (the old build calls the 7-argument form, which resolves again), and verify pg_get_functiondef of both functions.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 -- (1) precondition: the migration is live (the 8-argument apply function exists, exactly one function by that name) and 20270108100700 (duplicate rejections) is not
 do $rb$
@@ -157,3 +157,5 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;

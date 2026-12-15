@@ -16,6 +16,8 @@
 // The big runbook is guarded the same way (#2843): its step (1) refuses while 20270108100700 is live (a rejection trigger exists, or mcdo_clear_duplicate records cleared pairs),
 // because it would restore the base bodies and leave those triggers behind (the restored 7-argument apply then raises P0001 on a rejected pair, and the rejections rollback can no longer repair it).
 // --check exits 1 when a committed runbook differs from what the sources generate.
+// LOCK TIMEOUT (#201): session-level `set lock_timeout` + a closing `reset lock_timeout;`, not `set local`: these runbooks have no begin; of their own and `set local` only warns
+// under `psql -f` autocommit (see gen-mcdo-pause-hold-undone-rollback.mjs).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -55,7 +57,7 @@ parts.push(`-- ROLLBACK for 20261224100000_mcdo_loose_duplicates.sql + 202612241
 -- Step (1) refuses while 20270108100700 is live, before anything is changed (arms: scripts/sql-arms/20270114100100-mcdo-keep-tier1-rollback-order.mjs).
 -- After it: deploy the previous app build (the old build calls the 7-argument form, which resolves again), and verify pg_get_functiondef of both functions.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 -- (1) precondition: the migration is live (the 8-argument apply function exists, exactly one function by that name) and 20270108100700 (duplicate rejections) is not
 do $rb$
@@ -129,6 +131,8 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;
 `)
 
 const KEEP = extract('20261224100000_mcdo_loose_duplicates.sql', 'mcdo_clear_duplicate', 'p_source text')
@@ -140,7 +144,7 @@ const keepText = `-- ROLLBACK for 20261224100200_mcdo_clear_duplicate_keep_tier1
 -- ORDER: run this AFTER docs/runbooks/2027-01-08-mcdo-duplicate-rejections-rollback.sql when that migration (20270108100700) is live (it would overwrite the body that records cleared pairs), and NEVER after
 -- the full loose-duplicates rollback above (it would reinstall this body on a rolled-back system). Step (1) refuses both, before anything is changed.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 -- (1) precondition: the keep-tier1 body (20261224100200) is the live one, on a system the full rollback has not touched
 do $rb$
@@ -179,6 +183,8 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;
 `
 
 const text = parts.join('\n')

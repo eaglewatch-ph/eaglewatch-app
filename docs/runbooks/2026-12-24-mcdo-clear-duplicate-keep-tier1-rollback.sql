@@ -5,7 +5,7 @@
 -- ORDER: run this AFTER docs/runbooks/2027-01-08-mcdo-duplicate-rejections-rollback.sql when that migration (20270108100700) is live (it would overwrite the body that records cleared pairs), and NEVER after
 -- the full loose-duplicates rollback above (it would reinstall this body on a rolled-back system). Step (1) refuses both, before anything is changed.
 
-set local lock_timeout = '5s';
+set lock_timeout = '5s';
 
 -- (1) precondition: the keep-tier1 body (20261224100200) is the live one, on a system the full rollback has not touched
 do $rb$
@@ -80,3 +80,5 @@ begin
   end if;
 end
 $rb$;
+
+reset lock_timeout;

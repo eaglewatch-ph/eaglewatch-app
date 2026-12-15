@@ -191,7 +191,7 @@ DECLARE
           -- this loan's row (a transfer that posted nothing, the guard already at its store, wrote no row: the ledger is left alone and the return stays unprovable). No row (mode off, no ledger) is fine. This DEFINER function is the owner-side writer of the ledger.
           UPDATE public.licence_applied_ops l SET prior_detachment_id = v_rdet
            WHERE l.employee_id = v_req.subject_guard_id AND l.superseded_at IS NULL AND l.movement_id = v_loan AND l.prior_detachment_id = v_tstore
-             AND EXISTS (SELECT 1 FROM public.licence_applied_ops t WHERE t.employee_id = l.employee_id AND t.request_id = v_req.id AND t.movement_id = v_mid
+             AND EXISTS (SELECT 1 FROM public.licence_applied_ops t WHERE t.employee_id = l.employee_id AND t.request_id = p_request_id AND t.movement_id = v_mid
                             AND t.prior_detachment_id = v_rdet AND t.applied_detachment_id = v_tstore AND t.superseded_by = l.id);$ins$;
 BEGIN
   v_def := pg_get_functiondef(v_oid);   -- header, every SET and SECURITY mode exactly as live: CREATE OR REPLACE restates them, grants and comment survive

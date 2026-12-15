@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { dialog, dialogBtn, deferred } from '@/__tests__/helpers/confirm-dialog'
 
 // The page-reset effect must fire on a search/filter change only. A router.refresh() hands the
@@ -72,6 +72,9 @@ const row = (n: number): ActiveRow => ({
 
 // 20 rows > PAGE_SIZE (15) -> two pages.
 const makeRows = () => Array.from({ length: 20 }, (_, i) => row(i + 1))
+
+// Lets the awaited save/probe chain finish and React commit it inside act(), so a 'stays locked' check runs after the state has settled, not after a wall-clock guess.
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 
 const currentPage = () => screen.getByRole('button', { current: 'page' }).textContent
 
@@ -276,7 +279,7 @@ describe('ActiveNoticesClient row actions', () => {
     fireEvent.change(within(dlg).getByRole('textbox'), { target: { value: 'Approved sick leave' } })
     fireEvent.click(within(dlg).getByRole('button', { name: 'Clear case' }))
     await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
-    await new Promise((r) => setTimeout(r, 50))
+    await settle()
     expect(table().getByRole('button', { name: 'Queue re-mail for Guard 01' })).toBeDisabled()
     view.rerender(<ActiveNoticesClient rows={[returnedRow(1)]} exportPath="/x" canEdit />) // the refreshed rows land
     await waitFor(() => expect(table().getByRole('button', { name: 'Queue re-mail for Guard 01' })).toBeEnabled())

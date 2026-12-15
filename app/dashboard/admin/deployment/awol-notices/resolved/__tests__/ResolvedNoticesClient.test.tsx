@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { dialog, dialogBtn, deferred } from '@/__tests__/helpers/confirm-dialog'
 
 vi.mock('next/navigation', () => ({
@@ -35,6 +35,9 @@ const row = (n: number, over: Partial<ResolvedRow> = {}): ResolvedRow => ({
   confirmedAt: null, lastDuty: '2026-08-30', closedAt: 'Sep 30, 2026', closingMovementLabel: null, closingMovementDate: null, rbtd: null,
   noticeItems: [notice(`n${n}`)], linkedIas: null, ...over,
 })
+
+// Lets the awaited save/probe chain finish and React commit it inside act(), so a 'stays locked' check runs after the state has settled, not after a wall-clock guess.
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 
 const listEl = (rows: ResolvedRow[], props: Partial<React.ComponentProps<typeof ResolvedNoticesClient>> = {}) => (
   <ResolvedNoticesClient
@@ -169,7 +172,7 @@ describe('ResolvedNoticesClient main button', () => {
     fireEvent.change(within(open).getByRole('textbox'), { target: { value: 'Unknown addressee' } })
     fireEvent.click(within(open).getByRole('button', { name: /^Mark returned/ }))
     await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
-    await new Promise((r) => setTimeout(r, 50))
+    await settle()
     expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
     view.rerender(listEl([row(1)])) // the refreshed rows land
     await waitFor(() => expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeEnabled())
@@ -184,7 +187,7 @@ describe('ResolvedNoticesClient main button', () => {
     fireEvent.change(within(open).getByRole('textbox'), { target: { value: 'Unknown addressee' } })
     fireEvent.click(within(open).getByRole('button', { name: /^Mark returned/ }))
     await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(2))
-    await new Promise((r) => setTimeout(r, 50))
+    await settle()
     expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
   })
 
@@ -197,7 +200,7 @@ describe('ResolvedNoticesClient main button', () => {
     fireEvent.change(within(open).getByRole('textbox'), { target: { value: 'Unknown addressee' } })
     fireEvent.click(within(open).getByRole('button', { name: /^Mark returned/ }))
     await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(2))
-    await new Promise((r) => setTimeout(r, 50))
+    await settle()
     expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
   })
 
@@ -208,7 +211,7 @@ describe('ResolvedNoticesClient main button', () => {
     renderList([row(1, { noticeItems: [notice('n1', { deliveryStatus: 'delivered' })] })])
     fireEvent.click(table().getByRole('button', { name: 'View letter for Guard 01' }))
     await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
-    await new Promise((r) => setTimeout(r, 50))
+    await settle()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(table().getByRole('button', { name: 'View letter for Guard 01' })).toBeEnabled()
   })
@@ -221,7 +224,7 @@ describe('ResolvedNoticesClient main button', () => {
     fireEvent.click(table().getByRole('button', { name: 'Mark delivered… for Guard 01' }))
     fireEvent.click(await dialogBtn('Mark delivered'))
     await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
-    await new Promise((r) => setTimeout(r, 50))
+    await settle()
     expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(2))

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // The site supervisor / a Security Assistant / head-office staff sit in `employees` too and ARE chased on the list (owner decision: the
 // guards-only drop was rejected). These tests pin that they stay.
 const h = vi.hoisted(() => {
-  const empRows = [
+  const empRows: { license_expiry_date: string | null; [k: string]: unknown }[] = [
     { id: 'g1', full_name: 'Guard One', guard_code: '1001', position: 'Security Guard', status: 'on_duty', employee_type: 'guard', detachment_id: 'd1', license_expiry_date: null, detachments: { name: 'Alpha' } },
     { id: 'sm', full_name: 'Safety Marshal', guard_code: '1002', position: 'Safety Marshal', status: 'on_duty', employee_type: 'guard', detachment_id: 'd1', license_expiry_date: null, detachments: { name: 'Alpha' } },
     { id: 'sup', full_name: 'Site Supervisor', guard_code: '1003', position: 'Supervisor', status: 'on_duty', employee_type: 'supervisor', detachment_id: 'd1', license_expiry_date: null, detachments: { name: 'Alpha' } },

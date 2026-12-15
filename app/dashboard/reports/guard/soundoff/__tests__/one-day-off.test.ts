@@ -530,11 +530,41 @@ describe('a deadlock on the one insert request', () => {
     expect(await submitGuardSoundoff({}, startForm('start'))).toEqual({ error: BUSY, retryAfter: 30 })
   })
 
-  // FAILS IF day_already_ended (window passed, a report linked, a staff-filed End) shows the raw trigger text or offers an erase it cannot grant.
-  it('guard submit (Start): EWS04 day_already_ended -> the fixed "ask your SA or admin" copy, no dialog', async () => {
+  // FAILS IF day_already_ended (window passed, a report linked, a staff-filed End) shows the raw trigger text or offers an erase it cannot grant, or, when the blocking duty cannot be read, says anything but the fixed copy.
+  it('guard submit (Start): EWS04 day_already_ended, nothing readable -> the fixed "ask your SA to file this Start" copy, no dialog', async () => {
     const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'day_already_ended' }, { data: null }, { data: null })
     fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [], error: null } } })
-    expect(await submitGuardSoundoff({}, startForm('start'))).toEqual({ error: 'You already ended duty today. Ask your SA or admin.' })
+    expect(await submitGuardSoundoff({}, startForm('start'))).toEqual({ error: 'You already ended duty today. Ask your SA to file this Start for you.' })
+  })
+
+  // #205: a late night-shift Start at 01:47 Manila ended at 07:00; at 17:59 the same day the guard's own Start is refused. FAILS IF the guard is still not told WHICH duty blocks them (the fixed copy names no times) when it can be read.
+  const DUTY_END = { id: END_ID, submitted_at: '2026-09-29T23:00:00Z' } // 07:00 Manila, 30 Sep
+  const DUTY_START = { submitted_at: '2026-09-29T17:47:00Z' } // 01:47 Manila, 30 Sep
+  const day205 = async (endsRead: unknown, startRead: unknown, betweenRead: unknown = { data: [] }) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-30T09:59:00Z')) // 17:59 Manila
+    try {
+      const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'day_already_ended' }, endsRead, startRead)
+      ;(tables.guard_soundoffs.select as unknown[]).push(betweenRead)
+      fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [], error: null } } })
+      return await submitGuardSoundoff({}, startForm('start'))
+    } finally { vi.useRealTimers() }
+  }
+  it('guard submit (Start): EWS04 day_already_ended with the guard\'s own End and Start of today readable -> names both times, reads pinned to this guard', async () => {
+    expect(await day205({ data: [DUTY_END] }, { data: DUTY_START })).toEqual({ error: 'You already had a duty today, 01:47 AM to 07:00 AM. Ask your SA to file this Start for you.' })
+    const reads = fake.calls.filter((c) => c.table === 'guard_soundoffs' && c.op === 'select').slice(-3)
+    for (const r of reads) expect(r.filters).toEqual(expect.arrayContaining([['eq', 'guard_id', 'g1'], ['is', 'deleted_at', null]]))
+  })
+
+  // FAILS IF a duty that is not clearly today's blocking one is named anyway: a Start on an earlier Manila date, another End between the pair, or a failed read must all fall back to the fixed copy (never a wrong time, never an error).
+  it.each([
+    ['the Start is on an earlier Manila date', { data: [DUTY_END] }, { data: { submitted_at: '2026-09-29T10:00:00Z' } }, { data: [] }],
+    ['another End sits between the Start and the End', { data: [DUTY_END] }, { data: DUTY_START }, { data: [{ id: 'other-end' }] }],
+    ['the Ends read fails', { data: null, error: { code: '57014', message: 'timeout' } }, { data: DUTY_START }, { data: [] }],
+    ['the Start read fails', { data: [DUTY_END] }, { data: null, error: { code: '57014', message: 'timeout' } }, { data: [] }],
+    ['the between read fails', { data: [DUTY_END] }, { data: DUTY_START }, { data: null, error: { code: '57014', message: 'timeout' } }],
+  ])('guard submit (Start): EWS04 day_already_ended but %s -> the fixed copy', async (_n, endsRead, startRead, betweenRead) => {
+    expect(await day205(endsRead, startRead, betweenRead)).toEqual({ error: 'You already ended duty today. Ask your SA to file this Start for you.' })
   })
 
   // FAILS IF a first duty under six hours at the same post and shift (Start, End, then a second Start) is answered as an "already filed" duplicate: the database's confirm (EWS04) is never reached, the dialog's

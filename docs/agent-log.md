@@ -145,3 +145,4 @@ full record.
 - 2026-12-15 · #238 · Data repair: merge the duplicate Skechers Abucay Tacloban store · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1489 runs (493 high)
 - 2026-12-15 · #248 · Guard exam and lesson on phones: question dots, unanswered warning, Try again (EWDS H1) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1506 runs (499 high)
 - 2026-12-15 · #245 · 7th-Day Duty test: the advance-request total is checked past the 200-item list cap · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1508 runs (499 high)
+- 2026-12-15 · #218 · Roster import round 26: record the 2026-12-15 import scripts · risk high · rounds 8 · arbiter 8 (fix-verify 6, opus 7) · substitute 1 · awaiting-owner-merge · Codex 7d: 1508 runs (499 high)

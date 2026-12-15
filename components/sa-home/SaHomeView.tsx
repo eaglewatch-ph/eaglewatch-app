@@ -65,7 +65,7 @@ export async function SaHomeView({
   const { data: profile } = await supabase.from('profiles').select('roles, status').eq('id', user.id).single<{ roles: UserRole[]; status: string }>()
   const roles = activeRolesOf(profile)
   const isSa = hasRole(roles, 'sa')
-  // Same notion of admin as requireSaOrAdmin / resolveDashboardViewer: admin, super_admin or
+  // Same notion of admin as requireSaOrAdmin / requireSaOrAdminPage: admin, super_admin or
   // department_manager — a profile carrying only super_admin must not bounce (invariant #18).
   const isAdminViewer = isAdminRole(roles)
 

@@ -1,7 +1,7 @@
 // Server half of the McDonald's Dashboard analytics: loads today's rollup +
 // the snapshot trend for the requested range (+ the IDOF-authorized figures as of
 // ?asof) and renders the client. Auth is
-// the page's job (resolveDashboardViewer + requireSaOrAdmin ran first).
+// the page's job (requireSaOrAdminPage ran first).
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'

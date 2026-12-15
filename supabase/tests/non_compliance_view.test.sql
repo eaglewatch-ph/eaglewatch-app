@@ -26,7 +26,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(130);
+select plan(142);
 
 set local timezone = 'UTC';
 
@@ -116,8 +116,25 @@ insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, s
   ('a9c00005-0000-4000-8000-0000000000c1', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000a', 'NS', 'start', '2026-11-09 16:40+00'),
   ('a9c00005-0000-4000-8000-0000000000d1', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000b', 'NS', 'start', '2026-11-10 15:55+00'),
   ('a9c00005-0000-4000-8000-0000000000e1', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000c', 'DS', 'start', '2026-11-11 04:00+00'),
-  ('a9c00005-0000-4000-8000-0000000000e2', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000c', 'NS', 'start', '2026-11-12 12:00+00');
+  ('a9c00005-0000-4000-8000-0000000000e2', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000c', 'NS', 'start', '2026-11-12 12:00+00'),
+  -- f1: the SA-backfill date anchor (exactly 12:00 PHT) at D8 saved 09:00: not a real filing time, never late
+  ('a9c00005-0000-4000-8000-0000000000f1', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000008', 'DS', 'start', '2026-11-12 04:00+00'),
+  -- f2 / f3: trashed DS Starts (11:00 PHT) at D8 (saved 09:00: would be late) and at D10 (no saved DS window: would be unchecked)
+  ('a9c00005-0000-4000-8000-0000000000f2', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000008', 'DS', 'start', '2026-11-13 03:00+00'),
+  ('a9c00005-0000-4000-8000-0000000000f3', 'a9c00002-0000-4000-8000-000000000011', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-00000000000a', 'DS', 'start', '2026-11-13 03:00+00'),
+  -- f4 / f5: guard 13 at D9 has two Starts on the UTC date 11-20 whose Manila dates differ (an ambiguous action key)
+  ('a9c00005-0000-4000-8000-0000000000f4', 'a9c00002-0000-4000-8000-000000000013', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000009', 'DS', 'start', '2026-11-20 00:30+00'),
+  ('a9c00005-0000-4000-8000-0000000000f5', 'a9c00002-0000-4000-8000-000000000013', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-000000000009', 'DS', 'start', '2026-11-20 23:30+00');
+update public.guard_soundoffs set deleted_at = '2026-11-14 00:00+00', deleted_by = 'a9c00001-0000-4000-8000-000000000001'
+ where id in ('a9c00005-0000-4000-8000-0000000000f2', 'a9c00005-0000-4000-8000-0000000000f3');
 alter table public.guard_soundoffs enable trigger user;
+
+-- late_start action keys filed under the OLD UTC date: A1 = b2 (UTC 11-05, Manila 11-06) -> must move to 11-06; A2 = guard 13's two Starts on UTC 11-20
+-- (Manila 11-20 and 11-21) -> ambiguous, stays; A3 = b3 (UTC and Manila date both 11-07) -> stays.
+insert into public.deviation_actions (id, deviation_key, action_type, reason, submitted_by, submitted_at, guard_id, detachment_id, deviation_category, deviation_kind) values
+  ('a9c0000a-0000-4000-8000-0000000000a1', 'late_start:a9c00002-0000-4000-8000-000000000012:2026-11-05', 'reason', 'approved late start', 'a9c00001-0000-4000-8000-000000000001', '2026-11-08 01:00+00', 'a9c00002-0000-4000-8000-000000000012', 'a9c00003-0000-4000-8000-000000000009', 'attendance', 'late_start'),
+  ('a9c0000a-0000-4000-8000-0000000000a2', 'late_start:a9c00002-0000-4000-8000-000000000013:2026-11-20', 'reason', 'ambiguous day',       'a9c00001-0000-4000-8000-000000000001', '2026-11-22 01:00+00', 'a9c00002-0000-4000-8000-000000000013', 'a9c00003-0000-4000-8000-000000000009', 'attendance', 'late_start'),
+  ('a9c0000a-0000-4000-8000-0000000000a3', 'late_start:a9c00002-0000-4000-8000-000000000013:2026-11-07', 'reason', 'same day both clocks', 'a9c00001-0000-4000-8000-000000000001', '2026-11-08 02:00+00', 'a9c00002-0000-4000-8000-000000000013', 'a9c00003-0000-4000-8000-000000000009', 'attendance', 'late_start');
 
 -- DTR cells: G7 seven present days (seven_day on 03-07); G8 two day-offs (two_off on 03-11); GW five present days (a duty warning
 -- and NO deviation row); G3 two open cells (missing_end on 03-15 at D2 and on 06-10 at D2).
@@ -299,6 +316,40 @@ select is((select incident_date from public.v_dtr_noncompliance_incidents where 
           'late_start: NS saved 18:00, Start 00:40 PHT next day -> late (midnight wrap), dated the Manila date');
 select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id in ('a9c00005-0000-4000-8000-0000000000d1')), 0,
           'late_start: saved start 00:00, Start 23:55 PHT is 5 minutes EARLY across midnight, not late');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id = 'a9c00005-0000-4000-8000-0000000000f1'), 0,
+          'late_start: an SA-backfilled Start (exactly 12:00 PHT) at a store saving 09:00 is NOT late (date anchor, not a filing time)');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'late_start' and source_id = 'a9c00005-0000-4000-8000-0000000000f2'), 0,
+          'late_start: a soft-deleted Start (11:00 PHT at a store saving 09:00) raises nothing');
+
+-- ===== late_start action keys re-dated from UTC to Manila (rekey_late_start_actions) ======================================
+select is(public.rekey_late_start_actions(), 1, 'rekey: exactly one action moved (the unambiguous one whose Manila date differs)');
+select is((select deviation_key from public.deviation_actions where id = 'a9c0000a-0000-4000-8000-0000000000a1'), 'late_start:a9c00002-0000-4000-8000-000000000012:2026-11-06',
+          'rekey: an action keyed by the UTC date follows its only Start to the Manila date (not left on the wrong day)');
+select is((select deviation_key from public.deviation_actions where id = 'a9c0000a-0000-4000-8000-0000000000a2'), 'late_start:a9c00002-0000-4000-8000-000000000013:2026-11-20',
+          'rekey: two Starts on that UTC date with different Manila dates -> ambiguous, key untouched');
+select is((select deviation_key from public.deviation_actions where id = 'a9c0000a-0000-4000-8000-0000000000a3'), 'late_start:a9c00002-0000-4000-8000-000000000013:2026-11-07',
+          'rekey: UTC date = Manila date -> key untouched');
+
+-- ===== late_start_unchecked_store_count: one scoped count (D8-D12; D9 has a live NS Start with no NS window, D12 live Starts with no window) =
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"a9c00001-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select is(public.late_start_unchecked_store_count(array['a9c00003-0000-4000-8000-000000000008','a9c00003-0000-4000-8000-000000000009','a9c00003-0000-4000-8000-00000000000a','a9c00003-0000-4000-8000-00000000000b','a9c00003-0000-4000-8000-00000000000c']::uuid[], '2026-11-01', '2026-11-30'), 2,
+          'unchecked count: D9 and D12 only (a trashed DS Start at D10 and covered shifts do not count)');
+select is(public.late_start_unchecked_store_count(array['a9c00003-0000-4000-8000-000000000008','a9c00003-0000-4000-8000-000000000009','a9c00003-0000-4000-8000-00000000000a','a9c00003-0000-4000-8000-00000000000b','a9c00003-0000-4000-8000-00000000000c']::uuid[], '2026-11-06', '2026-11-06'), 1,
+          'unchecked count: the period is Manila days (the D9 NS Start of 11-06 20:00 PHT is in 11-06)');
+select is(public.late_start_unchecked_store_count(array['a9c00003-0000-4000-8000-000000000008','a9c00003-0000-4000-8000-000000000009','a9c00003-0000-4000-8000-00000000000a','a9c00003-0000-4000-8000-00000000000b','a9c00003-0000-4000-8000-00000000000c']::uuid[], '2026-11-05', '2026-11-05'), 0,
+          'unchecked count: Starts at 23:30-23:50 UTC on 11-05 are 11-06 in Manila and covered shifts anyway -> 0 on 11-05');
+reset role;
+set local role anon;
+select throws_ok($$ select public.late_start_unchecked_store_count(array['a9c00003-0000-4000-8000-000000000009']::uuid[], '2026-11-01', '2026-11-30') $$, '42501', null, 'anon: late_start_unchecked_store_count -> permission denied');
+reset role;
+select ok(not has_function_privilege('anon', 'public.late_start_unchecked_store_count(uuid[], date, date)', 'execute')
+          and has_function_privilege('authenticated', 'public.late_start_unchecked_store_count(uuid[], date, date)', 'execute'),
+          'late_start_unchecked_store_count: authenticated may execute, anon may not');
+select ok(not has_function_privilege('authenticated', 'public.rekey_late_start_actions()', 'execute')
+          and not has_function_privilege('anon', 'public.rekey_late_start_actions()', 'execute'),
+          'rekey_late_start_actions: no session role may execute it');
+
 select ok(not has_function_privilege('anon', 'public.non_compliance_view(uuid[], date, date, text, uuid, text, jsonb)', 'execute')
           and not has_function_privilege('anon', 'public.non_compliance_rows(uuid[], date, date, text, uuid)', 'execute')
           and not has_function_privilege('anon', 'public.non_compliance_actions(text[], uuid[])', 'execute')

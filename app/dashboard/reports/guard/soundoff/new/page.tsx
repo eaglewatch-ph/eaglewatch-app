@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser } from '@/lib/auth'
 import { aliasMatchOr } from '@/lib/auth-link'
+import { SOUNDOFF_EMPLOYEE_TYPES, pickSoundoffEmployee } from '@/lib/soundoff/employee-types'
 import NewGuardSoundoffForm from './NewGuardSoundoffForm'
 import { submitGuardSoundoff } from '../actions'
 import {
@@ -29,19 +30,17 @@ export default async function NewGuardSoundoffPage() {
   // it before kicking it off (the previous behavior) was wasted wall time on
   // mobile where each round-trip costs hundreds of ms.
   const [
-    { data: guard },
+    { data: guardRows },
     { data: detachmentRows },
   ] = await Promise.all([
-    // Accept guard OR sa — SAs can cover guard duty at small detachments.
-    // 'guard' < 'sa' alphabetically, so ASC order picks the guard row if both exist.
+    // Accept guard, sa or supervisor (SAs cover small detachments; supervisors stand post).
+    // All matching rows are read; pickSoundoffEmployee picks like the submit action and offline identity: the login's own row, else a lone alias row (an ambiguous alias shows the not-linked state, as the action refuses it).
     supabase
       .from('employees')
-      .select('id, detachment_id, store_id, shift')
+      .select('id, detachment_id, store_id, shift, user_id, employee_type')
       .or(aliasMatchOr(user.id))
-      .in('employee_type', ['guard', 'sa'])
-      .order('employee_type', { ascending: true })
-      .limit(1)
-      .maybeSingle(),
+      .in('employee_type', [...SOUNDOFF_EMPLOYEE_TYPES])
+      .order('employee_type', { ascending: true }),
     supabase
       .from('detachments')
       // The four duty_* columns feed the shift picker: they let it label each
@@ -54,6 +53,7 @@ export default async function NewGuardSoundoffPage() {
       .neq('status', 'terminated')
       .order('name', { ascending: true }),
   ])
+  const guard = pickSoundoffEmployee(guardRows, user.id)
   const detachments = (detachmentRows ?? []) as {
     id: string
     name: string

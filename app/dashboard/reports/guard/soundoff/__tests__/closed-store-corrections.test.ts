@@ -260,7 +260,7 @@ describe('updateGuardSoundoff — correction at an auto-closed store', () => {
 describe('submitGuardSoundoff — the guard self-file keeps the hard block', () => {
   it('a terminated store is refused even on a date it was still served', async () => {
     session = fakeSupabase({ tables: {
-      employees: { select: { data: { id: 'g1', store_id: 's1', detachment_id: 'd1' } } },
+      employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
       detachments: { select: { data: closedStore } },
     } })
     const fd = new FormData()

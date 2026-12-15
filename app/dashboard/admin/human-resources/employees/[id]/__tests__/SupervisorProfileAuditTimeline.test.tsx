@@ -17,8 +17,8 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: 
 
 import SupervisorProfileAuditTimeline from '../SupervisorProfileAuditTimeline'
 
-const row = (n: number, by: string | null = 'u1') => ({
-  id: `a${n}`, op: 'update', changed_at: '2026-11-0' + ((n % 9) + 1) + 'T02:00:00Z', changed_by: by, changed_fields: ['license_type'],
+const row = (n: number, by: string | null = 'u1', op: 'insert' | 'update' | 'delete' = 'update', changed_fields: string[] | null = ['license_type']) => ({
+  id: `a${n}`, op, changed_at: '2026-11-0' + ((n % 9) + 1) + 'T02:00:00Z', changed_by: by, changed_fields,
 })
 const OK = (data: unknown) => ({ data, error: null, status: 200 })
 const FAILED = { data: null, error: { code: 'XX000' }, status: 500 }
@@ -90,6 +90,27 @@ describe('supervisor profile edit history', () => {
     expect(document.querySelector('summary')!.textContent).toContain('(8)')
     expect(document.body.textContent).not.toMatch(/\b10 edits/)
     expect(document.body.textContent).not.toContain('(8+)')
+  })
+
+  // Catches: creation / deletion rows (written with no changed_fields) hidden by the dropped-allowance filter, so the history
+  // reads "No edits recorded yet." for a profile that was just created.
+  it('an insert row with no changed fields shows "Created profile"', async () => {
+    h.byTable = { supervisor_profile_audit: OK([row(1, 'u1', 'insert', null)]), profiles: OK([{ id: 'u1', email: 'editor@example.test' }]) }
+    await show()
+    expect(screen.getByText('Created profile')).toBeTruthy()
+    expect(screen.queryByText('No edits recorded yet.')).toBeNull()
+  })
+
+  it('a delete row with no changed fields shows "Deleted profile"', async () => {
+    h.byTable = { supervisor_profile_audit: OK([row(1, 'u1', 'delete', [])]), profiles: OK([{ id: 'u1', email: 'editor@example.test' }]) }
+    await show()
+    expect(screen.getByText('Deleted profile')).toBeTruthy()
+  })
+
+  it('an update row whose fields are all dropped allowance fields stays hidden', async () => {
+    h.byTable = { supervisor_profile_audit: OK([row(1, 'u1', 'update', ['allowance_current'])]) }
+    await show()
+    expect(screen.getByText('No edits recorded yet.')).toBeTruthy()
   })
 
   it('10 edits or fewer show no cap line', async () => {

@@ -26,7 +26,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(177);
+select plan(191);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -515,6 +515,50 @@ insert into public.old_site_guard_details (import_run_id, employee_id, contact_n
 values ((select id from t_run2), pg_temp.eid(97), '09000000100', null, '12 Sample St Brgy No. 5', 'Testville', pg_temp.d1());
 select is(pg_temp.adr(96), false, 'address barangay number: a barangay cell No. 5 is the same barangay as the old site''s Brgy No. 5 (catches: a filler word before the number in the barangay cell leaving the number untagged, so the unchanged address is listed)');
 select is(pg_temp.adr(97), false, 'address barangay number: a newer run holding Brgy No. 5 supersedes the row for a barangay cell No. 5 (catches: the same untagged number in the superseded rule)');
+-- (round 4, issues 231-233) 98-101: the barangay word and its filler lead into the tag and are dropped, so 'No. 5', 'Bgy 5' and 'Brgy No. 5' in the app's barangay cell equal the old site's 'Brgy 5';
+-- 101 is the deny (another number). 102: the old city names the app's province next to the app's own city and the street holds the whole city: the generic word 'City' is no changed city.
+-- 103: the app's city is named like its province and the old city is another, while the old street holds that name: a changed city a street word must not hide. 104-105: a newer run holds
+-- 98's old words (104) or the same with another barangay number (105).
+select pg_temp.mk7(98, '12 Sample St', 'No. 5', 'Testville', null, '12 Sample St Brgy 5', 'Testville');                             -- 98: the barangay cell opens with a filler word, the old street names Brgy 5
+select pg_temp.mk7(99, '12 Sample St', 'Bgy 5', 'Testville', null, '12 Sample St Brgy 5', 'Testville');                            -- 99: another spelling of the barangay word
+select pg_temp.mk7(100, '12 Sample St', 'Brgy No. 5', 'Testville', null, '12 Sample St Brgy 5', 'Testville');                      -- 100: barangay word, filler word, number
+select pg_temp.mk7(101, '12 Sample St', 'No. 5', 'Testville', null, '12 Sample St Brgy 6', 'Testville');                           -- 101: another barangay number
+select pg_temp.mk7(102, '12 Sample St', null, 'Testville City', 'Samplia', '12 Sample St Testville City', 'Testville Samplia');   -- 102: the generic word City differs between the city cells
+select pg_temp.mk7(103, '12 Sample St', null, 'Samplia City', 'Samplia', '12 Sample St Samplia', 'Otherton City');                -- 103: a changed city next to a street word that holds the province name
+select pg_temp.mk7(104, '12 Sample St', 'No. 5', 'Testville', null, '9 Other Ave', 'Otherton');                                    -- 104: a newer run holds 98's old words
+select pg_temp.mk7(105, '12 Sample St', 'No. 5', 'Testville', null, '9 Other Ave', 'Otherton');                                    -- 105: a newer run holds 101's old words
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day)
+values ((select id from t_run2), pg_temp.eid(104), '09000000100', null, '12 Sample St Brgy 5', 'Testville', pg_temp.d1()),
+       ((select id from t_run2), pg_temp.eid(105), '09000000100', null, '12 Sample St Brgy 6', 'Testville', pg_temp.d1());
+select is(pg_temp.adr(98), false, 'address barangay number: a barangay cell No. 5 is the same barangay as the old site''s street word Brgy 5 (catches: the lead-in words Brgy and No leaving one side holding a word the other lacks, so the unchanged address is listed)');
+select is(pg_temp.adr(99), false, 'address barangay number: Bgy 5 in the barangay cell is the same barangay as the old site''s Brgy 5 (catches: the barangay word kept as a word of its own)');
+select is(pg_temp.adr(100), false, 'address barangay number: Brgy No. 5 in the barangay cell is the same barangay as the old site''s Brgy 5 (catches: the filler word kept as a word of its own)');
+select is(pg_temp.adr(101), true, 'address barangay number (deny): a barangay cell No. 5 against the old site''s Brgy 6 is listed (catches: the dropped lead-in words hiding a changed barangay number)');
+select is(pg_temp.adr(102), false, 'address city: the old city Testville Samplia against the app''s Testville City plus province Samplia is unchanged when the street holds the whole city (catches: the generic word City counted as a city conflict)');
+select is(pg_temp.adr(103), true, 'address city: a changed city is listed when the app has a province although a street word equals the app''s province (catches: the city-conflict gate comparing word counts, so a street word hides the changed city)');
+select is(pg_temp.adr(104), false, 'address barangay number: a newer run holding Brgy 5 supersedes the row for a barangay cell No. 5 (catches: the lead-in words kept in the newer run''s words)');
+select is(pg_temp.adr(105), true, 'address barangay number (deny): a newer run holding Brgy 6 does not supersede the row for a barangay cell No. 5');
+
+-- (fix round 1) 106-111. The lead-in words Brgy / No are dropped only on a side whose b:N tags the bare-number fallback does not read as plain numbers. 106: the app's barangay Brgy 5 beside
+-- its lot 6, the old street Blk 5 Lot 6 (the old side holds no tag, so the app's 5 is read plain: the app's Brgy word stays a word, which the old side lacks). 108: the old street Brgy 5 and the app's lot 5 (the
+-- old side's tag is read plain, so its Brgy word stays too). 107 / 109: a newer run holds those old words and does not supersede. 110: the app's city Testville City (province Samplia) against the old city New
+-- Testville while the old street holds the word City: the extra old word New is no generic or province word, so the city changed. 111: a newer run holds 110's old words and does not supersede.
+select pg_temp.mk7(106, 'Lot 6 Sample St', 'Brgy 5', 'Testville', null, 'Blk 5 Lot 6 Sample St', 'Testville');                    -- 106: app barangay Brgy 5 + lot 6, old Blk 5 Lot 6
+select pg_temp.mk7(107, 'Lot 6 Sample St', 'Brgy 5', 'Testville', null, '9 Other Ave', 'Otherton');                              -- 107: a newer run holds 106's old words
+select pg_temp.mk7(108, 'Lot 5 Sample St', null, 'Testville', null, 'Brgy 5 Sample St', 'Testville');                             -- 108: old Brgy 5, app lot 5
+select pg_temp.mk7(109, 'Lot 5 Sample St', null, 'Testville', null, '9 Other Ave', 'Otherton');                                  -- 109: a newer run holds 108's old words
+select pg_temp.mk7(110, '12 Testville Road', null, 'Testville City', 'Samplia', '12 Testville City Road', 'New Testville');       -- 110: the old city adds a real word to the app's, the street holds City
+select pg_temp.mk7(111, '12 Testville Road', null, 'Testville City', 'Samplia', '9 Other Ave', 'Otherton');                       -- 111: a newer run holds 110's old words
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day)
+values ((select id from t_run2), pg_temp.eid(107), '09000000100', null, 'Blk 5 Lot 6 Sample St', 'Testville', pg_temp.d1()),
+       ((select id from t_run2), pg_temp.eid(109), '09000000100', null, 'Brgy 5 Sample St', 'Testville', pg_temp.d1()),
+       ((select id from t_run2), pg_temp.eid(111), '09000000100', null, '12 Testville City Road', 'New Testville', pg_temp.d1());
+select is(pg_temp.adr(106), true, 'address barangay number (deny): the app''s Brgy 5 beside its lot 6 against the old site''s Blk 5 Lot 6 is listed (catches: the lead-in word dropped before the bare-number fallback, so the app''s barangay 5 matched the old site''s block 5)');
+select is(pg_temp.adr(107), true, 'address barangay number (deny): a newer run holding Blk 5 Lot 6 does not supersede the row for the app''s Brgy 5 beside lot 6');
+select is(pg_temp.adr(108), true, 'address barangay number (deny): the old site''s Brgy 5 against the app''s lot 5 is listed (catches: the old side''s lead-in word dropped although its tag is read as a plain number)');
+select is(pg_temp.adr(109), true, 'address barangay number (deny): a newer run holding Brgy 5 does not supersede the row for the app''s lot 5');
+select is(pg_temp.adr(110), true, 'address city (deny): the app''s Testville City plus province against the old city New Testville is listed although the old street holds City (catches: the generic word skipped on the app side hiding a changed city)');
+select is(pg_temp.adr(111), true, 'address city (deny): a newer run holding New Testville with City in its street does not supersede the row');
 
 -- (20270219100300, 20270222120100) speed. The list ran into the API's 8 s statement limit on the live data because a word helper (search_path '', so never inlined) ran for EVERY snapshot row, nearly all of
 -- them with the same address on both sides. 20270222120100 computes the words inline, so no helper may run per snapshot row: a call count is the cheap, steady proof (a timing budget would depend on the
@@ -537,9 +581,11 @@ insert into public.employees (id, employee_type, status, first_name, last_name, 
 select pg_temp.eid(1000 + b.n), 'guard', 'reserve', 'Test', 'Guard1' || lpad(b.n::text, 4, '0'), b.code, date '2024-01-01', '09000000100', 'single', b.e_street, b.e_city, b.e_brgy, b.e_prov from t_bulk b;
 insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day, contact_since, civil_status_since)
 select (select id from t_run), pg_temp.eid(1000 + b.n), '09000000100', null, b.o_street, b.o_city, pg_temp.d1(), pg_temp.d1(), pg_temp.d1() from t_bulk b;
-create function pg_temp.tok(p_parts text[], p_brgy_cell int) returns table (cell int, tok text) language plpgsql as $f$
+create function pg_temp.tok(p_parts text[], p_brgy_cell int) returns table (cell int, tok text, dr boolean) language plpgsql as $f$
 -- the tagged words of each cell in order (the reference normaliser, then a split on non-alphanumerics). A number right after a barangay word, or after one filler word that follows it, or the
 -- first word of cell p_brgy_cell (the app's barangay cell), becomes 'b:<number>'; every other word keeps its text. The look-back stays inside its cell.
+-- dr = the word only leads into a tagged number and is dropped from the word lists (a barangay word or a filler word right before the number, a barangay word before a filler before the number,
+-- a filler word that opens the barangay cell before its number); the flags are still read from every token.
 declare
   c int; n text; ws text[]; i int;
   v_brgy text[] := array['brgy', 'bgy', 'brg', 'bry', 'brngy', 'barangay'];
@@ -552,6 +598,8 @@ begin
     for i in 1 .. coalesce(array_length(ws, 1), 0) loop
       cell := c;
       tok := ws[i];
+      dr := (ws[i] = any (v_brgy) and ((i + 1 <= array_length(ws, 1) and ws[i + 1] ~ '^[0-9]+$') or (i + 2 <= array_length(ws, 1) and ws[i + 1] = any (v_fill) and ws[i + 2] ~ '^[0-9]+$')))
+            or (ws[i] = any (v_fill) and i + 1 <= array_length(ws, 1) and ws[i + 1] ~ '^[0-9]+$' and ((i >= 2 and ws[i - 1] = any (v_brgy)) or (c = p_brgy_cell and i = 1)));
       if ws[i] ~ '^[0-9]+$' and ((i >= 2 and ws[i - 1] = any (v_brgy)) or (i >= 3 and ws[i - 1] = any (v_fill) and ws[i - 2] = any (v_brgy)) or (c = p_brgy_cell and (i = 1 or (i = 2 and ws[1] = any (v_fill))))) then
         tok := 'b:' || ws[i];
       end if;
@@ -573,30 +621,41 @@ create function pg_temp.within(p_a text[], p_b text[]) returns boolean language 
                       where ca.n > (select count(*) from unnest(p_b) as b(w) where b.w = ca.w))
 $f$;
 create function pg_temp.rel(p_o text[], p_app text[]) returns text language plpgsql as $f$
--- 20270222130000's address rule between an old-site address (street, city) and the app's (street, barangay, city, province), spelt out step by step:
+-- 20270224120000's address rule (20270222130000's with the lead-in words dropped on a side whose tags are not read as plain numbers, a changed city needing a real extra word, and the province gate) between an old-site address (street, city) and the app's (street, barangay, city, province), spelt out step by step:
 -- 'old_empty' (no old-site words), 'app_empty' (no app words: listed), 'same' or 'differ'
 declare
-  o text[]; oy text[]; core text[]; fl text[]; city text[]; ob boolean; ab boolean; oh boolean; ah boolean; cf boolean;
+  o text[]; oy text[]; core text[]; fl text[]; city text[]; ok text[]; oyk text[]; corek text[]; flk text[]; cityk text[]; pv text[]; ob boolean; ab boolean; oh boolean; ah boolean; cf boolean; ap boolean;
   v_brgy text[] := array['brgy', 'bgy', 'brg', 'bry', 'brngy', 'barangay'];
+  v_citygen text[] := array['city', 'municipality', 'of'];
 begin
-  o := pg_temp.ms(array(select t.tok from pg_temp.tok(p_o, 0) t));
-  oy := pg_temp.ms(array(select t.tok from pg_temp.tok(p_o, 0) t where t.cell = 2));
-  core := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t where t.cell <= 3));
-  fl := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t));
-  city := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t where t.cell = 3));
+  o := pg_temp.ms(array(select t.tok from pg_temp.tok(p_o, 0) t where not t.dr));
+  oy := pg_temp.ms(array(select t.tok from pg_temp.tok(p_o, 0) t where t.cell = 2 and not t.dr));
+  core := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t where t.cell <= 3 and not t.dr));
+  fl := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t where not t.dr));
+  city := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t where t.cell = 3 and not t.dr));
+  -- the same lists with the lead-in words kept: a side whose b:N tags the bare-number fallback reads as plain numbers uses these
+  ok := pg_temp.ms(array(select t.tok from pg_temp.tok(p_o, 0) t));
+  oyk := pg_temp.ms(array(select t.tok from pg_temp.tok(p_o, 0) t where t.cell = 2));
+  corek := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t where t.cell <= 3));
+  flk := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t));
+  cityk := pg_temp.ms(array(select t.tok from pg_temp.tok(p_app, 2) t where t.cell = 3));
+  pv := array(select t.tok from pg_temp.tok(p_app, 2) t where t.cell = 4);
   if cardinality(o) = 0 then return 'old_empty'; end if;
   if cardinality(fl) = 0 then return 'app_empty'; end if;
   ob := exists (select 1 from unnest(o) as e where e like 'b:%');
   ab := exists (select 1 from unnest(fl) as e where e like 'b:%');
-  oh := exists (select 1 from unnest(o) as e where e = any (v_brgy));
+  oh := exists (select 1 from pg_temp.tok(p_o, 0) t where t.tok = any (v_brgy));
   ah := exists (select 1 from pg_temp.tok(p_app, 2) t where t.cell = 2 or (t.cell <= 3 and t.tok = any (v_brgy)));
   if ob and not ab and not ah then
-    o := pg_temp.untag(o); oy := pg_temp.untag(oy);
+    o := pg_temp.untag(ok); oy := pg_temp.untag(oyk);
   elsif ab and not ob and not oh then
-    core := pg_temp.untag(core); fl := pg_temp.untag(fl); city := pg_temp.untag(city);
+    core := pg_temp.untag(corek); fl := pg_temp.untag(flk); city := pg_temp.untag(cityk);
   end if;
-  -- the two city cells each hold a word the other lacks: a changed city
-  cf := exists (select 1 from unnest(city) as e where e <> all (oy)) and exists (select 1 from unnest(oy) as e where e <> all (city)) and cardinality(fl) > cardinality(core);
+  -- the two city cells each hold a word the other lacks and at least one of those extra words is real (not a generic city word, not a word of the app's province cell): a changed city
+  -- (the app has a province when its province cell holds any word)
+  ap := exists (select 1 from pg_temp.tok(p_app, 2) t where t.cell = 4);
+  cf := ap and exists (select 1 from unnest(city) as e where e <> all (oy)) and exists (select 1 from unnest(oy) as e where e <> all (city))
+        and exists (select 1 from (select e from unnest(city) as e where e <> all (oy) union all select e from unnest(oy) as e where e <> all (city)) x where x.e <> all (v_citygen) and x.e <> all (pv));
   if pg_temp.within(o, core)
      or (cardinality(core) > 0 and pg_temp.within(core, o) and not cf)
      or (cardinality(city) > 0 and pg_temp.within(city, o) and pg_temp.within(o, fl) and not cf) then
@@ -605,7 +664,7 @@ begin
   return 'differ';
 end $f$;
 create function pg_temp.plain_rule_listed() returns text language sql as $f$
-  -- 20270222130000's address rule over every snapshot row with the reference normaliser on every row: the answer the inline list has to give
+  -- 20270224120000's address rule over every snapshot row with the reference normaliser on every row: the answer the inline list has to give
   select coalesce(string_agg(e.guard_code, ',' order by e.guard_code), '')
     from public.old_site_guard_details s
     join public.employees e on e.id = s.employee_id

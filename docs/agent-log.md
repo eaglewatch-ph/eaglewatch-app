@@ -116,3 +116,4 @@ full record.
 - 2026-12-15 · #177 · McDonald's DTR: store shift times beside the name, and a Store & compliance section on a clicked day · risk high · rounds 4 · arbiter 4 (opus 3) · blocked · Codex 7d: 1274 runs (417 high)
 - 2026-12-15 · #176 · Sound-offs: a guard's own End of Duty locks 30 minutes after filing · risk high · rounds 4 · arbiter 4 (opus 3) · awaiting-owner-merge · Codex 7d: 1277 runs (418 high)
 - 2026-12-15 · #177 · McDonald's DTR: store shift times beside the name, and a Store & compliance section on a clicked day · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 4) · blocked · Codex 7d: 1279 runs (420 high)
+- 2026-12-15 · #184 · Employee profile: a history that can't load says so; edit history shows creation and deletion · risk medium · rounds 2 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1297 runs (424 high)

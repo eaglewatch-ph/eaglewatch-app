@@ -84,6 +84,7 @@ export default async function NonCompliancePage({
         allStart={result.allStart}
         search={result.search}
         dutyWarnings={result.dutyWarnings}
+        lateStartUncheckedStores={result.lateStartUncheckedStores}
         saOptions={result.saOptions}
         detachments={result.detachments}
         // The SA dropdown is a read-scope control: only the admin tier or a head of this client (the loader's answer), not every supervisor / SA.

@@ -31,15 +31,19 @@ const VIEW = {
 type Result = { data?: unknown; error?: unknown }
 let results: Record<string, Result | (() => Result)>
 const calls: Array<[string, Record<string, unknown>]> = []
+// Per-table table-read overrides (rows / error) and the filter calls made on each table, for the late-start coverage read.
+let tableOverride: Record<string, Result>
+let filterCalls: Array<[string, string, unknown[]]>
 function stub() {
   return {
     from: (table: string) => {
-      const data = table === 'detachments' ? [
+      const o = tableOverride[table]
+      const data = o?.data ?? (table === 'detachments' ? [
         { id: 'd1', name: 'Store One', clients: { id: 'c-mcdo' } },
         { id: 'd2', name: 'Store Two', clients: { id: 'c-mcdo' } },
-      ] : []
-      const result = { data, error: null }
-      const chain: any = new Proxy({}, { get: (_, prop) => prop === 'then' ? (res: (v: unknown) => unknown) => res(result) : () => chain })
+      ] : [])
+      const result = { data, error: o?.error ?? null }
+      const chain: any = new Proxy({}, { get: (_, prop) => prop === 'then' ? (res: (v: unknown) => unknown) => res(result) : (...args: unknown[]) => { filterCalls.push([table, String(prop), args]); return chain } })
       return chain
     },
     rpc: async (name: string, args: Record<string, unknown>) => {
@@ -60,6 +64,8 @@ const callsOf = (name: string) => calls.filter(([n2]) => n2 === name)
 
 beforeEach(() => {
   calls.length = 0
+  tableOverride = {}
+  filterCalls = []
   results = {
     non_compliance_view: { data: VIEW },
     non_compliance_earliest: { data: '2025-03-04' },
@@ -153,5 +159,51 @@ describe('loadNonComplianceData — thin loader over non_compliance_view', () =>
     expect(callsOf('non_compliance_actions')).toHaveLength(0)
     expect(res.summary.totals.attendance).toBe(25)
     expect(res.dutyWarnings).toHaveLength(1)
+  })
+
+  // The late-start note: v_dtr_noncompliance_incidents judges Late start only against a SAVED window, so the page says where it cannot.
+  const savedBoth = { duty_ds_start: '07:00:00', duty_ds_end: '19:00:00', duty_ns_start: '19:00:00', duty_ns_end: '07:00:00' }
+  const store = (id: string, over: Record<string, unknown>) => ({ id, name: id, clients: { id: 'c-mcdo' }, ...savedBoth, ...over })
+
+  it('counts stores missing a saved window on a shift that has a live Start in the period, never a store whose Starts are on its saved shift', async () => {
+    tableOverride.detachments = { data: [
+      store('d1', { duty_ns_start: null, duty_ns_end: null }),   // NS not saved
+      store('d2', { duty_ds_end: null }),                          // DS start without its end = not saved
+    ] }
+    tableOverride.guard_soundoffs = { data: [
+      { id: 's1', detachment_id: 'd1', shift: 'DS' },            // d1's Start is on its SAVED shift: not counted
+      { id: 's2', detachment_id: 'd1', shift: 'NS' },            // d1 NS has no saved window: counted
+      { id: 's3', detachment_id: 'd1', shift: 'NS' },            // the same store twice: still one store
+      { id: 's4', detachment_id: 'd2', shift: 'NS' },            // d2's NS is saved: not counted (its DS is the unsaved one)
+    ] }
+    const res = await loadNonComplianceData({ supabase: stub(), ...base() })
+    expect(res.lateStartUncheckedStores).toBe(1)
+    // only live Starts: a soft-deleted Start must not create a note
+    expect(filterCalls).toContainEqual(['guard_soundoffs', 'is', ['deleted_at', null]])
+    expect(filterCalls).toContainEqual(['guard_soundoffs', 'eq', ['type', 'start']])
+  })
+
+  it('is 0 when every store in scope saved its times, and never reads the Starts at all then', async () => {
+    tableOverride.detachments = { data: [store('d1', {}), store('d2', {})] }
+    const res = await loadNonComplianceData({ supabase: stub(), ...base() })
+    expect(res.lateStartUncheckedStores).toBe(0)
+    expect(filterCalls.filter(([t]) => t === 'guard_soundoffs')).toHaveLength(0)
+  })
+
+  it('a failed Start read hides the note (null) instead of a wrong number, and raises no page error', async () => {
+    tableOverride.detachments = { data: [store('d1', { duty_ns_start: null, duty_ns_end: null })] }
+    tableOverride.guard_soundoffs = { error: { message: 'boom' } }
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await loadNonComplianceData({ supabase: stub(), ...base() })
+    spy.mockRestore()
+    expect(res.lateStartUncheckedStores).toBeNull()
+    expect(res.loadError).toBeNull()
+    expect(res.pages.attendance.rows).toHaveLength(2)
+  })
+
+  it('summaryOnly (the SA home card) skips the coverage read', async () => {
+    const res = await loadNonComplianceData({ supabase: stub(), ...base(), summaryOnly: true })
+    expect(res.lateStartUncheckedStores).toBeNull()
+    expect(filterCalls.filter(([t]) => t === 'guard_soundoffs')).toHaveLength(0)
   })
 })

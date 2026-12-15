@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
+import { ensureMcdoUirsRequired } from './mcdo-uirs-required.mjs'
 
 // LOCAL ONLY: writes with the service role, same guard as the other e2e seeds.
 function db(): SupabaseClient {
@@ -38,6 +39,7 @@ export async function seedTempOutEmbed() {
     if (!client.data) {
       const made = await s.from('clients').insert({ name: 'McDonalds' })
       if (made.error) throw new Error(`create client: ${made.error.message}`)
+      ensureMcdoUirsRequired(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '') // a client created here is OFF too (the trigger), as production has it ON
     }
     // detachments.area is NOT NULL; status 'operational' is an active status.
     const det = await s.from('detachments').insert({ id: detachmentId, name: DETACHMENT_NAME, status: 'operational', area: 'NCR', city: 'Manila' })

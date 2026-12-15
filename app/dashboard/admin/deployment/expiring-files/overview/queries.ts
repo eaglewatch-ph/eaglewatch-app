@@ -19,7 +19,6 @@ import { shapeDueByMonth, type DueByMonthData } from '@/lib/doc201/due-by-month'
 import { DOC201_MONTH_LIST_FROM, shapeExpiredHistory, type ExpiredHistoryData } from '@/lib/doc201/expired-history'
 import { lescRecords, buildGuardDocRows, type Doc201Guard, type GuardDocRow } from '@/lib/doc201/portal-rows'
 import { DOC201_GRID_KEYS, DOC201_LESC_KEY, type Doc201DocKey, type Doc201GridKey } from '@/lib/doc201/expiry'
-import { loadLicencesInReview } from '@/lib/doc201/licence-review'
 import { partitionComplianceScope } from '@/lib/employees/document-compliance-scope'
 import { addDaysPHT, phtDateOf, phtDayBoundsUtc } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -33,6 +32,20 @@ import { probeRenewalScans, type RenewalScanAvailability } from '@/lib/doc201/re
 import { oldestOffScreenWeekStart, toOffScreenChange, type OffScreenChange } from '@/lib/doc201/license-offscreen'
 
 const INACTIVE_LIST = `(${EMPLOYEE_INACTIVE_STATUSES.join(',')})`
+
+// "Licence renewal in review" (a security_license record with pending_renewal_id set, the marker doc201_expired_by_detachment uses) read
+// in the SAME employees statement as license_expiry_date: doc201_apply_renewal moves the date and clears the marker in one transaction, so
+// one statement sees both or neither. A separate lookup could pair the old date with the cleared marker and chase a renewed licence.
+// The embed is filtered to the pending security_license record (the filters narrow the embedded rows, never the guards); the one FK
+// between the two tables makes the embed unambiguous. hasPendingLicence re-checks the row so a dropped filter can never over-mark.
+const LESC_PENDING_EMBED = 'employee_document_records(pending_renewal_id, document_types!inner(key))'
+const LESC_PENDING_KEY_PATH = 'employee_document_records.document_types.key'
+const LESC_PENDING_MARKER_PATH = 'employee_document_records.pending_renewal_id'
+function hasPendingLicence(e: any): boolean {
+  return (e.employee_document_records ?? []).some(
+    (r: any) => r.pending_renewal_id != null && (Array.isArray(r.document_types) ? r.document_types[0] : r.document_types)?.key === 'security_license',
+  )
+}
 
 export interface CommittedBatchLite {
   id: string
@@ -522,9 +535,11 @@ export async function loadDetachmentDocRows(
   const supabase = await createClient()
   const { data: emps, error, status } = await (supabase as any)
     .from('employees')
-    .select('id, full_name, guard_code, position, employee_type, status, detachment_id, license_expiry_date, detachments!detachment_id(name)')
+    .select('id, full_name, guard_code, position, employee_type, status, detachment_id, license_expiry_date, detachments!detachment_id(name), ' + LESC_PENDING_EMBED)
     .eq('detachment_id', detachmentId)
     .not('status', 'in', INACTIVE_LIST)
+    .eq(LESC_PENDING_KEY_PATH, 'security_license')
+    .not(LESC_PENDING_MARKER_PATH, 'is', null)
     .limit(1000)
   // An error-less status 0 reply never reached the server (same rule as selectInChunksStrict / fetchAllRows): unavailable, not "nobody here".
   if (error || status === 0) {
@@ -572,15 +587,10 @@ export async function loadDetachmentDocRows(
   )
   // The licence date lives on employees, so its pending marker is the guard's security_license record (same condition as the Overview
   // RPC). Only a guard WITH a licence date: a pending stub against a never-filed licence stays missing, like every other document.
+  // The marker came back in the SAME employees read as the date (one snapshot): a renewal approved a moment later cannot leave an
+  // expired date without its marker.
   if (!docKeys || docKeys.includes(DOC201_LESC_KEY)) {
-    let inReview: Set<string>
-    try {
-      inReview = await loadLicencesInReview(supabase, inScope.filter((e: any) => e.license_expiry_date).map((e: any) => e.id))
-    } catch (error) {
-      console.error('[doc201] loadDetachmentDocRows licence review', { error })
-      return UNAVAILABLE_DOC_ROWS
-    }
-    for (const id of inReview) pending.add(`${id}:${DOC201_LESC_KEY}`)
+    for (const e of inScope) if (e.license_expiry_date && hasPendingLicence(e)) pending.add(`${e.id}:${DOC201_LESC_KEY}`)
   }
   const withLesc = [
     ...records,
@@ -648,8 +658,10 @@ export async function loadAllDetachmentDocRows(
     fetchAllRows<any>(() =>
       (supabase as any)
         .from('employees')
-        .select('id, full_name, guard_code, position, employee_type, detachment_id, license_expiry_date, status, detachments!detachment_id(name)')
+        .select('id, full_name, guard_code, position, employee_type, detachment_id, license_expiry_date, status, detachments!detachment_id(name), ' + LESC_PENDING_EMBED)
         .not('status', 'in', INACTIVE_LIST)
+        .eq(LESC_PENDING_KEY_PATH, 'security_license')
+        .not(LESC_PENDING_MARKER_PATH, 'is', null)
         .order('id', { ascending: true }),
     ),
     // Records for the WHOLE table, no employees embed: the roster above is the
@@ -689,10 +701,10 @@ export async function loadAllDetachmentDocRows(
   }
 
   // Licence under a pending renewal: the RPC drops that LESC, so the sheet marks it pending (muted, not counted) instead of chasing it.
-  // Only a guard WITH a licence date (a pending stub against a never-filed licence stays missing, like every other document).
+  // Only a guard WITH a licence date (a pending stub against a never-filled licence stays missing, like every other document). The marker
+  // rides in the roster read above, in the same snapshot as the date.
   if (wantLesc) {
-    const dated = [...guardsById.keys()].filter((id) => recordsByGuard.has(id))
-    for (const id of await loadLicencesInReview(supabase, dated)) pending.add(`${id}:${DOC201_LESC_KEY}`)
+    for (const e of inScope) if (e.license_expiry_date && hasPendingLicence(e)) pending.add(`${e.id}:${DOC201_LESC_KEY}`)
   }
 
   for (const r of recRows) {

@@ -12,10 +12,18 @@ const h = vi.hoisted(() => {
     { id: 'off', full_name: 'Office Person', guard_code: '1005', position: 'Administrator', status: 'on_duty', employee_type: 'office', detachment_id: 'd1', license_expiry_date: null, detachments: { name: 'Alpha' } },
   ]
   const selects: string[] = []
-  // Employees whose security_license record carries a pending renewal (the read behind the LESC "pending" marker).
+  // Employees whose security_license record carries a pending renewal. The marker rides in the SAME employees read as the licence date
+  // (one snapshot), as the embedded security_license record the loader's select asks for.
   const pendingLicence: string[] = []
   return { empRows, selects, pendingLicence, fetchAllRows: vi.fn() }
 })
+
+// The employees rows as the one read returns them: the pending licence marker embedded on the guard.
+const withPendingEmbed = () =>
+  h.empRows.map((e) => ({
+    ...e,
+    employee_document_records: h.pendingLicence.includes(e.id as string) ? [{ pending_renewal_id: 'r1', document_types: { key: 'security_license' } }] : [],
+  }))
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
@@ -23,9 +31,10 @@ vi.mock('@/lib/supabase/server', () => ({
       select: (cols: string) => {
         h.selects.push(`${table}:${cols}`)
         const q: any = {
-          table, eq: () => q, not: () => q, in: () => q, order: () => q, limit: async () => ({ data: h.empRows, error: null }),
-          // Only the pending-licence read awaits a records query directly (the other records reads are mocked below).
-          then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: h.pendingLicence.map((employee_id) => ({ employee_id })), error: null }).then(resolve),
+          table, eq: () => q, not: () => q, in: () => q, order: () => q, limit: async () => ({ data: withPendingEmbed(), error: null }),
+          // A SECOND, separate pending-marker query would answer "none pending", as a renewal approved between the two reads would. The
+          // loaders must follow the employees read's own snapshot, never this.
+          then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(resolve),
         }
         return q
       },
@@ -84,7 +93,7 @@ describe('chase loaders: a licence under a pending renewal is pending, not chase
   })
 
   it('loadAllDetachmentDocRows (bulk pack)', async () => {
-    h.fetchAllRows.mockImplementation(async (build: () => { table: string }) => (build().table === 'employees' ? h.empRows : []))
+    h.fetchAllRows.mockImplementation(async (build: () => { table: string }) => (build().table === 'employees' ? withPendingEmbed() : []))
     const [group] = await loadAllDetachmentDocRows('2026-11-09')
     expect(lescOf(group.rows, 'g1').cells.lesc.pending).toBe(true)
     expect(lescOf(group.rows, 'g1').expiredCount).toBe(0)

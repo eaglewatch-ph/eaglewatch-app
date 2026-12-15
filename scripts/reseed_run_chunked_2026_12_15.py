@@ -268,7 +268,7 @@ def main() -> int:
         for k in kept_namesakes:
             print(f"   - {k['name']!r} codes={','.join(k['codes'])} employees={k['employees']}")
             for h in k["held_back"]:
-                print(f"     HELD BACK (would match by name only, not sent): {h['code']} {h['name']!r}")
+                print(f"     HELD BACK ({h['reason']}, not sent): {h['code']} {h['name']!r}")
 
     # SAFETY GUARD (2026-08-12): a CODELESS row duplicating a person the sheet ALSO
     # lists under a guard code is an older stint Glide never retired. dedupe() leaves

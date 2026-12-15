@@ -299,7 +299,20 @@ describe('a same-name group whose codes belong to two different employees is not
       { id: 'e2', full_name: TAVOLO, guard_code: '30003', previous_guard_codes: ['20002'] },
     ], [], false, 0, [], [], true)
     expect(r.calls.rpc).toEqual([['10001']])
-    expect(r.out).toContain("HELD BACK (would match by name only, not sent): 20002 'Tavolo, Quenti V.'")
+    expect(r.out).toContain("HELD BACK (would land on another employee, not sent): 20002 'Tavolo, Quenti V.'")
+  })
+
+  // bug caught: two sheet rows of one kept-apart group that the RPC sends to the SAME employee (10001 is e1's current code, 20002 is e1's old code
+  // linking to 10001) would both update e1, the later row overwriting the first; both must be held back, the row with its own target still sent
+  it('holds back every row that shares a target, and sends the row with its own target', () => {
+    const r = run([same('10001'), same('20002', ['10001']), same('30003')], [[]], false, 10, [
+      { id: 'e1', full_name: TAVOLO, guard_code: '10001', previous_guard_codes: ['20002'] },
+      { id: 'e2', full_name: TAVOLO, guard_code: '30003' },
+    ], [], false, 0, [], [], true)
+    expect(r.calls.rpc).toEqual([['30003']])
+    expect(r.out).toContain("HELD BACK (same target as another row, not sent): 10001 'Tavolo, Quenti V.'")
+    expect(r.out).toContain("HELD BACK (same target as another row, not sent): 20002 'Tavolo, Quenti V.'")
+    expect(r.out).toContain('held_back=2')
   })
 
   // bug caught: with every coded row of a kept-apart group held back, a CODELESS row of the same name survived and the RPC's name fallback wrote it

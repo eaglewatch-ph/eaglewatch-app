@@ -65,7 +65,9 @@ describe('2026-12-28 roving rollback runbook, lock order of the roll-forward ste
 })
 
 // #201. Catches: a runbook that opens with `set local lock_timeout` and then runs DDL or a standalone LOCK TABLE at top level. Under `psql -f` (autocommit) SET LOCAL only
-// warns, so the 5 s bound is silently absent and the statement waits for its ACCESS EXCLUSIVE lock indefinitely while the McDo pages queue behind it.
+// warns, so the 5 s bound is silently absent and the statement waits for its ACCESS EXCLUSIVE lock indefinitely while the McDo pages queue behind it. Also catches a runbook with
+// NO session SET at all, a SET placed after the first table-locking statement, and a RESET placed before the last one (the operator's connection keeps the 5 s limit otherwise).
+const TABLE_LOCKING = /^(?:drop trigger|create (?:or replace )?(?:constraint )?trigger|alter table|drop table|lock table)\b/gim
 function lockTimeoutProblems(sql: string): string[] {
   const code = sql.replace(/^--.*$/gm, '')
   const problems: string[] = []
@@ -74,9 +76,13 @@ function lockTimeoutProblems(sql: string): string[] {
   const oneTransaction = /^select pg_advisory_xact_lock\(/im.test(code)
   if (!oneTransaction && /^set local lock_timeout\b/im.test(code)) problems.push('a top-level SET LOCAL lock_timeout has no effect under autocommit')
   const session = code.search(/^set lock_timeout = '5s';$/im)
-  const standalone = code.search(/^lock table\b/im)
-  if (standalone >= 0 && (session < 0 || session > standalone)) problems.push('a standalone LOCK TABLE is not preceded by a session-level SET lock_timeout')
-  if (session >= 0 && !/^reset lock_timeout;$/im.test(code)) problems.push('a session-level SET lock_timeout is never reset')
+  const reset = code.search(/^reset lock_timeout;$/im)
+  const locking = [...code.matchAll(TABLE_LOCKING)].map((m) => m.index)
+  if (!oneTransaction && locking.length > 0) {
+    if (session < 0 || session > locking[0]) problems.push('the first top-level table-locking statement is not preceded by a session-level SET lock_timeout')
+    if (session >= 0 && reset >= 0 && reset < locking[locking.length - 1]) problems.push('the session-level RESET lock_timeout comes before the last table-locking statement')
+  }
+  if (session >= 0 && reset < 0) problems.push('a session-level SET lock_timeout is never reset')
   // a DO block that takes its own lock bounds it with its own SET LOCAL, before the lock
   if (oneTransaction) return problems // its file-level SET LOCAL already bounds every lock in the one transaction
   for (const m of code.matchAll(/do \$(\w+)\$([\s\S]*?)\$\1\$/gi)) {
@@ -97,6 +103,22 @@ describe('generated McDo rollback runbooks, lock_timeout (#201)', () => {
     expect(lockTimeoutProblems("set local lock_timeout = '3s';\nselect pg_advisory_xact_lock(1);\n")).toEqual([])
     expect(lockTimeoutProblems(doBlock.replace("  set local lock_timeout = '5s';\n", ''))).toHaveLength(1)
     expect(lockTimeoutProblems("set lock_timeout = '5s';\ndrop table public.t;\n")).toEqual(['a session-level SET lock_timeout is never reset'])
+  })
+
+  it('the checker fails a runbook with table-locking DDL and no SET, a SET after the first statement, and a RESET before the last', () => {
+    const SET = "set lock_timeout = '5s';\n"
+    const RESET = 'reset lock_timeout;\n'
+    for (const ddl of ['drop trigger if exists t_trg on public.t;', 'create trigger t_trg before insert on public.t for each row execute function public.f();', 'alter table public.t add column c int;', 'drop table public.t;', 'lock table public.t in access exclusive mode;']) {
+      expect(lockTimeoutProblems(`${SET}${ddl}\n${RESET}`)).toEqual([])
+      expect(lockTimeoutProblems(`${ddl}\n`)).toHaveLength(1)
+      expect(lockTimeoutProblems(`${ddl}\n${SET}${RESET}`)).toHaveLength(1)
+      expect(lockTimeoutProblems(`${SET}${RESET}${ddl}\n`)).toHaveLength(1)
+    }
+    // the first of several statements decides the SET, the last decides the RESET
+    expect(lockTimeoutProblems(`drop trigger if exists a on public.t;\n${SET}drop table public.t;\n${RESET}`)).toHaveLength(1)
+    expect(lockTimeoutProblems(`${SET}drop trigger if exists a on public.t;\n${RESET}drop table public.t;\n`)).toHaveLength(1)
+    // the one-transaction runbook (a top-level advisory xact lock) keeps its SET LOCAL form
+    expect(lockTimeoutProblems("set local lock_timeout = '5s';\nselect pg_advisory_xact_lock(1);\nalter table public.t add column c int;\n")).toEqual([])
   })
 
   it('every generated McDo rollback runbook is sound', () => {

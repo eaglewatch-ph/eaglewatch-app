@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, configure, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, configure, cleanup, within } from '@testing-library/react'
 import { stubPing, resetSafeRefresh, settleProbes } from '@/__tests__/helpers/safe-refresh'
+import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 import { SAFE_REFRESH_TOAST_ID, OFFLINE_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 import type { GuardPortalHome, GuardModuleView, GuardCurriculumBlock } from '@/types/training'
 
@@ -50,14 +51,18 @@ const home: GuardPortalHome = {
   continueLessonId: null, continueExamModuleId: null, preview: false, isAdmin: false,
 }
 
-// No previewAs → the Retake button renders. Open the confirm step, then confirm.
-const retake = () => {
+// No previewAs → the Retake button renders. Open the confirm dialog, then confirm.
+const open = async () => {
   render(<PortalHome home={home} today="2026-09-10" nowMs={Date.parse('2026-09-10T04:00:00Z')} />)
   fireEvent.click(screen.getByRole('button', { name: /Retake/ }))
-  fireEvent.click(screen.getByRole('button', { name: 'Yes, retake' }))
+  await dialog()
+}
+const retake = async () => {
+  await open()
+  fireEvent.click(await dialogBtn('Retake'))
 }
 const called = () => waitFor(() => expect(h.retakeModule).toHaveBeenCalledWith('mod-1'))
-// The confirm step closes once the transition settles → the plain Retake button is back.
+// The dialog closes once the transition settles → the plain Retake button is back.
 const settled = () => waitFor(() => expect(screen.getByRole('button', { name: /Retake/ })).toBeEnabled())
 
 let ping: ReturnType<typeof stubPing>
@@ -67,10 +72,28 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
 
+// Retake restarts a finished module (lessons and exam), so it asks first: without the dialog a stray tap on the
+// 12 px row starts it over with no way back.
+describe('RetakeButton confirm dialog', () => {
+  it('opens a dialog naming the module; Cancel never calls retakeModule', async () => {
+    await open()
+    expect(within(await dialog()).getByText(/“Fire Safety” start again/)).toBeTruthy()
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(h.retakeModule).not.toHaveBeenCalled()
+  })
+
+  it('"Retake" in the dialog calls retakeModule once', async () => {
+    h.retakeModule.mockResolvedValue({ ok: true })
+    await retake(); await called(); await settled()
+    expect(h.retakeModule).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('RetakeButton.onRetake', () => {
   it('ok → refresh ×1, no error', async () => {
     h.retakeModule.mockResolvedValue({ ok: true })
-    retake(); await called(); await settled()
+    await retake(); await called(); await settled()
     expect(h.refresh).toHaveBeenCalledTimes(1)
     expect(h.toastError).not.toHaveBeenCalled()
     expect(h.push).not.toHaveBeenCalled()
@@ -78,7 +101,7 @@ describe('RetakeButton.onRetake', () => {
 
   it('returned failure → server error shown, refresh ×1 (reopen is multi-step)', async () => {
     h.retakeModule.mockResolvedValue({ ok: false, error: 'Too many retakes' })
-    retake(); await called(); await settled()
+    await retake(); await called(); await settled()
     expect(h.toastError).toHaveBeenCalledWith('Too many retakes')
     expect(h.refresh).toHaveBeenCalledTimes(1)
     expect(h.push).not.toHaveBeenCalled()
@@ -86,7 +109,7 @@ describe('RetakeButton.onRetake', () => {
 
   it('rejects → message, breadcrumb, refresh ×1', async () => {
     h.retakeModule.mockRejectedValue(new Error(RAW))
-    retake(); await called(); await settled()
+    await retake(); await called(); await settled()
     expect(h.toastError).toHaveBeenCalledWith(MSG)
     for (const call of h.toastError.mock.calls) expect(String(call[0])).not.toContain(RAW)
     expect(h.breadcrumb).toHaveBeenCalledWith('action.rejected', 'training:retake')
@@ -101,7 +124,7 @@ describe('RetakeButton.onRetake with the server unreachable', () => {
   it('rejects → no refresh, the connection toast is shown, the failure toast was shown', async () => {
     ping.setReachable(false)
     h.retakeModule.mockRejectedValue(new Error(RAW))
-    retake(); await called(); await settled()
+    await retake(); await called(); await settled()
     await waitFor(() => expect(h.toastError).toHaveBeenCalledWith(OFFLINE_TOAST_TEXT, expect.objectContaining({ id: SAFE_REFRESH_TOAST_ID })))
     await settleProbes()
     expect(h.toastError).toHaveBeenCalledWith(MSG)
@@ -111,7 +134,7 @@ describe('RetakeButton.onRetake with the server unreachable', () => {
   it('a returned failure repaints through the probe too (the reopen may have partly written)', async () => {
     ping.setReachable(false)
     h.retakeModule.mockResolvedValue({ ok: false, error: 'Too many retakes' })
-    retake(); await called(); await settled()
+    await retake(); await called(); await settled()
     await settleProbes()
     expect(h.toastError).toHaveBeenCalledWith('Too many retakes')
     expect(ping.pings()).toBeGreaterThan(0)

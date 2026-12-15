@@ -3,6 +3,11 @@ import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { Eye, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { PageHeading } from '@/components/ui/page-heading'
+import { Progress } from '@/components/ui/progress'
+import { StatusChip, type StatusTone } from '@/components/ui/status-chip'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import { CertificateLink } from '@/components/training/CertificateLink'
@@ -46,8 +51,11 @@ function daysUntil(dueAt: string, nowMs: number): number {
   return Math.ceil((Date.parse(dueAt) - nowMs) / DAY_MS)
 }
 
-const STATE_LABEL: Record<GuardModuleView['progress']['state'], string> = {
-  not_started: 'Start', in_progress: 'In progress', ready_for_exam: 'Ready for exam', complete: 'Done',
+const STATE_CHIP: Record<GuardModuleView['progress']['state'], { label: string; tone: StatusTone }> = {
+  not_started: { label: 'Not started', tone: 'neutral' },
+  in_progress: { label: 'In progress', tone: 'info' },
+  ready_for_exam: { label: 'Ready for exam', tone: 'warning' },
+  complete: { label: 'Done', tone: 'success' },
 }
 
 function ModuleCard({ m, withAs, previewAs, nowMs }: { m: GuardModuleView; withAs: (href: string) => string; previewAs?: string; nowMs: number }) {
@@ -65,37 +73,31 @@ function ModuleCard({ m, withAs, previewAs, nowMs }: { m: GuardModuleView; withA
   const showReview = m.progress.state === 'complete' && m.hasExam && Boolean(m.examId)
   const reviewHref = `/dashboard/training/exam/${m.id}?review=1${previewAs ? `&as=${previewAs}` : ''}`
   return (
-    <div className="overflow-hidden rounded-xl border bg-white">
-      <Link href={href} className={`block p-4 hover:bg-slate-50 ${TAP_ALWAYS}`}>
-        <div className="flex items-center justify-between gap-3">
+    <div className="overflow-hidden rounded-xl border bg-card">
+      <Link href={href} className={`block p-4 hover:bg-muted ${TAP_ALWAYS}`}>
+        <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="font-medium text-slate-900 truncate">{m.title}</p>
-            <p className="text-xs text-slate-500">
+            <p className="break-words font-medium text-foreground">{m.title}</p>
+            <p className="text-xs text-muted-foreground">
               {m.lessons.length} lessons{m.hasExam ? ' · exam' : ''} · {m.progress.stepsDone}/{m.progress.stepsTotal} steps
             </p>
           </div>
-          <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
-            m.progress.state === 'complete' ? 'bg-green-100 text-green-700'
-            : m.progress.state === 'ready_for_exam' ? 'bg-amber-100 text-amber-700'
-            : m.progress.state === 'in_progress' ? 'bg-indigo-100 text-indigo-700'
-            : 'bg-slate-100 text-slate-600'}`}>
-            {STATE_LABEL[m.progress.state]}
-          </span>
+          <StatusChip tone={STATE_CHIP[m.progress.state].tone} className="shrink-0">{STATE_CHIP[m.progress.state].label}</StatusChip>
         </div>
       </Link>
       {showReview && (
         <Link href={reviewHref}
-              className={`flex items-center gap-1.5 border-t px-4 py-2.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50 ${TAP_ALWAYS}`}>
+              className={`flex items-center gap-1.5 border-t px-4 py-2.5 text-sm font-medium text-link hover:bg-muted ${TAP_ALWAYS}`}>
           <Eye className="size-4" aria-hidden="true" /> Review exam answers
         </Link>
       )}
       {m.progress.state === 'complete' && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-xs">
-          <span className="text-slate-500">
+          <span className="text-muted-foreground">
             {m.completedAt ? <>Completed {fmtTs(m.completedAt)}</> : 'Completed'}
             {m.dueAt && (
-              <span className={m.recertState === 'overdue' ? 'ml-2 font-medium text-orange-700'
-                : m.recertState === 'due_soon' ? 'ml-2 font-medium text-amber-700' : 'ml-2 text-slate-500'}>
+              <span className={m.recertState === 'overdue' ? 'ml-2 font-medium text-danger-fg'
+                : m.recertState === 'due_soon' ? 'ml-2 font-medium text-warning-fg' : 'ml-2 text-muted-foreground'}>
                 {' · '}
                 {m.recertState === 'overdue'
                   ? 'Refresher overdue'
@@ -103,19 +105,19 @@ function ModuleCard({ m, withAs, previewAs, nowMs }: { m: GuardModuleView; withA
                     ? `Refresher due in ${Math.max(0, daysUntil(m.dueAt, nowMs))} day${daysUntil(m.dueAt, nowMs) === 1 ? '' : 's'}`
                     : `Next due ${fmtTs(m.dueAt)}`}
                 {m.cadenceSource && m.cadenceSource !== 'module' && (
-                  <span className="ml-1 text-slate-400">· {m.cadenceSource === 'client' ? 'client' : 'site'} cadence</span>
+                  <span className="ml-1 text-muted-foreground">· {m.cadenceSource === 'client' ? 'client' : 'site'} cadence</span>
                 )}
               </span>
             )}
           </span>
-          {!previewAs && <RetakeButton moduleId={m.id} />}
+          {!previewAs && <RetakeButton moduleId={m.id} title={m.title} />}
         </div>
       )}
     </div>
   )
 }
 
-function RetakeButton({ moduleId }: { moduleId: string }) {
+function RetakeButton({ moduleId, title }: { moduleId: string; title: string }) {
   const safeRefresh = useSafeRefresh()
   const [pending, startTransition] = useTransition()
   const [confirming, setConfirming] = useState(false)
@@ -138,31 +140,27 @@ function RetakeButton({ moduleId }: { moduleId: string }) {
         toast.error(actionFailureText(e, 'Retake failed — check your connection and try again. The module may already be reopened.'))
         repaint = !isSignedOutRejection(e) // signed out: a re-read is a session-less GET to /login (#2066)
       } finally {
-        // Awaited inside the transition: `pending` disables "Yes, retake" until the refresh is decided.
+        // Awaited inside the transition: `pending` disables the dialog's Retake until the refresh is decided.
         if (repaint) await safeRefresh()
       }
     })
   }
-  if (!confirming) {
-    return (
-      <button type="button" onClick={() => setConfirming(true)}
-        className={`inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 ${TAP_ALWAYS}`}>
-        <RotateCcw className="size-3.5" aria-hidden="true" /> Retake
-      </button>
-    )
-  }
   return (
-    <span className="inline-flex items-center gap-2" aria-live="polite">
-      <span className="text-slate-600">Restart this module?</span>
-      <button type="button" onClick={onRetake} disabled={pending}
-        className={`rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 ${TAP_ALWAYS}`}>
-        {pending ? 'Restarting…' : 'Yes, retake'}
-      </button>
-      <button type="button" onClick={() => setConfirming(false)} disabled={pending}
-        className={`rounded-lg px-2 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-700 ${TAP_ALWAYS}`}>
-        Cancel
-      </button>
-    </span>
+    <>
+      <Button type="button" variant="outline" className={TAP_ALWAYS} onClick={() => setConfirming(true)}>
+        <RotateCcw className="size-4" aria-hidden="true" /> Retake
+      </Button>
+      <ConfirmActionDialog
+        open={confirming}
+        onOpenChange={(open) => { if (!pending) setConfirming(open) }}
+        title="Retake this module?"
+        description={`Your lessons and exam for “${title}” start again. Your past completion stays in My records.`}
+        confirmLabel="Retake"
+        pendingLabel="Restarting…"
+        pending={pending}
+        onConfirm={onRetake}
+      />
+    </>
   )
 }
 
@@ -176,18 +174,18 @@ function CurriculumSection({ block, withAs, previewAs, canDownloadCertificate, n
   )
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold text-slate-800">{block.name}</h2>
-        <span className="text-sm font-semibold tabular-nums text-indigo-600">{block.overallPct}%</span>
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="min-w-0 break-words text-base font-semibold text-foreground">{block.name}</h2>
+        <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">{block.overallPct}%</span>
       </div>
       {required.length === 0 && (
-        <p className="text-xs text-slate-500">Optional track — not required to complete onboarding.</p>
+        <p className="text-xs text-muted-foreground">Optional track — not required to complete onboarding.</p>
       )}
       {required.length > 0 && (
         <div className="space-y-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-700">Required</h3>
-            <p className="text-xs text-slate-500">Complete all of these to finish this track.</p>
+            <h3 className="text-sm font-semibold text-foreground">Required</h3>
+            <p className="text-xs text-muted-foreground">Complete all of these to finish this track.</p>
           </div>
           {block.requiredComplete && (
             canDownloadCertificate ? (
@@ -214,8 +212,8 @@ function CurriculumSection({ block, withAs, previewAs, canDownloadCertificate, n
       {supplementary.length > 0 && (
         <div className="space-y-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-700">Supplementary</h3>
-            <p className="text-xs text-slate-500">Post-specific modules — optional, study the ones for your assignment.</p>
+            <h3 className="text-sm font-semibold text-foreground">Supplementary</h3>
+            <p className="text-xs text-muted-foreground">Post-specific modules — optional, study the ones for your assignment.</p>
           </div>
           {supplementary.map((m) => <ModuleCard key={m.id} m={m} withAs={withAs} previewAs={previewAs} nowMs={nowMs} />)}
         </div>
@@ -234,82 +232,84 @@ export function PortalHome({ home, previewAs, today, nowMs }: { home: GuardPorta
   const dueSoonCount = allModules.filter((m) => m.recertState === 'due_soon').length
   // In preview, carry ?as= through every in-portal link so navigation stays read-only.
   const withAs = (href: string) => (previewAs ? `${href}?as=${previewAs}` : href)
+  const continueHref = continueLessonId
+    ? withAs(`/dashboard/training/lesson/${continueLessonId}`)
+    : continueExamModuleId ? withAs(`/dashboard/training/exam/${continueExamModuleId}`) : null
   return (
     <div className="space-y-6">
       {previewAs && (
-        <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
-          <span aria-hidden="true">👁</span>
+        <div className="flex items-center gap-2 rounded-xl border border-warning-border bg-warning-surface px-4 py-2.5 text-sm text-warning-fg">
+          <Eye className="size-4 shrink-0" aria-hidden="true" />
           <span><span className="font-semibold">Preview — read only.</span> Viewing as {identity.fullName}.</span>
         </div>
       )}
-      <header className="rounded-2xl border bg-white p-5 space-y-3">
+      <PageHeading
+        title="My training"
+        caption={`${overallPct}% of your required training done`}
+        action={continueHref ? (
+          <Button asChild className={TAP_ALWAYS}>
+            {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
+            <Link href={continueHref}>{continueLessonId ? 'Continue' : 'Take exam'}</Link>
+          </Button>
+        ) : undefined}
+      />
+
+      {(overdueCount > 0 || dueSoonCount > 0) && (
+        <div className={`flex items-start gap-3 rounded-2xl border p-4 ${
+          overdueCount > 0 ? 'border-danger-fg/30 bg-danger-bg' : 'border-warning-border bg-warning-surface'}`}>
+          <RotateCcw className={`mt-0.5 size-5 shrink-0 ${overdueCount > 0 ? 'text-danger-fg' : 'text-warning-icon'}`} aria-hidden="true" />
+          <div className="text-sm">
+            <p className={`font-semibold ${overdueCount > 0 ? 'text-danger-fg' : 'text-warning-fg-strong'}`}>
+              {overdueCount > 0
+                ? `${overdueCount} module${overdueCount === 1 ? ' needs' : 's need'} re-certifying${dueSoonCount > 0 ? `, ${dueSoonCount} due soon` : ''}`
+                : `${dueSoonCount} module${dueSoonCount === 1 ? '' : 's'} due for a refresher soon`}
+            </p>
+            <p className={overdueCount > 0 ? 'text-danger-fg' : 'text-warning-fg'}>
+              Open the module below and tap <span className="font-medium">Retake</span> to renew it.
+            </p>
+          </div>
+        </div>
+      )}
+      <section className="space-y-3 rounded-2xl border bg-card p-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-foreground">Overall progress</h2>
+          <span className="text-sm font-semibold tabular-nums text-foreground">{overallPct}%</span>
+        </div>
+        <Progress value={overallPct} aria-valuetext={`${overallPct}% complete`} aria-label="Overall training progress" />
+      </section>
+
+      <section className="space-y-3 rounded-2xl border bg-card p-5">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="font-mono text-xs text-slate-500">{identity.guardCode ?? '—'}</p>
-            <h1 className="text-xl font-semibold text-slate-900">{identity.fullName}</h1>
-            <p className="text-sm text-slate-600">{identity.position ?? '—'}{identity.detachmentName ? ` · ${identity.detachmentName}` : ''}</p>
+          <div className="min-w-0">
+            <p className="font-mono text-xs text-muted-foreground">{identity.guardCode ?? '—'}</p>
+            <h2 className="break-words text-xl font-semibold text-foreground">{identity.fullName}</h2>
+            <p className="break-words text-sm text-muted-foreground">{identity.position ?? '—'}{identity.detachmentName ? ` · ${identity.detachmentName}` : ''}</p>
           </div>
           <EmployeeStatusPill status={identity.status} />
         </div>
-        <dl className="grid grid-cols-3 gap-3 text-sm">
-          <div><dt className="text-slate-500">Hired</dt><dd className="font-medium tabular-nums">{fmtDate(identity.startDate)}</dd></div>
-          <div><dt className="text-slate-500">Tenure</dt><dd className="font-medium tabular-nums">{tenureFrom(identity.startDate, today) ?? '—'}</dd></div>
-          <div><dt className="text-slate-500">Supervisor</dt><dd className="font-medium truncate" title={identity.supervisorName ?? undefined}>{identity.supervisorName ?? '—'}</dd></div>
+        <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+          <div><dt className="text-muted-foreground">Hired</dt><dd className="font-medium tabular-nums">{fmtDate(identity.startDate)}</dd></div>
+          <div><dt className="text-muted-foreground">Tenure</dt><dd className="font-medium tabular-nums">{tenureFrom(identity.startDate, today) ?? '—'}</dd></div>
+          <div><dt className="text-muted-foreground">Supervisor</dt><dd className="break-words font-medium">{identity.supervisorName ?? '—'}</dd></div>
         </dl>
         {employmentHistory.hasPrior && (
           <div className="border-t pt-3">
             <EmploymentHistoryList history={employmentHistory} today={today} />
           </div>
         )}
-      </header>
-
-      {(overdueCount > 0 || dueSoonCount > 0) && (
-        <div className={`flex items-start gap-3 rounded-2xl border p-4 ${
-          overdueCount > 0 ? 'border-orange-300 bg-orange-50' : 'border-amber-300 bg-amber-50'}`}>
-          <RotateCcw className={`mt-0.5 size-5 shrink-0 ${overdueCount > 0 ? 'text-orange-600' : 'text-amber-600'}`} aria-hidden="true" />
-          <div className="text-sm">
-            <p className={`font-semibold ${overdueCount > 0 ? 'text-orange-900' : 'text-amber-900'}`}>
-              {overdueCount > 0
-                ? `${overdueCount} module${overdueCount === 1 ? ' needs' : 's need'} re-certifying${dueSoonCount > 0 ? `, ${dueSoonCount} due soon` : ''}`
-                : `${dueSoonCount} module${dueSoonCount === 1 ? '' : 's'} due for a refresher soon`}
-            </p>
-            <p className={overdueCount > 0 ? 'text-orange-800' : 'text-amber-800'}>
-              Open the module below and use <span className="font-medium">Retake</span> to re-accomplish it. Re-certifying keeps your training current.
-            </p>
-          </div>
-        </div>
-      )}
-      <section className="rounded-2xl border bg-white p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-700">Your training</h2>
-          <span className="text-sm font-semibold tabular-nums text-indigo-600">{overallPct}%</span>
-        </div>
-        <div className="h-2 w-full rounded-full bg-slate-100" role="progressbar"
-             aria-valuenow={overallPct} aria-valuemin={0} aria-valuemax={100}
-             aria-valuetext={`${overallPct}% complete`} aria-label="Overall training progress">
-          <div className="h-2 rounded-full bg-indigo-600 transition-all" style={{ width: `${overallPct}%` }} />
-        </div>
-        {(continueLessonId || continueExamModuleId) && (
-          <Link href={withAs(continueLessonId
-                    ? `/dashboard/training/lesson/${continueLessonId}`
-                    : `/dashboard/training/exam/${continueExamModuleId}`)}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700">
-            {continueLessonId ? 'Continue' : 'Take exam'}
-          </Link>
-        )}
       </section>
 
       <div className="space-y-6">
         {curricula.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
-            <p className="text-sm font-medium text-slate-700">Your training isn&apos;t ready yet</p>
-            <p className="mt-1 text-sm text-slate-500">No modules have been published for your assigned training yet. You&apos;ll be able to start here once HR publishes them — check back soon.</p>
+          <div className="rounded-xl border border-dashed bg-muted p-5 text-center">
+            <p className="text-sm font-medium text-foreground">Your training isn&apos;t ready yet</p>
+            <p className="mt-1 text-sm text-muted-foreground">No modules have been published for your assigned training yet. You&apos;ll be able to start here once HR publishes them — check back soon.</p>
           </div>
         ) : (
           curricula.map((block) => <CurriculumSection key={block.curriculumId} block={block} withAs={withAs} previewAs={previewAs} canDownloadCertificate={isAdmin} nowMs={nowMs} />)
         )}
         <div className="pt-2">
-          <Link href={withAs('/dashboard/training/records')} className={`inline-flex items-center text-sm font-medium text-indigo-600 hover:underline ${TAP_ALWAYS}`}>My Records →</Link>
+          <Link href={withAs('/dashboard/training/records')} className={`inline-flex items-center text-sm font-medium text-link hover:underline ${TAP_ALWAYS}`}>My Records →</Link>
         </div>
       </div>
     </div>

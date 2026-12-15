@@ -67,7 +67,7 @@ describe('2026-12-28 roving rollback runbook, lock order of the roll-forward ste
 // #201. Catches: a runbook that opens with `set local lock_timeout` and then runs DDL or a standalone LOCK TABLE at top level. Under `psql -f` (autocommit) SET LOCAL only
 // warns, so the 5 s bound is silently absent and the statement waits for its ACCESS EXCLUSIVE lock indefinitely while the McDo pages queue behind it. Also catches a runbook with
 // NO session SET at all, a SET placed after the first table-locking statement, and a RESET placed before the last one (the operator's connection keeps the 5 s limit otherwise).
-const TABLE_LOCKING = /^(?:drop trigger|create (?:or replace )?(?:constraint )?trigger|alter table|drop table|lock table)\b/gim
+const TABLE_LOCKING = /^(?:drop trigger|create (?:or replace )?(?:constraint )?trigger|alter table|drop table|lock table|update)\b/gim
 function lockTimeoutProblems(sql: string): string[] {
   const code = sql.replace(/^--.*$/gm, '')
   const problems: string[] = []
@@ -117,6 +117,9 @@ describe('generated McDo rollback runbooks, lock_timeout (#201)', () => {
     // the first of several statements decides the SET, the last decides the RESET
     expect(lockTimeoutProblems(`drop trigger if exists a on public.t;\n${SET}drop table public.t;\n${RESET}`)).toHaveLength(1)
     expect(lockTimeoutProblems(`${SET}drop trigger if exists a on public.t;\n${RESET}drop table public.t;\n`)).toHaveLength(1)
+    // a top-level UPDATE waits on row locks too: it needs the SET before it even when an ALTER TABLE follows the SET
+    expect(lockTimeoutProblems(`update public.t set c = 1;\n${SET}alter table public.t add column d int;\n${RESET}`)).toHaveLength(1)
+    expect(lockTimeoutProblems(`${SET}update public.t set c = 1;\nalter table public.t add column d int;\n${RESET}`)).toEqual([])
     // the one-transaction runbook (a top-level advisory xact lock) keeps its SET LOCAL form
     expect(lockTimeoutProblems("set local lock_timeout = '5s';\nselect pg_advisory_xact_lock(1);\nalter table public.t add column c int;\n")).toEqual([])
   })

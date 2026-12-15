@@ -26,12 +26,12 @@ export function ModuleNav({ toc, currentTitle, as }: { toc: ModuleToc; currentTi
   return (
     <div className="space-y-3">
       <SetBreadcrumbs items={[{ label: 'My Training', href: homeHref }, { label: toc.moduleTitle }, { label: currentTitle }]} />
-      <div className="rounded-xl border bg-white">
+      <div className="rounded-xl border bg-card">
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
                 aria-controls="module-toc"
-                className={`flex w-full items-center justify-between gap-2 px-4 py-2.5 text-sm font-semibold text-slate-700 ${TAP_ALWAYS}`}>
+                className={`flex w-full items-center justify-between gap-2 px-4 py-2.5 text-sm font-semibold text-foreground ${TAP_ALWAYS}`}>
           <span>Module contents</span>
-          <span className="flex items-center gap-2 text-xs font-normal text-slate-500">
+          <span className="flex items-center gap-2 text-xs font-normal text-muted-foreground">
             {currentIndex >= 0 ? `Step ${currentIndex + 1} of ${toc.steps.length}` : `${toc.steps.length} steps`}
             <ChevronDown className={`size-4 transition-transform duration-200 motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
           </span>
@@ -50,18 +50,18 @@ function StepRow({ step }: { step: TocStep }) {
   const Icon = STEP_ICON[step.type]
   const inner = (
     <div className={`flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm ${
-      step.state === 'current' ? 'bg-indigo-50 font-medium text-indigo-900'
-      : step.state === 'locked' ? 'text-slate-400'
-      : 'text-slate-700 hover:bg-slate-50'}`}>
+      step.state === 'current' ? 'bg-info-bg font-medium text-info-fg'
+      : step.state === 'locked' ? 'text-muted-foreground'
+      : 'text-foreground hover:bg-muted'}`}>
       <span className="flex size-6 shrink-0 items-center justify-center" aria-hidden="true">
-        {step.state === 'done' ? <Check className="size-4 text-emerald-600" />
+        {step.state === 'done' ? <Check className="size-4 text-success-fg" />
         : step.state === 'locked' ? <Lock className="size-3.5" />
-        : <Icon className={`size-4 ${step.state === 'current' ? 'text-indigo-600' : 'text-slate-400'}`} />}
+        : <Icon className={`size-4 ${step.state === 'current' ? 'text-info-fg' : 'text-muted-foreground'}`} />}
       </span>
-      <span className="min-w-0 flex-1 truncate">{step.title}</span>
-      {step.state === 'current' && <span className="shrink-0 text-xs text-indigo-600">You&apos;re here</span>}
-      {step.state === 'done' && <span className="shrink-0 text-xs text-emerald-600">Done</span>}
-      {step.state === 'locked' && <span className="shrink-0 text-xs text-slate-400">Locked</span>}
+      <span className="min-w-0 flex-1 break-words">{step.title}</span>
+      {step.state === 'current' && <span className="shrink-0 text-xs text-info-fg">You&apos;re here</span>}
+      {step.state === 'done' && <span className="shrink-0 text-xs text-success-fg">Done</span>}
+      {step.state === 'locked' && <span className="shrink-0 text-xs text-muted-foreground">Locked</span>}
     </div>
   )
   // locked = not yet reachable; current = already here → render both as plain rows.

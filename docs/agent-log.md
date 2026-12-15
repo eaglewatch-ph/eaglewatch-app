@@ -144,3 +144,4 @@ full record.
 - 2026-12-15 · #181 · Profile record tabs: shared tables and frame; a list that can't load says so (EWDS E11) · risk high · rounds 4 · arbiter 4 (opus 2) · merged — prod smoke pending · Codex 7d: 1502 runs (499 high)
 - 2026-12-15 · #238 · Data repair: merge the duplicate Skechers Abucay Tacloban store · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1489 runs (493 high)
 - 2026-12-15 · #248 · Guard exam and lesson on phones: question dots, unanswered warning, Try again (EWDS H1) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1506 runs (499 high)
+- 2026-12-15 · #245 · 7th-Day Duty test: the advance-request total is checked past the 200-item list cap · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1508 runs (499 high)

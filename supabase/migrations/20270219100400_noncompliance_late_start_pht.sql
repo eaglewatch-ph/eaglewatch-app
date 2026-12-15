@@ -24,20 +24,28 @@
 -- Manila date. An existing reason / for-discipline / approved action keyed by the old UTC date would therefore detach from its incident or
 -- attach to another day, and no rule can tell those cases apart safely. There were none when this was written, so this migration does not
 -- try to move keys: it REFUSES. If any deviation_actions row holds a late_start key, the DO block below aborts the whole migration (nothing
--- is changed) with the count only. Re-date those actions by hand first, then apply.
+-- is changed) with the count only. The guard cannot tell a re-dated key from an old one, so re-dating does not clear it: review the actions
+-- (re-date by hand where needed), then re-run this migration in a session with SET app.late_start_actions_reviewed = 'on', which skips the
+-- guard. deviation_actions is locked (SHARE) before the count so an in-flight record_deviation_action insert cannot slip past it.
 -- COUNT. late_start_unchecked_store_count() backs the "Late start is not checked at N stores" note with one scoped count (it replaces a TS
 -- download of every Start).
 --
 -- RELEASE: owner go before it reaches prod (auto-apply on merge when enabled). BACKOUT: re-apply the late_start branch of 20261109100001.
 
 -- Safety stop: refuse rather than guess. Matches on the key column (not deviation_kind), the same key format the view builds.
+-- Skipped only on an explicit reviewed override (see SAFETY STOP above).
 DO $guard$
 DECLARE
   v_n bigint;
 BEGIN
+  IF coalesce(current_setting('app.late_start_actions_reviewed', true), '') = 'on' THEN
+    RETURN;
+  END IF;
+  -- Blocks concurrent inserts/updates until this transaction commits, so an uncommitted record_deviation_action insert cannot be missed.
+  LOCK TABLE public.deviation_actions IN SHARE MODE;
   SELECT count(*) INTO v_n FROM public.deviation_actions a WHERE starts_with(a.deviation_key, 'late_start:');
   IF v_n > 0 THEN
-    RAISE EXCEPTION 'late_start actions exist (%): they are keyed by the old UTC date; re-date them by hand before applying this migration', v_n;
+    RAISE EXCEPTION '% late_start action(s) exist; they are keyed by the old UTC date. Review them, then re-run this migration in a session with SET app.late_start_actions_reviewed = ''on''.', v_n;
   END IF;
 END
 $guard$;

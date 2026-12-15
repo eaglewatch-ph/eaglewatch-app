@@ -3,7 +3,7 @@
 -- the run) repeat the ones of resignation_overdue_movement.test.sql, which proves the run itself.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(71);
+select plan(78);
 
 insert into auth.users (id, email, aud, role)
 select ('e7a00000-0000-4000-b000-' || lpad(n::text, 12, '0'))::uuid, 'pgtap-rm-' || n || '@pgtap.invalid', 'authenticated', 'authenticated'
@@ -118,15 +118,15 @@ create function pg_temp.pl(emp int, actor int, to_s text, with_emp boolean defau
 create function pg_temp.commit(p jsonb) returns text language sql as $$ select format('select (public.gm_commit_transition(%L::jsonb))->>''status''', p) $$;
 create function pg_temp.upd(emp int, setc text) returns text language sql as $$ select format('update public.guard_movement_reports set %s where id = %L', setc, pg_temp.mid(emp)) $$;
 
--- fixtures: guards 31..59 at D1 (50, 51 at D3 for the store merge), one overdue letter each (not 52 / 54), ONE run files every row up front
+-- fixtures: guards 31..62 at D1 (50, 51 at D3 for the store merge), one overdue letter each (not 52 / 54), ONE run files every row up front
 insert into public.detachments (id, name, area, city, client_id, start_date) values
   ('e7a00000-0000-4000-8000-000000000003', 'pgTAP RM D3', 'NCR', 'Pgtap City', 'e7a00000-0000-4000-8000-0000000000d1', '2025-01-01'),
   ('e7a00000-0000-4000-8000-000000000004', 'pgTAP RM D4', 'NCR', 'Pgtap City', 'e7a00000-0000-4000-8000-0000000000d1', '2025-01-01');
 insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name)
-select pg_temp.eid(n), 'guard', 'on_duty', case when n in (50, 51) then 'e7a00000-0000-4000-8000-000000000003'::uuid else pg_temp.d1() end, 'pgtap', 'rm-' || n from generate_series(31, 59) n;
+select pg_temp.eid(n), 'guard', 'on_duty', case when n in (50, 51) then 'e7a00000-0000-4000-8000-000000000003'::uuid else pg_temp.d1() end, 'pgtap', 'rm-' || n from generate_series(31, 62) n;
 select pg_temp.reset();
-select pg_temp.letter(n, pg_temp.today() - 1) from unnest(array[31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,53,55,56,57,58,59]) n;
-select is(pg_temp.run(), pg_temp.zeros() || jsonb_build_object('filed', 27), 'G0 the run files one pending Resignation for each of the 27 fixture guards');
+select pg_temp.letter(n, pg_temp.today() - 1) from unnest(array[31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,53,55,56,57,58,59,60,61,62]) n;
+select is(pg_temp.run(), pg_temp.zeros() || jsonb_build_object('filed', 30), 'G0 the run files one pending Resignation for each of the 30 fixture guards');
 
 -- G1 DENY: HR and medical admins (owner: "not HR")
 select pg_temp.as_user(6);
@@ -302,6 +302,24 @@ select pg_temp.lk(pg_temp.try_q(pg_temp.commit(jsonb_set(pg_temp.pl(31, 4, 'ackn
 select ok((pg_temp.mrow(31)).review_status = 'pending' and not (pg_temp.mrow(31)).applied_to_status and pg_temp.estatus(31) = 'on_duty', 'G15d ... the row is still pending and unapplied, the guard on duty');
 select pg_temp.lk(pg_temp.try_q(pg_temp.commit(jsonb_set(pg_temp.pl(32, 4, 'cancelled'), '{update,cancelled_by}', 'null'::jsonb))), '42501 resignation_sweep_row_locked%', 'G15e DENY: a cancel with no cancelled_by is refused (the next run would file the same key again)');
 select pg_temp.lk(pg_temp.try_q(pg_temp.commit(jsonb_set(pg_temp.pl(32, 4, 'cancelled'), '{update,cancelled_by}', to_jsonb(pg_temp.sys())))), '42501 resignation_sweep_row_locked%', 'G15f DENY: a session cancel stamped with the system actor is refused');
+
+-- G16 (#214) a record-only Cancel of an OLD acknowledged run row after the guard was rehired and left again: the commit check refused every acknowledged -> cancelled while the guard's
+-- status is terminal, although the current exit belongs to a NEWER movement. Failure caught: staff cannot cancel the old Resignation record (23514 "use Acknowledge", which does not apply).
+-- It still refuses when THIS movement is the guard's current exit (61) and when the newer exit has no movement to prove it (62: fail closed).
+select pg_temp.as_user(1);
+select is(pg_temp.try_q(pg_temp.commit(pg_temp.pl(60, 1, 'acknowledged'))), 'committed', 'G16a setup: the run row of guard 60 is acknowledged (resigned)');
+select is(pg_temp.try_q(pg_temp.commit(pg_temp.pl(61, 1, 'acknowledged'))), 'committed', 'G16b setup: the run row of guard 61 is acknowledged (resigned)');
+select is(pg_temp.try_q(pg_temp.commit(pg_temp.pl(62, 1, 'acknowledged'))), 'committed', 'G16c setup: the run row of guard 62 is acknowledged (resigned)');
+select pg_temp.noclaims();
+update public.employees set status = 'on_duty' where id in (pg_temp.eid(60), pg_temp.eid(62));   -- rehired
+select pg_temp.person_row(60, 'dismissed', 'acknowledged', true);                                -- 60 leaves again WITH a movement behind the exit
+update public.employees set status = 'dismissed' where id = pg_temp.eid(60);
+update public.employees set status = 'dismissed' where id = pg_temp.eid(62);                     -- 62 leaves again with NO movement: the episode link stays NULL
+select pg_temp.as_user(4);
+select is(pg_temp.try_q(pg_temp.commit(pg_temp.pl(60, 4, 'cancelled', false))), 'committed', 'G16d ALLOW: record-only Cancel of the old Resignation after a rehire and a later dismissal commits');
+select ok((pg_temp.mrow(60)).review_status = 'cancelled' and pg_temp.estatus(60) = 'dismissed', 'G16e ... the old record is cancelled and the guard stays dismissed');
+select pg_temp.lk(pg_temp.try_q(pg_temp.commit(pg_temp.pl(61, 4, 'cancelled', false))), '23514 resignation_sweep_row_not_applied%', 'G16f DENY: record-only Cancel while THIS movement is the guard''s current exit is still refused (the guard would stay resigned)');
+select pg_temp.lk(pg_temp.try_q(pg_temp.commit(pg_temp.pl(62, 4, 'cancelled', false))), '23514 resignation_sweep_row_not_applied%', 'G16g DENY: a newer exit with no movement behind it cannot be proven: the Cancel is refused (fail closed)');
 
 -- G5 (last): the letter is deleted; the next run still recognises and withdraws the edited row (identification survives every allowed edit)
 select pg_temp.noclaims();

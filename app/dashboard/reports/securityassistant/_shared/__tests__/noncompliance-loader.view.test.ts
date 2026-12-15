@@ -162,37 +162,25 @@ describe('loadNonComplianceData — thin loader over non_compliance_view', () =>
   })
 
   // The late-start note: v_dtr_noncompliance_incidents judges Late start only against a SAVED window, so the page says where it cannot.
-  const savedBoth = { duty_ds_start: '07:00:00', duty_ds_end: '19:00:00', duty_ns_start: '19:00:00', duty_ns_end: '07:00:00' }
-  const store = (id: string, over: Record<string, unknown>) => ({ id, name: id, clients: { id: 'c-mcdo' }, ...savedBoth, ...over })
-
-  it('counts stores missing a saved window on a shift that has a live Start in the period, never a store whose Starts are on its saved shift', async () => {
-    tableOverride.detachments = { data: [
-      store('d1', { duty_ns_start: null, duty_ns_end: null }),   // NS not saved
-      store('d2', { duty_ds_end: null }),                          // DS start without its end = not saved
-    ] }
-    tableOverride.guard_soundoffs = { data: [
-      { id: 's1', detachment_id: 'd1', shift: 'DS' },            // d1's Start is on its SAVED shift: not counted
-      { id: 's2', detachment_id: 'd1', shift: 'NS' },            // d1 NS has no saved window: counted
-      { id: 's3', detachment_id: 'd1', shift: 'NS' },            // the same store twice: still one store
-      { id: 's4', detachment_id: 'd2', shift: 'NS' },            // d2's NS is saved: not counted (its DS is the unsaved one)
-    ] }
+  // The count itself is one scoped SQL function (proved in supabase/tests/non_compliance_view.test.sql); the loader only calls it.
+  it('asks the database for the count with the whole scope and the period (one RPC, no table download) and passes the number through', async () => {
+    results.late_start_unchecked_store_count = { data: 3 }
     const res = await loadNonComplianceData({ supabase: stub(), ...base() })
-    expect(res.lateStartUncheckedStores).toBe(1)
-    // only live Starts: a soft-deleted Start must not create a note
-    expect(filterCalls).toContainEqual(['guard_soundoffs', 'is', ['deleted_at', null]])
-    expect(filterCalls).toContainEqual(['guard_soundoffs', 'eq', ['type', 'start']])
-  })
-
-  it('is 0 when every store in scope saved its times, and never reads the Starts at all then', async () => {
-    tableOverride.detachments = { data: [store('d1', {}), store('d2', {})] }
-    const res = await loadNonComplianceData({ supabase: stub(), ...base() })
-    expect(res.lateStartUncheckedStores).toBe(0)
+    const c = callsOf('late_start_unchecked_store_count')
+    expect(c).toHaveLength(1)
+    expect(c[0][1]).toEqual({ p_detachment_ids: ['d1', 'd2'], p_period_start: '2026-10-01', p_period_end: '2026-10-31' })
+    expect(res.lateStartUncheckedStores).toBe(3)
     expect(filterCalls.filter(([t]) => t === 'guard_soundoffs')).toHaveLength(0)
   })
 
-  it('a failed Start read hides the note (null) instead of a wrong number, and raises no page error', async () => {
-    tableOverride.detachments = { data: [store('d1', { duty_ns_start: null, duty_ns_end: null })] }
-    tableOverride.guard_soundoffs = { error: { message: 'boom' } }
+  it('is 0 when the database counts none', async () => {
+    results.late_start_unchecked_store_count = { data: 0 }
+    const res = await loadNonComplianceData({ supabase: stub(), ...base() })
+    expect(res.lateStartUncheckedStores).toBe(0)
+  })
+
+  it('a failed count hides the note (null) instead of a wrong number, and raises no page error', async () => {
+    results.late_start_unchecked_store_count = { error: { message: 'boom' } }
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await loadNonComplianceData({ supabase: stub(), ...base() })
     spy.mockRestore()
@@ -204,6 +192,6 @@ describe('loadNonComplianceData — thin loader over non_compliance_view', () =>
   it('summaryOnly (the SA home card) skips the coverage read', async () => {
     const res = await loadNonComplianceData({ supabase: stub(), ...base(), summaryOnly: true })
     expect(res.lateStartUncheckedStores).toBeNull()
-    expect(filterCalls.filter(([t]) => t === 'guard_soundoffs')).toHaveLength(0)
+    expect(callsOf('late_start_unchecked_store_count')).toHaveLength(0)
   })
 })

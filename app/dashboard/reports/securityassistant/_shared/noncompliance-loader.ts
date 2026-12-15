@@ -13,8 +13,7 @@ import {
   type NonComplianceViewRaw,
 } from '@/lib/deviations/noncompliance-view'
 import { resolveNonComplianceScope } from './noncompliance-scope'
-import { addDaysPHT, phtDayBoundsUtc } from '@/lib/datetime/pht'
-import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { addDaysPHT } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 
 export type DutyStreakWarning = {
@@ -212,33 +211,20 @@ export async function loadNonComplianceData(p: LoadParams): Promise<NonComplianc
 /**
  * How many of `detachmentIds` have no SAVED window (start AND end, as buildWindow's 'explicit') on a shift that has at least one live
  * (not soft-deleted) Start sound-off in the period. v_dtr_noncompliance_incidents judges Late start only against a saved window, so these
- * stores are not checked. Two small reads (the stores' window columns, then the Start rows of only the stores that lack one), chunked.
- * Any failed read -> null (the page hides the note) rather than a wrong number.
+ * stores are not checked. ONE scoped count in the database (late_start_unchecked_store_count; the period bounds are Manila days).
+ * A failed read -> null (the page hides the note) rather than a wrong number.
  */
 export async function countLateStartUncheckedStores(
   supabase: SupabaseClient,
   p: { detachmentIds: string[]; periodStart: string; periodEnd: string },
 ): Promise<number | null> {
   try {
-    type Det = { id: string; duty_ds_start: string | null; duty_ds_end: string | null; duty_ns_start: string | null; duty_ns_end: string | null }
-    const dets = await selectAllInChunks<Det>(p.detachmentIds, (chunk) =>
-      supabase.from('detachments').select('id, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end').in('id', chunk))
-    const missing = new Map<string, Set<string>>()
-    for (const d of dets) {
-      const shifts = new Set<string>()
-      if (!(d.duty_ds_start && d.duty_ds_end)) shifts.add('DS')
-      if (!(d.duty_ns_start && d.duty_ns_end)) shifts.add('NS')
-      if (shifts.size > 0) missing.set(d.id, shifts)
-    }
-    if (missing.size === 0) return 0
-    const gte = phtDayBoundsUtc(p.periodStart).gteUtc
-    const lte = phtDayBoundsUtc(p.periodEnd).lteUtc
-    const starts = await selectAllInChunks<{ id: string; detachment_id: string; shift: string | null }>([...missing.keys()], (chunk) =>
-      supabase.from('guard_soundoffs').select('id, detachment_id, shift')
-        .eq('type', 'start').is('deleted_at', null).gte('submitted_at', gte).lte('submitted_at', lte).in('detachment_id', chunk))
-    const unchecked = new Set<string>()
-    for (const s of starts) if (s.shift && missing.get(s.detachment_id)?.has(s.shift)) unchecked.add(s.detachment_id)
-    return unchecked.size
+    const { data, error } = await supabase.rpc('late_start_unchecked_store_count', {
+      p_detachment_ids: p.detachmentIds, p_period_start: p.periodStart, p_period_end: p.periodEnd,
+    })
+    if (error) throw error
+    const n = Number(data)
+    return Number.isFinite(n) ? n : null
   } catch (e) {
     console.error('[noncompliance] late-start coverage read failed', { error: e })
     return null

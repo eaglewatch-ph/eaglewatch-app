@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
 import type { EpisodeWithContext } from './types'
 import { sortEpisodesForTimeline } from './sort'
-import { readFailed } from '@/app/dashboard/admin/human-resources/employees/[id]/read-status'
+import { readFailed } from '@/lib/sa-payroll/read-failed'
 
 /**
  * Load all episodes for the employee at `employeeId` AND all episodes from

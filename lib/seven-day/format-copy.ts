@@ -7,9 +7,9 @@
 //   Straight duty: <streak_start> to <last selected day> (<n> days; 7th day: <date>, <shift or "shift unknown">)[ — start uncertain]
 //   SA: <SA name or —>
 //   Reason: <preset label> — <text>      (or "Reason: not yet given")
-//   Status: <Pending SA | For approval | Returned: <note> | Approved by <name> <PHT datetime> | Rejected: <note> | Mixed: <k> approved, <m> pending>
+//   Status: <Pending SA | For approval | Returned: <note> | Approved by <name> <PHT datetime> | Rejected: <note> | Mixed: <k> approved[, <r> rejected][, <m> pending]>
 //   Link: <origin>/dashboard/reports/securityassistant/<client>/seven-day-duty?case=<id of first selected day>
-import { diffDaysPHT, formatShortDatePHT } from '@/lib/datetime/pht'
+import { addDaysPHT, diffDaysPHT, formatShortDatePHT } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { REASON_PRESET_LABELS } from './presets'
 import type { SevenDayDay, SevenDayGroup } from './types'
@@ -28,7 +28,13 @@ function statusLine(selected: SevenDayDay[]): string {
   const sameStatus = selected.every((d) => d.status === first.status)
   if (!sameStatus) {
     const approved = selected.filter((d) => d.status === 'approved').length
-    return `Mixed: ${approved} approved, ${selected.length - approved} pending`
+    const rejected = selected.filter((d) => d.status === 'rejected').length
+    const pending = selected.length - approved - rejected
+    // A final rejection is its own outcome (marked for discipline); the plan's "k approved, m pending" wording stays when none is rejected.
+    const parts = [`${approved} approved`]
+    if (rejected > 0) parts.push(`${rejected} rejected`)
+    if (pending > 0 || rejected === 0) parts.push(`${pending} pending`)
+    return `Mixed: ${parts.join(', ')}`
   }
   const note = oneLine(first.current_decision?.note ?? '') || '—'
   switch (first.status) {
@@ -63,7 +69,9 @@ export function formatSevenDayCopy(group: SevenDayGroup, selectedDayIds: readonl
   otherSites.delete(first.detachment_id)
   const site = (first.detachment_name ?? '—') + (otherSites.size > 0 ? ` +${otherSites.size} more` : '')
 
-  const seventh = group.days.find((d) => d.day_number === 7) ?? first
+  // The 7th day is streak_start + 6; its shift is only known when the day-7 row is in this group (not before the activation floor, or another client's / scope).
+  const seventhDate = addDaysPHT(group.streak_start, 6)
+  const seventhShift = group.days.find((d) => d.day_number === 7)?.shift
   const span = diffDaysPHT(group.streak_start, last.work_date) + 1
 
   const submitters = [...new Set(selected.map((d) => d.current_submission?.submitted_by_name).filter((n): n is string => !!n))]
@@ -77,7 +85,7 @@ export function formatSevenDayCopy(group: SevenDayGroup, selectedDayIds: readonl
     '7TH-DAY DUTY REPORT',
     `Guard: ${guardName(group)} (${group.guard_code || 'no code'})`,
     `Detachment: ${site}`,
-    `Straight duty: ${date(group.streak_start)} to ${date(last.work_date)} (${span} days; 7th day: ${date(seventh.work_date)}, ${seventh.shift || 'shift unknown'})${group.streak_bounded ? '' : ' — start uncertain'}`,
+    `Straight duty: ${date(group.streak_start)} to ${date(last.work_date)} (${span} days; 7th day: ${date(seventhDate)}, ${seventhShift || 'shift unknown'})${group.streak_bounded ? '' : ' — start uncertain'}`,
     `SA: ${submitters.length ? submitters.join(', ') : '—'}`,
     `Reason: ${reason}`,
     `Status: ${statusLine(selected)}`,

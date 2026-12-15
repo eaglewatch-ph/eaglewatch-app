@@ -124,6 +124,16 @@ describe('formatSevenDayCopy', () => {
     expect(out[3]).toBe('Straight duty: Mar 1, 2027 to Mar 7, 2027 (7 days; 7th day: Mar 7, 2027, shift unknown)')
   })
 
+  it('mixed with a rejected day: counts the rejection apart from pending', () => {
+    const g = group([day(7, { status: 'approved', current_submission: SUB, current_decision: dec('approved', null) }), day(8, { status: 'rejected', current_submission: SUB, current_decision: dec('rejected', 'No') })])
+    expect(lines(formatSevenDayCopy(g, ['day-7', 'day-8'], ORIGIN))[6]).toBe('Status: Mixed: 1 approved, 1 rejected')
+  })
+
+  it('does not call day 8 the 7th day when the day-7 row is not in the group', () => {
+    const g = group([day(8)])
+    expect(lines(formatSevenDayCopy(g, ['day-8'], ORIGIN))[3]).toBe('Straight duty: Mar 1, 2027 to Mar 8, 2027 (8 days; 7th day: Mar 7, 2027, shift unknown)')
+  })
+
   it('marks an unbounded streak "start uncertain"', () => {
     const g = group([day(7)], { streak_bounded: false })
     expect(lines(formatSevenDayCopy(g, ['day-7'], ORIGIN))[3]).toBe(

@@ -28,6 +28,7 @@ import { actionFailureText, failedText } from '@/lib/ui/failure-text'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { useAwaitFreshRows } from '@/lib/ui/use-refresh-lock'
 import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 import ResolvedRowActions, {
   canFileDiscipline, RESOLVED_BASE_PATH, type OnRowAction, type RowActionKind,
@@ -199,6 +200,8 @@ export default function ResolvedNoticesClient({
   const [busyRowId, setBusyRowId] = useState<string | null>(null)
   // The row action's transition: safeRefresh runs inside it, so rowPending spans the refreshed rows landing, not just the probe.
   const [rowPending, startRowTransition] = useTransition()
+  // A save whose re-read found the server unreachable: the rows stay locked until fresh ones arrive.
+  const { awaitingFresh, noteRefreshResult } = useAwaitFreshRows(rows)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const proofTargetRef = useRef<{ rowId: string; noticeId: string } | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -315,7 +318,7 @@ export default function ResolvedNoticesClient({
 
   /** A dialog's own save is done: hold the rows locked from now, across the reachability probe and until the refreshed rows land. */
   function refreshLocked() {
-    startRowTransition(async () => { await safeRefresh({ startTransition: startRowTransition }) })
+    startRowTransition(async () => { noteRefreshResult(await safeRefresh({ startTransition: startRowTransition })) })
   }
 
   type Done = { ok: true } | { ok: false; error: string }
@@ -324,7 +327,7 @@ export default function ResolvedNoticesClient({
       const res = await call()
       if (!res.ok) { toast.error(res.error); return }
       // None of these actions revalidate: this refresh is the one repaint.
-      await safeRefresh({ startTransition: startRowTransition })
+      noteRefreshResult(await safeRefresh({ startTransition: startRowTransition }))
     })
   }
 
@@ -372,7 +375,7 @@ export default function ResolvedNoticesClient({
     })
   }
 
-  const rowsBusy = busyRowId !== null || rowPending
+  const rowsBusy = busyRowId !== null || rowPending || awaitingFresh
   const dlgNotice = dlg ? dlg.row.noticeItems.find((n) => n.id === dlg.noticeId) : undefined
   const dlgOrdinal = dlgNotice ? ordinal(dlgNotice.sequence) : 'latest'
 

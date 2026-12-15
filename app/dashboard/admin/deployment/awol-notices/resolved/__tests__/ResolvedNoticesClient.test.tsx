@@ -9,7 +9,7 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('next/link', () => ({ default: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
-const safeRefresh = vi.hoisted(() => vi.fn(async (_opts?: { startTransition?: (cb: () => unknown) => void }) => {}))
+const safeRefresh = vi.hoisted(() => vi.fn(async (_opts?: { startTransition?: (cb: () => unknown) => void }): Promise<string | void> => {}))
 vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => safeRefresh, noteServerReached: () => false }))
 vi.mock('../../actions', () => ({
   setNoticeDelivery: vi.fn(async () => ({ ok: true })), uploadNoticeProof: vi.fn(), getNoticeProofUrl: vi.fn(), cancelNoticeRemail: vi.fn(async () => ({ ok: true })),
@@ -35,12 +35,12 @@ const row = (n: number, over: Partial<ResolvedRow> = {}): ResolvedRow => ({
   noticeItems: [notice(`n${n}`)], linkedIas: null, ...over,
 })
 
-const renderList = (rows: ResolvedRow[], props: Partial<React.ComponentProps<typeof ResolvedNoticesClient>> = {}) =>
-  render(
-    <ResolvedNoticesClient
-      rows={rows} total={rows.length} page={1} pageSize={50} pageSizeOptions={[25, 50, 100]} initialQ="" initialOutcome="" exportPath="/x" canEdit {...props}
-    />,
-  )
+const listEl = (rows: ResolvedRow[], props: Partial<React.ComponentProps<typeof ResolvedNoticesClient>> = {}) => (
+  <ResolvedNoticesClient
+    rows={rows} total={rows.length} page={1} pageSize={50} pageSizeOptions={[25, 50, 100]} initialQ="" initialOutcome="" exportPath="/x" canEdit {...props}
+  />
+)
+const renderList = (rows: ResolvedRow[], props: Partial<React.ComponentProps<typeof ResolvedNoticesClient>> = {}) => render(listEl(rows, props))
 // ResponsiveTable renders the phone cards AND the table (CSS shows one), so every row control exists twice: query the table's copy.
 const table = () => within(screen.getByRole('table'))
 
@@ -156,6 +156,21 @@ describe('ResolvedNoticesClient main button', () => {
     await waitFor(() => expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled())
     probe.resolve()
     landed.resolve()
+    await waitFor(() => expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeEnabled())
+  })
+
+  it('a saved Mark returned whose re-read finds the server unreachable keeps the stale row locked until fresh rows arrive', async () => {
+    // Catches: the transition ending on 'unreachable' and the stale "Mark delivered" becoming clickable again, so it could overwrite the saved return.
+    safeRefresh.mockImplementationOnce(async () => 'unreachable')
+    const view = renderList([row(1)])
+    fireEvent.click(table().getByText('Mark returned…'))
+    const open = screen.getByRole('dialog')
+    fireEvent.change(within(open).getByRole('textbox'), { target: { value: 'Unknown addressee' } })
+    fireEvent.click(within(open).getByRole('button', { name: /^Mark returned/ }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
+    view.rerender(listEl([row(1)])) // the refreshed rows land
     await waitFor(() => expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeEnabled())
   })
 

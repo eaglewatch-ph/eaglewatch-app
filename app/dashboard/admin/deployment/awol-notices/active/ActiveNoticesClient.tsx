@@ -48,6 +48,7 @@ import { actionFailureText, failedText } from '@/lib/ui/failure-text'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { useAwaitFreshRows } from '@/lib/ui/use-refresh-lock'
 import { openPendingTab, openSignedUrl } from '@/lib/ui/new-tab-fallback'
 
 const PAGE_SIZE = 15
@@ -607,6 +608,8 @@ export default function ActiveNoticesClient({
   const [busyRowId, setBusyRowId] = useState<string | null>(null)
   // The row action's transition: the dialogs' refresh runs inside it, so rowPending spans the refreshed rows landing, not just the probe.
   const [rowPending, startRowTransition] = useTransition()
+  // A save whose re-read found the server unreachable: the rows stay locked until fresh ones arrive.
+  const { awaitingFresh, noteRefreshResult } = useAwaitFreshRows(rows)
   const safeRefresh = useSafeRefresh()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const proofTargetRef = useRef<{ rowId: string; noticeId: string } | null>(null)
@@ -792,7 +795,7 @@ export default function ActiveNoticesClient({
 
   /** A dialog's own save is done: hold the rows locked from now, across the reachability probe and until the refreshed rows land. */
   function refreshLocked() {
-    startRowTransition(async () => { await safeRefresh({ startTransition: startRowTransition }) })
+    startRowTransition(async () => { noteRefreshResult(await safeRefresh({ startTransition: startRowTransition })) })
   }
 
   function handleBulkQueueRemail() {
@@ -874,7 +877,7 @@ export default function ActiveNoticesClient({
   }, [focusEmployeeId, currentPage])
 
   // A row action or bulk run is in flight: server-call controls are disabled, never silently dropped by runRowAction.
-  const rowsBusy = busyRowId !== null || bulkPending || rowPending
+  const rowsBusy = busyRowId !== null || bulkPending || rowPending || awaitingFresh
   const markDeliveredSeq = dlg ? dlg.row.noticeItems.find((n) => n.id === dlg.noticeId)?.sequence : undefined
   const markDeliveredOrdinal = ['1st', '2nd', '3rd', '4th'][(markDeliveredSeq ?? 0) - 1] ?? 'latest'
 

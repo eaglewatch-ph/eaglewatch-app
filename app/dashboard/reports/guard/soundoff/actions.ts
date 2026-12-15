@@ -358,7 +358,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
 
   // Find this user's duty record. SAs (small detachments) and supervisors (Detachment Commanders who stand
   // post) can also file guard sound-offs, so accept any SOUNDOFF_EMPLOYEE_TYPES. All matching rows are read and
-  // pickSoundoffEmployee chooses: the login's own (user_id) row first, else guard < sa < supervisor (same as offline identity).
+  // pickSoundoffEmployee chooses like offline identity: the login's own (user_id) row, else a lone alias row; an alias on 2+ rows is ambiguous.
   const { data: guardRows, error: guardErr, status: guardStatus } = await supabase
     .from('employees')
     .select('id, detachment_id, user_id, employee_type')
@@ -369,6 +369,9 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // A failed read is "could not verify" (retryAfter: the replay handler keeps it queued), never "no record" (#2096).
   if (employeeReadFailed({ error: guardErr, status: guardStatus })) return { ...ROLE_CHECK_RETRY }
   const guard = pickSoundoffEmployee(guardRows, user.id)
+  if (!guard && guardRows?.length) {
+    return { error: 'More than one employee record linked to your account. Ask an admin to link your account.' }
+  }
   if (!guard) {
     return { error: 'No employee record linked to your account. Ask an admin to link your account.' }
   }

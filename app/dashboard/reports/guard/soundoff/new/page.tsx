@@ -34,7 +34,7 @@ export default async function NewGuardSoundoffPage() {
     { data: detachmentRows },
   ] = await Promise.all([
     // Accept guard, sa or supervisor (SAs cover small detachments; supervisors stand post).
-    // All matching rows are read; pickSoundoffEmployee picks the login's own row first, else guard < sa < supervisor (as the submit action and offline identity do).
+    // All matching rows are read; pickSoundoffEmployee picks like the submit action and offline identity: the login's own row, else a lone alias row (an ambiguous alias shows the not-linked state, as the action refuses it).
     supabase
       .from('employees')
       .select('id, detachment_id, store_id, shift, user_id, employee_type')

@@ -54,6 +54,7 @@ vi.mock('@/lib/soundoff/own-site-scope', async (importOriginal) => ({
 }))
 
 import { submitGuardSoundoff } from '../actions'
+import { isAccountNotLinkedError } from '@/lib/reports/account-not-linked'
 
 const fd = () => { const f = new FormData(); f.set('type', 'start'); return f }
 
@@ -79,6 +80,22 @@ describe('submitGuardSoundoff: employee-link read failure', () => {
     await submitGuardSoundoff({}, f)
     // The form page and offline identity resolve the primary row first; the action must too, or a Start is filed against another person's row.
     expect(openStartGuards).toEqual(['sup-row'])
+  })
+  it('an alias on two eligible rows with no own row is refused as ambiguous, never filed on either', async () => {
+    openStartGuards.length = 0
+    employeesRes = {
+      data: [
+        { id: 'guard-row', detachment_id: null, user_id: 'p1', employee_type: 'guard' },
+        { id: 'sup-row', detachment_id: null, user_id: 'p2', employee_type: 'supervisor' },
+      ],
+      error: null, status: 200,
+    }
+    const f = fd(); f.set('detachment_id', 'det-1')
+    const res = await submitGuardSoundoff({}, f)
+    // Offline identity seeds no employee for this login; the action must not pick a row the form page and the offline form would not.
+    expect(res).toEqual({ error: 'More than one employee record linked to your account. Ask an admin to link your account.' })
+    expect(isAccountNotLinkedError((res as { error: string }).error)).toBe(true)
+    expect(openStartGuards).toEqual([])
   })
   it('a Supabase error on the employees read is retryable, not "No employee record linked"', async () => {
     employeesRes = { data: null, error: { message: 'db down', code: '57P01' } }

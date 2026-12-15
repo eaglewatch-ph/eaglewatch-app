@@ -31,7 +31,7 @@ insert into public.detachment_supervisors (detachment_id, employee_id) values
 
 -- #3241 (20270125090000): an own End lands only on a live open Start, so the two own Ends that must land (the guard's and the SA's) have one: a Start filed 2 hours ago
 insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
-  ('26520000-0000-4000-8000-0000000e0001', '26520000-0000-4000-8000-0000000000a1', '26520000-0000-4000-8000-0000000d0001', 'DS', 'start', now() - interval '2 hours'),
+  ('26520000-0000-4000-8000-0000000e0001', '26520000-0000-4000-8000-0000000000a1', '26520000-0000-4000-8000-0000000d0001', 'DS', 'start', now() - interval '26 hours'),   -- #3554: the guard's first stint is on an earlier work date, so their later own Start below is not a same-day replacement
   ('26520000-0000-4000-8000-0000000e0002', '26520000-0000-4000-8000-0000000000a2', '26520000-0000-4000-8000-0000000d0001', 'DS', 'start', now() - interval '2 hours');
 
 -- ===== the guard (a1) files their own End ==================================================================================

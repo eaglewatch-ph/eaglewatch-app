@@ -587,6 +587,16 @@ describe('restore (sound-offs) — one-day-off index refusal', () => {
     expect(error).not.toMatch(/^Restored/)
   })
 
+  // Catches: a super admin restoring an End on their own record, or the refusal showing the generic "could not restore" text (#170).
+  it('restoreGuardSoundoffs answers the own-record sentence when the database refuses an own End, and stops there', async () => {
+    superAdmin()
+    ownerStub = { a: 'x', b: 'x' }
+    restoreGuardSoundoffLocked.mockResolvedValue({ kind: 'own-record-locked' })
+    const res = await restoreGuardSoundoffs(['a', 'b'])
+    expect(res).toEqual({ ok: false, error: "You can't change your own End of Duty. Ask another SA or admin." })
+    expect(restoreGuardSoundoffLocked).toHaveBeenCalledTimes(1)
+  })
+
   it('restoreSoundoffs (SA) does the same', async () => {
     superAdmin()
     updateErrors = [dayOffViolation('sa_soundoffs')]

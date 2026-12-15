@@ -21,7 +21,7 @@ import { MAX_CORRECTION_HOURS, isSoundoffHoursInRange, SOUNDOFF_HOURS_ERROR } fr
 import { loadOwnEmployeeIds } from '@/lib/sa-payroll/own-employees'
 import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { loadGuardStartEndRows, parseMicros } from '@/lib/soundoff/edit-lock'
-import { editGuardSoundoffLocked, readLiveRow, retryOnConflict, LOCKED_WRITE_BUSY } from '@/lib/soundoff/locked-write'
+import { editGuardSoundoffLocked, readLiveRow, retryOnConflict, LOCKED_WRITE_BUSY, OWN_RECORD_LOCKED_MESSAGE } from '@/lib/soundoff/locked-write'
 
 // No revalidatePath here: the callers (DuplicatePairCard, QuickRepeatsBar)
 // router.refresh() after a successful write, which re-renders the page AND the
@@ -142,6 +142,8 @@ export async function resolveDuplicate(input: {
   }), { label: 'soundoff-duplicate-delete-copy', deadlockOnly: true })
   if (error) return { ok: false, error: rpcRefusal(error, 'Could not delete this sound-off — nothing was changed. Try again.') }
   if (data === 'not_found') return { ok: false, error: 'Sound-off not found — it may already be deleted. Refresh the page.' }
+  // #170: an End (or the Start of one) on the actor's own record, every role; nothing was deleted.
+  if (data === 'own_record_locked') return { ok: false, error: OWN_RECORD_LOCKED_MESSAGE }
   if (data === 'last_copy') {
     return { ok: false, error: 'This is the only copy left — the other one was already deleted. Refresh the page.' }
   }
@@ -198,6 +200,8 @@ export async function keepEarliestDeleteRest(input: {
   if (res.status === 'not_found') {
     return { ok: false, error: 'The earliest copy is no longer active — nothing was deleted. Refresh the page.' }
   }
+  // #170: one of the copies is an End (or the Start of one) on the actor's own record; the whole group is refused, nothing was deleted.
+  if (res.status === 'own_record_locked') return { ok: false, error: OWN_RECORD_LOCKED_MESSAGE }
   if (res.status === 'changed') {
     return { ok: false, error: 'An earlier copy appeared since this page loaded — nothing was deleted. Refresh the page.' }
   }
@@ -364,7 +368,7 @@ export async function tagAsStartEnd(input: {
       // The database's one-store refusal (#2497): a fixed sentence on the FIRST attempt, never retried (only `conflict` re-judges) and never the busy text.
       case 'one-store': return { status: 'error', error: oneStoreDbMessage(res.error) }
       // #3342 (R1-F2): the retag's two refusals a retry can never fix, with the PR's own sentences (a retry message would loop the person resolving duplicates)
-      case 'own_record_locked': return { status: 'error', error: "You can't change your own End of Duty. Ask another SA or admin." }
+      case 'own_record_locked': return { status: 'error', error: OWN_RECORD_LOCKED_MESSAGE }
       case 'end_report_pending': return { status: 'error', error: "Review the guard's pending report first, then correct the hours." }
       default:
         console.error('[soundoff-duplicates] tag later row failed', { status: res.status, code: typeof res.error?.code === 'string' ? res.error.code : null })

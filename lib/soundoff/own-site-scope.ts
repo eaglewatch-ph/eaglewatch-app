@@ -56,5 +56,5 @@ export function isSoundoffSelfBackfillRefused(err: DbError): boolean {
   return err?.code === '42501' && err?.message === 'soundoff_self_backfill_refused'
 }
 
-/** Fixed copy for a non-admin backfilling their own sound-off (app check before any write, and the database refusal above). */
+/** Fixed copy for anyone (admin tier included, #170) backfilling their own sound-off (app check before any write, and the database refusal above). */
 export const SOUNDOFF_SELF_BACKFILL_REFUSED_MESSAGE = "You can't backfill your own sound-off. Ask another SA or an admin."

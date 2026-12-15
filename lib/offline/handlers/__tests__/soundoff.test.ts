@@ -84,6 +84,14 @@ describe('makeSoundoffHandler', () => {
     expect(await h(item(), {})).toEqual({ ok: false, transient: false, error: ONE_DAY_OFF_MESSAGE })
     expect(submit).toHaveBeenCalledTimes(1)
   })
+  // Catches: a queued Start that meets "first duty today would be erased" being auto-confirmed (it would delete a paid stint nobody saw) or retried forever instead of failing once with the fixed copy.
+  it('fails a queued Start permanently with the fixed copy when the server asks to replace the first duty, and never re-files it', async () => {
+    const error = 'You already ended duty today. Confirm to replace your first duty.'
+    const submit = vi.fn(async () => ({ error, replace_day: { end_id: 'e1', start_at: 's', end_at: 'e', hours: 8 } }))
+    const h = makeSoundoffHandler(submit)
+    expect(await h(item({ formId: 'guard-soundoff', payload: [['type', 'start']] }), {})).toEqual({ ok: false, transient: false, error })
+    expect(submit).toHaveBeenCalledTimes(1)
+  })
   it('treats { open_session } as a permanent conflict', async () => {
     const h = makeSoundoffHandler(vi.fn(async () => ({ open_session: { id: 'o' } })))
     expect((await h(item(), {})).ok).toBe(false)

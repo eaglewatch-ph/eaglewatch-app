@@ -33,6 +33,7 @@ import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { decideSoundoffDetachment, type SoundoffType } from '@/lib/soundoff/resolve-detachment'
 import { isMicroShiftEnd, minutesSinceStart } from '@/lib/soundoff/micro-shift'
+import { isUuid } from '@/lib/uuid'
 import {
   getOwnSiteDetachmentIds, isSoundoffPeriodClosedError, isSoundoffGuardChangeRefused, SOUNDOFF_GUARD_CHANGE_REFUSED_MESSAGE,
   isSoundoffFilingTimeRefused, isSoundoffSelfBackfillRefused, SOUNDOFF_SELF_BACKFILL_REFUSED_MESSAGE,
@@ -40,7 +41,7 @@ import {
 import { neighboursStillServed, detachmentNotServedOn, loadWriteIdentity } from '@/lib/soundoff/delete-passes'
 import {
   trashGuardSoundoffLocked, editGuardSoundoffLocked, editJudgement, retryOnConflict, readLiveRow, WRITE_ROW_COLUMNS, LOCKED_WRITE_BUSY,
-  LOCKED_WRITE_STALE_FORM, stillAsLoaded, type LiveRow, type LoadedValues,
+  LOCKED_WRITE_STALE_FORM, OWN_RECORD_LOCKED_MESSAGE, stillAsLoaded, type LiveRow, type LoadedValues,
 } from '@/lib/soundoff/locked-write'
 import { isAdminRole } from '@/lib/roles'
 import { activeRoles } from '@/lib/auth'
@@ -104,6 +105,10 @@ type SubmitResult = {
   // shows a confirm panel; resubmitting with `confirm_micro_shift=1` bypasses
   // this check once.
   micro_shift?: { id: string; submitted_at: string; minutes: number }
+  // #3554: the guard's own Start on a work date that already has their own End inside its 30-minute window (no report): the form shows the first duty
+  // and asks before it is erased; resubmitting with `confirm_replace_day=<end_id>` replaces it. `error` is always set too, so a queued replay (which has
+  // nobody to ask) falls through to a permanent fixed-copy failure and never confirms for the guard.
+  replace_day?: { end_id: string; start_at: string | null; end_at: string; hours: number | null }
 }
 
 // Duplicate detection. Two windows depending on type:
@@ -194,7 +199,8 @@ const reportRefusalMessage = (r: 'missing' | 'blank' | 'too_long') =>
   r === 'missing' ? REPORT_REASON_MISSING_MESSAGE : r === 'blank' ? REPORT_REASON_BLANK_MESSAGE : REPORT_REASON_TOO_LONG_MESSAGE
 // #3342: the own End window and the staff rules (edit_guard_soundoff_locked / trash_guard_soundoff_locked answer these; fixed copy, never the raw error)
 const END_LOCKED_MESSAGE = "This End of Duty can no longer be changed here. Ask your SA to correct it."
-const OWN_RECORD_LOCKED_MESSAGE = "You can't change your own End of Duty. Ask another SA or admin."
+const DAY_ALREADY_ENDED_MESSAGE = "You already ended duty today. Ask your SA or admin."
+const END_REPLACE_DAY_CONFIRM_MESSAGE = "You already ended duty today. Confirm to replace your first duty."
 const END_REPORT_LINKED_MESSAGE = "This End of Duty already has a report. Ask your SA to correct it."
 const END_STORE_REQUIRED_MESSAGE = "Choose a store for this End of Duty."
 const REASON_REQUIRED_MESSAGE = "Choose a reason for this correction."
@@ -232,6 +238,12 @@ const isEndReportMissingViolation = (e: unknown) => (e as { code?: string; messa
 const isEndReportFailedViolation = (e: unknown) => (e as { code?: string; message?: string } | null)?.code === 'EWR03' && (e as { message?: string }).message === 'end_report_failed'
 const isEndNotAfterStartViolation = (e: unknown) => (e as { code?: string; message?: string } | null)?.code === 'EWS03' && (e as { message?: string }).message === 'end_not_after_start'
 const isLaterStartByStaffViolation = (e: unknown) => (e as { code?: string; message?: string } | null)?.code === 'EWS03' && (e as { message?: string }).message === 'later_start_by_staff'
+/**
+ * SQLSTATE EWS04 (#3554, guard_soundoffs_replace_day): the guard's own Start on a work date that already has an End. message end_replace_day_confirm = the first stint is the guard's own End,
+ * inside its 30-minute window with no report (details = that End's id): the Start goes through only with the x-ew-replace-day header naming it; message day_already_ended = anything else (window passed, a report, staff-filed).
+ */
+const isEndReplaceDayViolation = (e: unknown) => (e as { code?: string; message?: string } | null)?.code === 'EWS04' && (e as { message?: string }).message === 'end_replace_day_confirm'
+const isDayAlreadyEndedViolation = (e: unknown) => (e as { code?: string; message?: string } | null)?.code === 'EWS04' && (e as { message?: string }).message === 'day_already_ended'
 /** The answer for an End with no open Start to close (the first checks, the re-check before a repeat and the database's own refusal all give this one sentence). */
 const NO_OPEN_START_MESSAGE = 'No open Start of Duty to close. File a Start of Duty first.'
 /**
@@ -329,6 +341,50 @@ async function openSessionResult(supabase: any, openStart: OpenStart): Promise<S
   }
 }
 
+/**
+ * #3554: the first stint a confirmed second Start would erase, for the confirm dialog: the guard's own End (by id, pinned to the guard) and the live Start it closes (the latest live Start
+ * before it with no End between, the rule of guard_soundoffs_replace_day). Read with the service role, pinned to the guard id. Fails closed: an id that is not a uuid, a failed read or an End that
+ * is no longer there answers fixed copy and no dialog (nothing is ever confirmed blind).
+ */
+async function replaceDayResult(guardId: string, endIdRaw: string | undefined | null): Promise<SubmitResult> {
+  const endId = (endIdRaw ?? '').trim().toLowerCase()
+  if (!isUuid(endId) || !hasAdminClient()) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+  const admin = createAdminClient()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: end, error: endErr } = await (admin as any)
+    .from('guard_soundoffs')
+    .select('id, submitted_at, hours_rendered')
+    .eq('id', endId)
+    .eq('guard_id', guardId)
+    .eq('type', 'end')
+    .is('deleted_at', null)
+    .maybeSingle()
+  if (endErr || !end) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: before, error: beforeErr } = await (admin as any)
+    .from('guard_soundoffs')
+    .select('type, submitted_at')
+    .eq('guard_id', guardId)
+    .in('type', ['start', 'end'])
+    .is('deleted_at', null)
+    .lt('submitted_at', end.submitted_at)
+    .order('submitted_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(1)
+  if (beforeErr) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+  const prev = ((before ?? []) as { type: string; submitted_at: string }[])[0]
+  const hours = end.hours_rendered === null || end.hours_rendered === undefined ? null : Number(end.hours_rendered)
+  return {
+    error: END_REPLACE_DAY_CONFIRM_MESSAGE,
+    replace_day: {
+      end_id: end.id as string,
+      start_at: prev?.type === 'start' ? prev.submitted_at : null,
+      end_at: end.submitted_at as string,
+      hours: hours !== null && Number.isFinite(hours) ? hours : null,
+    },
+  }
+}
+
 async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -419,6 +475,8 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // The Start the guard's End form was rendered against (a hidden field of the form, kept in the offline queue payload, so a replay carries the ORIGINAL id): an End is never saved onto another Start.
   // Absent (an older cached form) = judged against the open Start read here, as before.
   const expectedStartId = type === 'end' ? ((formData.get('expected_start_id') as string | null) ?? '').trim().toLowerCase() || null : null
+  const replaceDayRaw = type === 'start' ? ((formData.get('confirm_replace_day') as string | null) ?? '').trim().toLowerCase() : ''
+  const replaceDayEndId = isUuid(replaceDayRaw) ? replaceDayRaw : null
   if (type === 'start' || type === 'end') {
     const firstRead = await readOpenStart(supabase, guard.id)
     if (firstRead === OPEN_START_UNREADABLE) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
@@ -670,6 +728,8 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
       })
     // #3241: the End names the Start every check above judged it against; the database (guard_soundoffs_open_start_check, under the guard lock) refuses it when the open Start is no longer that one.
     if (type === 'end' && openStart) insertQuery = insertQuery.setHeader('x-ew-expected-start', expectedStartId ?? openStart.id)
+    // #3554: the guard confirmed erasing their first duty today; the database (guard_soundoffs_replace_day) accepts it only for that exact End. Only a uuid is sent: anything else is "not confirmed".
+    if (type === 'start' && replaceDayEndId) insertQuery = insertQuery.setHeader('x-ew-replace-day', replaceDayEndId)
     // R1-B1 / R1-B2 / R1-B3: the report travels WITH the End; guard_soundoffs_end_report re-judges the hours in the End's own transaction and files the report in the same statement
     // (an End that needs one and carries none is refused EWR03). base64 because an HTTP header is ASCII and a reason is not.
     if (type === 'end' && kind !== 'none' && prescribed !== null && reportReason?.trim()) {
@@ -706,6 +766,9 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
     if (isEndReportMissingViolation(insertErr)) return { error: REPORT_REASON_MISSING_MESSAGE }
     if (isEndReportFailedViolation(insertErr)) return { error: REPORT_NOT_FILED_MESSAGE }
     if (isEndNotAfterStartViolation(insertErr)) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+    // #3554: a second own Start on a work date that already has an End (guard_soundoffs_replace_day). Fixed copy, never the raw trigger text.
+    if (isDayAlreadyEndedViolation(insertErr)) return { error: DAY_ALREADY_ENDED_MESSAGE }
+    if (isEndReplaceDayViolation(insertErr)) return await replaceDayResult(guard.id, (insertErr as { details?: string }).details)
     if (isLaterStartByStaffViolation(insertErr)) return { error: LATER_START_BY_STAFF_MESSAGE }
     // The database's one-store judgment under the guard lock (#2573): the guard's own refusal sentence, never the raw trigger text.
     if (isOneStoreViolation(insertErr)) return { error: oneStoreDbMessage(insertErr, true) }
@@ -1502,14 +1565,12 @@ export async function createGuardSoundoffAsSA(input: {
     return { error: 'Invalid work date.' }
   }
   if (!isShift(input.shift)) return { error: SHIFT_ERROR }
-  // #3224 (owner D2): a non-admin may not backfill a sound-off on a record they own (an own filing takes the server's time; the database refuses it too).
+  // #3224 (owner D2) + #170: nobody, the admin tier included, may backfill a sound-off on a record they own (an own filing takes the server's time; the database refuses it too).
   // Before any write; an unreadable own set fails closed with the existing lookup copy.
-  if (!isAdmin) {
-    if (!hasAdminClient()) return { error: 'Service role not configured.' }
-    const own = await loadOwnEmployeeIds(createAdminClient(), user.id)
-    if (!own.ok) return { error: OWN_END_LOOKUP_ERROR }
-    if (own.ids.has(input.guardId)) return { error: SOUNDOFF_SELF_BACKFILL_REFUSED_MESSAGE }
-  }
+  if (!hasAdminClient()) return { error: 'Service role not configured.' }
+  const own = await loadOwnEmployeeIds(createAdminClient(), user.id)
+  if (!own.ok) return { error: OWN_END_LOOKUP_ERROR }
+  if (own.ids.has(input.guardId)) return { error: SOUNDOFF_SELF_BACKFILL_REFUSED_MESSAGE }
   // An SA / admin backfilling their OWN End stays inside the filing range (#2695); a colleague's End keeps 0-48.
   if (input.type === 'end' && !isSoundoffHoursInRange(input.hoursRendered as number)) {
     if (!hasAdminClient()) return { error: 'Service role not configured.' }

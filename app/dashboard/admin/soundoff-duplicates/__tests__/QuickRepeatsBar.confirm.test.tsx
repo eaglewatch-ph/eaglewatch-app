@@ -100,7 +100,7 @@ describe('QuickRepeatsBar bulk-delete confirmation', () => {
     openBar()
     fireEvent.click(await dialogBtn('Move to Trash'))
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Moved 1 to Trash. 1 skipped — they changed since this page loaded, or sit in a submitted payroll period.')
+      'Moved 1 to Trash. 1 skipped — they changed since this page loaded, sit in a submitted payroll period, or are on your own record.')
   })
 
   it('stays pending on a slow server: buttons disabled, no second call, page trigger shows Deleting…', async () => {

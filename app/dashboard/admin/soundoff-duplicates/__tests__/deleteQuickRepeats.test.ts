@@ -149,6 +149,13 @@ describe('resolveDuplicate', () => {
     expect((await resolveDuplicate({ source: 'guard', deleteId: A })).ok).toBe(false)
   })
 
+  // Catches: the duplicate tool deleting a guard's own End (no refusal copy) or showing a raw status (#170).
+  it('answers the own-record sentence when the database refuses an End on the signed-in person\'s own record, with no audit row', async () => {
+    rpc.mockResolvedValue({ data: 'own_record_locked', error: null })
+    expect(await resolveDuplicate({ source: 'guard', deleteId: A })).toEqual({ ok: false, error: "You can't change your own End of Duty. Ask another SA or admin." })
+    expect(audited).toEqual([])
+  })
+
   it('refuses a non-super-admin before calling the database', async () => {
     roles = ['admin']
     expect((await resolveDuplicate({ source: 'guard', deleteId: A })).ok).toBe(false)
@@ -190,6 +197,13 @@ describe('keepEarliestDeleteRest', () => {
     const res = await keepEarliestDeleteRest({ source: 'guard', keepId: A, deleteIds: [B] })
     expect(res.ok).toBe(false)
     expect(res).toMatchObject({ error: expect.stringMatching(/nothing was deleted/) })
+    expect(audited).toEqual([])
+  })
+
+  // Catches: "keep earliest" falling to the generic "try again" (a retry never helps) when the group holds the actor's own End (#170).
+  it('answers the own-record sentence and audits nothing when the group holds an End on the actor\'s own record', async () => {
+    rpc.mockResolvedValue({ data: { status: 'own_record_locked' }, error: null })
+    expect(await keepEarliestDeleteRest({ source: 'guard', keepId: A, deleteIds: [B] })).toEqual({ ok: false, error: "You can't change your own End of Duty. Ask another SA or admin." })
     expect(audited).toEqual([])
   })
 

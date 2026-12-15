@@ -581,6 +581,8 @@ select ok(not has_function_privilege('anon', 'public.caller_owns_employee(uuid)'
 select ok(has_function_privilege('authenticated', 'public.caller_owns_employee(uuid)', 'execute'), 'caller_owns_employee: EXECUTE for authenticated');
 select ok((select p.prosecdef and exists (select 1 from unnest(p.proconfig) c where c = 'search_path=""')
              from pg_proc p where p.oid = 'public.caller_owns_employee(uuid)'::regprocedure), 'caller_owns_employee: SECURITY DEFINER with search_path pinned to empty');
+-- #3554: e(2)'s own Start 753 and its fixture End 722 are a closed first stint today; a second own Start the same work date is refused unless replaced, so the first stint goes to Trash before probe 796
+update public.guard_soundoffs set deleted_at = now() where id in (pg_temp.so(722), pg_temp.so(753));
 set local role authenticated;
 
 -- ==== period-lock backstop (guard_soundoffs_period_backstop_trg): staff-filed Start / Day-off by the row's PHT date; staff-filed End by its work date (#2355 F3) ====

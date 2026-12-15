@@ -19,7 +19,7 @@ import { isStaffRoles } from '@/lib/soundoff/staff-write-access'
 import { loadWriteIdentity } from '@/lib/soundoff/delete-passes'
 import {
   trashGuardSoundoffLocked, runGuardTrashPass, restoreGuardSoundoffLocked, wasMovedByActor, emptySkippedBy, WRITE_ROW_COLUMNS,
-  LOCKED_WRITE_BUSY, BULK_TIME_BUDGET_MS, type LiveRow, type SkippedBy,
+  LOCKED_WRITE_BUSY, OWN_RECORD_LOCKED_MESSAGE, BULK_TIME_BUDGET_MS, type LiveRow, type SkippedBy,
 } from '@/lib/soundoff/locked-write'
 import { isDuplicateVisit } from '@/lib/supabase/idempotency'
 import { failedText } from '@/lib/ui/failure-text'
@@ -216,6 +216,8 @@ async function setDeleted(kind: Kind, ids: string[], restore: boolean): Promise<
       // `record` only revalidates for this kind, and always on a stop (a restore whose response was lost has left the lists stale).
       await record(restored, count > 0)
       if (out.kind === 'busy') return { ok: false, error: `${stoppedText()}${LOCKED_WRITE_BUSY}` }
+      // #170: an End (or the Start of one) on the actor's own record stays where it is, for every role; nothing is retried.
+      if (out.kind === 'own-record-locked') return { ok: false, error: `${stoppedText()}${OWN_RECORD_LOCKED_MESSAGE}` }
       if (out.kind === 'one-store') {
         // #2573: the database's one-store refusal; EWS01 = a clash (fixed sentence), the other two tokens = an unsafe-to-judge save (retry text)
         const clash = (out.error as { code?: string } | null)?.code === 'EWS01'

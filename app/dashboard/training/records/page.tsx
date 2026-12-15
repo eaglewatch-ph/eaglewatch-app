@@ -1,9 +1,16 @@
 import Link from 'next/link'
+import { Eye } from 'lucide-react'
 import { getGuardRecords, getGuardCertifications, getGuardCurriculumCertifications, getGuardEmploymentHistory, isAdminViewer } from '../loader'
 import { CertificateLink } from '@/components/training/CertificateLink'
 import { CompletionBadge } from '@/components/training/CompletionBadge'
 import { EmploymentHistoryList } from '@/components/experience/EmploymentHistoryList'
-import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
+import { PageHeading } from '@/components/ui/page-heading'
+import { StatusChip } from '@/components/ui/status-chip'
+import { EmptyState } from '@/components/ui/empty-state'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { TrainingReadError } from '@/lib/training/read-error'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 
 export const metadata = { title: 'Training Records' }
@@ -12,6 +19,14 @@ export const metadata = { title: 'Training Records' }
 function fmtDay(d: string | null): string {
   if (!d) return '—'
   return new Date(d).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', year: 'numeric', month: 'short', day: 'numeric' })
+}
+
+/** One section's read: its rows, or `failed` when only that read errored. Anything that is not a
+ *  TrainingReadError (a redirect, a bug) is rethrown so it keeps its normal handling. */
+function settled<T>(r: PromiseSettledResult<T>): { ok: true; value: T } | { ok: false } {
+  if (r.status === 'fulfilled') return { ok: true, value: r.value }
+  if (r.reason instanceof TrainingReadError) return { ok: false }
+  throw r.reason
 }
 
 export default async function RecordsPage({
@@ -25,28 +40,39 @@ export default async function RecordsPage({
   const isAdmin = await isAdminViewer()
   const preview = Boolean(as) && isAdmin
   const target = preview ? as : undefined
-  const [rows, certs, curricula, employment] = await Promise.all([
+  const [rowsRes, certsRes, curriculaRes, employmentRes] = await Promise.allSettled([
     getGuardRecords(target),
     getGuardCertifications(target),
     getGuardCurriculumCertifications(target),
     getGuardEmploymentHistory(target),
   ])
+  const rows = settled(rowsRes)
+  const certs = settled(certsRes)
+  const curricula = settled(curriculaRes)
+  // Service history is not a training read: it keeps today's behaviour (a rejection surfaces).
+  if (employmentRes.status === 'rejected') throw employmentRes.reason
+  const employment = employmentRes.value
   const previewAs = preview ? as : undefined
   const homeHref = preview ? `/dashboard/training?as=${as}` : '/dashboard/training'
   return (
     <div className="space-y-4">
       {preview && (
-        <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
-          <span aria-hidden="true">👁</span>
+        <div className="flex items-center gap-2 rounded-xl border border-warning-border bg-warning-surface px-4 py-2.5 text-sm text-warning-fg">
+          <Eye className="size-4 shrink-0" aria-hidden="true" />
           <span><span className="font-semibold">Preview — read only.</span> Viewing this guard&apos;s records.</span>
         </div>
       )}
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-slate-900">My Records</h1>
-        <Link href={homeHref} className={`inline-flex items-center text-sm font-medium text-indigo-600 hover:underline ${TAP_ALWAYS}`}>← Home</Link>
-      </div>
+      <PageHeading
+        title="My records"
+        secondary={
+          <Button asChild variant="outline" className={TAP_MD}>
+            {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
+            <Link href={homeHref}>Back to training</Link>
+          </Button>
+        }
+      />
       {employment && employment.history.employments.length > 0 && (
-        <section className="rounded-xl border bg-white p-4">
+        <section className="rounded-xl border bg-card p-4">
           <EmploymentHistoryList
             history={employment.history}
             today={employment.today}
@@ -54,15 +80,17 @@ export default async function RecordsPage({
           />
         </section>
       )}
-      {curricula.length > 0 && (
+      {!curricula.ok ? (
+        <LoadFailedAlert what={isAdmin ? 'the curriculum certificates' : 'your completed tracks'} />
+      ) : curricula.value.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-sm font-semibold text-slate-700">{isAdmin ? 'Curriculum certificates' : 'Completed tracks'}</h2>
+          <h2 className="text-sm font-semibold text-foreground">{isAdmin ? 'Curriculum certificates' : 'Completed tracks'}</h2>
           <ul className="space-y-2">
-            {curricula.map((cu) => (
-              <li key={cu.curriculumId} className="flex items-center justify-between gap-3 rounded-xl border bg-white p-4">
+            {curricula.value.map((cu) => (
+              <li key={cu.curriculumId} className="flex items-center justify-between gap-3 rounded-xl border bg-card p-4">
                 <div className="min-w-0">
-                  <p className="font-medium text-slate-900 truncate">{cu.name}</p>
-                  <p className="text-xs text-slate-500">Completed {fmtDay(cu.completedAt)}</p>
+                  <p className="break-words font-medium text-foreground">{cu.name}</p>
+                  <p className="text-xs text-muted-foreground">Completed {fmtDay(cu.completedAt)}</p>
                 </div>
                 {isAdmin ? (
                   <CertificateLink
@@ -80,29 +108,27 @@ export default async function RecordsPage({
           </ul>
         </section>
       )}
-      {certs.length > 0 && (
+      {!certs.ok ? (
+        <LoadFailedAlert what={isAdmin ? 'the module certifications' : 'your completed modules'} />
+      ) : certs.value.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-sm font-semibold text-slate-700">{isAdmin ? 'Module certifications' : 'Completed modules'}</h2>
+          <h2 className="text-sm font-semibold text-foreground">{isAdmin ? 'Module certifications' : 'Completed modules'}</h2>
           <ul className="space-y-2">
-            {certs.map((c) => (
-              <li key={`${c.moduleId}-${c.cycle}`} className="rounded-xl border bg-white p-4">
-                <div className="flex items-center justify-between gap-3">
+            {certs.value.map((c) => (
+              <li key={`${c.moduleId}-${c.cycle}`} className="rounded-xl border bg-card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="font-medium text-slate-900 truncate">{c.moduleTitle}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="break-words font-medium text-foreground">{c.moduleTitle}</p>
+                    <p className="text-xs text-muted-foreground">
                       {c.source === 'initial' ? 'Initial completion' : c.source === 'recert' ? 'Re-certification' : 'Retake'}
                       {c.cycle > 1 ? ` · cycle ${c.cycle}` : ''}
                       {c.dueAt ? ` · next due ${fmtDay(c.dueAt)}` : ''}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {c.recertState === 'due_soon' && (
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">Due soon</span>
-                    )}
-                    {c.recertState === 'overdue' && (
-                      <span className="rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-700">Refresher due</span>
-                    )}
-                    <span className="text-xs tabular-nums text-slate-500">{fmtDay(c.completedAt)}</span>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {c.recertState === 'due_soon' && <StatusChip tone="warning" icon="attention">Due soon</StatusChip>}
+                    {c.recertState === 'overdue' && <StatusChip tone="danger">Refresher due</StatusChip>}
+                    <span className="text-xs tabular-nums text-muted-foreground">{fmtDay(c.completedAt)}</span>
                     {c.completedAt && c.cycle > 0 && !c.superseded && (
                       isAdmin
                         ? <CertificateLink scope="module" id={c.moduleId} previewAs={previewAs} subjectName={c.moduleTitle} />
@@ -113,39 +139,43 @@ export default async function RecordsPage({
               </li>
             ))}
           </ul>
-          <h2 className="pt-2 text-sm font-semibold text-slate-700">Activity</h2>
         </section>
       )}
-      {rows.length === 0
-        ? <p className="text-sm text-slate-500">No training activity yet.</p>
-        : (
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold text-foreground">Activity</h2>
+        {!rows.ok ? (
+          <LoadFailedAlert what="your training activity" />
+        ) : rows.value.length === 0 ? (
+          <EmptyState kind="nothing-yet" message="No training activity yet." />
+        ) : (
           <ul className="space-y-2">
-            {rows.map((r, i) => (
-              <li key={`${r.kind}-${r.lessonId}-${i}`} className="rounded-xl border bg-white p-4">
-                <div className="flex items-center justify-between gap-3">
+            {rows.value.map((r, i) => (
+              <li key={`${r.kind}-${r.lessonId}-${i}`} className="rounded-xl border bg-card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="font-medium text-slate-900 truncate">{r.lessonTitle}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="break-words font-medium text-foreground">{r.lessonTitle}</p>
+                    <p className="text-xs text-muted-foreground">
                       {r.moduleTitle}
                       {r.kind === 'acknowledgement' && ' · acknowledged'}
                       {r.kind === 'lesson' && ' · completed'}
-                      {r.kind === 'exam' && ` · exam ${r.passed ? 'passed' : 'failed'} · ${r.scorePct ?? '—'}%`}
-                      {r.signatureText ? ` · signed "${r.signatureText}"` : ''}
+                      {r.kind === 'exam' && ` · exam ${r.passed ? 'passed' : 'not passed'} · ${r.scorePct ?? '—'}%`}
                     </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {r.kind === 'exam' && (
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${r.passed ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                        {r.passed ? 'Pass' : 'Fail'}
-                      </span>
+                    {r.signatureText && (
+                      <p className="break-words text-xs text-muted-foreground">Signed: {r.signatureText}</p>
                     )}
-                    <span className="text-xs tabular-nums text-slate-500"><PhtDateTime value={r.at} preset="medium" /></span>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {r.kind === 'exam' && (
+                      <StatusChip tone={r.passed ? 'success' : 'neutral'}>{r.passed ? 'Pass' : 'Not passed'}</StatusChip>
+                    )}
+                    <span className="text-xs tabular-nums text-muted-foreground"><PhtDateTime value={r.at} preset="medium" /></span>
                   </div>
                 </div>
               </li>
             ))}
           </ul>
         )}
+      </section>
     </div>
   )
 }

@@ -413,6 +413,10 @@ select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::
 -- catches (#244 R2-B1): the old 2-argument form left callable beside the version-checked one (a clear with no version check)
 select is((select to_regprocedure('public.gm_clear_untrusted_movement(uuid, text)') is null), true, 'F7 the 2-argument gm_clear_untrusted_movement no longer exists');
 select is((select has_function_privilege('anon', 'public.gm_clear_untrusted_movement(uuid, text, timestamptz)', 'execute') or has_function_privilege('service_role', 'public.gm_clear_untrusted_movement(uuid, text, timestamptz)', 'execute')), false, 'F8 anon and service_role have no EXECUTE on the version-checked clear');
+-- F9 (#244 CI fix): the service role may read the hold list (the embed probe), never write it; anon still has nothing.
+select is(has_table_privilege('service_role', 'public.gm_untrusted_movements', 'select'), true, 'F9a service_role can SELECT gm_untrusted_movements');
+select is((has_table_privilege('service_role', 'public.gm_untrusted_movements', 'insert') or has_table_privilege('service_role', 'public.gm_untrusted_movements', 'update') or has_table_privilege('service_role', 'public.gm_untrusted_movements', 'delete')), false, 'F9b service_role cannot INSERT, UPDATE or DELETE gm_untrusted_movements');
+select is(has_table_privilege('anon', 'public.gm_untrusted_movements', 'select'), false, 'F9c anon cannot SELECT gm_untrusted_movements');
 
 select * from finish();
 rollback;

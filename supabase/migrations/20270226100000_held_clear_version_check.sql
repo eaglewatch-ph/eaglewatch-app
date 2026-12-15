@@ -38,3 +38,8 @@ $fn$;
 COMMENT ON FUNCTION public.gm_clear_untrusted_movement(uuid, text, timestamptz) IS 'Super admin clears a movement from the untrusted list with a note (stamped with the caller), only if the movement is still at the version reviewed (p_expected_updated_at, compared under a row lock). {"status":"cleared"}, "not_listed" (never listed, or already cleared) or "changed" (the movement was edited since, or is gone: nothing cleared). #2900 PR 1, version check #244.';
 REVOKE ALL ON FUNCTION public.gm_clear_untrusted_movement(uuid, text, timestamptz) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.gm_clear_untrusted_movement(uuid, text, timestamptz) TO authenticated;
+
+-- The service role may READ the hold list (owner decision 2026-12-16, #244): CI's embed probe checks every literal select in the app with the
+-- service-role key, and the new Held movements page selects this table. Reading holds gives the service role nothing it cannot already see
+-- (it reads every movement table); writes stay revoked, so only gm_clear_untrusted_movement and the cutover scan change holds.
+GRANT SELECT ON public.gm_untrusted_movements TO service_role;

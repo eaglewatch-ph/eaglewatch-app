@@ -113,3 +113,4 @@ full record.
 - 2026-12-14 · #174 · Supervisor Profile tab: a read that couldn't load says so and hides Save; shared look (EWDS E10) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1447 runs (465 high)
 - 2026-12-14 · #172 · Accessibility Flags tab: Old site differences list (contact, civil status, address) with a cleaner layout · risk high · rounds 3 · arbiter 3 (opus 1) · awaiting-owner-merge · Codex 7d: 1443 runs (462 high)
 - 2026-12-14 · #174 · Supervisor Profile tab: a read that couldn't load says so and hides Save; shared look (EWDS E10) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged · Codex 7d: 1445 runs (465 high)
+- 2026-12-15 · #177 · McDonald's DTR: store shift times beside the name, and a Store & compliance section on a clicked day · risk high · rounds 4 · arbiter 4 (opus 3) · blocked · Codex 7d: 1274 runs (417 high)

@@ -90,9 +90,12 @@ export default function BulkChase201Pdf({ data }: { data: BulkChase201PdfData })
       expiredDocs: t.expiredDocs + d.counts.expiredDocs,
       expiringDocs: t.expiringDocs + d.counts.expiringDocs,
       missingDocs: t.missingDocs + d.counts.missingDocs,
+      expiredGuards: t.expiredGuards + d.counts.expiredGuards,
+      missingGuards: t.missingGuards + d.counts.missingGuards,
+      expiringGuards: t.expiringGuards + d.counts.expiringGuards,
       guards: t.guards + d.counts.guards,
     }),
-    { expiredDocs: 0, expiringDocs: 0, missingDocs: 0, guards: 0 },
+    { expiredDocs: 0, expiringDocs: 0, missingDocs: 0, expiredGuards: 0, missingGuards: 0, expiringGuards: 0, guards: 0 },
   )
   // Totals above are computed over ALL detachments on purpose: the cover's
   // headline figure describes the whole estate, not the printed subset, so a
@@ -128,10 +131,10 @@ export default function BulkChase201Pdf({ data }: { data: BulkChase201PdfData })
         <View style={bulkStyles.idxHead} fixed>
           <Text style={[bulkStyles.idxRank, bulkStyles.idxTh]}>#</Text>
           <Text style={[bulkStyles.idxName, bulkStyles.idxTh]}>Detachment</Text>
-          <Text style={[bulkStyles.idxNum, bulkStyles.idxTh]}>Expired</Text>
-          <Text style={[bulkStyles.idxNum, bulkStyles.idxTh]}>Not filed</Text>
-          <Text style={[bulkStyles.idxNum, bulkStyles.idxTh]}>Due ≤30d</Text>
-          <Text style={[bulkStyles.idxNum, bulkStyles.idxTh]}>Guards</Text>
+          <Text style={[bulkStyles.idxNum, bulkStyles.idxTh]}>Gds expired</Text>
+          <Text style={[bulkStyles.idxNum, bulkStyles.idxTh]}>Gds not filed</Text>
+          <Text style={[bulkStyles.idxNum, bulkStyles.idxTh]}>Gds due ≤30d</Text>
+          <Text style={[bulkStyles.idxNum, bulkStyles.idxTh]}>Guards to see</Text>
         </View>
         {data.detachments.map((d, i) => {
           const hasPage = d.counts.guards >= data.minGuards
@@ -141,9 +144,9 @@ export default function BulkChase201Pdf({ data }: { data: BulkChase201PdfData })
               <Text style={[bulkStyles.idxName, hasPage ? {} : bulkStyles.idxNameMuted]}>
                 {d.detachmentName}{hasPage ? '' : ' — no page in this pack'}
               </Text>
-              <Text style={[bulkStyles.idxNum, { color: COLORS.red, fontWeight: 'bold' }]}>{d.counts.expiredDocs}</Text>
-              <Text style={[bulkStyles.idxNum, { color: COLORS.red }]}>{d.counts.missingDocs}</Text>
-              <Text style={[bulkStyles.idxNum, { color: COLORS.amber }]}>{d.counts.expiringDocs}</Text>
+              <Text style={[bulkStyles.idxNum, { color: COLORS.red, fontWeight: 'bold' }]}>{d.counts.expiredGuards}</Text>
+              <Text style={[bulkStyles.idxNum, { color: COLORS.red }]}>{d.counts.missingGuards}</Text>
+              <Text style={[bulkStyles.idxNum, { color: COLORS.amber }]}>{d.counts.expiringGuards}</Text>
               <Text style={bulkStyles.idxNum}>{d.counts.guards}</Text>
             </View>
           )

@@ -18,8 +18,7 @@ vi.mock('@/lib/admin-rbac/access', async () => {
   const actual = await vi.importActual<typeof import('@/lib/admin-rbac/access')>('@/lib/admin-rbac/access')
   return { ...actual, getAdminAccess: async () => h.access }
 })
-vi.mock('@/lib/auth', () => ({ requireSaOrAdminPage: async () => {}, getAuthUser: async () => ({ id: 'u1' }) }))
-vi.mock('@/lib/store-shifts/dashboard-viewer', () => ({ resolveDashboardViewer: async () => h.viewer }))
+vi.mock('@/lib/auth', () => ({ requireSaOrAdminPage: async () => ({ userId: 'u1', isSa: h.viewer.isSa, isAdmin: h.viewer.isAdminViewer }) }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
 vi.mock('next/navigation', () => ({ redirect: (to: string) => { throw new Error(`redirect:${to}`) } }))
 vi.mock('@/lib/sa-territories/load', () => ({

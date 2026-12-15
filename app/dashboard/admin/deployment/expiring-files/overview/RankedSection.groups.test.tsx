@@ -71,9 +71,9 @@ describe('RankedSection chain stores grouped by SA', () => {
     const g = groupButton(/McDonalds · Xena/)
     expect(g).toHaveAttribute('aria-expanded', 'false')
     expect(table().queryByText('Mcd Aklan')).toBeNull()
-    // The group's cells are the stores' sum / max: 12 expired, 5 guards, worst 70d.
+    // The group's cells are the stores' sum / max: 5 guards with expired (3 + 2), expiring guards a dash (this RPC has none), worst 70d.
     const cells = within(g.closest('tr') as HTMLElement).getAllByRole('cell').map((c) => c.textContent)
-    expect(cells.slice(3, 6)).toEqual(['12', '5', '70d'])
+    expect(cells.slice(3, 6)).toEqual(['5', '—', '70d'])
   })
 
   it('the group button expands and collapses its stores (indented, each with View and its own Download)', async () => {
@@ -230,7 +230,8 @@ describe('RankedSection chain stores grouped by SA', () => {
     renderIt()
     const foot = table().getAllByRole('row').at(-1)!
     expect(foot).toHaveTextContent('all 5 detachments')
-    expect(within(foot).getAllByRole('cell')[0]).toHaveTextContent('35')
+    // 8 + 3 + 2 + 2 + 1 guards (per detachment: the group does not double count its stores).
+    expect(within(foot).getAllByRole('cell')[0]).toHaveTextContent('16')
   })
 
   it('the CSV stays one row per detachment, stores of a group together', () => {
@@ -294,7 +295,7 @@ describe('RankedSection groups under a document selection', () => {
     expect(bodyNames()).toEqual(['McDonalds · Xena1 store', 'Quiet Site'])
     expect(screen.getByText('3 detachments with no expired Drug test hidden')).toBeInTheDocument()
     const cells = within(groupButton(/McDonalds · Xena/).closest('tr') as HTMLElement).getAllByRole('cell').map((c) => c.textContent)
-    expect(cells[3]).toBe('3')
+    expect(cells[3]).toBe('1')   // one guard holds the drug tests (guard sets), not the 3 documents
   })
 
   it('NBI / Police / Barangay: exact group cells from the stores\' own exact cells (guard sets), and a dash when one store cannot say', () => {
@@ -305,13 +306,11 @@ describe('RankedSection groups under a document selection', () => {
     renderIt({ rows })
     fireEvent.click(screen.getByRole('button', { name: 'NBI, Police, Barangay' }))
     const g = within(groupButton(/McDonalds · Xena/).closest('tr') as HTMLElement).getAllByRole('cell').map((c) => c.textContent)
-    // expired 5 + 2 = 7; guards / worst are dashes because Mcd Bataan's cell is one.
-    expect(g[3]).toBe('7')
-    expect(g[4]).toBe('—')
-    expect(g[5]).toBe('—')
+    // guards / expiring / worst are all dashes because Mcd Bataan's cell is one.
+    expect(g.slice(3, 6)).toEqual(['—', '—', '—'])
     // ...but the group with only exact stores IS exact: Planet Sports (single store, no selection columns, all docs selected) is 2 / 5d.
     const ps = within(groupButton(/Planet Sports · Yan/).closest('tr') as HTMLElement).getAllByRole('cell').map((c) => c.textContent)
-    expect(ps.slice(3, 6)).toEqual(['2', '2', '5d'])
+    expect(ps.slice(3, 6)).toEqual(['2', '—', '5d'])   // expiring guards: this RPC row has no expiring sets
   })
 
   it('vs target: the sum of the stores\' targets only when EVERY store has one', () => {

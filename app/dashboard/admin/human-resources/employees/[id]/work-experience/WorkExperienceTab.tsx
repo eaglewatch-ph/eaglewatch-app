@@ -38,7 +38,11 @@ export default async function WorkExperienceTab({
       context={
         <section>
           <h3 className="text-sm font-medium text-foreground mb-1">Employment episodes (internal)</h3>
-          <EmploymentHistoryTimeline episodes={episodes} currentEmployeeId={currentEmployeeId} />
+          {episodes === null ? (
+            <LoadFailedAlert what="the employment history" />
+          ) : (
+            <EmploymentHistoryTimeline episodes={episodes} currentEmployeeId={currentEmployeeId} />
+          )}
         </section>
       }
     >

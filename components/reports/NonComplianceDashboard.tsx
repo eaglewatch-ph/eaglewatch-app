@@ -102,6 +102,8 @@ interface Props {
   /** The `q` search param the server applied. */
   search: string
   dutyWarnings: DutyStreakWarning[]
+  /** Stores with no saved shift times that have Starts in the period (Late start is not checked there); null / 0 = no note. */
+  lateStartUncheckedStores?: number | null
   saOptions: { id: string; name: string }[]
   detachments: { id: string; name: string }[]
   isAdmin: boolean
@@ -157,6 +159,7 @@ export default function NonComplianceDashboard({
   allStart,
   search,
   dutyWarnings,
+  lateStartUncheckedStores = null,
   saOptions,
   detachments,
   isAdmin,
@@ -397,6 +400,16 @@ export default function NonComplianceDashboard({
         writableDetachmentIds={writableDetachmentIds}
         emptyText={emptyTextFor(loadError, 'No guards approaching the 7th-day threshold.')}
       />
+
+      {lateStartUncheckedStores != null && lateStartUncheckedStores > 0 && (
+        <p data-testid="late-start-unchecked-note" className="text-sm text-muted-foreground">
+          Late start isn&apos;t checked at {lateStartUncheckedStores} {lateStartUncheckedStores === 1 ? 'store' : 'stores'} with no saved shift times.{' '}
+          <Link href={`/dashboard/reports/securityassistant/${clientKind}/soundoff`} className={`${TAP_MD} inline-flex items-center text-link hover:underline`}>
+            Save them on the Sound-off tab
+          </Link>
+          , or ask an admin to.
+        </p>
+      )}
 
       <DeviationSection
         title="Attendance deviations"

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { dialog, dialogBtn, deferred } from '@/__tests__/helpers/confirm-dialog'
 
 vi.mock('next/navigation', () => ({
@@ -9,7 +9,7 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('next/link', () => ({ default: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
-const safeRefresh = vi.hoisted(() => vi.fn(async (_opts?: { startTransition?: (cb: () => unknown) => void }) => {}))
+const safeRefresh = vi.hoisted(() => vi.fn(async (_opts?: { startTransition?: (cb: () => unknown) => void }): Promise<string | void> => {}))
 vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => safeRefresh, noteServerReached: () => false }))
 vi.mock('../../actions', () => ({
   setNoticeDelivery: vi.fn(async () => ({ ok: true })), uploadNoticeProof: vi.fn(), getNoticeProofUrl: vi.fn(), cancelNoticeRemail: vi.fn(async () => ({ ok: true })),
@@ -25,6 +25,7 @@ Element.prototype.scrollIntoView ??= vi.fn()
 
 import ResolvedNoticesClient, { type ResolvedRow, type ResolvedNoticeItem } from '../ResolvedNoticesClient'
 import { setNoticeDelivery, cancelNoticeRemail } from '../../actions'
+import { getSignedLetterUrl } from '../../batch/actions'
 
 const notice = (id: string, over: Partial<ResolvedNoticeItem> = {}): ResolvedNoticeItem => ({
   id, sequence: 1, dateSent: '2026-09-01', deliveryStatus: 'mailed', returnedReason: null, returnedResolution: null, proofPath: null, pdfPath: 'letter.pdf', ...over,
@@ -35,12 +36,15 @@ const row = (n: number, over: Partial<ResolvedRow> = {}): ResolvedRow => ({
   noticeItems: [notice(`n${n}`)], linkedIas: null, ...over,
 })
 
-const renderList = (rows: ResolvedRow[], props: Partial<React.ComponentProps<typeof ResolvedNoticesClient>> = {}) =>
-  render(
-    <ResolvedNoticesClient
-      rows={rows} total={rows.length} page={1} pageSize={50} pageSizeOptions={[25, 50, 100]} initialQ="" initialOutcome="" exportPath="/x" canEdit {...props}
-    />,
-  )
+// Lets the awaited save/probe chain finish and React commit it inside act(), so a 'stays locked' check runs after the state has settled, not after a wall-clock guess.
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+
+const listEl = (rows: ResolvedRow[], props: Partial<React.ComponentProps<typeof ResolvedNoticesClient>> = {}) => (
+  <ResolvedNoticesClient
+    rows={rows} total={rows.length} page={1} pageSize={50} pageSizeOptions={[25, 50, 100]} initialQ="" initialOutcome="" exportPath="/x" canEdit {...props}
+  />
+)
+const renderList = (rows: ResolvedRow[], props: Partial<React.ComponentProps<typeof ResolvedNoticesClient>> = {}) => render(listEl(rows, props))
 // ResponsiveTable renders the phone cards AND the table (CSS shows one), so every row control exists twice: query the table's copy.
 const table = () => within(screen.getByRole('table'))
 
@@ -157,6 +161,73 @@ describe('ResolvedNoticesClient main button', () => {
     probe.resolve()
     landed.resolve()
     await waitFor(() => expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeEnabled())
+  })
+
+  it('a saved Mark returned whose re-read finds the server unreachable keeps the stale row locked until fresh rows arrive', async () => {
+    // Catches: the transition ending on 'unreachable' and the stale "Mark delivered" becoming clickable again, so it could overwrite the saved return.
+    safeRefresh.mockImplementationOnce(async () => 'unreachable')
+    const view = renderList([row(1)])
+    fireEvent.click(table().getByText('Mark returned…'))
+    const open = screen.getByRole('dialog')
+    fireEvent.change(within(open).getByRole('textbox'), { target: { value: 'Unknown addressee' } })
+    fireEvent.click(within(open).getByRole('button', { name: /^Mark returned/ }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
+    await settle()
+    expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
+    view.rerender(listEl([row(1)])) // the refreshed rows land
+    await waitFor(() => expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeEnabled())
+  })
+
+  it('a saved Mark returned whose probe is cancelled by another instance is re-run once, and its unreachable result keeps the stale row locked', async () => {
+    // Catches: a 'cancelled' result (another instance reached the server meanwhile) ending the row transition with the stale "Mark delivered" clickable and nothing armed to refresh.
+    safeRefresh.mockImplementationOnce(async () => 'cancelled').mockImplementationOnce(async () => 'unreachable')
+    renderList([row(1)])
+    fireEvent.click(table().getByText('Mark returned…'))
+    const open = screen.getByRole('dialog')
+    fireEvent.change(within(open).getByRole('textbox'), { target: { value: 'Unknown addressee' } })
+    fireEvent.click(within(open).getByRole('button', { name: /^Mark returned/ }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(2))
+    await settle()
+    expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
+  })
+
+  it('two cancelled probes in a row still keep the stale row locked', async () => {
+    // Catches: a second 'cancelled' (nothing refreshed, no retry armed) ending the transition with the stale "Mark delivered" clickable.
+    safeRefresh.mockImplementationOnce(async () => 'cancelled').mockImplementationOnce(async () => 'cancelled')
+    renderList([row(1)])
+    fireEvent.click(table().getByText('Mark returned…'))
+    const open = screen.getByRole('dialog')
+    fireEvent.change(within(open).getByRole('textbox'), { target: { value: 'Unknown addressee' } })
+    fireEvent.click(within(open).getByRole('button', { name: /^Mark returned/ }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(2))
+    await settle()
+    expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
+  })
+
+  it('a failed letter lookup followed by an unreachable re-read does not lock the row actions (it wrote nothing)', async () => {
+    // Catches: a read-only "View letter" rejection disabling every row action behind a banner, though no row on screen can be stale.
+    vi.mocked(getSignedLetterUrl).mockRejectedValueOnce(new Error('network down'))
+    safeRefresh.mockImplementationOnce(async () => 'unreachable')
+    renderList([row(1, { noticeItems: [notice('n1', { deliveryStatus: 'delivered' })] })])
+    fireEvent.click(table().getByRole('button', { name: 'View letter for Guard 01' }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
+    await settle()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(table().getByRole('button', { name: 'View letter for Guard 01' })).toBeEnabled()
+  })
+
+  it('a rejected row action whose recovery re-read finds the server unreachable keeps the stale row locked, with a visible Retry', async () => {
+    // Catches: the response lost after the server committed, the recovery probe unreachable, and the stale row's old action clickable again with nothing on screen saying why.
+    vi.mocked(setNoticeDelivery).mockRejectedValueOnce(new Error('network down'))
+    safeRefresh.mockImplementationOnce(async () => 'unreachable')
+    renderList([row(1)])
+    fireEvent.click(table().getByRole('button', { name: 'Mark delivered… for Guard 01' }))
+    fireEvent.click(await dialogBtn('Mark delivered'))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
+    await settle()
+    expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(2))
   })
 
   it('the ladder moves on: a delivered letter on a permanent case with no discipline case offers "File discipline case…", else "View letter"', () => {

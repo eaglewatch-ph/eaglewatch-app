@@ -30,6 +30,8 @@ interface SoundoffResult {
   duplicate?: unknown
   open_session?: unknown
   micro_shift?: unknown
+  // guard-soundoff only (#3554): a second own Start that would erase the first duty today. Never confirmed on replay (it deletes a paid stint): it carries a fixed `error`, so it fails permanently through failureResult.
+  replace_day?: unknown
   // sa-soundoff only: Day-Off blocked because a duty is still open (mirrors
   // guard-side #578, which returns a plain { error } instead).
   day_off_open_duty?: unknown

@@ -22,6 +22,7 @@ import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { useCellSoundoffs } from './useCellSoundoffs'
 import PhotoThumb from '@/components/PhotoThumb'
 import ReusedPhotoBadge from './ReusedPhotoBadge'
+import CellComplianceSection from './CellComplianceSection'
 
 // The summary shape lives in lib/dmc/cell-types.ts (shared with the server loader
 // lib/dmc/soundoff-summary.ts); re-exported so existing imports keep compiling.
@@ -196,6 +197,7 @@ export default function SoundoffCellCard({
   hideDtrFooter = false,
   initialTab,
   viewer,
+  showCompliance = false,
 }: {
   target: Target
   revalidatePath: string
@@ -211,6 +213,8 @@ export default function SoundoffCellCard({
   // who reaches the modal can mutate" since the underlying server actions
   // re-check permissions anyway. The DMC pivot caller passes a real value.
   viewer?: ViewerContext
+  // McDonald's DTR page only: a lazy "Store & compliance" section under the details (id-mode targets, which carry a surface).
+  showCompliance?: boolean
 }) {
   // Which sides exist: known from the ids / summaries alone, so the tabs and the Pending labels
   // render before (and without) the details.
@@ -252,6 +256,8 @@ export default function SoundoffCellCard({
   const tabNeedsDetails = !detailsLoaded && (dayOffMode ? has.dayOff : has[activeTab])
 
   const [editing, setEditing] = useState(false)
+  // Bumped when an edit keeps the card open: remounts the compliance section so its shift highlight / late flag re-read the saved shift.
+  const [complianceKey, setComplianceKey] = useState(0)
   const [creating, setCreating] = useState(false)
   const [hours, setHours] = useState<string>('')
   const [shift, setShift] = useState<'DS' | 'NS'>('DS')
@@ -447,7 +453,7 @@ export default function SoundoffCellCard({
       else if (res.warning) {
         setEditing(false); setWarning(res.warning); setDirty(true)
         // The card stays open: reload so it shows the saved values, not the pre-edit ones.
-        if (idTarget) remote.reload()
+        if (idTarget) { remote.reload(); setComplianceKey((n) => n + 1) }
       }
       else { setEditing(false); onClose(true) }
     })
@@ -589,6 +595,10 @@ export default function SoundoffCellCard({
             </>
           )}
         </div>
+
+        {showCompliance && idTarget && (
+          <CellComplianceSection key={complianceKey} surface={idTarget.surface} detachmentId={idTarget.detachmentId} guardId={idTarget.guardId} date={idTarget.workDate} />
+        )}
 
         {/* Footer — DTR-cell-level actions (writes to dtr_entries, not soundoff).
             Hidden on the Sound-off surface where there's no backing dtr cell. */}

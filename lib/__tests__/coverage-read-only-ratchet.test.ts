@@ -12,7 +12,7 @@ const ALLOWED = new Set([
   'lib/uir/read-access.ts',
   'lib/dtr/dmc-scope.ts',
   'lib/dmc/dar-coverage-narrow.ts',
-  'lib/dmc/soundoff-summary-action.ts',
+  'lib/dmc/cell-scope.ts', // the gate behind the DTR cell actions (moved out of soundoff-summary-action.ts)
   'app/api/uir/[id]/pdf/route.tsx',
   'app/dashboard/reports/securityassistant/uir/[id]/page.tsx',
   'app/dashboard/reports/securityassistant/uir/_section/QueueSection.tsx',

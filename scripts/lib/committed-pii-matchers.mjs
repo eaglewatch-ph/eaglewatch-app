@@ -31,6 +31,13 @@
 //     Boundaries are asserted so a UUID, a hex run, a date, a version string or a longer digit
 //     run is not a hit (see SHAPE_DECOYS in the tests: every decoy is a table row).
 //
+//       name       "Surname, Given [M.]" written in a COMMENT (never a string, template or fixture, which
+//                  deliberately pair invented names with guard codes) on the same line as a guard code
+//                  (a standalone 3-6 digit number that is not a year, or "guard code" followed by a
+//                  code). The names of the demo world (scripts/guides/guide-world.mjs) and the
+//                  placeholders in NAME_PLACEHOLDERS are excused; a common sentence word in either
+//                  slot ("Otherwise, Guard 1234") is not a name (NAME_STOPWORDS).
+//
 //   Three ways a Rule P shape is excused — nothing else is:
 //     (a) OBVIOUSLY SYNTHETIC, defined narrowly (isSyntheticPhone / isSyntheticId): a phone whose
 //         national number starts 900 (0900 / +63900 is not an allocated mobile prefix — the repo's
@@ -61,7 +68,7 @@
 //
 // WHAT IT CANNOT SEE: a number written with other separators (or brackets anywhere but round the
 // first group) or spelled out; a name (there is no
-// pattern for a name — that needs the real-data lists, which must never be committed); personal
+// pattern for a name outside a comment next to a guard code — that needs the real-data lists, which must never be committed); personal
 // data inside a binary file (images, PDFs, workbooks — Rule D keeps those out of git, and the
 // follow-up recapture covers the screenshots); a hit in a JSX text node that contains a literal
 // `//` is read as if after a comment. A file is only seen if `git ls-files` lists it: an
@@ -73,6 +80,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { isQuoteOpener } from './clock-render-matchers.mjs'
+import { GUARDS, GUIDE_ADMIN, GUIDE_SUPERVISOR, SPARE_NAMES, SUPERVISORS } from '../guides/guide-world.mjs'
 
 // ---------------------------------------------------------------------------------------------
 // Scan-set configuration
@@ -105,7 +113,7 @@ export const SKIP_FILES = ['package-lock.json']
 /** The guard's own planted fixtures: scanned ONLY by the self-test, never by the real scan. */
 export const FIXTURE_DIR = 'scripts/fixtures/committed-pii/'
 
-export const RULE_KINDS = ['phone', 'sss', 'philhealth', 'tin', 'pagibig', 'email']
+export const RULE_KINDS = ['phone', 'sss', 'philhealth', 'tin', 'pagibig', 'email', 'name']
 
 /**
  * Rule D allowlist: tracked binary / data files that are allowed to stay, keyed by CONTENT: each entry is
@@ -343,6 +351,7 @@ export function findShapes(line) {
 
 /** The shape with its value hidden: digits -> #, an address keeps only its domain. Safe to print. */
 export function maskShape(kind, text) {
+  if (kind === 'name') return text.replace(/\p{Lu}/gu, 'X').replace(/\p{Ll}/gu, 'x')
   if (kind === 'email') return `${'x'.repeat(Math.min(text.indexOf('@'), 12))}${text.slice(text.indexOf('@'))}`
   return text.replace(/\d/g, '#')
 }
@@ -651,6 +660,91 @@ export function commentSpans(text, kind) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Rule P, name: "Surname, Given [M.]" next to a guard code, in a comment only
+// ---------------------------------------------------------------------------------------------
+
+// A name word is mixed case (SECURITY, VT, CTE are not names). Surname: one word, or a particle + word (Dela Cruz).
+// Given: one word (two when a middle initial follows), then an optional middle initial, and no further capitalised word after it ("Metro Manila").
+const NAME_WORD = "[A-Z][\\p{Ll}'’-]+"
+const NAME_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}'’-])((?:(?:De|Dela|Del|Delos|San|Santa|Van|Von|Di|Da|Mc|Mac) (?:(?:de|la|del) )*)?${NAME_WORD}), (${NAME_WORD})(?: ${NAME_WORD}(?= [A-Z]\\.))?(?: [A-Z]\\.)?(?![\\p{L}\\p{N}])(?! ${NAME_WORD})`,
+  'gu',
+)
+// a guard code: a standalone 3-6 digit number, or "guard code" followed by a code. A 19xx / 20xx run is a year,
+// a number touching a letter, '.', ':', '/', '-', '#' or '%' is a version, time, path, date or issue number.
+const CODE_NUMBER_RE = /(?<![\w.:/#%-])\d{3,6}(?![\w:/%-]|\.\d)/g
+const CODE_LABEL_RE = /guard[ _-]?codes?\W{0,3}[A-Za-z]{0,3}-?\d+/i
+
+/** Words that make "Word, Word" a sentence, not a name (compared lower-case against either slot). */
+export const NAME_STOPWORDS = new Set([
+  'however', 'otherwise', 'note', 'also', 'first', 'second', 'third', 'last', 'then', 'thus', 'finally', 'instead', 'here',
+  'next', 'now', 'yes', 'no', 'for', 'if', 'in', 'on', 'when', 'this', 'that', 'the', 'a', 'an', 'it', 'we', 'see', 'per',
+  'so', 'but', 'and', 'or', 'once', 'later', 'earlier', 'before', 'after', 'again', 'still', 'only', 'both', 'each', 'all',
+  'barangay', 'guard', 'guards', 'code', 'codes', 'surname', 'given', 'name', 'names', 'example', 'e.g', 'i.e', 'employee', 'employees',
+  'admin', 'supervisor', 'detachment', 'store', 'client', 'status', 'type', 'row', 'rows', 'null', 'true', 'false',
+])
+
+/** Generic placeholders the repo's fixtures use ("Doe, John"); the demo world's names are added from guide-world.mjs. */
+export const NAME_PLACEHOLDERS = [['Doe', 'John'], ['Doe', 'Jane'], ['Alpha', 'Ana'], ['Roe', 'Richard'], ['Roe', 'Jane']]
+
+const foldName = (w) => w.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+export const SYNTHETIC_NAMES = new Set([
+  ...NAME_PLACEHOLDERS.map(([last, first]) => `${foldName(last)}, ${foldName(first)}`),
+  ...[...SUPERVISORS, ...GUARDS].map((p) => `${foldName(p.last)}, ${foldName(p.first)}`),
+  ...SPARE_NAMES.map(([last, first]) => `${foldName(last)}, ${foldName(first)}`),
+  ...[GUIDE_ADMIN, GUIDE_SUPERVISOR].map((p) => `${foldName(p.last)}, ${foldName(p.first)}`),
+])
+
+/** True for a "Surname, Given" pair from the demo world or the placeholder list. */
+export function isSyntheticName(surname, given) {
+  return SYNTHETIC_NAMES.has(`${foldName(surname)}, ${foldName(given)}`)
+}
+
+/**
+ * Names written next to a guard code inside REAL comments: [{ line, col, text, synthetic }] (1-based line, the
+ * line's own column). Strings, templates and fixtures are never looked at (commentSpans decides what is a comment).
+ */
+export function findCommentNames(text, kind) {
+  if (!text.includes(', ')) return []
+  const spans = commentSpans(text, kind)
+  if (spans.length === 0) return []
+  const lineStarts = [0]
+  for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1)
+  const lineOf = (idx) => {
+    let lo = 0
+    let hi = lineStarts.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (lineStarts[mid] <= idx) lo = mid
+      else hi = mid - 1
+    }
+    return lo + 1
+  }
+  const out = []
+  for (const span of spans) {
+    let offset = span.start
+    for (const piece of text.slice(span.start, span.end).split('\n')) {
+      const at = offset
+      offset += piece.length + 1
+      if (!piece.includes(', ')) continue
+      CODE_NUMBER_RE.lastIndex = 0
+      const hasCode = CODE_LABEL_RE.test(piece) || [...piece.matchAll(CODE_NUMBER_RE)].some((c) => !/^(19|20)\d\d$/.test(c[0]))
+      if (!hasCode) continue
+      NAME_RE.lastIndex = 0
+      for (const m of piece.matchAll(NAME_RE)) {
+        const surname = m[1]
+        const given = m[2]
+        if (NAME_STOPWORDS.has(surname.split(' ')[0].toLowerCase()) || NAME_STOPWORDS.has(given.toLowerCase())) continue
+        const abs = at + m.index
+        const lineStart = lineStarts[lineOf(abs) - 1]
+        out.push({ line: lineOf(abs), col: abs - lineStart + 1, text: m[0], synthetic: isSyntheticName(surname, given) })
+      }
+    }
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------------------------
 // Markers
 // ---------------------------------------------------------------------------------------------
 
@@ -745,6 +839,12 @@ export function scanText(path, text, opts = {}) {
       result.findings.push({ line: lineNo, col: s.index + 1, kind: s.kind, shape: maskShape(s.kind, s.text) })
     }
   })
+  for (const n of findCommentNames(text, kind)) {
+    if (n.synthetic) { result.synthetic++; continue }
+    if (covered.has(n.line)) { result.marked++; continue }
+    if (entry && entry.rules.includes('name')) { result.allowlisted.name = (result.allowlisted.name ?? 0) + 1; continue }
+    result.findings.push({ line: n.line, col: n.col, kind: 'name', shape: maskShape('name', n.text) })
+  }
   return result
 }
 

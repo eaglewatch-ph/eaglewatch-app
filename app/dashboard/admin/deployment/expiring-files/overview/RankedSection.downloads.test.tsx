@@ -166,12 +166,12 @@ describe('multi-select', () => {
   it('bar links: print pack restricted to the ticked detachments, with types and paper (PDF), types only (Excel)', () => {
     renderIt()
     fireEvent.click(screen.getByRole('button', { name: 'NBI, Police, Barangay' }))
-    fireEvent.click(rowBox('Charlie'))
     fireEvent.click(rowBox('Alpha'))
-    // Table order, not tick order.
-    expect(lastPack('PDF — page per store').href).toBe(`${BASE}/print-pack/pdf?types=nbi_clearance,barangay_clearance,police_clearance&det=${ID(1)},${ID(3)}`)
+    fireEvent.click(rowBox('Charlie'))
+    // Table order (guards: Charlie's exact 5 above Alpha's unknown dash), not tick order.
+    expect(lastPack('PDF — page per store').href).toBe(`${BASE}/print-pack/pdf?types=nbi_clearance,barangay_clearance,police_clearance&det=${ID(3)},${ID(1)}`)
     expect(lastPack('Excel')).toMatchObject({
-      kind: 'xlsx', href: `${BASE}/print-pack/xlsx?types=nbi_clearance,barangay_clearance,police_clearance&det=${ID(1)},${ID(3)}`,
+      kind: 'xlsx', href: `${BASE}/print-pack/xlsx?types=nbi_clearance,barangay_clearance,police_clearance&det=${ID(3)},${ID(1)}`,
     })
     openDownloads()
     fireEvent.change(screen.getByRole('combobox', { name: /paper/i }), { target: { value: 'LEGAL' } })
@@ -184,7 +184,7 @@ describe('multi-select', () => {
     fireEvent.click(headerBox())
     const bar = () => screen.getByRole('region', { name: 'Selected detachments' })
     expect(within(bar()).getByRole('status')).toHaveTextContent('3 selected')
-    expect(lastPack('PDF — page per store').href).toBe(`${BASE}/print-pack/pdf?det=${ID(1)},${ID(2)},${ID(3)}`)
+    expect(lastPack('PDF — page per store').href).toBe(`${BASE}/print-pack/pdf?det=${ID(2)},${ID(1)},${ID(3)}`)
     fireEvent.click(headerBox())
     expect(screen.queryByRole('region', { name: 'Selected detachments' })).toBeNull()
     fireEvent.click(headerBox())
@@ -236,17 +236,17 @@ describe('Documents dropdown + presets', () => {
     for (const n of names) await user.click(screen.getByRole('checkbox', { name: n }))
   }
 
-  it('unticking documents hides their columns, recomputes Expired docs and re-ranks', async () => {
+  it('unticking documents hides their columns, recomputes the guard figures and re-ranks', async () => {
     const user = userEvent.setup()
     renderIt()
-    expect(bodyRowNames()).toEqual(['Alpha', 'Bravo', 'Charlie'])                      // 30, 12, 9
+    expect(bodyRowNames()).toEqual(['Bravo', 'Alpha', 'Charlie'])                      // guards 12, 9, 6
     await untick(user, ['Drug Test', 'Neuro-Psych', 'APE'])
     for (const l of ['Drug Test', 'Neuro-Psych', 'APE']) expect(headers()).not.toContain(l)
     for (const l of ['LESC', 'NBI', 'Police', 'Barangay', 'Chest PA']) expect(headers()).toContain(l)
-    // Alpha 1+2+3+4+6 = 16, Charlie 5 (APE out), Bravo has only Drug Test -> hidden.
-    expect(bodyRowNames()).toEqual(['Alpha', 'Charlie'])
+    // Charlie has only NBI left (5 guards, exact); Alpha's mix of five documents can't be recounted (a dash sorts last); Bravo has only Drug Test -> hidden.
+    expect(bodyRowNames()).toEqual(['Charlie', 'Alpha'])
     const cells = (name: string) => within(screen.getByRole('row', { name: new RegExp(name) })).getAllByRole('cell').map((c) => c.textContent)
-    expect(cells('Alpha')).toContain('16')
+    expect(cells('Alpha')).toEqual(expect.arrayContaining(['1', '2', '3', '4', '6']))   // the five per-type counts
     expect(cells('Charlie')).toContain('5')
     expect(screen.getByText('1 detachment with no expired selected documents hidden')).toBeInTheDocument()
     // vs target goes with a narrowed selection; no chip is lit for a hand-picked set.
@@ -258,9 +258,9 @@ describe('Documents dropdown + presets', () => {
   it('a custom selection re-ranks by the recomputed total', async () => {
     const user = userEvent.setup()
     renderIt()
-    // Keep only Drug Test + APE: Bravo 12 > Alpha 2+5=7 > Charlie 4.
+    // Keep only Drug Test + APE: Bravo 12 guards > Charlie 4 (only APE selected-present, exact) > Alpha (a mix of two, unknown: sorts last).
     await untick(user, ['LESC', 'NBI', 'Police', 'Barangay', 'Chest PA', 'Neuro-Psych'])
-    expect(bodyRowNames()).toEqual(['Bravo', 'Alpha', 'Charlie'])
+    expect(bodyRowNames()).toEqual(['Bravo', 'Charlie', 'Alpha'])
   })
 
   it('Guards / Worst overdue: exact where derivable, a dash with the hint where not (never a stale all-documents figure)', async () => {
@@ -269,34 +269,37 @@ describe('Documents dropdown + presets', () => {
     await untick(user, ['LESC', 'NBI', 'Police', 'Barangay', 'Chest PA', 'Neuro-Psych'])      // Drug Test + APE
     const cells = (name: string) => within(screen.getByRole('row', { name: new RegExp(name) })).getAllByRole('cell').map((c) => c.textContent)
     // Bravo holds only Drug Test: covered -> the RPC's 12 guards / 15d are exact.
-    expect(cells('Bravo').slice(3, 6)).toEqual(['12', '12', '15d'])
+    // Cells 3-5 are Gds w/ Expired, Gds Expiring (a dash: this RPC has no expiring sets), Worst overdue.
+    expect(cells('Bravo').slice(3, 6)).toEqual(['12', '—', '15d'])
     // Alpha holds all eight, two selected -> unknown. Charlie: only APE selected-present -> 4 guards exact, worst unknown.
-    expect(cells('Alpha').slice(3, 6)).toEqual(['7', '—', '—'])
-    expect(cells('Charlie').slice(3, 6)).toEqual(['4', '4', '—'])
+    expect(cells('Alpha').slice(3, 6)).toEqual(['—', '—', '—'])
+    expect(cells('Charlie').slice(3, 6)).toEqual(['4', '—', '—'])
     expect(screen.getAllByLabelText('Exact figure needs the full list: open View').length).toBeGreaterThan(0)
     // The totals row cannot be summed over unknown rows.
     const foot = within(screen.getByRole('table')).getAllByRole('row').at(-1)!
-    expect(within(foot).getAllByRole('cell').slice(0, 3).map((c) => c.textContent)).toEqual(['23', '—', '—'])
+    expect(within(foot).getAllByRole('cell').slice(0, 3).map((c) => c.textContent)).toEqual(['—', '—', '—'])
   })
 
   it('Guards / Worst overdue are exact for a mixed selection when the RPC returns the selection columns (totals row too)', async () => {
     const user = userEvent.setup()
     const exactRows: RankedDetachmentRow[] = [
       { ...ROWS[0], perTypeWorst: { lesc: 5, nbi_clearance: 6, police_clearance: 7, barangay_clearance: 8, medical_cert: 33, chest_xray: 9, neuro_psych: 10, drug_test: 25 },
-        guardSets: { 'drug_test,medical_cert': 2, medical_cert: 3, 'barangay_clearance,chest_xray,lesc,nbi_clearance,neuro_psych,police_clearance': 4 } },
-      { ...ROWS[1], perTypeWorst: { drug_test: 15 }, guardSets: { drug_test: 12 } },
-      { ...ROWS[2], perTypeWorst: { nbi_clearance: 99, medical_cert: 20 }, guardSets: { medical_cert: 3, 'medical_cert,nbi_clearance': 1, nbi_clearance: 4 } },
+        guardSets: { 'drug_test,medical_cert': 2, medical_cert: 3, 'barangay_clearance,chest_xray,lesc,nbi_clearance,neuro_psych,police_clearance': 4 },
+        expiringGuardSets: { 'drug_test,medical_cert': 2, chest_xray: 1 } },
+      { ...ROWS[1], perTypeWorst: { drug_test: 15 }, guardSets: { drug_test: 12 }, expiringGuardSets: { drug_test: 3 } },
+      { ...ROWS[2], perTypeWorst: { nbi_clearance: 99, medical_cert: 20 }, guardSets: { medical_cert: 3, 'medical_cert,nbi_clearance': 1, nbi_clearance: 4 }, expiringGuardSets: {} },
     ]
     renderIt(vi.fn(), exactRows)
     await untick(user, ['LESC', 'NBI', 'Police', 'Barangay', 'Chest PA', 'Neuro-Psych'])      // Drug Test + APE
     const cells = (name: string) => within(screen.getByRole('row', { name: new RegExp(name) })).getAllByRole('cell').map((c) => c.textContent)
     // Alpha: 2 + 5 documents but only 5 distinct guards (two hold both); worst is the longer of the two selected documents.
-    expect(cells('Alpha').slice(3, 6)).toEqual(['7', '5', '33d'])
-    expect(cells('Bravo').slice(3, 6)).toEqual(['12', '12', '15d'])
-    expect(cells('Charlie').slice(3, 6)).toEqual(['4', '4', '20d'])
+    // Expiring guards come from the expiring sets the same way: Alpha's two guards holding both + none for chest_xray (not selected).
+    expect(cells('Alpha').slice(3, 6)).toEqual(['5', '2', '33d'])
+    expect(cells('Bravo').slice(3, 6)).toEqual(['12', '3', '15d'])
+    expect(cells('Charlie').slice(3, 6)).toEqual(['4', '0', '20d'])
     expect(screen.queryAllByLabelText('Exact figure needs the full list: open View')).toHaveLength(0)
     const foot = within(screen.getByRole('table')).getAllByRole('row').at(-1)!
-    expect(within(foot).getAllByRole('cell').slice(0, 3).map((c) => c.textContent)).toEqual(['23', '21', '33d'])
+    expect(within(foot).getAllByRole('cell').slice(0, 3).map((c) => c.textContent)).toEqual(['21', '5', '33d'])
   })
 
   it('a chip is a preset of the selection: it sets it, and the dropdown reflects it', async () => {

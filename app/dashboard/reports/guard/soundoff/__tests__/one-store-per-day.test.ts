@@ -63,7 +63,7 @@ describe('submitGuardSoundoff — one store per day', () => {
   function useSubmit(guardSelects: unknown[], over: Record<string, TableScript> = {}, openStart: unknown[] = []) {
     fake = fakeSupabase({
       tables: {
-        employees: { select: { data: { id: 'g1', store_id: 's1', detachment_id: 'dA' } } },
+        employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'dA' }] } },
         detachments: { select: [ACTIVE, NAMES] },
         guard_soundoffs: { select: guardSelects as never, insert: { data: { id: 'n1' } } },
         ...over,
@@ -177,7 +177,8 @@ describe('createGuardSoundoffAsSA — one store per day', () => {
       tables: {
         detachments: { select: [ACTIVE, NAMES] },
         guard_soundoffs: { select: loader(window) as never, insert: { data: { id: 'n1' } } },
-        employees: { select: { data: [{ id: 'g1', full_name: 'Juan Dela Cruz' }] } },
+        // the caller's own-record read (#170: asked of an admin too) is an .or(user_id / linked_user_ids) filter: the caller owns no record here; the name lookup is the other read
+        employees: { select: (filters) => (filters.some((f) => f[0] === 'or') ? { data: [], error: null } : { data: [{ id: 'g1', full_name: 'Juan Dela Cruz' }] }) },
       },
     })
     requireSAScope.mockResolvedValue({ error: null, supabase: fake.client, user: { id: 'u1' }, isAdmin: true })
@@ -219,7 +220,7 @@ describe('createGuardSoundoffAsSA — one store per day', () => {
 // supabase/tests/guard_soundoff_locked_writes.test.sql). The app never sends one: a store looked up here and sent along was stale when a
 // store was relinked in between, and a guard's own employees.store_id (one guard's stale home-store link) disagreed with the post.
 describe('guard sound-off store is left to the database', () => {
-  const HOME = { data: { id: 'g1', store_id: 'sHome', detachment_id: 'dA' } }
+  const HOME = { data: [{ id: 'g1', store_id: 'sHome', detachment_id: 'dA' }] }
 
   function submitWith(type: 'start' | 'end', inserted: unknown, extra: Record<string, TableScript> = {}, insertError?: { code: string; message: string }) {
     vi.setSystemTime(new Date('2026-10-12T11:00:00.000Z'))

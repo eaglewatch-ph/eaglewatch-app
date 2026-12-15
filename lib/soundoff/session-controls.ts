@@ -3,8 +3,9 @@
 // three renderers (table row, day-off row, mobile card) share.
 //
 // A session has one edit target per row, so a session whose Start and End carry DIFFERENT rights — or either is staff-derived
-// (own-site / cover) — shows Edit / Delete PER LEG (labelled Start / End); a session with one actionable leg, or two legs of the
-// same admin / own-report right, keeps today's single control (on the Start, else the End, else the Day-off).
+// (own-site / cover), or whose End is the viewer's own report (#3342: the own End has its own edit window and no Delete) —
+// shows Edit / Delete PER LEG (labelled Start / End); a session with one actionable leg, or two legs of the same admin right,
+// keeps today's single control (on the Start, else the End, else the Day-off).
 import type { SoundoffWriteRight } from '@/lib/soundoff/staff-write-access'
 
 export type LegRights = { edit: SoundoffWriteRight; delete: SoundoffWriteRight }
@@ -33,6 +34,8 @@ export function sessionControls(session: SessionLegs, rights: ReadonlyMap<string
     .map((leg) => ({ leg, row: session[leg] }))
     .filter((l): l is { leg: LegKind; row: { id: string } } => !!l.row)
     .map((l) => ({ ...l, r: rights.get(l.row.id) ?? { edit: null, delete: null } }))
+    // #3342: the database refuses a guard's OWN delete of an End (end_locked) and of a Start that has an End after it (start_has_end): no Delete (and no bulk checkbox) for those legs
+    .map((l) => (l.r.delete === 'own-report' && (l.leg === 'end' || (l.leg === 'start' && !!session.end)) ? { ...l, r: { ...l.r, delete: null } } : l))
 
   const bulkSelectable = legs.length > 0 && legs.every((l) => BULK_RIGHTS.has(l.r.delete))
   const actionable = legs.filter((l) => l.r.edit !== null || l.r.delete !== null)
@@ -42,6 +45,8 @@ export function sessionControls(session: SessionLegs, rights: ReadonlyMap<string
     actionable[0].r.edit !== actionable[1].r.edit
     || actionable[0].r.delete !== actionable[1].r.delete
     || actionable.some((l) => STAFF_RIGHTS.has(l.r.edit))
+    // #3342 R2-B1: a guard's own End is edited on its own page (the in-window edit); with the delete stripped both legs look alike, so it still gets its own labelled control
+    || actionable.some((l) => l.leg === 'end' && l.r.edit === 'own-report')
   )
   const groups = (perLeg ? actionable : actionable.slice(0, 1)).map((l) => ({
     leg: l.leg,

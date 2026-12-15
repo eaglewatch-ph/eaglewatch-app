@@ -48,7 +48,7 @@ function setup(photoReuseRow: unknown, withSubmissionId = false, replay: unknown
   if (withSubmissionId) selects.push({ data: replay })
   selects.push({ data: null }, ...NO_OTHER_STORE_READS, { data: photoReuseRow })
   const tables: Record<string, TableScript> = {
-    employees: { select: { data: { id: 'g1', store_id: 's1', detachment_id: 'd1' } } },
+    employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
     detachments: { select: { data: { status: 'active' } } },
     guard_soundoffs: { select: selects as never, insert: { data: { id: 'new-1' }, error: null } },
   }
@@ -94,7 +94,7 @@ describe('submitGuardSoundoff — reused photo', () => {
     const start = { id: 's1', submitted_at: '2026-10-01T00:00:00Z', shift: 'DS', detachment_id: 'd1' }
     fake = fakeSupabase({
       tables: {
-        employees: { select: { data: { id: 'g1', store_id: 's1', detachment_id: 'd1' } } },
+        employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
         detachments: { select: { data: { status: 'active' } } },
         // duplicate check, one-store reads, photo-reuse lookup (the open Start is the my_open_start rpc)
         guard_soundoffs: { select: [{ data: null }, ...NO_OTHER_STORE_READS, { data: { id: 'old-1' } }], insert: { data: { id: 'n' }, error: null } },
@@ -122,7 +122,7 @@ describe('submitGuardSoundoff — reused photo', () => {
   it('does not look up photos for a day_off', async () => {
     fake = fakeSupabase({
       tables: {
-        employees: { select: { data: { id: 'g1', store_id: 's1', detachment_id: 'd1' } } },
+        employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
         detachments: { select: { data: { status: 'active' } } },
         guard_soundoffs: { select: [{ data: [] }, { data: null }, ...NO_OTHER_STORE_READS, { data: { id: 'old-1' } }], insert: { data: { id: 'n' }, error: null } },
       },
@@ -140,7 +140,7 @@ describe('submitGuardSoundoff — hours_rendered range', () => {
   const endWith = (hours?: string) => {
     fake = fakeSupabase({
       tables: {
-        employees: { select: { data: { id: 'g1', store_id: 's1', detachment_id: 'd1' } } },
+        employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
         detachments: { select: { data: { status: 'active' } } },
         guard_soundoffs: { select: [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }], insert: { data: { id: 'n' }, error: null } },
       },
@@ -172,7 +172,7 @@ describe('submitGuardSoundoff — an End whose hours need a report (#3310)', () 
   const endWith = (rpc: unknown, over: Record<string, string> = {}, extra: { insert?: { data: unknown; error: unknown }; tables?: Record<string, TableScript> } = {}) => {
     fake = fakeSupabase({
       tables: {
-        employees: { select: { data: { id: 'g1', store_id: 's1', detachment_id: 'd1' } } },
+        employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
         detachments: { select: { data: { status: 'active' } } },
         guard_soundoffs: { select: [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }], insert: extra.insert ?? { data: { id: 'n', end_report_by_db: true }, error: null } },
         ...extra.tables,

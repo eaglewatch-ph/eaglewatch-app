@@ -587,7 +587,7 @@ function Doc201DocumentsCard({
   )
 }
 
-function OverviewTab({ emp, detachmentName, employmentHistory, episodes, lastReport, nonConformingTags, nonConformingTagsFailed, disciplineSummary, profileFacts, tabHref, linkedAccounts, claimCandidates, canEditHr = false, isSuperAdmin = false, editHistoryPanel = null, today, nowMs }: { emp: Emp; detachmentName: string; employmentHistory: Emp[]; episodes: EpisodeWithContext[]; lastReport: LastReport; nonConformingTags: TagRow[]; nonConformingTagsFailed: boolean; disciplineSummary: DisciplineSummaryCounts; profileFacts: ProfileFacts; tabHref: (slug: ServerTabSlug) => string; linkedAccounts: LinkedAccount[]; claimCandidates: ClaimCandidate[]; canEditHr?: boolean; isSuperAdmin?: boolean; editHistoryPanel?: React.ReactNode; today: string; nowMs: number }) {
+function OverviewTab({ emp, detachmentName, employmentHistory, episodes, lastReport, nonConformingTags, nonConformingTagsFailed, disciplineSummary, profileFacts, tabHref, linkedAccounts, claimCandidates, canEditHr = false, isSuperAdmin = false, editHistoryPanel = null, today, nowMs }: { emp: Emp; detachmentName: string; employmentHistory: Emp[]; episodes: EpisodeWithContext[] | null; lastReport: LastReport; nonConformingTags: TagRow[]; nonConformingTagsFailed: boolean; disciplineSummary: DisciplineSummaryCounts; profileFacts: ProfileFacts; tabHref: (slug: ServerTabSlug) => string; linkedAccounts: LinkedAccount[]; claimCandidates: ClaimCandidate[]; canEditHr?: boolean; isSuperAdmin?: boolean; editHistoryPanel?: React.ReactNode; today: string; nowMs: number }) {
   const now = new Date(nowMs)
   const [renewalTarget, setRenewalTarget] = useState<RenewalTarget | null>(null)
   return (
@@ -702,7 +702,9 @@ function OverviewTab({ emp, detachmentName, employmentHistory, episodes, lastRep
           get "No employment episodes on file." where they used to see a row.
         */}
         <SectionCard title="Employment History">
-          {episodes.length > 0 ? (
+          {episodes === null ? (
+            <LoadFailedAlert what="the employment history" />
+          ) : episodes.length > 0 ? (
             <EmploymentHistoryTimeline episodes={episodes} currentEmployeeId={emp.id} editable={canEditHr} />
           ) : (
             <ProfileTable
@@ -978,7 +980,8 @@ function EmploymentTab({
   today,
 }: {
   emp: Emp
-  episodes: EpisodeWithContext[]
+  /** null = the read failed (the section says so); [] = none on file. */
+  episodes: EpisodeWithContext[] | null
   reclassifications?: ReclassificationEntry[]
   /** null = the read failed (the card says so); [] = none on file. */
   priorEmployment?: PriorEmploymentRow[] | null
@@ -1001,7 +1004,11 @@ function EmploymentTab({
         </SectionCard>
 
         <SectionCard title="Employment History">
-          <EmploymentHistoryTimeline episodes={episodes} currentEmployeeId={emp.id} editable={canEditHr} />
+          {episodes === null ? (
+            <LoadFailedAlert what="the employment history" />
+          ) : (
+            <EmploymentHistoryTimeline episodes={episodes} currentEmployeeId={emp.id} editable={canEditHr} />
+          )}
         </SectionCard>
 
         {emp.employee_type === 'guard' && (
@@ -1578,8 +1585,9 @@ export default function EmployeeProfile({
   /** The 12-month discipline count read failed (0 alone means "no cases"). */
   disciplineCases12moFailed?: boolean
   /** Employment episodes for the timeline UI (loaded server-side from
-   *  `employee_employment_episodes`, joined across person_group_id). */
-  episodes?: EpisodeWithContext[]
+   *  `employee_employment_episodes`, joined across person_group_id).
+   *  null = the read failed (the timeline says so). */
+  episodes?: EpisodeWithContext[] | null
   /** Promote/demote events from `employee_classification_changes`, newest first. */
   reclassifications?: ReclassificationEntry[]
   /** Prior (outside-EW) employment rows for the Employment-tab card. Guard-only;

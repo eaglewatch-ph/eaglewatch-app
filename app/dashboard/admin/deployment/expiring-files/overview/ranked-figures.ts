@@ -5,6 +5,9 @@
 //   Expired docs   always exact: the sum of the selected documents' counts (`perType`).
 //   Guards         distinct guards with at least one selected document expired.
 //   Worst overdue  the longest overdue among the selected documents.
+//   Expiring guards  distinct guards with at least one selected document due within 30 days: the sum of `expiringGuardSets` counts
+//                  whose set shares a key with the selection (same rule as Guards; every guard sits in exactly ONE set). Always
+//                  derived from the sets, so it is `null` ("—") when the RPC predates migration 20270223090000 (fail-soft below).
 //
 // EXACT for any selection when the RPC (doc201_expired_by_detachment) returned its selection columns:
 //   guards = sum of `guardSets` counts whose set shares a key with the selection (each guard sits in exactly ONE set: the sorted,
@@ -12,7 +15,7 @@
 //            therefore counted once);
 //   worst  = max of `perTypeWorst` over the selected keys.
 //
-// FAIL-SOFT: the app deploys before the migration that adds those two columns reaches production, and an old RPC returns rows
+// FAIL-SOFT: the app deploys before the migration that adds those columns reaches production, and an old RPC returns rows
 // without them. Then (no `guardSets` / `perTypeWorst`) the figures are derived from the per-document counts alone, as before:
 //   Guards   exact when (a) nothing is filtered, (b) the selection covers every document this detachment has expired (then it equals
 //            the RPC's all-documents figure) or (c) exactly one selected document has any (a guard holds at most one record per
@@ -33,35 +36,44 @@ export function expiredIn(r: RankedDetachmentRow, keys: readonly Doc201GridKey[]
   return n
 }
 
+/** Guards in `sets` (guards per exact document set) holding at least one selected document; `keys` null = every guard in any set. */
+function guardsInSets(sets: Record<string, number>, keys: readonly Doc201GridKey[] | null): number {
+  const selected = keys ? new Set<string>(keys) : null
+  let n = 0
+  for (const [setKey, count] of Object.entries(sets)) {
+    if (!selected || setKey.split(',').some((k) => selected.has(k))) n += count
+  }
+  return n
+}
+
 export interface RankedFigures {
   expired: number
   /** null = not derivable from the per-document counts. */
   guards: number | null
   worst: number | null
+  /** Guards with a selected document due within 30 days; null = the RPC did not return `expiringGuardSets` (not yet migrated). */
+  expiringGuards: number | null
 }
 
 export function selectionFigures(r: RankedDetachmentRow, keys: readonly Doc201GridKey[] | null): RankedFigures {
   const expired = expiredIn(r, keys)
-  if (!keys) return { expired, guards: r.guardsAffected, worst: r.worstDaysOverdue }
+  const expiringGuards = r.expiringGuardSets ? guardsInSets(r.expiringGuardSets, keys) : null
+  if (!keys) return { expired, guards: r.guardsAffected, worst: r.worstDaysOverdue, expiringGuards }
   if (r.guardSets && r.perTypeWorst) {
-    const selected = new Set<string>(keys)
-    let guards = 0
-    for (const [setKey, n] of Object.entries(r.guardSets)) {
-      if (setKey.split(',').some((k) => selected.has(k))) guards += n
-    }
+    const guards = guardsInSets(r.guardSets, keys)
     let worst: number | null = null
     for (const k of keys) {
       const w = r.perTypeWorst[k]
       if (w != null && (worst == null || w > worst)) worst = w
     }
-    return { expired, guards, worst }
+    return { expired, guards, worst, expiringGuards }
   }
   const present = DOC201_GRID_KEYS.filter((k) => (r.perType[k] ?? 0) > 0)
   // The selection covers everything this detachment has expired: its all-documents figures ARE the selection's.
-  if (present.every((k) => keys.includes(k))) return { expired, guards: r.guardsAffected, worst: r.worstDaysOverdue }
+  if (present.every((k) => keys.includes(k))) return { expired, guards: r.guardsAffected, worst: r.worstDaysOverdue, expiringGuards }
   const selectedPresent = present.filter((k) => keys.includes(k))
-  if (selectedPresent.length === 1) return { expired, guards: r.perType[selectedPresent[0]] ?? 0, worst: null }
-  return { expired, guards: null, worst: null }
+  if (selectedPresent.length === 1) return { expired, guards: r.perType[selectedPresent[0]] ?? 0, worst: null, expiringGuards }
+  return { expired, guards: null, worst: null, expiringGuards }
 }
 
 /**
@@ -75,11 +87,13 @@ export function groupFigures(children: readonly RankedDetachmentRow[], keys: rea
   let expired = 0
   let guards: number | null = 0
   let worst: number | null = 0
+  let expiringGuards: number | null = 0
   for (const c of children) {
     const f = selectionFigures(c, keys)
     expired += f.expired
     guards = guards == null || f.guards == null ? null : guards + f.guards
     worst = worst == null || f.worst == null ? null : Math.max(worst, f.worst)
+    expiringGuards = expiringGuards == null || f.expiringGuards == null ? null : expiringGuards + f.expiringGuards
   }
-  return { expired, guards, worst }
+  return { expired, guards, worst, expiringGuards }
 }

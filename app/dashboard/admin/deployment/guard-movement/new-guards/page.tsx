@@ -12,7 +12,7 @@ import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { ADMIN_TIER_ROLES } from '@/lib/roles'
 import { selectAllInChunks, selectInChunks } from '@/lib/supabase/chunked-in'
-import { loadStatusSince } from '@/lib/movements/tracker-data'
+import { loadStatusSince, statusSinceOrCreated } from '@/lib/movements/tracker-data'
 import NewMovementButton from '../tracker/NewMovementButton'
 import NewGuardsLoadFailed from './NewGuardsLoadFailed'
 import { latestReportForStage } from './stage-report'
@@ -184,7 +184,7 @@ export default async function NewGuardsPage({
       guard_contact_number: piiByGuard.get(e.id)?.contact_number ?? null,
       detachment_id:   detachmentId,
       pending_report:  r ? newerPendingForRecord(r, pendingByGuard.get(e.id)) : (pendingByGuard.get(e.id) ?? null),
-      out_since:       statusSince.get(e.id) ?? null,
+      out_since:       statusSinceOrCreated(statusSince.get(e.id), e.created_at),
       detachment_name: detachmentId ? (detName.get(detachmentId) ?? '—') : '—',
       effective_date:  r?.effective_date ?? '',
       expected_return: r?.expected_return ?? null,

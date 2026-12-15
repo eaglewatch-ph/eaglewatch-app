@@ -223,7 +223,7 @@ describe('pack cover, per-site sign-off and the shared footer (rendered)', () =>
 
   it('each site page opens with its four stat boxes and the "Not filed" wording, and no cell says "bring orig."', async () => {
     const pages = await layoutPages(BulkChase201Pdf({ data: three }))
-    expect(pages[4].text).toEqual(expect.arrayContaining(['Guards to see', 'Expired', 'Not filed', 'Due ≤ 30 days']))
+    expect(pages[4].text).toEqual(expect.arrayContaining(['Guards to see', 'Guards w/ expired', 'Not filed', 'Expiring ≤30d']))
     expect(pages[4].text.join(' ')).not.toMatch(/never filed|original|bring orig/i)
     expect(pages[4].rows.map((r) => r.cellTexts[2])).toEqual([['937d over'], ['937d over']])
     expect(pages[4].rows.map((r) => r.cellTexts[0])).toEqual([['Not filed'], ['Not filed']])
@@ -244,7 +244,7 @@ describe('pack cover, per-site sign-off and the shared footer (rendered)', () =>
   }, 60000)
 
   it('a site with nothing to chase still prints its page, with the sign-off', async () => {
-    const empty = { detachmentName: 'Clean Site', counts: { expiredDocs: 0, expiringDocs: 0, missingDocs: 0, guards: 0 }, rows: [] }
+    const empty = { detachmentName: 'Clean Site', counts: { expiredDocs: 0, expiringDocs: 0, missingDocs: 0, guards: 0, expiredGuards: 0, missingGuards: 0, expiringGuards: 0 }, rows: [] }
     const pages = await layoutPages(BulkChase201Pdf({ data: { ...data, detachments: [empty], minGuards: 0 } }))
     expect(pages).toHaveLength(2)
     expect(signOffCount(pages[1])).toBe(1)

@@ -14,10 +14,14 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/dmc-add-guard', () => ({ removeAddedGuard: vi.fn() }))
 vi.mock('@/components/reports/AddGuardToDmcModal', () => ({ default: () => null }))
 const cardProps = vi.fn()
+const cardCompliance = vi.fn()
+const modalCompliance = vi.fn()
 vi.mock('@/components/reports/dmc/SoundoffCellCard', () => ({
-  default: (p: { target: unknown }) => { cardProps(p.target); return <div data-testid="soundoff-card" /> },
+  default: (p: { target: unknown; showCompliance?: boolean }) => { cardProps(p.target); cardCompliance(p.showCompliance); return <div data-testid="soundoff-card" /> },
 }))
-vi.mock('@/components/reports/dmc/EditCellModal', () => ({ default: () => <div data-testid="edit-modal" /> }))
+vi.mock('@/components/reports/dmc/EditCellModal', () => ({
+  default: (p: { complianceSurface?: string }) => { modalCompliance(p.complianceSurface); return <div data-testid="edit-modal" /> },
+}))
 
 import DtrPivotTable from '../DtrPivotTable'
 
@@ -51,8 +55,8 @@ const makeProps = (surface: 'reports-sa' | 'supervisor-dmc') => ({
   soundoffSurface: surface,
   rosterEditableDetachmentIds: ['det-1'],
 })
-const renderIt = (surface: 'reports-sa' | 'supervisor-dmc' = 'reports-sa') =>
-  render(<DtrPivotTable {...(makeProps(surface) as unknown as ComponentProps<typeof DtrPivotTable>)} />)
+const renderIt = (surface: 'reports-sa' | 'supervisor-dmc' = 'reports-sa', extra: Record<string, unknown> = {}) =>
+  render(<DtrPivotTable {...({ ...makeProps(surface), ...extra } as unknown as ComponentProps<typeof DtrPivotTable>)} />)
 const tdFor = (col: number) => {
   const row = screen.getByText('Maria Santos', { selector: 'td span' }).closest('tr')!
   return row.querySelectorAll('td')[col] as HTMLElement
@@ -93,5 +97,37 @@ describe('DtrPivotTable cell click with sound-off ids', () => {
     fireEvent.click(tdFor(3))
     expect(screen.getByTestId('edit-modal')).toBeInTheDocument()
     expect(screen.queryByTestId('soundoff-card')).toBeNull()
+  })
+})
+
+// McDonald's DTR page only: the Planet Sports DTR and the supervisors portal pass neither the prop nor shiftTimes and must render as before.
+describe('DtrPivotTable McDonald\'s extras are opt-in', () => {
+  it('default (no prop, no shiftTimes): no store shift label, and the card / edit modal get no compliance section', () => {
+    renderIt()
+    expect(screen.queryByTestId('store-shift-times')).toBeNull()
+    fireEvent.click(tdFor(1))
+    expect(cardCompliance).toHaveBeenLastCalledWith(false)
+    cleanup()
+    renderIt()
+    fireEvent.click(tdFor(3))
+    expect(modalCompliance).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('with dtrCompliance and shiftTimes: the label shows beside the store name and the card / modal get the section', () => {
+    const props = makeProps('reports-sa')
+    props.detachmentBlocks[0] = { ...props.detachmentBlocks[0], shiftTimes: { ds: '7AM-7PM', ns: '7PM-7AM' } } as never
+    render(<DtrPivotTable {...({ ...props, dtrCompliance: true } as unknown as ComponentProps<typeof DtrPivotTable>)} />)
+    expect(screen.getByTestId('store-shift-times')).toHaveTextContent('DS 7AM-7PM · NS 7PM-7AM')
+    fireEvent.click(tdFor(1))
+    expect(cardCompliance).toHaveBeenLastCalledWith(true)
+    fireEvent.click(tdFor(3))
+    expect(modalCompliance).toHaveBeenLastCalledWith('reports-sa')
+  })
+
+  it('a store with no shift that has a post shows no label (nothing to print)', () => {
+    const props = makeProps('reports-sa')
+    props.detachmentBlocks[0] = { ...props.detachmentBlocks[0], shiftTimes: { ds: null, ns: null } } as never
+    render(<DtrPivotTable {...({ ...props, dtrCompliance: true } as unknown as ComponentProps<typeof DtrPivotTable>)} />)
+    expect(screen.queryByTestId('store-shift-times')).toBeNull()
   })
 })

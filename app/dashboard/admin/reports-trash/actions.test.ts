@@ -388,7 +388,7 @@ describe('bulk Trash of guard sound-offs: every row goes through the locked dele
     expect(trashGuardSoundoffLocked).toHaveBeenCalledTimes(5)
     // R1-B8: for a non-admin 'missing' (no such row / already in Trash) is skipped in the no-right bucket without a call, so the answer is
     // no live / trashed oracle; `gone` stays for a row whose right was established and which the RPC then found moved
-    expect(res).toEqual({ ok: true, count: 2, skipped: 4, skippedBy: { noRight: 1, otherSite: 1, locked: 1, notServed: 0, unknown: 0, gone: 1, busy: 0 } })
+    expect(res).toEqual({ ok: true, count: 2, skipped: 4, skippedBy: { noRight: 1, otherSite: 1, locked: 1, notServed: 0, unknown: 0, gone: 1, busy: 0, reportPending: 0 } })
     // R1-B9: the soft_delete audit row of each moved row is written by the RPC in its own transaction (never twice: no app-side row); the request's role / ip / user agent ride in
     expect(vi.mocked(logAuditEvent)).not.toHaveBeenCalled()
     expect(trashGuardSoundoffLocked.mock.calls[0][0]).toMatchObject({ audit: { role: 'super_admin', ip: '203.0.113.9', userAgent: 'vitest-agent' } })
@@ -585,6 +585,16 @@ describe('restore (sound-offs) — one-day-off index refusal', () => {
     expect(error).toMatch(FRIENDLY)
     expect(error).not.toMatch(/duplicate key|_one_day_off_per_pht_day|23505/)
     expect(error).not.toMatch(/^Restored/)
+  })
+
+  // Catches: a super admin restoring an End on their own record, or the refusal showing the generic "could not restore" text (#170).
+  it('restoreGuardSoundoffs answers the own-record sentence when the database refuses an own End, and stops there', async () => {
+    superAdmin()
+    ownerStub = { a: 'x', b: 'x' }
+    restoreGuardSoundoffLocked.mockResolvedValue({ kind: 'own-record-locked' })
+    const res = await restoreGuardSoundoffs(['a', 'b'])
+    expect(res).toEqual({ ok: false, error: "You can't change your own End of Duty. Ask another SA or admin." })
+    expect(restoreGuardSoundoffLocked).toHaveBeenCalledTimes(1)
   })
 
   it('restoreSoundoffs (SA) does the same', async () => {

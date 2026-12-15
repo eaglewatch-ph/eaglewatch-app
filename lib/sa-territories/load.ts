@@ -1,5 +1,5 @@
 // Server-side loader for the SA territory map. Call it only AFTER the page gates
-// (requireSectionViewPage, resolveDashboardViewer, requireSaOrAdmin).
+// (requireSectionViewPage, requireSaOrAdminPage).
 //
 //  - Stores and assignments: `sa_territory_current` under the viewer's own session (RLS applies), paged with
 //    fetchAllRows in a stable order.
@@ -212,7 +212,7 @@ export async function resolveTerritoryClientId(
 
 export interface TerritoryLoadViewer {
   userId: string
-  /** `resolveDashboardViewer().isAdminViewer` (admin / super_admin / department_manager). */
+  /** `requireSaOrAdminPage().isAdmin` (admin / super_admin / department_manager). */
   isAdminViewer: boolean
 }
 

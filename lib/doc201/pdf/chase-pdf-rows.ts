@@ -142,8 +142,11 @@ export function sumChaseCounts(detachments: ReadonlyArray<{ counts: Detachment20
       expiredDocs: t.expiredDocs + d.counts.expiredDocs,
       expiringDocs: t.expiringDocs + d.counts.expiringDocs,
       missingDocs: t.missingDocs + d.counts.missingDocs,
+      expiredGuards: t.expiredGuards + d.counts.expiredGuards,
+      missingGuards: t.missingGuards + d.counts.missingGuards,
+      expiringGuards: t.expiringGuards + d.counts.expiringGuards,
       guards: t.guards + d.counts.guards,
     }),
-    { expiredDocs: 0, expiringDocs: 0, missingDocs: 0, guards: 0 },
+    { expiredDocs: 0, expiringDocs: 0, missingDocs: 0, expiredGuards: 0, missingGuards: 0, expiringGuards: 0, guards: 0 },
   )
 }

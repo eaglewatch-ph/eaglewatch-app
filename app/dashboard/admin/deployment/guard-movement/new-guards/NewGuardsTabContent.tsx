@@ -5,6 +5,9 @@ import { useSearchParams } from 'next/navigation'
 import TrackerSection from '../tracker/TrackerSection'
 import GroupFilterChips from '@/components/movements/GroupFilterChips'
 import { useTrackerSort } from '../tracker/useTrackerSort'
+import { TRACKER_SORT_OPTIONS } from '../tracker/sort'
+import MobileSort from '@/components/tables/MobileSortSelect'
+import type { SortState } from '@/lib/movements/sort-state'
 import type { Row } from '../GuardMovementSection'
 import type { ModalGuard } from '@/lib/movements/modal-guard'
 import ViewToggle from '@/components/ui/ViewToggle'
@@ -54,6 +57,8 @@ export default function NewGuardsTabContent({
   const { sort, onSort } = useTrackerSort('gm:sort:new-guards')
   // Cards / Table: phones always get cards (without touching the saved desktop choice) and no toggle.
   const { view, setView, isPhone } = useListView('gm:view:new-guards')
+  // The phone's own sort choice (the card list has no headers): never the saved desktop sort, and not persisted.
+  const [phoneSort, setPhoneSort] = useState<SortState>(null)
   const [cols, setCols] = useCardColumns('gm:cols:new-guards')
 
   // The selected stage is ?stage= on every render (read only here, never by the server page, so written shallow — h22),
@@ -98,14 +103,16 @@ export default function NewGuardsTabContent({
         </div>
       )}
 
+      {isPhone && <div className="[&_select]:min-h-[44px]"><MobileSort options={TRACKER_SORT_OPTIONS} state={phoneSort} setSort={setPhoneSort} /></div>}
+
       <TrackerSection
         key={current.key}
         title={current.label}
         storageKey={`new-guards:${current.key}`}
         hideHeader
         rows={rowsByStage[current.key]}
-        // Phone cards have no sort control: a sort saved on the desktop must not silently order them (the group hint says default order).
-        sort={isPhone ? null : sort}
+        // Phone cards take their own Sort choice: a sort saved on the desktop must not silently order them.
+        sort={isPhone ? phoneSort : sort}
         onSort={onSort}
         expanded={showAll}
         onShowAll={() => setShowAll(true)}

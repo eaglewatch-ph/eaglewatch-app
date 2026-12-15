@@ -688,6 +688,9 @@ const ALLOWLIST: ReadonlySet<string> = new Set([
   // to the authorised detachment. A per-user quota would make opening cards fail for
   // the rest of the window; the read is bounded to 1-3 ids by input validation.
   'lib/dmc/soundoff-summary-action.ts',
+  // The McDonald's DTR cell's "Store & compliance" section: same gate and scope as the sound-off card above (lib/dmc/cell-scope.ts),
+  // reads for ONE (guard, date) cell, one call per card open.
+  'lib/dmc/cell-compliance-action.ts',
 
   // Cmd-K people/site search for supervisors and SAs: requireSAScope() + the caller's own
   // detachments (server-resolved), reads only, one debounced call per palette keystroke

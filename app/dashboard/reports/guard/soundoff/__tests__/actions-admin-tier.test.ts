@@ -24,6 +24,11 @@ vi.mock('@/lib/audit-log', () => ({
   AUDIT_ACTIONS: { soundoff: { create: 'c', edit: 'e', day_off_blocked: 'b', delete: 'd', soft_delete: 's' } },
 }))
 const requireSectionEdit = vi.hoisted(() => vi.fn())
+// The own-End tests below run the non-admin path, which reads the payroll period: an open period (the lock model has its own suites).
+vi.mock('@/lib/soundoff/edit-lock', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/soundoff/edit-lock')>()),
+  lockStateForOperation: async () => 'open',
+}))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit }))
 
 import { updateGuardSoundoff, deleteGuardSoundoff } from '../actions'
@@ -65,6 +70,8 @@ function editForm(type: string, hours: string | null = type === 'end' ? '8' : nu
   fd.set('type', type)
   if (hours !== null) fd.set('hours_rendered', hours)
   fd.set('expected_shift', 'DS'); fd.set('expected_hours', ''); fd.set('expected_detachment_id', 'd1'); fd.set('expected_type', loadedType)
+  // The admin form's reason fields: a material End change needs one (#3342, Fable P1-1).
+  fd.set('edit_reason_code', 'incorrect_soundoff_data')
   return fd
 }
 
@@ -93,7 +100,8 @@ describe('updateGuardSoundoff — admin tier without the legacy admin role', () 
     expect(res?.error).toBeUndefined()
     // checkOneStorePerDay reads through oneStoreReadClient(): the admin fake must have been asked, or the passing edit above proves nothing about it.
     // Its only table is guard_soundoffs (SA-filed rows live there too); sa_soundoffs / deployment_soundoffs are not part of that read.
-    const reads = adminSelects()
+    // (The End edit's app-side belt, #3342, also reads the caller's employees and the End's linked reports on the admin client: those are not this read.)
+    const reads = adminSelects().filter((c) => !['employees', 'duty_extensions', 'undertime_reports'].includes(c.table))
     expect(reads.length).toBeGreaterThan(0)
     expect([...new Set(reads.map((c) => c.table))]).toEqual(['guard_soundoffs'])
     expect(reads.some((c) => c.filters.some((flt) => flt[0] === 'eq' && flt[1] === 'guard_id' && flt[2] === 'g1'))).toBe(true)
@@ -228,6 +236,136 @@ describe('updateGuardSoundoff — own reporter keeps the filing range', () => {
   it('does not refuse 24 for the own reporter as out of range', async () => {
     setupOwn()
     expect((await updateGuardSoundoff({}, editForm('end', '24')))?.error).not.toBe(OWN_ERROR)
+  })
+})
+
+// #3342: a guard's own End is editable for 30 minutes after filing; the action answers each refusal with fixed copy and files the report only when the hours diverge.
+describe('updateGuardSoundoff — own End window (#3342)', () => {
+  const ownRow = (minutesAgo: number) => ({
+    id: 'so-1', guard_id: 'g1', submitted_by: CALLER, filed_on_behalf: false, type: 'end', detachment_id: 'd1',
+    submitted_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(), shift: 'DS', hours_rendered: 8,
+  })
+  function setupOwnEnd(opts: { minutesAgo?: number; roles?: string[]; reports?: { review_status: string }[]; ownIds?: string[]; rpcStatus?: string; prescribed?: number | null } = {}) {
+    loadedType = 'end'
+    const row = ownRow(opts.minutesAgo ?? 5)
+    session = fakeSupabase({
+      user: { id: CALLER },
+      tables: {
+        guard_soundoffs: { select: { data: row, error: null }, update: { data: [{ id: 'so-1' }], error: null } },
+        profiles: { select: { data: { roles: opts.roles ?? ['guard'], status: 'active' }, error: null } },
+      },
+      rpc: { prescribed_hours_for_shift: { data: opts.prescribed === undefined ? 8 : opts.prescribed, error: null } },
+    })
+    adminFake = fakeSupabase({
+      tables: {
+        employees: { select: { data: (opts.ownIds ?? ['g1']).map((id) => ({ id })), error: null } },
+        // the guard's neighbourhood: the Start this End closes, then the End itself
+        guard_soundoffs: { select: (filters) => (filters.some((f) => f[0] === 'eq' && f[1] === 'id') ? { data: row, error: null } : { data: [{ id: 'st-1', type: 'start', submitted_at: new Date(Date.parse(row.submitted_at) - 9 * 3_600_000).toISOString(), detachment_id: 'd1' }, { id: row.id, type: 'end', submitted_at: row.submitted_at, detachment_id: 'd1' }], error: null }), update: { data: [{ id: 'so-1' }], error: null } },
+        duty_extensions: { select: { data: opts.reports ?? [], error: null } },
+        undertime_reports: { select: { data: [], error: null } },
+      },
+      ...(opts.rpcStatus ? { rpc: { edit_guard_soundoff_locked: { data: { status: opts.rpcStatus }, error: null } } } : {}),
+    })
+  }
+  // the form a guard posts: loaded 8 h / DS / d1; hours as given
+  function ownForm(hours: string, extra: Record<string, string> = {}) {
+    const fd = editForm('end', hours)
+    fd.delete('edit_reason_code')
+    fd.set('shift', 'DS'); fd.set('detachment_id', 'd1'); fd.set('expected_hours', '8')
+    for (const [k, v] of Object.entries(extra)) fd.set(k, v)
+    return fd
+  }
+  const sentPatch = () => (lockedEdits()[0]?.args as { p_patch: Record<string, unknown> }).p_patch
+
+  // Catches: an unchanged full-form submit (hours '8' vs stored 8) being treated as a change and asking for a report the guard never owed.
+  it('an unchanged full-form submit sends no end_report and no reason', async () => {
+    setupOwnEnd()
+    await updateGuardSoundoff({}, ownForm('8'))
+    expect(lockedEdits()).toHaveLength(1)
+    expect(sentPatch()).not.toHaveProperty('end_report')
+    expect(sentPatch()).not.toHaveProperty('edit_reason_code')
+  })
+
+  // Catches: hours raised past the prescribed figure inside the window saving with no report (the original hole), or the reason being dropped.
+  it('hours that diverge from the prescribed hours send the guard\'s reason and relief as end_report', async () => {
+    setupOwnEnd()
+    await updateGuardSoundoff({}, ownForm('12', { extension_reason: ' Relief late ', relief_arrived: 'yes' }))
+    expect(sentPatch().end_report).toEqual({ reason: 'Relief late', relief: 'yes' })
+  })
+
+  // Catches: a divergent edit going to the database with no reason typed (the RPC would refuse it with a generic failure).
+  it('hours that diverge with no reason are refused in the action, before the RPC', async () => {
+    setupOwnEnd()
+    const res = await updateGuardSoundoff({}, ownForm('12'))
+    expect(res?.error).toMatch(/duty extension or undertime/)
+    expect(lockedEdits()).toHaveLength(0)
+  })
+
+  // Catches: the app letting a guard change an End after the 30 minutes while the database is still being deployed (the belt), and the raw status leaking.
+  it('after the 30 minutes the action refuses with the fixed copy and never calls the RPC', async () => {
+    setupOwnEnd({ minutesAgo: 31 })
+    const res = await updateGuardSoundoff({}, ownForm('12', { extension_reason: 'x' }))
+    expect(res).toEqual({ error: 'This End of Duty can no longer be changed here. Ask your SA to correct it.' })
+    expect(lockedEdits()).toHaveLength(0)
+  })
+  it('a report already linked to the End is refused in the action', async () => {
+    setupOwnEnd({ reports: [{ review_status: 'approved' }] })
+    expect(await updateGuardSoundoff({}, ownForm('12', { extension_reason: 'x' }))).toEqual({ error: 'This End of Duty already has a report. Ask your SA to correct it.' })
+    expect(lockedEdits()).toHaveLength(0)
+  })
+  // Catches: a failed report read letting the edit through (fail open).
+  it('an unreadable linked-report read fails closed with the busy copy', async () => {
+    setupOwnEnd()
+    adminFake = fakeSupabase({ tables: { ...({} as object), employees: { select: { data: [{ id: 'g1' }], error: null } }, guard_soundoffs: { select: (filters) => (filters.some((f) => f[0] === 'eq' && f[1] === 'id') ? { data: ownRow(5), error: null } : { data: [{ id: 'so-1', type: 'end', submitted_at: ownRow(5).submitted_at, detachment_id: 'd1' }], error: null }) }, duty_extensions: { select: { data: null, error: { message: 'boom' } } }, undertime_reports: { select: { data: [], error: null } } } })
+    const res = await updateGuardSoundoff({}, ownForm('12', { extension_reason: 'x' }))
+    expect(res?.error).toMatch(/Try again in a moment/)
+    expect(res?.error).not.toMatch(/boom/)
+    expect(lockedEdits()).toHaveLength(0)
+  })
+
+  // Catches: a status the database answers (and the belt did not foresee) surfacing as "Could not save" or raw text instead of its own sentence.
+  it.each([
+    ['end_locked', 'This End of Duty can no longer be changed here. Ask your SA to correct it.'],
+    ['own_record_locked', "You can't change your own End of Duty. Ask another SA or admin."],
+    ['end_report_linked', 'This End of Duty already has a report. Ask your SA to correct it.'],
+    ['end_store_required', 'Choose a store for this End of Duty.'],
+    ['report_reason_missing', 'These hours need a duty extension or undertime report. Reload the page and try again.'],
+    ['reason_required', 'Choose a reason for this correction.'],
+    ['end_report_pending', "Review the guard's pending report first, then correct the hours."],
+  ])('the database status %s returns its fixed copy', async (status, copy) => {
+    setupOwnEnd({ rpcStatus: status })
+    expect(await updateGuardSoundoff({}, ownForm('8', { shift: 'NS' }))).toEqual({ error: copy })
+  })
+
+  describe('admin direct form', () => {
+    // Catches: a material End change reaching the database with no reason (or a made-up one) instead of the admin's own.
+    it('a material End change without a reason is refused before the RPC', async () => {
+      setup(['department_manager'], 'end')
+      const fd = editForm('end', '9')
+      fd.delete('edit_reason_code')
+      expect(await updateGuardSoundoff({}, fd)).toEqual({ error: 'Choose a reason for this correction.' })
+      expect(lockedEdits()).toHaveLength(0)
+    })
+    it('a reason code outside the list is refused like none', async () => {
+      setup(['department_manager'], 'end')
+      const fd = editForm('end', '9')
+      fd.set('edit_reason_code', 'made_up')
+      expect(await updateGuardSoundoff({}, fd)).toEqual({ error: 'Choose a reason for this correction.' })
+      expect(lockedEdits()).toHaveLength(0)
+    })
+    it('with a valid reason code (and detail) it reaches the RPC carrying edit_reason_code', async () => {
+      setup(['department_manager'], 'end')
+      const fd = editForm('end', '9')
+      fd.set('edit_reason_detail', ' typo ')
+      expect((await updateGuardSoundoff({}, fd))?.error).toBeUndefined()
+      expect(lockedEdits()[0].args).toMatchObject({ p_patch: { hours_rendered: 9, edit_reason_code: 'incorrect_soundoff_data', edit_reason_detail: 'typo' } })
+    })
+    // Catches: an admin correcting their OWN End (the beneficiary) because the form now accepts a reason.
+    it('an admin correcting an End on their own employee record gets own_record_locked before the RPC', async () => {
+      setup(['department_manager'], 'end', ['g1'])
+      expect(await updateGuardSoundoff({}, editForm('end', '9'))).toEqual({ error: "You can't change your own End of Duty. Ask another SA or admin." })
+      expect(lockedEdits()).toHaveLength(0)
+    })
   })
 })
 

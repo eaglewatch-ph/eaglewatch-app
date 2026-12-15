@@ -16,6 +16,8 @@ import MovementDetailsBody from '@/components/movements/MovementDetailsBody'
 import MovementRowActions from '@/components/movements/MovementRowActions'
 import { isAutoFiledResignation, isSystemFiledImportReturn } from '@/lib/movements/system-filed'
 import { PlainTh, SortableTh, type SortState } from '@/components/movements/TableControls'
+import MobileSort, { type MobileSortOption } from '@/components/tables/MobileSortSelect'
+import { useUrlParams } from '@/lib/use-url-params'
 import type { MovementStatus } from '@/lib/movements/status-transitions'
 import { statusPill } from '@/components/admin/queue-page/tokens'
 import ViewToggle from '@/components/ui/ViewToggle'
@@ -32,6 +34,13 @@ import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 const COL_WIDTHS = [128, 151, 96, 134, 94, 75, 142, 104, 112]
 const TABLE_MIN_WIDTH = 1036
 const COL_WIDTHS_TOTAL = COL_WIDTHS.reduce((a, b) => a + b, 0)
+
+/** The phone's Sort list: the same columns the table headers sort (the cards have no headers). Keys are the `?sort=` keys the headers write. */
+const RECORDS_SORT_OPTIONS: MobileSortOption[] = [
+  { key: 'movement', label: 'Movement', kind: 'text' }, { key: 'guard', label: 'Guard', kind: 'text' },
+  { key: 'detachment', label: 'Detachment', kind: 'text' }, { key: 'start_date', label: 'Date', kind: 'date' },
+  { key: 'reported', label: 'Submitted', kind: 'date' },
+]
 
 export default function RecordsTable({
   rows,
@@ -84,6 +93,13 @@ export default function RecordsTable({
   // Phones always get cards without overwriting the saved desktop Cards / Table choice (useListView).
   const { view, setView, isPhone } = useListView(viewStorageKey)
   const [cols, setCols] = useCardColumns(colsStorageKey)
+  // The card list's Sort writes the same URL param the table headers do (so the server orders the page).
+  const { writeParams } = useUrlParams()
+  const sortParam = `${paramPrefix}sort`
+  const onSortPick = (next: SortState) => writeParams((sp) => {
+    if (next) sp.set(sortParam, `${next.key}:${next.dir}`)
+    else sp.delete(sortParam)
+  })
 
   return (
     <>
@@ -97,6 +113,9 @@ export default function RecordsTable({
 
       {/* Card view — shown on all viewports when view === 'cards'.
           Records has no overdue sections or file-modal, so isOverdue=false, no onChipClick. */}
+      {view === 'cards' && (
+        <div className="mb-2 [&_select]:min-h-[44px]"><MobileSort options={RECORDS_SORT_OPTIONS} state={currentSort} setSort={onSortPick} /></div>
+      )}
       {view === 'cards' ? (
         <MovementMobileCardList
           rows={rows}

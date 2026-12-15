@@ -49,6 +49,7 @@
 
 import { createClient } from '@supabase/supabase-js'
 import { isLocalOrPreviewSupabaseUrl } from './local-url.mjs'
+import { ensureMcdoUirsRequired } from './mcdo-uirs-required.mjs'
 import { isMissingCreatedAtColumn, makeStampSource, withFreshCreatedAt } from '../../scripts/lib/e2e-seed-created-at.mjs'
 
 const URL = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -948,6 +949,11 @@ async function main() {
       })
       if (moved.error) die(`seed mcdo send state failed: ${moved.error.message}`)
     }
+
+    // Production has McDonalds' UIRs-required switch ON with no start date; the client row is created above, after the migration that
+    // turned it on, so switch it on here (local stacks only, see mcdo-uirs-required.mjs; a no-op when already ON). Only the client row this
+    // section resolved above: clients.name is not unique.
+    ensureMcdoUirsRequired(URL, attnClientId)
   }
 
   console.log('[seed] done:', {

@@ -32,13 +32,13 @@ describe('buildChasePdfRows', () => {
 
   it('counts: guards is the listed rows; there is no originals figure at all', () => {
     const { counts } = buildChasePdfRows({ docRows: fixture(), typesFilter: undefined })
-    expect(counts).toEqual({ expiredDocs: 1, expiringDocs: 0, missingDocs: 0, guards: 1 })
+    expect(counts).toEqual({ expiredDocs: 1, expiringDocs: 0, missingDocs: 0, guards: 1, expiredGuards: 1, missingGuards: 0, expiringGuards: 0 })
   })
 
   it('follows the document selection: an excluded document gives no need and drops a guard left with nothing', () => {
     const { rows, counts } = buildChasePdfRows({ docRows: fixture(), typesFilter: ['drug_test'] })
     expect(rows).toEqual([])
-    expect(counts).toEqual({ expiredDocs: 0, expiringDocs: 0, missingDocs: 0, guards: 0 })
+    expect(counts).toEqual({ expiredDocs: 0, expiringDocs: 0, missingDocs: 0, guards: 0, expiredGuards: 0, missingGuards: 0, expiringGuards: 0 })
   })
 
   it('a printed row carries no original-copy fields', () => {
@@ -96,7 +96,9 @@ describe('compileChasePdfRows / sumChaseCounts', () => {
     expect(sumChaseCounts([a, b])).toEqual({
       expiredDocs: a.counts.expiredDocs + b.counts.expiredDocs, expiringDocs: a.counts.expiringDocs + b.counts.expiringDocs,
       missingDocs: a.counts.missingDocs + b.counts.missingDocs, guards: 3,
+      expiredGuards: a.counts.expiredGuards + b.counts.expiredGuards, missingGuards: a.counts.missingGuards + b.counts.missingGuards,
+      expiringGuards: a.counts.expiringGuards + b.counts.expiringGuards,
     })
-    expect(sumChaseCounts([])).toEqual({ expiredDocs: 0, expiringDocs: 0, missingDocs: 0, guards: 0 })
+    expect(sumChaseCounts([])).toEqual({ expiredDocs: 0, expiringDocs: 0, missingDocs: 0, guards: 0, expiredGuards: 0, missingGuards: 0, expiringGuards: 0 })
   })
 })

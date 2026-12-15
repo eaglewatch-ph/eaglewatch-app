@@ -123,9 +123,10 @@ describe('MONITORED_CRONS', () => {
     // +1 pg_cron (DTR flag queue drain: every minute, dtr-flags-drain; #3099/#3114/#2963).
     // +1 heartbeat (signed-DMC overdue reminders: daily 08:30 PHT, dmc-signed-overdue; #3242).
     // +1 heartbeat (discipline-case notice outbox sweep: every 15 min, discipline-notice-sweep; #3416).
-    expect(MONITORED_CRONS).toHaveLength(82)
+    // +3 pg_cron (7th-Day Duty: seven-day-reconcile, seven-day-reconcile-full, seven-day-hourly).
+    expect(MONITORED_CRONS).toHaveLength(85)
     expect(MONITORED_CRONS.filter((c) => c.mode === 'heartbeat')).toHaveLength(70)
-    expect(MONITORED_CRONS.filter((c) => c.mode === 'pg_cron')).toHaveLength(12)
+    expect(MONITORED_CRONS.filter((c) => c.mode === 'pg_cron')).toHaveLength(15)
   })
   it('pg_cron jobNames match the live cron.job names exactly (mixed hyphen/underscore)', () => {
     const names = MONITORED_CRONS.filter((c) => c.mode === 'pg_cron').map((c) => (c as { jobName: string }).jobName).sort()
@@ -140,6 +141,9 @@ describe('MONITORED_CRONS', () => {
       'guard-request-access-log-retention',
       'rate_limit_buckets_cleanup',
       'refresh-consecutive-streaks',
+      'seven-day-hourly',
+      'seven-day-reconcile',
+      'seven-day-reconcile-full',
       'snapshot_kpis_daily',
       'website-leads-trash-retention',
     ].sort())

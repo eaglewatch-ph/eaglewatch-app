@@ -33,11 +33,12 @@ import { isOnline, useOnlineStatus } from '@/lib/offline/use-online-status'
 import { useSubmitTelemetry } from '@/lib/monitoring/use-submit-telemetry'
 import { getAdmittedIdentity, readPrescribedMap } from '@/lib/offline/identity'
 import { prescribedForPick, classifyDivergence } from '@/lib/soundoff/prescribed'
-import { Textarea } from '@/components/ui/textarea'
+import EndReportFields, { RadioDot } from '@/components/reports/EndReportFields'
 import type { UploadItem } from '@/lib/storage/use-eager-uploads'
 import type { QueueItem } from '@/lib/offline/queue'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
+import { PhtTime } from '@/components/datetime/PhtTime'
 
 type BuiltItem = Omit<QueueItem, 'v' | 'status' | 'attempts' | 'savedAt' | 'id' | 'clientSubmissionId'>
 
@@ -70,6 +71,8 @@ type SoundoffSubmitResult = {
     detachment_name: string | null
   }
   micro_shift?: { id: string; submitted_at: string; minutes: number }
+  // #3554: a second own Start on a day whose first duty can still be erased: the form asks, then re-submits with confirm_replace_day = token ('end-id[,start-id]@version': the pair the dialog shows plus a digest of the End's hours, so a correction in between asks again).
+  replace_day?: { token: string; start_at: string | null; end_at: string; hours: number | null }
 }
 
 interface Props {
@@ -109,26 +112,6 @@ interface Props {
   // and the device clock (guard phones are often skewed) can disagree and
   // fail hydration. Seeds a ticking client clock below.
   nowMs: number
-}
-
-/**
- * Visual radio dot for a `sr-only` radio — the label (already `px-4 py-3` =
- * 44px, or `TAP_ALWAYS` where it isn't padded) is the real tap target, same
- * idea as the `CheckRow` checkbox pattern in SAInspectionSPForm.tsx. Purely
- * CSS (`peer-checked:`), so it works for both the controlled Type/Shift
- * radios and the uncontrolled relief-arrived radios without extra state.
- */
-function RadioDot({ color }: { color: 'blue' | 'amber' | 'sky' }) {
-  const checkedCls = {
-    blue: 'peer-checked:bg-blue-600 peer-checked:border-blue-600',
-    amber: 'peer-checked:bg-amber-600 peer-checked:border-amber-600',
-    sky: 'peer-checked:bg-sky-600 peer-checked:border-sky-600',
-  }[color]
-  return (
-    <span
-      className={`flex-shrink-0 w-5 h-5 rounded-full border-2 border-gray-300 bg-white transition-colors peer-checked:ring-4 peer-checked:ring-inset peer-checked:ring-white ${checkedCls}`}
-    />
-  )
 }
 
 function computeSuggestedHours(startTime: string | null, now: number): number | null {
@@ -210,6 +193,9 @@ export default function NewGuardSoundoffForm({
   // early-return before the network call.
   const formRef = useRef<HTMLFormElement>(null)
   const confirmMicroShiftRef = useRef(false)
+  // The erase-first-duty confirm (#3554): the End id the guard confirmed, set just before requestSubmit and captured one-shot at the top of handleSubmit, exactly like the micro-shift confirm.
+  const confirmReplaceDayRef = useRef<string | null>(null)
+  const [replaceDay, setReplaceDay] = useState<NonNullable<SoundoffSubmitResult['replace_day']> | null>(null)
   // Bumped to remount the photo uploader (drops its items + aborts uploads) on a user
   // type switch. The photo belongs to the sound-off it was taken for: a carried-over
   // End photo was being filed again on the next Start.
@@ -230,6 +216,8 @@ export default function NewGuardSoundoffForm({
     setType(next)
     setWarningsDismissed(true)
     confirmMicroShiftRef.current = false
+    confirmReplaceDayRef.current = null
+    setReplaceDay(null)
   }
 
   // Offline awareness: read the cached identity to get a fresh prescribed-hours
@@ -335,6 +323,8 @@ export default function NewGuardSoundoffForm({
     setWarningsDismissed(false)
     setDraftDismissed(true)
     confirmMicroShiftRef.current = false
+    confirmReplaceDayRef.current = null
+    setReplaceDay(null)
     setItems([])
     setPhotoState({ pending: false, hasError: false, hasUnsendableError: false, urls: [] })
     setPhotoResetKey((k) => k + 1)
@@ -514,6 +504,8 @@ export default function NewGuardSoundoffForm({
     // busy / photo pending / photo error) can't leave it set for a later submit.
     const confirmMicroShift = confirmMicroShiftRef.current
     confirmMicroShiftRef.current = false
+    const confirmReplaceDay = confirmReplaceDayRef.current
+    confirmReplaceDayRef.current = null
     if (isOnDuty && !isSuperAdmin) {
       const lat = (e.currentTarget.elements.namedItem('latitude') as HTMLInputElement | null)?.value
       if (!lat) {
@@ -532,6 +524,7 @@ export default function NewGuardSoundoffForm({
     // hidden photo_url input already carries the URL. Required for start/end.
     const fd = new FormData(e.currentTarget)
     if (confirmMicroShift) fd.set('confirm_micro_shift', '1')
+    if (confirmReplaceDay) fd.set('confirm_replace_day', confirmReplaceDay)
     if (isOnDuty) {
       const ridesQueue = photoRidesQueue(isOnline())
       if (photoState.pending && !ridesQueue) {
@@ -612,6 +605,7 @@ export default function NewGuardSoundoffForm({
           // Route duplicate/open_session/error into the existing state-driven UI.
           submit.set('error')
           setState(r)
+          setReplaceDay(r.replace_day ?? null)
         },
         buildQueueItem,
       })
@@ -880,81 +874,13 @@ export default function NewGuardSoundoffForm({
             </p>
           )}
 
-          {/* Extension fields — revealed when hours exceed prescribed */}
-          {showExtension && (
-            <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-3">
-              <p className="text-sm font-medium text-amber-800">
-                ⚠ Exceeds prescribed {effectivePrescribedHours} hrs — please complete the Duty Extension below.
-              </p>
-              <div>
-                <label className="block text-xs font-medium text-amber-900 mb-1">
-                  Reason for Extension <span className="text-red-500">*</span>
-                </label>
-                <Textarea
-                  name="extension_reason"
-                  required={showExtension}
-                  maxLength={1000}
-                  value={extensionReason}
-                  onChange={(e) => setExtensionReason(e.target.value)}
-                  placeholder="e.g. Relief guard did not arrive on time"
-                  className="w-full border-amber-300 rounded-lg bg-white focus:ring-amber-400"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-amber-900 mb-2">
-                  Did the relief guard arrive?
-                </label>
-                <div className="flex gap-4">
-                  {[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }].map((opt) => (
-                    <label key={opt.value} className={`flex items-center gap-2 cursor-pointer ${TAP_ALWAYS}`}>
-                      <input type="radio" name="relief_arrived" value={opt.value} required={showExtension} className="peer sr-only" />
-                      <RadioDot color="amber" />
-                      <span className="text-sm text-amber-900">{opt.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-              <input type="hidden" name="prescribed_hours" value={effectivePrescribedHours ?? ''} />
-            </div>
-          )}
-
-          {/* Undertime fields — revealed when hours below prescribed */}
-          {showUndertime && (
-            <div className="mt-3 rounded-lg border border-sky-300 bg-sky-50 p-4 space-y-3">
-              <p className="text-sm font-medium text-sky-800">
-                ⚠ Below prescribed {effectivePrescribedHours} hrs — please complete the Undertime Report below.
-              </p>
-              <div>
-                <label className="block text-xs font-medium text-sky-900 mb-1">
-                  Reason for Undertime <span className="text-red-500">*</span>
-                </label>
-                <Textarea
-                  name="undertime_reason"
-                  required={showUndertime}
-                  maxLength={1000}
-                  value={undertimeReason}
-                  onChange={(e) => setUndertimeReason(e.target.value)}
-                  placeholder="e.g. Reliever arrived early, medical emergency"
-                  className="w-full border-sky-300 rounded-lg bg-white focus:ring-sky-400"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-sky-900 mb-2">
-                  Did the relief guard arrive?
-                </label>
-                <div className="flex gap-4">
-                  {[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }].map((opt) => (
-                    <label key={opt.value} className={`flex items-center gap-2 cursor-pointer ${TAP_ALWAYS}`}>
-                      <input type="radio" name="undertime_relief_arrived" value={opt.value} required={showUndertime} className="peer sr-only" />
-                      <RadioDot color="sky" />
-                      <span className="text-sm text-sky-900">{opt.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-              <input type="hidden" name="prescribed_hours" value={effectivePrescribedHours ?? ''} />
-            </div>
-          )}
+          {/* Extension / undertime fields — revealed when hours differ from prescribed */}
+          <EndReportFields
+            kind={showExtension ? 'extension' : showUndertime ? 'undertime' : 'none'}
+            prescribedHours={effectivePrescribedHours}
+            reason={showExtension ? extensionReason : undertimeReason}
+            onReasonChange={showExtension ? setExtensionReason : setUndertimeReason}
+          />
         </div>
       )}
 
@@ -1055,7 +981,9 @@ export default function NewGuardSoundoffForm({
             Same type ({state.duplicate.type.replace('_', ' ')}
             {state.duplicate.shift ? `, ${state.duplicate.shift}` : ''}) was submitted at{' '}
             <PhtDateTime value={new Date(state.duplicate.submitted_at)} preset="medium" />.
-            Edit it if it's wrong, or delete it to file a fresh one.
+            {state.duplicate.type === 'end'
+              ? "You can fix it from Edit for 30 minutes after filing; after that, ask your SA to correct it."
+              : "Edit it if it's wrong, or delete it to file a fresh one."}
           </p>
           <div className="flex flex-wrap gap-3 pt-1">
             <Link
@@ -1064,14 +992,17 @@ export default function NewGuardSoundoffForm({
             >
               Edit the existing sound-off →
             </Link>
-            <button
-              type="button"
-              disabled={isDeleting}
-              onClick={() => { setDeleteDupId(state.duplicate!.id); setDeleteOpen(true) }}
-              className={`inline-flex items-center text-sm font-medium text-red-700 underline hover:text-red-900 disabled:opacity-60 ${TAP_ALWAYS}`}
-            >
-              {isDeleting ? 'Deleting…' : 'Delete & refile'}
-            </button>
+            {/* an End of Duty is never deleted by its own guard (the database refuses it): no Delete & refile for one */}
+            {state.duplicate.type !== 'end' && (
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => { setDeleteDupId(state.duplicate!.id); setDeleteOpen(true) }}
+                className={`inline-flex items-center text-sm font-medium text-red-700 underline hover:text-red-900 disabled:opacity-60 ${TAP_ALWAYS}`}
+              >
+                {isDeleting ? 'Deleting…' : 'Delete & refile'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1121,6 +1052,28 @@ export default function NewGuardSoundoffForm({
       )}
 
       {/* Portalled to <body>, so it is not inside the form's DOM. */}
+      <ConfirmActionDialog
+        open={replaceDay !== null}
+        onOpenChange={(o) => { if (!o) { setReplaceDay(null); setState({}) } }}
+        title="This will erase your first duty today"
+        description={replaceDay && (
+          <>
+            You already ended duty today
+            {replaceDay.start_at ? <>, started <PhtTime value={replaceDay.start_at} /> and ended </> : <>, ended </>}
+            <PhtTime value={replaceDay.end_at} />
+            {replaceDay.hours !== null ? <> ({replaceDay.hours} hrs)</> : null}.
+            Filing this Start erases that first duty and its hours. A super-admin can restore it from Trash: ask your SA if you need it back. Cancel to keep it.
+          </>
+        )}
+        confirmLabel="Erase and start again"
+        onConfirm={() => {
+          const token = replaceDay?.token
+          setReplaceDay(null)
+          if (!token) return
+          confirmReplaceDayRef.current = token
+          formRef.current?.requestSubmit()
+        }}
+      />
       <ConfirmActionDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}

@@ -18,6 +18,7 @@ import { getGuardDutyStreak } from '@/lib/dashboard/role-home/fetchers/guard/str
 import { getSaScopeForEmployee, clientBucket } from '@/lib/dashboard/role-home/fetchers/sa/scope'
 import { getPrescribedHoursMatrix } from '@/lib/soundoff/prescribed-matrix-cache'
 import { todayPHT } from '@/lib/datetime/pht'
+import { SOUNDOFF_EMPLOYEE_TYPES } from '@/lib/soundoff/employee-types'
 import { isArrivalSoundoffGloballyEnabled } from '@/lib/deployment-soundoff/enabled'
 
 export async function getOfflineIdentity(): Promise<CachedIdentity | null> {
@@ -35,7 +36,7 @@ export async function getOfflineIdentity(): Promise<CachedIdentity | null> {
   // A failed read is not "no roles": the roles decide the whole identity, so seed nothing (null keeps the prior cache) (#2196).
   if (profileErr) return null
 
-  // Accept guard OR sa; 'guard' < 'sa' so ASC order picks the guard row if both.
+  // Accept guard, sa or supervisor (all three file guard sound-offs); 'guard' < 'sa' < 'supervisor' so ASC order picks the guard row first.
   // Matched by user_id OR linked_user_ids: a second login of the same guard/SA gets the same offline identity
   // (otherwise it seeds no employee, no SA store scope and no where-to-report).
   // employeeForUser: the primary user_id row wins (type order breaks a tie), a lone alias row is used, an
@@ -44,7 +45,7 @@ export async function getOfflineIdentity(): Promise<CachedIdentity | null> {
     id: string; employee_type: string; detachment_id: string | null; shift: string | null
     guard_code: string | null; full_name: string | null; detachments: { name: string | null } | null
   }>(supabase, user.id, 'identity', {
-    types: ['guard', 'sa'], order: { column: 'employee_type', ascending: true },
+    types: SOUNDOFF_EMPLOYEE_TYPES, order: { column: 'employee_type', ascending: true },
   })
   if (empErr) console.error('[offline-identity] employee lookup failed; seeding without an employee', empErr)
 

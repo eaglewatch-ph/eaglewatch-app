@@ -18,11 +18,12 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import type { HrAddressRow } from '@/lib/accessibility/address-check/types'
 import { addressFlagsColumns } from './address-flags-columns'
 import AddressRulingDialog from './AddressRulingDialog'
-import ContactDiffersList from './ContactDiffersList'
-import type { ContactDiffRow } from '@/lib/accessibility/contact-differs/types'
+import OldSiteDifferencesList from './OldSiteDifferencesList'
+import { LinkTabs } from '@/components/ui/link-tabs'
+import { OLD_SITE_FIELD_LABELS, type OldSiteDiffRow, type OldSiteField, type OldSiteFieldCounts } from '@/lib/accessibility/old-site-differences/types'
 
 type Section = { label: string; definition: string; emptyBody: string }
-const TAXONOMY: Record<'cases' | 'needs-hr' | 'contacts', Section> = {
+const TAXONOMY: Record<'cases' | 'needs-hr' | 'old-site', Section> = {
   cases: {
     label: 'Open flags',
     definition: 'A supervisor flagged the address a guard sent. The old address was put back when it still could be. Rule on each one.',
@@ -33,15 +34,15 @@ const TAXONOMY: Record<'cases' | 'needs-hr' | 'contacts', Section> = {
     definition: 'Address updates no supervisor confirmed within 7 days, or that no supervisor can check (no detachment or no supervisor assigned).',
     emptyBody: 'Every address update has a supervisor who can check it.',
   },
-  contacts: {
-    label: 'Contact differs from old site',
-    definition: "Guards whose contact number in the app is not the one the old site showed in its latest export.",
-    emptyBody: "Every contact number matches the old site's.",
+  'old-site': {
+    label: 'Old site differences',
+    definition: "Guards whose contact number, civil status or address in the app is not the one the old site showed in its latest export. One row per detail.",
+    emptyBody: "Nothing differs from the old site's latest export.",
   },
 }
 
 export default function AddressFlagsPanel(props: {
-  view: 'cases' | 'needs-hr' | 'contacts'
+  view: 'cases' | 'needs-hr' | 'old-site'
   /** The page of rows to show, already cut from the full list. */
   rows: HrAddressRow[]
   total: number
@@ -51,12 +52,18 @@ export default function AddressFlagsPanel(props: {
   nextHref: string | null
   casesHref: string
   needsHrHref: string
-  contactsHref: string
-  /** The Contact differs view's page of rows (empty in the other views). */
-  contactRows: ContactDiffRow[]
-  contactsCount: number | null
-  /** The viewer holds the Human Resources edit right: shows "Use old site's number". */
-  canEditContacts: boolean
+  oldSiteHref: string
+  /** The Old site differences view's page of rows (empty in the other views). */
+  oldSiteRows: OldSiteDiffRow[]
+  /** The "Old site differences" view tab's count: the WHOLE list, whatever the Field filter says (`total` is the filtered list's size). */
+  oldSiteCount: number | null
+  /** Each field's size in the whole list (the Field filter's counts); null when the read gave none. */
+  oldSiteCounts: OldSiteFieldCounts | null
+  /** The Field filter in force (null = every field) and the link of each of its tabs. */
+  oldSiteField: OldSiteField | null
+  oldSiteFieldHrefs: Record<'all' | OldSiteField, string>
+  /** The viewer holds the Human Resources edit right: shows "Use old site's value" in a row menu. */
+  canEditOldSite: boolean
   casesCount: number | null
   needsHrCount: number | null
   loadFailed: boolean
@@ -81,6 +88,14 @@ export default function AddressFlagsPanel(props: {
     ]
     return <RowMenu who={r.guardName ?? r.guardCode ?? 'guard'} items={items} />
   }
+  const counts = props.oldSiteCounts
+  const withCount = (label: string, n: number | undefined) => (n === undefined ? label : `${label} (${n})`)
+  const fieldTabs = [
+    { id: 'all', label: withCount('All', counts ? counts.contact + counts.civilStatus + counts.address : undefined), href: props.oldSiteFieldHrefs.all },
+    { id: 'contact', label: withCount(OLD_SITE_FIELD_LABELS.contact, counts?.contact), href: props.oldSiteFieldHrefs.contact },
+    { id: 'civil_status', label: withCount(OLD_SITE_FIELD_LABELS.civil_status, counts?.civilStatus), href: props.oldSiteFieldHrefs.civil_status },
+    { id: 'address', label: withCount(OLD_SITE_FIELD_LABELS.address, counts?.address), href: props.oldSiteFieldHrefs.address },
+  ]
   const tab = (href: string, label: string, count: number | null, active: boolean) => (
     <Link
       href={href}
@@ -96,15 +111,18 @@ export default function AddressFlagsPanel(props: {
       <nav aria-label="Address flags view" className="inline-flex rounded-md border bg-card p-0.5 text-sm">
         {tab(props.casesHref, 'Open flags', props.casesCount, view === 'cases')}
         {tab(props.needsHrHref, 'Needs an HR check', props.needsHrCount, view === 'needs-hr')}
-        {tab(props.contactsHref, 'Contact differs from old site', props.contactsCount, view === 'contacts')}
+        {tab(props.oldSiteHref, 'Old site differences', props.oldSiteCount, view === 'old-site')}
       </nav>
       {loadFailed && <LoadFailedAlert what="the address list" />}
       <SectionPanel title={section.label} count={loadFailed ? undefined : total} definition={section.definition}>
         {/* A failed read shows the alert above and nothing here: an empty table would say "No rows match" about a list we could not read. */}
         {!loadFailed && (
           <>
-            {view === 'contacts' ? (
-              <ContactDiffersList rows={props.contactRows} canEdit={props.canEditContacts} canViewEmployees={props.canViewEmployees ?? false} />
+            {view === 'old-site' ? (
+              <>
+                <LinkTabs label="Field" current={props.oldSiteField ?? 'all'} items={fieldTabs} className="mb-3" />
+                <OldSiteDifferencesList rows={props.oldSiteRows} field={props.oldSiteField} canEdit={props.canEditOldSite} canViewEmployees={props.canViewEmployees ?? false} />
+              </>
             ) : (
               <ResponsiveTable
                 columns={addressFlagsColumns({ onReview, menu })}

@@ -33,6 +33,20 @@ import { oldestOffScreenWeekStart, toOffScreenChange, type OffScreenChange } fro
 
 const INACTIVE_LIST = `(${EMPLOYEE_INACTIVE_STATUSES.join(',')})`
 
+// "Licence renewal in review" (a security_license record with pending_renewal_id set, the marker doc201_expired_by_detachment uses) read
+// in the SAME employees statement as license_expiry_date: doc201_apply_renewal moves the date and clears the marker in one transaction, so
+// one statement sees both or neither. A separate lookup could pair the old date with the cleared marker and chase a renewed licence.
+// The embed is filtered to the pending security_license record (the filters narrow the embedded rows, never the guards); the one FK
+// between the two tables makes the embed unambiguous. hasPendingLicence re-checks the row so a dropped filter can never over-mark.
+const LESC_PENDING_EMBED = 'employee_document_records(pending_renewal_id, document_types!inner(key))'
+const LESC_PENDING_KEY_PATH = 'employee_document_records.document_types.key'
+const LESC_PENDING_MARKER_PATH = 'employee_document_records.pending_renewal_id'
+function hasPendingLicence(e: any): boolean {
+  return (e.employee_document_records ?? []).some(
+    (r: any) => r.pending_renewal_id != null && (Array.isArray(r.document_types) ? r.document_types[0] : r.document_types)?.key === 'security_license',
+  )
+}
+
 export interface CommittedBatchLite {
   id: string
   importedAt: string
@@ -460,6 +474,8 @@ export interface RankedDetachmentRow {
   perTypeWorst?: Partial<Record<Doc201GridKey, number>>
   /** Guards per EXACT set of expired documents: { 'drug_test,lesc': 2 } (sorted, comma-joined keys). Absent like `perTypeWorst`. */
   guardSets?: Record<string, number>
+  /** Guards per EXACT set of documents due within 30 days (same key format as `guardSets`). Absent when the RPC predates migration 20270223090000. */
+  expiringGuardSets?: Record<string, number>
 }
 
 /** League table of detachments by expired-doc count — Task 1's
@@ -485,6 +501,7 @@ export async function loadRankedByDetachment(today: string): Promise<RankedByDet
     // Undefined (not {}) for an old RPC without the columns: an empty object would claim "no expired documents".
     perTypeWorst: r.per_type_worst ?? undefined,
     guardSets: r.guard_sets ?? undefined,
+    expiringGuardSets: r.expiring_guard_sets ?? undefined,
   })) }
 }
 
@@ -518,9 +535,11 @@ export async function loadDetachmentDocRows(
   const supabase = await createClient()
   const { data: emps, error, status } = await (supabase as any)
     .from('employees')
-    .select('id, full_name, guard_code, position, employee_type, status, detachment_id, license_expiry_date, detachments!detachment_id(name)')
+    .select('id, full_name, guard_code, position, employee_type, status, detachment_id, license_expiry_date, detachments!detachment_id(name), ' + LESC_PENDING_EMBED)
     .eq('detachment_id', detachmentId)
     .not('status', 'in', INACTIVE_LIST)
+    .eq(LESC_PENDING_KEY_PATH, 'security_license')
+    .not(LESC_PENDING_MARKER_PATH, 'is', null)
     .limit(1000)
   // An error-less status 0 reply never reached the server (same rule as selectInChunksStrict / fetchAllRows): unavailable, not "nobody here".
   if (error || status === 0) {
@@ -566,6 +585,13 @@ export async function loadDetachmentDocRows(
   const pending = new Set(
     allRecords.filter((r) => r.pendingRenewalId != null).map((r) => `${r.employeeId}:${r.docKey}`),
   )
+  // The licence date lives on employees, so its pending marker is the guard's security_license record (same condition as the Overview
+  // RPC). Only a guard WITH a licence date: a pending stub against a never-filed licence stays missing, like every other document.
+  // The marker came back in the SAME employees read as the date (one snapshot): a renewal approved a moment later cannot leave an
+  // expired date without its marker.
+  if (!docKeys || docKeys.includes(DOC201_LESC_KEY)) {
+    for (const e of inScope) if (e.license_expiry_date && hasPendingLicence(e)) pending.add(`${e.id}:${DOC201_LESC_KEY}`)
+  }
   const withLesc = [
     ...records,
     ...lescRecords(inScope.map((e: any) => ({ id: e.id, licenseExpiryDate: e.license_expiry_date }))),
@@ -632,8 +658,10 @@ export async function loadAllDetachmentDocRows(
     fetchAllRows<any>(() =>
       (supabase as any)
         .from('employees')
-        .select('id, full_name, guard_code, position, employee_type, detachment_id, license_expiry_date, status, detachments!detachment_id(name)')
+        .select('id, full_name, guard_code, position, employee_type, detachment_id, license_expiry_date, status, detachments!detachment_id(name), ' + LESC_PENDING_EMBED)
         .not('status', 'in', INACTIVE_LIST)
+        .eq(LESC_PENDING_KEY_PATH, 'security_license')
+        .not(LESC_PENDING_MARKER_PATH, 'is', null)
         .order('id', { ascending: true }),
     ),
     // Records for the WHOLE table, no employees embed: the roster above is the
@@ -670,6 +698,13 @@ export async function loadAllDetachmentDocRows(
     if (wantLesc && e.license_expiry_date) {
       recordsByGuard.set(e.id, [{ employeeId: e.id, docKey: DOC201_LESC_KEY, expiryDate: e.license_expiry_date }])
     }
+  }
+
+  // Licence under a pending renewal: the RPC drops that LESC, so the sheet marks it pending (muted, not counted) instead of chasing it.
+  // Only a guard WITH a licence date (a pending stub against a never-filled licence stays missing, like every other document). The marker
+  // rides in the roster read above, in the same snapshot as the date.
+  if (wantLesc) {
+    for (const e of inScope) if (e.license_expiry_date && hasPendingLicence(e)) pending.add(`${e.id}:${DOC201_LESC_KEY}`)
   }
 
   for (const r of recRows) {

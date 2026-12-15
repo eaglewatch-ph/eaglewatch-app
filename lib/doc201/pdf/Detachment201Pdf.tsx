@@ -186,6 +186,7 @@ const styles = StyleSheet.create({
   statGap: { width: 5 },
   statNum: { fontSize: 14, fontWeight: 'bold', color: COLORS.ink },
   statLabel: { fontSize: 6.5, color: COLORS.muted, textAlign: 'center', marginTop: 1 },
+  statSub: { fontSize: 6, color: COLORS.faint, textAlign: 'center', marginTop: 0.5 },
 
   meta: { fontSize: 7.5, color: COLORS.faint, textAlign: 'center', marginBottom: 3 },
   legend: { fontSize: 7, color: COLORS.muted, textAlign: 'center', marginBottom: 8 },
@@ -295,7 +296,7 @@ export function SheetTitle({ title, siteName, scopeLabel }: { title: string; sit
 }
 
 /** A row of small stat boxes (number over label). The one tile layout of every 201 sheet: the compliance sheets (ChaseStats) and the Hard copies pack. */
-export function StatTiles({ boxes }: { boxes: ReadonlyArray<{ n: number | string; label: string; color: string }> }) {
+export function StatTiles({ boxes }: { boxes: ReadonlyArray<{ n: number | string; label: string; color: string; sub?: string }> }) {
   return (
     <View style={styles.statRow}>
       {boxes.map((b, i) => (
@@ -304,6 +305,7 @@ export function StatTiles({ boxes }: { boxes: ReadonlyArray<{ n: number | string
           <View style={styles.statBox}>
             <Text style={[styles.statNum, { color: b.color }]}>{b.n}</Text>
             <Text style={styles.statLabel}>{b.label}</Text>
+            {b.sub && <Text style={styles.statSub}>{b.sub}</Text>}
           </View>
         </View>
       ))}
@@ -311,15 +313,15 @@ export function StatTiles({ boxes }: { boxes: ReadonlyArray<{ n: number | string
   )
 }
 
-/** Four small stat boxes: what the sheet asks of the supervisor at a glance. Shared by the single sheet and each site's page in the pack. */
+/** Four small stat boxes (GUARD counts, the document total in small print under three of them): what the sheet asks of the supervisor at a glance. Shared by the single sheet and each site's page in the pack. */
 export function ChaseStats({ counts }: { counts: Detachment201PdfCounts }) {
   return (
     <StatTiles
       boxes={[
         { n: counts.guards, label: 'Guards to see', color: COLORS.ink },
-        { n: counts.expiredDocs, label: 'Expired', color: counts.expiredDocs > 0 ? COLORS.red : COLORS.faint },
-        { n: counts.missingDocs, label: 'Not filed', color: counts.missingDocs > 0 ? COLORS.red : COLORS.faint },
-        { n: counts.expiringDocs, label: 'Due ≤ 30 days', color: counts.expiringDocs > 0 ? COLORS.amber : COLORS.faint },
+        { n: counts.expiredGuards, label: 'Guards w/ expired', sub: `(${counts.expiredDocs} docs)`, color: counts.expiredGuards > 0 ? COLORS.red : COLORS.faint },
+        { n: counts.missingGuards, label: 'Not filed', sub: `(${counts.missingDocs} docs)`, color: counts.missingGuards > 0 ? COLORS.red : COLORS.faint },
+        { n: counts.expiringGuards, label: 'Expiring ≤30d', sub: `(${counts.expiringDocs} docs)`, color: counts.expiringGuards > 0 ? COLORS.amber : COLORS.faint },
       ]}
     />
   )

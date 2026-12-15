@@ -19,14 +19,16 @@ vi.mock('@/lib/supabase/client', () => {
   q.then = (cb: (r: { data: unknown[] }) => unknown) => cb({ data: [] })
   return { createClient: () => ({ from: () => q }) }
 })
-vi.mock('@/lib/use-table-view', () => ({ useListView: () => ({ view: 'table', setView: vi.fn(), isPhone: false }) }))
+const nav = vi.hoisted(() => ({ isPhone: false, writeParams: vi.fn() }))
+vi.mock('@/lib/use-table-view', () => ({ useListView: () => ({ view: nav.isPhone ? 'cards' : 'table', setView: vi.fn(), isPhone: nav.isPhone }) }))
+vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: nav.writeParams }) }))
 
 import RecordsTable from '../RecordsTable'
 import type { Row } from '@/lib/movements/types'
 import { RESIGNATION_SWEEP_NOTES_PREFIX } from '@/lib/movements/system-filed'
 import { SYSTEM_ACTOR_ID } from '@/lib/system-actor'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); nav.isPhone = false; nav.writeParams.mockClear() })
 
 const autoFiled = {
   id: 'm-res', movement_type: 'resigned', guard_id: 'g1', guard_name: 'Juan Dela Cruz', guard_code: 'EW-001', guard_position: 'Guard',
@@ -49,5 +51,17 @@ describe('<RecordsTable> auto-filed Resignation actions', () => {
 
   it('a viewer who cannot act (the flag absent) gets no write item, not even Edit', async () => {
     expect(await menu({})).toEqual(['Copy details'])
+  })
+})
+
+describe('<RecordsTable> phone cards', () => {
+  it('a phone picks a sort that lands in the same URL param the headers write (server orders the page)', async () => {
+    // Catches: phone users with no way to sort the Records cards.
+    nav.isPhone = true
+    render(<RecordsTable rows={[autoFiled]} currentSort={null} isSuperAdmin canEdit paramPrefix="mv_" today="2026-12-01" />)
+    await userEvent.setup().selectOptions(screen.getByRole('combobox', { name: 'Sort rows' }), 'start_date:desc')
+    const sp = new URLSearchParams()
+    ;(nav.writeParams.mock.calls[0][0] as (p: URLSearchParams) => void)(sp)
+    expect(sp.get('mv_sort')).toBe('start_date:desc')
   })
 })

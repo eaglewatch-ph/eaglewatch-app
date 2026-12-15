@@ -4,6 +4,7 @@
 import type { StatusTaxonomyEntry, QueryTab } from '@/components/admin/queue-page/types'
 import type { StatusTone } from '@/components/admin/queue-page/tokens'
 import type { AddressFixCategory } from './address-fix'
+import type { OldSiteField } from './old-site-differences/types'
 import { TABLE_PER_PAGE_OPTIONS } from '@/lib/ui/table-styles'
 
 /** The Manila calendar day the accessibility login gate shipped (middleware: guards must confirm their profile after signing in). A guard with no
@@ -30,13 +31,23 @@ export function normalizeAccessibilityTab(raw: string | string[] | undefined): A
   return 'overdue'
 }
 
-/** Address flags tab views: `cases` = open flags (default); `needs-hr` = updates no supervisor handled in time (?view=needs-hr); `contacts` = guards whose contact number differs from the old site's (?view=contacts). */
-export type FlagsView = 'cases' | 'needs-hr' | 'contacts'
+/** Address flags tab views: `cases` = open flags (default); `needs-hr` = updates no supervisor handled in time (?view=needs-hr); `old-site` = guards whose contact number, civil status or address differs from the old site's, one row per detail (?view=old-site). */
+export type FlagsView = 'cases' | 'needs-hr' | 'old-site'
 
 /** Resolve raw ?view= to an Address flags view (default cases; any other value, e.g. the Travel tab's `addresses`, is the default). */
 export function normalizeFlagsView(raw: string | string[] | undefined): FlagsView {
   const v = Array.isArray(raw) ? raw[0] : raw
-  return v === 'needs-hr' || v === 'contacts' ? v : 'cases'
+  return v === 'needs-hr' || v === 'old-site' ? v : 'cases'
+}
+
+/** The ?field= value of each Old site differences field (the list's SQL value is the key; civil status reads kebab-case in the URL like the other params). */
+export const OLD_SITE_FIELD_PARAMS: Record<OldSiteField, string> = { contact: 'contact', civil_status: 'civil-status', address: 'address' }
+
+/** Resolve raw ?field= to the field the Old site differences list is cut to (the value the database takes); null = every field. Anything else is every field, so a stray value never reaches the database. */
+export function parseOldSiteField(raw: string | string[] | undefined): OldSiteField | null {
+  const v = Array.isArray(raw) ? raw[0] : raw
+  const hit = (Object.keys(OLD_SITE_FIELD_PARAMS) as OldSiteField[]).find((k) => OLD_SITE_FIELD_PARAMS[k] === v)
+  return hit ?? null
 }
 
 /** Overdue tab sections. The selectable ones take the bulk reminder. */

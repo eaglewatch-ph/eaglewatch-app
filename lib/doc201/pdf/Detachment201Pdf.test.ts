@@ -45,7 +45,7 @@ const rows: Detachment201PdfChaseRow[] = [
   },
 ]
 
-const counts = (guards: number) => ({ expiredDocs: 9, expiringDocs: 1, missingDocs: 8, guards })
+const counts = (guards: number) => ({ expiredDocs: 9, expiringDocs: 1, missingDocs: 8, guards, expiredGuards: 9, missingGuards: 8, expiringGuards: 1 })
 
 const sample: Detachment201PdfData = {
   detachmentName: 'McDonald\'s Ayala North Exchange',
@@ -124,20 +124,23 @@ describe('Detachment201Pdf', () => {
 
 describe('page header and footer (rendered)', () => {
   it('prints title, then the detachment name, then four stat boxes, then the Generated / Data as of line and the legend', async () => {
-    const data: Detachment201PdfData = { ...sample, counts: { expiredDocs: 12, expiringDocs: 3, missingDocs: 4, guards: 7 } }
+    const data: Detachment201PdfData = { ...sample, counts: { expiredDocs: 12, expiringDocs: 3, missingDocs: 4, guards: 7, expiredGuards: 6, missingGuards: 3, expiringGuards: 2 } }
     const [page] = await layoutPages(Detachment201Pdf({ data }))
     const t = page.text
     const at = (s: string) => t.findIndex((x) => x === s || x.startsWith(s))
     expect(at('201 FILE COMPLIANCE')).toBeGreaterThanOrEqual(0)
     expect(at('201 FILE COMPLIANCE')).toBeLessThan(at("McDonald's Ayala North Exchange"))
-    const labels = ['Guards to see', 'Expired', 'Not filed', 'Due ≤ 30 days']
+    const labels = ['Guards to see', 'Guards w/ expired', 'Not filed', 'Expiring ≤30d']
     const idx = labels.map(at)
     expect(idx.every((i) => i >= 0)).toBe(true)
     expect([...idx].sort((a, b) => a - b)).toEqual(idx)
     expect(idx[0]).toBeGreaterThan(at("McDonald's Ayala North Exchange"))
     // number then label for each box
     expect(t.slice(idx[0] - 1, idx[0] + 1)).toEqual(['7', 'Guards to see'])
-    expect(t.slice(idx[3] - 1, idx[3] + 1)).toEqual(['3', 'Due ≤ 30 days'])
+    // Tiles count GUARDS with the document total in small print: 6 guards hold the 12 expired documents (a guard with two expired
+    // documents must not read as two guards).
+    expect(t.slice(idx[1] - 1, idx[1] + 2)).toEqual(['6', 'Guards w/ expired', '(12 docs)'])
+    expect(t.slice(idx[3] - 1, idx[3] + 2)).toEqual(['2', 'Expiring ≤30d', '(3 docs)'])
     expect(t.join(' ')).not.toMatch(/original/i)
     expect(at('Generated Aug 27, 2026 · Data as of Aug 20, 2026')).toBeGreaterThan(idx[3])
     expect(at('Red = not filed')).toBeGreaterThan(at('Generated'))
@@ -465,8 +468,8 @@ describe('rows per page (measured on a rendered sheet: plain rows AND rows with 
     for (const make of [plain, full]) expect(perPage(await runs(make, 80, 'LETTER'))).toEqual([20, 28, 28, 4])
   }, 60000)
 
-  it('LEGAL: 29 rows on page one, 37 on each later page — more than LETTER', async () => {
-    for (const make of [plain, full]) expect(perPage(await runs(make, 80, 'LEGAL'))).toEqual([29, 37, 14])
+  it('LEGAL: 28 rows on page one (the tile docs line costs one row), 37 on each later page — more than LETTER', async () => {
+    for (const make of [plain, full]) expect(perPage(await runs(make, 80, 'LEGAL'))).toEqual([28, 37, 15])
   }, 60000)
 })
 
@@ -497,8 +500,8 @@ describe('realistic guard names at 8 documents (rendered)', () => {
     expect((await sheetOf(80, 'LETTER')).map((p) => p.rows.length)).toEqual([20, 28, 28, 4])
   }, 60000)
 
-  it('LEGAL: 29 rows on page one, 37 on each later page, the same as with short names', async () => {
-    expect((await sheetOf(80, 'LEGAL')).map((p) => p.rows.length)).toEqual([29, 37, 14])
+  it('LEGAL: 28 rows on page one, 37 on each later page, the same as with short names', async () => {
+    expect((await sheetOf(80, 'LEGAL')).map((p) => p.rows.length)).toEqual([28, 37, 15])
   }, 60000)
 })
 

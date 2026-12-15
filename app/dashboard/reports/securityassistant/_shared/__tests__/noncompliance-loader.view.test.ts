@@ -31,15 +31,19 @@ const VIEW = {
 type Result = { data?: unknown; error?: unknown }
 let results: Record<string, Result | (() => Result)>
 const calls: Array<[string, Record<string, unknown>]> = []
+// Per-table table-read overrides (rows / error) and the filter calls made on each table, for the late-start coverage read.
+let tableOverride: Record<string, Result>
+let filterCalls: Array<[string, string, unknown[]]>
 function stub() {
   return {
     from: (table: string) => {
-      const data = table === 'detachments' ? [
+      const o = tableOverride[table]
+      const data = o?.data ?? (table === 'detachments' ? [
         { id: 'd1', name: 'Store One', clients: { id: 'c-mcdo' } },
         { id: 'd2', name: 'Store Two', clients: { id: 'c-mcdo' } },
-      ] : []
-      const result = { data, error: null }
-      const chain: any = new Proxy({}, { get: (_, prop) => prop === 'then' ? (res: (v: unknown) => unknown) => res(result) : () => chain })
+      ] : [])
+      const result = { data, error: o?.error ?? null }
+      const chain: any = new Proxy({}, { get: (_, prop) => prop === 'then' ? (res: (v: unknown) => unknown) => res(result) : (...args: unknown[]) => { filterCalls.push([table, String(prop), args]); return chain } })
       return chain
     },
     rpc: async (name: string, args: Record<string, unknown>) => {
@@ -60,6 +64,8 @@ const callsOf = (name: string) => calls.filter(([n2]) => n2 === name)
 
 beforeEach(() => {
   calls.length = 0
+  tableOverride = {}
+  filterCalls = []
   results = {
     non_compliance_view: { data: VIEW },
     non_compliance_earliest: { data: '2025-03-04' },
@@ -153,5 +159,39 @@ describe('loadNonComplianceData — thin loader over non_compliance_view', () =>
     expect(callsOf('non_compliance_actions')).toHaveLength(0)
     expect(res.summary.totals.attendance).toBe(25)
     expect(res.dutyWarnings).toHaveLength(1)
+  })
+
+  // The late-start note: v_dtr_noncompliance_incidents judges Late start only against a SAVED window, so the page says where it cannot.
+  // The count itself is one scoped SQL function (proved in supabase/tests/non_compliance_view.test.sql); the loader only calls it.
+  it('asks the database for the count with the whole scope and the period (one RPC, no table download) and passes the number through', async () => {
+    results.late_start_unchecked_store_count = { data: 3 }
+    const res = await loadNonComplianceData({ supabase: stub(), ...base() })
+    const c = callsOf('late_start_unchecked_store_count')
+    expect(c).toHaveLength(1)
+    expect(c[0][1]).toEqual({ p_detachment_ids: ['d1', 'd2'], p_period_start: '2026-10-01', p_period_end: '2026-10-31' })
+    expect(res.lateStartUncheckedStores).toBe(3)
+    expect(filterCalls.filter(([t]) => t === 'guard_soundoffs')).toHaveLength(0)
+  })
+
+  it('is 0 when the database counts none', async () => {
+    results.late_start_unchecked_store_count = { data: 0 }
+    const res = await loadNonComplianceData({ supabase: stub(), ...base() })
+    expect(res.lateStartUncheckedStores).toBe(0)
+  })
+
+  it('a failed count hides the note (null) instead of a wrong number, and raises no page error', async () => {
+    results.late_start_unchecked_store_count = { error: { message: 'boom' } }
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await loadNonComplianceData({ supabase: stub(), ...base() })
+    spy.mockRestore()
+    expect(res.lateStartUncheckedStores).toBeNull()
+    expect(res.loadError).toBeNull()
+    expect(res.pages.attendance.rows).toHaveLength(2)
+  })
+
+  it('summaryOnly (the SA home card) skips the coverage read', async () => {
+    const res = await loadNonComplianceData({ supabase: stub(), ...base(), summaryOnly: true })
+    expect(res.lateStartUncheckedStores).toBeNull()
+    expect(callsOf('late_start_unchecked_store_count')).toHaveLength(0)
   })
 })

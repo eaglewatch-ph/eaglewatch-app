@@ -93,7 +93,7 @@ BEGIN
 END $f$;
 -- readers (the committed state)
 CREATE FUNCTION fx.hold_open() RETURNS boolean LANGUAGE sql AS $f$ SELECT cleared_at IS NULL FROM public.gm_untrusted_movements WHERE movement_id = '${M}' $f$;
-CREATE FUNCTION fx.version() RETURNS timestamptz LANGUAGE sql AS $f$ SELECT updated_at FROM public.guard_movement_reports WHERE id = '${M}' $f$;
+CREATE FUNCTION fx.edit_stamp() RETURNS timestamptz LANGUAGE sql AS $f$ SELECT updated_at FROM public.guard_movement_reports WHERE id = '${M}' $f$;
 `
 
 // the world every arm starts from: a held movement at the version the super admin reviewed
@@ -147,12 +147,12 @@ export default {
     { name: 'a. HOLDER = an edit of the held movement (uncommitted): the clear with the reviewed version blocks, then answers changed; the hold stays open',
       setup: world,
       check: `${scheduleBlocked}
-${assert(`${out('a_clear')} = 'ok' AND ${detail('a_clear')} = '{"status": "changed"}' AND fx.hold_open() AND fx.version() = '${V1}'`, 'race a: the clear must wait for the edit and then answer changed, leaving the hold open')}`,
+${assert(`${out('a_clear')} = 'ok' AND ${detail('a_clear')} = '{"status": "changed"}' AND fx.hold_open() AND fx.edit_stamp() = '${V1}'`, 'race a: the clear must wait for the edit and then answer changed, leaving the hold open')}`,
       expect: 'pass' },
     { name: 'a. CONTROL (the FOR UPDATE removed): the clear answers cleared on the pre-edit version and the hold is released while the edit lands',
       payload: NO_LOCK, setup: world,
       check: `${scheduleStale}
-${verdict(`${out('a_clear')} = 'ok' AND ${detail('a_clear')} = '{"status": "cleared"}' AND NOT fx.hold_open() AND fx.version() = '${V1}'`, 'race a: the hold was released on a version that had been edited', got('a_clear'))}`,
+${verdict(`${out('a_clear')} = 'ok' AND ${detail('a_clear')} = '{"status": "cleared"}' AND NOT fx.hold_open() AND fx.edit_stamp() = '${V1}'`, 'race a: the hold was released on a version that had been edited', got('a_clear'))}`,
       expectError: 'race a: the hold was released on a version that had been edited' },
 
     { name: 'b. ALLOW: nothing pending: the clear with the current version clears the hold',

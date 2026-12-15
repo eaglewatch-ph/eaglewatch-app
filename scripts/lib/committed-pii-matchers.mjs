@@ -737,7 +737,7 @@ export function findCommentNames(text, kind) {
         if (NAME_STOPWORDS.has(surname.split(' ')[0].toLowerCase()) || NAME_STOPWORDS.has(given.toLowerCase())) continue
         const abs = at + m.index
         const lineStart = lineStarts[lineOf(abs) - 1]
-        out.push({ line: lineOf(abs), col: abs - lineStart + 1, text: m[0], synthetic: isSyntheticName(surname.split(' ').at(-1), given) || isSyntheticName(surname, given) })
+        out.push({ line: lineOf(abs), col: abs - lineStart + 1, text: m[0], synthetic: isSyntheticName(surname, given) })
       }
     }
   }

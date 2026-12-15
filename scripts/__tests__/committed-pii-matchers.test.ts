@@ -361,6 +361,12 @@ describe('name next to a guard code — comments only', () => {
     expect(r.synthetic).toBe(2)
   })
 
+  it('a compound surname is excused only as a whole pair: "De Magbanua, Leopoldo" is not the demo-world "Magbanua, Leopoldo"', () => {
+    const r = hits('x.ts', '// De Magbanua, Leopoldo 4821')
+    expect(r.findings.filter((x) => x.kind === 'name')).toHaveLength(1)
+    expect(r.synthetic).toBe(0)
+  })
+
   it.each([
     ['no guard code on the line', `// ${NAME} was moved`],
     ['a year is not a guard code', `// ${NAME} 2026`],

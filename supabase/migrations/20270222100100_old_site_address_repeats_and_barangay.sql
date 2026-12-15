@@ -17,7 +17,8 @@
 --   * the address branch computes its words INLINE (no helper call per row): each part in _old_site_norm_text's comparison form, split on non-alphanumerics, a number (all digits) kept as often
 --     as it occurs, any other word once. The app's words come from street, barangay, city and province, the old site's from street and city. Both directions are tested as multiset
 --     containment (every word occurs on the other side at least as often), in the listing rule and in the "superseded by a newer run" rule. app_value shows the non-blank street, barangay,
---     city and province in that order.
+--     city and province in that order, leaving out a part that is empty or holds only whitespace (a no-break space is not trimmed by btrim).
+--   * the "confirmed by the guard" source of an address row also needs the confirmed barangay to match the one on file (accessibility_address_confirmed stores street, barangay and city).
 --   * 20270219100300's prefilter stays: a row whose street and city are equal after normalising is never listed (its old-site words are then the app's street and city words, which sit inside the
 --     app's words whatever the barangay and province add), so it skips the word computation.
 --   * the whitespace class and the no-value spellings of _old_site_norm_text / _old_site_norm_civil are built once from chr() codes in local variables. The file stays plain ASCII: a literal
@@ -109,7 +110,7 @@ BEGIN
   ),
   diff AS (
     -- contact number (20270217100200's rule)
-    SELECT sn.employee_id, sn.full_name, sn.guard_code, sn.detachment_id, sn.user_id, sn.linked_user_ids, sn.e_contact, sn.e_civil, sn.e_street, sn.e_city, sn.export_day,
+    SELECT sn.employee_id, sn.full_name, sn.guard_code, sn.detachment_id, sn.user_id, sn.linked_user_ids, sn.e_contact, sn.e_civil, sn.e_street, sn.e_barangay, sn.e_city, sn.export_day,
            'contact'::text AS fld, 1 AS ord, sn.e_contact AS app_val, btrim(split_part(sn.o_contact, ',', 1)) AS old_val,
            sn.contact_next_since AS since
       FROM snap sn
@@ -125,7 +126,7 @@ BEGIN
             AND public._old_site_norm_phone(x.contact_number) IS NOT DISTINCT FROM public._old_site_norm_phone(sn.e_contact))
     UNION ALL
     -- civil status: the import fills a blank one itself, so only a non-blank one on file is listed
-    SELECT sn.employee_id, sn.full_name, sn.guard_code, sn.detachment_id, sn.user_id, sn.linked_user_ids, sn.e_contact, sn.e_civil, sn.e_street, sn.e_city, sn.export_day,
+    SELECT sn.employee_id, sn.full_name, sn.guard_code, sn.detachment_id, sn.user_id, sn.linked_user_ids, sn.e_contact, sn.e_civil, sn.e_street, sn.e_barangay, sn.e_city, sn.export_day,
            'civil_status'::text, 2, sn.e_civil, public._old_site_norm_civil(sn.o_civil),
            sn.civil_next_since
       FROM snap sn
@@ -140,9 +141,10 @@ BEGIN
     UNION ALL
     -- address: the app's street, barangay, city and province against the old site's street and city, each side a sorted list of words (numbers repeated, other words once); listed only when
     -- neither list sits inside the other as a multiset. The import never writes an existing guard's street or city
-    SELECT sn.employee_id, sn.full_name, sn.guard_code, sn.detachment_id, sn.user_id, sn.linked_user_ids, sn.e_contact, sn.e_civil, sn.e_street, sn.e_city, sn.export_day,
+    SELECT sn.employee_id, sn.full_name, sn.guard_code, sn.detachment_id, sn.user_id, sn.linked_user_ids, sn.e_contact, sn.e_civil, sn.e_street, sn.e_barangay, sn.e_city, sn.export_day,
            'address'::text, 3,
-           concat_ws(', ', NULLIF(btrim(sn.e_street), ''), NULLIF(btrim(sn.e_barangay), ''), NULLIF(btrim(sn.e_city), ''), NULLIF(btrim(sn.e_province), '')),
+           concat_ws(', ', CASE WHEN sn.e_street !~ v_blank THEN btrim(sn.e_street) END, CASE WHEN sn.e_barangay !~ v_blank THEN btrim(sn.e_barangay) END,
+                           CASE WHEN sn.e_city !~ v_blank THEN btrim(sn.e_city) END, CASE WHEN sn.e_province !~ v_blank THEN btrim(sn.e_province) END),
            concat_ws(', ', CASE WHEN public._old_site_norm_text(sn.o_street) IS NOT NULL THEN btrim(sn.o_street) END,
                            CASE WHEN public._old_site_norm_text(sn.o_city) IS NOT NULL THEN btrim(sn.o_city) END),
            sn.export_day
@@ -246,7 +248,7 @@ BEGIN
        LIMIT 1
     ) lnk ON true
     LEFT JOIN LATERAL (
-      -- the address now on file is the one a supervisor confirmed from the guard's own update
+      -- the address now on file is the one a supervisor confirmed from the guard's own update: the street, barangay and city it stored (it has no province)
       SELECT ac.confirmed_at
         FROM public.accessibility_address_confirmed ac
        WHERE p.fld = 'address'
@@ -254,6 +256,7 @@ BEGIN
          AND ac.source = 'supervisor'
          AND ac.confirmed_at <= clock_timestamp()
          AND public._old_site_norm_text(ac.street) IS NOT DISTINCT FROM public._old_site_norm_text(p.e_street)
+         AND public._old_site_norm_text(ac.barangay) IS NOT DISTINCT FROM public._old_site_norm_text(p.e_barangay)
          AND public._old_site_norm_text(ac.city) IS NOT DISTINCT FROM public._old_site_norm_text(p.e_city)
     ) adr ON true
     CROSS JOIN LATERAL (

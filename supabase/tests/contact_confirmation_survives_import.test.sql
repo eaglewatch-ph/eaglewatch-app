@@ -23,7 +23,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(145);
+select plan(148);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -422,6 +422,15 @@ select is((select l.app_value from public.accessibility_old_site_differences_lis
 select is(pg_temp.adr(64), false, 'address repeats: a newer run whose words equal the app''s as a multiset supersedes the snapshot row');
 select is(pg_temp.adr(65), true, 'address repeats: a newer run that differs from the app''s words in a repeated number does not supersede the snapshot row (catches: the superseded check using DISTINCT words)');
 select is(pg_temp.adr(66), false, 'address repeats: a city name written in both the street and the city cell is not a difference when the other side only adds words (catches: counting every repeated word, not only numbers)');
+select pg_temp.mk7(67, '12 Sample St', chr(160), 'Testville', 'Samplia', '12 Sample St Brgy X', 'Testville');                    -- 67: only the app's province keeps the app's words from sitting inside the old site's; a no-break-space barangay
+select pg_temp.mk7(68, '5 Old Road', 'Y', 'Testville', null, '1 Test Street', 'Testville');                                     -- 68: a supervisor confirmed this street and city with barangay X; the barangay is Y now
+insert into public.accessibility_address_confirmed (employee_id, street, barangay, city, source, confirmed_by, confirmed_at)
+values (pg_temp.eid(68), '5 Old Road', 'X', 'Testville', 'supervisor', pg_temp.u(11), pg_temp.pht(pg_temp.d1(), interval '3 days'));
+select is(pg_temp.adr(67), true, 'address province: an app province the old site lacks keeps the row listed (catches: the province shown but left out of the comparison)');
+select is((select l.app_value from public.accessibility_old_site_differences_list(pg_temp.u(11), 'address', null, 0) l where l.guard_code = pg_temp.code(67)), '12 Sample St, Testville, Samplia',
+          'address value: a part holding only a no-break space is left out of the shown value (catches: a plain-space trim keeping it as an empty-looking part)');
+select is((select l.app_source from public.accessibility_old_site_differences_list(pg_temp.u(11), 'address', null, 0) l where l.guard_code = pg_temp.code(68)), 'other',
+          'address source: a supervisor confirmation of the same street and city but another barangay is not the source of the address on file (catches: the confirmation match ignoring the barangay)');
 
 -- (20270219100300, 20270222100100) speed. The list ran into the API's 8 s statement limit on the live data because a word helper (search_path '', so never inlined) ran for EVERY snapshot row, nearly all of
 -- them with the same address on both sides. 20270222100100 computes the words inline, so no helper may run per snapshot row: a call count is the cheap, steady proof (a timing budget would depend on the

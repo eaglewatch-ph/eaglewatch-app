@@ -141,3 +141,4 @@ full record.
 - 2026-12-15 · #225 · Movement undo: cancel old resignation records, apply-order edit check, licence record follows a transfer undo · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1499 runs (496 high)
 - 2026-12-15 · #181 · Profile record tabs: shared tables and frame; a list that can't load says so (EWDS E11) · risk high · rounds 4 · arbiter 4 (opus 2) · awaiting-owner-merge · Codex 7d: 1502 runs (497 high)
 - 2026-12-15 · #237 · 201 import: the preview names expiry columns it does not read · risk low · rounds 2 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1503 runs (497 high)
+- 2026-12-15 · #181 · Profile record tabs: shared tables and frame; a list that can't load says so (EWDS E11) · risk high · rounds 4 · arbiter 4 (opus 2) · merged — prod smoke pending · Codex 7d: 1502 runs (499 high)

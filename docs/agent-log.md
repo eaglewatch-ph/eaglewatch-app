@@ -152,3 +152,4 @@ full record.
 - 2026-12-15 · #242 · 201 expired-by-detachment table also lists sites with documents due soon; tighter pending-licence loader test · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 3) · awaiting-owner-merge · Codex 7d: 1501 runs (498 high)
 - 2026-12-15 · #247 · 201 files: one database list of tracked documents, ready for the training certificate · risk high · rounds 3 · arbiter 3 (opus 2) · awaiting-owner-merge · Codex 7d: 1485 runs (492 high)
 - 2026-12-15 · #244 · Guard movements: Held movements screen + bulk undo says why a guard was kept · risk high · rounds 4 · arbiter 4 (opus 2) · blocked · Codex 7d: 1488 runs (492 high)
+- 2026-12-15 · #246 · Super Admins can merge a duplicate store from the Detachments list · risk high · rounds 4 · arbiter 4 (opus 3) · awaiting-owner-merge · Codex 7d: 1488 runs (492 high)

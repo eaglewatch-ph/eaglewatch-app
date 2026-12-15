@@ -44,6 +44,8 @@ DECLARE
 BEGIN
   -- Blocks concurrent inserts/updates until this transaction commits, so an uncommitted record_deviation_action insert cannot be missed.
   LOCK TABLE public.deviation_actions IN SHARE MODE;
+  -- to_jsonb writes timestamptz in the session time zone: pin UTC (transaction-local) so the fingerprint is the same in any session.
+  PERFORM set_config('TimeZone', 'UTC', true);
   -- Exact fingerprint: count + md5 of every column of every late_start-keyed row (the whole row as jsonb text).
   SELECT count(*),
          count(*)::text || ':' || coalesce(md5(string_agg(to_jsonb(d)::text, E'\n' ORDER BY d.id)), 'none')

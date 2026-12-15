@@ -404,9 +404,10 @@ export default function NonComplianceDashboard({
       {lateStartUncheckedStores != null && lateStartUncheckedStores > 0 && (
         <p data-testid="late-start-unchecked-note" className="text-sm text-muted-foreground">
           Late start isn&apos;t checked at {lateStartUncheckedStores} {lateStartUncheckedStores === 1 ? 'store' : 'stores'} with no saved shift times.{' '}
-          <Link href={`/dashboard/reports/securityassistant/${clientKind}/store-shifts`} className={`${TAP_MD} inline-flex items-center text-link hover:underline`}>
-            Save them on the Store Shifts tab
+          <Link href={`/dashboard/reports/securityassistant/${clientKind}/soundoff`} className={`${TAP_MD} inline-flex items-center text-link hover:underline`}>
+            Save them on the Sound-off tab
           </Link>
+          , or ask an admin to.
         </p>
       )}
 

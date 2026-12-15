@@ -116,7 +116,7 @@ function Ready({ data }: { data: DtrCellCompliance }) {
           </ul>
         )}
         {lateStartUnchecked && (
-          <p className="mt-1 text-muted-foreground">Shift times not saved for this store — Late start isn&apos;t checked. Save them on the Store Shifts tab.</p>
+          <p className="mt-1 text-muted-foreground">Shift times not saved for this store — Late start isn&apos;t checked. Save them on the Sound-off tab, or ask an admin to.</p>
         )}
       </div>
 

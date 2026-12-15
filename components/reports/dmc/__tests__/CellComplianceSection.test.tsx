@@ -65,7 +65,7 @@ describe('CellComplianceSection', () => {
     })
     load.mockResolvedValue(data(true))
     render(<CellComplianceSection {...props} />)
-    expect(await screen.findByText(/Shift times not saved for this store/)).toHaveTextContent("Late start isn't checked. Save them on the Store Shifts tab.")
+    expect(await screen.findByText(/Shift times not saved for this store/)).toHaveTextContent("Late start isn't checked. Save them on the Sound-off tab, or ask an admin to.")
     expect(screen.getByText('No sound-off violations on this date.')).toBeInTheDocument()
     cleanup()
     load.mockResolvedValue(data(false))

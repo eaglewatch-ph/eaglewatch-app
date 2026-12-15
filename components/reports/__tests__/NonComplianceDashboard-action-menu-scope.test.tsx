@@ -115,10 +115,11 @@ describe('NonComplianceDashboard — Action menu follows the write scope', () =>
 })
 
 describe('NonComplianceDashboard — late-start coverage note', () => {
-  it('says how many stores are not checked and links to THIS client\'s Store Shifts tab (a Planet Sports page must not send people to the McDonald\'s tab)', () => {
+  it('says how many stores are not checked and links to THIS client\'s Sound-off tab, where the shift-times editor lives (not the Store Shifts redirect, and a Planet Sports page must not send people to the McDonald\'s tab)', () => {
     renderDashboard(null, 'planet-sports', 2)
     expect(screen.getByTestId('late-start-unchecked-note')).toHaveTextContent("Late start isn't checked at 2 stores with no saved shift times.")
-    expect(screen.getByRole('link', { name: 'Save them on the Store Shifts tab' })).toHaveAttribute('href', '/dashboard/reports/securityassistant/planet-sports/store-shifts')
+    expect(screen.getByRole('link', { name: 'Save them on the Sound-off tab' })).toHaveAttribute('href', '/dashboard/reports/securityassistant/planet-sports/soundoff')
+    expect(screen.getByTestId('late-start-unchecked-note')).toHaveTextContent('or ask an admin to.')
     cleanup()
     renderDashboard(null, 'mcdonalds', 1)
     expect(screen.getByTestId('late-start-unchecked-note')).toHaveTextContent('at 1 store with')

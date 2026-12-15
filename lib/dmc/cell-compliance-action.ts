@@ -77,14 +77,14 @@ async function loadUir(
   ])
   const counted = rows<{ uir_count: number | null }>(shortfall)
   const uirIds = rows<{ uir_id: string }>(dutyDay).map((r) => r.uir_id)
+  // Count, verdict and links all describe the FIRST read's moment: `filed` is that query's exact count, and the details read fetches exactly
+  // those ids WITHOUT a deleted_at filter (the read policy has none), so a report deleted or a filing made in between cannot split them.
   const uirs = uirIds.length === 0
     ? []
     : rows<{ id: string; uir_ref: string | null; review_status: string | null }>(
-        await sb.from('guard_uirs').select('id, uir_ref, review_status').in('id', uirIds).is('deleted_at', null).order('incident_date', { ascending: true }),
+        await sb.from('guard_uirs').select('id, uir_ref, review_status').in('id', uirIds).order('incident_date', { ascending: true }),
       ).map((u) => ({ id: u.id, ref: u.uir_ref ?? null, status: u.review_status ?? 'pending' }))
-  // The exact count of the same query (the list is capped at 50 and only feeds the links: .in() stays under 100 ids, h12).
-  // A UIR soft-deleted between the two reads drops out of the links: take it off the count too, so the card never says "2 filed" beside one link.
-  const filed = typeof dutyDay.count === 'number' ? Math.max(uirs.length, dutyDay.count - (uirIds.length - uirs.length)) : uirs.length
+  const filed = typeof dutyDay.count === 'number' ? dutyDay.count : uirIds.length
 
   if (counted.length > 0) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, uirs }
 

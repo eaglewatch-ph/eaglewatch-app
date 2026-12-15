@@ -21,13 +21,15 @@ vi.mock('@/lib/supabase/server', () => ({
       let idCol = 'id'
       let cap: number | null = null
       let wantCount = false
+      let liveOnly = false
       const q: Record<string, unknown> = {}
-      for (const m of ['eq', 'is', 'not', 'gte', 'lte', 'order', 'range']) q[m] = () => q
+      q.is = (col: string, v: unknown) => { if (col === 'deleted_at' && v === null) liveOnly = true; return q }
+      for (const m of ['eq', 'not', 'gte', 'lte', 'order', 'range']) q[m] = () => q
       q.select = (_c?: string, o?: { count?: string }) => { wantCount = o?.count === 'exact'; return q }
       q.limit = (n: number) => { cap = n; return q }
       q.in = (col: string, v: string[]) => { if (col === 'id' || col === 'detachment_id') { ids = v; idCol = col } return q }
       const rows = () => {
-        const all = h.tables[table] ?? []
+        const all = (h.tables[table] ?? []).filter((r) => !liveOnly || r.deleted_at == null)
         return ids ? all.filter((r) => ids!.includes(r[idCol] as string)) : all
       }
       q.maybeSingle = () => Promise.resolve({ data: rows()[0] ?? null, error: null })
@@ -147,15 +149,34 @@ describe('loadDtrCellCompliance', () => {
     expect(r.data.uir.uirs).toHaveLength(50)
   })
 
-  it('drops a UIR deleted between the two reads from the count: two listed ids but one surviving report reads "1 filed, lacking", never "2 filed, ok"', async () => {
+  it('a UIR deleted after the first read still counts and links: count, verdict and links describe one moment, so 2 filed / ok with 2 links (never 2 filed beside 1 link)', async () => {
     h.tables.v_uir_shortfall_daily = [{ uir_count: 2 }]
     h.tables.v_uir_duty_day = [{ uir_id: 'u1' }, { uir_id: 'u2' }]
-    h.tables.guard_uirs = [{ id: 'u1', uir_ref: 'UIR-1', review_status: 'pending' }]
+    // u2 was soft-deleted after the duty-day read: the details read must not filter deleted_at (the fake client drops it if it does).
+    h.tables.guard_uirs = [
+      { id: 'u1', uir_ref: 'UIR-1', review_status: 'pending', deleted_at: null },
+      { id: 'u2', uir_ref: 'UIR-2', review_status: 'pending', deleted_at: '2026-10-05T10:00:00Z' },
+    ]
     const r = await loadDtrCellCompliance(input())
     if (!('ok' in r)) throw new Error('expected ok')
-    expect(r.data.uir.state).toBe('lacking')
-    expect(r.data.uir.filed).toBe(1)
-    expect(r.data.uir.uirs).toHaveLength(1)
+    expect(r.data.uir.state).toBe('ok')
+    expect(r.data.uir.filed).toBe(2)
+    expect(r.data.uir.uirs.map((u) => u.id)).toEqual(['u1', 'u2'])
+  })
+
+  it('one report deleted and another filed between the reads still reads 2 filed / ok, never 1 / lacking', async () => {
+    h.tables.v_uir_shortfall_daily = [{ uir_count: 2 }]
+    h.tables.v_uir_duty_day = [{ uir_id: 'a' }, { uir_id: 'b' }] // the first read's moment: A and B active
+    h.tables.guard_uirs = [
+      { id: 'a', uir_ref: 'UIR-A', review_status: 'pending', deleted_at: '2026-10-05T10:00:00Z' }, // A deleted afterwards
+      { id: 'b', uir_ref: 'UIR-B', review_status: 'pending', deleted_at: null },
+      { id: 'c', uir_ref: 'UIR-C', review_status: 'pending', deleted_at: null }, // C filed afterwards: not in the first read
+    ]
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir.state).toBe('ok')
+    expect(r.data.uir.filed).toBe(2)
+    expect(r.data.uir.uirs.map((u) => u.id)).toEqual(['a', 'b'])
   })
 
   it('does not judge a Start filed for the other shift against the entry\'s shift window (no "Late by 710 min")', async () => {

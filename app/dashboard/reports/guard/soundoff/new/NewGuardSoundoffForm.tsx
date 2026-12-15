@@ -71,8 +71,8 @@ type SoundoffSubmitResult = {
     detachment_name: string | null
   }
   micro_shift?: { id: string; submitted_at: string; minutes: number }
-  // #3554: a second own Start on a day whose first duty can still be erased: the form asks, then re-submits with confirm_replace_day = end_id.
-  replace_day?: { end_id: string; start_at: string | null; end_at: string; hours: number | null }
+  // #3554: a second own Start on a day whose first duty can still be erased: the form asks, then re-submits with confirm_replace_day = token ('end-id[,start-id]', the pair the dialog shows).
+  replace_day?: { token: string; start_at: string | null; end_at: string; hours: number | null }
 }
 
 interface Props {
@@ -1062,15 +1062,15 @@ export default function NewGuardSoundoffForm({
             {replaceDay.start_at ? <>, started <PhtTime value={replaceDay.start_at} /> and ended </> : <>, ended </>}
             <PhtTime value={replaceDay.end_at} />
             {replaceDay.hours !== null ? <> ({replaceDay.hours} hrs)</> : null}.
-            Filing this Start erases that first duty and its hours. Your SA or an admin can restore it from Trash. Cancel to keep it.
+            Filing this Start erases that first duty and its hours. A super-admin can restore it from Trash: ask your SA if you need it back. Cancel to keep it.
           </>
         )}
         confirmLabel="Erase and start again"
         onConfirm={() => {
-          const endId = replaceDay?.end_id
+          const token = replaceDay?.token
           setReplaceDay(null)
-          if (!endId) return
-          confirmReplaceDayRef.current = endId
+          if (!token) return
+          confirmReplaceDayRef.current = token
           formRef.current?.requestSubmit()
         }}
       />

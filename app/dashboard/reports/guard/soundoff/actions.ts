@@ -106,9 +106,9 @@ type SubmitResult = {
   // this check once.
   micro_shift?: { id: string; submitted_at: string; minutes: number }
   // #3554: the guard's own Start on a work date that already has their own End inside its 30-minute window (no report): the form shows the first duty
-  // and asks before it is erased; resubmitting with `confirm_replace_day=<end_id>` replaces it. `error` is always set too, so a queued replay (which has
-  // nobody to ask) falls through to a permanent fixed-copy failure and never confirms for the guard.
-  replace_day?: { end_id: string; start_at: string | null; end_at: string; hours: number | null }
+  // and asks before it is erased; resubmitting with `confirm_replace_day=<token>` (the End id, plus the id of the Start it closes: 'end-id[,start-id]') replaces it. `error` is always set too, so a queued
+  // replay (which has nobody to ask) falls through to a permanent fixed-copy failure and never confirms for the guard.
+  replace_day?: { token: string; start_at: string | null; end_at: string; hours: number | null }
 }
 
 // Duplicate detection. Two windows depending on type:
@@ -147,6 +147,20 @@ async function findDuplicateGuardSoundoff(
     if (shift) q = q.eq('shift', shift)
   }
   const { data } = await q.order('submitted_at', { ascending: false }).limit(1).maybeSingle()
+  if (data && type === 'start') {
+    // A Start is only a duplicate FILING while its duty is still open: a live End of the guard after it means a closed duty, and a new Start at the same post is the second duty of a work date,
+    // which the database judges (guard_soundoffs_replace_day: confirm or refuse), never a double tap. A failed read keeps the old reading (duplicate).
+    const { data: closedBy, error: closedErr } = await supabase
+      .from('guard_soundoffs')
+      .select('id')
+      .eq('guard_id', guardId)
+      .eq('type', 'end')
+      .is('deleted_at', null)
+      .gt('submitted_at', data.submitted_at)
+      .limit(1)
+      .maybeSingle()
+    if (!closedErr && closedBy) return null
+  }
   return data ?? null
 }
 
@@ -342,13 +356,14 @@ async function openSessionResult(supabase: any, openStart: OpenStart): Promise<S
 }
 
 /**
- * #3554: the first stint a confirmed second Start would erase, for the confirm dialog: the guard's own End (by id, pinned to the guard) and the live Start it closes (the latest live Start
- * before it with no End between, the rule of guard_soundoffs_replace_day). Read with the service role, pinned to the guard id. Fails closed: an id that is not a uuid, a failed read or an End that
- * is no longer there answers fixed copy and no dialog (nothing is ever confirmed blind).
+ * #3554: the first stint a confirmed second Start would erase, for the confirm dialog: the guard's own End and the live Start the database says it closes (the token 'end-id[,start-id]' of the EWS04
+ * detail, each read by id and pinned to the guard). Read with the service role. Fails closed: a token that is not uuids, a failed read or an End / Start that is no longer there answers fixed copy and no
+ * dialog (nothing is ever confirmed blind). The token goes back to the database as the confirmation, so it names exactly what the dialog shows.
  */
-async function replaceDayResult(guardId: string, endIdRaw: string | undefined | null): Promise<SubmitResult> {
-  const endId = (endIdRaw ?? '').trim().toLowerCase()
-  if (!isUuid(endId) || !hasAdminClient()) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+async function replaceDayResult(guardId: string, tokenRaw: string | undefined | null): Promise<SubmitResult> {
+  const parts = (tokenRaw ?? '').trim().toLowerCase().split(',')
+  const [endId, startId] = parts
+  if (parts.length > 2 || !isUuid(endId) || (parts.length === 2 && !isUuid(startId)) || !hasAdminClient()) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
   const admin = createAdminClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: end, error: endErr } = await (admin as any)
@@ -360,25 +375,26 @@ async function replaceDayResult(guardId: string, endIdRaw: string | undefined | 
     .is('deleted_at', null)
     .maybeSingle()
   if (endErr || !end) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: before, error: beforeErr } = await (admin as any)
-    .from('guard_soundoffs')
-    .select('type, submitted_at')
-    .eq('guard_id', guardId)
-    .in('type', ['start', 'end'])
-    .is('deleted_at', null)
-    .lt('submitted_at', end.submitted_at)
-    .order('submitted_at', { ascending: false })
-    .order('id', { ascending: false })
-    .limit(1)
-  if (beforeErr) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
-  const prev = ((before ?? []) as { type: string; submitted_at: string }[])[0]
+  let startAt: string | null = null
+  if (startId) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data: start, error: startErr } = await (admin as any)
+      .from('guard_soundoffs')
+      .select('submitted_at')
+      .eq('id', startId)
+      .eq('guard_id', guardId)
+      .eq('type', 'start')
+      .is('deleted_at', null)
+      .maybeSingle()
+    if (startErr || !start) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+    startAt = start.submitted_at as string
+  }
   const hours = end.hours_rendered === null || end.hours_rendered === undefined ? null : Number(end.hours_rendered)
   return {
     error: END_REPLACE_DAY_CONFIRM_MESSAGE,
     replace_day: {
-      end_id: end.id as string,
-      start_at: prev?.type === 'start' ? prev.submitted_at : null,
+      token: startId ? `${endId},${startId}` : endId,
+      start_at: startAt,
       end_at: end.submitted_at as string,
       hours: hours !== null && Number.isFinite(hours) ? hours : null,
     },
@@ -476,7 +492,9 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // Absent (an older cached form) = judged against the open Start read here, as before.
   const expectedStartId = type === 'end' ? ((formData.get('expected_start_id') as string | null) ?? '').trim().toLowerCase() || null : null
   const replaceDayRaw = type === 'start' ? ((formData.get('confirm_replace_day') as string | null) ?? '').trim().toLowerCase() : ''
-  const replaceDayEndId = isUuid(replaceDayRaw) ? replaceDayRaw : null
+  // 'end-id' or 'end-id,start-id', every part a uuid; anything else is "not confirmed"
+  const replaceDayParts = replaceDayRaw.split(',')
+  const replaceDayToken = replaceDayParts.length <= 2 && replaceDayParts.every((p) => isUuid(p)) ? replaceDayRaw : null
   if (type === 'start' || type === 'end') {
     const firstRead = await readOpenStart(supabase, guard.id)
     if (firstRead === OPEN_START_UNREADABLE) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
@@ -728,8 +746,8 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
       })
     // #3241: the End names the Start every check above judged it against; the database (guard_soundoffs_open_start_check, under the guard lock) refuses it when the open Start is no longer that one.
     if (type === 'end' && openStart) insertQuery = insertQuery.setHeader('x-ew-expected-start', expectedStartId ?? openStart.id)
-    // #3554: the guard confirmed erasing their first duty today; the database (guard_soundoffs_replace_day) accepts it only for that exact End. Only a uuid is sent: anything else is "not confirmed".
-    if (type === 'start' && replaceDayEndId) insertQuery = insertQuery.setHeader('x-ew-replace-day', replaceDayEndId)
+    // #3554: the guard confirmed erasing their first duty today; the database (guard_soundoffs_replace_day) accepts it only for that exact End and the Start it closes. Only uuids are sent: anything else is "not confirmed".
+    if (type === 'start' && replaceDayToken) insertQuery = insertQuery.setHeader('x-ew-replace-day', replaceDayToken)
     // R1-B1 / R1-B2 / R1-B3: the report travels WITH the End; guard_soundoffs_end_report re-judges the hours in the End's own transaction and files the report in the same statement
     // (an End that needs one and carries none is refused EWR03). base64 because an HTTP header is ASCII and a reason is not.
     if (type === 'end' && kind !== 'none' && prescribed !== null && reportReason?.trim()) {

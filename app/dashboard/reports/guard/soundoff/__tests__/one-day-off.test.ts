@@ -487,39 +487,43 @@ describe('a deadlock on the one insert request', () => {
 
   // #3554 (guard_soundoffs_replace_day, EWS04): a second own Start on a work date that already has an End.
   const END_ID = '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f'
-  const SECOND_START_TABLES = (insertErr: unknown, endRead: unknown, beforeRead: unknown) => {
+  const START_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
+  const SECOND_START_TABLES = (insertErr: unknown, endRead: unknown, startRead: unknown, dupReads: unknown[] = [{ data: null }]) => {
     const tables = submitTables(null, null)
-    // table reads in order: duplicate check, 4 one-store reads, photo reuse, then (after the refused insert) the End by id and the row before it
-    tables.guard_soundoffs.select = [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }, endRead as never, beforeRead as never]
+    // table reads in order: duplicate check (a candidate is followed by its "closed by an End" read), 4 one-store reads, photo reuse, then (after the refused insert) the End by id and the Start by id
+    tables.guard_soundoffs.select = [...(dupReads as never[]), ...NO_OTHER_STORE_READS, { data: null }, endRead as never, startRead as never]
     tables.guard_soundoffs.insert = { data: insertErr ? null : { id: 'n1' }, error: insertErr }
     return tables
   }
   const END_ROW = { id: END_ID, submitted_at: '2026-09-30T10:00:00Z', hours_rendered: '8.00' }
-  const STINT_START = { type: 'start', submitted_at: '2026-09-30T02:00:00Z' }
+  const STINT_START = { submitted_at: '2026-09-30T02:00:00Z' }
 
   // FAILS IF a guard filing a second Start on an ended day is never shown what would be erased (the form needs the first stint's times and hours), or the dialog carries no `error` (a queued replay would then be treated as success or retried instead of failing with fixed copy).
   it('guard submit (Start): EWS04 end_replace_day_confirm -> the first stint to confirm, read for THIS guard by the End id, plus fixed copy', async () => {
-    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: END_ID }, { data: END_ROW }, { data: [STINT_START] })
+    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: `${END_ID},${START_ID}` }, { data: END_ROW }, { data: STINT_START })
     fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [], error: null } } })
     const res = await submitGuardSoundoff({}, startForm('start'))
     expect(res).toEqual({
       error: 'You already ended duty today. Confirm to replace your first duty.',
-      replace_day: { end_id: END_ID, start_at: STINT_START.submitted_at, end_at: END_ROW.submitted_at, hours: 8 },
+      replace_day: { token: `${END_ID},${START_ID}`, start_at: STINT_START.submitted_at, end_at: END_ROW.submitted_at, hours: 8 },
     })
     expect(inserts()[0].headers).toBeUndefined()
     const endRead = fake.calls.filter((c) => c.table === 'guard_soundoffs' && c.op === 'select').find((c) => c.filters.some((f) => f[0] === 'eq' && f[1] === 'id' && f[2] === END_ID))
     expect(endRead?.filters).toEqual(expect.arrayContaining([['eq', 'guard_id', 'g1'], ['eq', 'type', 'end'], ['is', 'deleted_at', null]]))
+    const startRead = fake.calls.filter((c) => c.table === 'guard_soundoffs' && c.op === 'select').find((c) => c.filters.some((f) => f[0] === 'eq' && f[1] === 'id' && f[2] === START_ID))
+    expect(startRead?.filters).toEqual(expect.arrayContaining([['eq', 'guard_id', 'g1'], ['eq', 'type', 'start'], ['is', 'deleted_at', null]]))
     const { logAuditEvent } = await import('@/lib/audit-log')
     expect(logAuditEvent).not.toHaveBeenCalled()
   })
 
   // FAILS IF an unreadable first stint still opens the dialog (the guard would confirm an erase blind) or shows raw text; the answer must be fixed, retryable copy with no replace_day.
   it.each([
-    ['the End read fails', { data: null, error: { code: '57014', message: 'timeout' } }, { data: [STINT_START] }],
-    ['the End is gone', { data: null }, { data: [STINT_START] }],
-    ['the earlier-row read fails', { data: END_ROW }, { data: null, error: { code: '57014', message: 'timeout' } }],
-  ])('guard submit (Start): EWS04 confirm but %s -> fixed busy copy, no dialog', async (_n, endRead, beforeRead) => {
-    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: END_ID }, endRead, beforeRead)
+    ['the End read fails', { data: null, error: { code: '57014', message: 'timeout' } }, { data: STINT_START }],
+    ['the End is gone', { data: null }, { data: STINT_START }],
+    ['the Start read fails', { data: END_ROW }, { data: null, error: { code: '57014', message: 'timeout' } }],
+    ['the Start is gone', { data: END_ROW }, { data: null }],
+  ])('guard submit (Start): EWS04 confirm but %s -> fixed busy copy, no dialog', async (_n, endRead, startRead) => {
+    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: `${END_ID},${START_ID}` }, endRead, startRead)
     fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [], error: null } } })
     expect(await submitGuardSoundoff({}, startForm('start'))).toEqual({ error: BUSY, retryAfter: 30 })
   })
@@ -531,8 +535,29 @@ describe('a deadlock on the one insert request', () => {
     expect(await submitGuardSoundoff({}, startForm('start'))).toEqual({ error: 'You already ended duty today. Ask your SA or admin.' })
   })
 
+  // FAILS IF a first duty under six hours at the same post and shift (Start, End, then a second Start) is answered as an "already filed" duplicate: the database's confirm (EWS04) is never reached, the dialog's
+  // Delete & refile is refused, and an offline replay reads the duplicate as saved though the new Start never was.
+  it('guard submit (Start): a Start closed by an End is not a duplicate: the second Start reaches the database and its confirm dialog', async () => {
+    const CLOSED = { id: 'st-closed', type: 'start', shift: 'DS', submitted_at: '2026-09-30T00:00:00Z' }
+    const tables = SECOND_START_TABLES({ code: 'EWS04', message: 'end_replace_day_confirm', details: `${END_ID},${START_ID}` }, { data: END_ROW }, { data: STINT_START }, [{ data: CLOSED }, { data: { id: END_ID } }])
+    fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [], error: null } } })
+    const res = await submitGuardSoundoff({}, startForm('start'))
+    expect(res.duplicate).toBeUndefined()
+    expect(res.replace_day?.token).toBe(`${END_ID},${START_ID}`)
+    expect(inserts()).toHaveLength(1)
+  })
+
+  // FAILS IF the closed-duty exemption swallows a real duplicate filing: a Start at the same post and shift with no End after it (a staff-filed one the open-Start read ignores) is still the duplicate card.
+  it('guard submit (Start): a Start with no End after it is still a duplicate filing', async () => {
+    const OPEN_DUP = { id: 'st-dup', type: 'start', shift: 'DS', submitted_at: '2026-09-30T00:00:00Z' }
+    const tables = SECOND_START_TABLES(null, { data: null }, { data: null }, [{ data: OPEN_DUP }, { data: null }])
+    fake = fakeSupabase({ tables, rpc: { my_open_start: { data: [], error: null } } })
+    expect(await submitGuardSoundoff({}, startForm('start'))).toEqual({ duplicate: OPEN_DUP })
+    expect(inserts()).toHaveLength(0)
+  })
+
   // FAILS IF the confirmation never reaches the database (the dialog's Confirm would loop forever), or an unvalidated value is sent as the header (and a typo reads as a confirmation).
-  it('guard submit (Start): confirm_replace_day sends x-ew-replace-day only for a uuid, and never on an End', async () => {
+  it('guard submit (Start): confirm_replace_day sends x-ew-replace-day only for the uuid(s) of the End and its Start, and never on an End', async () => {
     const send = async (type: 'start' | 'end', value: string) => {
       const tables = submitTables(null, null)
       tables.guard_soundoffs.select = [{ data: null }, ...NO_OTHER_STORE_READS, { data: null }]
@@ -543,6 +568,9 @@ describe('a deadlock on the one insert request', () => {
       return inserts()[0].headers
     }
     expect(await send('start', END_ID.toUpperCase())).toEqual({ 'x-ew-replace-day': END_ID })
+    expect(await send('start', `${END_ID.toUpperCase()},${START_ID}`)).toEqual({ 'x-ew-replace-day': `${END_ID},${START_ID}` })
+    expect(await send('start', `${END_ID},not-a-uuid`)).toBeUndefined()
+    expect(await send('start', `${END_ID},${START_ID},${START_ID}`)).toBeUndefined()
     expect(await send('start', 'not-a-uuid')).toBeUndefined()
     expect(await send('end', END_ID)).toEqual({ 'x-ew-expected-start': 'st-1' })
   })

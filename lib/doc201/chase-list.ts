@@ -86,6 +86,10 @@ export interface Doc201ChaseListCounts {
   expiredDocs: number
   expiringDocs: number
   missingDocs: number
+  /** GUARDS with at least one expired / never-filed / due-soon document (a guard with two expired documents adds 2 to `expiredDocs`, 1 here). */
+  expiredGuards: number
+  missingGuards: number
+  expiringGuards: number
   /** Guards with at least one need — i.e. `rows.length`. */
   guards: number
 }
@@ -306,11 +310,16 @@ export function chaseSelectionRows(
  * subtotals summed to 44% more rows than there were people.
  */
 export function chaseListTotals(rows: readonly Doc201ChaseListRow[]): Doc201ChaseListCounts {
-  const totals: Doc201ChaseListCounts = { expiredDocs: 0, expiringDocs: 0, missingDocs: 0, guards: rows.length }
+  const totals: Doc201ChaseListCounts = {
+    expiredDocs: 0, expiringDocs: 0, missingDocs: 0, expiredGuards: 0, missingGuards: 0, expiringGuards: 0, guards: rows.length,
+  }
   for (const r of rows) {
     totals.expiredDocs += r.expiredCount
     totals.expiringDocs += r.expiringCount
     totals.missingDocs += r.missingCount
+    if (r.expiredCount > 0) totals.expiredGuards += 1
+    if (r.missingCount > 0) totals.missingGuards += 1
+    if (r.expiringCount > 0) totals.expiringGuards += 1
   }
   return totals
 }

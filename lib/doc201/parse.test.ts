@@ -172,6 +172,39 @@ describe('APE + Chest PA columns', () => {
     const headers = HEADERS_24.filter((h) => h !== 'NBI Expiration')
     expect(() => parseDoc201Workbook(bufFromRows([headers, []]))).toThrow(/nbi clearance/i)
   })
+
+  // Failure caught: HR adds an expiry column the import does not read and it is
+  // skipped without a word (the 2026-12-15 "License Training Certificates
+  // Expiration" column), or the licence matcher swallows it and writes a
+  // training date into employees.license_expiry_date.
+  it('names an unread expiry column and never takes the licence date from it', () => {
+    const withTraining = [...HEADERS_24, 'License Training Certificates Expiration', 'Document Status']
+    const row = [
+      'On Duty', '110', 'Zuvogu, Tilera G.', 'Guard', 'UP-Ayala', 'Quezon City', 'Metro Manila', '5',
+      47010, 'OK', 46243, 'OK', 46180, 'Expired', 44583, 'Expired', 44397, 'Expired', 45254, 'Expired',
+      46302, 'Almost Expiring', 46119, 'Expired', 46500, 'OK',
+    ]
+    const res = parseDoc201Workbook(bufFromRows([withTraining, row]))
+    expect(res.ignoredDateColumns).toEqual(['License Training Certificates Expiration'])
+    expect(res.rows[0].licenseExpiry).toBe('2028-09-14') // from "Security License Expiration" (47010), not 46500
+
+    // Without the real security column, the training column must not fill the licence.
+    const noSecurity = withTraining.filter((h) => h !== 'Security License Expiration')
+    const rowNoSecurity = row.filter((_, i) => i !== 8)
+    const res2 = parseDoc201Workbook(bufFromRows([noSecurity, rowNoSecurity]))
+    expect(res2.rows[0].licenseExpiry).toBeNull()
+    expect(res2.absentOptionalColumns).toContain('lesc')
+    expect(res2.ignoredDateColumns).toEqual(['License Training Certificates Expiration'])
+  })
+
+  it('lists no ignored columns for a current export', () => {
+    const row = [
+      'On Duty', '110', 'Zuvogu, Tilera G.', 'Guard', 'UP-Ayala', 'Quezon City', 'Metro Manila', '5',
+      47010, 'OK', 46243, 'OK', 46180, 'Expired', 44583, 'Expired', 44397, 'Expired', 45254, 'Expired',
+      46302, 'Almost Expiring', 46119, 'Expired',
+    ]
+    expect(parseDoc201Workbook(bufFromRows([HEADERS_24, row])).ignoredDateColumns).toEqual([])
+  })
 })
 
 describe('plain-words missing-column errors', () => {

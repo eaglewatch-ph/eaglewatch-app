@@ -96,6 +96,17 @@ export function parseDoc201Workbook(buf: Buffer | ArrayBuffer): Doc201ParseResul
   const lescCol = header.findIndex((h) => DOC201_LESC_HEADER_MATCHER.test(h))
   if (lescCol === -1) absentOptionalColumns.push('lesc')
 
+  // Expiry-date columns the import does not read (e.g. a column HR adds to the
+  // export): any header mentioning "expir" that no doc matcher, the LESC
+  // matcher or an identity header claimed. Named in the preview so a new HR
+  // column is noticed instead of silently skipped.
+  const claimed = new Set<number>([...Object.values(idColIndex), ...Object.values(docColIndex), lescCol])
+  const ignoredDateColumns: string[] = []
+  header.forEach((h, i) => {
+    if (claimed.has(i) || !h.includes('expir')) return
+    ignoredDateColumns.push(String((grid[0] as unknown[])[i]).trim())
+  })
+
   const rows: Doc201ParsedRow[] = []
   for (let r = 1; r < grid.length; r++) {
     const raw = grid[r] as unknown[]
@@ -121,5 +132,5 @@ export function parseDoc201Workbook(buf: Buffer | ArrayBuffer): Doc201ParseResul
       expiries,
     })
   }
-  return { rows, totalRows: rows.length, absentOptionalColumns }
+  return { rows, totalRows: rows.length, absentOptionalColumns, ignoredDateColumns }
 }

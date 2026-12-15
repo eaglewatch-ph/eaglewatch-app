@@ -76,13 +76,16 @@ export default async function AddressFlagsView({ basePath, baseParams, view, pag
   let oldSitePageNo = wanted
   if (view === 'old-site' && 'ok' in oldSite && oldSite.rows.length === 0 && wanted > 1) {
     let known = oldSite.total
+    let haveTop = false
     if (known === null) {
       const top = await loadOldSiteDiffList(admin, access.userId, pageAt(1), field)
       oldSite = top
+      haveTop = true
       known = 'ok' in top ? top.total : null
     }
     oldSitePageNo = known === null ? 1 : Math.max(1, Math.ceil(known / PER_PAGE))
-    if (known !== null && known > 0) oldSite = await loadOldSiteDiffList(admin, access.userId, pageAt(oldSitePageNo), field)
+    // page 1 already read by the fallback is not read a second time
+    if (known !== null && known > 0 && !(haveTop && oldSitePageNo === 1)) oldSite = await loadOldSiteDiffList(admin, access.userId, pageAt(oldSitePageNo), field)
   }
   const countOf = (r: { total: number | null } | { error: string } | null): number | null => (r === null || 'error' in r ? null : r.total ?? 0)
   const shownPage = addressView ? page : oldSitePageNo

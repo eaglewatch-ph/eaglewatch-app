@@ -26,7 +26,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(141);
+select plan(153);
 
 set local timezone = 'UTC';
 
@@ -147,6 +147,33 @@ insert into public.dtr_entries (id, guard_id, work_date, status, detachment_id, 
   ('a9c00006-0000-4000-8000-0000000000e1', 'a9c00002-0000-4000-8000-0000000000e1', '2026-11-16', 'day_off', 'a9c00003-0000-4000-8000-0000000000d8', 'DS'),
   ('a9c00006-0000-4000-8000-0000000000e2', 'a9c00002-0000-4000-8000-0000000000e1', '2026-11-18', 'day_off', 'a9c00003-0000-4000-8000-0000000000d8', 'DS'),
   ('a9c00006-0000-4000-8000-0000000000e3', 'a9c00002-0000-4000-8000-0000000000e1', '2026-11-20', 'day_off', 'a9c00003-0000-4000-8000-0000000000d8', 'DS');
+
+-- Day-off sound-off filed at ANOTHER store (December; store A = D1, supervised by SA2 only; store B = DD, supervised by nobody). SA2 reads
+-- the cells at A but not the sound-offs at B (guard_soundoffs RLS), so the view must ask dtr_day_off_soundoff_filed:
+--   X1 cell 12-07 at A, sound-off at B 12-07 06:30 PHT (= 12-06 22:30 UTC)  -> NOT missed for SA2 (a scoped viewer got the false flag)
+--   X2 cell 12-08 at A, no sound-off anywhere                                -> still missed
+--   X3 cell 12-09 at A, only sound-off at B is soft-deleted                  -> still missed
+--   X4 cell 12-10 at B, live sound-off at B                                  -> a row SA2 cannot read: the function must answer false
+insert into public.detachments (id, name, area, city, client_id, start_date) values
+  ('a9c00003-0000-4000-8000-0000000000dd', 'pgTAP NC Other Site DD', 'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01');
+insert into public.employees (id, employee_type, full_name, guard_code) values
+  ('a9c00002-0000-4000-8000-0000000000f1', 'guard', 'Elsewhere, Xavier One',   'NC-X1'),
+  ('a9c00002-0000-4000-8000-0000000000f2', 'guard', 'Elsewhere, Xavier Two',   'NC-X2'),
+  ('a9c00002-0000-4000-8000-0000000000f3', 'guard', 'Elsewhere, Xavier Three', 'NC-X3'),
+  ('a9c00002-0000-4000-8000-0000000000f4', 'guard', 'Elsewhere, Xavier Four',  'NC-X4');
+alter table public.guard_soundoffs disable trigger user;
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
+  ('a9c00005-0000-4000-8000-0000000000a7', 'a9c00002-0000-4000-8000-0000000000f1', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000dd', 'DS', 'day_off', '2026-12-06 22:30+00'),
+  ('a9c00005-0000-4000-8000-0000000000a8', 'a9c00002-0000-4000-8000-0000000000f3', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000dd', 'DS', 'day_off', '2026-12-09 02:00+00'),
+  ('a9c00005-0000-4000-8000-0000000000a9', 'a9c00002-0000-4000-8000-0000000000f4', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000dd', 'DS', 'day_off', '2026-12-10 02:00+00');
+update public.guard_soundoffs set deleted_at = '2026-12-09 03:00+00', deleted_by = 'a9c00001-0000-4000-8000-000000000001'
+ where id = 'a9c00005-0000-4000-8000-0000000000a8';
+alter table public.guard_soundoffs enable trigger user;
+insert into public.dtr_entries (id, guard_id, work_date, status, detachment_id, shift) values
+  ('a9c00006-0000-4000-8000-0000000000f1', 'a9c00002-0000-4000-8000-0000000000f1', '2026-12-07', 'day_off', 'a9c00003-0000-4000-8000-000000000001', 'DS'),
+  ('a9c00006-0000-4000-8000-0000000000f2', 'a9c00002-0000-4000-8000-0000000000f2', '2026-12-08', 'day_off', 'a9c00003-0000-4000-8000-000000000001', 'DS'),
+  ('a9c00006-0000-4000-8000-0000000000f3', 'a9c00002-0000-4000-8000-0000000000f3', '2026-12-09', 'day_off', 'a9c00003-0000-4000-8000-000000000001', 'DS'),
+  ('a9c00006-0000-4000-8000-0000000000f4', 'a9c00002-0000-4000-8000-0000000000f4', '2026-12-10', 'day_off', 'a9c00003-0000-4000-8000-0000000000dd', 'DS');
 
 -- DTR cells: G7 seven present days (seven_day on 03-07); G8 two day-offs (two_off on 03-11); GW five present days (a duty warning
 -- and NO deviation row); G3 two open cells (missing_end on 03-15 at D2 and on 06-10 at D2).
@@ -340,6 +367,38 @@ select is((select count(*)::int from public.v_dtr_noncompliance_incidents where 
           'missed_day_off_soundoff: a day-off sound-off filed 06:00 PHT the NEXT Manila day (22:00 UTC on the cell date) does not cover the cell');
 select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'missed_day_off_soundoff' and source_id = 'a9c00006-0000-4000-8000-0000000000e3'), 1,
           'missed_day_off_soundoff: a soft-deleted day-off sound-off on the cell date does not cover the cell');
+
+-- ===== missed_day_off_soundoff: a day-off sound-off filed at ANOTHER site covers the cell for a scoped viewer ===================
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"a9c00001-0000-4000-8000-000000000003","role":"authenticated"}', true);
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'missed_day_off_soundoff' and source_id = 'a9c00006-0000-4000-8000-0000000000f1'), 0,
+          'scoped SA: a day-off sound-off the guard filed at another store (06:30 PHT = previous UTC day) covers the cell (a scoped viewer got a false missed flag)');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'missed_day_off_soundoff' and source_id = 'a9c00006-0000-4000-8000-0000000000f2'), 1,
+          'scoped SA: a day-off cell with no day-off sound-off anywhere is still flagged (and the SA reads the cell)');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'missed_day_off_soundoff' and source_id = 'a9c00006-0000-4000-8000-0000000000f3'), 1,
+          'scoped SA: a soft-deleted day-off sound-off at another store does not cover the cell');
+select is(public.dtr_day_off_soundoff_filed('a9c00006-0000-4000-8000-0000000000f1'), true,
+          'scoped SA: dtr_day_off_soundoff_filed answers true for a readable cell whose sound-off is at another store');
+select is(public.dtr_day_off_soundoff_filed('a9c00006-0000-4000-8000-0000000000f2'), false,
+          'scoped SA: dtr_day_off_soundoff_filed is false (never NULL) for a readable cell with no sound-off');
+select is(public.dtr_day_off_soundoff_filed('a9c00006-0000-4000-8000-0000000000f4'), false,
+          'scoped SA: dtr_day_off_soundoff_filed is false for a DTR row at an unsupervised store, though a sound-off exists (no answer for unreadable rows)');
+select is(public.dtr_day_off_soundoff_filed('a9c00006-0000-4000-8000-0000000000ff'), false,
+          'scoped SA: dtr_day_off_soundoff_filed is false for an unknown id');
+reset role;
+select is(has_function_privilege('anon', 'public.dtr_day_off_soundoff_filed(uuid)', 'EXECUTE'), false,
+          'anon cannot EXECUTE dtr_day_off_soundoff_filed');
+select is(has_function_privilege('authenticated', 'public.dtr_day_off_soundoff_filed(uuid)', 'EXECUTE'), true,
+          'authenticated can EXECUTE dtr_day_off_soundoff_filed (the invoker view runs it as the viewer)');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"a9c00001-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'missed_day_off_soundoff' and source_id = 'a9c00006-0000-4000-8000-0000000000f1'), 0,
+          'admin tier: the other-site day-off sound-off covers the cell');
+select is((select count(*)::int from public.v_dtr_noncompliance_incidents where incident_type = 'missed_day_off_soundoff' and source_id in ('a9c00006-0000-4000-8000-0000000000f2', 'a9c00006-0000-4000-8000-0000000000f3')), 2,
+          'admin tier: cells with no live day-off sound-off are still flagged');
+select is(public.dtr_day_off_soundoff_filed('a9c00006-0000-4000-8000-0000000000f4'), true,
+          'admin tier: dtr_day_off_soundoff_filed answers for any DTR row');
+reset role;
 
 -- ===== late_start_unchecked_store_count: one scoped count (D8-D12; D9 has a live NS Start with no NS window, D12 live Starts with no window) =
 set local role authenticated;

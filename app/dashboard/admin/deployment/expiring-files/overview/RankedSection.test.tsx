@@ -169,6 +169,46 @@ describe('RankedSection document filter', () => {
   })
 })
 
+// The RPC now also returns a site with documents due soon but nothing expired. Dropping it under a selection would hide guards the table
+// counts as expiring; keeping a site with neither would be noise; and "0d" worst overdue would read as a measured figure.
+describe('RankedSection expiring-only sites (nothing expired, guards due within 30 days)', () => {
+  beforeEach(() => { localStorage.clear(); csvSpy.last = null })
+  const SITES: RankedDetachmentRow[] = [
+    {
+      detachmentId: 'a', detachmentName: 'Alpha', expiredDocs: 2, guardsAffected: 2, worstDaysOverdue: 50,
+      perType: { nbi_clearance: 2 }, perTypeWorst: { nbi_clearance: 50 }, guardSets: { nbi_clearance: 2 }, expiringGuardSets: {},
+    },
+    {
+      detachmentId: 'q', detachmentName: 'Quiet', expiredDocs: 0, guardsAffected: 0, worstDaysOverdue: 0,
+      perType: {}, perTypeWorst: {}, guardSets: {}, expiringGuardSets: { nbi_clearance: 2 },
+    },
+    {
+      detachmentId: 'i', detachmentName: 'Idle', expiredDocs: 0, guardsAffected: 0, worstDaysOverdue: 0,
+      perType: {}, perTypeWorst: {}, guardSets: {}, expiringGuardSets: { drug_test: 1 },
+    },
+  ]
+  const csvOf = (name: string) => csvSpy.last!.csv.rows.find((r) => r.detachment === name)!
+
+  it('lists every site unfiltered, with no "0d" worst overdue for the expiring-only ones', () => {
+    render(<RankedSection rows={SITES} selectedId={null} onSelect={() => {}} typeIdByKey={{}} targets={{}} />)
+    expect(screen.getAllByText('Quiet').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Idle').length).toBeGreaterThan(0)
+    expect(csvOf('Quiet')).toMatchObject({ guards_expired: 0, guards_expiring: 2, expired_docs: 0, worst_days_overdue: '' })
+    expect(csvOf('Alpha').worst_days_overdue).toBe(50)
+    const quietRow = within(screen.getByRole('table')).getAllByRole('row').find((r) => within(r).queryByText('Quiet'))!
+    expect(quietRow.textContent).not.toContain('0d')
+  })
+
+  it('keeps an expiring-only site when the selection has expiring guards there, drops it when it has neither', () => {
+    render(<RankedSection rows={SITES} selectedId={null} onSelect={() => {}} typeIdByKey={{}} targets={{}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'NBI, Police, Barangay' }))
+    expect(screen.getAllByText('Quiet').length).toBeGreaterThan(0)
+    expect(screen.queryAllByText('Idle')).toHaveLength(0)
+    expect(screen.getByText('1 detachment with no expired NBI, Police, Barangay hidden')).toBeInTheDocument()
+    expect(csvOf('Quiet')).toMatchObject({ guards_expiring: 2, expired_docs: 0, worst_days_overdue: '' })
+  })
+})
+
 describe('RankedSection when the ranking could not be read', () => {
   it('offers Retry, and pressing it re-reads the page (a failed read must not be a dead end)', () => {
     safeRefresh.mockClear()

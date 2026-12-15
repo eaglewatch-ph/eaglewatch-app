@@ -96,6 +96,8 @@ from roster_sheet_columns import resolve_exit_block  # noqa: E402  (exit-block s
 ROOT = Path(__file__).resolve().parent.parent
 XLSX_PATH = sheet_from_env()  # --sheet / $RESEED_SHEET (resolved in main()); NO in-repo default
 ENV_FILE = ROOT / ".env.local"
+# (result key, console label) for the "protected by guard confirmation" counts line: the line prints counts only, and iterating pairs keeps it from reading as a dump of personal fields
+PROTECTED_COUNTS = (("contact_number", "contact"), ("civil_status", "civil status"), ("guards", "guard-rows"))
 REPORT_NAME = "2026-12-15-guard-roster-reseed-deliverable.html"
 # The report carries names, so it is written OUTSIDE the repo: --report-dir, default = the sheet's own
 # folder (set in main(); gen_ship_report_*.py sets it the same way).
@@ -168,6 +170,12 @@ def clean(v) -> str:
         return v.isoformat()
     s = str(v).strip()
     return "" if s.lower() in PLACEHOLDER_VALUES else s
+
+
+def who(code, sheet_row) -> str:
+    """How the console names a person: guard code + sheet row (a codeless row: the row alone). Never a name or any other personal field."""
+    row = f"sheet row {sheet_row}" if sheet_row else "sheet row ?"
+    return f"code {code} ({row})" if code and code not in ("-", "—") else row
 
 
 def raw_cell(v) -> str:
@@ -404,14 +412,14 @@ def load_rows(resolver: DetachmentResolver):
 
     rows = []
     skipped_junk = []
-    for r in data_rows:
+    for sheet_row, r in enumerate(data_rows, start=2):   # the header is sheet row 1: console output names a person by guard code + this row, never by name
         name = clean(g(r, "Guard Name")) or None
         cur = parse_code(g(r, "Guard Code"))
         # Drop known junk/test artifacts (see scripts/reseed_junk_codes.py) so they
         # can never re-seed even while they persist in the Glide source. Keep this
         # branch when copy-bumping to a new round's script.
         if is_junk_row(cur, name):
-            skipped_junk.append((cur, name))
+            skipped_junk.append((cur, sheet_row))
             continue
         prev = parse_prev_codes_field(g(r, "Previous Guard Code"), cur)
         hf, hi = parse_height(g(r, "Height"))
@@ -449,6 +457,7 @@ def load_rows(resolver: DetachmentResolver):
             "net_worth": parse_numeric(g(r, "Networth")),
             "detachment_id": det_id,
             "_alias_key": alias_via,
+            "_sheet_row": sheet_row,                    # importer-side (never sent to the RPC): the console names a row by it
             "date_resigned": parse_date(gx(r, "date_resigned")),
             "date_dismissed": parse_date(gx(r, "date_dismissed")),
             "date_backed_out": parse_date(gx(r, "date_backed_out")),
@@ -471,8 +480,8 @@ def load_rows(resolver: DetachmentResolver):
         )
     if skipped_junk:
         print(f"SKIPPED {len(skipped_junk)} junk/test row(s) (see scripts/reseed_junk_codes.py):")
-        for code, nm in skipped_junk:
-            print(f"   - code={code!r} name={nm!r}")
+        for code, sheet_row in skipped_junk:
+            print(f"   - {who(code, sheet_row)}")
     return rows
 
 
@@ -496,7 +505,7 @@ def dedupe(rows, code_owner=None, current_codes=None):
     order, against CURRENT codes only (never previous_guard_codes): its own code is an employee's current code ->
     that employee; else a prev_code is a current code -> the holder of the highest such code (ORDER BY guard_code
     DESC); else the oldest same-name employee (the name fallback, no safe target). In a kept-apart group a row is
-    HELD BACK (dropped from the survivors, listed in the group's `held_back` as {code, name, reason}) unless (a) it has a
+    HELD BACK (dropped from the survivors, listed in the group's `held_back` as {code, name, reason, row}) unless (a) it has a
     code target, (b) that target is one of the employees that hold the row's own code (code_owner), and (c) no
     other row of the group has the same target (rows sharing a target are all held back). A CODELESS row of the
     group is always held back (code "—"): it can only match by name. `None` holds nothing back.
@@ -560,10 +569,11 @@ def dedupe(rows, code_owner=None, current_codes=None):
                                 reason = "same target as another row"
                             else:
                                 continue
-                            held.append({"code": r["guard_code"] or "—", "name": r["name"], "reason": reason})
+                            held.append({"code": r["guard_code"] or "—", "name": r["name"], "reason": reason, "row": r.get("_sheet_row")})
                             drop_ids.add(id(r))
                     kept_namesakes.append({"name": group[0]["name"], "codes": list(dict.fromkeys(codes)),
-                                           "employees": len(owners), "held_back": held})
+                                           "employees": len(owners), "held_back": held,
+                                           "rows": [r.get("_sheet_row") for r in group]})
                     continue
             def code_key(c):
                 try:
@@ -721,7 +731,7 @@ def suppress_stale_exit_dates(rows: list[dict], url: str, key: str) -> list[dict
             continue
         suppressed.append({"guard_code": code or "—", "name": row.get("name"),
                            "status": status, "exit_date": str(exit_date),
-                           "episode_start": str(start)})
+                           "episode_start": str(start), "sheet_row": row.get("_sheet_row")})
         row["status"] = None
         for f in _EXIT_DATE_FIELDS:
             row[f] = None
@@ -732,8 +742,8 @@ def suppress_stale_exit_dates(rows: list[dict], url: str, key: str) -> list[dict
         print("  Status + exit dates left untouched for these rows; all other fields still import.")
         print("  → FIX AT SOURCE: update these guards in Glide (they have returned).")
         for s in suppressed:
-            print(f"    {s['guard_code']:>8} {str(s['name'])[:30]:30} sheet={s['status']:10} "
-                  f"exit={s['exit_date']} but current episode started {s['episode_start']}")
+            print(f"    {who(s['guard_code'], s['sheet_row'])}: sheet status={s['status']}, "
+                  f"its exit date predates the current episode")
     return suppressed
 
 
@@ -774,15 +784,24 @@ def report_name_code_conflicts(dropped: list[dict], heading: str = "") -> None:
     print("  → FIX AT SOURCE: correct the guard code, the Previous Guard Code or the name in Glide.")
     for d in dropped:
         if d.get("matched_by") == "prev_code_sheet":
-            print(f"    {d['guard_code']:>8} sheet={str(d['sheet_name'])[:32]:32} "
-                  f"but its previous code {d['matched_code']} will belong to {str(d['db_name'])[:32]} "
-                  f"(a row of this same sheet creates or re-codes it)")
+            print(f"    {who(d['guard_code'], d.get('sheet_row'))}: names differ - its previous code {d['matched_code']} "
+                  f"will belong to a different employee (a row of this same sheet creates or re-codes it)")
         elif d.get("matched_by") == "prev_code":
-            print(f"    {d['guard_code']:>8} sheet={str(d['sheet_name'])[:32]:32} "
-                  f"but its previous code {d['matched_code']} belongs to {str(d['db_name'])[:32]}")
+            print(f"    {who(d['guard_code'], d.get('sheet_row'))}: names differ - its previous code {d['matched_code']} "
+                  f"belongs to a different employee")
         else:
-            print(f"    {d['guard_code']:>8} sheet={str(d['sheet_name'])[:32]:32} "
-                  f"but DB {d['guard_code']} is {str(d['db_name'])[:32]}")
+            print(f"    {who(d['guard_code'], d.get('sheet_row'))}: names differ - DB {d['guard_code']} "
+                  f"is a different employee")
+
+
+def tag_sheet_rows(records: list[dict], rows: list[dict], name_key: str = "sheet_name") -> None:
+    """Give each record the sheet row it came from (the shared modules build the records without it). Matched on code + the sheet name under `name_key`, in sheet order."""
+    pending: dict = {}
+    for row in rows:
+        pending.setdefault((str(row.get("guard_code") or "").strip() or "—", row.get("name")), []).append(row.get("_sheet_row"))
+    for rec in records:
+        hits = pending.get((rec["guard_code"], rec[name_key]))
+        rec["sheet_row"] = hits.pop(0) if hits else None
 
 
 def drop_name_code_conflicts_from_db(rows: list[dict], url: str, key: str,
@@ -808,10 +827,12 @@ def drop_name_code_conflicts_from_db(rows: list[dict], url: str, key: str,
     anything else reasons about the employee it wrongly resolved to.
     """
     name_by_code, all_names = fetch_name_by_code(url, key)
+    rows_before = list(rows)
     if chunk_size is None:
         dropped = drop_name_code_conflicts(rows, name_by_code)
     else:
         dropped = drop_chunked_name_code_conflicts(rows, name_by_code, chunk_size, all_names, trace)
+    tag_sheet_rows(dropped, rows_before)
     report_name_code_conflicts(dropped)
     return dropped
 
@@ -891,6 +912,7 @@ def list_unconfirmed_alias_moves(rows: list[dict], dets: list[dict], url: str, k
     by_code, by_name = fetch_employee_index(url, key, rpc_order=True)
     names = {str(d["id"]): d["name"] for d in dets}
     moves = unconfirmed_alias_moves(rows, by_code, by_name, names)
+    tag_sheet_rows(moves, rows, "name")
     print_unconfirmed_alias_moves(moves)
     return moves
 
@@ -904,7 +926,7 @@ def print_unconfirmed_alias_moves(moves: list[dict]) -> None:
     print("  The sheet names a detachment that only an UNCONFIRMED alias (detachment_aliases.py,"
           " UNCONFIRMED_ALIAS_KEYS) maps to the target below; --apply would write it.")
     for m in moves:
-        print(f"    {m['guard_code']:>8} {str(m['name'])[:30]:30} {m['kind']:9} "
+        print(f"    {who(m['guard_code'], m.get('sheet_row'))}: {m['kind']:9} "
               f"{m['from_detachment']} -> {m['to_detachment']}   (alias: {m['alias_key']})")
 
 
@@ -1003,7 +1025,7 @@ def suppress_app_reassigned_detachments(rows: list[dict], url: str, key: str) ->
         if ao_target.get(emp["id"]) != current:
             continue                                    # no post-export AO put them there
         suppressed.append({"guard_code": code or "—", "name": row.get("name"),
-                           "sheet_detachment": str(sheet_det), "kept_detachment": str(current),
+                           "sheet_detachment": str(sheet_det), "kept_detachment": str(current), "sheet_row": row.get("_sheet_row"),
                            # the matched employee's own code / name: the RPC's kept sample is keyed by these, not by the sheet row's (a codeless row, or a prior-code match)
                            "emp_guard_code": emp.get("guard_code"), "emp_name": emp.get("full_name")})
         row["detachment_id"] = None
@@ -1014,8 +1036,7 @@ def suppress_app_reassigned_detachments(rows: list[dict], url: str, key: str) ->
         print("  Their current detachment is KEPT; all other fields on the row still import.")
         print("  → FIX AT SOURCE: update these guards' Current Detachment in Glide.")
         for s in suppressed:
-            print(f"    {s['guard_code']:>8} {str(s['name'])[:30]:30} sheet wanted {s['sheet_detachment'][:8]}… "
-                  f"kept {s['kept_detachment'][:8]}…")
+            print(f"    {who(s['guard_code'], s['sheet_row'])}: the sheet's detachment differs from the app's, which is kept")
     return suppressed
 
 
@@ -1065,8 +1086,7 @@ def drop_codeless_shadow_rows(rows: list[dict]) -> list[dict]:
           "its employment dates.")
     print("  → FIX AT SOURCE: delete these duplicate rows in Glide.")
     for s in shadows:
-        print(f"    {str(s['name'])[:34]:34} status={s['status'] or '—':10} "
-              f"hired={s['date_hired'] or '—'}")
+        print(f"    {who(None, s.get('_sheet_row'))}: status={s['status'] or '—'}")
     return shadows
 
 
@@ -1202,8 +1222,7 @@ def main() -> int:
               f"(blank or 'Unknown') — any that miss on name are counted as inserts here "
               f"but SKIPPED by the chunked runner (the only apply path):")
         for r in codeless[:25]:
-            print(f"    {str(r.get('name'))[:38]:38} status={r.get('status') or '—':16} "
-                  f"hired={r.get('date_hired') or '—'}")
+            print(f"    {who(None, r.get('_sheet_row'))}: status={r.get('status') or '—'}")
         if len(codeless) > 25:
             print(f"    … and {len(codeless) - 25} more")
 
@@ -1249,14 +1268,14 @@ def main() -> int:
     print("\n=== BLOCKED LICENCE PUT ON DUTY ===")
     print(f"  {len(lic_blocked)} person(s) expired / no licence date, on a posted status (never skipped; HR must fix the date)")
     for p in lic_blocked:
-        print(f"  {p.get('guard_code') or '-':12} {p.get('name') or '-':32} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} {p.get('licence_expiry_date') or '-'}")
+        print(f"  {p.get('guard_code') or '-':12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
 
     # confirmed-details protection (20261231300000): .get() so an older RPC still prints
     prot = result.get("protected_by_confirmation") or {}
     print("\n=== PROTECTED BY GUARD CONFIRMATION ===")
     if result.get("export_day_missing"):
         print("!!! EXPORT DAY MISSING - nothing protected")
-    print(f"  protected by guard confirmation: contact {prot.get('contact_number', 0)} · civil status {prot.get('civil_status', 0)} · guard-rows {prot.get('guards', 0)}")
+    print("  protected by guard confirmation: " + " · ".join(f"{label} {prot.get(k, 0)}" for k, label in PROTECTED_COUNTS))
     print(f"  old-site conflicts (duplicate rows whose raw cells differ): {(result.get('old_site_conflicts') or {}).get('employees', 0)}")
     for p in (samples.get("protected") or []):
         print(f"    {p.get('guard_code') or '-':12} {', '.join(p.get('fields') or [])}")
@@ -1288,7 +1307,7 @@ def main() -> int:
         for s in exit_samples:
             off = s.get("days_off")
             drift = "was NULL" if off is None else f"{off:+d}d"
-            print(f"  {str(s.get('guard_code')):>8} {str(s.get('name'))[:28]:28} "
+            print(f"  {str(s.get('guard_code')):>8} "
                   f"{str(s.get('status')):16} {str(s.get('old')):>10} -> "
                   f"{str(s.get('new')):>10}  ({drift})")
 

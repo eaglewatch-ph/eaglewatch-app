@@ -102,19 +102,20 @@ type Out = {
 const EXPORT_DAY = runner.replace(/^reseed_run_chunked_/, '').replace(/\.py$/, '').replace(/_/g, '-')
 const summaryCount = (out: string) =>
   Number(/name\/code conflicts dropped \(code belongs to a different person\): (\d+)/.exec(out)![1])
-const dropped = (out: string) => out.split('\n').filter((l) => /^\s+\d+ sheet=/.test(l))
+const dropped = (out: string) => out.split('\n').filter((l) => l.includes(': names differ - '))
 
 const TAVOLO = 'Tavolo, Quenti V.'
 const SHEET = 'Morvel, Brisa P.'
 const emp = (guard_code: string, full_name: string) => ({ guard_code, full_name })
-const row = (guard_code: string, name: string, prev_codes: string[] = []) => ({
+const row = (guard_code: string, name: string, prev_codes: string[] = [], _sheet_row = 2) => ({
   guard_code,
   name,
   status: 'on_duty',
   prev_codes,
+  _sheet_row,
 })
 const A = () => row('10000', 'Alpha, One')
-const Q = () => row('20001', SHEET, ['14600'])
+const Q = () => row('20001', SHEET, ['14600'], 7)
 const R = () => row('30000', 'Gamma, Three')
 
 function run(
@@ -147,7 +148,10 @@ describe('the chunked runner re-checks each later chunk against a fresh DB read 
     expect(r.calls.rpc).toEqual([['10000']]) // chunk 2 emptied by the drop: no RPC call for it
     expect(r.calls.get).toBe(2) // the pre-run read + ONE re-read (before chunk 2, never before chunk 1)
     expect(dropped(r.out)).toHaveLength(1) // listed, and printed in the run log
-    expect(dropped(r.out)[0]).toContain('previous code 14600 belongs to Tavolo')
+    // bug caught: the console naming the person (or the other employee) instead of guard code + sheet row
+    expect(dropped(r.out)[0]).toContain('code 20001 (sheet row 7): names differ - its previous code 14600 belongs to a different employee')
+    expect(r.out).not.toContain('Tavolo')
+    expect(r.out).not.toContain('Morvel')
     expect(r.out).toContain('before chunk 2')
     expect(summaryCount(r.out)).toBe(1) // counted in the summary
     expect(r.out).toContain('batch  2 rows 2-2     skipped')
@@ -216,7 +220,8 @@ describe('the pre-run pass is chunk-aware, in a dry run too (layer 1 through the
     const r = run([P(), Q()], [[]], false)
     expect(r.calls.rpc).toEqual([['14600']])
     expect(dropped(r.out)).toHaveLength(1)
-    expect(dropped(r.out)[0]).toContain('will belong to Tavolo')
+    expect(dropped(r.out)[0]).toContain('code 20001 (sheet row 7): names differ - its previous code 14600 will belong to a different employee')
+    expect(r.out).not.toContain('Tavolo')
     expect(summaryCount(r.out)).toBe(1)
     expect(r.calls.get).toBe(1)
   })
@@ -237,14 +242,17 @@ describe('the pre-run pass is chunk-aware, in a dry run too (layer 1 through the
 })
 
 describe('a codeless row is admitted only by a NON-placeholder employee of that name (review round 2: the RPC never name-matches a DMC placeholder)', () => {
-  const codeless = () => ({ guard_code: null, name: 'Placeholder, Open', status: 'on_duty', birth_date: null, prev_codes: [] as string[] })
+  const codeless = () => ({ guard_code: null, name: 'Placeholder, Open', status: 'on_duty', birth_date: '1990-05-05', prev_codes: [] as string[], _sheet_row: 5 })
   // bug caught: the name preflight read every employee, so a row whose only namesake is a placeholder was sent; the RPC then inserted a new person
   // (correct) but the run log never listed the row as an unknown codeless row for HR
   it('skips and reports a codeless row whose name only a placeholder holds, like any other unknown codeless row', () => {
     const r = run([codeless()], [[]], false, 1, [{ full_name: 'Placeholder, Open', is_placeholder: true }])
     expect(r.calls.rpc).toEqual([])
     expect(r.out).toContain('SKIPPED 1 codeless row(s) with no exact name match')
-    expect(r.out).toContain("'Placeholder, Open'")
+    // bug caught: the skipped-codeless list printing the name and birth date; a codeless row is named by its sheet row alone
+    expect(r.out).toContain('- sheet row 5 status=on_duty')
+    expect(r.out).not.toContain('Placeholder, Open')
+    expect(r.out).not.toContain('1990-05-05')
   })
 
   it('still admits it when a real employee holds the name (control)', () => {
@@ -263,7 +271,8 @@ describe('a codeless row is admitted only by a NON-placeholder employee of that 
 
 // Review round 1 of #218 (R1-B1): the same-name merge needs evidence of ONE person, read from the database before dedupe runs.
 describe('a same-name group whose codes belong to two different employees is not merged (real dedupe, employees read first)', () => {
-  const same = (code: string, prev: string[] = []) => row(code, TAVOLO, prev)
+  const rowOf: Record<string, number> = { '10001': 11, '20002': 12, '30003': 13, '40004': 14 }
+  const same = (code: string, prev: string[] = []) => row(code, TAVOLO, prev, rowOf[code])
   // bug caught: two namesakes each holding their own code were merged into one "reapplicant": the lower-code row was dropped (its employee lost
   // the update) and its code was written into the other employee's previous_guard_codes by the RPC's direct-match branch
   it('keeps both rows standing with untouched prev_codes, and reports the group', () => {
@@ -274,7 +283,8 @@ describe('a same-name group whose codes belong to two different employees is not
     expect(r.calls.rpc).toEqual([['10001', '20002']])
     expect(r.calls.prev).toEqual([[[], []]])
     expect(r.out).toContain('KEPT APART 1 same-name group(s)')
-    expect(r.out).toContain("'Tavolo, Quenti V.' codes=10001,20002 employees=2")
+    expect(r.out).toContain('- codes=10001,20002 sheet rows=11,12 employees=2')
+    expect(r.out).not.toContain('Tavolo') // bug caught: the KEPT APART / HELD BACK lines naming the namesakes
     expect(r.out).toContain('kept_namesakes=1')
   })
 
@@ -287,7 +297,8 @@ describe('a same-name group whose codes belong to two different employees is not
     ], [], false, 0, [], [], true)
     expect(r.calls.rpc).toEqual([['10001']])
     expect(r.out).toContain('KEPT APART 1 same-name group(s)')
-    expect(r.out).toContain("HELD BACK (would match by name only, not sent): 20002 'Tavolo, Quenti V.'")
+    expect(r.out).toContain("HELD BACK (would match by name only, not sent): code 20002 (sheet row 12)")
+    expect(r.out).not.toContain('Tavolo')
     expect(r.out).toContain('held_back=1')
   })
 
@@ -299,7 +310,7 @@ describe('a same-name group whose codes belong to two different employees is not
       { id: 'e2', full_name: TAVOLO, guard_code: '30003', previous_guard_codes: ['20002'] },
     ], [], false, 0, [], [], true)
     expect(r.calls.rpc).toEqual([['10001']])
-    expect(r.out).toContain("HELD BACK (would land on another employee, not sent): 20002 'Tavolo, Quenti V.'")
+    expect(r.out).toContain("HELD BACK (would land on another employee, not sent): code 20002 (sheet row 12)")
   })
 
   // bug caught: two sheet rows of one kept-apart group that the RPC sends to the SAME employee (10001 is e1's current code, 20002 is e1's old code
@@ -310,21 +321,21 @@ describe('a same-name group whose codes belong to two different employees is not
       { id: 'e2', full_name: TAVOLO, guard_code: '30003' },
     ], [], false, 0, [], [], true)
     expect(r.calls.rpc).toEqual([['30003']])
-    expect(r.out).toContain("HELD BACK (same target as another row, not sent): 10001 'Tavolo, Quenti V.'")
-    expect(r.out).toContain("HELD BACK (same target as another row, not sent): 20002 'Tavolo, Quenti V.'")
+    expect(r.out).toContain("HELD BACK (same target as another row, not sent): code 10001 (sheet row 11)")
+    expect(r.out).toContain("HELD BACK (same target as another row, not sent): code 20002 (sheet row 12)")
     expect(r.out).toContain('held_back=2')
   })
 
   // bug caught: with every coded row of a kept-apart group held back, a CODELESS row of the same name survived and the RPC's name fallback wrote it
   // onto the oldest namesake
   it('also holds back a codeless row of the same name when the group is kept apart', () => {
-    const codeless = { guard_code: null, name: TAVOLO, status: 'on_duty', birth_date: null, prev_codes: [] as string[] }
+    const codeless = { guard_code: null, name: TAVOLO, status: 'on_duty', birth_date: null, prev_codes: [] as string[], _sheet_row: 15 }
     const r = run([same('20002'), same('40004'), codeless], [[]], false, 10, [
       { id: 'e1', full_name: TAVOLO, guard_code: '50005', previous_guard_codes: ['40004'] },
       { id: 'e2', full_name: TAVOLO, guard_code: '30003', previous_guard_codes: ['20002'] },
     ], [], false, 0, [], [], true)
     expect(r.calls.rpc).toEqual([])
-    expect(r.out).toContain('HELD BACK (would match by name only, not sent): — ')
+    expect(r.out).toContain('HELD BACK (would match by name only, not sent): sheet row 15')
     expect(r.out).toContain('held_back=3')
   })
 
@@ -517,8 +528,11 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     )
     expect(r.out).toContain('1 person(s) expired / no licence date')
     expect(r.out).toContain('1 guard(s) keep the app')
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(1)
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('changed 2026-12-01'))).toHaveLength(1)
+    expect(r.out.split('\n').filter((l) => l.includes('licence expired / no date'))).toHaveLength(1)
+    // bug caught: the licence and kept lists printing the person's name and the licence expiry date (identified by guard code alone now)
+    expect(r.out).not.toContain(SHEET)
+    expect(r.out).not.toContain('2026-01-01')
+    expect(r.out.split('\n').filter((l) => l.includes('changed 2026-12-01'))).toHaveLength(1)
   })
 
   it.each([
@@ -543,8 +557,8 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     )
     expect(r.out).toContain('2 person(s) expired / no licence date')
     expect(r.out).toContain('2 guard(s) keep the app')
-    for (const marker of ['2026-01-01', 'changed 2026-12-01']) {
-      const lines = r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes(marker))
+    for (const marker of ['licence expired / no date', 'changed 2026-12-01']) {
+      const lines = r.out.split('\n').filter((l) => l.includes(marker))
       expect(lines).toHaveLength(2)
       expect(lines.filter((l) => l.trimStart().startsWith('20001'))).toHaveLength(1)
       expect(lines.filter((l) => l.trimStart().startsWith('14600'))).toHaveLength(1)
@@ -560,8 +574,8 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     ])
     expect(r.out).toContain('2 person(s) expired / no licence date')
     expect(r.out).toContain('2 guard(s) keep the app')
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(2)
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('changed 2026-12-01'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes('licence expired / no date'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes('changed 2026-12-01'))).toHaveLength(2)
   })
 
   // Failure caught: an id-keyed entry is a singleton in every chunk, so "the chunk with more entries wins" never replaced it and the report kept the pre-rename code (R1-B4).
@@ -575,8 +589,8 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     ])
     expect(r.out).toContain('2 person(s) expired / no licence date')
     expect(r.out).toContain('2 guard(s) keep the app')
-    for (const marker of ['2026-01-01', 'changed 2026-12-01']) {
-      const lines = r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes(marker))
+    for (const marker of ['licence expired / no date', 'changed 2026-12-01']) {
+      const lines = r.out.split('\n').filter((l) => l.includes(marker))
       expect(lines.map((l) => l.trimStart().slice(0, 5)).sort()).toEqual(['20001', '30001'])
     }
   })
@@ -597,7 +611,7 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     const lic = (employee_id: string) => ({ guard_code: '30000', employee_id, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '' })
     const two = run([A(), R()], [[]], true, 1, [], [], false, 0, [{ licence: [lic('emp-A')] }, { licence: [lic('emp-B')] }])
     expect(two.out).toContain('2 person(s) expired / no licence date')
-    expect(two.out.split('\n').filter((l) => l.includes(SHEET) && l.trimStart().startsWith('30000'))).toHaveLength(2)
+    expect(two.out.split('\n').filter((l) => l.trimStart().startsWith('30000'))).toHaveLength(2)
     const one = run([A(), R()], [[]], true, 1, [], [], false, 0, [{ licence: [lic('emp-9')] }, { licence: [lic('emp-9')] }])
     expect(one.out).toContain('1 person(s) expired / no licence date')
   })
@@ -637,8 +651,8 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     )
     expect(r.out).toContain('2 person(s) expired / no licence date')
     expect(r.out).toContain('2 guard(s) keep the app')
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(2)
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('changed 2026-12-01'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes('licence expired / no date'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes('changed 2026-12-01'))).toHaveLength(2)
   })
 
   // #3166. Failure caught: two different employees with the same name and sheet-linked codes, each proven by a DIFFERENT chunk of an apply, printed (and counted) as one
@@ -652,8 +666,8 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     ])
     expect(r.out).toContain('2 person(s) expired / no licence date')
     expect(r.out).toContain('2 guard(s) keep the app')
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(2)
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('changed 2026-12-01'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes('licence expired / no date'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes('changed 2026-12-01'))).toHaveLength(2)
   })
 
   // Failure caught: keying by the id breaking the rename dedupe: the SAME employee (same id) reported under its old code, then under its new one, printed twice.
@@ -661,7 +675,7 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     const lic = (guard_code: string) => ({ guard_code, employee_id: 'emp-1', name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
     const r = run([A(), Q()], [[]], true, 1, [], [], false, 0, [{ licence: [lic('14600')], kept: [] }, { licence: [lic('20001')], kept: [] }])
     expect(r.out).toContain('1 person(s) expired / no licence date')
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(1)
+    expect(r.out.split('\n').filter((l) => l.includes('licence expired / no date'))).toHaveLength(1)
   })
 
   // Failure caught: an entry with a null employee_id (a sheet row that matched nobody, or an older RPC without the key) no longer deduping as #2956 / #3159 do.
@@ -679,7 +693,7 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     const r = run([Q()], [[]], true, 1, [], [], false, 0, [{ licence: [lic('14600'), lic('20001')], kept: [kept('14600'), kept('20001')] }])
     expect(r.out).toContain('2 person(s) expired / no licence date')
     expect(r.out).toContain('2 guard(s) keep the app')
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('2026-01-01'))).toHaveLength(2)
-    expect(r.out.split('\n').filter((l) => l.includes(SHEET) && l.includes('changed 2026-12-01'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes('licence expired / no date'))).toHaveLength(2)
+    expect(r.out.split('\n').filter((l) => l.includes('changed 2026-12-01'))).toHaveLength(2)
   })
 })

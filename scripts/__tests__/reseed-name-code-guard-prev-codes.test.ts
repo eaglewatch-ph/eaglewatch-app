@@ -136,7 +136,8 @@ describe('newest parser drop_name_code_conflicts_from_db', () => {
   it('prints that a prev-code drop matched through the Previous Guard Code', () => {
     const r = wrap([{ guard_code: '14600', full_name: TAVOLO }])
     expect(r.kept).toBe(0)
-    expect(r.out).toContain('previous code 14600 belongs to Tavolo')
+    expect(r.out).toContain('its previous code 14600 belongs to a different employee')
+    expect(r.out).not.toContain('Tavolo') // bug caught: the drop line naming the other employee
   })
 
   it('a nameless holder of the highest prev code wins the match, so the row is kept', () => {

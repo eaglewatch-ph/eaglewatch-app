@@ -186,12 +186,12 @@ def run_stale_leave_sweep(url: str, key: str, apply: bool) -> None:
     print(f"\n=== STALE-LEAVE SWEEP — {mode}: {rep.get('closed_count', 0)} ===")
     for c in rep.get("closed", []):
         types = ", ".join(c.get("leave_types", []))
-        print(f"  {str(c.get('name')):40} {str(c.get('detachment')):28} {types} due back {c.get('due_back')}")
+        print(f"  guard {c.get('guard_id')}  {str(c.get('detachment')):28} {types} due back {c.get('due_back')}")
     skipped = rep.get("skipped_needs_review", [])
     if skipped:
         print(f"  needs manual review: {len(skipped)}")
         for s in skipped:
-            print(f"    {s.get('name')} status={s.get('status')} ({s.get('detachment')})")
+            print(f"    guard {s.get('guard_id')} status={s.get('status')} ({s.get('detachment')})")
 
 
 def recheck_batch(batch_rows: list[dict], chunk_no: int, url: str, key: str,
@@ -210,6 +210,7 @@ def recheck_batch(batch_rows: list[dict], chunk_no: int, url: str, key: str,
             print(f"  WARNING: {len(differ) - 20} more codes differ from the simulated run")
     kept = list(batch_rows)
     dropped = r.drop_name_code_conflicts(kept, name_by_code)
+    r.tag_sheet_rows(dropped, batch_rows)
     if dropped:
         name_code_conflicts.extend(dropped)
         r.report_name_code_conflicts(dropped, f" before chunk {chunk_no}")
@@ -266,9 +267,9 @@ def main() -> int:
         print(f"KEPT APART {len(kept_namesakes)} same-name group(s): their codes are held by different employees, so no row was merged "
               f"(each row updates its own employee):")
         for k in kept_namesakes:
-            print(f"   - {k['name']!r} codes={','.join(k['codes'])} employees={k['employees']}")
+            print(f"   - codes={','.join(k['codes'])} sheet rows={','.join(str(n) for n in k['rows'])} employees={k['employees']}")
             for h in k["held_back"]:
-                print(f"     HELD BACK ({h['reason']}, not sent): {h['code']} {h['name']!r}")
+                print(f"     HELD BACK ({h['reason']}, not sent): {r.who(h['code'], h['row'])}")
 
     # SAFETY GUARD (2026-08-12): a CODELESS row duplicating a person the sheet ALSO
     # lists under a guard code is an older stint Glide never retired. dedupe() leaves
@@ -308,7 +309,7 @@ def main() -> int:
         print(f"SKIPPED {len(skipped_codeless)} codeless row(s) with no exact name match "
               f"(would insert a duplicate of an existing employee):")
         for x in skipped_codeless:
-            print(f"   - {x['name']!r} status={x['status']} bdate={x['birth_date']}")
+            print(f"   - {r.who(None, x.get('_sheet_row'))} status={x['status']}")
 
     # OWNER DECISION (2026-07-03): net_worth=0 in the export is ambiguous
     # ("genuinely zero" vs "no fresh data this export"). To avoid zeroing real
@@ -351,7 +352,7 @@ def main() -> int:
     app_reassign_by_key = {
         (a.get("emp_guard_code") or a.get("emp_name")):
             {"sheet": det_name.get(a["sheet_detachment"]), "app": det_name.get(a["kept_detachment"]),
-             "guard_code": a.get("emp_guard_code"), "name": a.get("emp_name")}
+             "guard_code": a.get("emp_guard_code"), "name": a.get("emp_name"), "sheet_row": a.get("sheet_row")}
         for a in app_reassigns
     }
 
@@ -570,8 +571,8 @@ def main() -> int:
         if app_kept_missing:
             print("!!! STATUS PROTECTION UNAVAILABLE - the database still runs the old import (no app_status_kept in the result): a status changed in the app after the export day WOULD be overwritten")
         # guards = guard-rows: a guard repeated across chunks counts once per chunk
-        print(f"  protected by guard confirmation: contact {prot.get('contact_number', 0)} · civil status {prot.get('civil_status', 0)} · "
-              f"guard-rows {prot.get('guards', 0)} (a guard repeated across chunks counts once per chunk)")
+        print("  protected by guard confirmation: " + " · ".join(f"{label} {prot.get(k, 0)}" for k, label in r.PROTECTED_COUNTS)
+              + " (a guard repeated across chunks counts once per chunk)")
         print(f"  old-site conflicts (duplicate rows whose raw cells differ): {conflicts}"
               + ("" if args.apply else " (a pair split across chunks is counted on apply only)"))
         if prot_codes:
@@ -586,11 +587,11 @@ def main() -> int:
         kept_listed: set = set()
         for p in app_kept_rows:
             kept_listed.add(p.get('guard_code') or p.get('name'))
-            print(f"  {p.get('guard_code') or '-':12} {p.get('name') or '-':32} sheet {p.get('sheet_status') or '-':20} app {p.get('app_status') or '-':20} changed {p.get('changed_on') or '-'}")
+            ao = app_reassign_by_key.get(p.get('guard_code') or p.get('name')) or {}
+            print(f"  {p.get('guard_code') or '-':12} {'row ' + str(ao.get('sheet_row')) if ao.get('sheet_row') else '-':10} sheet {p.get('sheet_status') or '-':20} app {p.get('app_status') or '-':20} changed {p.get('changed_on') or '-'}")
             # 20270120100500 (#2945): a transfer the app made after the export day is kept too; show the two stores when they differ.
             # An Assignment-Order move had its sheet store blanked by suppress_app_reassigned_detachments above (the RPC then sees none), so the sheet's
             # store comes from that list (ids -> names via dets); with no store from either side there is nothing to show.
-            ao = app_reassign_by_key.get(p.get('guard_code') or p.get('name')) or {}
             sheet_store = p.get('sheet_detachment') or ao.get('sheet')
             # the RPC always returns app_detachment: null there means the app cleared the store, so the preflight store is used only when the key is absent (an older function)
             app_store = p['app_detachment'] if 'app_detachment' in p else ao.get('app')
@@ -602,12 +603,12 @@ def main() -> int:
         for emp_key, ao in app_reassign_by_key.items():
             if emp_key not in kept_listed:
                 why = ("an entry with this name is listed above under another code" if emp_key in app_kept_ever else "the RPC did not list this guard")
-                print(f"  {ao.get('guard_code') or '-':12} {ao.get('name') or '-':32} store: sheet {ao.get('sheet') or '-'} · app at preflight {ao.get('app') or '-'} (Assignment Order after the export; {why})")
+                print(f"  {ao.get('guard_code') or '-':12} {'row ' + str(ao.get('sheet_row')) if ao.get('sheet_row') else '-':10} store: sheet {ao.get('sheet') or '-'} · app at preflight {ao.get('app') or '-'} (Assignment Order after the export; {why})")
 
         print("\n=== BLOCKED LICENCE PUT ON DUTY ===")
         print(f"  {len(lic_blocked)} person(s) expired / no licence date, on a posted status (the reseed never skips them; HR must fix the date)")
         for p in lic_blocked:
-            print(f"  {p.get('guard_code') or '-':12} {p.get('name') or '-':32} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} {p.get('licence_expiry_date') or '-'}")
+            print(f"  {p.get('guard_code') or '-':12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
 
         if post:
             print("\n=== POST-IMPORT DB STATE ===")

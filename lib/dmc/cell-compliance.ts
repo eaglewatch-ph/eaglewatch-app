@@ -6,10 +6,12 @@
 // Rules:
 //   late_start               OWNER DECISION 2026-12-14: the guard's Start sound-off is MORE than 15 minutes after the store's own
 //                            shift start (expectedShiftWindows startH, for the guard's shift), PHT. Exactly 15 min is not late. The
-//                            shift start is anchored on the WORK DATE (work date 00:00 PHT + startH), so a night shift that starts
-//                            near or after midnight compares against its own start, never against "yesterday's" 10 PM. A Start more
-//                            than 12 h from the shift start (either side) is not comparable and raises no flag; neither does an
-//                            SA-backfilled Start (a noon-PHT date anchor, not a real filing time) or a shift with no window.
+//                            comparison is minute-of-day in PHT, the difference wrapped into (-720, 720] minutes exactly as the view
+//                            does: a night shift saved at 18:00 with a Start at 00:40 the next day is 6 h 40 min late, and a saved
+//                            00:00 with a Start at 23:55 is 5 minutes early. An SA-backfilled Start (a noon-PHT date anchor, not a
+//                            real filing time) or a shift with no window raises no flag.
+//                            Only a SAVED (explicit) window is checked, as the view does (20270219100400_noncompliance_late_start_pht.sql):
+//                            a derived window (shift_cutoff_time / 7 AM default) raises no flag; the action tells the user so instead.
 //   missing_start / missing_end / sa_corrected_no_soundoff / missed_day_off_soundoff
 //                            the definitions of the view v_dtr_noncompliance_incidents (20261109100001_non_compliance_view.sql):
 //                              missing_start  present, time_in NULL, time_out set
@@ -18,11 +20,12 @@
 //                              missed_day_off day_off with no day-off sound-off of the guard on that PHT date
 //                            missing_start / missing_end are sound-off-flow rules: a DAR-sourced entry (source = 'dar') carries its
 //                            hours from the DAR, so it is never flagged for them.
-import { isNoonPhtAnchor, phtDayBoundsUtc } from '@/lib/datetime/pht'
+import { isNoonPhtAnchor } from '@/lib/datetime/pht'
+import type { WindowSource } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 
 export const LATE_GRACE_MINUTES = 15
-/** A Start further than this from the shift start is a different shift / a stray row: no comparison. */
-const MAX_COMPARABLE_MINUTES = 12 * 60
+/** The difference between a Start and the shift start is wrapped into (-HALF_DAY_MINUTES, HALF_DAY_MINUTES], as the view does. */
+const HALF_DAY_MINUTES = 12 * 60
 
 export type CellViolationKind =
   | 'late_start'
@@ -60,27 +63,25 @@ function phtMinuteOfDay(ms: number): number {
 
 /**
  * Minutes a Start sound-off came after the store's shift start, with the labels for the message; null when it is not comparable.
- * Does NOT apply the grace: callers compare with LATE_GRACE_MINUTES (kept separate so "exactly 15" is one visible boundary).
+ * The Start's PHT minute of the day against the shift start's minute of the day, the difference wrapped into (-720, 720] (the same rule
+ * as v_dtr_noncompliance_incidents). Does NOT apply the grace: callers compare with LATE_GRACE_MINUTES (kept separate so "exactly 15"
+ * is one visible boundary).
  */
 export function minutesAfterShiftStart(input: {
   startedAt: string
-  workDate: string
   /** The store's shift start as a decimal clock hour (ShiftWindow.startH); may exceed 24 for a derived window. */
   startH: number
 }): { minutes: number; startedLabel: string; storeStartLabel: string } | null {
   const startedMs = new Date(input.startedAt).getTime()
   if (Number.isNaN(startedMs) || !Number.isFinite(input.startH)) return null
   if (isNoonPhtAnchor(input.startedAt)) return null
-  const dayStartMs = new Date(phtDayBoundsUtc(input.workDate).gteUtc).getTime()
-  // Whole-minute precision: the Start's PHT minute (seconds dropped, like its label) against the shift start's minute of the day. A
-  // derived night start can be 24+ (a DS window ending at midnight): the Start is keyed to its own PHT date, so reduce it to that date.
+  // Whole-minute precision (seconds dropped, like the Start's label). A derived night start can be 24+ (a DS window ending at midnight).
   const startMinute = ((Math.round(input.startH * 60) % 1440) + 1440) % 1440
-  const startedMinuteMs = Math.floor(startedMs / 60000) * 60000
-  const diffMin = (startedMinuteMs - (dayStartMs + startMinute * 60000)) / 60000
-  if (Math.abs(diffMin) > MAX_COMPARABLE_MINUTES) return null
+  const startedMinute = phtMinuteOfDay(startedMs)
+  const diffMin = ((((startedMinute - startMinute + HALF_DAY_MINUTES - 1) % 1440) + 1440) % 1440) - (HALF_DAY_MINUTES - 1)
   return {
     minutes: diffMin,
-    startedLabel: clockLabel(phtMinuteOfDay(startedMs)),
+    startedLabel: clockLabel(startedMinute),
     storeStartLabel: clockLabel(startMinute),
   }
 }
@@ -94,13 +95,13 @@ export function computeCellViolations(input: {
   start: { submittedAt: string; shift: string | null } | null
   /** The guard has a day-off sound-off on this PHT date (any store, as the view reads it). */
   hasDayOffSoundoff: boolean
-  /** The store's window for the guard's shift (null = the store has no post on it: no late check). */
-  window: { startH: number } | null
+  /** The store's window for the guard's shift (null = the store has no post on it: no late check). Only an 'explicit' (saved) window is checked. */
+  window: { startH: number; source: WindowSource } | null
 }): CellViolation[] {
   const { workDate, today, entry, start, hasDayOffSoundoff, window } = input
   const out: CellViolation[] = []
-  if (start && window) {
-    const gap = minutesAfterShiftStart({ startedAt: start.submittedAt, workDate, startH: window.startH })
+  if (start && window && window.source === 'explicit') {
+    const gap = minutesAfterShiftStart({ startedAt: start.submittedAt, startH: window.startH })
     if (gap && gap.minutes > LATE_GRACE_MINUTES) {
       out.push({
         kind: 'late_start',

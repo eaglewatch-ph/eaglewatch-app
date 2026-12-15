@@ -34,7 +34,7 @@ const WARN = (over: Record<string, unknown>) => ({
   saName: null, currentStreak: 6, latestWorkDate: '2026-10-05', shift: 'DS', ...over,
 })
 
-function renderDashboard(writableDetachmentIds: string[] | null, clientKind: 'mcdonalds' | 'planet-sports' = 'mcdonalds') {
+function renderDashboard(writableDetachmentIds: string[] | null, clientKind: 'mcdonalds' | 'planet-sports' = 'mcdonalds', lateStartUncheckedStores: number | null = null) {
   return render(
     <NonComplianceDashboard
       clientKind={clientKind}
@@ -47,6 +47,7 @@ function renderDashboard(writableDetachmentIds: string[] | null, clientKind: 'mc
       allStart={null}
       search=""
       dutyWarnings={[WARN({}), WARN({ guardId: 'g4', guardName: 'Guard Four', detachmentId: 'd-other', currentStreak: 5, latestWorkDate: '2026-10-04' })]}
+      lateStartUncheckedStores={lateStartUncheckedStores}
       saOptions={[]}
       detachments={[]}
       isAdmin
@@ -110,5 +111,25 @@ describe('NonComplianceDashboard — Action menu follows the write scope', () =>
       expect(p).not.toHaveProperty('category')
       expect(p).not.toHaveProperty('kind')
     }
+  })
+})
+
+describe('NonComplianceDashboard — late-start coverage note', () => {
+  it('says how many stores are not checked and links to THIS client\'s Sound-off tab, where the shift-times editor lives (not the Store Shifts redirect, and a Planet Sports page must not send people to the McDonald\'s tab)', () => {
+    renderDashboard(null, 'planet-sports', 2)
+    expect(screen.getByTestId('late-start-unchecked-note')).toHaveTextContent("Late start isn't checked at 2 stores with no saved shift times.")
+    expect(screen.getByRole('link', { name: 'Save them on the Sound-off tab' })).toHaveAttribute('href', '/dashboard/reports/securityassistant/planet-sports/soundoff')
+    expect(screen.getByTestId('late-start-unchecked-note')).toHaveTextContent('or ask an admin to.')
+    cleanup()
+    renderDashboard(null, 'mcdonalds', 1)
+    expect(screen.getByTestId('late-start-unchecked-note')).toHaveTextContent('at 1 store with')
+  })
+
+  it('shows no note for 0 stores or when the count is unknown (a failed read)', () => {
+    renderDashboard(null, 'mcdonalds', 0)
+    expect(screen.queryByTestId('late-start-unchecked-note')).toBeNull()
+    cleanup()
+    renderDashboard(null, 'mcdonalds', null)
+    expect(screen.queryByTestId('late-start-unchecked-note')).toBeNull()
   })
 })

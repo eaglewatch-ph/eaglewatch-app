@@ -103,10 +103,11 @@ alter table public.clients disable trigger clients_uirs_required_since_guard;
 insert into public.clients (id, name, uirs_required) values
   ('26300000-0000-4000-8000-0000000c0001', 'pgTAP OSW client C1', true), ('26300000-0000-4000-8000-0000000c0002', 'pgTAP OSW client C2', true);
 alter table public.clients enable trigger clients_uirs_required_since_guard;
-insert into public.detachments (id, name, area, city, client_id, start_date) values
-  (pg_temp.d(1), 'pgTAP OSW A', 'NCR', 'Pgtap City', '26300000-0000-4000-8000-0000000c0001', '2025-01-01'),
-  (pg_temp.d(2), 'pgTAP OSW B', 'NCR', 'Pgtap City', '26300000-0000-4000-8000-0000000c0001', '2025-01-01'),
-  (pg_temp.d(3), 'pgTAP OSW D', 'NCR', 'Pgtap City', '26300000-0000-4000-8000-0000000c0002', '2025-01-01');
+-- A late start needs a SAVED DS window (migration 20270219100400): 08:00-16:00 at A, B and D, so the fixture Starts below (17:00 PHT) stay late in Manila time.
+insert into public.detachments (id, name, area, city, client_id, start_date, duty_ds_start, duty_ds_end) values
+  (pg_temp.d(1), 'pgTAP OSW A', 'NCR', 'Pgtap City', '26300000-0000-4000-8000-0000000c0001', '2025-01-01', '08:00', '16:00'),
+  (pg_temp.d(2), 'pgTAP OSW B', 'NCR', 'Pgtap City', '26300000-0000-4000-8000-0000000c0001', '2025-01-01', '08:00', '16:00'),
+  (pg_temp.d(3), 'pgTAP OSW D', 'NCR', 'Pgtap City', '26300000-0000-4000-8000-0000000c0002', '2025-01-01', '08:00', '16:00');
 -- period-lock backstop fixtures: batch Bx, a CLOSED period 2026-03-01..15 and an OPEN one 03-16..31; detachment A is on Bx, B has no batch
 insert into public.payroll_batches (id, batch_number, start_day, end_day, receive_hours_day, release_pay_day)
   values ('26300000-0000-4000-8000-0000000b0001', 9901, 1, 15, 16, 20);

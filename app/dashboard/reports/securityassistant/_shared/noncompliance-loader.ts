@@ -40,6 +40,11 @@ export type NonComplianceLoadResult = {
   /** The search text this result was computed for. */
   search: string
   dutyWarnings: DutyStreakWarning[]
+  /**
+   * Stores in scope with no saved shift times on a shift that has a live Start sound-off in the period: Late start is not checked there
+   * (the view only judges a saved window). null = not computed or its read failed: the page hides the note, never shows a wrong number.
+   */
+  lateStartUncheckedStores: number | null
   detachments: { id: string; name: string }[]
   saOptions: { id: string; name: string }[]
   isAdmin: boolean
@@ -121,6 +126,7 @@ export async function loadNonComplianceData(p: LoadParams): Promise<NonComplianc
     allStart: null,
     search,
     dutyWarnings: [],
+    lateStartUncheckedStores: null,
     detachments,
     saOptions,
     isAdmin: p.isAdmin,
@@ -143,7 +149,7 @@ export async function loadNonComplianceData(p: LoadParams): Promise<NonComplianc
   const pagesArg = p.summaryOnly
     ? {}
     : Object.fromEntries(CATEGORIES.map((c) => [c, { kind: null, offset: 0, limit: FIRST_PAGE_LIMIT }]))
-  const [viewRes, allStart] = await Promise.all([
+  const [viewRes, allStart, lateStartUncheckedStores] = await Promise.all([
     fetchNonComplianceView(p.supabase, {
       viewerId: p.userId,
       detachmentIds: scopeDetachmentIds,
@@ -157,6 +163,9 @@ export async function loadNonComplianceData(p: LoadParams): Promise<NonComplianc
     p.summaryOnly || !clientDetachmentIds.length
       ? Promise.resolve(null)
       : fetchNonComplianceEarliest(p.supabase, { viewerId: p.userId, detachmentIds: clientDetachmentIds, clientKind: p.clientKind, track }),
+    p.summaryOnly
+      ? Promise.resolve(null)
+      : countLateStartUncheckedStores(p.supabase, { detachmentIds: scopeDetachmentIds, periodStart: p.periodStart, periodEnd: p.periodEnd }),
   ])
   if (track.note(`deviations for ${p.clientName}`, viewRes.error, { fatal: true, logSource: 'deviations' })) {
     return result({ allStart })
@@ -196,7 +205,30 @@ export async function loadNonComplianceData(p: LoadParams): Promise<NonComplianc
     actions: actionsByKey.get(w.action_key),
   }))
 
-  return result({ summary: summaryOf(view), pages, allStart, dutyWarnings })
+  return result({ summary: summaryOf(view), pages, allStart, dutyWarnings, lateStartUncheckedStores })
+}
+
+/**
+ * How many of `detachmentIds` have no SAVED window (start AND end, as buildWindow's 'explicit') on a shift that has at least one live
+ * (not soft-deleted) Start sound-off in the period. v_dtr_noncompliance_incidents judges Late start only against a saved window, so these
+ * stores are not checked. ONE scoped count in the database (late_start_unchecked_store_count; the period bounds are Manila days).
+ * A failed read -> null (the page hides the note) rather than a wrong number.
+ */
+export async function countLateStartUncheckedStores(
+  supabase: SupabaseClient,
+  p: { detachmentIds: string[]; periodStart: string; periodEnd: string },
+): Promise<number | null> {
+  try {
+    const { data, error } = await supabase.rpc('late_start_unchecked_store_count', {
+      p_detachment_ids: p.detachmentIds, p_period_start: p.periodStart, p_period_end: p.periodEnd,
+    })
+    if (error) throw error
+    const n = Number(data)
+    return Number.isFinite(n) ? n : null
+  } catch (e) {
+    console.error('[noncompliance] late-start coverage read failed', { error: e })
+    return null
+  }
 }
 
 // PHT, like the `today` NonComplianceDashboard compares against for the

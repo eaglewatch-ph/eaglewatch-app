@@ -22,7 +22,14 @@ export type OldSiteDiffRowRaw = {
   old_site_value: string | null
   old_site_export_day: string | null
   will_keep: boolean | null
+  /** The size of each field's WHOLE list (not the filtered one), on every row. */
+  contact_count: number | null
+  civil_status_count: number | null
+  address_count: number | null
 }
+
+/** How many differences each field has in the whole list: what the Field filter's tabs and the view tab show. */
+export type OldSiteFieldCounts = { contact: number; civilStatus: number; address: number }
 
 export type OldSiteDiffRow = {
   /** employeeId + field: one row per guard and field. */
@@ -76,6 +83,12 @@ export function isWritableField(f: OldSiteField): f is WritableOldSiteField {
 export function displayOldSiteValue(field: OldSiteField, value: string): string {
   if (value.trim() === '') return '—'
   return field === 'civil_status' ? value.charAt(0).toUpperCase() + value.slice(1) : value
+}
+
+/** The per-field sizes the database put on its answer; null when a count is missing (the answer is then not trusted for the tabs). */
+export function oldSiteFieldCountsOf(r: OldSiteDiffRowRaw | undefined): OldSiteFieldCounts | null {
+  if (!r || typeof r.contact_count !== 'number' || typeof r.civil_status_count !== 'number' || typeof r.address_count !== 'number') return null
+  return { contact: r.contact_count, civilStatus: r.civil_status_count, address: r.address_count }
 }
 
 /** One raw row to a row of the list; null when it lacks what the list needs (never a half-row) or names a field this page does not know. */

@@ -19,14 +19,14 @@ import { maybeDoneText, actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { noteServerReached, useSafeRefresh, UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 import {
-  displayOldSiteValue, isWritableField, OLD_SITE_FIELD_LABELS, oldSiteSourceLabel, type OldSiteDiffRow,
+  displayOldSiteValue, isWritableField, OLD_SITE_FIELD_LABELS, oldSiteSourceLabel, type OldSiteDiffRow, type OldSiteField,
 } from '@/lib/accessibility/old-site-differences/types'
 
 export const OLD_SITE_DIFF_HINT = "Each row is one detail that differs from the old site. A contact number the guard or the account link confirmed, or a civil status the guard confirmed in their own Accessibility report, after the old site's value was first seen is kept by the next import; the rest are replaced by the old site's, or use the old site's value here. An address is never changed by the import: update it on the old site and the row clears after the next import."
 
 const muted = 'text-muted-foreground'
 
-export default function OldSiteDifferencesList({ rows, canEdit, canViewEmployees }: { rows: OldSiteDiffRow[]; canEdit: boolean; canViewEmployees: boolean }) {
+export default function OldSiteDifferencesList({ rows, field, canEdit, canViewEmployees }: { rows: OldSiteDiffRow[]; /** The Field filter in force (null = every field): an empty list then names it. */ field: OldSiteField | null; canEdit: boolean; canViewEmployees: boolean }) {
   const safeRefresh = useSafeRefresh()
   const [targetKey, setTargetKey] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -63,10 +63,13 @@ export default function OldSiteDifferencesList({ rows, canEdit, canViewEmployees
   }
   const guardLine = (r: OldSiteDiffRow) => `${r.guardCode ?? '—'} · ${r.detachmentName ?? 'No detachment'}`
   const mono = (r: OldSiteDiffRow) => (r.field === 'contact' ? 'font-mono tabular-nums' : '')
+  const nextImport = (r: OldSiteDiffRow) => (r.willKeep
+    ? <StatusChip tone="info" className="max-w-full whitespace-normal break-words">{r.field === 'address' ? 'Keeps the app’s address' : 'Keeps the app’s value'}</StatusChip>
+    : <StatusChip tone="warning" icon="attention" className="max-w-full whitespace-normal break-words">Replaced by the old site’s</StatusChip>)
 
   const columns: RTColumn<OldSiteDiffRow>[] = [
     {
-      id: 'guard', label: 'Guard', card: 'name',
+      id: 'guard', label: 'Guard', card: 'name', thClassName: 'w-44',
       render: (r) => (
         <div className="min-w-0 break-words">
           <p className="font-medium text-foreground">{r.guardName ?? '—'}</p>
@@ -76,10 +79,20 @@ export default function OldSiteDifferencesList({ rows, canEdit, canViewEmployees
       cardRender: (r) => <span className="font-medium text-foreground">{r.guardName ?? '—'}</span>,
     },
     { id: 'guard_sub', label: 'Guard code and detachment', card: 'code', tableHidden: true, render: (r) => <span className="break-words text-xs">{guardLine(r)}</span> },
-    { id: 'field', label: 'Field', card: 'fact', render: (r) => <span className="font-medium text-foreground">{OLD_SITE_FIELD_LABELS[r.field]}</span> },
+    { id: 'field', label: 'Field', card: 'fact', thClassName: 'w-[5.5rem]', render: (r) => <span className="font-medium text-foreground">{OLD_SITE_FIELD_LABELS[r.field]}</span> },
     {
-      id: 'app', label: 'In the app', cardLabel: 'In the app',
+      // In the table the "Next import" chip sits under the app's value it is about (one column fewer to fit ~790 px); the phone card keeps it as its own chip (the column below), so the card's Details leave it out here
+      id: 'app', label: 'In the app', cardLabel: 'In the app', thClassName: 'w-48',
       render: (r) => (
+        <div className="min-w-0 break-words text-sm">
+          <p className={`text-foreground ${mono(r)}`}>{displayOldSiteValue(r.field, r.appValue)}</p>
+          <p className={`text-xs ${muted}`}>
+            {oldSiteSourceLabel(r.field, r.source)}{r.sourceAt && <> · <PhtDate instant={r.sourceAt} /></>}
+          </p>
+          <div className="mt-1">{nextImport(r)}</div>
+        </div>
+      ),
+      cardRender: (r) => (
         <div className="min-w-0 break-words text-sm">
           <p className={`text-foreground ${mono(r)}`}>{displayOldSiteValue(r.field, r.appValue)}</p>
           <p className={`text-xs ${muted}`}>
@@ -89,7 +102,7 @@ export default function OldSiteDifferencesList({ rows, canEdit, canViewEmployees
       ),
     },
     {
-      id: 'old', label: 'Old site', cardLabel: 'Old site',
+      id: 'old', label: 'Old site', cardLabel: 'Old site', thClassName: 'w-44',
       render: (r) => (
         <div className="min-w-0 break-words text-sm">
           <p className={`text-foreground ${mono(r)}`}>{displayOldSiteValue(r.field, r.oldSiteValue)}</p>
@@ -97,13 +110,8 @@ export default function OldSiteDifferencesList({ rows, canEdit, canViewEmployees
         </div>
       ),
     },
-    {
-      id: 'next', label: 'Next import', card: 'chip',
-      render: (r) => (r.willKeep
-        ? <StatusChip tone="info" className="max-w-full whitespace-normal break-words">{r.field === 'address' ? 'Keeps the app’s address' : 'Keeps the app’s value'}</StatusChip>
-        : <StatusChip tone="warning" icon="attention" className="max-w-full whitespace-normal break-words">Replaced by the old site’s</StatusChip>),
-    },
-    { id: 'menu', label: 'Actions', card: 'menu', pinEnd: '8rem', align: 'right', thClassName: 'px-2', tdClassName: 'px-2', render: (r) => menu(r) },
+    { id: 'next', label: 'Next import', card: 'chip', tableHidden: true, render: nextImport },
+    { id: 'menu', label: <span className="sr-only">Actions</span>, cardLabel: 'Actions', card: 'menu', pinEnd: '7rem', align: 'right', thClassName: 'px-2', tdClassName: 'px-2', render: (r) => menu(r) },
   ]
 
   return (
@@ -115,9 +123,10 @@ export default function OldSiteDifferencesList({ rows, canEdit, canViewEmployees
         rowKey={(r) => r.key}
         cardVariant="list"
         rowPadClass="py-3"
-        // 14rem guard + 8rem field + 2 x 13rem values + 12rem chip (wraps in its own cell) + 8rem pinned menu + cell padding, so no cell is squeezed
-        tableMinWidth="1000px"
-        emptyState={<EmptyState kind="nothing-yet" message="Nothing differs from the old site's latest export." />}
+        // The content area is ~790 px at a 1,186 px window, less the panel's padding: 11rem guard + 5.5rem field + 12rem app value, source and next-import chip + 11rem old site + 7rem pinned menu
+        // = 46.5rem = 744 px (each width includes its cell padding). Every cell wraps, so nothing is clipped; below 744 px it scrolls with the menu pinned.
+        tableMinWidth="744px"
+        emptyState={<EmptyState kind="nothing-yet" message={field ? `No ${OLD_SITE_FIELD_LABELS[field].toLowerCase()} differs from the old site's latest export.` : "Nothing differs from the old site's latest export."} />}
       />
       <ConfirmActionDialog
         open={target !== null}

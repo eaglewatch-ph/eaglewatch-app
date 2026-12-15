@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  normalizeAccessibilityTab, normalizeFlagsView, normalizeOverdueView, SUBMISSIONS_PAGE_SIZE,
+  normalizeAccessibilityTab, normalizeFlagsView, parseOldSiteField, OLD_SITE_FIELD_PARAMS, normalizeOverdueView, SUBMISSIONS_PAGE_SIZE,
   OVERDUE_TAXONOMY, SUBMISSIONS_TAXONOMY, ACCESSIBILITY_TABS, parseOverduePerPage,
 } from './config'
 
@@ -27,6 +27,23 @@ describe('normalizeFlagsView', () => {
     expect(normalizeFlagsView('old-site')).toBe('old-site')
     expect(normalizeFlagsView(['old-site', 'needs-hr'])).toBe('old-site')
     expect(normalizeFlagsView('contacts')).toBe('cases')
+  })
+})
+
+describe('parseOldSiteField', () => {
+  it('maps the three URL values to the database values and everything else to "all fields", so a stray ?field= never reaches the database (it would answer bad_field)', () => {
+    expect(parseOldSiteField('contact')).toBe('contact')
+    expect(parseOldSiteField('civil-status')).toBe('civil_status')
+    expect(parseOldSiteField('address')).toBe('address')
+    expect(parseOldSiteField(['address', 'contact'])).toBe('address')
+    expect(parseOldSiteField('civil_status')).toBeNull()
+    expect(parseOldSiteField('phone')).toBeNull()
+    expect(parseOldSiteField('')).toBeNull()
+    expect(parseOldSiteField(undefined)).toBeNull()
+    expect(parseOldSiteField('toString')).toBeNull()
+  })
+  it('round-trips every field it builds a link for', () => {
+    for (const f of ['contact', 'civil_status', 'address'] as const) expect(parseOldSiteField(OLD_SITE_FIELD_PARAMS[f])).toBe(f)
   })
 })
 

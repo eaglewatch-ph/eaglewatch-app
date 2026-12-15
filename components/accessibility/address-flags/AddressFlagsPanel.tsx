@@ -19,7 +19,8 @@ import type { HrAddressRow } from '@/lib/accessibility/address-check/types'
 import { addressFlagsColumns } from './address-flags-columns'
 import AddressRulingDialog from './AddressRulingDialog'
 import OldSiteDifferencesList from './OldSiteDifferencesList'
-import type { OldSiteDiffRow } from '@/lib/accessibility/old-site-differences/types'
+import { LinkTabs } from '@/components/ui/link-tabs'
+import { OLD_SITE_FIELD_LABELS, type OldSiteDiffRow, type OldSiteField, type OldSiteFieldCounts } from '@/lib/accessibility/old-site-differences/types'
 
 type Section = { label: string; definition: string; emptyBody: string }
 const TAXONOMY: Record<'cases' | 'needs-hr' | 'old-site', Section> = {
@@ -54,7 +55,13 @@ export default function AddressFlagsPanel(props: {
   oldSiteHref: string
   /** The Old site differences view's page of rows (empty in the other views). */
   oldSiteRows: OldSiteDiffRow[]
+  /** The "Old site differences" view tab's count: the WHOLE list, whatever the Field filter says (`total` is the filtered list's size). */
   oldSiteCount: number | null
+  /** Each field's size in the whole list (the Field filter's counts); null when the read gave none. */
+  oldSiteCounts: OldSiteFieldCounts | null
+  /** The Field filter in force (null = every field) and the link of each of its tabs. */
+  oldSiteField: OldSiteField | null
+  oldSiteFieldHrefs: Record<'all' | OldSiteField, string>
   /** The viewer holds the Human Resources edit right: shows "Use old site's value" in a row menu. */
   canEditOldSite: boolean
   casesCount: number | null
@@ -81,6 +88,14 @@ export default function AddressFlagsPanel(props: {
     ]
     return <RowMenu who={r.guardName ?? r.guardCode ?? 'guard'} items={items} />
   }
+  const counts = props.oldSiteCounts
+  const withCount = (label: string, n: number | undefined) => (n === undefined ? label : `${label} (${n})`)
+  const fieldTabs = [
+    { id: 'all', label: withCount('All', counts ? counts.contact + counts.civilStatus + counts.address : undefined), href: props.oldSiteFieldHrefs.all },
+    { id: 'contact', label: withCount(OLD_SITE_FIELD_LABELS.contact, counts?.contact), href: props.oldSiteFieldHrefs.contact },
+    { id: 'civil_status', label: withCount(OLD_SITE_FIELD_LABELS.civil_status, counts?.civilStatus), href: props.oldSiteFieldHrefs.civil_status },
+    { id: 'address', label: withCount(OLD_SITE_FIELD_LABELS.address, counts?.address), href: props.oldSiteFieldHrefs.address },
+  ]
   const tab = (href: string, label: string, count: number | null, active: boolean) => (
     <Link
       href={href}
@@ -104,7 +119,10 @@ export default function AddressFlagsPanel(props: {
         {!loadFailed && (
           <>
             {view === 'old-site' ? (
-              <OldSiteDifferencesList rows={props.oldSiteRows} canEdit={props.canEditOldSite} canViewEmployees={props.canViewEmployees ?? false} />
+              <>
+                <LinkTabs label="Field" current={props.oldSiteField ?? 'all'} items={fieldTabs} className="mb-3" />
+                <OldSiteDifferencesList rows={props.oldSiteRows} field={props.oldSiteField} canEdit={props.canEditOldSite} canViewEmployees={props.canViewEmployees ?? false} />
+              </>
             ) : (
               <ResponsiveTable
                 columns={addressFlagsColumns({ onReview, menu })}

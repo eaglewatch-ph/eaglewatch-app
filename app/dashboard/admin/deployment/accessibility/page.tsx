@@ -55,7 +55,7 @@ export default async function AdminAccessibilityPage({
     never_page?: string; overdue_page?: string; noacct_page?: string; unlinked_page?: string
     grade?: string; detachment?: string; sagroup?: string; empStatus?: string; sort?: string
     flagged_page?: string; graded_page?: string; ungraded_page?: string
-    view?: string; per_page?: string; check?: string; page?: string
+    view?: string; per_page?: string; check?: string; page?: string; field?: string
     nevergeo_page?: string; nocity_page?: string; province_page?: string
     unres_page?: string; dismissed_page?: string
   }>
@@ -172,7 +172,7 @@ export default async function AdminAccessibilityPage({
       {tab === 'travel' && travelTab?.node}
       {tab === 'form' && formTab}
       {tab === 'flags' && (
-        <AddressFlagsView basePath="/dashboard/admin/deployment/accessibility" baseParams={{ tab: 'flags' }} view={normalizeFlagsView(sp.view)} pageRaw={sp.page} canViewEmployees={canViewEmployees} />
+        <AddressFlagsView basePath="/dashboard/admin/deployment/accessibility" baseParams={{ tab: 'flags' }} view={normalizeFlagsView(sp.view)} pageRaw={sp.page} fieldRaw={sp.field} canViewEmployees={canViewEmployees} />
       )}
     </div>
   )

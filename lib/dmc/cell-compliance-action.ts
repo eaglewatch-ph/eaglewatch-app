@@ -83,7 +83,8 @@ async function loadUir(
         await sb.from('guard_uirs').select('id, uir_ref, review_status').in('id', uirIds).is('deleted_at', null).order('incident_date', { ascending: true }),
       ).map((u) => ({ id: u.id, ref: u.uir_ref ?? null, status: u.review_status ?? 'pending' }))
   // The exact count of the same query (the list is capped at 50 and only feeds the links: .in() stays under 100 ids, h12).
-  const filed = typeof dutyDay.count === 'number' ? dutyDay.count : uirs.length
+  // A UIR soft-deleted between the two reads drops out of the links: take it off the count too, so the card never says "2 filed" beside one link.
+  const filed = typeof dutyDay.count === 'number' ? Math.max(uirs.length, dutyDay.count - (uirIds.length - uirs.length)) : uirs.length
 
   if (counted.length > 0) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, uirs }
 

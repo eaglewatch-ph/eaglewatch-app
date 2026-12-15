@@ -147,6 +147,17 @@ describe('loadDtrCellCompliance', () => {
     expect(r.data.uir.uirs).toHaveLength(50)
   })
 
+  it('drops a UIR deleted between the two reads from the count: two listed ids but one surviving report reads "1 filed, lacking", never "2 filed, ok"', async () => {
+    h.tables.v_uir_shortfall_daily = [{ uir_count: 2 }]
+    h.tables.v_uir_duty_day = [{ uir_id: 'u1' }, { uir_id: 'u2' }]
+    h.tables.guard_uirs = [{ id: 'u1', uir_ref: 'UIR-1', review_status: 'pending' }]
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir.state).toBe('lacking')
+    expect(r.data.uir.filed).toBe(1)
+    expect(r.data.uir.uirs).toHaveLength(1)
+  })
+
   it('does not judge a Start filed for the other shift against the entry\'s shift window (no "Late by 710 min")', async () => {
     h.tables.guard_soundoffs = [{ id: 's1', guard_id: GUARD, detachment_id: DET, type: 'start', submitted_at: '2026-10-05T18:50:00+08:00', shift: 'NS' }]
     h.loadAnchors.mockResolvedValue([{ id: 's1', guard_id: GUARD, type: 'start', submitted_at: '2026-10-05T18:50:00+08:00' }])

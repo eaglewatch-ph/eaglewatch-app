@@ -19,10 +19,12 @@
 // carried in the shared `?types=` URL param (written shallow - nothing server-side reads it
 // on this tab). The six chips of the monthly-history card are PRESETS of it, exactly like the
 // detachment page's chips: a chip sets the selection, a hand-picked set lights none. The
-// selection narrows the type columns, recomputes Expired docs (sum of the selected types) and
-// re-ranks, and rides every download (?types= on the per-row menu, the ticked-rows bar, the
-// print pack and its Excel twin). "Guards" and "Worst overdue" are recomputed where the RPC's
-// per-type counts make them exact (ranked-figures.ts) and shown as "—" otherwise; "vs target"
+// selection narrows the type columns, recomputes the guard columns and re-ranks, and rides every download (?types= on the per-row menu,
+// the ticked-rows bar, the print pack and its Excel twin). The table counts GUARDS (owner decision 2026-12-15): "Gds w/ Expired" (the
+// default sort, largest first; ties by expired documents, then name) and "Gds Expiring ≤30d", then "Worst overdue" and the per-type
+// columns (each already a guard count). A document total ("Expired docs") is no longer a column; it stays only in the CSV / list export
+// and in the "vs target" figure (targets are set in documents). The guard columns are exact through the RPC's per-set counts
+// (ranked-figures.ts: guard_sets / expiring_guard_sets) and shown as "—" where the RPC cannot say; "vs target"
 // is HIDDEN under a narrowed selection - targets were set against all documents - and while NO
 // detachment has a target (the column would be a wall of dashes). One condition, `showDistance`
 // (hasTargets && !narrowed), governs the desktop column, the phone cards, the sort options and the
@@ -109,13 +111,14 @@ const SORT_STORAGE_KEY = 'ef-ranked-sort'
 const TYPEVIEW_STORAGE_KEY = DOC201_TYPEVIEW_STORAGE_KEY
 const PAPER_STORAGE_KEY = 'ef-ranked-paper'
 
-type SortKey = 'name' | 'expired' | 'guards' | 'worst' | 'distance' | `type:${Doc201GridKey}`
+type SortKey = 'name' | 'guards' | 'expiring' | 'worst' | 'distance' | `type:${Doc201GridKey}`
 type SortState = { key: SortKey; dir: 'asc' | 'desc' }
 
-/** Default reproduces the RPC's own order (expired_docs desc). */
-const DEFAULT_SORT: SortState = { key: 'expired', dir: 'desc' }
+/** Guards with an expired document, largest first (ties: expired documents, then name - see compareNodes). A sort saved under the old
+ *  'expired' (documents) key fails isSortState and lands here. */
+const DEFAULT_SORT: SortState = { key: 'guards', dir: 'desc' }
 
-const BASE_SORT_KEYS: readonly SortKey[] = ['name', 'expired', 'guards', 'worst', 'distance']
+const BASE_SORT_KEYS: readonly SortKey[] = ['name', 'guards', 'expiring', 'worst', 'distance']
 
 /** Type-guard for the localStorage round-trip — a stale or hand-edited value
  *  must never be able to put the table into a nonsense sort. */
@@ -154,9 +157,9 @@ function sortValue(
   const r = node.row
   switch (key) {
     case 'name': return (node.label ?? r.detachmentName).toLocaleLowerCase()
-    case 'expired': return expiredIn(r, keys)
     // Unknown (null) sorts below every real figure, like "no target" below.
     case 'guards': return (node.children ? groupFigures(node.children, keys) : selectionFigures(r, keys)).guards ?? -1
+    case 'expiring': return (node.children ? groupFigures(node.children, keys) : selectionFigures(r, keys)).expiringGuards ?? -1
     case 'worst': return (node.children ? groupFigures(node.children, keys) : selectionFigures(r, keys)).worst ?? -1
     case 'distance': {
       if (!node.children) return distanceValue(targets, r)
@@ -173,10 +176,15 @@ function compareNodes(
 ): number {
   const va = sortValue(a, sort.key, targets, keys)
   const vb = sortValue(b, sort.key, targets, keys)
-  if (va === vb) return 0
-  const cmp = typeof va === 'string' ? va.localeCompare(vb as string) : (va as number) - (vb as number)
-  if (!cmp) return 0
+  const cmp = va === vb ? 0 : typeof va === 'string' ? va.localeCompare(vb as string) : (va as number) - (vb as number)
+  if (!cmp) return sort.key === 'guards' ? compareGuardTies(a, b, keys) : 0
   return sort.dir === 'asc' ? cmp : -cmp
+}
+
+/** The guards sort's own tiebreak (owner decision 2026-12-15): more expired documents first, then name A-Z, whichever way the sort runs. */
+function compareGuardTies(a: RankedNode, b: RankedNode, keys: readonly Doc201GridKey[] | null): number {
+  return expiredIn(b.row, keys) - expiredIn(a.row, keys)
+    || (a.label ?? a.row.detachmentName).toLocaleLowerCase().localeCompare((b.label ?? b.row.detachmentName).toLocaleLowerCase())
 }
 
 const groupOptions = (saGroups: SaGroupMap | undefined, enabled: boolean) => ({
@@ -293,7 +301,7 @@ function worstTypeCount(r: RankedDetachmentRow, keys: readonly Doc201GridKey[] |
   return max
 }
 
-/** A guards / worst-overdue figure, or an honest dash where the selection can't be recounted from the per-document counts. */
+/** A guards / expiring-guards / worst-overdue figure, or an honest dash where the selection can't be recounted from the per-document counts. */
 function Figure({ value, suffix = '' }: { value: number | null; suffix?: string }) {
   if (value == null) {
     return <span className="text-muted-foreground" title={RECOUNT_HINT} aria-label={RECOUNT_HINT}>—</span>
@@ -306,8 +314,8 @@ function Figure({ value, suffix = '' }: { value: number | null; suffix?: string 
 function sortKeyLabel(key: SortKey): string {
   switch (key) {
     case 'name': return 'Detachment'
-    case 'expired': return 'Expired docs'
-    case 'guards': return 'Guards'
+    case 'guards': return 'Gds w/ Expired'
+    case 'expiring': return 'Gds Expiring ≤30d'
     case 'worst': return 'Worst overdue'
     case 'distance': return 'vs target'
     default: return DOC201_GRID_SHORT_LABELS[key.slice(5) as Doc201GridKey]
@@ -373,7 +381,7 @@ function MobileSortSelect({
 // The desktop table's three pinned columns sit at fixed offsets (left-0, left-11 = 44px, left-[84px]), so each column must be at least
 // that wide even when the table is squeezed. Table columns shrink to their content's min width and ignore `min-width` / `width` on a
 // cell, and TAP_ICON_MD drops its 44px box at `md`, so without these the tick column fell to the bare checkbox (13px), the pinned
-// columns slid right over their neighbours and the sticky "Detachment" header covered the start of "Expired docs".
+// columns slid right over their neighbours and the sticky "Detachment" header covered the start of "Gds w/ Expired".
 /** Tick column content: 44px (the left-11 offset of the next pinned column). */
 const STICKY_TICK_BOX = 'md:min-w-11'
 /** Header cells of the ranked table: 12 px, normal case, grey (the 11-29 rule). The sort buttons come from the shared SortableTh, whose own uppercase is switched off by SORT_TH. */
@@ -597,12 +605,14 @@ export default function RankedSection({
     const perType: Partial<Record<Doc201GridKey, number>> = {}
     let expiredDocs = 0
     let guards: number | null = 0
+    let expiringGuards: number | null = 0
     let worst: number | null = 0
     for (const r of visibleRows) {
       const fig = selectionFigures(r, viewKeys)
       expiredDocs += fig.expired
       // One unknown row makes the column total unknown: a partial sum would read as the whole.
       guards = guards == null || fig.guards == null ? null : guards + fig.guards
+      expiringGuards = expiringGuards == null || fig.expiringGuards == null ? null : expiringGuards + fig.expiringGuards
       worst = worst == null || fig.worst == null ? null : Math.max(worst, fig.worst)
       for (const k of presentTypes) perType[k] = (perType[k] ?? 0) + (r.perType[k] ?? 0)
     }
@@ -616,7 +626,7 @@ export default function RankedSection({
       targeted += 1
       toClear += Math.max(0, r.expiredDocs - t.value)
     }
-    return { expiredDocs, guards, worst, perType, targeted, toClear }
+    return { expiredDocs, guards, expiringGuards, worst, perType, targeted, toClear }
   }, [visibleRows, presentTypes, targets, viewKeys])
 
   // `page` lives here, below `entries`, so the first frame can land a shared ?sel= on the page of those entries (still the default order: the
@@ -776,9 +786,10 @@ export default function RankedSection({
       rank,
       detachment: r.detachmentName,
       sa_group: saGroup,
-      expired_docs: expiredIn(r, viewKeys),
       // Blank, never a stale all-documents figure, where the selection can't be recounted from the per-document counts.
-      guards_affected: selectionFigures(r, viewKeys).guards ?? '',
+      guards_expired: selectionFigures(r, viewKeys).guards ?? '',
+      guards_expiring: selectionFigures(r, viewKeys).expiringGuards ?? '',
+      expired_docs: expiredIn(r, viewKeys),
       worst_days_overdue: selectionFigures(r, viewKeys).worst ?? '',
       // Raw numbers, never a "+123" display string: a `+`-leading cell is a
       // formula-injection vector, so the shared escaper text-marks it and
@@ -795,8 +806,9 @@ export default function RankedSection({
       { label: 'Rank', field: 'rank' },
       { label: 'Detachment', field: 'detachment' },
       ...(!grouped ? [] : [{ label: 'SA group', field: 'sa_group' }]),
+      { label: narrowed ? 'Guards with expired (selected documents)' : 'Guards with expired', field: 'guards_expired' },
+      { label: narrowed ? 'Guards expiring within 30 days (selected documents)' : 'Guards expiring within 30 days', field: 'guards_expiring' },
       { label: 'Expired docs', field: 'expired_docs' },
-      { label: narrowed ? 'Guards affected (selected documents)' : 'Guards affected', field: 'guards_affected' },
       { label: narrowed ? 'Worst days overdue (selected documents)' : 'Worst days overdue', field: 'worst_days_overdue' },
       ...(!showDistance ? [] : [
         { label: 'Target', field: 'target' },
@@ -892,9 +904,11 @@ export default function RankedSection({
                           {isBusy && <BusySpinner />}
                         </span>
                       </td>
-                      <td className={cn('border-b px-3 py-2 font-bold text-destructive', TABLE_NUM)}>{fig.expired}</td>
-                      <td className={cn('border-b px-3 py-2 text-foreground', TABLE_NUM)}>
+                      <td className={cn('border-b px-3 py-2 font-bold text-destructive', TABLE_NUM)}>
                         <Figure value={fig.guards} />
+                      </td>
+                      <td className={cn('border-b px-3 py-2 text-foreground', TABLE_NUM)}>
+                        <Figure value={fig.expiringGuards} />
                       </td>
                       <td className={cn('border-b px-3 py-2 text-foreground', TABLE_NUM)}>
                         <Figure value={fig.worst} suffix="d" />
@@ -1018,10 +1032,10 @@ export default function RankedSection({
               />
             </label>
           ) : undefined}
-          chips={[<StatusChip key="expired" tone="danger">Expired {fig.expired}</StatusChip>]}
+          chips={[<StatusChip key="expired" tone="danger"><Figure value={fig.guards} /> expired</StatusChip>]}
           fact={(
             <>
-              <span className="tabular-nums"><Figure value={fig.guards} /></span> guard{fig.guards === 1 ? '' : 's'}
+              <span className="tabular-nums"><Figure value={fig.expiringGuards} /></span> expiring ≤30d
               {' · worst '}
               <span className="tabular-nums"><Figure value={fig.worst} suffix="d" /></span> overdue
             </>
@@ -1115,8 +1129,8 @@ export default function RankedSection({
           <span className={STICKY_RANK_BOX}>{rank}</span>
         </td>
         <td className={cn('sticky left-[84px] z-10 border-b px-3 py-2', stickyBg)}>{groupToggle(e, g)}</td>
-        <td className={cn('border-b px-3 py-2 font-bold text-destructive', TABLE_NUM)}>{g.fig.expired}</td>
-        <td className={cn('border-b px-3 py-2 text-foreground', TABLE_NUM)}><Figure value={g.fig.guards} /></td>
+        <td className={cn('border-b px-3 py-2 font-bold text-destructive', TABLE_NUM)}><Figure value={g.fig.guards} /></td>
+        <td className={cn('border-b px-3 py-2 text-foreground', TABLE_NUM)}><Figure value={g.fig.expiringGuards} /></td>
         <td className={cn('border-b px-3 py-2 text-foreground', TABLE_NUM)}><Figure value={g.fig.worst} suffix="d" /></td>
         {showDistance && (
           <td className="border-b px-3 py-2 text-right text-xs"><GroupVsTarget expired={g.fig.expired} target={g.target} /></td>
@@ -1154,10 +1168,10 @@ export default function RankedSection({
           name={<>{g.label} <span className="text-xs font-normal text-muted-foreground">· {storeCountLabel(g.children.length)}</span></>}
           code={`#${rank}`}
           nameAction={groupTickBox(g, '-mr-2 -mt-2 shrink-0')}
-          chips={[<StatusChip key="expired" tone="danger">Expired {g.fig.expired}</StatusChip>]}
+          chips={[<StatusChip key="expired" tone="danger"><Figure value={g.fig.guards} /> expired</StatusChip>]}
           fact={(
             <>
-              <span className="tabular-nums"><Figure value={g.fig.guards} /></span> guard{g.fig.guards === 1 ? '' : 's'}
+              <span className="tabular-nums"><Figure value={g.fig.expiringGuards} /></span> expiring ≤30d
               {' · worst '}
               <span className="tabular-nums"><Figure value={g.fig.worst} suffix="d" /></span> overdue
             </>
@@ -1405,22 +1419,26 @@ export default function RankedSection({
                     innerClassName="min-w-[11rem]"
                   />
                   <SortHeader
-                    label="Expired docs"
-                    sortKey="expired"
-                    sort={sort}
-                    onSort={applySort}
-                    rowSpan={2}
-                    title={narrowed ? `Sort by expired documents in this view (${viewLabel})` : undefined}
-                    className={cn('border-b bg-muted align-bottom [&_button]:whitespace-normal [&_button]:text-right [&_button]:leading-tight', SORT_TH)}
-                  />
-                  <SortHeader
-                    label="Guards"
+                    label="Gds w/ Expired"
                     sortKey="guards"
                     sort={sort}
                     onSort={applySort}
                     rowSpan={2}
-                    title={narrowed ? 'Sort by guards with a selected document expired (a dash means the exact figure needs the full list)' : undefined}
-                    className={cn('border-b bg-muted align-bottom', SORT_TH)}
+                    title={narrowed
+                      ? 'Sort by guards with a selected document expired (a dash means the exact figure needs the full list)'
+                      : 'Guards with at least one expired document. Ties: more expired documents first, then name'}
+                    className={cn('border-b bg-muted align-bottom [&_button]:whitespace-normal [&_button]:text-right [&_button]:leading-tight', SORT_TH)}
+                  />
+                  <SortHeader
+                    label="Gds Expiring ≤30d"
+                    sortKey="expiring"
+                    sort={sort}
+                    onSort={applySort}
+                    rowSpan={2}
+                    title={narrowed
+                      ? 'Sort by guards with a selected document due within 30 days (a dash means the exact figure needs the full list)'
+                      : 'Guards with at least one document due within the next 30 days'}
+                    className={cn('border-b bg-muted align-bottom [&_button]:whitespace-normal [&_button]:text-right [&_button]:leading-tight', SORT_TH)}
                   />
                   <SortHeader
                     label="Worst overdue"
@@ -1487,9 +1505,11 @@ export default function RankedSection({
                   >
                     Totals <span className="font-normal text-muted-foreground">· {narrowed ? '' : 'all '}{visibleRows.length} detachment{visibleRows.length === 1 ? '' : 's'}</span>
                   </th>
-                  <td className="border-t bg-muted px-3 py-2 text-right tabular-nums text-destructive">{totals.expiredDocs}</td>
-                  <td className="border-t bg-muted px-3 py-2 text-right tabular-nums">
+                  <td className="border-t bg-muted px-3 py-2 text-right tabular-nums text-destructive">
                     <Figure value={totals.guards} />
+                  </td>
+                  <td className="border-t bg-muted px-3 py-2 text-right tabular-nums">
+                    <Figure value={totals.expiringGuards} />
                   </td>
                   <td className="border-t bg-muted px-3 py-2 text-right tabular-nums font-normal text-muted-foreground" title={totals.worst == null ? RECOUNT_HINT : 'Longest overdue anywhere'}>
                     {totals.worst == null ? '—' : `${totals.worst}d`}
@@ -1521,7 +1541,7 @@ export default function RankedSection({
             <Alert role="status" className="hidden border-warning-border bg-warning-surface text-warning-fg-strong md:grid">
               <TriangleAlert aria-hidden="true" />
               <AlertDescription className="text-xs text-warning-fg-strong">
-                Showing {viewLabel} only. Guards and Worst overdue are exact only where the per-document counts allow it
+                Showing {viewLabel} only. The guard columns and Worst overdue are exact only where the per-document counts allow it
                 (a single document, or every document the site has expired); a dash means the exact figure needs the full list: open View.
                 The vs-target column is hidden — targets were set against the all-documents totals.
               </AlertDescription>
@@ -1549,7 +1569,7 @@ export default function RankedSection({
             <Alert role="status" className="border-warning-border bg-warning-surface text-warning-fg-strong md:hidden">
               <TriangleAlert aria-hidden="true" />
               <AlertDescription className="text-xs text-warning-fg-strong">
-                Showing {viewLabel} only. A dash for guards or worst overdue means the exact figure needs the full list: open View.
+                Showing {viewLabel} only. A dash for a guard count or worst overdue means the exact figure needs the full list: open View.
                 vs target is hidden — targets were set against all documents.
               </AlertDescription>
             </Alert>
@@ -1560,9 +1580,9 @@ export default function RankedSection({
               <span className="font-semibold text-foreground">Totals</span>
               <span className="text-muted-foreground"> · {narrowed ? '' : 'all '}{visibleRows.length} detachment{visibleRows.length === 1 ? '' : 's'}</span>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                <span className="font-bold text-destructive tabular-nums">{totals.expiredDocs}</span> expired
+                <span className="font-bold text-destructive tabular-nums"><Figure value={totals.guards} /></span> guards with expired
                 {' · '}
-                <span className="tabular-nums"><Figure value={totals.guards} /></span> guards
+                <span className="tabular-nums"><Figure value={totals.expiringGuards} /></span> expiring ≤30d
                 {' · worst '}
                 <span className="tabular-nums"><Figure value={totals.worst} suffix="d" /></span>
               </p>

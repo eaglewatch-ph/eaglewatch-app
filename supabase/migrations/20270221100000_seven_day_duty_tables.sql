@@ -1,5 +1,8 @@
 -- 7th-Day Duty approval, PR A task 1: the tables, the control state, the grants and the read policies.
 -- Nothing changes behaviour until `seven_day_control.activated_at` is set (a later PR activates it). No UI, cron or legacy RPC is touched here.
+-- APPLY BEFORE THE MERGE (owner go): lib/dmc/placeholder-history-inventory.json names seven_day_duties.guard_id and
+-- seven_day_advance_requests.guard_id, and dmc_claim_free_text_placeholder refuses a p_history pair with no FK into employees,
+-- so every free-text DMC add would be refused between the deploy and this file going live.
 --
 -- Model (one row per guard and 7th-or-later duty date):
 --   seven_day_duties          the day and its status (pending_sa, for_approval, returned, approved, rejected, void)

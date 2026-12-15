@@ -86,6 +86,38 @@ describe('Merge into another store', () => {
     expect(mergeDetachment).toHaveBeenCalledWith({ srcId: 'det-a', dstId: 'det-kept', confirmName: 'Alpha Mall' })
   })
 
+  async function openMergeDialog() {
+    render(row(true))
+    await openMenu()
+    await userEvent.setup().click(await screen.findByRole('menuitem', { name: /merge into another store/i }))
+    await dialog()
+    await waitFor(() => expect(previewDetachmentMerge).toHaveBeenCalled())
+    fireEvent.click(await screen.findByRole('button', { name: 'pick kept store' }))
+    return dialogBtn('Merge')
+  }
+
+  // catches: a store whose saved name has a double space (or was renamed in another tab) leaving Merge disabled for the name the admin sees
+  it('matches the typed name against the name the preview just read, with repeated spaces collapsed', async () => {
+    previewDetachmentMerge.mockResolvedValue({ ok: true, data: { name: 'Alpha  Mall 2', clientId: 'c1', blockers: [] } })
+    const merge = await openMergeDialog()
+    const box = await screen.findByLabelText(/type the old store/i)
+    fireEvent.change(box, { target: { value: 'Alpha Mall' } }) // the stale list name
+    expect(merge).toBeDisabled()
+    fireEvent.change(box, { target: { value: 'Alpha Mall 2' } })
+    await waitFor(() => expect(merge).toBeEnabled())
+  })
+
+  // catches: a lost reply after a committed merge leaving the dialog open on a store that is gone (an admin retry hits "no longer exists")
+  it('closes, says it may be done and refreshes when the merge reply was lost', async () => {
+    mergeDetachment.mockResolvedValue({ ok: false, error: 'Merge failed. It may already be done.', mayBeDone: true })
+    const merge = await openMergeDialog()
+    fireEvent.change(await screen.findByLabelText(/type the old store/i), { target: { value: 'Alpha Mall' } })
+    await waitFor(() => expect(merge).toBeEnabled())
+    fireEvent.click(merge)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Merge failed. It may already be done.'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
   // catches: a blocked Delete leaving a Super Admin with only "Terminate" for a duplicate, or offering merge to someone the server refuses
   it('offers the merge inside the delete-blocked toast for a Super Admin only', async () => {
     deleteDetachment.mockResolvedValue({ ok: false, error: 'has operational records', blockers: [{ table: 'employees', count: 3 }] })

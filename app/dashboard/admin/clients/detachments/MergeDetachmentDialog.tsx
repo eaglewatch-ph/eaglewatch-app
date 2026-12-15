@@ -17,7 +17,7 @@ import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { summarizeBlockers, type DeleteBlocker } from '@/lib/detachments/delete-guard'
 import { mergeDetachment, previewDetachmentMerge } from './merge-actions'
 
-type Preview = { state: 'loading' } | { state: 'error'; text: string } | { state: 'ready'; clientId: string | null; blockers: DeleteBlocker[] }
+type Preview = { state: 'loading' } | { state: 'error'; text: string } | { state: 'ready'; name: string; clientId: string | null; blockers: DeleteBlocker[] }
 
 type Props = {
   open: boolean
@@ -25,6 +25,8 @@ type Props = {
   srcId: string
   srcName: string
 }
+
+const collapse = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcName }: Props) {
   const safeRefresh = useSafeRefresh()
@@ -39,7 +41,7 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
     previewDetachmentMerge(srcId).then(
       (r) => {
         if (cancelled) return
-        setPreview(r.ok ? { state: 'ready', clientId: r.data.clientId, blockers: r.data.blockers } : { state: 'error', text: r.error })
+        setPreview(r.ok ? { state: 'ready', name: r.data.name, clientId: r.data.clientId, blockers: r.data.blockers } : { state: 'error', text: r.error })
       },
       (e: unknown) => {
         if (cancelled || isNextRedirect(e)) return
@@ -54,7 +56,9 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
   const clientId = preview.state === 'ready' ? preview.clientId : null
   const searchOpts = useMemo(() => ({ clientId: clientId ?? undefined, excludeIds: [srcId] }), [clientId, srcId])
 
-  const nameMatches = srcName.trim() !== '' && typed.trim() === srcName.trim()
+  // The name to type is the one the preview just read (a rename in another tab changes it); whitespace runs collapse, as the page shows them.
+  const confirmTarget = collapse(preview.state === 'ready' && preview.name.trim() !== '' ? preview.name : srcName)
+  const nameMatches = confirmTarget !== '' && collapse(typed) === confirmTarget
   const canConfirm = preview.state === 'ready' && dstId !== '' && nameMatches
 
   async function run() {
@@ -66,6 +70,13 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
       const refreshOwed = noteServerReached()
       if (r.ok) {
         toast.success(`Merged “${srcName}” into “${r.data.keptName}”`)
+        onOpenChange(false)
+        void safeRefresh()
+        return
+      }
+      if (!r.ok && r.mayBeDone) {
+        // The reply was lost and the merge may have landed: close, say so, and refresh once so the list shows the truth (no blind retry).
+        toast.error(r.error)
         onOpenChange(false)
         void safeRefresh()
         return
@@ -92,14 +103,18 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
       description={
         <span className="block space-y-2">
           <span className="block">
-            Every record of “{srcName}” moves to the store you keep, and “{srcName}” is removed. This can’t be undone from the app.
+            Records linked to “{srcName}” move to the store you keep, except where the store you keep already has its own (its Security Assistant, guard slots and
+            inspection settings): those stay, and the old store’s are dropped. Then “{srcName}” is removed. This can’t be undone from the app.
           </span>
+          {preview.state === 'ready' && preview.clientId === null && (
+            <span className="block">This store has no company, so it can only be merged into another store that has no company.</span>
+          )}
           {preview.state === 'loading' && <span className="block text-muted-foreground">Checking what will move…</span>}
           {preview.state === 'error' && <span role="alert" className="block text-red-700">{preview.text}</span>}
           {preview.state === 'ready' && (
             <span className="block">
               {preview.blockers.length > 0
-                ? <>Will move: {summarizeBlockers(preview.blockers, 8)}.</>
+                ? <>Linked records: {summarizeBlockers(preview.blockers, 8)}.</>
                 : <>This store has no linked records.</>}
             </span>
           )}
@@ -126,7 +141,7 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
           </div>
         </div>
         <div>
-          <label className="block text-xs font-medium text-foreground mb-1" htmlFor="merge-confirm-name">Type the old store’s name to confirm: <span className="font-semibold">{srcName}</span></label>
+          <label className="block text-xs font-medium text-foreground mb-1" htmlFor="merge-confirm-name">Type the old store’s name to confirm: <span className="font-semibold">{confirmTarget}</span></label>
           <Input
             id="merge-confirm-name"
             value={typed}

@@ -1,0 +1,100 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// A training read that comes back with a database error must reject with TrainingReadError.
+// Without it the loaders treated the empty result as "no progress": the home showed 0% with
+// every module on "Start", the exam page said "Finish all lessons", My records said "No
+// training activity yet".
+
+type Table = { many?: unknown[]; one?: unknown }
+const h = vi.hoisted(() => ({
+  session: { tables: {} as Record<string, { many?: unknown[]; one?: unknown }>, errors: [] as string[] },
+  admin: { tables: {} as Record<string, { many?: unknown[]; one?: unknown }>, errors: [] as string[] },
+}))
+
+function fakeClient(state: { tables: Record<string, Table>; errors: string[] }) {
+  return {
+    from: (table: string) => {
+      let single = false
+      const chain: any = new Proxy({}, {
+        get: (_t, prop) => {
+          if (prop === 'then') {
+            return (res: (v: unknown) => unknown) => {
+              if (state.errors.includes(table)) return Promise.resolve({ data: null, error: { message: 'db text' } }).then(res)
+              const t = state.tables[table] ?? {}
+              return Promise.resolve({ data: single ? (t.one ?? null) : (t.many ?? []), error: null }).then(res)
+            }
+          }
+          return (..._a: unknown[]) => { if (prop === 'maybeSingle' || prop === 'single') single = true; return chain }
+        },
+      })
+      return chain
+    },
+  }
+}
+
+vi.mock('server-only', () => ({}))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => fakeClient(h.session) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeClient(h.admin) }))
+vi.mock('@/lib/auth', () => ({
+  getAuthUser: async () => ({ id: 'u-1' }),
+  getMyEmployeeId: async () => 'emp-1',
+  getMyActiveRoles: async () => ['guard'],
+}))
+vi.mock('@/lib/experience/employment-history-load', () => ({
+  loadEmploymentHistory: async () => ({ employments: [], totalDays: null, allDated: false, hasPrior: false }),
+}))
+vi.mock('@/lib/training/cadence-context', () => ({ loadCadenceContextOrDefaults: async () => ({ cadenceFor: () => ({ value: null, unit: null, source: 'module' }) }) }))
+vi.mock('@/lib/training/settings', () => ({ getRefresherDueSoonDays: async () => 14 }))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-09-10' }))
+
+import { getGuardPortalHome, getExamIntro, getGuardRecords } from '../loader'
+import { TrainingReadError } from '@/lib/training/read-error'
+
+beforeEach(() => {
+  h.session.errors = []
+  h.admin.errors = []
+  h.admin.tables = {
+    employees: { one: { detachment_id: null } },
+    training_curricula: { one: { id: 'c-1' }, many: [{ id: 'c-1' }] },
+  }
+  h.session.tables = {
+    employees: { one: { id: 'emp-1', full_name: 'Test Guard', guard_code: null, position: 'Guard', status: 'on_duty', start_date: null, detachment_id: null, detachments: null } },
+    training_curricula: { many: [{ id: 'c-1', name: 'Core', description: null, is_default: true }] },
+    training_modules: {
+      many: [{ id: 'm-1', curriculum_id: 'c-1', title: 'Fire Safety', is_required: true, version: 1 }],
+      one: { id: 'm-1', title: 'Fire Safety', status: 'published' },
+    },
+    training_lessons: { many: [{ id: 'l-1', module_id: 'm-1', type: 'text', title: 'Intro', position: 1 }] },
+    training_exams: {
+      many: [{ id: 'x-1', module_id: 'm-1', pass_pct: 80 }],
+      one: { id: 'x-1', pass_pct: 80, draw_count: 5, time_limit_seconds: null, attempts_before_alert: 3, show_answers_policy: 'never' },
+    },
+  }
+})
+
+describe('training loaders reject on a read error', () => {
+  it('home: a failed progress read rejects (never 0% with every module "Start")', async () => {
+    h.session.errors = ['training_lesson_progress']
+    await expect(getGuardPortalHome()).rejects.toBeInstanceOf(TrainingReadError)
+  })
+
+  it('home: the same data without an error loads', async () => {
+    const home = await getGuardPortalHome()
+    expect(home?.curricula).toHaveLength(1)
+  })
+
+  it('home: a failed curricula read rejects (never "Your training isn\'t ready yet")', async () => {
+    h.session.errors = ['training_curricula']
+    await expect(getGuardPortalHome()).rejects.toBeInstanceOf(TrainingReadError)
+  })
+
+  it('exam intro: a failed progress read rejects (never "Finish all lessons")', async () => {
+    h.session.errors = ['training_lesson_progress']
+    await expect(getExamIntro('m-1')).rejects.toBeInstanceOf(TrainingReadError)
+  })
+
+  it('records: a failed progress read rejects (never "No training activity yet")', async () => {
+    h.session.errors = ['training_lesson_progress']
+    await expect(getGuardRecords()).rejects.toBeInstanceOf(TrainingReadError)
+  })
+})

@@ -77,7 +77,7 @@ const DRIVER = [
   '    matched_redirect=0, none_or_blank=0, unmatched={})',
   'r.load_rows = lambda resolver: case["rows"]',
   'if not case.get("real_dedupe"):',
-  '    r.dedupe = lambda rows, code_owner=None: (rows, [], [], [])',
+  '    r.dedupe = lambda rows, code_owner=None, current_codes=None: (rows, [], [], [])',
   'r.drop_codeless_shadow_rows = lambda rows: []',
   'r.suppress_app_reassigned_detachments = lambda rows, url, key: case.get("app_reassigns", [])',
   'r.suppress_stale_exit_dates = lambda rows, url, key: []',
@@ -278,12 +278,27 @@ describe('a same-name group whose codes belong to two different employees is not
     expect(r.out).toContain('kept_namesakes=1')
   })
 
-  it('a code held as a PREVIOUS code by a second employee also counts as that employee\'s', () => {
+  // bug caught: the RPC matches by CURRENT code only, so a row whose code is just e2's OLD code fell to the by-name step and landed on e1
+  // (the oldest namesake): both rows updated e1 and e2 got nothing
+  it('holds back the row whose code is only a PREVIOUS code of an employee: not sent, reported; the other row is sent', () => {
     const r = run([same('10001'), same('20002')], [[]], false, 10, [
       { id: 'e1', full_name: TAVOLO, guard_code: '10001' },
       { id: 'e2', full_name: TAVOLO, guard_code: '30003', previous_guard_codes: ['20002'] },
     ], [], false, 0, [], [], true)
+    expect(r.calls.rpc).toEqual([['10001']])
+    expect(r.out).toContain('KEPT APART 1 same-name group(s)')
+    expect(r.out).toContain("HELD BACK (would match by name only, not sent): 20002 'Tavolo, Quenti V.'")
+    expect(r.out).toContain('held_back=1')
+  })
+
+  // control: a prev_code that is a current code lets the RPC match by code, so that row stands
+  it('keeps a row whose own code is an old code but whose prev_code is a current code (matchable by code)', () => {
+    const r = run([same('10001'), same('20002', ['30003'])], [[]], false, 10, [
+      { id: 'e1', full_name: TAVOLO, guard_code: '10001' },
+      { id: 'e2', full_name: TAVOLO, guard_code: '30003', previous_guard_codes: ['20002'] },
+    ], [], false, 0, [], [], true)
     expect(r.calls.rpc).toEqual([['10001', '20002']])
+    expect(r.out).not.toContain('HELD BACK')
   })
 
   // control: the reapplication path still merges when only ONE employee holds a code (old code held, new code unheld)

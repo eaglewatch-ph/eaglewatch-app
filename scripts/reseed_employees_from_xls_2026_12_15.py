@@ -30,7 +30,8 @@ Within-xls dedup (here, before staging), identical to v1:
     - same guard_code -> 2+ distinct names  : skip entirely (data-quality issue)
     - same name -> 2+ distinct codes        : keep highest code, absorb rest into prev_codes (a reapplication) --
                                               UNLESS the DB shows those codes held by 2+ DIFFERENT employees (namesakes):
-                                              then no merge, every row stands and the group is reported (kept_namesakes)
+                                              then no merge, every row stands and the group is reported (kept_namesakes); a row of such a group the RPC
+                                              could not match by CURRENT code (it would land on a namesake by name) is held back
     - guard_code 'Unknown'                   : code=NULL, rely on name match
 
 Run:
@@ -480,7 +481,7 @@ def load_rows(resolver: DetachmentResolver):
 # --------------------------------------------------------------------------
 
 
-def dedupe(rows, code_owner=None):
+def dedupe(rows, code_owner=None, current_codes=None):
     """Within-sheet dedup. Returns (survivors, skipped_same_code, merged_same_name, kept_namesakes).
 
     `code_owner` maps a guard code -> the employee id(s) (one id, or a set of ids) that hold it today (their
@@ -490,6 +491,12 @@ def dedupe(rows, code_owner=None):
     employee, and the group is returned in kept_namesakes. `None` (no DB read, e.g. this module's own dry run)
     keeps the plain merge. A group where at most one employee holds any code (old code held, new code unheld)
     is a reapplication and merges as before.
+
+    `current_codes` is the set of every employee's CURRENT guard_code. The RPC matches a row by its own code, then
+    by a prev_code, only against CURRENT codes (never previous_guard_codes), and otherwise falls back to the oldest
+    same-name employee. So in a kept-apart group a row whose own code is nobody's current code and none of whose
+    prev_codes is one would land on the wrong namesake by name: it is HELD BACK (dropped from the survivors) and
+    listed in the group's `held_back` ({code, name}). Rows the RPC can match by code stay. `None` holds nothing back.
     """
     by_code = defaultdict(list)
     for r in rows:
@@ -522,7 +529,15 @@ def dedupe(rows, code_owner=None):
                     if o is not None:
                         owners |= set(o) if isinstance(o, (set, frozenset)) else {o}
                 if len(owners) > 1:
-                    kept_namesakes.append({"name": group[0]["name"], "codes": list(dict.fromkeys(codes)), "employees": len(owners)})
+                    held = []
+                    if current_codes is not None:
+                        for r in group:
+                            if r["guard_code"] and r["guard_code"] not in current_codes \
+                                    and not any(pc in current_codes for pc in r["prev_codes"]):
+                                held.append({"code": r["guard_code"], "name": r["name"]})
+                                drop_ids.add(id(r))
+                    kept_namesakes.append({"name": group[0]["name"], "codes": list(dict.fromkeys(codes)),
+                                           "employees": len(owners), "held_back": held})
                     continue
             def code_key(c):
                 try:
@@ -1393,7 +1408,7 @@ def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_na
         f"<tr><td>{_esc(s.get('db_code'))}</td><td>{_esc(s.get('sheet_code'))}</td><td>{_esc(s.get('name'))}</td></tr>"
         for s in samp_code
     ) or ('<tr><td colspan="3" class="muted">Not captured in this report — the count above is from the apply; '
-          'the guard-by-guard list is in the apply log.</td></tr>' if code_supp
+          'this run records only the count; the individual guards were not captured.</td></tr>' if code_supp
           else '<tr><td colspan="3" class="muted">None.</td></tr>')
 
     stale_exit_rows = "".join(
@@ -1438,9 +1453,10 @@ def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_na
     ) or '<tr><td colspan="3" class="muted">None.</td></tr>'
 
     namesake_rows = "".join(
-        f"<tr><td>{_esc(k['name'])}</td><td>{_esc(', '.join(k['codes']))}</td><td>{_esc(k['employees'])}</td></tr>"
+        f"<tr><td>{_esc(k['name'])}</td><td>{_esc(', '.join(k['codes']))}</td><td>{_esc(k['employees'])}</td>"
+        f"<td>{_esc(', '.join(h['code'] for h in k.get('held_back', [])) or '—')}</td></tr>"
         for k in list(kept_namesakes)[:300]
-    ) or '<tr><td colspan="3" class="muted">None.</td></tr>'
+    ) or '<tr><td colspan="4" class="muted">None.</td></tr>'
 
     codeless_rows = "".join(
         f"<tr><td>{_esc(r.get('name'))}</td><td>{_esc(r.get('status') or '—')}</td>"
@@ -1482,6 +1498,7 @@ Policy: <b>sheet is the master</b> (xls wins per-field; addresses protected) &mi
   {stat("Skipped (same code, diff names)", len(skipped_same_code))}
   {stat("Merged (same name, diff codes)", len(merged_same_name))}
   {stat("Kept apart (namesakes)", len(kept_namesakes))}
+  {stat("Held back (would match by name only)", sum(len(k.get('held_back', [])) for k in kept_namesakes))}
 </div>
 
 <h2>Match cascade</h2>
@@ -1584,8 +1601,9 @@ every other field still imports. <b>Fix at source in Glide</b>, then the next ro
 </details>
 
 <h2>Kept apart: same name, codes held by different employees <span class="pill pill-dry">namesakes</span></h2>
-<details {"open" if kept_namesakes else ""}><summary>{len(kept_namesakes)} name(s) — the database shows their codes held by 2+ different employees, so the rows were NOT merged: each row updates its own employee.</summary>
-<table><thead><tr><th>Name</th><th>Sheet codes</th><th>Employees holding them</th></tr></thead><tbody>{namesake_rows}</tbody></table>
+<details {"open" if kept_namesakes else ""}><summary>{len(kept_namesakes)} name(s) — the database shows their codes held by 2+ different employees, so the rows were NOT merged: each row updates its own employee, except the rows listed under "Held back".</summary>
+<div class="sub"><b>Held back:</b> a sheet code that is only an OLD code of an employee (nobody's current code) is not sent: the import matches by current code, then by name, so the row would land on the oldest same-name employee instead of its own. Fix those by hand.</div>
+<table><thead><tr><th>Name</th><th>Sheet codes</th><th>Employees holding them</th><th>Held back: would match by name only</th></tr></thead><tbody>{namesake_rows}</tbody></table>
 </details>
 
 <h2>Conventions applied</h2>

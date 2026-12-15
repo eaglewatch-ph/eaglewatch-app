@@ -42,7 +42,13 @@ describe('late start (owner decision 2026-12-14: more than 15 min after the stor
       .toBe('Late by 32 min (started 7:32 AM, store start 7:00 AM)')
   })
 
-  it('a Start more than 12 h from the shift start is not comparable (no flag)', () => {
+  it('a Start filed after midnight against a night shift saved at 18:00 is 400 min late, and 23:55 against a saved 00:00 is early (the Non-Compliance view wraps the same way)', () => {
+    expect(run({ start: startAt('00:40', '2026-10-06'), window: saved(18) }).find((v) => v.kind === 'late_start')?.text)
+      .toBe('Late by 400 min (started 12:40 AM, store start 6:00 PM)')
+    expect(kinds(run({ start: startAt('23:55'), window: saved(24) }))).not.toContain('late_start')
+  })
+
+  it('a Start 14 h after the shift start reads as 10 h early, not late (20:00 against a saved 06:00)', () => {
     expect(kinds(run({ start: startAt('20:00'), window: saved(6) }))).not.toContain('late_start')
   })
 

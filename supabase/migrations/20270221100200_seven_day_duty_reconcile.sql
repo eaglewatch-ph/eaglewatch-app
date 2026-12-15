@@ -181,8 +181,8 @@ begin
   perform 1 from public.seven_day_advance_requests r where r.guard_id = any (v_guards) and r.status not in ('used', 'expired') order by r.id for update;
   perform 1 from public.seven_day_duties d where d.guard_id = any (v_guards) and d.work_date between v_from and v_today order by d.id for update;
 
-  -- the source day is back: forget the absence (nothing else changes, no event)
-  update public.seven_day_duties d set missing_since = null
+  -- the source day is back: forget the absence (no event, no version bump; updated_at moves so (I) re-counts the month, as days waiting on the clock are left out of its count)
+  update public.seven_day_duties d set missing_since = null, updated_at = now()
     from pg_temp.seven_day_src s
    where d.guard_id = any (v_guards) and d.guard_id = s.guard_id and d.work_date = s.work_date and d.missing_since is not null;
 

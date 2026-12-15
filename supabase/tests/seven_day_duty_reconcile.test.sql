@@ -17,7 +17,7 @@
 --   ACL                   a session role (or a JWT-bearing caller) running reconcile.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(126);
+select plan(128);
 
 create function pg_temp.t0() returns date language sql stable as $$ select (now() at time zone 'Asia/Manila')::date $$;
 create function pg_temp.u() returns uuid language sql immutable as $$ select '27300000-0000-4000-8000-0000000a0001'::uuid $$;
@@ -289,6 +289,22 @@ select ok((select d.missing_since is not null and d.status = 'pending_sa' from p
 select is((select count(*) from public.seven_day_events where event = 'repeat' and guard_id = pg_temp.g(27)), 0::bigint, 'repeat: a corrected second streak is no third streak (FAILS IF days awaiting void are counted next to the corrected streak)');
 select pg_temp.dayson(27, 1, pg_temp.ms() + 8, pg_temp.ms() + 8);   -- the day comes back: nothing stays on the missing clock for the mass-void block
 select pg_temp.run('full');
+
+-- a day that comes back inside its clock must put its month back among the candidates (guard 28: streak B loses its day 7 for a while, a third streak appears meanwhile, then B's day returns)
+-- (the whole file is one transaction, so the rows are backdated to stand for the earlier runs)
+select pg_temp.dayson(28, 1, pg_temp.ms(), pg_temp.ms() + 6);
+select pg_temp.dayson(28, 1, pg_temp.ms() + 8, pg_temp.ms() + 14);
+select pg_temp.run('full');
+delete from public.guard_soundoffs where guard_id = pg_temp.g(28) and (submitted_at at time zone 'Asia/Manila')::date = pg_temp.ms() + 14;
+select pg_temp.run('full');
+select pg_temp.dayson(28, 1, pg_temp.ms() + 16, pg_temp.ms() + 22);
+update public.seven_day_duties set created_at = now() - interval '1 day', updated_at = now() - interval '1 day' where guard_id = pg_temp.g(28);
+select pg_temp.run('full');
+select is((select count(*) from public.seven_day_events where event = 'repeat' and guard_id = pg_temp.g(28)), 0::bigint, 'repeat: while one streak waits on its clock only two streaks count, no flag yet');
+select pg_temp.dayson(28, 1, pg_temp.ms() + 14, pg_temp.ms() + 14);
+update public.seven_day_duties set created_at = now() - interval '1 day', updated_at = now() - interval '1 day' where guard_id = pg_temp.g(28);
+select pg_temp.run('full');
+select is((select count(*) from public.seven_day_events where event = 'repeat' and guard_id = pg_temp.g(28)), 1::bigint, 'repeat: the day coming back inside its clock completes the third streak and the flag is written (FAILS IF a returning day does not make its month a candidate)');
 
 -- ===== recent vs full window ==========================================================================================================
 select pg_temp.dayson(21, 1, pg_temp.t0() - 56, pg_temp.t0() - 50);

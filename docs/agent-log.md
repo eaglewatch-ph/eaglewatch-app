@@ -148,3 +148,4 @@ full record.
 - 2026-12-15 · #218 · Roster import round 26: record the 2026-12-15 import scripts · risk high · rounds 8 · arbiter 8 (fix-verify 6, opus 7) · substitute 1 · awaiting-owner-merge · Codex 7d: 1508 runs (499 high)
 - 2026-12-15 · #243 · Non-Compliance: a day-off sound-off filed at another store no longer shows as missed to a store's SA · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1508 runs (499 high)
 - 2026-12-15 · #249 · Old site differences: same barangay or city written two ways no longer listed; a changed city next to a same-name province is · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1506 runs (499 high)
+- 2026-12-15 · #236 · 7th-Day Duty tab: SA reasons, admin approval, Non-Compliance status links and go-live · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1504 runs (496 high)

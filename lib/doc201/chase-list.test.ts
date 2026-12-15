@@ -455,8 +455,9 @@ describe('the compliance list lists documents only — a guard who owes only a p
 
 describe('chasePdfCountsLine — the PDF-only counts line', () => {
   it('says "not filed" and "due" on paper, with no originals figure; the screen line keeps "never filed"', () => {
-    const c = { expiredDocs: 3, expiringDocs: 2, missingDocs: 4, guards: 5, expiredGuards: 3, missingGuards: 4, expiringGuards: 2 }
-    expect(chasePdfCountsLine(c)).toBe('3 expired · 4 not filed · 2 due ≤30d · 5 guards')
+    const c = { expiredDocs: 6, expiringDocs: 2, missingDocs: 4, guards: 5, expiredGuards: 3, missingGuards: 2, expiringGuards: 2 }
+    // Guards lead, documents in brackets: 3 guards hold the 6 expired documents (a guard with two is not two guards).
+    expect(chasePdfCountsLine(c)).toBe('3 guards w/ expired (6 docs) · 2 not filed (4 docs) · 2 due ≤30d (2 docs) · 5 guards')
     expect(chasePdfCountsLine({ ...c, guards: 1 })).toMatch(/ · 1 guard$/)
     expect(chasePdfCountsLine(c)).not.toMatch(/original/i)
     expect(chaseCountsLine(c)).toContain('4 never filed')

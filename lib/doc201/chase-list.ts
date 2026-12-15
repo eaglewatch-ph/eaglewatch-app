@@ -332,11 +332,11 @@ export function chaseCountsLine(counts: Doc201ChaseListCounts): string {
   )
 }
 
-/** The count line the PDFs print (sheet, pack cover): paper says "Not filed" and "due" where the screen and the Excel keep
- *  chaseCountsLine's "never filed" / "expiring" wording. */
+/** The count line the PDFs print (sheet, pack cover): paper says "not filed" and "due" where the screen and the Excel keep
+ *  chaseCountsLine's "never filed" / "expiring" wording. Counts GUARDS first, the document total in brackets (the same as the tiles). */
 export function chasePdfCountsLine(counts: Doc201ChaseListCounts): string {
   return (
-    `${counts.expiredDocs} expired · ${counts.missingDocs} not filed · ` +
-    `${counts.expiringDocs} due ≤30d · ${counts.guards} guard${counts.guards === 1 ? '' : 's'}`
+    `${counts.expiredGuards} guards w/ expired (${counts.expiredDocs} docs) · ${counts.missingGuards} not filed (${counts.missingDocs} docs) · ` +
+    `${counts.expiringGuards} due ≤30d (${counts.expiringDocs} docs) · ${counts.guards} guard${counts.guards === 1 ? '' : 's'}`
   )
 }

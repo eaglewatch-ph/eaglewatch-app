@@ -2,9 +2,11 @@
 --
 -- RE-SHIPPED as pure ASCII. 20270219100300_old_site_differences_list_speed.sql (PR 197) never reached the live database: its
 -- regex classes held the literal invisible characters U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000
--- and its blank-word lists the literal en and em dashes, which the apply tooling could neither byte-compare nor show for a go.
--- This file is that migration with those characters written as escapes (\uXXXX inside the regex classes, U&'\2013' and
--- U&'\2014' in the lists); every statement is otherwise unchanged, so the result is the same.
+-- and backslash-u escapes, and its blank-word lists the literal en and em dashes; the apply tooling could neither byte-compare
+-- such a file nor show it for a go (a backslash-u escape is decoded on the way, so the bytes differ).
+-- This file is that migration with every such character written as a regex hex escape (backslash x plus four hex digits;
+-- Postgres ARE reads any number of hex digits as one character) and U&'\2013' / U&'\2014' for the dashes; every statement is
+-- otherwise unchanged, so the result is the same.
 -- 20270219100300 stays in the folder untouched and is never applied live: a fresh local or CI database runs both, and
 -- this file (CREATE OR REPLACE, same body) leaves it exactly as 20270219100300 alone would.
 --
@@ -86,10 +88,10 @@ BEGIN
     SELECT sn0.*
       FROM snap sn0
       CROSS JOIN LATERAL (SELECT
-        regexp_replace(regexp_replace(sn0.o_street, '[ \t\n\r\f\v\x1c-\x1f\x85\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'), '^[ \t\n\r\f\v\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[ \t\n\r\f\v\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$', '', 'g') AS os,
-        regexp_replace(regexp_replace(sn0.o_city, '[ \t\n\r\f\v\x1c-\x1f\x85\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'), '^[ \t\n\r\f\v\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[ \t\n\r\f\v\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$', '', 'g') AS oc,
-        regexp_replace(regexp_replace(sn0.e_street, '[ \t\n\r\f\v\x1c-\x1f\x85\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'), '^[ \t\n\r\f\v\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[ \t\n\r\f\v\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$', '', 'g') AS es,
-        regexp_replace(regexp_replace(sn0.e_city, '[ \t\n\r\f\v\x1c-\x1f\x85\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'), '^[ \t\n\r\f\v\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[ \t\n\r\f\v\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$', '', 'g') AS ec) v
+        regexp_replace(regexp_replace(sn0.o_street, '[ \t\n\r\f\v\x1c-\x1f\x85\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+', ' ', 'g'), '^[ \t\n\r\f\v\x001c-\x001f\x0085\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+|[ \t\n\r\f\v\x001c-\x001f\x0085\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+$', '', 'g') AS os,
+        regexp_replace(regexp_replace(sn0.o_city, '[ \t\n\r\f\v\x1c-\x1f\x85\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+', ' ', 'g'), '^[ \t\n\r\f\v\x001c-\x001f\x0085\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+|[ \t\n\r\f\v\x001c-\x001f\x0085\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+$', '', 'g') AS oc,
+        regexp_replace(regexp_replace(sn0.e_street, '[ \t\n\r\f\v\x1c-\x1f\x85\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+', ' ', 'g'), '^[ \t\n\r\f\v\x001c-\x001f\x0085\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+|[ \t\n\r\f\v\x001c-\x001f\x0085\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+$', '', 'g') AS es,
+        regexp_replace(regexp_replace(sn0.e_city, '[ \t\n\r\f\v\x1c-\x1f\x85\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+', ' ', 'g'), '^[ \t\n\r\f\v\x001c-\x001f\x0085\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+|[ \t\n\r\f\v\x001c-\x001f\x0085\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]+$', '', 'g') AS ec) v
      WHERE NOT (CASE WHEN sn0.o_street IS NOT DISTINCT FROM sn0.e_street AND sn0.o_city IS NOT DISTINCT FROM sn0.e_city THEN true
                      ELSE (CASE WHEN lower(v.os) IN ('', 'none', 'nan', 'n/a', 'na', 'n.a.', '-', '--', U&'\2013', U&'\2014', '.', 'null', 'unknown') THEN NULL ELSE lower(v.os) END) IS NOT DISTINCT FROM (CASE WHEN lower(v.es) IN ('', 'none', 'nan', 'n/a', 'na', 'n.a.', '-', '--', U&'\2013', U&'\2014', '.', 'null', 'unknown') THEN NULL ELSE lower(v.es) END)
                       AND (CASE WHEN lower(v.oc) IN ('', 'none', 'nan', 'n/a', 'na', 'n.a.', '-', '--', U&'\2013', U&'\2014', '.', 'null', 'unknown') THEN NULL ELSE lower(v.oc) END) IS NOT DISTINCT FROM (CASE WHEN lower(v.ec) IN ('', 'none', 'nan', 'n/a', 'na', 'n.a.', '-', '--', U&'\2013', U&'\2014', '.', 'null', 'unknown') THEN NULL ELSE lower(v.ec) END) END)
@@ -117,7 +119,7 @@ BEGIN
            sn.civil_next_since
       FROM snap sn
      WHERE public._old_site_civil_readable(sn.o_civil)
-       AND NOT (sn.e_civil IS NULL OR sn.e_civil ~ '^[ \t\n\r\f\v\x1c-\x1f\x85\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$')
+       AND NOT (sn.e_civil IS NULL OR sn.e_civil ~ '^[ \t\n\r\f\v\x1c-\x1f\x85\x00a0\x1680\x2000-\x200a\x2028\x2029\x202f\x205f\x3000]*$')
        AND public._old_site_norm_civil(sn.o_civil) IS DISTINCT FROM public._old_site_norm_civil(sn.e_civil)
        AND NOT EXISTS (
          SELECT 1 FROM public.old_site_guard_details x

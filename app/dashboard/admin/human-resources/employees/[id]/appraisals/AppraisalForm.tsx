@@ -57,58 +57,61 @@ export default function AppraisalForm({ employeeId }: { employeeId: string }) {
         })
       }}
       encType="multipart/form-data"
-      className="rounded border border-border bg-card p-4 space-y-3"
+      className="rounded border border-border bg-card p-4"
     >
-      <h3 className="text-sm font-medium text-foreground">Add appraisal</h3>
+      {/* Locks every field while the save runs, so nothing typed meanwhile is lost to the reset. The FormData was read in onSubmit, before this goes disabled. */}
+      <fieldset disabled={pending} className="m-0 min-w-0 space-y-3 border-0 p-0">
+        <h3 className="text-sm font-medium text-foreground">Add appraisal</h3>
 
-      <div className="grid grid-cols-2 gap-3">
-        <label className={labelCls}>Period start *<input type="date" name="period_start" required className={inputCls} /></label>
-        <label className={labelCls}>Period end *<input type="date" name="period_end" required className={inputCls} /></label>
-      </div>
+        <div className="grid grid-cols-2 gap-3">
+          <label className={labelCls}>Period start *<input type="date" name="period_start" required className={inputCls} /></label>
+          <label className={labelCls}>Period end *<input type="date" name="period_end" required className={inputCls} /></label>
+        </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <label className={labelCls}>Appraiser<input name="appraiser_name" className={inputCls} /></label>
-        <label className={labelCls}>Overall rating (1–5)<input type="number" name="overall_rating" min="1" max="5" step="0.1" className={inputCls} /></label>
-      </div>
+        <div className="grid grid-cols-2 gap-3">
+          <label className={labelCls}>Appraiser<input name="appraiser_name" className={inputCls} /></label>
+          <label className={labelCls}>Overall rating (1–5)<input type="number" name="overall_rating" min="1" max="5" step="0.1" className={inputCls} /></label>
+        </div>
 
-      <fieldset className="grid grid-cols-2 gap-2">
-        <legend className="text-xs text-muted-foreground mb-1">Criteria (1–5)</legend>
-        {APPRAISAL_CRITERIA.map((c) => (
-          <label key={c} className={labelCls}>
-            {c.charAt(0).toUpperCase() + c.slice(1)}
-            <select name={`crit_${c}`} defaultValue="" className={selectCls}>
-              <option value="">—</option>
-              {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </label>
-        ))}
+        <fieldset className="grid grid-cols-2 gap-2">
+          <legend className="text-xs text-muted-foreground mb-1">Criteria (1–5)</legend>
+          {APPRAISAL_CRITERIA.map((c) => (
+            <label key={c} className={labelCls}>
+              {c.charAt(0).toUpperCase() + c.slice(1)}
+              <select name={`crit_${c}`} defaultValue="" className={selectCls}>
+                <option value="">—</option>
+                {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+          ))}
+        </fieldset>
+
+        <label className={`${labelCls} block`}>Strengths<textarea name="strengths" rows={2} className={inputCls} /></label>
+        <label className={`${labelCls} block`}>Areas for improvement<textarea name="areas_for_improvement" rows={2} className={inputCls} /></label>
+
+        <label className={`${labelCls} block`}>
+          Recommendation
+          <select name="recommendation" defaultValue="" className={selectCls}>
+            <option value="">—</option>
+            <option value="retain">Retain</option>
+            <option value="promote">Promote</option>
+            <option value="retrain">Retrain</option>
+            <option value="separate">Separate</option>
+          </select>
+        </label>
+
+        <label className={`${labelCls} block`}>
+          Attachment (PDF, JPG, PNG, ≤5 MB)
+          <input type="file" name="attachment" accept="application/pdf,image/jpeg,image/png,image/webp" className={cn('mt-0.5 block w-full text-sm', TAP_MD)} />
+        </label>
+
+        {error && <p className="text-xs text-danger-fg">{error}</p>}
+        {success && <p className="text-xs text-success-fg">Saved.</p>}
+
+        <Button type="submit" disabled={pending} className={TAP_MD}>
+          {pending ? 'Saving…' : 'Save'}
+        </Button>
       </fieldset>
-
-      <label className={`${labelCls} block`}>Strengths<textarea name="strengths" rows={2} className={inputCls} /></label>
-      <label className={`${labelCls} block`}>Areas for improvement<textarea name="areas_for_improvement" rows={2} className={inputCls} /></label>
-
-      <label className={`${labelCls} block`}>
-        Recommendation
-        <select name="recommendation" defaultValue="" className={selectCls}>
-          <option value="">—</option>
-          <option value="retain">Retain</option>
-          <option value="promote">Promote</option>
-          <option value="retrain">Retrain</option>
-          <option value="separate">Separate</option>
-        </select>
-      </label>
-
-      <label className={`${labelCls} block`}>
-        Attachment (PDF, JPG, PNG, ≤5 MB)
-        <input type="file" name="attachment" accept="application/pdf,image/jpeg,image/png,image/webp" className={cn('mt-0.5 block w-full text-sm', TAP_MD)} />
-      </label>
-
-      {error && <p className="text-xs text-danger-fg">{error}</p>}
-      {success && <p className="text-xs text-success-fg">Saved.</p>}
-
-      <Button type="submit" disabled={pending} className={TAP_MD}>
-        {pending ? 'Saving…' : 'Save'}
-      </Button>
     </form>
   )
 }

@@ -88,3 +88,24 @@ describe('UniformReleaseForm rejected save', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false))
   })
 })
+
+// Failure caught: the fields stayed editable while the save ran, so text typed during the request was silently wiped by the
+// success reset (the FormData had already been captured).
+describe('UniformReleaseForm pending save', () => {
+  it('locks the fields while the save runs and frees them when it finishes', async () => {
+    fetchList.mockResolvedValue({ ok: true, options: [], perms: { canAdd: false, canManage: false } })
+    let finish: (v: { ok: true }) => void = () => {}
+    createRelease.mockReturnValue(new Promise((r) => { finish = r }))
+    const { container } = render(<UniformReleaseForm employeeId="emp-1" />)
+    const size = container.querySelector('input[name="size"]') as HTMLInputElement
+    const remarks = container.querySelector('textarea[name="remarks"]') as HTMLTextAreaElement
+    fireEvent.change(size, { target: { value: 'XL' } })
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement)
+    await waitFor(() => expect(size.matches(':disabled')).toBe(true))
+    expect(remarks.matches(':disabled')).toBe(true)
+    expect((createRelease.mock.calls[0][0] as FormData).get('size')).toBe('XL')
+    finish({ ok: true })
+    await waitFor(() => expect(size.matches(':disabled')).toBe(false))
+    expect(size.value).toBe('')
+  })
+})

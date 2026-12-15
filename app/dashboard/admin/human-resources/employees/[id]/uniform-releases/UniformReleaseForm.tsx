@@ -63,61 +63,64 @@ export default function UniformReleaseForm({ employeeId }: { employeeId: string 
         })
       }}
       encType="multipart/form-data"
-      className="rounded border border-border bg-card p-4 space-y-3"
+      className="rounded border border-border bg-card p-4"
     >
-      <h3 className="text-sm font-medium text-foreground">Issue uniform item</h3>
+      {/* Locks every field while the save runs, so nothing typed meanwhile is lost to the reset. The FormData was read in onSubmit, before this goes disabled; the Item picker has no disabled prop, but a disabled fieldset disables its controls. */}
+      <fieldset disabled={pending} className="m-0 min-w-0 space-y-3 border-0 p-0">
+        <h3 className="text-sm font-medium text-foreground">Issue uniform item</h3>
 
-      <div className="grid grid-cols-3 gap-3">
-        <div>
-          <label htmlFor="uniform-item-name" className={labelCls}>
-            Item name *
+        <div className="grid grid-cols-3 gap-3">
+          <div>
+            <label htmlFor="uniform-item-name" className={labelCls}>
+              Item name *
+            </label>
+            <OptionListCombobox
+              listKey="uniform_item"
+              id="uniform-item-name"
+              name="item_name"
+              required
+              ariaLabel="Item name"
+              onBusyChange={setItemBusy}
+              placeholder={list.loading ? 'Loading…' : '— Select —'}
+              options={list.options}
+              loading={list.loading}
+              degraded={list.error != null}
+              canAdd={list.perms.canAdd}
+              canManage={list.perms.canManage}
+              allowFreeText={!list.perms.canAdd}
+            />
+          </div>
+          <label className={labelCls}>
+            Category
+            <select name="item_category" defaultValue="" className={selectCls}>
+              <option value="">—</option>
+              {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
           </label>
-          <OptionListCombobox
-            listKey="uniform_item"
-            id="uniform-item-name"
-            name="item_name"
-            required
-            ariaLabel="Item name"
-            onBusyChange={setItemBusy}
-            placeholder={list.loading ? 'Loading…' : '— Select —'}
-            options={list.options}
-            loading={list.loading}
-            degraded={list.error != null}
-            canAdd={list.perms.canAdd}
-            canManage={list.perms.canManage}
-            allowFreeText={!list.perms.canAdd}
-          />
+          <label className={labelCls}>Size<input name="size" className={inputCls} /></label>
         </div>
-        <label className={labelCls}>
-          Category
-          <select name="item_category" defaultValue="" className={selectCls}>
-            <option value="">—</option>
-            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
+        <div className="grid grid-cols-3 gap-3">
+          <label className={labelCls}>Quantity *<input type="number" name="quantity" min={1} step={1} defaultValue={1} required className={inputCls} /></label>
+          <label className={labelCls}>Unit value (₱)<input type="number" name="unit_value" min={0} step="0.01" className={inputCls} /></label>
+          <label className={labelCls}>Issued at *<input type="date" name="issued_at" required className={inputCls} /></label>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <label className={labelCls}>Condition on issue<input name="condition_on_issue" className={inputCls} placeholder="e.g. new" /></label>
+        </div>
+        <label className={`${labelCls} block`}>Remarks<textarea name="remarks" rows={2} className={inputCls} /></label>
+
+        <label className={`${labelCls} block`}>
+          Acknowledgment receipt (PDF, JPG, PNG, ≤5 MB)
+          <input type="file" name="attachment" accept="application/pdf,image/jpeg,image/png,image/webp" className={cn('mt-0.5 block w-full text-sm', TAP_MD)} />
         </label>
-        <label className={labelCls}>Size<input name="size" className={inputCls} /></label>
-      </div>
-      <div className="grid grid-cols-3 gap-3">
-        <label className={labelCls}>Quantity *<input type="number" name="quantity" min={1} step={1} defaultValue={1} required className={inputCls} /></label>
-        <label className={labelCls}>Unit value (₱)<input type="number" name="unit_value" min={0} step="0.01" className={inputCls} /></label>
-        <label className={labelCls}>Issued at *<input type="date" name="issued_at" required className={inputCls} /></label>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <label className={labelCls}>Condition on issue<input name="condition_on_issue" className={inputCls} placeholder="e.g. new" /></label>
-      </div>
-      <label className={`${labelCls} block`}>Remarks<textarea name="remarks" rows={2} className={inputCls} /></label>
 
-      <label className={`${labelCls} block`}>
-        Acknowledgment receipt (PDF, JPG, PNG, ≤5 MB)
-        <input type="file" name="attachment" accept="application/pdf,image/jpeg,image/png,image/webp" className={cn('mt-0.5 block w-full text-sm', TAP_MD)} />
-      </label>
+        {error && <p className="text-xs text-danger-fg">{error}</p>}
+        {success && <p className="text-xs text-success-fg">Saved.</p>}
 
-      {error && <p className="text-xs text-danger-fg">{error}</p>}
-      {success && <p className="text-xs text-success-fg">Saved.</p>}
-
-      <Button type="submit" disabled={pending || itemBusy} className={TAP_MD}>
-        {pending ? 'Saving…' : 'Save'}
-      </Button>
+        <Button type="submit" disabled={pending || itemBusy} className={TAP_MD}>
+          {pending ? 'Saving…' : 'Save'}
+        </Button>
+      </fieldset>
     </form>
   )
 }

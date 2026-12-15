@@ -609,7 +609,7 @@ export default function ActiveNoticesClient({
   // The row action's transition: the dialogs' refresh runs inside it, so rowPending spans the refreshed rows landing, not just the probe.
   const [rowPending, startRowTransition] = useTransition()
   // A save whose re-read found the server unreachable: the rows stay locked until fresh ones arrive.
-  const { awaitingFresh, noteRefreshResult } = useAwaitFreshRows(rows)
+  const { awaitingFresh, holdRefresh } = useAwaitFreshRows(rows)
   const safeRefresh = useSafeRefresh()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const proofTargetRef = useRef<{ rowId: string; noticeId: string } | null>(null)
@@ -714,7 +714,7 @@ export default function ActiveNoticesClient({
         addBreadcrumbLazy('action.rejected', 'awol-active:row-action')
         toast.error(actionFailureText(e, failedText('Action')))
         // The server may have committed although the response was lost: one re-read (never for a signed-out rejection).
-        if (!isSignedOutRejection(e)) await safeRefresh()
+        if (!isSignedOutRejection(e)) await holdRefresh(() => safeRefresh())
       } finally {
         // Only this row's own run clears the guard.
         if (busyRef.current === rowId) { busyRef.current = null; setBusyRowId(null) }
@@ -795,7 +795,7 @@ export default function ActiveNoticesClient({
 
   /** A dialog's own save is done: hold the rows locked from now, across the reachability probe and until the refreshed rows land. */
   function refreshLocked() {
-    startRowTransition(async () => { noteRefreshResult(await safeRefresh({ startTransition: startRowTransition })) })
+    startRowTransition(async () => { await holdRefresh(() => safeRefresh({ startTransition: startRowTransition })) })
   }
 
   function handleBulkQueueRemail() {
@@ -818,7 +818,7 @@ export default function ActiveNoticesClient({
         addBreadcrumbLazy('action.rejected', 'awol-active:bulk-queue-remail')
         toast.error(actionFailureText(e, failedText('Queue re-mail')))
         // Some letters may have been queued before the rejection: one re-read (never for a signed-out rejection).
-        if (!isSignedOutRejection(e)) await safeRefresh()
+        if (!isSignedOutRejection(e)) await holdRefresh(() => safeRefresh())
       }
     })
   }
@@ -1135,6 +1135,19 @@ export default function ActiveNoticesClient({
           if (d?.noticeId) { const id = d.noticeId; mutate(d.row, () => setNoticeDelivery({ noticeId: id, status: 'delivered' })) }
         }}
       />
+
+      {/* The rows on screen predate a save and the re-read could not reach the server: the row actions stay off until fresh rows land. Say so, and offer the way out. */}
+      {awaitingFresh && (
+        <Alert role="status" className="flex flex-wrap items-center gap-3 border-warning-border bg-warning-surface text-warning-fg-strong">
+          <TriangleAlert aria-hidden="true" />
+          <AlertDescription className="min-w-0 flex-1 break-words text-warning-fg-strong">
+            Your change was saved, but this list could not be refreshed. Row actions stay off until it is.
+          </AlertDescription>
+          <Button type="button" variant="outline" className={TAP_MD} onClick={refreshLocked}>
+            Retry
+          </Button>
+        </Alert>
+      )}
 
       {/* A side check that could not be read: the list still shows, its flags may be missing */}
       {sideChecksFailed.length > 0 && (

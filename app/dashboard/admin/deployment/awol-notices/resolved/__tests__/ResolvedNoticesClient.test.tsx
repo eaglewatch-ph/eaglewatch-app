@@ -174,6 +174,33 @@ describe('ResolvedNoticesClient main button', () => {
     await waitFor(() => expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeEnabled())
   })
 
+  it('a saved Mark returned whose probe is cancelled by another instance is re-run once, and its unreachable result keeps the stale row locked', async () => {
+    // Catches: a 'cancelled' result (another instance reached the server meanwhile) ending the row transition with the stale "Mark delivered" clickable and nothing armed to refresh.
+    safeRefresh.mockImplementationOnce(async () => 'cancelled').mockImplementationOnce(async () => 'unreachable')
+    renderList([row(1)])
+    fireEvent.click(table().getByText('Mark returned…'))
+    const open = screen.getByRole('dialog')
+    fireEvent.change(within(open).getByRole('textbox'), { target: { value: 'Unknown addressee' } })
+    fireEvent.click(within(open).getByRole('button', { name: /^Mark returned/ }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(2))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
+  })
+
+  it('a rejected row action whose recovery re-read finds the server unreachable keeps the stale row locked, with a visible Retry', async () => {
+    // Catches: the response lost after the server committed, the recovery probe unreachable, and the stale row's old action clickable again with nothing on screen saying why.
+    vi.mocked(setNoticeDelivery).mockRejectedValueOnce(new Error('network down'))
+    safeRefresh.mockImplementationOnce(async () => 'unreachable')
+    renderList([row(1)])
+    fireEvent.click(table().getByRole('button', { name: 'Mark delivered… for Guard 01' }))
+    fireEvent.click(await dialogBtn('Mark delivered'))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(table().getByRole('button', { name: 'Mark delivered… for Guard 01' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(2))
+  })
+
   it('the ladder moves on: a delivered letter on a permanent case with no discipline case offers "File discipline case…", else "View letter"', () => {
     renderList([
       row(1, { outcome: 'permanent', noticeItems: [notice('n1', { deliveryStatus: 'delivered' })] }),

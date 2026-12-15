@@ -10,15 +10,16 @@
 --     after a successful run src is gone and a re-run is a no-op;
 --   * a name + same-client check, so a wrong id can never merge two unrelated stores; the names are checked
 --     again after the merge on the merge record, which the routine writes from the rows it read under lock;
---   * the routine's own first locks (same keys, same order: demand-snapshot key, store-group key, then every
---     guard with a sound-off or DTR row at src, ascending) taken BEFORE the backup, so no known guard can file
---     at src between the backup and the move; the routine re-takes them (advisory locks are re-entrant) and its
---     own arrival re-check refuses a guard that was not locked;
+--   * the routine's own first locks (same keys, same order: demand-snapshot key, store-group key, then guard
+--     keys ascending) taken BEFORE the backup, for every guard with a sound-off or DTR row at either store or
+--     posted at either store, so no known guard can file at either store between the backup and the move; the
+--     routine re-takes the src subset (advisory locks are re-entrant) and refuses a guard that was not locked;
 --   * a full backup of every row that points at src (every single-column foreign key to detachments, plus the
 --     site columns the routine rewrites that have no foreign key), taken before the merge (undo aid);
 --   * after-checks: src is gone, the merge record names the expected stores, the kept store holds at least the
---     before-merge sound-off, DTR, IDOF and movement counts, and no sound-off reached the kept store beyond those
---     backed up (drift between backup and move aborts the whole merge; a re-run is safe).
+--     before-merge sound-off, DTR, IDOF and movement counts, and, by row identity, every sound-off, DTR entry,
+--     IDOF line and movement at the kept store was either there before or is in the backup (drift between backup
+--     and move aborts the whole merge; a re-run is safe).
 --
 -- table-grant-ok: detachment_merge_backup_20270216 — owner-only undo record; no client role and no app path reads it.
 CREATE TABLE IF NOT EXISTS public.detachment_merge_backup_20270216 (
@@ -41,9 +42,13 @@ DECLARE
   v_dst  public.detachments%rowtype;
   v_fk   record;
   v_g    uuid;
+  v_locked   uuid[] := ARRAY[]::uuid[];
+  v_so_ok    text[];
+  v_dtr_ok   text[];
+  v_idof_ok  text[];
+  v_mov_ok   text[];
+  v_n        bigint;
   v_so_before      bigint;
-  v_so_dst_before  bigint;
-  v_so_backed_up   bigint;
   v_dtr_before  bigint;
   v_idof_before bigint;
   v_mov_before  bigint;
@@ -72,12 +77,16 @@ BEGIN
   PERFORM set_config('lock_timeout', '15s', true);
   PERFORM pg_advisory_xact_lock(hashtextextended('demand_snapshot_vs_merge_detachment', 0));
   PERFORM pg_advisory_xact_lock(hashtext('store_group_renumber'));
+  -- One ascending pass over the guards of BOTH stores (filings at src, filings at dst, guards posted at dst): the
+  -- routine's step 3 re-takes the src subset in the same ascending order, so no new wait order is introduced.
   FOR v_g IN
-    SELECT x.g FROM (SELECT guard_id AS g FROM public.guard_soundoffs WHERE detachment_id = c_src
-                     UNION SELECT guard_id FROM public.dtr_entries WHERE detachment_id = c_src) x
+    SELECT x.g FROM (SELECT guard_id AS g FROM public.guard_soundoffs WHERE detachment_id IN (c_src, c_dst)
+                     UNION SELECT guard_id FROM public.dtr_entries WHERE detachment_id IN (c_src, c_dst)
+                     UNION SELECT id FROM public.employees WHERE detachment_id IN (c_src, c_dst)) x
      WHERE x.g IS NOT NULL ORDER BY x.g
   LOOP
     PERFORM pg_advisory_xact_lock(hashtextextended('guard_soundoff_guard:' || v_g::text, 0));
+    v_locked := v_locked || v_g;
   END LOOP;
 
   -- Backup: every row in every table that references src through a single-column foreign key ...
@@ -116,9 +125,21 @@ BEGIN
   INSERT INTO public.detachment_merge_backup_20270216 (table_name, column_name, row_data)
     VALUES ('detachments', 'id', to_jsonb(v_src));
 
-  SELECT count(*) INTO v_so_backed_up FROM public.detachment_merge_backup_20270216
-   WHERE table_name = 'guard_soundoffs' AND column_name = 'detachment_id';
-  SELECT count(*) INTO v_so_dst_before FROM public.guard_soundoffs WHERE detachment_id = c_dst;
+  -- Identity of every row allowed at the kept store afterwards: what was already there, plus what the backup holds.
+  SELECT coalesce(array_agg(id::text), '{}') INTO v_so_ok   FROM public.guard_soundoffs WHERE detachment_id = c_dst;
+  SELECT coalesce(array_agg(id::text), '{}') INTO v_dtr_ok  FROM public.dtr_entries     WHERE detachment_id = c_dst;
+  SELECT coalesce(array_agg(id::text), '{}') INTO v_idof_ok FROM public.idof_entries    WHERE detachment_id = c_dst;
+  SELECT coalesce(array_agg(id::text), '{}') INTO v_mov_ok  FROM public.guard_movement_reports
+   WHERE detachment_id = c_dst OR prior_detachment_id = c_dst OR borrowed_to_detachment_id = c_dst;
+  v_so_ok   := v_so_ok   || coalesce((SELECT array_agg(b.row_data->>'id') FROM public.detachment_merge_backup_20270216 b
+                                       WHERE b.table_name = 'guard_soundoffs'), '{}');
+  v_dtr_ok  := v_dtr_ok  || coalesce((SELECT array_agg(b.row_data->>'id') FROM public.detachment_merge_backup_20270216 b
+                                       WHERE b.table_name = 'dtr_entries'), '{}');
+  v_idof_ok := v_idof_ok || coalesce((SELECT array_agg(b.row_data->>'id') FROM public.detachment_merge_backup_20270216 b
+                                       WHERE b.table_name = 'idof_entries'), '{}');
+  v_mov_ok  := v_mov_ok  || coalesce((SELECT array_agg(b.row_data->>'id') FROM public.detachment_merge_backup_20270216 b
+                                       WHERE b.table_name = 'guard_movement_reports'), '{}');
+
   SELECT count(*) INTO v_so_before   FROM public.guard_soundoffs WHERE detachment_id IN (c_src, c_dst);
   SELECT count(*) INTO v_dtr_before  FROM public.dtr_entries     WHERE detachment_id IN (c_src, c_dst);
   SELECT count(*) INTO v_idof_before FROM public.idof_entries    WHERE detachment_id IN (c_src, c_dst);
@@ -143,8 +164,28 @@ BEGIN
   IF (SELECT count(*) FROM public.guard_soundoffs WHERE detachment_id = c_dst) < v_so_before THEN
     v_problems := v_problems || format('sound-offs at the kept store fewer than the %s before the merge', v_so_before);
   END IF;
-  IF (SELECT count(*) FROM public.guard_soundoffs WHERE detachment_id = c_dst) > v_so_dst_before + v_so_backed_up THEN
-    v_problems := v_problems || format('sound-offs reached the kept store that the backup does not hold (backed up %s)', v_so_backed_up);
+  -- Drift by identity: a row at the kept store that was neither there before nor backed up arrived between the
+  -- backup and the move. DTR is the one exception: moving a sound-off re-derives its guard-day cell (trigger
+  -- trg_rederive_dtr_after_update), which can give a cell a new id, so a new DTR id is allowed only for a guard
+  -- this run locked (no one else could file for that guard in between).
+  SELECT count(*) INTO v_n FROM public.guard_soundoffs t WHERE t.detachment_id = c_dst AND NOT (t.id::text = ANY (v_so_ok));
+  IF v_n > 0 THEN
+    v_problems := v_problems || format('%s sound-off(s) reached the kept store that the backup does not hold', v_n);
+  END IF;
+  SELECT count(*) INTO v_n FROM public.dtr_entries t
+   WHERE t.detachment_id = c_dst AND NOT (t.id::text = ANY (v_dtr_ok)) AND NOT (t.guard_id = ANY (v_locked));
+  IF v_n > 0 THEN
+    v_problems := v_problems || format('%s DTR entr(ies) of an unlocked guard reached the kept store that the backup does not hold', v_n);
+  END IF;
+  SELECT count(*) INTO v_n FROM public.idof_entries t WHERE t.detachment_id = c_dst AND NOT (t.id::text = ANY (v_idof_ok));
+  IF v_n > 0 THEN
+    v_problems := v_problems || format('%s IDOF line(s) reached the kept store that the backup does not hold', v_n);
+  END IF;
+  SELECT count(*) INTO v_n FROM public.guard_movement_reports t
+   WHERE (t.detachment_id = c_dst OR t.prior_detachment_id = c_dst OR t.borrowed_to_detachment_id = c_dst)
+     AND NOT (t.id::text = ANY (v_mov_ok));
+  IF v_n > 0 THEN
+    v_problems := v_problems || format('%s movement(s) reached the kept store that the backup does not hold', v_n);
   END IF;
   IF (SELECT count(*) FROM public.dtr_entries WHERE detachment_id = c_dst) < v_dtr_before THEN
     v_problems := v_problems || format('DTR entries at the kept store fewer than the %s before the merge', v_dtr_before);

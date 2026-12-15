@@ -162,7 +162,7 @@ export function LessonPlayer({ view, previewAs }: { view: GuardLessonView; previ
   const gateSatisfied = view.completed || !needsMediaGate || played
   // Says why "Mark complete" is not available yet (shown while the gate is not met, not in preview).
   const gateReason = readOnly || gateSatisfied ? null
-    : lesson.type === 'video' ? 'Tick “I have watched this video” to continue.'
+    : lesson.type === 'video' ? (lesson.video_url ? 'Tick “I have watched this video” to continue.' : 'No video is available for this lesson yet. Tell your supervisor.')
     : 'Play the audio to the end to continue.'
 
   return (

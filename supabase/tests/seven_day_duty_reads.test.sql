@@ -338,11 +338,11 @@ select is((select count(*)::int from public.notification_registry r, pg_constrai
 
 -- ===== ADVANCE LIST CAP: 201 open requests of one site, only the first 200 are listed =============================================
 -- last on purpose: the extra rows (a Planet Sports guard, d3) sit after every check that counts advance requests
-insert into public.employees (id, employee_type, status, linked_user_ids, full_name, guard_code) values (pg_temp.e(25), 'guard', 'on_duty', '{}', 'Sdr Echo', 'SDR-25');
+insert into public.employees (id, employee_type, status, linked_user_ids, full_name, guard_code) values (pg_temp.e(26), 'guard', 'on_duty', '{}', 'Sdr Echo', 'SDR-26');
 insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set, on_behalf, advance_request_id)
 select pg_temp.sub(100 + n), 'client_request', 'cap fixture ' || n, pg_temp.u(1), pg_temp.e(1), array[pg_temp.e(1)], false, pg_temp.adv(100 + n) from generate_series(1, 201) n;
 insert into public.seven_day_advance_requests (id, guard_id, expected_date, expected_streak_start, detachment_id, client_kind, status, current_submission_id)
-select pg_temp.adv(100 + n), pg_temp.e(25), date '2027-03-01' + n, date '2027-03-01' + n - 6, pg_temp.d(3), 'planet-sports', 'for_approval', pg_temp.sub(100 + n) from generate_series(1, 201) n;
+select pg_temp.adv(100 + n), pg_temp.e(26), date '2027-03-01' + n, date '2027-03-01' + n - 6, pg_temp.d(3), 'planet-sports', 'for_approval', pg_temp.sub(100 + n) from generate_series(1, 201) n;
 set local role authenticated;
 select pg_temp.act(5);
 select is((pg_temp.pg('planet-sports') ->> 'advance_total')::int, 201, 'admin: advance_total counts all 201 open advance requests (FAILS IF advance_total counts the capped list)');

@@ -150,3 +150,4 @@ full record.
 - 2026-12-15 · #249 · Old site differences: same barangay or city written two ways no longer listed; a changed city next to a same-name province is · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1506 runs (499 high)
 - 2026-12-15 · #236 · 7th-Day Duty tab: SA reasons, admin approval, Non-Compliance status links and go-live · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1504 runs (496 high)
 - 2026-12-15 · #242 · 201 expired-by-detachment table also lists sites with documents due soon; tighter pending-licence loader test · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 3) · awaiting-owner-merge · Codex 7d: 1501 runs (498 high)
+- 2026-12-15 · #247 · 201 files: one database list of tracked documents, ready for the training certificate · risk high · rounds 3 · arbiter 3 (opus 2) · awaiting-owner-merge · Codex 7d: 1485 runs (492 high)

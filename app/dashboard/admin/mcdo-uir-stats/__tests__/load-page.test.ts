@@ -32,6 +32,7 @@ vi.mock('@/lib/supabase/admin', () => ({
         const wantCount = !!(opts as { count?: string } | undefined)?.count
         state.calls.push(rec)
         const preds: Array<(r: Row) => boolean> = []
+        let limitN: number | null = null
         const rowsOf = () => (state.tables[table] ?? []).filter((r) => preds.every((p) => p(r)))
         const b: any = {
           eq: (c: string, v: unknown) => (rec.filters.push(`eq:${c}=${String(v)}`), preds.push((r) => r[c] === v), b),
@@ -41,11 +42,12 @@ vi.mock('@/lib/supabase/admin', () => ({
           contains: (c: string, v: unknown[]) => (rec.filters.push(`contains:${c}`), preds.push((r) => v.every((x) => (r[c] ?? []).includes(x))), b),
           in: (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b),
           order: () => b,
-          limit: () => b,
+          limit: (n: number) => (limitN = n, b),
           range: (from: number, to: number) => (rec.range = [from, to], b),
           maybeSingle: async () => ({ data: rowsOf()[0] ?? null, error: null }),
           then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => {
-            const all = rowsOf()
+            // like PostgREST: .limit(n) caps the rows, before any .range() window
+            const all = limitN == null ? rowsOf() : rowsOf().slice(0, limitN)
             const page = rec.range ? all.slice(rec.range[0], rec.range[1] + 1) : all
             // like PostgREST: an exact-count read whose offset is beyond the total is a 416 / PGRST103 (no rows, no count), not an empty page
             if (!rec.head && wantCount && rec.range && rec.range[0] > 0 && rec.range[0] >= all.length) {
@@ -295,6 +297,22 @@ describe('McDo UIR Stats tab loaders', () => {
     expect(data.latestImport?.id).toBe('4')
     expect(data.earlierLooseImports.map((e) => [e.id, e.looseLinks])).toEqual([['2', 3], ['1', 1]])
     expect(data.earlierLooseImports[0]).toMatchObject({ filename: 'older.csv', finishedAt: '2026-11-02T02:00:00Z' })
+  })
+
+  it('Settings: an earlier import with links is still listed when ten newer imports have none (the display limit applies after the link check)', async () => {
+    // Catches: an undoable batch hidden forever because the import list was cut to ten before checking which imports still have links.
+    const summary = { eaglewatchRows: 10, matchedRows: 9, skippedAsDuplicate: 1, resolvedUncertain: 0, ours: 8, alreadyLinked: 0, ambiguous: 0, unmatched: 1, stale: 0, failed: 0, totalRows: 20, matchRatePct: 90 }
+    const imp = (n: number) => ({ id: 'i' + n, filename: `week-${n}.csv`, status: 'finished', finished_at: `2026-11-${String(n).padStart(2, '0')}T02:00:00Z`, summary })
+    const link = (importId: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: importId + '-' + i, import_id: importId, link_kind: 'duplicate_loose', linked_uir_id: 'u-' + importId + '-' + i }))
+    // newest first: i12 is the latest, i11..i2 are the ten newer link-less earlier imports, i1 is the eleventh earlier import and has links
+    state.tables = {
+      ...baseTables(),
+      mcdo_form_imports: Array.from({ length: 12 }, (_, k) => imp(12 - k)),
+      mcdo_form_import_rows: link('i1', 2),
+    }
+    const data = await loadSettingsPage({ canEdit: true })
+    expect(data.latestImport?.id).toBe('i12')
+    expect(data.earlierLooseImports.map((e) => [e.id, e.looseLinks])).toEqual([['i1', 2]])
   })
 
   it('Settings: loads no lists and no alerts', async () => {

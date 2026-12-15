@@ -73,6 +73,17 @@ describe('new guards tab — phone cards', () => {
     renderTab(true, { n: [row('Ana')] })
     expect(screen.getByTestId('New Guard')).toHaveAttribute('data-sorted', 'no')
   })
+
+  it('a phone can pick its own sort (the cards have no headers); the desktop has no phone control', async () => {
+    // Catches: phone users with no way to sort New Guards.
+    renderTab(true, { n: [row('Ana')] })
+    expect(screen.queryByRole('combobox', { name: 'Sort rows' })).toBeNull()
+    cleanup()
+    nav.isPhone = true
+    renderTab(true, { n: [row('Ana')] })
+    await userEvent.setup().selectOptions(screen.getByRole('combobox', { name: 'Sort rows' }), 'name:asc')
+    expect(screen.getByTestId('New Guard')).toHaveAttribute('data-sorted', 'yes')
+  })
 })
 
 describe('new guards tab — stage chips', () => {

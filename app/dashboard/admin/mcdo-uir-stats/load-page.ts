@@ -7,6 +7,7 @@ import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { createLoader } from '@/lib/mcdo-form/load'
 import { countFranchise } from '@/lib/mcdo-form/franchise-load'
 import { getRequestNow } from '@/lib/datetime/request-now'
@@ -264,9 +265,45 @@ export async function loadOverviewPage(args: { canEdit: boolean; list?: string; 
   }
 }
 
-/** How many imports before the latest are checked for undoable likely-duplicate links. Imports are weekly, so 10 reaches back about ten weeks;
- *  older ones are rarely worth undoing and every one costs a head count on each page load. */
+/** How many earlier imports with undoable likely-duplicate links are listed (newest first). Imports are weekly, so 10 reaches back about ten weeks
+ *  when each has links; older ones are rarely worth undoing. Links are checked in batches of LINK_CHECK_BATCH, stopping once this many are found. */
 const EARLIER_IMPORTS_SHOWN = 10
+
+/** Earlier imports are head-counted this many at a time, newest first, until enough with links are found. */
+const LINK_CHECK_BATCH = EARLIER_IMPORTS_SHOWN
+
+/** Every finished or confirmed import, newest first (weekly, so a short list; paged past the 1,000-row cap). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function loadFinishedImports(admin: any): Promise<Row[]> {
+  try {
+    return await fetchAllRows<Row>(
+      () => admin.from('mcdo_form_imports').select('id, filename, status, finished_at, summary').in('status', ['finished', 'confirmed']).order('created_at', { ascending: false }).order('id', { ascending: false }),
+      1000,
+      { tiebreak: null }, // already ordered by a unique (created_at, id)
+    )
+  } catch (e) {
+    return fail('imports', e as { code?: string })
+  }
+}
+
+/**
+ * The newest `EARLIER_IMPORTS_SHOWN` earlier imports that still have likely-duplicate links, with their counts. The links are checked BEFORE the
+ * display limit applies: a batch with links is listed even when newer imports have none.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function loadEarlierLooseImports(admin: any, earlier: Row[]): Promise<EarlierLooseImport[]> {
+  const found: EarlierLooseImport[] = []
+  for (let i = 0; i < earlier.length && found.length < EARLIER_IMPORTS_SHOWN; i += LINK_CHECK_BATCH) {
+    const batch = earlier.slice(i, i + LINK_CHECK_BATCH)
+    const counts = await Promise.all(batch.map((r) => countLooseLinks(admin, String(r.id))))
+    batch.forEach((r, k) => {
+      if (counts[k] > 0 && found.length < EARLIER_IMPORTS_SHOWN) {
+        found.push({ id: String(r.id), filename: String(r.filename ?? ''), finishedAt: str(r.finished_at), looseLinks: counts[k] })
+      }
+    })
+  }
+  return found
+}
 
 /** Settings tab: everything an admin edits. Loads no lists and no alerts. */
 export async function loadSettingsPage(args: { canEdit: boolean }): Promise<McdoSettingsData> {
@@ -274,12 +311,12 @@ export async function loadSettingsPage(args: { canEdit: boolean }): Promise<Mcdo
   const admin = createAdminClient() as any
   const nowMs = getRequestNow()
 
-  const [progress, settingsRes, targetsRes, mappingsRes, importRes, mappingStateRes] = await Promise.all([
+  const [progress, settingsRes, targetsRes, mappingsRes, importRows, mappingStateRes] = await Promise.all([
     loadMcdoProgress(),
     admin.from('mcdo_form_settings').select('*').eq('id', true).maybeSingle(),
     admin.from('mcdo_form_targets').select('target, form_url, definition, definition_hash, approved_hash, checked_at'),
     admin.from('mcdo_type_mappings').select('id, our_colour, our_type, mcdo_type, ongoing, send_case_closed, active').order('our_colour').order('our_type').order('id'),
-    admin.from('mcdo_form_imports').select('id, filename, status, finished_at, summary').in('status', ['finished', 'confirmed']).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(EARLIER_IMPORTS_SHOWN + 1),
+    loadFinishedImports(admin),
     // the mapping version lives in its own row since the McDo lock-order migration (the old mcdo_form_settings.mapping_version column was dropped, #2248)
     admin.from('mcdo_mapping_state').select('mapping_version').eq('id', true).maybeSingle(),
   ])
@@ -287,17 +324,13 @@ export async function loadSettingsPage(args: { canEdit: boolean }): Promise<Mcdo
   if (mappingStateRes.error || !mappingStateRes.data) fail('mapping state', mappingStateRes.error)
   if (targetsRes.error) fail('targets', targetsRes.error)
   if (mappingsRes.error) fail('mappings', mappingsRes.error)
-  if (importRes.error) fail('imports', importRes.error)
 
-  const latestRow = ((importRes.data ?? []) as Row[])[0]
-  const earlierRows = ((importRes.data ?? []) as Row[]).slice(1).filter((r) => readImportSummary(r.summary))
-  const [loose, earlierCounts] = await Promise.all([
+  const latestRow = importRows[0]
+  const earlierRows = importRows.slice(1).filter((r) => readImportSummary(r.summary))
+  const [loose, earlierLooseImports] = await Promise.all([
     latestRow && readImportSummary(latestRow.summary) ? readLoosePreview(String(latestRow.id), { client: admin }) : null,
-    Promise.all(earlierRows.map((r) => countLooseLinks(admin, String(r.id)))),
+    loadEarlierLooseImports(admin, earlierRows),
   ])
-  const earlierLooseImports = earlierRows
-    .map((r, i): EarlierLooseImport => ({ id: String(r.id), filename: String(r.filename ?? ''), finishedAt: str(r.finished_at), looseLinks: earlierCounts[i] }))
-    .filter((e) => e.looseLinks > 0)
   const settings = settingsView({ ...settingsRes.data, mapping_version: mappingStateRes.data.mapping_version })
   const targets = (targetsRes.data ?? []) as Row[]
   const mcdoRow = targets.find((t) => t.target === 'mcdo')

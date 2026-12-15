@@ -28,6 +28,7 @@ import { actionFailureText, failedText } from '@/lib/ui/failure-text'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { useAwaitFreshRows } from '@/lib/ui/use-refresh-lock'
 import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 import ResolvedRowActions, {
   canFileDiscipline, RESOLVED_BASE_PATH, type OnRowAction, type RowActionKind,
@@ -199,6 +200,8 @@ export default function ResolvedNoticesClient({
   const [busyRowId, setBusyRowId] = useState<string | null>(null)
   // The row action's transition: safeRefresh runs inside it, so rowPending spans the refreshed rows landing, not just the probe.
   const [rowPending, startRowTransition] = useTransition()
+  // A save whose re-read found the server unreachable: the rows stay locked until fresh ones arrive.
+  const { awaitingFresh, holdRefresh } = useAwaitFreshRows(rows)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const proofTargetRef = useRef<{ rowId: string; noticeId: string } | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -292,7 +295,7 @@ export default function ResolvedNoticesClient({
   const onFocusRow = (r: ResolvedRow) => r.employeeId === focusEmployeeId
 
   /** Run one server call for a row; a second action (any row) waits until it settles. */
-  function runRowAction(rowId: string, task: () => Promise<void>) {
+  function runRowAction(rowId: string, task: () => Promise<void>, opts: { readOnly?: boolean } = {}) {
     if (busyRef.current) return
     busyRef.current = rowId
     setBusyRowId(rowId)
@@ -305,7 +308,10 @@ export default function ResolvedNoticesClient({
         addBreadcrumbLazy('action.rejected', 'awol-resolved:row-action')
         toast.error(actionFailureText(e, failedText('Action')))
         // The server may have committed although the response was lost: one re-read (never for a signed-out rejection).
-        if (!isSignedOutRejection(e)) await safeRefresh({ startTransition: startRowTransition })
+        if (!isSignedOutRejection(e)) {
+          if (opts.readOnly) await safeRefresh({ startTransition: startRowTransition })
+          else await holdRefresh(() => safeRefresh({ startTransition: startRowTransition }))
+        }
       } finally {
         // Only this row's own run clears the guard.
         if (busyRef.current === rowId) { busyRef.current = null; setBusyRowId(null) }
@@ -315,7 +321,7 @@ export default function ResolvedNoticesClient({
 
   /** A dialog's own save is done: hold the rows locked from now, across the reachability probe and until the refreshed rows land. */
   function refreshLocked() {
-    startRowTransition(async () => { await safeRefresh({ startTransition: startRowTransition }) })
+    startRowTransition(async () => { await holdRefresh(() => safeRefresh({ startTransition: startRowTransition })) })
   }
 
   type Done = { ok: true } | { ok: false; error: string }
@@ -324,7 +330,7 @@ export default function ResolvedNoticesClient({
       const res = await call()
       if (!res.ok) { toast.error(res.error); return }
       // None of these actions revalidate: this refresh is the one repaint.
-      await safeRefresh({ startTransition: startRowTransition })
+      await holdRefresh(() => safeRefresh({ startTransition: startRowTransition }))
     })
   }
 
@@ -333,7 +339,7 @@ export default function ResolvedNoticesClient({
       // The tab opens inside the click, before the signing call: after the await the click's user-activation may be spent and the tab dropped.
       const tab = openPendingTab()
       try { tab.show(await get(), failure, noun) } finally { tab.cancel() }
-    })
+    }, { readOnly: true }) // a URL lookup commits nothing: a failed one must not lock the rows
   }
 
   const handleRowAction: OnRowAction = (kind, row, noticeId) => {
@@ -372,7 +378,7 @@ export default function ResolvedNoticesClient({
     })
   }
 
-  const rowsBusy = busyRowId !== null || rowPending
+  const rowsBusy = busyRowId !== null || rowPending || awaitingFresh
   const dlgNotice = dlg ? dlg.row.noticeItems.find((n) => n.id === dlg.noticeId) : undefined
   const dlgOrdinal = dlgNotice ? ordinal(dlgNotice.sequence) : 'latest'
 
@@ -545,6 +551,19 @@ export default function ResolvedNoticesClient({
           if (d?.noticeId) { const id = d.noticeId; mutate(d.row, () => cancelNoticeRemail(id)) }
         }}
       />
+
+      {/* The rows on screen predate a save and the re-read could not reach the server: the row actions stay off until fresh rows land. Say so, and offer the way out. */}
+      {awaitingFresh && (
+        <Alert role="status" className="flex flex-wrap items-center gap-3 border-warning-border bg-warning-surface text-warning-fg-strong">
+          <TriangleAlert aria-hidden="true" />
+          <AlertDescription className="min-w-0 flex-1 break-words text-warning-fg-strong">
+            We couldn&apos;t confirm the latest data. Retry before acting on these rows; row actions stay off until it loads.
+          </AlertDescription>
+          <Button type="button" variant="outline" className={TAP_MD} onClick={refreshLocked}>
+            Retry
+          </Button>
+        </Alert>
+      )}
 
       {/* A side check that could not be read: the list still shows, its flags may be missing */}
       {sideChecksFailed.length > 0 && (

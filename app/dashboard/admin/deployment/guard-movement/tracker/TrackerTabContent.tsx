@@ -17,7 +17,9 @@ import BackfillDialog from './BackfillDialog'
 import type { BackfillTarget } from './backfill'
 import { useQuickFile } from '@/components/quick-file/use-quick-file'
 import { useUrlParams } from '@/lib/use-url-params'
-import { sortTrackerRows } from './sort'
+import { sortTrackerRows, TRACKER_SORT_OPTIONS } from './sort'
+import MobileSort from '@/components/tables/MobileSortSelect'
+import type { SortState } from '@/lib/movements/sort-state'
 import { isBulkSelectable } from './row-display'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -88,6 +90,8 @@ export default function TrackerTabContent({
   const { sort, onSort } = useTrackerSort('gm:sort:out-guards')
   // Cards / Table: phones always get cards (without touching the saved desktop choice) and no toggle.
   const { view, setView, isPhone } = useListView('gm:view:out-guards')
+  // The phone's own sort choice (the card list has no headers): never the saved desktop sort, and not persisted.
+  const [phoneSort, setPhoneSort] = useState<SortState>(null)
   // Phone only: the card checkboxes appear after "Select" (a tap on a card never selects by accident).
   const [selectMode, setSelectMode] = useState(false)
   const [cols, setCols] = useCardColumns('gm:cols:out-guards')
@@ -202,7 +206,9 @@ export default function TrackerTabContent({
       <div className="rounded-lg border border-gray-200 bg-white">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-200 px-3.5 py-3">
           <h2 className={cn('text-[15px] font-bold', group.tone === 'orange' ? 'text-orange-800' : 'text-gray-900')}>{group.title}</h2>
-          <span className="text-sm text-gray-600">{group.sortHint}</span>
+          {/* The hint names the default order: it would contradict the cards once a sort is picked. */}
+          {!(isPhone ? phoneSort : sort) && <span className="text-sm text-gray-600">{group.sortHint}</span>}
+          {isPhone && <div className="[&_select]:min-h-[44px]"><MobileSort options={TRACKER_SORT_OPTIONS} state={phoneSort} setSort={setPhoneSort} /></div>}
           {noRecordInGroup > 0 && (
             <span className="ml-auto text-xs text-gray-600">{noRecordInGroup} have no record on file</span>
           )}
@@ -213,8 +219,8 @@ export default function TrackerTabContent({
           storageKey={group.key}
           hideHeader
           rows={groupRows}
-          // Phone cards have no sort control: a sort saved on the desktop must not silently order them (the group hint says default order).
-          sort={isPhone ? null : sort}
+          // Phone cards take their own Sort choice (default order until picked): a sort saved on the desktop must not silently order them.
+          sort={isPhone ? phoneSort : sort}
           onSort={onSort}
           expanded={showAll}
           onShowAll={() => setShowAll(true)}

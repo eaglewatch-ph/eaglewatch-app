@@ -3,13 +3,13 @@ import { render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const open = vi.fn()
-const nav = vi.hoisted(() => ({ params: new URLSearchParams(), writeParams: vi.fn() }))
+const nav = vi.hoisted(() => ({ params: new URLSearchParams(), writeParams: vi.fn(), isPhone: false }))
 vi.mock('next/navigation', () => ({ useSearchParams: () => nav.params }))
 vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: nav.writeParams }) }))
 vi.mock('@/components/quick-file/use-quick-file', () => ({ useQuickFile: () => ({ open }) }))
-vi.mock('@/lib/use-table-view', () => ({ useListView: () => ({ view: 'table', setView: vi.fn(), isPhone: false }) }))
+vi.mock('@/lib/use-table-view', () => ({ useListView: () => ({ view: nav.isPhone ? 'cards' : 'table', setView: vi.fn(), isPhone: nav.isPhone }) }))
 vi.mock('@/lib/use-card-columns', () => ({ useCardColumns: () => [1, vi.fn()] }))
-vi.mock('../useTrackerSort', () => ({ useTrackerSort: () => ({ sort: null, onSort: vi.fn() }) }))
+vi.mock('../useTrackerSort', () => ({ useTrackerSort: () => ({ sort: { key: 'name', dir: 'asc' }, onSort: vi.fn() }) }))
 vi.mock('@/components/admin/CardColumnsControl', () => ({ default: () => null }))
 vi.mock('@/components/ui/ViewToggle', () => ({ default: () => null }))
 vi.mock('../MarkReturnedBar', () => ({ default: () => null }))
@@ -19,12 +19,13 @@ vi.mock('../BackfillDialog', () => ({ default: () => null }))
 vi.mock('../TrackerSection', () => ({
   default: (p: {
     title: string
+    sort?: { key: string; dir: string } | null
     onChipClick?: (g: unknown, t: string) => void
     onQuickFile?: (g: unknown, k: 'movement' | 'request', t?: string) => void
   }) => {
     const guard = { id: 'g1', full_name: 'Guard One', guard_code: 'G-1', guard_position: 'SG', detachment_id: 'd1' }
     return (
-      <div data-testid={p.title}>
+      <div data-testid={p.title} data-sort={p.sort ? `${p.sort.key}:${p.sort.dir}` : 'none'}>
         {p.onChipClick && <button onClick={() => p.onChipClick?.(guard, 'leave')}>File movement</button>}
         {p.onQuickFile && <button onClick={() => p.onQuickFile?.(guard, 'request')}>File request</button>}
         {/* The row Actions menu (MovementRowActions) forwards its kind verbatim, incl. 'movement'. */}
@@ -45,7 +46,7 @@ function renderTracker(canEdit: boolean) {
   )
 }
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); nav.params = new URLSearchParams() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); nav.params = new URLSearchParams(); nav.isPhone = false })
 
 describe('guard movement tracker — movement access (Deployment edit)', () => {
   it('an editor gets File movement and an unlocked File request on the selected group', async () => {
@@ -97,5 +98,22 @@ describe('guard movement tracker — movement access (Deployment edit)', () => {
     renderTracker(true)
     expect(screen.getByTestId('No record on file')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /No record on file/ })).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+describe('guard movement tracker: phone cards', () => {
+  it('a phone picks its own sort; the sort saved on the desktop does not order the cards', async () => {
+    // Catches: phone users with no way to sort Out Guards, or a stuck desktop sort silently ordering their cards.
+    const user = userEvent.setup()
+    const id = 'Needs action: overdue or AWOL unverified'
+    renderTracker(true)
+    expect(screen.getByTestId(id)).toHaveAttribute('data-sort', 'name:asc') // desktop: the saved sort
+    expect(screen.queryByRole('combobox', { name: 'Sort rows' })).toBeNull()
+    cleanup()
+    nav.isPhone = true
+    renderTracker(true)
+    expect(screen.getByTestId(id)).toHaveAttribute('data-sort', 'none')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Sort rows' }), 'detachment:desc')
+    expect(screen.getByTestId(id)).toHaveAttribute('data-sort', 'detachment:desc')
   })
 })

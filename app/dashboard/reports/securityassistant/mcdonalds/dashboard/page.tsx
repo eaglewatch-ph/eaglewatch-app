@@ -9,7 +9,6 @@ import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import { SaHomeView } from '@/components/sa-home/SaHomeView'
 import { SubjectHomePicker } from '@/components/dashboard/role-home/SubjectHomePicker'
 import { requireSaOrAdminPage } from '@/lib/auth'
-import { resolveDashboardViewer } from '@/lib/store-shifts/dashboard-viewer'
 import McdoStoresAnalytics from '@/components/store-shifts/McdoStoresAnalytics'
 import { AnalyticsSkeleton, SaHomeSkeleton } from '@/components/store-shifts/AnalyticsSkeleton'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
@@ -21,11 +20,10 @@ export default async function McDonaldsDashboardPage({
   searchParams,
 }: { searchParams: Promise<{ preview?: string; as?: string; from?: string; to?: string; asof?: string | string[] }> }) {
   await requireSectionViewPage('reports-sa')
-  // Friendly denial first (supervisor following an old link → home, not Forbidden).
-  const viewer = await resolveDashboardViewer()
-  await requireSaOrAdminPage()
+  // Friendly denial (supervisor following an old link → home, not Forbidden); the gate's own role read also says who is viewing.
+  const access = await requireSaOrAdminPage()
   const { as, from, to, asof } = await searchParams
-  const showSaHome = viewer.isSa || (viewer.isAdminViewer && !!as)
+  const showSaHome = access.isSa || (access.isAdmin && !!as)
 
   return (
     <>
@@ -40,7 +38,7 @@ export default async function McDonaldsDashboardPage({
               <SaHomeView searchParams={searchParams} forcedClient="McDonalds" variant="dashboard" />
             </Suspense>
           </div>
-        ) : viewer.isAdminViewer ? (
+        ) : access.isAdmin ? (
           <div className="px-4 pt-4 md:px-6">
             <SubjectHomePicker role="sa" currentAsId="" />
           </div>

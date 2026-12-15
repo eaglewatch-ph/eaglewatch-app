@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { dialog, dialogBtn, deferred } from '@/__tests__/helpers/confirm-dialog'
 
 // The page-reset effect must fire on a search/filter change only. A router.refresh() hands the
@@ -8,7 +8,7 @@ import { dialog, dialogBtn, deferred } from '@/__tests__/helpers/confirm-dialog'
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
 vi.mock('next/link', () => ({ default: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
-const safeRefresh = vi.hoisted(() => vi.fn(async (_opts?: { startTransition?: (cb: () => unknown) => void }) => {}))
+const safeRefresh = vi.hoisted(() => vi.fn(async (_opts?: { startTransition?: (cb: () => unknown) => void }): Promise<string | void> => {}))
 vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => safeRefresh }))
 const failed = { ok: false as const, error: 'nope' } // a refused call: toast, no page reload
 vi.mock('../../actions', () => ({
@@ -72,6 +72,9 @@ const row = (n: number): ActiveRow => ({
 
 // 20 rows > PAGE_SIZE (15) -> two pages.
 const makeRows = () => Array.from({ length: 20 }, (_, i) => row(i + 1))
+
+// Lets the awaited save/probe chain finish and React commit it inside act(), so a 'stays locked' check runs after the state has settled, not after a wall-clock guess.
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 
 const currentPage = () => screen.getByRole('button', { current: 'page' }).textContent
 
@@ -259,6 +262,26 @@ describe('ActiveNoticesClient row actions', () => {
     await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(table().getByRole('button', { name: 'Queue re-mail for Guard 01' })).toBeDisabled())
     landed.resolve()
+    await waitFor(() => expect(table().getByRole('button', { name: 'Queue re-mail for Guard 01' })).toBeEnabled())
+  })
+
+  it('a saved Clear whose re-read finds the server unreachable keeps the stale row locked until fresh rows arrive', async () => {
+    // Catches: the transition ending on 'unreachable' and the stale "Queue re-mail" becoming clickable again on a case that was just cleared.
+    safeRefresh.mockClear()
+    safeRefresh.mockImplementationOnce(async () => 'unreachable')
+    vi.mocked(clearConfirmedCase).mockImplementationOnce(async () => ({ ok: true }) as never)
+    const view = render(<ActiveNoticesClient rows={[returnedRow(1)]} exportPath="/x" canEdit />)
+    fireEvent.click(table().getByText('Clear: guard was on leave'))
+    const dlg = screen.getByRole('dialog')
+    const [start, end] = Array.from(dlg.querySelectorAll('input[type="date"]'))
+    fireEvent.change(start, { target: { value: '2026-10-01' } })
+    fireEvent.change(end, { target: { value: '2026-10-05' } })
+    fireEvent.change(within(dlg).getByRole('textbox'), { target: { value: 'Approved sick leave' } })
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Clear case' }))
+    await waitFor(() => expect(safeRefresh).toHaveBeenCalledTimes(1))
+    await settle()
+    expect(table().getByRole('button', { name: 'Queue re-mail for Guard 01' })).toBeDisabled()
+    view.rerender(<ActiveNoticesClient rows={[returnedRow(1)]} exportPath="/x" canEdit />) // the refreshed rows land
     await waitFor(() => expect(table().getByRole('button', { name: 'Queue re-mail for Guard 01' })).toBeEnabled())
   })
 

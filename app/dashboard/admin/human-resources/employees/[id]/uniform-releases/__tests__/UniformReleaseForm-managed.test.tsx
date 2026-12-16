@@ -5,8 +5,9 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 const createRelease = vi.fn()
 vi.mock('../actions', () => ({ createUniformRelease: (...a: unknown[]) => createRelease(...a) }))
 const fetchList = vi.fn()
+const addValue = vi.fn()
 vi.mock('@/lib/option-lists/actions', () => ({
-  addOptionListValue: vi.fn(),
+  addOptionListValue: (...a: unknown[]) => addValue(...a),
   renameOptionListValue: vi.fn(),
   deleteOptionListValue: vi.fn(),
   undoOptionListChange: vi.fn(),
@@ -105,6 +106,27 @@ describe('UniformReleaseForm successful save', () => {
     expect((createRelease.mock.calls[0][0] as FormData).get('item_name')).toBe('Polo shirt')
     expect((container.querySelector('input[name="item_name"]') as HTMLInputElement).value).toBe('')
     expect(screen.getByRole('button', { name: 'Item name' }).textContent).not.toContain('Polo shirt')
+  })
+
+  // Failure caught (PR #259 R1-B1): remounting the picker to clear it threw away its own list edits, so an item added
+  // during this visit vanished from the next entry's list.
+  it('keeps an item added during this visit in the list after the save clears the pick', async () => {
+    fetchList.mockResolvedValue({ ok: true, options: [{ id: '1', label: 'Polo shirt', count: 5 }], perms: { canAdd: true, canManage: false } })
+    addValue.mockResolvedValue({ ok: true, option: { id: 'n1', label: 'Raincoat', count: 0 }, created: true, viaAlias: false })
+    createRelease.mockResolvedValue({ ok: true })
+    const { container } = render(<UniformReleaseForm employeeId="emp-1" />)
+    await waitFor(() => expect(fetchList).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Item name' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search Item name' }), { target: { value: 'Raincoat' } })
+    fireEvent.click(screen.getByRole('option', { name: /^Add “Raincoat”/ }))
+    await waitFor(() => expect((container.querySelector('input[name="item_name"]') as HTMLInputElement).value).toBe('Raincoat'))
+    // Save stays disabled until the add has settled, as it is for a real user.
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement)
+    expect(await screen.findByText('Saved.')).toBeTruthy()
+    expect((container.querySelector('input[name="item_name"]') as HTMLInputElement).value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Item name' }))
+    expect(await screen.findByRole('option', { name: /Raincoat/ })).toBeTruthy()
   })
 })
 

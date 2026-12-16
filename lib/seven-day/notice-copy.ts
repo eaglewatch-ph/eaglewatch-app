@@ -29,6 +29,17 @@ function whenText(p: Payload): string {
   return b && b !== a ? ` (${a} to ${b})` : ` (${a})`
 }
 
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+/** "January 2027" from a YYYY-MM-DD month key (the work month a repeat flag is about, never the month the notice is read in); null when it is not one. */
+function monthText(v: unknown): string | null {
+  if (typeof v !== 'string' || !ISO_DATE.test(v)) return null
+  const name = MONTH_NAMES[Number(v.slice(5, 7)) - 1]
+  return name ? `${name} ${v.slice(0, 4)}` : null
+}
+
+/** What a decided or waiting status is called in a notice; anything else reads as "decided". */
+const STATUS_WORDS: Record<string, string> = { approved: 'approved', rejected: 'rejected' }
+
 function daysText(p: Payload): string {
   const n = num(p.day_count)
   return n === 1 ? '1 day' : `${n || 'Some'} days`
@@ -60,7 +71,7 @@ export function sevenDayNoticeCopy(kind: string, payload: Payload | null): { tit
     case 'overdue':
       return { title: 'Still waiting for a 7th-day duty reason', body: `${guard}${at}${whenText(p)} has waited over 48 hours for a reason. Please send it.` }
     case 'voided':
-      return { title: 'A decided 7th-day duty day no longer counts', body: `${guard}${at}${whenText(p)} was ${str(p.was) ?? 'decided'}, but a record correction means it is no longer a 7th-day duty.` }
+      return { title: 'A decided 7th-day duty day no longer counts', body: `${guard}${at}${whenText(p)} was ${STATUS_WORDS[str(p.was) ?? ''] ?? 'decided'}, but a record correction means it is no longer a 7th-day duty.` }
     case 'submitted':
       return { title: '7th-day duty reason waiting for approval', body: `${guard}${at}: ${daysText(p)}${whenText(p)} waiting for an approver.` }
     case 'resubmitted':
@@ -69,8 +80,16 @@ export function sevenDayNoticeCopy(kind: string, payload: Payload | null): { tit
       return { title: 'Advance 7th-day duty request waiting', body: `${guard}${at}: a request for the coming 7th duty day${whenText(p)} is waiting for an approver.` }
     case 'advance_resubmitted':
       return { title: 'Advance 7th-day duty request resubmitted', body: `${guard}${at}: the corrected request${whenText(p)} is waiting for an approver again.` }
-    case 'advance_applied':
-      return { title: 'Advance request applied to a duty day', body: `${guard}${at}${whenText(p)}: the advance request was matched to the 7th duty day and its decision now applies.` }
+    case 'advance_applied': {
+      const matched = `${guard}${at}${whenText(p)}: the advance request was matched to the 7th duty day`
+      const status = str(p.applied_status)
+      const rest = status === 'approved' ? ' and its approval now applies.'
+        : status === 'rejected' ? ' and its rejection now applies.'
+        : status === 'for_approval' ? ' and is still waiting for an approver.'
+        : status === 'returned' ? ' and is still returned for correction.'
+        : '.'
+      return { title: 'Advance request applied to a duty day', body: `${matched}${rest}` }
+    }
     case 'approved':
       return { title: '7th-day duty reason approved', body: `${guard}${at}: ${daysText(p)}${whenText(p)} approved.` }
     case 'returned':
@@ -79,8 +98,10 @@ export function sevenDayNoticeCopy(kind: string, payload: Payload | null): { tit
       return { title: '7th-day duty reason rejected', body: `${guard}${at}: ${daysText(p)}${whenText(p)} rejected. The days are marked for discipline.` }
     case 'reopened':
       return { title: '7th-day duty decision reopened', body: `${guard}${at}: ${daysText(p)}${whenText(p)} reopened and waiting for a new decision.` }
-    case 'repeat':
-      return { title: 'Third 7th-day duty streak this month', body: `${guard} reached a third separate 7th-day duty streak this month. Flagged for discipline review.` }
+    case 'repeat': {
+      const month = monthText(p.event_month)
+      return { title: `Third 7th-day duty streak in ${month ?? 'one month'}`, body: `${guard} reached a third separate 7th-day duty streak in ${month ?? 'one month'}. Flagged for discipline review.` }
+    }
     default:
       return { title: '7th-day duty update', body: 'There is an update on a 7th-day duty case.' }
   }

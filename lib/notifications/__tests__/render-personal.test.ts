@@ -298,6 +298,22 @@ describe('personalNotifHref / renderPersonalNotif — seven_day.* notices', () =
       .toBe(`/dashboard/reports/securityassistant/mcdonalds/seven-day-duty?detachment=${DET}`)
     expect(personalNotifHref('seven_day.repeat', { guard_id: GUARD }, null, null, true)).toBe(`/dashboard/employees/${GUARD}/deviations`)
   })
+  // failure caught: a discipline flag naming the month the notice is read in (a month-end streak read after the 1st, or a late correction) instead of the month of the streaks
+  it('the repeat flag names the month of the streaks, and an advance application says what state the request is in', () => {
+    const repeat = renderPersonalNotif('seven_day.repeat', { guard_name: 'Sample, Guard', event_month: '2027-11-01' }, NO_JOINS)
+    expect(repeat.title).toContain('November 2027')
+    expect(repeat.body).toContain('November 2027')
+    expect(repeat.body).not.toContain('this month')
+    const applied = (status: string) => renderPersonalNotif('seven_day.advance_applied', { guard_name: 'Sample, Guard', applied_status: status }, NO_JOINS).body
+    expect(applied('for_approval')).toContain('waiting for an approver')
+    expect(applied('for_approval')).not.toContain('decision')
+    expect(applied('approved')).toContain('approval now applies')
+    expect(applied('rejected')).toContain('rejection now applies')
+  })
+  it('a voided notice words the decided state, never a raw status key', () => {
+    expect(renderPersonalNotif('seven_day.voided', { guard_name: 'Sample, Guard', was: 'rejected' }, NO_JOINS).body).toContain('was rejected')
+    expect(renderPersonalNotif('seven_day.voided', { guard_name: 'Sample, Guard', was: 'pending_sa' }, NO_JOINS).body).toContain('was decided')
+  })
   // failure caught: a stored id or client put into the URL unchecked
   it('a malformed id or client never reaches the URL', () => {
     expect(personalNotifHref('seven_day.approved', { client_kind: 'mcdonalds', duty_id: '../x' }, null, null, false)).toBe('/dashboard/reports/securityassistant/mcdonalds/seven-day-duty')

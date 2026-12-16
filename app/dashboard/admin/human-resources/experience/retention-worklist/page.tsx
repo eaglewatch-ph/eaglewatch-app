@@ -11,6 +11,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { Button } from '@/components/ui/button'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { ExperienceReadError } from '@/lib/experience/read-error'
@@ -54,7 +55,8 @@ export default async function RetentionWorklistPage({
   })
   // The back link keeps its target (the page that seeds this list), only its look changes.
   const backLink = (
-    <Button asChild variant="outline">
+    <Button asChild variant="outline" className={TAP_MD}>
+      {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
       <Link href={`${EXPERIENCE_PATH}/awol-90d`}>Back to the 90-day deep-dive</Link>
     </Button>
   )

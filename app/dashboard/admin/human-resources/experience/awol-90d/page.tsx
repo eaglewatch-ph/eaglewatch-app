@@ -80,7 +80,8 @@ export default async function Awol90Page() {
     throw e
   })
   const backLink = (
-    <Button asChild variant="outline">
+    <Button asChild variant="outline" className={TAP_MD}>
+      {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
       <Link href={EXPERIENCE_PATH}>Back to Experience</Link>
     </Button>
   )

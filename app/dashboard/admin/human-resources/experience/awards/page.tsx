@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { Button } from '@/components/ui/button'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { ExperienceReadError } from '@/lib/experience/read-error'
@@ -25,7 +26,8 @@ export default async function AwardsWorklistPage() {
     throw e
   })
   const backLink = (
-    <Button asChild variant="outline">
+    <Button asChild variant="outline" className={TAP_MD}>
+      {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
       <Link href="/dashboard/admin/human-resources/experience">Back to Experience</Link>
     </Button>
   )

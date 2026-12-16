@@ -87,11 +87,11 @@ export function extrasForPath(pathname: string, todayIso: string): ExtraSpec[] {
 }
 
 /**
- * Tabs whose page does NOT read `q` (Report, Import). They must neither receive a carried
+ * Tabs whose page does NOT read `q` (Report, Import, Held). They must neither receive a carried
  * search nor show a Search chip: a chip for a filter the page ignores claims a filter
  * that is not applied (#2608).
  */
-const PATHS_IGNORING_Q = [`${GUARD_MOVEMENT_BASE}/deployment-report`, `${GUARD_MOVEMENT_BASE}/import`]
+const PATHS_IGNORING_Q = [`${GUARD_MOVEMENT_BASE}/deployment-report`, `${GUARD_MOVEMENT_BASE}/import`, `${GUARD_MOVEMENT_BASE}/held`]
 
 /** True when the page at `pathname` reads the shared name/code search (`q`). */
 export function pathReadsSearch(pathname: string): boolean {

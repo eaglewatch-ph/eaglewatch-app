@@ -217,6 +217,18 @@ describe('useBulkUndoRunner: guard_moved rows (#1752)', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
+  // Failure caught (#213): a held (provenance_unverified) skip showed the generic "undo them one at a time" advice, which the single undo refuses too.
+  it('a held skip names the hold and shows no one-at-a-time advice', async () => {
+    undo.mockResolvedValue({ ok: true, undone: 0, keptMovedOn: 2, keptReasons: { provenance_unverified: 2 } })
+    render(<Harness successText="Reassignment undone" />)
+    fireEvent.click(screen.getByText('go'))
+    await waitFor(() => expect(m.toast.warning).toHaveBeenCalledTimes(1))
+    const text = m.toast.warning.mock.calls[0][0] as string
+    expect(text).toContain('held for a super-admin check')
+    expect(text).not.toContain('one at a time')
+    expect(m.toast.success).not.toHaveBeenCalled()
+  })
+
   it('mixed: the undone count leads, the warning follows, no success toast', async () => {
     undo.mockResolvedValue({ ok: true, undone: 3, keptMovedOn: 1 })
     render(<Harness successText="Reassignment undone" />)

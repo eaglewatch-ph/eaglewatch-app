@@ -96,7 +96,7 @@ export function useBulkUndoRunner({ breadcrumbKey, undo, undoWithoutStore, succe
   /** #1752: guards who moved on since the movement, or whose record was edited, are never undone in bulk: say so (no action: one at a time). */
   function offerMovedOn(u: BulkUndoOutcome): boolean {
     if (!u.keptMovedOn || u.keptMovedOn === 0) return false
-    toast.warning(undoMovedOnMessage(u.undone ?? 0, u.keptMovedOn), { duration: 20000 })
+    toast.warning(undoMovedOnMessage(u.undone ?? 0, u.keptMovedOn, u.keptReasons), { duration: 20000 })
     return true
   }
 

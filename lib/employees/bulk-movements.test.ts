@@ -274,6 +274,33 @@ describe('summarizeUndoRows: guard_moved rows (#1752)', () => {
   })
 })
 
+// #213: a held / unprovable skip was folded into the generic "moved on ... undo them one at a time" advice, though the single undo refuses it too.
+describe('undoMovedOnMessage: per-reason skips (#213)', () => {
+  it('summarizeUndoRows counts the non-guard_moved reasons separately and keeps them in keptMovedOn', () => {
+    const rows = [
+      { o_movement_id: 'm1', o_undone: false, o_skip_reason: 'provenance_unverified', o_unassigned: false, o_closed_store_id: null },
+      { o_movement_id: 'm2', o_undone: false, o_skip_reason: 'provenance_unverified', o_unassigned: false, o_closed_store_id: null },
+      { o_movement_id: 'm3', o_undone: false, o_skip_reason: 'guard_moved', o_unassigned: false, o_closed_store_id: null },
+    ] as Parameters<typeof summarizeUndoRows>[0]
+    const s = summarizeUndoRows(rows, ['m1', 'm2', 'm3'], [null, null, null])
+    expect(s.keptMovedOn).toEqual(['m1', 'm2', 'm3'])
+    expect(s.keptReasons).toEqual({ provenance_unverified: 2 })
+  })
+  it('a held skip says it is held and where to clear it, with no "undo them one at a time" advice', () => {
+    const text = undoMovedOnMessage(0, 2, { provenance_unverified: 2 })
+    expect(text).toContain('held for a super-admin check')
+    expect(text).toContain('Held movements')
+    expect(text).not.toContain('one at a time')
+  })
+  it('a mixed batch keeps the generic advice only for the guard_moved share', () => {
+    const text = undoMovedOnMessage(3, 3, { provenance_unverified: 1, prior_store_missing: 1 })
+    expect(text.startsWith('3 undone. ')).toBe(true)
+    expect(text).toContain('1 not undone: the guard has moved on or the movement was edited since — undo them one at a time')
+    expect(text).toContain('held for a super-admin check')
+    expect(text).toContain('can no longer be confirmed')
+  })
+})
+
 describe('summarizeUndoRows: licence_blocked rows (rev 5, F2)', () => {
   it('lists a licence_blocked row separately, pairs its episode and counts only o_undone rows as undone [a skipped row reported as undone]', () => {
     const rows = [

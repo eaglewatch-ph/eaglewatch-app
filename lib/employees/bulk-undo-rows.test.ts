@@ -68,6 +68,13 @@ describe('runBulkUndoRows', () => {
     }))
   })
 
+  // Failure caught (#213): a held row was reported only as keptMovedOn, so the toast gave advice the single undo refuses too.
+  it('held / unprovable rows: keptReasons carries their per-reason counts next to the keptMovedOn total', async () => {
+    const c = client({ data: [row('m1', { o_undone: false, o_skip_reason: 'provenance_unverified' }), row('m2', { o_undone: false, o_skip_reason: 'guard_moved' }), row('m3', { o_undone: false, o_skip_reason: 'provenance_unverified' })] })
+    const r = await runBulkUndoRows({ supabase: c, token: TOKEN, unassignIfStoreClosed: false, logSource: 't' })
+    expect(r).toEqual({ ok: true, undone: 0, keptMovedOn: 3, keptReasons: { provenance_unverified: 2 } })
+  })
+
   it('a clean undo has no keptClosed and no unassigned key', async () => {
     const r = await runBulkUndoRows({ supabase: client({ data: [row('m1')] }), token: { movementIds: ['m1'], episodeIds: [null] }, unassignIfStoreClosed: false, logSource: 't' })
     expect(r).toEqual({ ok: true, undone: 1 })

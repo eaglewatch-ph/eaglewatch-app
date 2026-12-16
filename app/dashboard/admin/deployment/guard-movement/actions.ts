@@ -9,6 +9,7 @@ import { fileMovementViaRpc, type FileMovementRpcClient } from '@/lib/movements/
 import { buildAoQuickFileRow } from '@/lib/movements/ao-quick-file-row'
 import { EXIT_SUB_REASON_MOVEMENT_TYPES } from '@/lib/movements/labels'
 import { submitMovement } from '@/lib/movements/submit'
+import { HELD_CLEAR_HINT } from '@/lib/movements/commit-messages'
 import { LICENCE_UNDO_REFUSED_MESSAGE, normalizeLicenceReason, precheckLicencePosting, type LicenceBlocked, type LicenceBlockedState } from '@/lib/movements/licence-gate'
 import {
   AUTO_FILED_RESIGNATION_ACTOR_REFUSAL,
@@ -1436,7 +1437,7 @@ export async function deleteMovementReport(
     case 'not_found':
       return { ok: false, error: 'That movement report was already deleted or you no longer have access to it. Refresh the page.' }
     case 'provenance_unverified':
-      return { ok: false, error: 'This movement report is held for a super-admin check and cannot be deleted yet.' }
+      return { ok: false, error: `This movement report is held for a super-admin check and cannot be deleted yet. ${HELD_CLEAR_HINT}` }
     case 'referenced':
       return { ok: false, error: 'This movement report is still referenced by another record, so it cannot be deleted.' }
     default:

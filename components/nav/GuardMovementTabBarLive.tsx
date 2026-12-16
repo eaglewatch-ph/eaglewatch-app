@@ -37,6 +37,7 @@ export default async function GuardMovementTabBarLive({
       <GuardMovementTabBar
         counts={{ pendingMovements: nav.pendingMovements, outGuardsNeedAction: outGuards }}
         showImport={canEditSection(access, 'deployment')}
+        showHeld={access?.isSuperAdmin === true}
       />
       {/* Active-filter chips (detachment + search) carried across tabs. */}
       <GuardMovementFilterChips today={today} />

@@ -349,7 +349,7 @@ describe('deleteMovementReport maps the gm_delete_movement statuses to fixed sen
   })
 
   it.each([
-    ['provenance_unverified', 'This movement report is held for a super-admin check and cannot be deleted yet.'],
+    ['provenance_unverified', 'This movement report is held for a super-admin check and cannot be deleted yet. A super admin can clear it under Guard Movement → Held movements.'],
     ['referenced', 'This movement report is still referenced by another record, so it cannot be deleted.'],
     ['not_found', 'That movement report was already deleted or you no longer have access to it. Refresh the page.'],
   ])('%s: its own fixed sentence, no audit, no revalidate', async (status, error) => {

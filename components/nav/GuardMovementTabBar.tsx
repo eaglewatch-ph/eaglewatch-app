@@ -16,19 +16,23 @@ const TABS = [
   { label: 'Import',     path: `${BASE}/import` },
   { label: 'Borrowed',   path: `${BASE}/borrowed` },
   { label: 'Report',     path: `${BASE}/deployment-report` },
+  { label: 'Held movements', path: `${BASE}/held` },
 ]
 
 export default function GuardMovementTabBar({
   counts,
   showImport = false,
+  showHeld = false,
 }: {
   counts?: { pendingMovements?: number | null; outGuardsNeedAction?: number | null }
   /** Import is a write-only surface — its page bounces a viewer who can't edit
    *  the deployment section, so the tab is hidden for them rather than leading
    *  to a redirect. Defaults to false so a missing prop fails closed. */
   showImport?: boolean
+  /** Held movements is for super admins only (its page sends everyone else back to the queue), so the tab is hidden unless the server says so. Fails closed. */
+  showHeld?: boolean
 } = {}) {
-  const tabs = showImport ? TABS : TABS.filter((t) => t.path !== `${BASE}/import`)
+  const tabs = TABS.filter((t) => (t.path !== `${BASE}/import` || showImport) && (t.path !== `${BASE}/held` || showHeld))
   const pathname = usePathname()
   const params = useSearchParams()
   // Carry the shared filters (detachment + name/code search) across tabs so a
@@ -53,6 +57,7 @@ export default function GuardMovementTabBar({
     if (path === `${BASE}/import`) return pathname.startsWith(`${BASE}/import`)
     if (path === `${BASE}/deployment-report`) return pathname.startsWith(`${BASE}/deployment-report`)
     if (path === `${BASE}/borrowed`) return pathname.startsWith(`${BASE}/borrowed`)
+    if (path === `${BASE}/held`) return pathname.startsWith(`${BASE}/held`)
     return pathname.startsWith(BASE)
       && !pathname.startsWith(`${BASE}/tracker`)
       && !pathname.startsWith(`${BASE}/new-guards`)
@@ -61,6 +66,7 @@ export default function GuardMovementTabBar({
       && !pathname.startsWith(`${BASE}/import`)
       && !pathname.startsWith(`${BASE}/deployment-report`)
       && !pathname.startsWith(`${BASE}/borrowed`)
+      && !pathname.startsWith(`${BASE}/held`)
   }
 
   return (

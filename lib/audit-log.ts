@@ -70,6 +70,8 @@ export const AUDIT_ACTIONS = {
     store_closed_unassigned: 'guard_movement.store_closed_unassigned',
     /** A Deployment editor posted (or completed the reversal of) a person whose security licence is expired / missing, with a reason. */
     licence_override: 'guard_movement.licence_override',
+    /** A super admin cleared a held (untrusted) movement from the Held movements screen, with a note. */
+    held_clear: 'guard_movement.held_clear',
   },
   payroll: {
     period: { open: 'payroll.period.open', close: 'payroll.period.close' },

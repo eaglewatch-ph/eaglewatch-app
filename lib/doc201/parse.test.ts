@@ -213,6 +213,21 @@ describe('APE + Chest PA columns', () => {
     expect(res.ignoredDateColumns).toEqual(['License Training Certificates Expiry'])
   })
 
+  // Failure caught (deny): another training expiry column (here first aid) was imported as the licence training certificate, overwriting its
+  // expiry or confirming a renewal, with no unread-column notice.
+  it('does not read another training expiry column as the licence training certificate', () => {
+    const headers = [...HEADERS_24, 'First Aid Training Expiration']
+    const row = [
+      'On Duty', '110', 'Zuvogu, Tilera G.', 'Guard', 'UP-Ayala', 'Quezon City', 'Metro Manila', '5',
+      47010, 'OK', 46243, 'OK', 46180, 'Expired', 44583, 'Expired', 44397, 'Expired', 45254, 'Expired',
+      46302, 'Almost Expiring', 46119, 'Expired', 46500,
+    ]
+    const res = parseDoc201Workbook(bufFromRows([headers, row]))
+    expect(res.rows[0].expiries.training_sbr).toBeNull()
+    expect(res.absentOptionalColumns).toEqual(['training_sbr'])
+    expect(res.ignoredDateColumns).toEqual(['First Aid Training Expiration'])
+  })
+
   it('lists no ignored columns for a current export', () => {
     const row = [
       'On Duty', '110', 'Zuvogu, Tilera G.', 'Guard', 'UP-Ayala', 'Quezon City', 'Metro Manila', '5',

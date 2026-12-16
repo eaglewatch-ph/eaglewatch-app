@@ -2,7 +2,7 @@
 'use client'
 import { useRouter, useSearchParams, usePathname } from 'next/navigation'
 import { useTransition } from 'react'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import SearchableSelect from '@/components/SearchableSelect'
 import { cn } from '@/lib/utils'
 // `TAP_LG`, not `TAP_MD`: this page's layout switches at `lg` — the KPI strips
@@ -77,7 +77,7 @@ export function ExperienceFilterBar({
     // smaller, and Apply sat off-screen entirely. `min-w-0` on each group is
     // what lets the flex row actually shrink from `sm` up.
     <div className={cn(
-      'flex flex-col gap-3 rounded-lg border bg-white p-3 sm:flex-row sm:flex-wrap sm:items-end',
+      'flex flex-col gap-3 rounded-lg border border-border bg-card p-3 sm:flex-row sm:flex-wrap sm:items-end',
       isPending && 'opacity-60',
     )}>
       {/* Unit filter — mode-dependent: client select in client-grouping mode,
@@ -85,7 +85,7 @@ export function ExperienceFilterBar({
           SearchableSelect: 600+ options need type-ahead, not a scroll */}
       {currentGroup === 'client' ? (
         <div className="min-w-0 space-y-1">
-          <label className="text-xs font-medium text-gray-500">Client</label>
+          <label className="text-xs font-medium text-muted-foreground">Client</label>
           <SearchableSelect
             value={currentClient ?? '__all__'}
             onChange={setClient}
@@ -99,7 +99,7 @@ export function ExperienceFilterBar({
         </div>
       ) : (
         <div className="min-w-0 space-y-1">
-          <label className="text-xs font-medium text-gray-500">Detachment</label>
+          <label className="text-xs font-medium text-muted-foreground">Detachment</label>
           <SearchableSelect
             value={currentDetachment ?? '__all__'}
             onChange={setDetachment}
@@ -117,49 +117,41 @@ export function ExperienceFilterBar({
           instead of leaving a ragged edge; `basis-0` keeps the two halves
           equal even though their labels differ in length. */}
       <div className="min-w-0 space-y-1">
-        <label className="text-xs font-medium text-gray-500">Scope</label>
-        <div className="flex rounded-md border overflow-hidden">
-          <button type="button" onClick={() => setScope('ew')} aria-pressed={currentScope === 'ew'}
-            className={cn(
-              'flex-1 basis-0 px-3 py-1.5 text-sm sm:flex-none sm:basis-auto', TAP_LG,
-              currentScope === 'ew' ? 'bg-gray-900 text-white' : 'bg-white',
-            )}>
+        <label className="text-xs font-medium text-muted-foreground">Scope</label>
+        <div className="flex gap-1">
+          <Button type="button" size="sm" variant={currentScope === 'ew' ? 'default' : 'outline'}
+            aria-pressed={currentScope === 'ew'} onClick={() => setScope('ew')}
+            className={cn('flex-1 basis-0 sm:flex-none sm:basis-auto', TAP_LG)}>
             Within Eagle Watch
-          </button>
-          <button type="button" onClick={() => setScope('all')} aria-pressed={currentScope === 'all'}
-            className={cn(
-              'flex-1 basis-0 border-l px-3 py-1.5 text-sm sm:flex-none sm:basis-auto', TAP_LG,
-              currentScope === 'all' ? 'bg-gray-900 text-white' : 'bg-white',
-            )}>
+          </Button>
+          <Button type="button" size="sm" variant={currentScope === 'all' ? 'default' : 'outline'}
+            aria-pressed={currentScope === 'all'} onClick={() => setScope('all')}
+            className={cn('flex-1 basis-0 sm:flex-none sm:basis-auto', TAP_LG)}>
             Include outside
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Leaderboard grouping */}
       <div className="min-w-0 space-y-1">
-        <label className="text-xs font-medium text-gray-500">Leaderboards by</label>
-        <div className="flex rounded-md border overflow-hidden">
-          <button type="button" onClick={() => setGroup('det')} aria-pressed={currentGroup === 'det'}
-            className={cn(
-              'flex-1 basis-0 px-3 py-1.5 text-sm sm:flex-none sm:basis-auto', TAP_LG,
-              currentGroup === 'det' ? 'bg-gray-900 text-white' : 'bg-white',
-            )}>
+        <label className="text-xs font-medium text-muted-foreground">Leaderboards by</label>
+        <div className="flex gap-1">
+          <Button type="button" size="sm" variant={currentGroup === 'det' ? 'default' : 'outline'}
+            aria-pressed={currentGroup === 'det'} onClick={() => setGroup('det')}
+            className={cn('flex-1 basis-0 sm:flex-none sm:basis-auto', TAP_LG)}>
             Detachment
-          </button>
-          <button type="button" onClick={() => setGroup('client')} aria-pressed={currentGroup === 'client'}
-            className={cn(
-              'flex-1 basis-0 border-l px-3 py-1.5 text-sm sm:flex-none sm:basis-auto', TAP_LG,
-              currentGroup === 'client' ? 'bg-gray-900 text-white' : 'bg-white',
-            )}>
+          </Button>
+          <Button type="button" size="sm" variant={currentGroup === 'client' ? 'default' : 'outline'}
+            aria-pressed={currentGroup === 'client'} onClick={() => setGroup('client')}
+            className={cn('flex-1 basis-0 sm:flex-none sm:basis-auto', TAP_LG)}>
             Client
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Period presets */}
       <div className="min-w-0 space-y-1">
-        <label className="text-xs font-medium text-gray-500">Period</label>
+        <label className="text-xs font-medium text-muted-foreground">Period</label>
         <div className="flex gap-1">
           {PRESETS.map(p => (
             <Button key={p.key} type="button" size="sm"
@@ -178,15 +170,15 @@ export function ExperienceFilterBar({
           half a phone screen, and without it the row refuses to shrink and
           carries Apply off the edge of the viewport. */}
       <div className="min-w-0 space-y-1">
-        <label className="text-xs font-medium text-gray-500">Custom range</label>
+        <label className="text-xs font-medium text-muted-foreground">Custom range</label>
         <div className="flex items-center gap-1">
           <input type="date" defaultValue={currentFrom ?? ''} id="exp-from"
             className={cn('min-w-0 flex-1 rounded border px-2 py-1 text-base sm:flex-none md:text-sm', TAP_LG,
-              currentPreset === 'custom' && 'border-indigo-400 ring-1 ring-indigo-400')} />
-          <span className="shrink-0 text-gray-400">→</span>
+              currentPreset === 'custom' && 'border-ring ring-1 ring-ring')} />
+          <span className="shrink-0 text-muted-foreground">→</span>
           <input type="date" defaultValue={currentTo ?? ''} id="exp-to"
             className={cn('min-w-0 flex-1 rounded border px-2 py-1 text-base sm:flex-none md:text-sm', TAP_LG,
-              currentPreset === 'custom' && 'border-indigo-400 ring-1 ring-indigo-400')} />
+              currentPreset === 'custom' && 'border-ring ring-1 ring-ring')} />
           <Button type="button" size="sm" variant="outline"
             className={cn('shrink-0', TAP_LG)}
             onClick={() => {
@@ -203,15 +195,12 @@ export function ExperienceFilterBar({
           layout `ml-auto` would shove the PDF button to the right edge under
           a left-aligned label. */}
       <div className="min-w-0 space-y-1 sm:ml-auto">
-        <label className="text-xs font-medium text-gray-500">Export</label>
+        <label className="text-xs font-medium text-muted-foreground">Export</label>
         <div className="flex gap-1">
           <a
             href={`/dashboard/admin/human-resources/experience/export-pdf?${params?.toString() ?? ''}`}
             target="_blank" rel="noopener"
-            className={cn(
-              'inline-flex items-center justify-center gap-1 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50',
-              'w-full sm:w-auto', TAP_LG,
-            )}
+            className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'w-full sm:w-auto', TAP_LG)}
           >
             PDF
           </a>

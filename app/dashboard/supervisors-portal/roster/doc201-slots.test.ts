@@ -25,7 +25,7 @@ describe('buildDoc201Slots', () => {
   it('reports the types with no record at all as missing', () => {
     const out = buildDoc201Slots([rec('g1', 'nbi_clearance', '2027-01-01')], TODAY)
     expect(out.get('g1')!.missing.sort()).toEqual(
-      ['barangay_clearance', 'chest_xray', 'drug_test', 'medical_cert', 'neuro_psych', 'police_clearance'],
+      ['barangay_clearance', 'chest_xray', 'drug_test', 'medical_cert', 'neuro_psych', 'police_clearance', 'training_sbr'],
     )
   })
 
@@ -38,6 +38,7 @@ describe('buildDoc201Slots', () => {
       rec('g1', 'police_clearance', '2027-01-01'),
       rec('g1', 'medical_cert', '2027-01-01'),
       rec('g1', 'chest_xray', '2027-01-01'),
+      rec('g1', 'training_sbr', '2027-01-01'),
     ], TODAY)
     expect(out.get('g1')!.missing).toEqual([])
   })
@@ -96,7 +97,7 @@ describe('buildDoc201Slots', () => {
       expect(g.ok).toEqual([])
       expect(g.pending).toEqual(['nbi_clearance'])
       expect(g.missing.sort()).toEqual(
-        ['barangay_clearance', 'chest_xray', 'drug_test', 'medical_cert', 'neuro_psych', 'police_clearance'],
+        ['barangay_clearance', 'chest_xray', 'drug_test', 'medical_cert', 'neuro_psych', 'police_clearance', 'training_sbr'],
       )
     })
 

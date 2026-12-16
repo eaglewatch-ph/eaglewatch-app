@@ -11,7 +11,7 @@ describe('linkedKeys', () => {
   it('drops the licence from every view; a License-only pick links nothing', () => {
     expect(linkedKeys('lesc')).toEqual([])
     expect(linkedKeys('all')).not.toContain('lesc')
-    expect(linkedKeys('all')).toHaveLength(7)
+    expect(linkedKeys('all')).toHaveLength(8)
     expect(linkedKeys('clinic')).toEqual(['medical_cert', 'chest_xray'])
   })
 })

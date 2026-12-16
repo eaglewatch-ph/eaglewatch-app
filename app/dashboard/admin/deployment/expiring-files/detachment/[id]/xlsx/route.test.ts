@@ -59,7 +59,7 @@ describe('detachment chase Excel route', () => {
     expect(headerRow(ws)).toEqual([
       'Guard', 'Role', 'Guard code',
       'Neuro-Psych status', 'Neuro-Psych expiry', 'Drug Test status', 'Drug Test expiry', 'NBI status', 'NBI expiry', 'Barangay status', 'Barangay expiry',
-      'Police status', 'Police expiry', 'APE status', 'APE expiry', 'Chest PA status', 'Chest PA expiry', 'LESC status', 'LESC expiry',
+      'Police status', 'Police expiry', 'APE status', 'APE expiry', 'Chest PA status', 'Chest PA expiry', 'Training status', 'Training expiry', 'LESC status', 'LESC expiry',
       'Expired', 'Never filed', 'Expiring ≤30d',
     ])
     expect(ws.views[0]).toMatchObject({ state: 'frozen', xSplit: 3, ySplit: 7 })
@@ -77,7 +77,7 @@ describe('detachment chase Excel route', () => {
     expect(alpha.getCell(4).value).toBe('OK')                       // Neuro-Psych: in date -> green
     expect((alpha.getCell(4).fill as any).fgColor.argb).toBe('FFDCFCE7')
     // No Bring original column: the last cell is the Expiring count.
-    expect(alpha.cellCount).toBe(22)
+    expect(alpha.cellCount).toBe(24)
   })
 
   it('?types= drops the excluded document columns, and the guards left with nothing', async () => {

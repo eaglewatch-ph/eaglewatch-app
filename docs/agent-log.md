@@ -160,3 +160,4 @@ full record.
 - 2026-12-16 · #260 · Pipeline: a red claude-review bot check is reported as advisory; refresh the pipeline copy · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1471 runs (480 high)
 - 2026-12-16 · #269 · 7th-Day Duty path label; employment-history read errors say so instead of showing no history · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1460 runs (474 high)
 - 2026-12-16 · #271 · Old site differences: a city written into the old street is no changed city (#253) · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1451 runs (470 high)
+- 2026-12-16 · #270 · Experience pages: a read error says Couldn't load instead of showing zeros (EWDS H3) · risk medium · rounds 2 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1451 runs (470 high)

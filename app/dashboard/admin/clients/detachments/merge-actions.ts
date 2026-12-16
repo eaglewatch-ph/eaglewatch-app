@@ -19,6 +19,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Shown when the code is deployed a few minutes before the owner's merge applies the function. */
 const MERGE_NOT_READY_TEXT = 'Merging isn’t available yet — try again in a few minutes.'
 const MERGE_FAILED_TEXT = failedText('Merge')
+/** 57014: the API statement timeout stopped a long merge; the transaction rolled back, so nothing changed and a retry is safe. */
+const MERGE_TIMED_OUT_TEXT = 'The merge took too long and was stopped — nothing was changed. Try again in a quiet moment; if it keeps happening, ask for help.'
 /** A lost reply can follow a merge that committed: the dialog closes and refreshes instead of inviting a blind retry. */
 const MERGE_UNCERTAIN_TEXT = maybeDoneText('Merge', 'done')
 /** Names compare with runs of whitespace collapsed: the dialog shows the name as HTML, which collapses them. */
@@ -97,6 +99,10 @@ export async function mergeDetachment(input: { srcId: string; dstId: string; con
       if (!isDefiniteRefusal(error, status)) {
         console.error('[detachments] merge outcome unknown', { storeId: srcId, code: error.code })
         return { ok: false, error: MERGE_UNCERTAIN_TEXT, mayBeDone: true }
+      }
+      if (error.code === '57014') {
+        console.error('[detachments] merge timed out', { storeId: srcId, code: error.code })
+        return { ok: false, error: MERGE_TIMED_OUT_TEXT }
       }
       // merge_detachment raises its refusals in plain English with errcode P0001 (shown as is); anything else becomes the fixed text.
       if (error.code !== 'P0001') console.error('[detachments] merge failed', { storeId: srcId, code: error.code })

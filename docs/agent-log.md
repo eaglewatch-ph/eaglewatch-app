@@ -155,3 +155,4 @@ full record.
 - 2026-12-15 · #246 · Super Admins can merge a duplicate store from the Detachments list · risk high · rounds 4 · arbiter 4 (opus 3) · awaiting-owner-merge · Codex 7d: 1488 runs (492 high)
 - 2026-12-16 · #247 · 201 files: one database list of tracked documents, ready for the training certificate · risk high · rounds 4 · arbiter 4 (opus 2) · awaiting-owner-merge · Codex 7d: 1470 runs (486 high)
 - 2026-12-16 · #257 · Guard training home and records: a read error shows Couldn't load, Retake asks first (EWDS H2) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1470 runs (486 high)
+- 2026-12-16 · #259 · Uniform items: the item picker clears after a save, so the next item starts fresh · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1471 runs (486 high)

@@ -17,7 +17,7 @@ update public.profiles set roles = array['admin'], status = 'inactive' where id 
 set local session_replication_role = replica;
 insert into public.clients (id, name) values (pg_temp.u(901), 'pgTAP client');
 insert into public.detachments (id, name, area, city, client_id)
-select pg_temp.u(n), 'pgTAP as-merge site ' || n, 'NCR', 'Pgtap City', pg_temp.u(901) from generate_series(10, 14) n;
+select pg_temp.u(n), 'pgTAP as-merge site ' || n, 'NCR', 'Pgtap City', pg_temp.u(901) from generate_series(10, 19) n;
 set local session_replication_role = origin;
 
 -- catches (deny): any signed-in user (or the public) calling the wrapper straight from the browser and naming any actor
@@ -70,6 +70,46 @@ select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, 
 select lives_ok(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(13), pg_temp.u(14), pg_temp.u(1), 'pgTAP  as-merge' || chr(160) || 'site 13 '), 'allow: the exact stored name (repeated, non-breaking and trailing spaces) merges');
 reset role;
 select is((select count(*)::int from public.detachments where id = pg_temp.u(13)), 0, 'the old store is gone after the exact-name merge');
+
+-- catches: the wrapper losing its function-level statement_timeout (PostgREST hoists it into the transaction; without it a merge over 8s dies with 57014)
+select ok((select p.proconfig @> array['statement_timeout=45s'] and p.prosecdef from pg_proc p where p.oid = 'public.merge_detachment_as(uuid,uuid,uuid,text)'::regprocedure), 'merge_detachment_as carries statement_timeout=45s and stays SECURITY DEFINER');
+
+-- fixtures for the after-check: a guard u(201) at the kept site u(16); a document type for the late filing
+set local session_replication_role = replica;
+insert into public.employees (id, employee_type, full_name, guard_code, detachment_id) values (pg_temp.u(201), 'guard', 'pgTAP as-merge guard', 'PGT-MGA-201', pg_temp.u(16));
+set local session_replication_role = origin;
+
+-- catches (deny): a record that names the old store through a column with no foreign key (here a document filing written while the merge ran,
+-- simulated by an AFTER DELETE trigger on the store) surviving the merge and pointing at a deleted store. The wrapper must refuse and roll back.
+create function pg_temp.late_filing() returns trigger language plpgsql as $$
+begin
+  insert into public.employee_document_records (id, employee_id, document_type_id, filing_site_id) select pg_temp.u(701), pg_temp.u(201), t.id, old.id from public.document_types t limit 1;
+  return old;
+end $$;
+create trigger pgtap_late_filing after delete on public.detachments for each row when (old.id = '29250000-0000-4000-8000-000000000015') execute function pg_temp.late_filing();
+set local role service_role;
+select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(15), pg_temp.u(16), pg_temp.u(1), 'pgTAP as-merge site 15')),
+  'New records arrived at this store during the merge — nothing was changed. Run it again.', 'deny: a late filing naming the deleted store refuses the merge');
+select is(pg_temp.sqlstate_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(15), pg_temp.u(16), pg_temp.u(1), 'pgTAP as-merge site 15')), 'P0001', 'the late-arrival refusal is P0001');
+reset role;
+select is((select count(*)::int from public.detachments where id = pg_temp.u(15)), 1, 'the refused merge left the old store in place');
+select is((select count(*)::int from public.employee_document_records where filing_site_id = pg_temp.u(15)), 0, 'the refused merge left no filing pointing at the old store');
+select is((select count(*)::int from public.detachment_merges where src_id = pg_temp.u(15)), 0, 'the refused merge left no merge record');
+drop trigger pgtap_late_filing on public.detachments;
+
+-- catches (allow): the after-check refusing every merge of a guard moved between the two stores (the R1-B1 carve-out: a ledger row and a status change
+-- whose two stores are src and dst, status not 'borrowed', are left as written on purpose and still name the old id)
+set local session_replication_role = replica;
+insert into public.licence_applied_ops (employee_id, request_id, prior_status, prior_detachment_id, applied_status, applied_detachment_id, applied_txid, superseded_at)
+  values (pg_temp.u(201), pg_temp.u(0), 'on_duty', pg_temp.u(17), 'swap_day_off', pg_temp.u(18), 9, now());
+insert into public.licence_status_changes (employee_id, change_id, prior_status, prior_detachment_id, new_status, new_detachment_id, writer, source_kind, changed_txid, changed_on)
+  values (pg_temp.u(201), 777901, 'on_duty', pg_temp.u(17), 'swap_day_off', pg_temp.u(18), 'system', 'unnoted', 1, current_date);
+set local session_replication_role = origin;
+set local role service_role;
+select lives_ok(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(17), pg_temp.u(18), pg_temp.u(1), 'pgTAP as-merge site 17'), 'allow: a merge whose only survivors are the src-to-dst ledger carve-out rows goes through');
+reset role;
+select is((select count(*)::int from public.detachments where id = pg_temp.u(17)), 0, 'the old store is gone after the carve-out merge');
+select is((select prior_detachment_id::text || '/' || applied_detachment_id::text from public.licence_applied_ops where employee_id = pg_temp.u(201)), pg_temp.u(17)::text || '/' || pg_temp.u(18)::text, 'the carve-out ledger row was left as written');
 
 select * from finish();
 rollback;

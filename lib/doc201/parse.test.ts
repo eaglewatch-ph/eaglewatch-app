@@ -243,6 +243,30 @@ describe('APE + Chest PA columns', () => {
     expect(res.ignoredDateColumns).toEqual(['Driver License Training Expiration'])
   })
 
+  // Failure caught (deny): a "Previous License Training Certificates Expiration" column before the real one was the first hit, so an old
+  // date overwrote the certificate expiry. Only HR's own header is read; any variant is left unread and named.
+  it('reads only the exact certificate header; a variant of it is left unread and named', () => {
+    const row = [
+      'On Duty', '110', 'Zuvogu, Tilera G.', 'Guard', 'UP-Ayala', 'Quezon City', 'Metro Manila', '5',
+      47010, 'OK', 46243, 'OK', 46180, 'Expired', 44583, 'Expired', 44397, 'Expired', 45254, 'Expired',
+      46302, 'Almost Expiring', 46119, 'Expired',
+    ]
+    const both = parseDoc201Workbook(bufFromRows([
+      [...HEADERS_24, 'Previous License Training Certificates Expiration', 'License Training Certificates Expiration'],
+      [...row, 44000, 46500],
+    ]))
+    expect(both.rows[0].expiries.training_sbr).toBe('2027-04-23') // 46500
+    expect(both.absentOptionalColumns).not.toContain('training_sbr')
+    expect(both.ignoredDateColumns).toEqual(['Previous License Training Certificates Expiration'])
+    const alone = parseDoc201Workbook(bufFromRows([
+      [...HEADERS_24, 'Previous License Training Certificates Expiration'],
+      [...row, 44000],
+    ]))
+    expect(alone.rows[0].expiries.training_sbr).toBeNull()
+    expect(alone.absentOptionalColumns).toEqual(['training_sbr'])
+    expect(alone.ignoredDateColumns).toEqual(['Previous License Training Certificates Expiration'])
+  })
+
   it('lists no ignored columns for a current export', () => {
     const row = [
       'On Duty', '110', 'Zuvogu, Tilera G.', 'Guard', 'UP-Ayala', 'Quezon City', 'Metro Manila', '5',

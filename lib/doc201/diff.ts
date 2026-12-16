@@ -175,7 +175,10 @@ export function diffDoc201(input: Doc201DiffInput): Doc201DiffResult {
       const mapKey = `${employeeId}:${documentTypeId}`
       const hasRecord = currentByKey.has(mapKey)
       const existing = currentByKey.get(mapKey) ?? null // null = record exists w/o expiry
-      const incoming = row.expiries[key]
+      // `?? null`: a row stored in a preview staged before a key existed lacks it (undefined would pass the null skip below and write an
+      // empty record or blank a held date). Such a key is an absent column, not a blank cell.
+      const incoming = row.expiries[key] ?? null
+      const keyAbsent = absent.has(key) || !(key in row.expiries)
 
       // Counted before any of the write/skip branches below, so it reflects
       // what the FILE says about this type rather than what we chose to write.
@@ -184,7 +187,7 @@ export function diffDoc201(input: Doc201DiffInput): Doc201DiffResult {
       if (incoming === null) {
         // Export hiccup → leave the record alone. A column the file never carried
         // is not a hiccup: nothing to count.
-        if (hasRecord && !absent.has(key)) wentBlank++
+        if (hasRecord && !keyAbsent) wentBlank++
         continue
       }
       if (!hasRecord) {

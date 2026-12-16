@@ -441,6 +441,23 @@ describe('diffDoc201 — absent optional columns do not count as "went blank"', 
   })
 })
 
+describe('diffDoc201 — a preview staged before the ninth document', () => {
+  // Failure caught: a preview parsed before training_sbr existed has no such key in its stored row; committing it after the deploy read
+  // `undefined` as an incoming date, so a guard with no certificate got an empty record and one with a date had it blanked.
+  it('a stored row without the training_sbr key writes nothing for it and does not count it as gone blank', () => {
+    const legacy = (id: string) => {
+      const r = row(id, {})
+      delete (r.row.expiries as Partial<typeof r.row.expiries>).training_sbr
+      return r
+    }
+    const held = new Map<string, string | null>([['e1:t-training', '2027-06-01']])
+    const out = diffDoc201(base({ matched: [legacy('e1'), legacy('e2')], currentByKey: held }))
+    expect(out.recordWrites).toEqual([])
+    expect(out.stats.wentBlank).toBe(0)
+    expect(out.stats.perType.training_sbr).toEqual({ created: 0, updated: 0, expiredIncoming: 0 })
+  })
+})
+
 describe('diffDoc201 — dates moving earlier (warning only)', () => {
   it('lists a record whose incoming expiry is earlier, still writes, and counts it', () => {
     const out = diffDoc201(base({

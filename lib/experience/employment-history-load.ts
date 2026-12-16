@@ -10,7 +10,9 @@
 // guard surfaces render (never notes, never created_by).
 import 'server-only'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { readFailed } from '@/lib/sa-payroll/read-failed'
 import { buildEmploymentHistory, type EmploymentHistory } from './employment-history'
+import { EmploymentHistoryReadError } from './employment-history-read-error'
 
 type EpisodeRow = {
   guard_code: string | null
@@ -29,27 +31,41 @@ export async function loadEmploymentHistory(
 
   // Sibling employees rows for the same person (typo-pair case) — same
   // person_group merge the HR timeline does (lib/episodes/load.ts).
-  const { data: emp } = await sb
+  // A read error throws EmploymentHistoryReadError: an empty history would read as "no prior service".
+  const empRes = await sb
     .from('employees')
     .select('person_group_id')
     .eq('id', employeeId)
     .maybeSingle()
-  const pgid: string | null = emp?.person_group_id ?? null
+  if (readFailed(empRes)) {
+    console.error('[employment-history] person-group read error', empRes?.error)
+    throw new EmploymentHistoryReadError('employees')
+  }
+  const pgid: string | null = empRes?.data?.person_group_id ?? null
 
   let siblingIds = [employeeId]
   if (pgid) {
-    const { data: siblings } = await sb
+    const siblingsRes = await sb
       .from('employees')
       .select('id')
       .eq('person_group_id', pgid)
-    const ids = ((siblings ?? []) as { id: string }[]).map(r => r.id)
+    if (readFailed(siblingsRes)) {
+      console.error('[employment-history] sibling employees read error', siblingsRes?.error)
+      throw new EmploymentHistoryReadError('employees')
+    }
+    const ids = ((siblingsRes?.data ?? []) as { id: string }[]).map(r => r.id)
     if (ids.length > 0) siblingIds = ids
   }
 
-  const { data: episodes } = await sb
+  const episodesRes = await sb
     .from('employee_employment_episodes')
     .select('guard_code, start_date, end_date, exit_reason, source')
     .in('employee_id', siblingIds)   // 1–3 ids, never a wide filter
+  if (readFailed(episodesRes)) {
+    console.error('[employment-history] episodes read error', episodesRes?.error)
+    throw new EmploymentHistoryReadError('employee_employment_episodes')
+  }
+  const episodes = episodesRes?.data
 
   return buildEmploymentHistory(
     ((episodes ?? []) as EpisodeRow[]).map(r => ({

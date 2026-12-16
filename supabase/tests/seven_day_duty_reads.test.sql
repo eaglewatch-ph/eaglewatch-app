@@ -331,7 +331,7 @@ reset role;
 select is((select string_agg(substr(key, 11), ',' order by key collate "C") from public.notification_registry where key like 'seven_day.%'),
           'advance_applied,advance_resubmitted,advance_submitted,approved,created,overdue,rejected,reopened,repeat,restored,resubmitted,returned,site_changed,submitted,voided',
           'one registry row per notifiable event kind');
-select is((select count(*)::int from public.notification_registry where key like 'seven_day.%' and source = 'personal' and enabled = false and channels = '{in_app}'), 15, 'all 15 rows: personal, DISABLED, in-app only');
+select is((select count(*)::int from public.notification_registry where key like 'seven_day.%' and source = 'personal' and enabled = true and channels = '{in_app}'), 15, 'all 15 rows: personal, enabled by the delivery migration, in-app only');
 select is((select count(*)::int from public.notification_registry r, pg_constraint c
             where r.key like 'seven_day.%' and c.conrelid = 'public.seven_day_events'::regclass and c.contype = 'c' and pg_get_constraintdef(c.oid) like '%''' || substr(r.key, 11) || '''%'
               and pg_get_constraintdef(c.oid) like '%event = ANY%'), 15, 'every registry key is the name of a real seven_day_events.event');

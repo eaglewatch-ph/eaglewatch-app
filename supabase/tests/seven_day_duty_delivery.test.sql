@@ -126,7 +126,9 @@ delete from public.notifications where kind like 'seven_day.%';
 select pg_temp.mk('subm');
 select pg_temp.ev('submitted', 13, 4, null, 5);
 select pg_temp.run();
-select is(pg_temp.rec('seven_day.submitted', pg_temp.first_after('subm')), array[pg_temp.u(4)]::uuid[], 'submitted: only the other approver is told, not the submitter nor their second login');
+-- compared within this file's three admin logins only: any other approver already in the database (a seeded admin) is also told, rightly
+select is(array(select x from unnest(pg_temp.rec('seven_day.submitted', pg_temp.first_after('subm'))) x where x in (pg_temp.u(4), pg_temp.u(5), pg_temp.u(10)) order by x),
+  array[pg_temp.u(4)]::uuid[], 'submitted: only the other approver is told, not the submitter nor their second login');
 delete from public.notifications where kind like 'seven_day.%';
 
 -- ===== DISABLED: nothing sent, the cursor still moves =======================================================================================

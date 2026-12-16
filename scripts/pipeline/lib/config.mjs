@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseYaml } from './yaml.mjs';
-import { globToRegExp, matchAny } from './glob.mjs';
+import { globToRegExp, matchAny, matchGlob, normalizeGlob } from './glob.mjs';
 import { isDocPath } from './doc-paths.mjs';
 import { isUniversalHardStopPath } from './hardstops.mjs';
 import { showFile } from './git.mjs';
@@ -61,13 +61,17 @@ export const DEFAULTS = deepFreeze({
   // from zero", a path-filtered workflow). Only `pipeline ci-wait` reads them: a merge check is judged only when it reports (pending
   // waits, a failure fails, a draft-era skip is stale); one with no producer at all once the required set is final is not owed and
   // is listed as `notOwed`, never `missing`. They are NOT part of the protected set (requiredChecks).
+  // advisory_checks: check names the repo's own merge command deliberately ignores although they report (EagleWatch: "claude-review").
+  // Only `pipeline ci-wait` reads them, and only from the DEFAULT branch config, read through GitHub (a PR must not exempt its own red check): a current
+  // red one does not fail the wait and is not waited on; it is listed as `advisory` on `passed`. A name that is also in required_checks
+  // or merge_checks is a config error.
   // approvers: GitHub logins whose approval labels (human-approved, test-change-approved) count. Empty = the repo owner,
   // which only exists for user-owned repos: an org-owned repo MUST list its approvers. The same logins (or the owner) are the
   // authors whose review-complete comment counts for review_check.
   // review_check: the pipeline-guards workflow also posts a "Cross-model review" status (success only when the latest
   // review-complete comment's content hash is the PR head's), and preflight, `protect` and the gate require it. Off by
   // default: turn it on in the same change that applies branch protection with it, or every merge waits for a missing check.
-  ci: { required_checks: [], merge_checks: [], e2e_label: null, draft_while_iterating: false, guard_checks: true, review_check: false, approvers: [] },
+  ci: { required_checks: [], merge_checks: [], advisory_checks: [], e2e_label: null, draft_while_iterating: false, guard_checks: true, review_check: false, approvers: [] },
   // {sha} is required: the approved head is passed to the merge so a head that moved after review can never merge.
   // behind_base (read from the BASE branch's copy only, and only by `P merge --owner-go`): 'update' (default) = a PR that lacks commits of its base
   // must be updated and re-verified; 'disjoint' = it may merge as is when main's new commits touch none of the PR's files (and none of the
@@ -95,7 +99,7 @@ export const DEFAULTS = deepFreeze({
     ],
   },
   review: {
-    codex_model: 'gpt-6-astra',
+    codex_model: 'gpt-6.2-astra',
     // low|medium|high: round 1 by the PR's risk; followup: every later round. small_fix: the effort of a fix-check round whose reviewed range is at most
     // small_fix_lines changed lines, adds no new file and touches no sensitive path (also used for every non-protected round when the weekly Codex governor is soft).
     // The review command refuses an --effort that is not the configured one for the round.
@@ -108,6 +112,8 @@ export const DEFAULTS = deepFreeze({
     light_lane_max_lines: 50,
     // Who reviews after Codex when a PR is medium ONLY for its size (no hard-stop hit of any kind, no sensitive path): 'judge' (Sonnet) or 'fable'.
     size_only_medium_reviewer: 'judge',
+    // Who reviews the ordinary later rounds of a Fable-lane PR (a previous-round slice after a whole-PR Fable pass): 'opus' (the arbiter-opus agents) or 'fable' (off switch; round 1 is Fable either way).
+    later_rounds_reviewer: 'opus',
     // Paths whose every review round gets the Fable pass (triage + its own review), whatever the risk level.
     arbiter_always_paths: [],
     // EXACT repo-relative paths of ordinary documents (lib/doc-paths.mjs#isDocPath, no hard-stop path, not under supabase/ or a
@@ -124,6 +130,10 @@ export const DEFAULTS = deepFreeze({
     // (list a modelled path in risk.high_risk_paths or review.arbiter_always_paths to have it apply to every PR touching it). A security finding
     // outside a model is FOLLOW-UP, not merge-blocking. Empty = off (today's behaviour).
     threat_models: [],
+    // Up to 20 globs (set in the TRUSTED default-branch config; each must also be covered by risk.high_risk_paths or review.arbiter_always_paths there, or it never applies): on a
+    // Fable-lane round, the arbiter judges a finding on a matching file by "is it worse than at the merge base?": the same weakness already on the base is a FOLLOW-UP
+    // (scope same-on-base, filed as an issue and bound to the owner's merge), a regression stays merge-blocking. Empty = off (today's behaviour).
+    regression_only_paths: [],
     // null (off) or 1..10: counted review rounds past this ordinal may use the narrow fix-verify brief even on sensitive paths (never
     // on a hard-stop hit other than an ignored P-path/R4-config, a size driver, or a flagged fix scope). Both configs must set it.
     fix_verify_after_round: null,
@@ -132,6 +142,9 @@ export const DEFAULTS = deepFreeze({
     // 'review' (off) | 'follow-up': past review.max_rounds (counted ordinal > max + 1: the first round past the limit (the automatic extra round, or the owner's first grant when there was none) is exempt, later owner-granted rounds are affected) a low-severity SUGGESTION / WORTH CONSIDERING
     // the judge or arbiter ruled ACCEPT becomes a FOLLOW-UP (filed as an issue; Claude may tighten it back). 'review' in ANY config (working tree, fork point or the trusted default-branch one; an unreadable one counts) keeps it off.
     post_max_suggestions: 'review',
+    // 'defer' (default) | 'extra-round': at the LAST allowed counted round (review.max_rounds), when every fix the round accepted is low severity and none is built yet, `triage cap-defer` (run first by
+    // `round publish`) turns those ACCEPTs into follow-up issues unapplied instead of building them and paying the extra confirm round. 'extra-round' in ANY config (working tree or the trusted default-branch one; an unreadable one counts) keeps it off: a PR can switch it off, never on.
+    cap_low_accepts: 'defer',
     // The round trip-wire (chat mode, at `triage round-request`): once the PR has reviewed max_rounds + trip_wire_extra_rounds counted rounds, or trip_wire_not_falling rounds
     // past the limit accepted at least as many new items as the round before (and some), the ask becomes a process-review prompt first. The smaller value of the two configs applies.
     trip_wire_extra_rounds: 3,
@@ -208,7 +221,7 @@ const KEYS = {
   worktrees: ['mode', 'protect', 'min_idle_hours', 'min_merged_hours', 'delete', 'archive', 'memory_dirs'],
   verify: ['full', 'quick', 'report', 'screenshots', 'expected_steps', 'skippable_steps', 'stop_queue_wait_minutes', 'after_fix', 'after_fix_steps_by_path', 'after_fix_never', 'max_parallel_full', 'max_load', 'max_load_wait_minutes', 'deferrable_steps', 'ci_proof', 'ci_proof_inputs', 'ci_proof_wait_minutes'],
   ci_proof: ['workflow', 'job', 'event', 'steps'],
-  ci: ['required_checks', 'merge_checks', 'e2e_label', 'draft_while_iterating', 'guard_checks', 'review_check', 'approvers'],
+  ci: ['required_checks', 'merge_checks', 'advisory_checks', 'e2e_label', 'draft_while_iterating', 'guard_checks', 'review_check', 'approvers'],
   merge: ['command', 'wait_minutes', 'behind_base', 'behind_base_stale_paths', ...MERGE_HOLD_KEYS],
   preview: ['environment', 'smoke', 'provider'],
   production: ['url', 'provider', 'environment', 'smoke', 'deploy_timeout_minutes', 'rollback', 'watch'],
@@ -217,7 +230,7 @@ const KEYS = {
   hard_stops: ['paths', 'patterns', 'auth_calls', 'disable_rules', 'report_only_rules', 'report_only_paths'],
   pattern: ['name', 'regex', 'paths'],
   integrity: ['test_globs'],
-  review: ['codex_model', 'effort', 'max_rounds', 'light_lane_max_lines', 'size_only_medium_reviewer', 'arbiter_always_paths', 'docs_exempt_paths', 'substitute', 'codex_round_budget', 'codex_budget', 'threat_models', 'fix_verify_after_round', 'fix_round_max_lines', 'post_max_suggestions', 'trip_wire_extra_rounds', 'trip_wire_not_falling'],
+  review: ['codex_model', 'effort', 'max_rounds', 'light_lane_max_lines', 'size_only_medium_reviewer', 'later_rounds_reviewer', 'arbiter_always_paths', 'docs_exempt_paths', 'substitute', 'codex_round_budget', 'codex_budget', 'threat_models', 'regression_only_paths', 'fix_verify_after_round', 'fix_round_max_lines', 'post_max_suggestions', 'cap_low_accepts', 'trip_wire_extra_rounds', 'trip_wire_not_falling'],
   review_codex_budget: ['soft', 'hard'],
   review_substitute: ['mode', 'min_wait_minutes', 'max_packet_mb'],
   threat_model: ['name', 'paths', 'text'],
@@ -546,7 +559,9 @@ function checkProduction(p, errors) {
 // secret rules, nor R4-pipeline (the guard core: a PR that edits the rating config is itself an R4-pipeline hit, so it cannot lower its own rating).
 export const RISK_IGNORABLE_RULES = Object.freeze(['P-path', 'R4-config']);
 export const SIZE_ONLY_REVIEWERS = Object.freeze(['judge', 'fable']);
+export const LATER_ROUNDS_REVIEWERS = Object.freeze(['opus', 'fable']);
 export const POST_MAX_POLICIES = Object.freeze(['follow-up', 'review']);
+export const CAP_LOW_POLICIES = Object.freeze(['defer', 'extra-round']);
 
 function checkIgnoreRules(rules, errors) {
   if (!Array.isArray(rules)) return errors.push('risk.ignore_hard_stop_rules must be an array');
@@ -662,6 +677,79 @@ function checkThreatModels(models, errors) {
   });
 }
 
+// review.regression_only_paths: at most MAX_REGRESSION_ONLY_PATHS usable globs. `risk` = the risk section: the waiver only reaches a file the Fable lane reviews, so each glob must be
+// covered by risk.high_risk_paths or review.arbiter_always_paths of the same config (the glob listed there verbatim, or, for an entry with no wildcard or brace, a literal path one of them matches; both sides are read as glob.mjs reads a glob: `dir/` is `dir/**`, a leading `/` or `./` is dropped).
+// The two lists are judged SEPARATELY (glob.mjs reads one list last-match-wins, so a `!` in one never touches the other). A verbatim entry that a LATER `!` exclusion in its list fully cancels
+// (the same glob, `**`, or `P/**` with a wildcard-free P above it) covers no file and is refused (#640) unless a later positive entry can put part of it back; a literal entry is judged by matchAny on the list; a partial exclusion (`src/**` with `!src/auth/**`) is accepted.
+// A `!` exclusion entry in this list is refused: each entry is matched on its own, so it could never cancel another one.
+export const MAX_REGRESSION_ONLY_PATHS = 20;
+const cancelsEntry = (exclusion, norm) => {
+  const e = normalizeGlob(exclusion.slice(1)).toLowerCase();
+  const n = norm.toLowerCase();
+  if (e === n || e === '**') return true;
+  return e.endsWith('/**') && !/[*?{[]/.test(e.slice(0, -3)) && n.startsWith(e.slice(0, -2));
+};
+// The wildcard-free leading directories of a normalised glob (`x/hooks/**` -> `x/hooks`, `*.js` -> ``), lower-cased.
+const globPrefix = (g) => {
+  const segs = [];
+  for (const seg of g.toLowerCase().split('/')) {
+    if (/[*?{[]/.test(seg)) break;
+    segs.push(seg);
+  }
+  return segs.join('/');
+};
+// A positive entry can put back part of `norm`: `**`, or one whose wildcard-free prefix lies under or above the entry's own.
+const overlaps = (positive, norm) => {
+  const p = normalizeGlob(positive);
+  if (p === '**') return true;
+  const a = globPrefix(p);
+  const e = globPrefix(norm);
+  return a === e || a === '' || e === '' || a.startsWith(`${e}/`) || e.startsWith(`${a}/`);
+};
+// -> 'covered' | { cancelledBy } | null: how list `list` covers the entry `norm`. A literal entry (no wildcard or brace) is decided by matchAny on the list alone; a verbatim wildcard entry is
+// cancelled only by a later exclusion that covers it whole AND with no positive entry after that exclusion able to put part of it back.
+function coverIn(list, norm) {
+  const verbatim = (x) => !x.startsWith('!') && normalizeGlob(x) === norm;
+  if (!/[*?{]/.test(norm)) {
+    if (matchAny(norm, list, { nocase: true })) return 'covered';
+    if (!list.some(verbatim)) return null;
+    const last = list.filter((x) => x.startsWith('!') && matchGlob(norm, x.slice(1), { nocase: true })).pop();
+    return last === undefined ? null : { cancelledBy: last };
+  }
+  let cancelledBy = null;
+  for (let i = 0; i < list.length; i++) {
+    if (!verbatim(list[i])) continue;
+    let lastCancel = -1;
+    for (let j = i + 1; j < list.length; j++) if (list[j].startsWith('!') && cancelsEntry(list[j], norm)) lastCancel = j;
+    if (lastCancel === -1 || list.slice(lastCancel + 1).some((x) => !x.startsWith('!') && overlaps(x, norm))) return 'covered';
+    cancelledBy ??= list[lastCancel];
+  }
+  return cancelledBy === null ? null : { cancelledBy };
+}
+function checkRegressionOnly(globs, review, risk, errors) {
+  if (!isStrArray(globs)) return errors.push('review.regression_only_paths must be an array of strings');
+  if (globs.length > MAX_REGRESSION_ONLY_PATHS) errors.push(`review.regression_only_paths has ${globs.length} entries; at most ${MAX_REGRESSION_ONLY_PATHS}`);
+  const lists = [['risk.high_risk_paths', isStrArray(risk?.high_risk_paths) ? risk.high_risk_paths : []], ['review.arbiter_always_paths', isStrArray(review?.arbiter_always_paths) ? review.arbiter_always_paths : []]];
+  globs.forEach((g, i) => {
+    const norm = normalizeGlob(g); // what the glob matcher runs with: every check below must judge this form, not the raw text (`/!x` is `!x` once normalised)
+    if (norm.startsWith('!')) return errors.push(`review.regression_only_paths[${i}] (${JSON.stringify(g)}) is a \`!\` exclusion, which this list does not support: list only the paths the bar covers`);
+    try {
+      globToRegExp(g);
+    } catch (err) {
+      return errors.push(`review.regression_only_paths[${i}] (${JSON.stringify(g)}) is not a usable glob (${err.message})`);
+    }
+    const found = lists.map(([name, list]) => {
+      try {
+        return [name, coverIn(list, norm)];
+      } catch { return [name, null]; /* an unusable sensitive glob is reported by its own list */ }
+    });
+    if (found.some(([, c]) => c === 'covered')) return;
+    const cancelled = found.find(([, c]) => c !== null);
+    if (cancelled) errors.push(`review.regression_only_paths[${i}] (${JSON.stringify(g)}) is listed in ${cancelled[0]} but a later \`!\` entry there (${JSON.stringify(cancelled[1].cancelledBy)}) cancels it, so it covers no file: remove the exclusion or the entry`);
+    else errors.push(`review.regression_only_paths[${i}] (${JSON.stringify(g)}) is not covered by risk.high_risk_paths or review.arbiter_always_paths: add it to one of them, or the bar never applies to it`);
+  });
+}
+
 function checkSmokeChecks(checks, errors) {
   if (!Array.isArray(checks)) return errors.push('smoke_checks must be an array');
   checks.forEach((item, i) => {
@@ -694,6 +782,7 @@ export function validateConfig(obj) {
   // Checked on the raw input: the merged default would otherwise hide a missing version.
   if (obj.version !== 1) errors.push('version must be 1');
   if (!isStr(config.project)) errors.push('project is required (a non-empty string)');
+  if (!isStr(config.worktree_dir)) errors.push('worktree_dir must be a non-empty string');
   if (!['github', 'gate'].includes(config.enforcement)) errors.push('enforcement must be github|gate');
   if (!OWNER_APPROVALS.includes(config.owner_approval)) errors.push(`owner_approval must be ${OWNER_APPROVALS.join('|')}`);
 
@@ -767,12 +856,15 @@ export function validateConfig(obj) {
     checkPosInt(review.light_lane_max_lines, 'review.light_lane_max_lines', errors);
     checkStrArray(review.arbiter_always_paths, 'review.arbiter_always_paths', errors);
     checkThreatModels(review.threat_models, errors);
+    checkRegressionOnly(review.regression_only_paths, review, isObj(config.risk) ? config.risk : null, errors);
     if (review.fix_verify_after_round !== null && !inRange(review.fix_verify_after_round, 1, 10)) errors.push('review.fix_verify_after_round must be null or an integer 1..10');
     checkPosInt(review.fix_round_max_lines, 'review.fix_round_max_lines', errors);
     if (!POST_MAX_POLICIES.includes(review.post_max_suggestions)) errors.push(`review.post_max_suggestions must be one of ${POST_MAX_POLICIES.join('|')}`);
+    if (!CAP_LOW_POLICIES.includes(review.cap_low_accepts)) errors.push(`review.cap_low_accepts must be one of ${CAP_LOW_POLICIES.join('|')}`);
     if (!inRange(review.trip_wire_extra_rounds, 1, 10)) errors.push('review.trip_wire_extra_rounds must be an integer 1..10');
     if (!inRange(review.trip_wire_not_falling, 1, 5)) errors.push('review.trip_wire_not_falling must be an integer 1..5');
     if (!SIZE_ONLY_REVIEWERS.includes(review.size_only_medium_reviewer)) errors.push(`review.size_only_medium_reviewer must be one of ${SIZE_ONLY_REVIEWERS.join('|')}`);
+    if (!LATER_ROUNDS_REVIEWERS.includes(review.later_rounds_reviewer)) errors.push(`review.later_rounds_reviewer must be one of ${LATER_ROUNDS_REVIEWERS.join('|')}`);
     if (!isObj(review.effort)) errors.push('review.effort must be a mapping');
     else {
       for (const lane of Object.keys(review.effort)) {
@@ -843,6 +935,14 @@ export function validateConfig(obj) {
   if (ci) {
     checkStrArray(ci.required_checks, 'ci.required_checks', errors);
     checkStrArray(ci.merge_checks, 'ci.merge_checks', errors);
+    checkStrArray(ci.advisory_checks, 'ci.advisory_checks', errors);
+    if (isStrArray(ci.advisory_checks)) {
+      // a check cannot be both required (or required by the merge command) and advisory; the implicit guard checks count as required
+      const required = new Set([...requiredChecks(ci), ...(isStrArray(ci.merge_checks) ? ci.merge_checks : [])]);
+      for (const name of ci.advisory_checks) {
+        if (required.has(name)) errors.push(`ci.advisory_checks lists ${JSON.stringify(name)}, which is also required (ci.required_checks, ci.merge_checks or a guard check): a check cannot be both required and advisory`);
+      }
+    }
     if (ci.e2e_label !== null && typeof ci.e2e_label !== 'string') errors.push('ci.e2e_label must be a string or null');
     if (typeof ci.draft_while_iterating !== 'boolean') errors.push('ci.draft_while_iterating must be a boolean');
     if (!Array.isArray(ci.approvers) || !ci.approvers.every((l) => typeof l === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$/.test(l))) {

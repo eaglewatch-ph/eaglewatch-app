@@ -88,6 +88,10 @@ ci:
   # Checks the pipeline must also see green before a merge (cp #540): "Replay from zero" is the migration replay job; a migration PR
   # (this one adds guard sound-off RPCs) must not merge before it has run on this head.
   merge_checks: ["Replay from zero"]
+  # Checks that report but never block a merge (cp #1211): the opt-in `claude-review` bot job, which `npm run merge`
+  # already ignores (ADVISORY_CHECKS in scripts/lib/expected-checks.mjs). `pipeline ci-wait` lists a red one as advisory
+  # instead of failing; it reads this list from main's copy only, so a PR cannot exempt its own red check.
+  advisory_checks: ["claude-review"]
   e2e_label: run-e2e           # e2e.yml runs on a PR only with this label (plus nightly on main)
   draft_while_iterating: true  # the heavy workflows skip drafts; npm run merge readies the PR itself
   guard_checks: true

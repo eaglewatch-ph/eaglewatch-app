@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
+import { parseYaml } from '../pipeline/lib/yaml.mjs'
 import {
   verdictFor,
   collapseByName,
@@ -54,6 +56,13 @@ describe('ADVISORY_CHECKS registry', () => {
     // E2E run is a real test failure. Non-gate must not drift into advisory.
     expect(ADVISORY_CHECKS.has('E2E')).toBe(false)
     expect(ADVISORY_CHECKS.has('e2e')).toBe(false)
+  })
+
+  it('mirrors .claude/pipeline.yml ci.advisory_checks — `pipeline ci-wait` and `npm run merge` must agree on what blocks', () => {
+    const cfg = parseYaml(readFileSync('.claude/pipeline.yml', 'utf8')) as { ci?: { advisory_checks?: unknown } }
+    const listed = cfg.ci?.advisory_checks
+    expect(Array.isArray(listed), 'no readable ci.advisory_checks list in .claude/pipeline.yml').toBe(true)
+    expect([...(listed as string[])].sort()).toEqual([...ADVISORY_CHECKS.keys()].sort())
   })
 })
 

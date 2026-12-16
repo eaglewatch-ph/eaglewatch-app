@@ -2,7 +2,8 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
-import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { fetchAllRows, FetchAllRowsError } from '@/lib/dashboard/fetch-all-rows'
+import { assertExperienceRead, ExperienceReadError } from './read-error'
 import {
   EXIT_BACKFILL_DATE, EXIT_BACKFILL_SOURCE, NOT_UNDATED_EXIT_OR_FILTER, TERMINAL_EXIT_REASONS,
 } from './constants'
@@ -103,6 +104,17 @@ export async function loadExperienceData(
   // were withheld.
   const backfillInWindow = EXIT_BACKFILL_DATE >= since
 
+  // A database error on an episode read becomes the one ExperienceReadError callers catch, so a page can
+  // show "Couldn't load" instead of the raw error card. Anything else rethrows untouched.
+  const episodeRead = <T,>(p: Promise<T>): Promise<T> =>
+    p.catch((e: unknown) => {
+      if (e instanceof FetchAllRowsError) {
+        console.error('[experience] read error', { read: 'employee_employment_episodes', code: e.code })
+        throw new ExperienceReadError('employee_employment_episodes')
+      }
+      throw e
+    })
+
   const [wholeCompanyFactsRes, gainedEpisodes, lostEpisodes, detRes, undatedRes] = await Promise.all([
     // Held back when the caller opted into episode-scoped facts — the id set
     // doesn't exist until the two episode queries below resolve.
@@ -111,7 +123,7 @@ export async function loadExperienceData(
       : (admin as any).rpc('get_guard_experience_facts'),
     skipGained
       ? Promise.resolve([] as EpisodeRow[])
-      : fetchAllRows<EpisodeRow>(() =>
+      : episodeRead(fetchAllRows<EpisodeRow>(() =>
           admin
             .from('employee_employment_episodes')
             .select('employee_id, start_date, end_date, exit_reason, detachment_id')
@@ -128,10 +140,10 @@ export async function loadExperienceData(
             // out of the FLOW pipeline. (source is NOT NULL, so .neq is safe.)
             .neq('source', 'backfill_201')
             .order('start_date', { ascending: false }),
-        ),
+        )),
     factsOnly
       ? Promise.resolve([] as EpisodeRow[])
-      : fetchAllRows<EpisodeRow>(() =>
+      : episodeRead(fetchAllRows<EpisodeRow>(() =>
           admin
             .from('employee_employment_episodes')
             // exit_sub_reason: lost-side only — stamped from the terminating
@@ -141,7 +153,7 @@ export async function loadExperienceData(
             .gte('end_date', since)
             .or(NOT_UNDATED_EXIT_OR_FILTER)
             .order('end_date', { ascending: false }),
-        ),
+        )),
     admin.from('detachments').select('id, name, status, client_id, clients(id, name)').order('name'),
     // Head-only count — no rows cross the wire. Skipped entirely once the
     // placeholder date ages out of the window (or for facts-only callers).
@@ -168,6 +180,10 @@ export async function loadExperienceData(
       )],
     },
   )
+
+  // Facts and detachments feed every figure and every name: a read error must not pass as zeros.
+  assertExperienceRead(factsRes, 'get_guard_experience_facts')
+  assertExperienceRead(detRes, 'detachments')
 
   const facts = (factsRes.data ?? []) as GuardFact[]
   const factsById = new Map(facts.map(f => [f.id, f]))
@@ -205,7 +221,9 @@ export async function loadExperienceData(
         admin.from('employees').select('id, full_name, guard_code').in('id', slice),
       ),
     )
-    for (const { data } of chunkResults) {
+    for (const res of chunkResults) {
+      assertExperienceRead(res, 'employees')
+      const { data } = res
       for (const r of (data ?? []) as { id: string; full_name: string; guard_code: string | null }[]) {
         guardMeta.set(r.id, { name: r.full_name, code: r.guard_code })
       }

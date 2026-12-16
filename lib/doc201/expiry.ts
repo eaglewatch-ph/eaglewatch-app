@@ -12,9 +12,9 @@ import { diffDaysPHT } from '@/lib/datetime/pht'
  *  This is the single source of truth for the whole 201 program: the parser,
  *  the diff engine, every grid / roster / portal / PDF surface and every CSV
  *  export iterate it, so adding a key here propagates everywhere. The only
- *  things that do NOT follow automatically are the two hardcoded `IN (…)` key
- *  lists in the doc201 RPCs (see 20260805120000_doc201_medical_docs.sql) and
- *  the header matchers in ./types. */
+ *  things that do NOT follow automatically are the SQL key list
+ *  `public.doc201_doc_keys()` (migration 20270227090000), which must change
+ *  together with this list, and the header matchers in ./types. */
 export const DOC201_DOC_KEYS = [
   'neuro_psych',
   'drug_test',

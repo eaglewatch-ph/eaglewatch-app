@@ -205,6 +205,20 @@ describe('Doc201ImportClient — done view', () => {
     expect(await screen.findByText('3 records were left as they are because they changed after this import started.')).toBeInTheDocument()
   })
 
+  // Failure caught: Finish import on a plan staged before the ninth document replays a seven-key perType map; the breakdown read
+  // perType.training_sbr.created and the screen threw right after the commit had succeeded.
+  it('shows the breakdown for a plan staged with the older seven-key per-type map', async () => {
+    const zero = { created: 0, updated: 0, expiredIncoming: 0 }
+    const sevenKeys = {
+      neuro_psych: zero, drug_test: zero, nbi_clearance: zero, barangay_clearance: zero, police_clearance: zero, medical_cert: zero, chest_xray: zero,
+    }
+    commitDoc201Import.mockResolvedValueOnce({ ok: true, stats: { ...stats, perType: sevenKeys }, renewalConflicts: [], datesMovedEarlier: [] })
+    render(<Doc201ImportClient unfinished={[{ ...BASE, state: 'stopped' }]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Finish import' }))
+    expect(await screen.findByText(/Import committed/)).toBeInTheDocument()
+    expect(screen.getByText('Breakdown by document type')).toBeInTheDocument()
+  })
+
   it('stays silent when nothing was skipped', async () => {
     render(<Doc201ImportClient unfinished={[{ ...BASE, state: 'stopped' }]} />)
     fireEvent.click(screen.getByRole('button', { name: 'Finish import' }))

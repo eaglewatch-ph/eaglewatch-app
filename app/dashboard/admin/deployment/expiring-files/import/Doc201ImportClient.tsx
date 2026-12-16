@@ -893,7 +893,7 @@ function StatusDisagreementTable({ stats, done = false }: { stats: Doc201BatchSt
 // "2,220 created" but not which document types they belonged to. One row per
 // type turns each acceptance number into something checkable on screen.
 function PerTypeTable({ stats }: { stats: Doc201BatchStats }) {
-  const perType = stats.perType ?? zeroPerTypeStats()
+  const perType = { ...zeroPerTypeStats(), ...stats.perType }
   const absent = stats.absentOptionalColumns ?? []
   const total = DOC201_DOC_KEYS.reduce(
     (acc, k) => ({

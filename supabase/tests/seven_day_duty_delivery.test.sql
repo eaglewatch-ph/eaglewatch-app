@@ -16,7 +16,7 @@
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(46);
+select plan(48);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -262,6 +262,30 @@ select pg_temp.mk('app');
 insert into public.seven_day_events (duty_id, event, from_status, to_status, submission_id, detachment_id) values (pg_temp.dut(13), 'advance_applied', 'pending_sa', 'for_approval', pg_temp.sub(4), pg_temp.d(1));
 select pg_temp.run();
 select is((select payload ->> 'applied_status' from public.notifications where kind = 'seven_day.advance_applied' and recipient_id = pg_temp.u(4)), 'for_approval', 'advance application: the notice carries the status the request had');
+
+-- the same application, but the day was decided before the run: no notice may say it is still waiting
+delete from public.notifications where kind like 'seven_day.%';
+update public.seven_day_duties set status = 'approved' where id = pg_temp.dut(13);
+select pg_temp.mk('app2');
+insert into public.seven_day_events (duty_id, event, from_status, to_status, submission_id, detachment_id) values (pg_temp.dut(13), 'advance_applied', 'pending_sa', 'for_approval', pg_temp.sub(4), pg_temp.d(1));
+select pg_temp.run();
+select is(pg_temp.rec('seven_day.advance_applied', pg_temp.first_after('app2')), '{}'::uuid[], 'advance application: a day decided before delivery makes no "still waiting" notice');
+
+-- an advance request returned and sent again twice before delivery: the approvers still hear about the submission now waiting, and its submitter (not the first one's) is left out
+delete from public.notifications where kind like 'seven_day.%';
+insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set, advance_request_id) values
+  (pg_temp.sub(6), 'emergency', 'a valid justification', pg_temp.u(4), pg_temp.e(1), array[pg_temp.e(1)], '27300000-0000-4000-8000-0000000f0002'),
+  (pg_temp.sub(7), 'emergency', 'a valid justification', pg_temp.u(5), pg_temp.e(5), array[pg_temp.e(5)], '27300000-0000-4000-8000-0000000f0002');
+insert into public.seven_day_advance_requests (id, guard_id, expected_date, expected_streak_start, detachment_id, client_kind, status, current_submission_id) values
+  ('27300000-0000-4000-8000-0000000f0002', pg_temp.e(28), '2027-02-11', '2027-02-05', pg_temp.d(1), 'mcdonalds', 'for_approval', pg_temp.sub(7));
+select pg_temp.mk('adv2');
+insert into public.seven_day_events (advance_request_id, event, to_status, submission_id, actor_login, detachment_id) values
+  ('27300000-0000-4000-8000-0000000f0002', 'advance_resubmitted', 'for_approval', pg_temp.sub(6), pg_temp.u(4), pg_temp.d(1)),
+  ('27300000-0000-4000-8000-0000000f0002', 'advance_resubmitted', 'for_approval', pg_temp.sub(7), pg_temp.u(5), pg_temp.d(1));
+select pg_temp.run();
+select is((select coalesce(array_agg(n.recipient_id order by n.recipient_id), '{}'::uuid[]) from public.notifications n
+            where n.kind = 'seven_day.advance_resubmitted' and n.payload ->> 'event_id' = pg_temp.first_after('adv2')::text and n.recipient_id in (select pg_temp.u(i) from generate_series(1, 11) i)),
+          array[pg_temp.u(4)]::uuid[], 'advance resubmitted twice: the approvers are told for the current submission, minus its own submitter and their second login');
 
 -- ===== GRANTS ================================================================================================================================
 select ok(not has_function_privilege('anon', 'public.seven_day_deliver(int)', 'execute') and not has_function_privilege('authenticated', 'public.seven_day_deliver(int)', 'execute'),

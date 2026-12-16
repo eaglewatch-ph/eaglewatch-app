@@ -14,8 +14,10 @@
 --                                                  equals the day's), REGROUPED by each day's CURRENT site; the SAs of that site get one notice for those days
 --   submitted / resubmitted / advance_submitted / advance_resubmitted   the approvers, EXCLUDING the submitter's login and every login of the employees in submitted_by_employee_set
 --                                                  (the identity rule of the decide routines), only for days / a request still for_approval on THAT submission (a reason decided or
---                                                  superseded before delivery makes no notice); the count is of those days only
---   advance_applied                               the approvers as above; the payload carries the status the request had when it was applied (applied_status)
+--                                                  superseded before delivery makes no notice; of several events of one request the one of the CURRENT submission decides, and its
+--                                                  submitter is the one excluded); the count is of those days only
+--   advance_applied                               the approvers as above, only while the duty is still in the status it was applied in and on the same submission (a day decided or
+--                                                  returned since makes no notice); the payload carries that status (applied_status)
 --   approved / returned / rejected / reopened     the submitter of each decided submission, from the decided days they can read (seven_day_user_can_read); one notice per submitter
 --   voided (of an approved or rejected day)       the submitter and the decider, each from the decided days they can still read; `was` is the common decided status, null when mixed
 --   repeat                                        the discipline audience: active profiles with the `discipline` admin classification, or the `discipline` manager classification
@@ -188,6 +190,7 @@ declare
   v_payload  jsonb;
   v_guards   jsonb;
   v_req      uuid;
+  v_subid    uuid;
   v_items    jsonb := '[]'::jsonb;
   v_n        int := 0;
 begin
@@ -236,18 +239,27 @@ begin
       end if;
       v_payload := public.seven_day_notice_payload(v_duties, null);
     elsif p_event in ('advance_submitted', 'advance_resubmitted') then
-      select a.id into v_req from public.seven_day_advance_requests a
-       where a.id = v_first.advance_request_id and a.status = 'for_approval' and a.current_submission_id = v_first.submission_id;
+      -- the group is every event of the request: the one that matters is the event of the submission now waiting (a request returned and sent again twice has an older one too)
+      select a.id, e.submission_id into v_req, v_subid
+        from public.seven_day_events e join public.seven_day_advance_requests a on a.id = e.advance_request_id
+       where e.id = any (p_ids) and a.status = 'for_approval' and a.current_submission_id = e.submission_id
+       order by e.id limit 1;
       if v_req is null then
         return 0;
       end if;
       v_payload := public.seven_day_notice_payload(null, v_req);
     else
-      -- advance_applied: the request was matched to a duty day; the payload says what state it was in (it may still be waiting for an approver)
-      select coalesce(array_agg(e.duty_id order by e.id) filter (where e.duty_id is not null), '{}'::uuid[]) into v_duties from public.seven_day_events e where e.id = any (p_ids);
+      -- advance_applied: the request was matched to a duty day; the payload says what state it was in. Only while the day is still in that state (same status, same submission):
+      -- a day decided, returned or sent again since makes no notice, so no copy can describe a state that is gone
+      select coalesce(array_agg(e.duty_id order by e.id) filter (where e.duty_id is not null), '{}'::uuid[]) into v_duties
+        from public.seven_day_events e join public.seven_day_duties d on d.id = e.duty_id
+       where e.id = any (p_ids) and d.status = e.to_status and d.current_submission_id is not distinct from e.submission_id;
+      if cardinality(v_duties) = 0 then
+        return 0;
+      end if;
       v_payload := public.seven_day_notice_payload(v_duties, v_first.advance_request_id) || jsonb_build_object('applied_status', v_first.to_status);
     end if;
-    select s.submitted_by_login, s.submitted_by_employee_set into v_sub from public.seven_day_submissions s where s.id = v_first.submission_id;
+    select s.submitted_by_login, s.submitted_by_employee_set into v_sub from public.seven_day_submissions s where s.id = coalesce(v_subid, v_first.submission_id);
     if found then
       v_excl := array[v_sub.submitted_by_login]
              || coalesce((select array_agg(l) from (select e.user_id as l from public.employees e where e.id = any (v_sub.submitted_by_employee_set)

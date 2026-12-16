@@ -226,7 +226,9 @@ describe('ExamFlow unanswered check and failed result', () => {
     expect(await screen.findByRole('alertdialog')).toBeTruthy()
 
     await msg('Almost there') // the countdown reaches 0:00 and submits on its own
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    // #261: wait for the button, not just the result text. The closing confirm marks the rest of the page hidden from role
+    // queries until its cleanup runs; on a loaded CI runner that can land after "Almost there" shows, and a bare getByRole missed it.
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('Where is the exit?')).toBeTruthy()
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })

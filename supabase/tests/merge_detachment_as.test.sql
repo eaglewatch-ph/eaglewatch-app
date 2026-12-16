@@ -17,7 +17,7 @@ update public.profiles set roles = array['admin'], status = 'inactive' where id 
 set local session_replication_role = replica;
 insert into public.clients (id, name) values (pg_temp.u(901), 'pgTAP client');
 insert into public.detachments (id, name, area, city, client_id)
-select pg_temp.u(n), 'pgTAP as-merge site ' || n, 'NCR', 'Pgtap City', pg_temp.u(901) from generate_series(10, 19) n;
+select pg_temp.u(n), 'pgTAP as-merge site ' || n, 'NCR', 'Pgtap City', pg_temp.u(901) from generate_series(10, 25) n;
 set local session_replication_role = origin;
 
 -- catches (deny): any signed-in user (or the public) calling the wrapper straight from the browser and naming any actor
@@ -86,6 +86,7 @@ begin
   insert into public.employee_document_records (id, employee_id, document_type_id, filing_site_id) select pg_temp.u(701), pg_temp.u(201), t.id, old.id from public.document_types t limit 1;
   return old;
 end $$;
+alter table public.employee_document_records disable trigger edr_filing_site_exists;  -- the new guard would refuse the late filing first; this proves the after-check backstop
 create trigger pgtap_late_filing after delete on public.detachments for each row when (old.id = '29250000-0000-4000-8000-000000000015') execute function pg_temp.late_filing();
 set local role service_role;
 select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(15), pg_temp.u(16), pg_temp.u(1), 'pgTAP as-merge site 15')),
@@ -96,6 +97,7 @@ select is((select count(*)::int from public.detachments where id = pg_temp.u(15)
 select is((select count(*)::int from public.employee_document_records where filing_site_id = pg_temp.u(15)), 0, 'the refused merge left no filing pointing at the old store');
 select is((select count(*)::int from public.detachment_merges where src_id = pg_temp.u(15)), 0, 'the refused merge left no merge record');
 drop trigger pgtap_late_filing on public.detachments;
+alter table public.employee_document_records enable trigger edr_filing_site_exists;
 
 -- catches (allow): the after-check refusing every merge of a guard moved between the two stores (the R1-B1 carve-out: a ledger row and a status change
 -- whose two stores are src and dst, status not 'borrowed', are left as written on purpose and still name the old id)
@@ -110,6 +112,67 @@ select lives_ok(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_t
 reset role;
 select is((select count(*)::int from public.detachments where id = pg_temp.u(17)), 0, 'the old store is gone after the carve-out merge');
 select is((select prior_detachment_id::text || '/' || applied_detachment_id::text from public.licence_applied_ops where employee_id = pg_temp.u(201)), pg_temp.u(17)::text || '/' || pg_temp.u(18)::text, 'the carve-out ledger row was left as written');
+
+-- catches (deny, NULL counterpart): a ledger row or status change naming the old store with NO other store (a late 'resigned' write) escaping the
+-- after-check because `not (NULL and ...)` is NULL and EXISTS skips it. The late rows are written by AFTER DELETE triggers, one per table.
+create function pg_temp.late_status_change() returns trigger language plpgsql as $$
+begin
+  insert into public.licence_status_changes (employee_id, change_id, prior_status, prior_detachment_id, new_status, new_detachment_id, writer, source_kind, changed_txid, changed_on)
+    values (pg_temp.u(201), 777902, 'on_duty', old.id, 'resigned', null, 'system', 'unnoted', 1, current_date);
+  return old;
+end $$;
+create function pg_temp.late_ledger_row() returns trigger language plpgsql as $$
+begin
+  insert into public.licence_applied_ops (employee_id, request_id, prior_status, prior_detachment_id, applied_status, applied_detachment_id, applied_txid, superseded_at)
+    values (pg_temp.u(201), pg_temp.u(0), 'on_duty', old.id, 'resigned', null, 9, now());
+  return old;
+end $$;
+create trigger pgtap_late_status_change after delete on public.detachments for each row when (old.id = '29250000-0000-4000-8000-000000000020') execute function pg_temp.late_status_change();
+create trigger pgtap_late_ledger_row after delete on public.detachments for each row when (old.id = '29250000-0000-4000-8000-000000000021') execute function pg_temp.late_ledger_row();
+set local role service_role;
+select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(20), pg_temp.u(16), pg_temp.u(1), 'pgTAP as-merge site 20')),
+  'New records arrived at this store during the merge — nothing was changed. Run it again.', 'deny: a late status change with no other store refuses the merge');
+select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(21), pg_temp.u(16), pg_temp.u(1), 'pgTAP as-merge site 21')),
+  'New records arrived at this store during the merge — nothing was changed. Run it again.', 'deny: a late ledger row with no other store refuses the merge');
+reset role;
+select is((select count(*)::int from public.detachments where id in (pg_temp.u(20), pg_temp.u(21))), 2, 'the NULL-counterpart refusals left both old stores in place');
+drop trigger pgtap_late_status_change on public.detachments;
+drop trigger pgtap_late_ledger_row on public.detachments;
+
+-- catches (allow): the outbox leg refusing every merge of a store that holds a pending supervisor licence notice whose addressee is not a supervisor of the
+-- kept store. merge_detachment supersedes that row and (on purpose) leaves its old store id; the wrapper must recognise it by its recorded before-image.
+set local session_replication_role = replica;
+insert into public.doc201_licence_notice_outbox (stage, recipient_role, recipient_user_id, detachment_id, channel, batch_key, batch_day, state)
+  values ('expired', 'supervisor', pg_temp.u(2), pg_temp.u(22), 'in_app', 'pgtap-batch-' || pg_temp.u(9501), '2026-12-01', 'pending');
+set local session_replication_role = origin;
+set local role service_role;
+select lives_ok(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(22), pg_temp.u(23), pg_temp.u(1), 'pgTAP as-merge site 22'), 'allow: a merge that supersedes a pending supervisor notice goes through');
+reset role;
+select is((select state || '/' || suppressed_reason || '/' || (detachment_id = pg_temp.u(22))::text from public.doc201_licence_notice_outbox where batch_key = 'pgtap-batch-' || pg_temp.u(9501)), 'suppressed/superseded/true', 'the superseded notice ends suppressed and keeps the old store id (recorded, so not a late arrival)');
+
+-- catches (deny): a supervisor notice naming the old store that merge_detachment neither recorded nor left as a terminal twin (written while the merge ran)
+create function pg_temp.late_outbox_row() returns trigger language plpgsql as $$
+begin
+  insert into public.doc201_licence_notice_outbox (stage, recipient_role, recipient_user_id, detachment_id, channel, batch_key, batch_day, state)
+    values ('expired', 'supervisor', pg_temp.u(2), old.id, 'in_app', 'pgtap-batch-' || pg_temp.u(9502), '2026-12-01', 'pending');
+  return old;
+end $$;
+create trigger pgtap_late_outbox_row after delete on public.detachments for each row when (old.id = '29250000-0000-4000-8000-000000000024') execute function pg_temp.late_outbox_row();
+set local role service_role;
+select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(24), pg_temp.u(25), pg_temp.u(1), 'pgTAP as-merge site 24')),
+  'New records arrived at this store during the merge — nothing was changed. Run it again.', 'deny: a late supervisor notice naming the deleted store refuses the merge');
+reset role;
+select is((select count(*)::int from public.detachments where id = pg_temp.u(24)), 1, 'the refused outbox merge left the old store in place');
+drop trigger pgtap_late_outbox_row on public.detachments;
+
+-- catches (deny / allow): a filing written at a store that no longer exists (a write that waited for a merge, or a stale form) committing a dangling reference
+select is(pg_temp.msg_of(format('insert into public.employee_document_records (id, employee_id, document_type_id, filing_site_id) select %L, %L, t.id, %L from public.document_types t limit 1', pg_temp.u(702), pg_temp.u(201), pg_temp.u(998))),
+  'That store no longer exists — it may have just been merged into another. Refresh the page and try again.', 'deny: a filing naming a store that does not exist is refused');
+select is(pg_temp.msg_of(format('insert into public.employee_document_records (id, employee_id, document_type_id, filing_site_id) select %L, %L, t.id, %L from public.document_types t limit 1', pg_temp.u(703), pg_temp.u(201), pg_temp.u(16))),
+  'no error', 'allow: a filing naming an existing store is written');
+select is(pg_temp.sqlstate_of(format('update public.employee_document_records set filing_site_id = %L where id = %L', pg_temp.u(998), pg_temp.u(703))), 'P0001', 'deny: moving a filing to a store that does not exist is refused');
+select is(pg_temp.sqlstate_of(format('update public.employee_document_records set filing_site_id = %L where id = %L', pg_temp.u(16), pg_temp.u(703))), 'no error', 'allow: re-saving a filing at the same existing store passes');
+select ok(not has_function_privilege('authenticated', 'public.edr_filing_site_exists()', 'EXECUTE') and not has_function_privilege('service_role', 'public.edr_filing_site_exists()', 'EXECUTE'), 'the trigger function is closed to session roles');
 
 select * from finish();
 rollback;

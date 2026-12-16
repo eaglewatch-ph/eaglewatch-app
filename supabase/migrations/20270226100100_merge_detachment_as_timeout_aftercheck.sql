@@ -1,4 +1,4 @@
--- Super Admin "Merge into another store": two hardenings of the wrapper merge_detachment_as (20270225100300). merge_detachment is not touched.
+-- Super Admin "Merge into another store": three hardenings around the wrapper merge_detachment_as (20270225100300). merge_detachment is not touched.
 --
 -- 1. A long merge was cut off by the API statement timeout. The roles that reach the database through PostgREST carry their own limit (the
 --    `authenticator` role: statement_timeout = 8s, lock_timeout = 8s; service_role has no setting of its own), so a service-role RPC ran under 8s and
@@ -23,6 +23,17 @@
 --        merge superseded (its before-image is in detachment_merge_rows for this merge).
 --    The check lives in the wrapper, not in merge_detachment, so the large function is not redefined and its lock order is untouched; the wrapper
 --    already holds the post-merge name check. Nothing is locked or read before the merge, so merge_detachment's lock order stays first.
+--
+-- 3. A concurrent write could still point a filing at the old store. employee_document_records.filing_site_id has no foreign key, and merge_detachment
+--    locks only the rows already at src (and src itself FOR UPDATE), so another session's INSERT or UPDATE naming src, uncommitted when the merge runs,
+--    is neither held back nor visible to the after-check above: it could commit a dangling reference afterwards. The new trigger edr_filing_site_exists
+--    gives the column the missing foreign-key behaviour: before a write that sets filing_site_id (a new row, or a changed value) it takes FOR KEY SHARE on
+--    that store's row, so it waits for the merge's FOR UPDATE on src, then finds the store gone and refuses in plain English (P0001). The merge's own
+--    UPDATE src -> dst passes: dst is already locked by the same transaction. Existing rows are not re-judged: the column is a snapshot kept on purpose
+--    after a store is removed (20270108100300), so only a write that names a store is checked. The trigger name sorts after edr_resignation_filing, which
+--    sets the column on a letter, so the value it sets is checked too. SECURITY DEFINER with a pinned search_path because a session role may not hold the
+--    UPDATE right on detachments that a row lock needs; EXECUTE is revoked from everyone (a trigger function needs no grant). The after-check above stays
+--    as the backstop for any write that bypasses triggers.
 --
 -- Everything else in the wrapper is as in 20270225100300: SECURITY DEFINER, the same search_path, the admin-tier actor check, the claims set_config,
 -- the expected-name check, and the service_role-only ACL (re-asserted below).
@@ -57,13 +68,14 @@ begin
      or v_name is distinct from p_expected_name then
     raise exception 'The store was renamed while you were merging — nothing was changed. Check the name and try again.' using errcode = 'P0001';
   end if;
-  -- no row may still name the deleted store through a column with no foreign key (see the header for what merge_detachment leaves on purpose)
+  -- no row may still name the deleted store through a column with no foreign key (see the header for what merge_detachment leaves on purpose).
+  -- The ledger legs are merge_detachment's own move predicates (NULL-safe: a missing counterpart store counts as "not dst"): a row they select was meant to move.
   if exists (select 1 from licence_applied_ops o
-              where (o.prior_detachment_id = p_src and not (o.applied_detachment_id = p_dst and o.applied_status is distinct from 'borrowed'))
-                 or (o.applied_detachment_id = p_src and not (o.prior_detachment_id = p_dst and o.applied_status is distinct from 'borrowed')))
+              where (o.prior_detachment_id = p_src and (o.applied_status = 'borrowed' or o.applied_detachment_id is distinct from p_dst))
+                 or (o.applied_detachment_id = p_src and (o.applied_status = 'borrowed' or o.prior_detachment_id is distinct from p_dst)))
      or exists (select 1 from licence_status_changes c
-                 where (c.prior_detachment_id = p_src and not (c.new_detachment_id = p_dst and c.new_status is distinct from 'borrowed'))
-                    or (c.new_detachment_id = p_src and not (c.prior_detachment_id = p_dst and c.new_status is distinct from 'borrowed')))
+                 where (c.prior_detachment_id = p_src and (c.new_status = 'borrowed' or c.new_detachment_id is distinct from p_dst))
+                    or (c.new_detachment_id = p_src and (c.new_status = 'borrowed' or c.prior_detachment_id is distinct from p_dst)))
      or exists (select 1 from employee_document_records d where d.filing_site_id = p_src)
      or exists (select 1 from doc201_licence_notice_outbox x
                  where x.recipient_role = 'supervisor' and x.detachment_id = p_src
@@ -84,6 +96,31 @@ comment on function public.merge_detachment_as(uuid, uuid, uuid, text) is
 revoke execute on function public.merge_detachment_as(uuid, uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.merge_detachment_as(uuid, uuid, uuid, text) to service_role;
 
+create or replace function public.edr_filing_site_exists()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $fn$
+begin
+  if new.filing_site_id is null or (tg_op = 'UPDATE' and new.filing_site_id is not distinct from old.filing_site_id) then
+    return new;
+  end if;
+  perform 1 from detachments d where d.id = new.filing_site_id for key share;
+  if not found then
+    raise exception 'That store no longer exists — it may have just been merged into another. Refresh the page and try again.' using errcode = 'P0001';
+  end if;
+  return new;
+end
+$fn$;
+
+revoke all on function public.edr_filing_site_exists() from public, anon, authenticated, service_role;
+
+drop trigger if exists edr_filing_site_exists on public.employee_document_records;
+create trigger edr_filing_site_exists
+  before insert or update of filing_site_id on public.employee_document_records
+  for each row execute function public.edr_filing_site_exists();
+
 do $post$
 begin
   if has_function_privilege('authenticated', 'public.merge_detachment_as(uuid,uuid,uuid,text)', 'EXECUTE')
@@ -96,6 +133,12 @@ begin
   end if;
   if not (select p.proconfig @> array['statement_timeout=45s'] from pg_proc p where p.oid = 'public.merge_detachment_as(uuid,uuid,uuid,text)'::regprocedure) then
     raise exception 'merge_detachment_as lost its statement_timeout';
+  end if;
+  if not exists (select 1 from pg_trigger tg where tg.tgrelid = 'public.employee_document_records'::regclass and tg.tgname = 'edr_filing_site_exists' and tg.tgenabled = 'O' and not tg.tgisinternal)
+     or not (select p.prosecdef and p.proconfig @> array['search_path=public, extensions, pg_temp'] from pg_proc p where p.oid = 'public.edr_filing_site_exists()'::regprocedure)
+     or has_function_privilege('public', 'public.edr_filing_site_exists()', 'EXECUTE') or has_function_privilege('authenticated', 'public.edr_filing_site_exists()', 'EXECUTE')
+     or has_function_privilege('anon', 'public.edr_filing_site_exists()', 'EXECUTE') then
+    raise exception 'edr_filing_site_exists is missing, disabled or not closed';
   end if;
 end
 $post$;

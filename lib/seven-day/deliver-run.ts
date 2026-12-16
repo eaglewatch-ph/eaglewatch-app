@@ -13,12 +13,12 @@ const MAX_DELIVER_CALLS = 5
 const DELIVER_LIMIT = 200
 const EMAIL_BATCH = 50
 
-type DeliverResult = { busy?: boolean; events?: number; notices?: number; skipped_backlog?: number; skipped_disabled?: number; gave_up?: number; errors?: string[] }
+type DeliverResult = { busy?: boolean; events?: number; notices?: number; skipped_backlog?: number; skipped_disabled?: number; gave_up?: number; gave_up_events?: number[]; errors?: string[] }
 type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown> | null }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function deliverSevenDayNotices(sb: any): Promise<{ events: number; notices: number; skipped_backlog: number; skipped_disabled: number; gave_up: number; errors: string[]; calls: number; busy: boolean }> {
-  const total = { events: 0, notices: 0, skipped_backlog: 0, skipped_disabled: 0, gave_up: 0, errors: [] as string[], calls: 0, busy: false }
+export async function deliverSevenDayNotices(sb: any): Promise<{ events: number; notices: number; skipped_backlog: number; skipped_disabled: number; gave_up: number; gave_up_events: number[]; errors: string[]; calls: number; busy: boolean }> {
+  const total = { events: 0, notices: 0, skipped_backlog: 0, skipped_disabled: 0, gave_up: 0, gave_up_events: [] as number[], errors: [] as string[], calls: 0, busy: false }
   for (let i = 0; i < MAX_DELIVER_CALLS; i++) {
     const { data, error } = await sb.rpc('seven_day_deliver', { p_limit: DELIVER_LIMIT })
     if (error) throw new Error('seven_day_deliver failed')
@@ -30,6 +30,7 @@ export async function deliverSevenDayNotices(sb: any): Promise<{ events: number;
     total.skipped_backlog += r.skipped_backlog ?? 0
     total.skipped_disabled += r.skipped_disabled ?? 0
     total.gave_up += r.gave_up ?? 0
+    total.gave_up_events.push(...(r.gave_up_events ?? []))
     if ((r.errors ?? []).length > 0) { total.errors.push(...(r.errors ?? [])); break }
     if ((r.events ?? 0) === 0) break
   }

@@ -16,7 +16,7 @@
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(49);
+select plan(50);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -223,6 +223,17 @@ select pg_temp.ev('approved', 19, 8, null, 4, p_det => 2);
 select pg_temp.run();
 select is((select string_agg((payload ->> 'detachment_name') || '/' || (payload ->> 'day_count'), ',' order by payload ->> 'detachment_name') from public.notifications
             where kind = 'seven_day.approved' and recipient_id = pg_temp.u(10)), 'pgTAP SDD A/1,pgTAP SDD B/1', 'scope: one reader with two sites in one decision gets one notice per site');
+
+-- the same two days voided in ONE group (one guard, one event site, one moment) while the days now sit at two sites: one voided notice per site for the one reader, each with its own
+-- event_id (the second is not dropped by the dedupe index)
+delete from public.notifications where kind like 'seven_day.%';
+select pg_temp.mk('voidtwo');
+select pg_temp.ev('voided', 18, 8, null, null, p_from => 'approved');
+select pg_temp.ev('voided', 19, 8, null, null, p_from => 'approved');
+select pg_temp.run();
+select is((select count(distinct payload ->> 'event_id')::text || '/' || string_agg(payload ->> 'detachment_name', ',' order by payload ->> 'detachment_name') from public.notifications
+            where kind = 'seven_day.voided' and recipient_id = pg_temp.u(10)), '2/pgTAP SDD A,pgTAP SDD B', 'voided: one reader with days at two sites gets one notice per site, each kept');
+delete from public.notifications where kind like 'seven_day.%';
 
 -- two guards created at site A; one of them is corrected to site B before delivery: each site is told about its own guard only
 delete from public.notifications where kind like 'seven_day.%';

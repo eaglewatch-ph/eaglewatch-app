@@ -161,3 +161,4 @@ full record.
 - 2026-12-16 · #269 · 7th-Day Duty path label; employment-history read errors say so instead of showing no history · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1460 runs (474 high)
 - 2026-12-16 · #271 · Old site differences: a city written into the old street is no changed city (#253) · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1451 runs (470 high)
 - 2026-12-16 · #270 · Experience pages: a read error says Couldn't load instead of showing zeros (EWDS H3) · risk medium · rounds 2 · arbiter 1 · awaiting-owner-merge · Codex 7d: 1451 runs (470 high)
+- 2026-12-16 · #262 · 201 files: License Training Certificate becomes the ninth tracked document (#210) · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · substitute 1 · awaiting-owner-merge · Codex 7d: 1450 runs (471 high)

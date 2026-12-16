@@ -166,6 +166,8 @@ describe('20270227090000: the eight functions read the key list from doc201_doc_
     expect(sql).toContain("label           = 'License Training Certificate'")
     expect(sql).toContain('requires_expiry = true')
     expect(sql).toContain('is_required     = true')
+    // Catches: a type retired in the Document Types manager staying inactive after promotion, so the Missing tab (active types only) omits it.
+    expect(sql).toContain('is_active       = true')
     expect(sql).toContain("reminder_days   = '{60,30,7}'")
     expect(sql).toContain("WHERE key = 'training_sbr'")
   })

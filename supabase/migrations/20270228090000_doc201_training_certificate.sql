@@ -28,6 +28,7 @@ UPDATE public.document_types
 SET label           = 'License Training Certificate',
     requires_expiry = true,
     is_required     = true,
+    is_active       = true,
     reminder_days   = '{60,30,7}',
     updated_at      = now()
 WHERE key = 'training_sbr';

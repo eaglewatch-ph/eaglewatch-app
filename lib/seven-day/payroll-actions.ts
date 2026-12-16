@@ -1,12 +1,11 @@
 'use server'
 //
 // The "Payroll list" export of the 7th-Day Duty tab: the approved days of one client, payroll batch and period (seven_day_payroll_rows, INVOKER: row security decides what the
-// viewer reads). Authorization (h13): the reports-sa view gate plus the tab's role rule; a denial THROWS. Fixed failure words, never the database's text; the rows are read in
-// pages (fetchAllRows, the RPC order is total) so more than 1,000 rows are never cut. The browser builds the file. One audit row: ids and a count, never a reason.
+// viewer reads). Authorization (h13): the reports-sa view gate plus the tab's role rule; a denial THROWS. Fixed failure words, never the database's text; the RPC returns the
+// whole list as ONE jsonb value (one statement: one snapshot, no 1,000-row ceiling, no paging). The browser builds the file. One audit row: ids and a count, never a reason.
 import { assertSectionView } from '@/lib/admin-rbac/require'
 import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
 import { getAuthUser } from '@/lib/auth'
-import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { isNextControlFlowError } from '@/lib/pdf/error-response'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
@@ -37,11 +36,9 @@ export async function exportSevenDayPayroll(clientKind: string, batchId: string,
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const db = (await createClient()) as any
-    const rows = await fetchAllRows<RpcRow>(
-      () => db.rpc('seven_day_payroll_rows', { p_client_kind: clientKind, p_batch_id: batchId, p_period_id: periodId }),
-      1000,
-      { tiebreak: ['guard_name', 'work_date', 'duty_id'] },
-    )
+    const { data: list, error: listErr } = await db.rpc('seven_day_payroll_rows', { p_client_kind: clientKind, p_batch_id: batchId, p_period_id: periodId })
+    if (listErr || !Array.isArray(list)) return { error: FAILED }
+    const rows = list as RpcRow[]
     const { data: period } = await db.from('payroll_periods').select('start_date, end_date, batch_id').eq('id', periodId).maybeSingle()
     const { data: batch } = await db.from('payroll_batches').select('batch_number').eq('id', batchId).maybeSingle()
     if (!period || !batch) return { error: FAILED }

@@ -11,8 +11,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     rpc: (_fn: string, args: unknown) => {
       m.rpcArgs.push(args)
-      const rows = m.rpcRows
-      return { range: async (a: number, b: number) => ({ data: rows.slice(a, b + 1), error: null, status: 200 }), order: function () { return this } }
+      return Promise.resolve({ data: m.rpcRows, error: null })
     },
     from: (t: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: t === 'payroll_periods' ? { start_date: '2027-01-01', end_date: '2027-01-15', batch_id: 'b' } : { batch_number: 3 } }) }) }) }),
   }),
@@ -26,12 +25,13 @@ const row = (i: number) => ({ duty_id: `d${i}`, guard_name: `Sample, Guard ${i}`
 beforeEach(() => { m.roles = ['admin']; m.rpcRows = []; m.audit.mockReset(); m.assertSectionView.mockReset(); m.rpcArgs = [] })
 
 describe('exportSevenDayPayroll', () => {
-  // failure caught: a payroll list cut at PostgREST's 1,000-row ceiling (a busy batch silently loses guards from the list)
+  // failure caught: a payroll list read in pages that mixes rows from before and after a decision (and one cut at PostgREST's 1,000-row ceiling): the whole list is ONE rpc value
   it('returns every row of a list longer than 1,000 and names the client, batch and period dates in the file', async () => {
     m.rpcRows = Array.from({ length: 1250 }, (_, i) => row(i))
     const r = await exportSevenDayPayroll('mcdonalds', ID, ID)
     if (!('ok' in r)) throw new Error('expected ok')
     expect(r.data.rows).toHaveLength(1250)
+    expect(m.rpcArgs).toHaveLength(1)
     expect(r.data.filename).toBe('7th-day-duty-payroll-mcdonalds-batch-3-2027-01-01-to-2027-01-15.xlsx')
     expect(r.data.rows[0][6]).toBe('Emergency: a valid justification')
     expect(m.audit).toHaveBeenCalledTimes(1)

@@ -25,7 +25,7 @@ create function pg_temp.rows(p_batch int, p_period int) returns text language pl
 declare v text;
 begin
   select coalesce(string_agg(r.guard_name || ' by ' || r.approved_by, ',' order by r.guard_name, r.work_date, r.duty_id), '') into v
-    from public.seven_day_payroll_rows('mcdonalds', pg_temp.bt(p_batch), pg_temp.pd(p_period)) r;
+    from jsonb_to_recordset(public.seven_day_payroll_rows('mcdonalds', pg_temp.bt(p_batch), pg_temp.pd(p_period))) as r(guard_name text, work_date date, duty_id uuid, approved_by text);
   return v;
 exception when others then return sqlstate; end $$;
 grant execute on function pg_temp.u(int), pg_temp.e(int), pg_temp.d(int), pg_temp.dut(int), pg_temp.act(int), pg_temp.rows(int, int), pg_temp.bt(int), pg_temp.pd(int) to public;
@@ -83,10 +83,10 @@ select pg_temp.act(1);
 select is(pg_temp.rows(1, 1), 'Sample, Guard A by Sample, Approver One,Sample, Guard C by Sample, Approver Two', 'batch 1: only its own guards; the re-approved day is attributed to the new decider');
 select is(pg_temp.rows(2, 2), 'Sample, Guard B by Sample, Approver One', 'batch 2 (same dates): only its own guard, nobody from batch 1');
 select is(position('Guard D' in pg_temp.rows(1, 1)), 0, 'a superseded approval (the day was reopened and waits again) is never listed');
-select is((select count(*)::int from public.seven_day_payroll_rows('mcdonalds', pg_temp.bt(1), pg_temp.pd(1)) r where r.guard_name = 'Sample, Guard C'), 1, 'a day approved twice (restore) is listed once');
+select is((select count(*)::int from jsonb_array_elements(public.seven_day_payroll_rows('mcdonalds', pg_temp.bt(1), pg_temp.pd(1))) r where r ->> 'guard_name' = 'Sample, Guard C'), 1, 'a day approved twice (restore) is listed once');
 select is(pg_temp.rows(1, 2), '22023', 'a period of another batch is refused');
 select is(pg_temp.rows(1, 99), '22023', 'a made-up period is refused');
-select is((select count(*)::int from public.seven_day_payroll_rows('planet-sports', pg_temp.bt(1), pg_temp.pd(1))), 0, 'the other client has no rows');
+select is(public.seven_day_payroll_rows('planet-sports', pg_temp.bt(1), pg_temp.pd(1)), '[]'::jsonb, 'the other client has an empty list, not null');
 select pg_temp.act(4);
 select is(pg_temp.rows(1, 1), '', 'an SA of another site reads none of site A''s approvals');
 select pg_temp.act(3);

@@ -119,4 +119,19 @@ describe('computeColumnDropHistory', () => {
     )
     expect(h.columns.map((c) => c.key)).toEqual(['chest_xray'])
   })
+
+  // Failure caught: batches imported before the training certificate existed could not list it as absent, so the drop rate counted them as
+  // carrying it (or, were they read as misses, reported Training missing from every earlier export).
+  it('leaves a batch that could not record a column out of that column\'s counts', () => {
+    const old = (d: string): ColumnHistoryBatch => ({ importDate: d, fileDate: d, absentColumns: [], unrecordedColumns: ['training_sbr'] })
+    const h = computeColumnDropHistory([
+      batch('2026-12-15', ['training_sbr']),
+      old('2026-12-01'),
+      old('2026-11-17'),
+    ])
+    const training = h.columns.find((c) => c.key === 'training_sbr')!
+    expect(training.dropped).toBe(1)
+    expect(training.considered).toBe(1)
+    expect(training.marks).toHaveLength(1)
+  })
 })

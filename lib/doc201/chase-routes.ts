@@ -48,6 +48,7 @@ const ROUTE_OF: Record<Doc201GridKey, Doc201ChaseRouteKey> = {
   drug_test: 'clinic',
   medical_cert: 'clinic',
   chest_xray: 'clinic',
+  training_sbr: 'licence', // the certificate is a licence-renewal prerequisite
   [DOC201_LESC_KEY]: 'licence',
 }
 
@@ -84,7 +85,7 @@ export const DOC201_CHASE_ROUTES: readonly Doc201ChaseRoute[] = [
   {
     key: 'licence',
     label: 'Security licence',
-    blurb: 'LESC renewal through PNP-SOSIA. Held on the employee record, not as a document file.',
+    blurb: 'LESC renewal through PNP-SOSIA, plus the license training certificate it needs. The licence date is held on the employee record; the certificate is a document record.',
     keys: keysForRoute('licence'),
   },
 ]
@@ -103,7 +104,7 @@ export const CHASE_ROUTE_CUSTOM_KEY = 'custom'
 
 /** The chip key a document selection corresponds to: `'all'` for the full selection (every grid document AND other documents), a route
  *  key or `'medical'` for the preset's exact key set with no other documents (the only meaning those `?types=` links ever had), and
- *  `'custom'` for anything else (a hand-picked set, a preset plus other documents, all eight grid documents without other documents).
+ *  `'custom'` for anything else (a hand-picked set, a preset plus other documents, all nine grid documents without other documents).
  *  Before the per-document selection existed an unknown set resolved to `'all'` and lit the All chip while still narrowing the data;
  *  now the chip row says so.
  *

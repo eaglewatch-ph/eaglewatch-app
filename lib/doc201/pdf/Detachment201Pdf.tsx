@@ -97,17 +97,18 @@ export const COLORS = {
  * box. The document columns share what is left equally, and the name column
  * takes the remainder, so the whole row can never sum past the page; see
  * chaseGridLayout. The checks with teeth are on the DERIVED widths: a wider
- * fixed column shrinks the document columns, and eight of them must still hold
+ * fixed column shrinks the document columns, and nine of them must still hold
  * the cell vocabulary (see pdfCellFor) at 7pt, measured with the real Arimo
  * advance widths in the test.
  *
- * ORIENTATION (decision 2026-11-09): PORTRAIT, kept. Eight document columns +
- * number + name + tally + tick fit the 552pt budget at 47pt per document column
- * and 108pt of name (the hand-written DATE column that used to take 40pt is
+ * ORIENTATION (decision 2026-11-09): PORTRAIT, kept. Nine document columns (the
+ * license training certificate joined 2026-12) + number + name + tally + tick fit the 552pt budget at 41pt per document column
+ * and 115pt of name (it was 47 / 108 at eight; the widest cell token, "1946d over", is 36.6pt bold at 7pt, so 41 still holds it on one
+ * line at full 7pt text) (the hand-written DATE column that used to take 40pt is
  * gone, owner 2026-11-11: it was always empty, and a sign-off block closes
  * each site instead; the number column took 16pt and the Done column shrank
  * 30 -> 20 once it no longer sat beside "Guard", both to their measured widths
- * plus 1pt in hand: 16 + 108 + 8 * 47 + 32 + 20 = 552). Landscape would have bought 180pt more width at the cost of a
+ * plus 1pt in hand: 16 + 115 + 9 * 41 + 32 + 20 = 552). Landscape would have bought 180pt more width at the cost of a
  * quarter of the rows per page across a pack of hundreds of pages, and LEGAL
  * would then be a different WIDTH from LETTER, breaking the one-set-of-widths
  * guarantee in paper.ts. With fewer documents selected the columns widen
@@ -134,7 +135,7 @@ export const PDF_NUM_COL_W = 16
 export const PDF_TICK_COL_W = 20
 /** "In date": `5 of 8`, right-aligned (~19pt of ink at 7.5pt). The bold 7pt header ("In date", ~22.6pt) stays on ONE line. */
 export const PDF_OK_COL_W = 32
-/** Narrowest the guard-name column may get (it is the remainder column; exactly its width at 8 documents). 108pt is 102.5pt of text (less
+/** Narrowest the guard-name column may get (it is the remainder column; its width at 9 documents is 115pt). 108pt is 102.5pt of text (less
  *  the 0.5pt rule and the paddings), which holds "Dela Cruz, Juan Miguel S." (97.4pt bold at 8pt) and other 24-25 character names on one
  *  line; a longer name wraps to a second line, which the variable row height absorbs. */
 export const PDF_NAME_COL_MIN_W = 108
@@ -402,8 +403,8 @@ export function ChaseListTable({ rows, docKeys, signOff = true, nameHeader, whol
  *  torn across a page break, every second row is shaded, and the sign-off block rides with the LAST row. The compliance sheets and the Hard
  *  copies pack differ only in their cells and the tally column's header ("In date" / "Owed"). `nameHeader` is "Guard" except on the compiled
  *  lists, whose name cell also carries the detachment ("Guard - Detachment") and is long enough to wrap: `wholeWordNames` makes it wrap at
- *  spaces only, never "Mcd Ak- lan". The document columns cannot give the name column more width: they are already the 47pt that the cell
- *  vocabulary needs at eight documents (see CELL_TEXT_BUDGET_PT), and with fewer documents chaseGridLayout already widens the name. */
+ *  spaces only, never "Mcd Ak- lan". The document columns cannot give the name column more width: they are already the 41pt that the cell
+ *  vocabulary needs at nine documents (see CELL_TEXT_BUDGET_PT), and with fewer documents chaseGridLayout already widens the name. */
 export function ChaseGridTable({ rows, docKeys, tallyHeader, signOff = true, nameHeader = 'Guard', wholeWordNames = false }: { rows: readonly ChaseGridRow[]; docKeys: readonly Doc201GridKey[]; tallyHeader: string; signOff?: boolean; nameHeader?: string; wholeWordNames?: boolean }) {
   const { docW, nameW } = chaseGridLayout(docKeys.length)
   return (
@@ -437,7 +438,7 @@ export function ChaseGridTable({ rows, docKeys, tallyHeader, signOff = true, nam
                 <Text style={styles.guardName} hyphenationCallback={wholeWordNames ? noHyphenation : undefined}>{r.name}</Text>
                 {/* The role tag rides on the code line, not after the name: "(Supervisor)" after a long name broke mid-word
                     ("Su-pervisor") in a narrow name column; on the code line it fits on one line and the name keeps the full width. A Courier 7pt
-                    code is 4.2pt a character and "  ·  Supervisor" 43.6pt, so against the 102.5pt of name text at 8 documents the tag stays on
+                    code is 4.2pt a character and "  ·  Supervisor" 43.6pt, so against the 102.5pt of name text at the 108pt minimum the tag stays on
                     the line for codes up to 14 characters (12 measured in the test; real codes are shorter). */}
                 {(r.guardCode || r.roleTag) && (
                   <Text style={styles.guardCode}>
@@ -508,7 +509,7 @@ export default function Detachment201Pdf({ data }: { data: Detachment201PdfData 
   return (
     <Document title={`201 File Compliance — ${data.detachmentName}${data.scopeLabel ? ` — ${data.scopeLabel}` : ''}`}>
       {/* PORTRAIT, for the whole document (never flipped mid-way). The grid
-          fits portrait: number + name + eight document columns at 47pt
+          fits portrait: number + name + nine document columns at 41pt
           each + tally + Done = the 552pt budget (see the column arithmetic above).
           Landscape would spend a quarter of every page's height to buy width
           the sheet no longer needs, across a pack that runs to hundreds of

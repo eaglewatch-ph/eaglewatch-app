@@ -3,8 +3,8 @@
 // Per-document-type freshness for the 201 list.
 //
 // "Last import" is a single date only if every export carries every column.
-// It doesn't. Three of the eight grid columns are OPTIONAL at the source
-// (APE, Chest PA, LESC — see DOC201_OPTIONAL_COLUMN_LABELS): when HR's export
+// It doesn't. Four of the nine grid columns are OPTIONAL at the source
+// (APE, Chest PA, Training, LESC — see DOC201_OPTIONAL_COLUMN_LABELS): when HR's export
 // drops one, the parser records it in Doc201ParseResult.absentOptionalColumns,
 // the import writes NOTHING for that type, and the previously-imported values
 // simply stay put. The Overview then reported one global "Last import" date
@@ -25,7 +25,7 @@ import { DOC201_GRID_KEYS, DOC201_GRID_SHORT_LABELS, type Doc201GridKey } from '
  *  module (and its client-component consumers) stay off the xlsx-importing
  *  module. The other five are required — a file missing one fails to parse at
  *  all, so they can never lag. */
-export const DOC201_OPTIONAL_GRID_KEYS: readonly Doc201GridKey[] = ['medical_cert', 'chest_xray', 'lesc']
+export const DOC201_OPTIONAL_GRID_KEYS: readonly Doc201GridKey[] = ['medical_cert', 'chest_xray', 'training_sbr', 'lesc']
 
 /** The ONE date every 201 surface headlines as "how old is this data" (#1763).
  *
@@ -69,6 +69,16 @@ export interface FreshnessBatch {
    *  batch predates the field being recorded (committed before 2026-08-13) —
    *  treated as "carried everything", which is what those exports did. */
   absentColumns?: readonly string[] | null
+  /** Optional columns this batch had no way to record (see unrecordedColumns). Neither a carrier nor a drop for those keys. */
+  unrecordedColumns?: readonly string[] | null
+}
+
+/** The optional columns a committed batch could not have recorded. A batch committed before the training certificate existed could never list
+ *  it in absentOptionalColumns, so reading it as "carried everything" would date Training from a file that never had the column. Such a batch's
+ *  stats.perType (staged by that release) has no training_sbr entry, and a batch with no perType map at all predates the certificate too. */
+export function unrecordedColumns(stats: { perType?: Record<string, unknown> | null } | null | undefined): string[] {
+  const perType = stats?.perType
+  return !perType || !('training_sbr' in perType) ? ['training_sbr'] : []
 }
 
 export interface DocTypeFreshness {
@@ -126,6 +136,7 @@ export function computeDoc201Freshness(batches: readonly FreshnessBatch[]): Doc2
     let droppedFrom = 0
     let carrier: FreshnessBatch | null = null
     for (const b of batches) {
+      if (b.unrecordedColumns?.includes(key)) continue // could not record it: not a carrier and not a drop
       // A required column is present in every parseable file, so only the
       // optional keys can ever be listed as absent — but keying off the
       // recorded list (rather than DOC201_OPTIONAL_GRID_KEYS) means a future

@@ -34,14 +34,14 @@ const pack = { generatedOn: 'Nov 12, 2026', scopeLabel: null, paper: 'LETTER' as
 describe('HardCopies201Pdf (one site)', () => {
   it('prints the grid: # | Guard | a column per document | Owed | Done, guards A-Z, the cell text one line each', async () => {
     const [page] = await layoutPages(HardCopies201Pdf({ data: single() }))
-    expect(page.header).toEqual(['#', 'Guard', 'Neuro- Psych', 'Drug Test', 'NBI', 'Barangay', 'Police', 'APE', 'Chest PA', 'LESC', 'Owed', 'Done'])
+    expect(page.header).toEqual(['#', 'Guard', 'Neuro- Psych', 'Drug Test', 'NBI', 'Barangay', 'Police', 'APE', 'Chest PA', 'Training', 'LESC', 'Owed', 'Done'])
     expect(page.rows.map((r) => r.name)).toEqual(['Abad, Beta', 'Cruz, Alpha'])
     const cruz = page.rows[1]
     const at = (k: string) => cruz.cellTexts[DOC201_GRID_KEYS.indexOf(k as never)]
     expect(at('nbi_clearance')).toEqual(['bring orig.', 'due 20 Nov'])
     expect(at('drug_test')).toEqual(['bring orig.', 'past due'])
     expect(at('police_clearance')).toEqual([])
-    expect(page.rows[0].cellTexts[DOC201_GRID_KEYS.indexOf('police_clearance')]).toEqual(['bring orig.', 'w/ supervisor'])
+    expect(page.rows[0].cellTexts[DOC201_GRID_KEYS.indexOf('police_clearance')]).toEqual(['bring orig.', 'w/ superv.'])
     for (const r of page.rows) for (const c of r.cellLineCounts) for (const n of c) expect(n).toBe(1)
     expect(signOffCount(page)).toBe(1)
   }, 20000)
@@ -81,7 +81,7 @@ describe('HardCopies201Pdf (one site)', () => {
         : row({ doc_key: k, promised_by: '2026-11-28', deadline: 'due' })),
     })
     const [page] = await layoutPages(HardCopies201Pdf({ data: { ...single(), site: wide[0] } }))
-    expect(page.rows[0].cellLineCounts.flat()).toEqual(Array(16).fill(1))
+    expect(page.rows[0].cellLineCounts.flat()).toEqual(Array(18).fill(1))
   }, 20000)
 
   it('supervisor-held papers with a hand-over date print it, on two lines at most (every column, widest month)', async () => {
@@ -93,10 +93,10 @@ describe('HardCopies201Pdf (one site)', () => {
       })),
     })
     const [page] = await layoutPages(HardCopies201Pdf({ data: { ...single(), site: held[0] } }))
-    expect(page.rows[0].cellLineCounts.flat()).toEqual(Array(16).fill(1))
+    expect(page.rows[0].cellLineCounts.flat()).toEqual(Array(18).fill(1))
     const cells = page.rows[0].cellTexts.map((t) => t.join(' '))
-    expect(cells.filter((t) => t.includes('w/ supervisor') && t.includes('past due'))).toHaveLength(4)
-    expect(cells.filter((t) => t.includes('w/ supervisor') && t.includes('due 28 Nov'))).toHaveLength(4)
+    expect(cells.filter((t) => t.includes('w/ superv.') && t.includes('past due'))).toHaveLength(4)
+    expect(cells.filter((t) => t.includes('w/ superv.') && t.includes('due 28 Nov'))).toHaveLength(5) // nine columns: even positions are due-dated
   }, 20000)
 
   it('a long list continues on the next page with the head repeated and the sign-off once, on the last row', async () => {
@@ -106,7 +106,7 @@ describe('HardCopies201Pdf (one site)', () => {
     })
     const pages = await layoutPages(HardCopies201Pdf({ data: { ...single(), site: many[0] } }))
     expect(pages.length).toBeGreaterThan(1)
-    for (const p of pages) expect(p.header[10]).toBe('Owed')
+    for (const p of pages) expect(p.header[11]).toBe('Owed')
     expect(pages.reduce((n, p) => n + signOffCount(p), 0)).toBe(1)
     expect(pages.flatMap((p) => p.rows).map((r) => r.num)).toEqual(Array.from({ length: 60 }, (_, i) => String(i + 1)))
     expect(pages[1].text.join(' ')).toContain('Page 2 of')
@@ -153,7 +153,7 @@ describe('HardCopiesList201Pdf (compiled, ?layout=list)', () => {
   it('is ONE table on one page over every site: no cover, no page per site, "Guard Name - Detachment" names in site then guard order', async () => {
     const pages = await layoutPages(HardCopiesList201Pdf({ data: list }))
     expect(pages).toHaveLength(1)
-    expect(pages[0].header).toEqual(['#', 'Guard - Detachment', 'Neuro- Psych', 'Drug Test', 'NBI', 'Barangay', 'Police', 'APE', 'Chest PA', 'LESC', 'Owed', 'Done'])
+    expect(pages[0].header).toEqual(['#', 'Guard - Detachment', 'Neuro- Psych', 'Drug Test', 'NBI', 'Barangay', 'Police', 'APE', 'Chest PA', 'Training', 'LESC', 'Owed', 'Done'])
     expect(pages[0].rows.map((r) => r.name)).toEqual(['Abad, Beta - Site One', 'Cruz, Alpha - Site One', 'Dela, Gamma - Site Two'])
     expect(pages[0].rows.map((r) => r.num)).toEqual(['1', '2', '3'])
     expect(signOffCount(pages[0])).toBe(1)

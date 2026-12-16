@@ -30,7 +30,7 @@ vi.mock('@/components/guards/GuardThumbnail', () => ({ default: () => null, Guar
 import ExpiringFilesView from '../ExpiringFilesView'
 
 const FRESHNESS = { newestImport: null, newestFileDate: null, types: [], lagging: [] }
-const NO_DRUG = 'neuro_psych,nbi_clearance,barangay_clearance,police_clearance,medical_cert,chest_xray,lesc'
+const NO_DRUG = 'neuro_psych,nbi_clearance,barangay_clearance,police_clearance,medical_cert,chest_xray,training_sbr,lesc'
 const headers = () => within(screen.getByRole('table')).getAllByRole('columnheader').map((th) => th.textContent?.trim())
 
 function mount() {

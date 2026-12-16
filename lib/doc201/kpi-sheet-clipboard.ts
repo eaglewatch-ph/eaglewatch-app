@@ -9,7 +9,7 @@ import type { Doc201GridKey } from './expiry'
 import type { ExpiredHistoryData } from './expired-history'
 
 /** The sheet's row order. NOT the table's (which runs Neuro, Drug, NBI,
- *  Barangay, Police, …) and NOT all eight doc types: the sheet's Expired 201
+ *  Barangay, Police, …) and NOT all nine grid documents: the sheet's Expired 201
  *  block tracks these five only, so TOTAL is the sum of these five — APE,
  *  Chest PA and LESC never enter it. */
 export const KPI_SHEET_ROW_KEYS: readonly Doc201GridKey[] = [

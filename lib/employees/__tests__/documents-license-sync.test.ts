@@ -110,13 +110,13 @@ beforeEach(() => {
 })
 
 describe('type read', () => {
-  it('is ONE document_types query (7 types + Security License); doc201_type_ids stays the 7 (no lesc id)', async () => {
+  it('is ONE document_types query (8 types + Security License); doc201_type_ids stays the 8 (no lesc id)', async () => {
     pre(prevRow('2026-01-01', T_LESC))
     rpcRead(wrote())
     await upsertDocumentRecord(lescInput({ expiryDate: '2026-01-01' }))
     expect(h.typeReads).toHaveLength(1)
     expect(h.typeReads[0]).toContain('security_license')
-    expect(h.typeReads[0]).toHaveLength(8)
+    expect(h.typeReads[0]).toHaveLength(9)
     const ids = h.rpcCalls[0].p.doc201_type_ids as string[]
     expect(ids).toContain(T_NBI)
     expect(ids).not.toContain(T_LESC)

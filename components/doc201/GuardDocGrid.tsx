@@ -132,7 +132,7 @@ function DocCellView({ cell, emphasis, pending, missing, onSubmit, extras, wrap 
  * Phone row for ONE document: label left, expiry + relative status right, and
  * the renewal action inline.
  *
- * Replaces the 2-column card grid this used to be. With eight docs of unequal
+ * Replaces the 2-column card grid this used to be. With nine docs of unequal
  * height (only expired/expiring cells grow a "Submit renewal" link) the grid
  * left ragged holes — a lone POLICE cell with an empty half-row beside it, and
  * a floating link with nothing next to it. A flat list has no holes, keeps the
@@ -254,7 +254,7 @@ export default function GuardDocGrid({
   wrapCells = false,
 }: {
   /** Let a document cell's status line ("142 days overdue") wrap instead of forcing the column as wide as its text; the date stays on one line.
-   *  Desktop table only. Opt-in so every other caller keeps its nowrap cells: the admin chase grid sets it so all eight columns plus the guard fit
+   *  Desktop table only. Opt-in so every other caller keeps its nowrap cells: the admin chase grid sets it so all nine columns plus the guard fit
    *  the page width at 1280 with nothing dropped or clipped. */
   wrapCells?: boolean
   /** Tighter horizontal padding on the document columns, for a grid that sits inside a padded card (the HR profile's 201 Files panel:

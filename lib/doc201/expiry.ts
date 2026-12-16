@@ -7,13 +7,13 @@
 
 import { diffDaysPHT } from '@/lib/datetime/pht'
 
-/** The seven 201-list document types, in file column order.
+/** The eight record-based 201-list document types, in file column order.
  *
  *  This is the single source of truth for the whole 201 program: the parser,
  *  the diff engine, every grid / roster / portal / PDF surface and every CSV
  *  export iterate it, so adding a key here propagates everywhere. The only
  *  things that do NOT follow automatically are the SQL key list
- *  `public.doc201_doc_keys()` (migration 20270227090000), which must change
+ *  `public.doc201_doc_keys()` (latest migration: 20270228090000), which must change
  *  together with this list, and the header matchers in ./types. */
 export const DOC201_DOC_KEYS = [
   'neuro_psych',
@@ -23,11 +23,12 @@ export const DOC201_DOC_KEYS = [
   'police_clearance',
   'medical_cert',
   'chest_xray',
+  'training_sbr',
 ] as const
 export type Doc201DocKey = (typeof DOC201_DOC_KEYS)[number]
 
 /** Short column labels for the doc grid (portal + admin drill-down). Kept
- *  short because they are table headers in an 8-column grid — "APE" and
+ *  short because they are table headers in a 9-column grid (eight types plus LESC) — "APE" and
  *  "Chest PA" are the medical officer's own shorthand. */
 export const DOC201_DOC_SHORT_LABELS: Record<Doc201DocKey, string> = {
   neuro_psych: 'Neuro-Psych',
@@ -37,6 +38,7 @@ export const DOC201_DOC_SHORT_LABELS: Record<Doc201DocKey, string> = {
   police_clearance: 'Police',
   medical_cert: 'APE',
   chest_xray: 'Chest PA',
+  training_sbr: 'Training',
 }
 
 /** LESC (employees.license_expiry_date) rides the doc grids as a sixth
@@ -52,12 +54,13 @@ export const DOC201_GRID_SHORT_LABELS: Record<Doc201GridKey, string> = {
 
 /** Full document names for row-per-document surfaces (guard "My Documents",
  *  the profile Overview's 201 card) — the short labels above stay reserved
- *  for the 8-column grids where width is scarce. */
+ *  for the 9-column grids where width is scarce. */
 export const DOC201_GRID_FULL_LABELS: Record<Doc201GridKey, string> = {
   neuro_psych: 'Neuro-Psychiatric Test', drug_test: 'Drug Test',
   nbi_clearance: 'NBI Clearance', barangay_clearance: 'Barangay Clearance',
   police_clearance: 'Police Clearance', medical_cert: 'Annual Physical Exam (APE)',
-  chest_xray: 'Chest X-Ray (PA)', lesc: 'Security License (LESC)',
+  chest_xray: 'Chest X-Ray (PA)', training_sbr: 'License Training Certificate',
+  lesc: 'Security License (LESC)',
 }
 
 /** The two doc types the medical officer owns (owner decision 2026-08-05:
@@ -183,7 +186,7 @@ export function zeroPerTypeStats(): Doc201PerTypeStats {
 }
 
 /** Fixed display order for the profile Overview's 201 Documents card (owner
- *  decision 2026-08-24): Security License first, then the medical pair, then
+ *  decision 2026-08-24): Security License first, then its training certificate, then the medical pair, then
  *  the clearances, then the rest. FIXED on purpose — every guard's card has
  *  the same rows in the same places; urgency is carried by colour/badges/the
  *  pending callout, never by position. Exhaustive Record: adding a grid key
@@ -191,11 +194,12 @@ export function zeroPerTypeStats(): Doc201PerTypeStats {
  *  drop a document (an ordered array would). */
 export const DOC201_PROFILE_DOC_RANK: Record<Doc201GridKey, number> = {
   [DOC201_LESC_KEY]: 0,
-  medical_cert: 1,
-  chest_xray: 2,
-  nbi_clearance: 3,
-  police_clearance: 4,
-  barangay_clearance: 5,
-  neuro_psych: 6,
-  drug_test: 7,
+  training_sbr: 1,
+  medical_cert: 2,
+  chest_xray: 3,
+  nbi_clearance: 4,
+  police_clearance: 5,
+  barangay_clearance: 6,
+  neuro_psych: 7,
+  drug_test: 8,
 }

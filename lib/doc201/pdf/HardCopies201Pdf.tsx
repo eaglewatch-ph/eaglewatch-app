@@ -2,7 +2,7 @@
 //
 // The Hard copies pack: the paper twin of the Overview "Hard copies outstanding" card. Per site, a letterhead sheet with the card's own
 // numbers as tiles and a guard x document grid of the ORIGINALS HR still lacks for documents that are on file and not expired
-// ("bring orig." + "due 20 Nov" / "past due" / "w/ supervisor"). The compliance pack (Detachment201Pdf / BulkChase201Pdf) lists expired
+// ("bring orig." + "due 20 Nov" / "past due" / "w/ superv."). The compliance pack (Detachment201Pdf / BulkChase201Pdf) lists expired
 // documents only (owner 2026-11-12); originals live here.
 //
 // It reuses the compliance sheets' parts rather than drawing its own: letterhead, stat tiles, the grid table (fixed repeating head, a row
@@ -61,7 +61,7 @@ export function HardCopyLegend({ align = 'center' }: { align?: 'center' | 'left'
       parts={[
         'Originals HR still lacks for documents on file (not expired) · ',
         { text: 'Red', tone: 'red' }, ' = past its due date · ',
-        { text: 'Amber', tone: 'amber' }, ' = owed, with its due date if one was set · w/ supervisor = a supervisor holds it, deliver to HR (its hand-over date under it, if set) · ',
+        { text: 'Amber', tone: 'amber' }, ' = owed, with its due date if one was set · w/ superv. = a supervisor holds it, deliver to HR (its hand-over date under it, if set) · ',
         'Due date set includes past due · blank = nothing owed',
       ]}
     />

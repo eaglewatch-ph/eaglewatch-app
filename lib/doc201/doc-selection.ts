@@ -16,7 +16,7 @@
 //   `?types=a,b,other`           grid documents a and b AND the non-grid ones
 //
 // `other` governs only the "Bring original" lines for documents outside the
-// eight grid columns (the grid has no column for them). It is NOT a grid key,
+// nine grid columns (the grid has no column for them). It is NOT a grid key,
 // so `parseDocTypesParam` (./expiry) keeps ignoring it and the clinic-batch
 // route that still uses that parser is unaffected.
 //

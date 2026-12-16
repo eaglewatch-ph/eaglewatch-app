@@ -41,6 +41,7 @@ import {
   DOC201_IMPORT_STALE_DAYS,
   zeroPerTypeStats,
   type Doc201GridKey,
+  type Doc201PerTypeStats,
 } from '@/lib/doc201/expiry'
 import { freshnessFor } from '@/lib/doc201/freshness'
 import { getDoc201Freshness } from '@/lib/doc201/read'
@@ -240,7 +241,7 @@ function resolveDocRows(
   })
 }
 
-/** document_types.id → label. The seven record types use their short grid
+/** document_types.id → label. The eight record types use their short grid
  *  label; the security licence (not an employee_document_records type) gets its
  *  full name so its rows never read "Unknown document". */
 function buildDocLabelByTypeId(
@@ -267,6 +268,13 @@ interface MatchPhase {
   codeNameMismatches: Doc201CodeNameMismatch[]
   /** Guards HR's file marks as left that the app still has active (informational). */
   statusDisagreements: Doc201StatusDisagreement[]
+}
+
+function withoutUnreadTraining(perType: Doc201PerTypeStats, rows: Doc201ParsedRow[]): Doc201PerTypeStats {
+  // Zero rows too: an empty file can carry no certificate date.
+  if (rows.some((r) => 'training_sbr' in r.expiries)) return perType
+  const { training_sbr: _unread, ...rest } = perType
+  return rest as Doc201PerTypeStats // the done screen fills the missing key itself, as for a seven-key plan
 }
 
 function stagedMatchStats(mp: MatchPhase): StagedMatchStats {
@@ -882,7 +890,11 @@ async function commitClaimedBatch(
     // ?? zeroPerTypeStats(): same reason as the licence counters above — a
     // commit_plan staged by the previous deploy has no per-type map, and
     // replaying it must not write `undefined` into the stats jsonb.
-    perType: plan.diffStats.perType ?? zeroPerTypeStats(),
+    // Kept as staged: a plan staged before the ninth document keeps its seven-key map, which is how the freshness readers tell that batch
+    // could not record the training certificate (lib/doc201/freshness.ts unrecordedColumns). The done screen fills the missing key itself.
+    // A preview staged before the certificate existed (its rows have no training_sbr key) is re-diffed here and would persist a full map: drop
+    // the key so that batch still reads as unable to record the certificate.
+    perType: withoutUnreadTraining(plan.diffStats.perType ?? zeroPerTypeStats(), payload.rows),
     // Read back off the staged payload rather than re-parsing: the file is long
     // gone by commit time. `?? []` covers a preview staged by a deploy that
     // predates the field — same "carried everything" default the freshness

@@ -164,7 +164,7 @@ describe('page header and footer (rendered)', () => {
 describe('column arithmetic', () => {
   // The widths are IMPORTED, not re-declared. A test carrying its own copy of these numbers stays green while the stylesheet walks off the
   // page — which is exactly what happened to the previous version of this suite.
-  it('fills the 612pt page width exactly for 1 to 8 selected documents', () => {
+  it('fills the 612pt page width exactly for 1 to 9 selected documents', () => {
     // 612 less 30pt padding each side. Both LETTER and LEGAL are 612 wide, so this one figure serves both — see lib/doc201/pdf/paper.ts.
     expect(PDF_USABLE_W).toBe(552)
     for (let n = 1; n <= DOC201_GRID_KEYS.length; n++) {
@@ -174,16 +174,17 @@ describe('column arithmetic', () => {
     }
   })
 
-  it('keeps the eight document columns at 47pt (46 at the very least) with a 108pt name column', () => {
-    // The DATE column's 40pt went to the document columns (42 -> 47); the # column (16pt) and a narrower Done column (30 -> 20) came out of the name (114 -> 108).
+  it('keeps the nine document columns at 41pt with a 115pt name column (the minimum 108 is not needed)', () => {
+    // The ninth grid document (license training certificate, 2026-12) took the columns from 47 to 41pt (floor(376 / 9)); the name column is the
+    // remainder: 552 - 68 fixed - 9 * 41 = 115, above its 108 minimum, so it did not have to narrow. Portrait and one set of widths are kept.
     const { docW, nameW } = chaseGridLayout(DOC201_GRID_KEYS.length)
-    expect(docW).toBeGreaterThanOrEqual(46)
-    expect(docW).toBe(47)
-    expect(nameW).toBe(108)
-    expect(nameW).toBe(PDF_NAME_COL_MIN_W)
+    expect(DOC201_GRID_KEYS).toHaveLength(9)
+    expect(docW).toBe(41)
+    expect(nameW).toBe(115)
+    expect(nameW).toBeGreaterThanOrEqual(PDF_NAME_COL_MIN_W)
   })
 
-  it('leaves the guard name at least 100pt of text at 8 documents (the column less its rule and both paddings)', () => {
+  it('leaves the guard name at least 100pt of text at 9 documents (the column less its rule and both paddings)', () => {
     const { nameW } = chaseGridLayout(DOC201_GRID_KEYS.length)
     expect(nameW - 0.5 - PDF_NAME_PAD_LEFT - PDF_NAME_PAD_RIGHT).toBeGreaterThanOrEqual(100)
   })
@@ -191,9 +192,9 @@ describe('column arithmetic', () => {
   it('widens the document columns as documents are deselected (capped), the name column taking the rest', () => {
     const widths = DOC201_GRID_KEYS.map((_, i) => chaseGridLayout(i + 1).docW)
     expect(widths).toEqual([...widths].sort((a, b) => b - a))          // never narrower with fewer documents
-    expect(chaseGridLayout(2).docW).toBeGreaterThan(chaseGridLayout(8).docW)
+    expect(chaseGridLayout(2).docW).toBeGreaterThan(chaseGridLayout(9).docW)
     expect(chaseGridLayout(1).docW).toBe(PDF_DOC_COL_MAX_W)
-    expect(chaseGridLayout(1).nameW).toBeGreaterThan(chaseGridLayout(8).nameW)
+    expect(chaseGridLayout(1).nameW).toBeGreaterThan(chaseGridLayout(9).nameW)
   })
 
   it('lists the number column first and Done last, with the three fixed widths', () => {
@@ -247,7 +248,7 @@ describe('cell vocabulary fits the cell (real Arimo advance widths)', () => {
     { text: 'Not filed', tone: 'red' as const }, { text: '1946d over', tone: 'red' as const }, { text: '999d over', tone: 'red' as const },
     { text: '364d over', tone: 'amber' as const }, { text: 'due in 30d', tone: 'amber' as const }, { text: 'due today', tone: 'amber' as const },
   ]
-  it('every line pdfCellFor can print, in every need / pending combination, fits the 8-document cell', async () => {
+  it('every line pdfCellFor can print, in every need / pending combination, fits the 9-document cell', async () => {
     const m = await measurer()
     const lines: Array<{ text: string; width: number }> = []
     for (const need of [undefined, ...needs]) for (const pending of [false, true]) {
@@ -302,7 +303,7 @@ describe('cell vocabulary fits the cell (real Arimo advance widths)', () => {
     expect(m('Guard', 'red') + PDF_NAME_PAD_LEFT + 0.5).toBeLessThanOrEqual(PDF_NAME_COL_MIN_W)
   })
 
-  it('a guard with a need in all 8 columns lays out one line per cell (rendered), with no "bring orig." anywhere on the page', async () => {
+  it('a guard with a need in all 9 columns lays out one line per cell (rendered), with no "bring orig." anywhere on the page', async () => {
     const data: Detachment201PdfData = {
       ...sample,
       rows: [{
@@ -312,7 +313,7 @@ describe('cell vocabulary fits the cell (real Arimo advance widths)', () => {
     }
     const [page] = await layoutPages(Detachment201Pdf({ data }))
     const [row] = page.rows
-    expect(row.cellLineCounts).toHaveLength(8)
+    expect(row.cellLineCounts).toHaveLength(9)
     for (const c of row.cellLineCounts) expect(c).toEqual([1])
     expect(row.cellTexts[0]).toEqual(['1946d over'])
     expect(page.text.join(' ').toLowerCase()).not.toContain('bring orig')
@@ -350,7 +351,7 @@ describe('the chase grid (one column per selected document)', () => {
     const m = table(DOC201_GRID_KEYS)
     expect(m.headerKeys).toEqual([...DOC201_GRID_KEYS])
     expect(m.headerLabels).toEqual(DOC201_GRID_KEYS.map((k) => DOC201_GRID_SHORT_LABELS[k]))
-    expect(m.headerLabels).toEqual(['Neuro-Psych', 'Drug Test', 'NBI', 'Barangay', 'Police', 'APE', 'Chest PA', 'LESC'])
+    expect(m.headerLabels).toEqual(['Neuro-Psych', 'Drug Test', 'NBI', 'Barangay', 'Police', 'APE', 'Chest PA', 'Training', 'LESC'])
   })
 
   it('has no DATE column and heads the tally "In date" on one line', async () => {
@@ -368,7 +369,7 @@ describe('the chase grid (one column per selected document)', () => {
     // Title case, not the old UPPERCASE "DONE" / "GUARD" mixed with Title case document labels
     expect(m.headerTexts.filter((t) => ['DONE', 'GUARD', 'IN DATE'].includes(t))).toEqual([])
     // the tally is the second-to-last cell and Done (the tick box, no text) the last
-    expect(m.rows[0].ok).toBe('3 of 8')
+    expect(m.rows[0].ok).toBe('3 of 9')
   })
 
   it('numbers the guards 1..N in order, from 1 on every table (the number is the guard\'s)', () => {
@@ -386,7 +387,7 @@ describe('the chase grid (one column per selected document)', () => {
     expect(m.rows[0].ok).toBe('3 of 3')
   })
 
-  it('lands each need in its own document column; the tally reads "5 of 8"', () => {
+  it('lands each need in its own document column; the tally reads "3 of 9"', () => {
     const m = table(DOC201_GRID_KEYS)
     const juan = m.rows[0]
     expect(juan.name).toBe('Dela Cruz, Juan Miguel S.')
@@ -400,7 +401,7 @@ describe('the chase grid (one column per selected document)', () => {
     expect(juan.cells.chest_xray).toBe('')
     expect(juan.cells.lesc).toBe('')
     expect(juan.cells.drug_test).toBe('pending')
-    expect(juan.ok).toBe('3 of 8')
+    expect(juan.ok).toBe('3 of 9')
   })
 
   it('a guard\'s "Police 1946d over" lands in the Police column and nowhere else', () => {
@@ -413,7 +414,7 @@ describe('the chase grid (one column per selected document)', () => {
     expect(Object.entries(m.rows[0].cells).filter(([, v]) => v !== '').map(([k]) => k)).toEqual(['police_clearance'])
   })
 
-  it('a zero-record guard (real builder) shows "Not filed" in every one of the eight columns — never NEVER FILED on paper', () => {
+  it('a zero-record guard (real builder) shows "Not filed" in every one of the nine columns — never NEVER FILED on paper', () => {
     const { rows: docRows } = buildGuardDocRows([guard('g9', 'Zero Record')], [], TODAY)
     const pdfRows = buildChaseListRows(docRows).map(chaseListRowToPdfRow)
     const m = table(DOC201_GRID_KEYS, pdfRows)
@@ -576,10 +577,10 @@ describe('chaseListRowToPdfRow', () => {
 
     const pdfRow = chaseListRowToPdfRow(list[0])
     expect(pdfRow.name).toBe('Cruz, Ana')
-    // Worst-first: the five never-filed documents lead (canonical grid order among themselves), then expired most-overdue first, then
+    // Worst-first: the six never-filed documents lead (canonical grid order among themselves), then expired most-overdue first, then
     // due-soon. Tone tracks SEVERITY rather than state.
     expect(pdfRow.needs.map((n) => `${n.label}:${n.tone}`)).toEqual([
-      'Neuro-Psych:red', 'Barangay:red', 'Police:red', 'APE:red', 'Chest PA:red',
+      'Neuro-Psych:red', 'Barangay:red', 'Police:red', 'APE:red', 'Chest PA:red', 'Training:red',
       'NBI:red', 'Drug Test:amber', 'LESC:amber',
     ])
     expect(pdfRow.needs[0].text).toBe('Not filed')

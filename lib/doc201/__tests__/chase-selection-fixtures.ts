@@ -17,7 +17,7 @@ export function chaseFixtureRows() {
     rec('g1', 'drug_test', '2026-10-01'), rec('g1', 'nbi_clearance', '2026-09-01'),
     rec('g2', 'drug_test', '2026-10-05'),
     // everything else current so only the gaps above exist
-    ...(['neuro_psych', 'barangay_clearance', 'police_clearance', 'medical_cert', 'chest_xray', 'lesc'] as Doc201GridKey[])
+    ...(['neuro_psych', 'barangay_clearance', 'police_clearance', 'medical_cert', 'chest_xray', 'training_sbr', 'lesc'] as Doc201GridKey[])
       .flatMap((k) => ['g1', 'g2'].map((id) => rec(id, k, far))),
     rec('g2', 'nbi_clearance', far),
   ]
@@ -37,4 +37,4 @@ export const COPY_ROWS = [
   copy('g2', 'Bravo Guard', 'drug_test', 'Drug Test'),
 ]
 
-export const ALL_BUT_DRUG = 'neuro_psych,nbi_clearance,barangay_clearance,police_clearance,medical_cert,chest_xray,lesc'
+export const ALL_BUT_DRUG = 'neuro_psych,nbi_clearance,barangay_clearance,police_clearance,medical_cert,chest_xray,training_sbr,lesc'

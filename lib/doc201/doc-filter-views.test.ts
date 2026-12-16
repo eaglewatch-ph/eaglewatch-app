@@ -88,7 +88,7 @@ describe('parseDoc201FilterView', () => {
 describe('DOC201_OVERVIEW_DOC_ORDER', () => {
   it('is the owner order', () => {
     expect([...DOC201_OVERVIEW_DOC_ORDER]).toEqual([
-      'lesc', 'nbi_clearance', 'police_clearance', 'barangay_clearance',
+      'lesc', 'training_sbr', 'nbi_clearance', 'police_clearance', 'barangay_clearance',
       'medical_cert', 'chest_xray', 'neuro_psych', 'drug_test',
     ])
   })

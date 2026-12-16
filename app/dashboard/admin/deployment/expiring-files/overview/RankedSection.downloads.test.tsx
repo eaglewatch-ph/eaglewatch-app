@@ -323,7 +323,7 @@ describe('Documents dropdown + presets', () => {
     renderIt()
     await untick(user, ['Drug Test', 'Neuro-Psych', 'APE'])
     // Unticking from "everything" keeps the non-grid "Bring original" token (it only matters for downloads), in grid order.
-    const value = 'nbi_clearance,barangay_clearance,police_clearance,chest_xray,lesc,other'
+    const value = 'nbi_clearance,barangay_clearance,police_clearance,chest_xray,training_sbr,lesc,other'
     expect(new URLSearchParams(window.location.search).get('types')).toBe(value)
     const types = `types=${value}`
     openDownloads()

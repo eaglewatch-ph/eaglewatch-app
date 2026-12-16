@@ -2,7 +2,7 @@
 //
 // Every link out of a "Renewals due by month" cell, as pure functions. THE RULE: a link opens a records list whose row count equals the
 // number on the cell it came from. The calendar (doc201_due_by_month) counts:
-//   - the seven record documents (NOT the licence) with no renewal in review (pending_renewal_id IS NULL), for active staff;
+//   - the eight record documents (NOT the licence) with no renewal in review (pending_renewal_id IS NULL), for active staff;
 //   - Overdue = expiry strictly before today (PHT), unbounded below; a month = today.. month end, so for the CURRENT month the part
 //     already lapsed is Overdue, not in the month.
 // so the destination carries `docs=` (the linked documents), `pending=0`, and for the current month `from=<today>` ("rest of the month").

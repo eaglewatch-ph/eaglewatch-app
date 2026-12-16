@@ -157,7 +157,7 @@ describe('pending renewals', () => {
     const [row] = buildChaseListRows(rows)
     expect(row.needs.map((n) => n.key)).toEqual(['drug_test'])
     expect(row.pending.map((p) => p.key)).toEqual(['nbi_clearance'])
-    expect(row.okCount).toBe(6) // 8 keys − 1 pending − 1 expired
+    expect(row.okCount).toBe(7) // 9 keys − 1 pending − 1 expired
   })
 
   it('a key that arrives only via pendingKeys (loader dropped the record) is treated the same: never a need, no row when it is the only issue', () => {
@@ -180,7 +180,7 @@ describe('pending renewals', () => {
     const [row] = buildChaseListRows(rows)
     expect(row.needs.map((n) => n.key)).toEqual(['nbi_clearance'])
     expect(row.pending.map((p) => p.key)).toEqual(['medical_cert'])
-    expect(row.okCount).toBe(6)
+    expect(row.okCount).toBe(7)
   })
 })
 
@@ -195,7 +195,7 @@ describe('okCount', () => {
     const { rows } = buildGuardDocRows([guard('g1')], records, TODAY)
 
     const unfiltered = buildChaseListRows(rows)
-    expect(unfiltered[0].okCount).toBe(5) // neuro_psych, drug_test, barangay_clearance, police_clearance, lesc
+    expect(unfiltered[0].okCount).toBe(6) // neuro_psych, drug_test, barangay_clearance, police_clearance, training_sbr, lesc
 
     const filtered = buildChaseListRows(rows, ['neuro_psych', 'drug_test', 'nbi_clearance'])
     expect(filtered[0].okCount).toBe(2) // neuro_psych, drug_test only

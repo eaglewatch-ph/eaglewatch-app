@@ -26,7 +26,7 @@ vi.mock('@/components/guards/GuardThumbnail', () => ({ default: () => null, Guar
 
 import ChaseGrid from '@/components/doc201/ChaseGrid'
 
-const ALL_BUT_THREE = 'nbi_clearance,barangay_clearance,police_clearance,chest_xray,lesc'
+const ALL_BUT_THREE = 'nbi_clearance,barangay_clearance,police_clearance,chest_xray,training_sbr,lesc'
 const headers = () => within(screen.getByRole('table')).getAllByRole('columnheader').map((th) => th.textContent?.replace(/[↑↓]/g, '').trim())
 const countLine = () => screen.getByTestId('chase-count-line').textContent
 const openControl = () => fireEvent.click(screen.getByRole('button', { name: /Documents:/ }))
@@ -49,7 +49,7 @@ beforeEach(() => { h.url = new URLSearchParams(); h.writes.length = 0 })
 describe('ChaseGrid document selection', () => {
   it('starts with every document, every guard and no ?types=', () => {
     render(grid())
-    expect(headers()).toEqual(['Guard', 'Neuro-Psych', 'Drug Test', 'NBI', 'Barangay', 'Police', 'APE', 'Chest PA', 'LESC'])
+    expect(headers()).toEqual(['Guard', 'Neuro-Psych', 'Drug Test', 'NBI', 'Barangay', 'Police', 'APE', 'Chest PA', 'Training', 'LESC'])
     expect(countLine()).toContain('3 expired')
     expect(countLine()).toContain('across 2 guards')
     expect(screen.queryByTestId('chase-scope-label')).toBeNull()
@@ -64,11 +64,11 @@ describe('ChaseGrid document selection', () => {
     openControl()
     for (const n of ['Drug Test', 'Neuro-Psych', 'APE']) fireEvent.click(box(n))
 
-    expect(headers()).toEqual(['Guard', 'NBI', 'Barangay', 'Police', 'Chest PA', 'LESC'])
+    expect(headers()).toEqual(['Guard', 'NBI', 'Barangay', 'Police', 'Chest PA', 'Training', 'LESC'])
     expect(countLine()).toContain('1 expired')
     expect(countLine()).toContain('across 1 guard')
     expect(countLine()).not.toContain('guards')
-    expect(screen.getByTestId('chase-scope-label').textContent).toBe('Selected documents (NBI, Barangay, Police, Chest PA, LESC, Other 201 documents)')
+    expect(screen.getByTestId('chase-scope-label').textContent).toBe('Selected documents (NBI, Barangay, Police, Chest PA, Training, LESC, Other 201 documents)')
     // Bravo's only gap was Drug Test: no row left for them.
     expect(within(screen.getByRole('table')).queryByText('Bravo Guard')).toBeNull()
     expect(within(screen.getByRole('table')).getByText('Alpha Guard')).toBeTruthy()
@@ -98,7 +98,7 @@ describe('ChaseGrid document selection', () => {
     expect(href(/Download PDF/)).toBe('/x/pdf?types=neuro_psych,drug_test,medical_cert,chest_xray')
     // "All" goes back to everything and no ?types=.
     fireEvent.click(screen.getByRole('button', { name: 'All' }))
-    expect(headers()).toHaveLength(9)
+    expect(headers()).toHaveLength(10)
     expect(href(/Download PDF/)).toBe('/x/pdf')
     expect(h.url.get('types')).toBeNull()
   })
@@ -116,7 +116,7 @@ describe('ChaseGrid document selection', () => {
   it('paints a pasted ?types= link on the first render, without a URL write', () => {
     h.url = new URLSearchParams(`types=${ALL_BUT_THREE},other`)
     render(grid())
-    expect(headers()).toEqual(['Guard', 'NBI', 'Barangay', 'Police', 'Chest PA', 'LESC'])
+    expect(headers()).toEqual(['Guard', 'NBI', 'Barangay', 'Police', 'Chest PA', 'Training', 'LESC'])
     expect(countLine()).toContain('across 1 guard')
     expect(h.writes).toHaveLength(0)
   })

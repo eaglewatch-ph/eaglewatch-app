@@ -143,7 +143,7 @@ function makeNeed(key: Doc201GridKey, kind: Doc201ChaseNeedKind, days: number | 
  * `docKeysFilter` is the `?types=` selection (medical-only packs, the on-screen
  * route chips). It narrows which documents can produce a need AND which count
  * as `ok`, so a medical-only sheet's "3 ok" means "3 of the medical documents
- * are fine", never "3 of all eight".
+ * are fine", never "3 of all nine".
  *
  * Row order is worst-first: hard failures (expired + never filed) descending,
  * then worst overdue, then soonest due, then name. Owner decision 2026-08-27:

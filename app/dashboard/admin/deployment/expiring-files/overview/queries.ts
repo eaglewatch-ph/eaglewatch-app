@@ -59,6 +59,8 @@ export interface CommittedBatchLite {
      *  freshness line (lib/doc201/freshness.ts). Absent on batches committed
      *  before 2026-08-13, which reads as "carried everything". */
     absentOptionalColumns?: string[]
+    /** The per-type counts the batch was staged with; its keys say which documents it could record (freshness.ts unrecordedColumns). */
+    perType?: Record<string, unknown>
     /** The batch's recorded snapshot (parsed rows; created / updated from the
      *  commit plan). Optional — see lastImportCountsLine. */
     rowsRead?: number
@@ -291,7 +293,7 @@ async function loadRenewedSourceCountsForDocs(
 /** Server-paginated renewals (`renewed` events plus hand renewals: a manual
  *  edit that moved an expired document into the future, via the
  *  `doc201_is_renewal` computed field) within the last `windowDays`, newest
- *  first unless `sort` says otherwise. Pass a pre-fetched EVENT type map (`getDoc201EventTypeMap`: the seven types plus Security License) to skip
+ *  first unless `sort` says otherwise. Pass a pre-fetched EVENT type map (`getDoc201EventTypeMap`: the eight types plus Security License) to skip
  *  the document_types round-trip (same single-fetch-per-render rule as the loaders above).
  *
  *  Sorting is exact across pages. renewed / old_expiry / new_expiry are columns of the events

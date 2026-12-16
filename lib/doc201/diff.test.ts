@@ -6,12 +6,12 @@ import type { Doc201ParsedRow } from './types'
 const TYPE_IDS = {
   neuro_psych: 't-neuro', drug_test: 't-drug', nbi_clearance: 't-nbi',
   barangay_clearance: 't-brgy', police_clearance: 't-police',
-  medical_cert: 't-ape', chest_xray: 't-chestpa',
+  medical_cert: 't-ape', chest_xray: 't-chestpa', training_sbr: 't-training',
 }
 const REMINDER_DAYS = {
   neuro_psych: [60, 30, 7], drug_test: [60, 30, 7], nbi_clearance: [60, 30, 7],
   barangay_clearance: [60, 30, 7], police_clearance: [60, 30, 7],
-  medical_cert: [60, 30, 7], chest_xray: [60, 30, 7],
+  medical_cert: [60, 30, 7], chest_xray: [60, 30, 7], training_sbr: [60, 30, 7],
 }
 const TODAY = '2026-07-16'
 // Expected reminder stamp for an imported expiry (tiers already crossed as of TODAY).
@@ -29,7 +29,7 @@ const row = (
     expiries: {
       neuro_psych: e.neuro_psych ?? null, drug_test: e.drug_test ?? null, nbi_clearance: e.nbi_clearance ?? null,
       barangay_clearance: e.barangay_clearance ?? null, police_clearance: e.police_clearance ?? null,
-      medical_cert: e.medical_cert ?? null, chest_xray: e.chest_xray ?? null,
+      medical_cert: e.medical_cert ?? null, chest_xray: e.chest_xray ?? null, training_sbr: e.training_sbr ?? null,
     },
   },
 })
@@ -438,6 +438,23 @@ describe('diffDoc201 — absent optional columns do not count as "went blank"', 
   it('without the input, behaviour is unchanged (every blank counted)', () => {
     const out = diffDoc201(base({ matched: [row('e1', {})], currentByKey: held }))
     expect(out.stats.wentBlank).toBe(2)
+  })
+})
+
+describe('diffDoc201 — a preview staged before the ninth document', () => {
+  // Failure caught: a preview parsed before training_sbr existed has no such key in its stored row; committing it after the deploy read
+  // `undefined` as an incoming date, so a guard with no certificate got an empty record and one with a date had it blanked.
+  it('a stored row without the training_sbr key writes nothing for it and does not count it as gone blank', () => {
+    const legacy = (id: string) => {
+      const r = row(id, {})
+      delete (r.row.expiries as Partial<typeof r.row.expiries>).training_sbr
+      return r
+    }
+    const held = new Map<string, string | null>([['e1:t-training', '2027-06-01']])
+    const out = diffDoc201(base({ matched: [legacy('e1'), legacy('e2')], currentByKey: held }))
+    expect(out.recordWrites).toEqual([])
+    expect(out.stats.wentBlank).toBe(0)
+    expect(out.stats.perType!.training_sbr).toEqual({ created: 0, updated: 0, expiredIncoming: 0 })
   })
 })
 

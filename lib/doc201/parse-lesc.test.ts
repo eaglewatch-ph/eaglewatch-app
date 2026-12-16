@@ -73,6 +73,6 @@ describe('parseDoc201Workbook — security licence column', () => {
     const out = parseDoc201Workbook(book(header, row))
     expect(out.rows[0].expiries.medical_cert).toBeNull()
     expect(out.rows[0].expiries.chest_xray).toBeNull()
-    expect(out.absentOptionalColumns.sort()).toEqual(['chest_xray', 'medical_cert'])
+    expect(out.absentOptionalColumns.sort()).toEqual(['chest_xray', 'medical_cert', 'training_sbr'])
   })
 })

@@ -174,7 +174,7 @@ describe('ExpiredHistoryTable document chips', () => {
 })
 
 describe('ExpiredHistoryTable owner row order', () => {
-  it('lists the doc rows LESC, NBI, Police, Barangay, then clinic docs, Neuro, Drug test', () => {
+  it('lists the doc rows LESC, Training, NBI, Police, Barangay, then clinic docs, Neuro, Drug test', () => {
     const data = shapeExpiredHistory([], '2026-07-01', '2026-08-20')
     window.history.replaceState(null, '', '/overview')
     render(
@@ -189,7 +189,7 @@ describe('ExpiredHistoryTable owner row order', () => {
       />,
     )
     const labels = screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[0].textContent)
-    expect(labels.slice(0, 8)).toEqual(['LESC', 'NBI', 'Police', 'Barangay', 'APE', 'Chest PA', 'Neuro-Psych', 'Drug Test'])
+    expect(labels.slice(0, 9)).toEqual(['LESC', 'Training', 'NBI', 'Police', 'Barangay', 'APE', 'Chest PA', 'Neuro-Psych', 'Drug Test'])
   })
 })
 

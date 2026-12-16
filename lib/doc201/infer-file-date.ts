@@ -43,7 +43,8 @@ import type { Doc201ParsedRow } from './types'
 
 /** Doc types that can bound the as-of date: real-world validity never exceeds
  *  12 months, so `expiry − 12 months` is a sound lower bound on issue. Excludes
- *  `neuro_psych` (multi-year in this data) — and the security licence never
+ *  `neuro_psych` (multi-year in this data) and `training_sbr` (the license
+ *  training certificate: no known validity, so no sound bound) — and the security licence never
  *  reaches here at all, since it is not a `Doc201DocKey`. */
 export const DOC201_ASOF_BOUND_KEYS: readonly Doc201DocKey[] = [
   'drug_test',

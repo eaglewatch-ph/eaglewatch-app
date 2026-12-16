@@ -11,11 +11,14 @@
 -- (supersede) test alike; everything else is unchanged (columns, codes, ordering, paging, counts, no_rows / bad_field / not_allowed rows, SECURITY DEFINER, search_path '', the addr_snap prefilter and
 -- the latest-run pin, REVOKE / GRANT for the service role only).
 --   * The flag keeps its three conditions (each city cell holds a word the other lacks, the app has a province, at least one extra word is real). A real extra word is now EITHER an old-only city word
---     that is no generic city word and no province word (as before), OR an app-only city word that is no generic city word, no province word and NOT moved into the old street. Moved = the word is
---     among the old side's words (it is absent from the old city cell, so the old street holds it) and is NOT among the app's own street and barangay words. The app's street and barangay words are two
---     new lists, built like the other app lists (sb: cells 1-2 without the dropped lead-in words; sbk: cells 1-2 with them, read when the bare-number fallback untags the app side).
+--     that is no generic city word and no province word (as before), OR an app-only city word that is no generic city word, no province word and NOT moved into the old street. Moved = the old city cell
+--     holds nothing but generic city words and words of the app's province cell, the word is among the old side's words (it is absent from the old city cell, so the old street holds it) and is NOT
+--     among the app's own street and barangay words. The app's street and barangay words are two
+--     new lists, built like the other app lists (sb: cells 1-2 without the dropped lead-in words; sbk: cells 1-2 with them, read when the bare-number fallback untags the app side; both only read by membership, so neither is sorted or de-duplicated).
 --   * Why the street check: app street "12 Testville St", city "Testville City", province "Samplia" against old "12 Testville St" / "Samplia City" stays listed: the old street's Testville is the app
 --     street's own word, not a moved city.
+--   * An old city cell with any other word keeps the exemption off: app street "12 Sample St", city "North Testville", province "Samplia" against old street "12 Sample St Brgy North" and old city
+--     "Testville City" stays listed (North names the old barangay, not a moved city).
 --   * A real old-only city word still lists the row: app city "Testville" against old street "12 Sample St Testville" and old city "Otherton Samplia" (Otherton is no generic or province word).
 --
 -- ROLLBACK. Re-run the CREATE OR REPLACE of the list function from 20270224120000. No data to undo.
@@ -153,7 +156,7 @@ BEGIN
     -- and filler words that only lead into that tag are dropped from the word lists (the flags ob / ab / oh / ah still read every word). Any other
     -- number counts as often as it occurs, any other word once. CORE = the app's street, barangay and city words; FULL = CORE plus the province's; CITY = the city cell's own words. Same address when
     -- the old words sit inside CORE, or CORE (not empty) sits inside the old words, or the app's city words sit inside the old words and the old words sit inside FULL (the province only counts
-    -- next to the city). The two city cells conflict when each holds a word the other lacks, at least one of those words is no generic city word, no word of the app's province cell and no app city word the old site wrote into its street (unless the app's own street or barangay holds it), and the app has a province. If exactly one side holds no b: tag, the other side's b:N read as the plain number N. The import never writes an existing guard's street or city
+    -- next to the city). The two city cells conflict when each holds a word the other lacks, at least one of those words is no generic city word, no word of the app's province cell and no app city word the old site wrote into its street, its city cell holding only generic and province words (unless the app's own street or barangay holds it), and the app has a province. If exactly one side holds no b: tag, the other side's b:N read as the plain number N. The import never writes an existing guard's street or city
     SELECT sn.employee_id, sn.full_name, sn.guard_code, sn.detachment_id, sn.user_id, sn.linked_user_ids, sn.e_contact, sn.e_civil, sn.e_street, sn.e_barangay, sn.e_city, sn.export_day,
            'address'::text, 3,
            concat_ws(', ', CASE WHEN sn.e_street !~ v_blank THEN btrim(sn.e_street) END, CASE WHEN sn.e_barangay !~ v_blank THEN btrim(sn.e_barangay) END,
@@ -188,8 +191,8 @@ BEGIN
                COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell <= 3 AND (t.rck = 1 OR t.isn)), '{}'::text[]) AS corek,
                COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.rfk = 1 OR t.isn), '{}'::text[]) AS flk,
                COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell = 3 AND (t.ryk = 1 OR t.isn)), '{}'::text[]) AS cityk,
-               COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell <= 2 AND NOT t.dr AND (t.rs = 1 OR t.isn)), '{}'::text[]) AS sb,
-               COALESCE(array_agg(t.tok ORDER BY t.tok COLLATE "C") FILTER (WHERE t.cell <= 2 AND (t.rsk = 1 OR t.isn)), '{}'::text[]) AS sbk,
+               COALESCE(array_agg(t.tok) FILTER (WHERE t.cell <= 2 AND NOT t.dr), '{}'::text[]) AS sb,
+               COALESCE(array_agg(t.tok) FILTER (WHERE t.cell <= 2), '{}'::text[]) AS sbk,
                COALESCE(array_agg(DISTINCT t.tok) FILTER (WHERE t.cell = 4), '{}'::text[]) AS pv,
                COALESCE(bool_or(t.tok LIKE 'b:%'), false) AS ab,
                COALESCE(bool_or(t.cell = 2 OR (t.cell <= 3 AND t.tok = ANY (v_brgy))), false) AS ah,
@@ -198,8 +201,6 @@ BEGIN
                        row_number() OVER (PARTITION BY q.tok, q.dr) AS rf,
                        row_number() OVER (PARTITION BY q.tok, q.dr, q.cell <= 3) AS rc,
                        row_number() OVER (PARTITION BY q.tok, q.dr, q.cell) AS ry,
-                       row_number() OVER (PARTITION BY q.tok, q.dr, q.cell <= 2) AS rs,
-                       row_number() OVER (PARTITION BY q.tok, q.cell <= 2) AS rsk,
                        row_number() OVER (PARTITION BY q.tok, q.cell <= 3) AS rck,
                        row_number() OVER (PARTITION BY q.tok) AS rfk,
                        row_number() OVER (PARTITION BY q.tok, q.cell) AS ryk
@@ -227,7 +228,8 @@ BEGIN
       CROSS JOIN LATERAL (
         -- the two city cells each hold a word the other lacks, at least one of those extra words (on either side) is real (not a generic word city / municipality / of, not a word of the app's province cell, and an app-only word that the old site wrote into its street is not real either unless the app's own street or barangay holds it), and the app has a province: a changed city, which a word of the street or the province must not hide (then only the old words inside the app's CORE hide the row)
         SELECT (EXISTS (SELECT 1 FROM unnest(m0.y2) AS a(w) WHERE a.w <> ALL (m0.oy2)) AND EXISTS (SELECT 1 FROM unnest(m0.oy2) AS a(w) WHERE a.w <> ALL (m0.y2)) AND ap.aprov
-                AND EXISTS (SELECT 1 FROM (SELECT a.w FROM unnest(m0.y2) AS a(w) WHERE a.w <> ALL (m0.oy2) AND NOT (a.w = ANY (m0.o2) AND a.w <> ALL (m0.sb2))
+                AND EXISTS (SELECT 1 FROM (SELECT a.w FROM unnest(m0.y2) AS a(w) WHERE a.w <> ALL (m0.oy2) AND NOT (a.w = ANY (m0.o2) AND a.w <> ALL (m0.sb2)
+                                                                              AND NOT EXISTS (SELECT 1 FROM unnest(m0.oy2) AS g(w) WHERE g.w <> ALL (v_citygen) AND g.w <> ALL (ap.pv)))
                                            UNION ALL SELECT a.w FROM unnest(m0.oy2) AS a(w) WHERE a.w <> ALL (m0.y2)) AS x(w)
                              WHERE x.w <> ALL (v_citygen) AND x.w <> ALL (ap.pv))) AS cf
       ) m
@@ -270,7 +272,8 @@ BEGIN
           ) xm0
           CROSS JOIN LATERAL (
             SELECT (EXISTS (SELECT 1 FROM unnest(xm0.y2) AS a(w) WHERE a.w <> ALL (xm0.oy2)) AND EXISTS (SELECT 1 FROM unnest(xm0.oy2) AS a(w) WHERE a.w <> ALL (xm0.y2)) AND ap.aprov
-                    AND EXISTS (SELECT 1 FROM (SELECT a.w FROM unnest(xm0.y2) AS a(w) WHERE a.w <> ALL (xm0.oy2) AND NOT (a.w = ANY (xm0.o2) AND a.w <> ALL (xm0.sb2))
+                    AND EXISTS (SELECT 1 FROM (SELECT a.w FROM unnest(xm0.y2) AS a(w) WHERE a.w <> ALL (xm0.oy2) AND NOT (a.w = ANY (xm0.o2) AND a.w <> ALL (xm0.sb2)
+                                                                                  AND NOT EXISTS (SELECT 1 FROM unnest(xm0.oy2) AS g(w) WHERE g.w <> ALL (v_citygen) AND g.w <> ALL (ap.pv)))
                                                UNION ALL SELECT a.w FROM unnest(xm0.oy2) AS a(w) WHERE a.w <> ALL (xm0.y2)) AS x(w)
                                  WHERE x.w <> ALL (v_citygen) AND x.w <> ALL (ap.pv))) AS cf
           ) xm
@@ -371,7 +374,7 @@ BEGIN
 END
 $fn$;
 COMMENT ON FUNCTION public.accessibility_old_site_differences_list(uuid, text, integer, integer) IS
-  'One row per guard and field (contact, civil_status, address) where the newest finished-ok import run''s old-site value differs from the one on file; an address differs unless the old site''s words sit inside the app''s street, barangay and city words, those inside the old site''s, or the app''s city words sit inside the old site''s and the old site''s inside those plus the province (a barangay number counts once per side, its lead-in words Brgy / No are dropped unless the bare-number fallback reads its tag as a plain number, any other number as often as it occurs, any other word once; a changed city needs an extra word that is no generic city word, no province word and no app city word moved into the old street). p_field NULL = every field, else one of them (any other value: one bad_field row). Each row carries the whole list''s per-field sizes; a page with no data row is one no_rows row carrying the sizes. Any active admin, paged in SQL (total_count = the filtered list); one not_allowed row otherwise. SECURITY DEFINER, service role only.';
+  'One row per guard and field (contact, civil_status, address) where the newest finished-ok import run''s old-site value differs from the one on file; an address differs unless the old site''s words sit inside the app''s street, barangay and city words, those inside the old site''s, or the app''s city words sit inside the old site''s and the old site''s inside those plus the province (a barangay number counts once per side, its lead-in words Brgy / No are dropped unless the bare-number fallback reads its tag as a plain number, any other number as often as it occurs, any other word once; a changed city needs an extra word that is no generic city word, no province word and no app city word moved into the old street while the old city holds only generic and province words). p_field NULL = every field, else one of them (any other value: one bad_field row). Each row carries the whole list''s per-field sizes; a page with no data row is one no_rows row carrying the sizes. Any active admin, paged in SQL (total_count = the filtered list); one not_allowed row otherwise. SECURITY DEFINER, service role only.';
 
 REVOKE ALL ON FUNCTION public.accessibility_old_site_differences_list(uuid, text, integer, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.accessibility_old_site_differences_list(uuid, text, integer, integer) TO service_role;

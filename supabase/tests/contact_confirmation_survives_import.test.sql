@@ -26,7 +26,7 @@
 -- pg_temp.go() drops them after each call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(195);
+select plan(197);
 
 -- ---- fixtures ------------------------------------------------------------------------------------------------------
 create function pg_temp.u(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -573,6 +573,13 @@ select is(pg_temp.adr(112), false, 'address city: an app city word written into 
 select is(pg_temp.adr(113), false, 'address city: a newer run holding the city word in its street and only City and the province in its city supersedes the row (catches: the same wrong changed city in the superseded rule)');
 select is(pg_temp.adr(114), true, 'address city (deny): the city word in the old street next to an old city holding another real city word is listed (catches: the moved-word exemption hiding a real old-only city word)');
 select is(pg_temp.adr(115), true, 'address city (deny): a newer run holding the city word in its street next to a real other city word does not supersede the row');
+-- 116-117: the old street's extra word names the old barangay, and the old city holds a word beyond the generic and province ones (Testville), so the app's North is no moved city (117: a newer run).
+select pg_temp.mk7(116, '12 Sample St', null, 'North Testville', 'Samplia', '12 Sample St Brgy North', 'Testville City');          -- 116: the old street's North is a barangay, the old city names Testville
+select pg_temp.mk7(117, '12 Sample St', null, 'North Testville', 'Samplia', '9 Other Ave', 'Otherton');                           -- 117: a newer run holds 116's old words
+insert into public.old_site_guard_details (import_run_id, employee_id, contact_number, civil_status, street, city, export_day)
+values ((select id from t_run2), pg_temp.eid(117), '09000000100', null, '12 Sample St Brgy North', 'Testville City', pg_temp.d1());
+select is(pg_temp.adr(116), true, 'address city (deny): an app city word that matches the old street''s barangay word is listed when the old city holds another place word (catches: the moved-word exemption hiding a changed city behind a barangay word)');
+select is(pg_temp.adr(117), true, 'address city (deny): a newer run with that old street and city does not supersede the row (catches: the same exemption in the superseded rule)');
 
 -- (20270219100300, 20270222120100) speed. The list ran into the API's 8 s statement limit on the live data because a word helper (search_path '', so never inlined) ran for EVERY snapshot row, nearly all of
 -- them with the same address on both sides. 20270222120100 computes the words inline, so no helper may run per snapshot row: a call count is the cheap, steady proof (a timing budget would depend on the
@@ -670,10 +677,10 @@ begin
   end if;
   -- the two city cells each hold a word the other lacks and at least one of those extra words is real (not a generic city word, not a word of the app's province cell): a changed city
   -- (the app has a province when its province cell holds any word). An app-only city word that sits among the old side's words (so in the old street) and not among the app's own street and barangay
-  -- words is a city moved into the old street: not a real extra word.
+  -- words is a city moved into the old street: not a real extra word, but only when the old city cell holds nothing but generic and province words.
   ap := exists (select 1 from pg_temp.tok(p_app, 2) t where t.cell = 4);
   cf := ap and exists (select 1 from unnest(city) as e where e <> all (oy)) and exists (select 1 from unnest(oy) as e where e <> all (city))
-        and exists (select 1 from (select e from unnest(city) as e where e <> all (oy) and not (e = any (o) and e <> all (sb)) union all select e from unnest(oy) as e where e <> all (city)) x where x.e <> all (v_citygen) and x.e <> all (pv));
+        and exists (select 1 from (select e from unnest(city) as e where e <> all (oy) and not (e = any (o) and e <> all (sb) and not exists (select 1 from unnest(oy) as g where g <> all (v_citygen) and g <> all (pv))) union all select e from unnest(oy) as e where e <> all (city)) x where x.e <> all (v_citygen) and x.e <> all (pv));
   if pg_temp.within(o, core)
      or (cardinality(core) > 0 and pg_temp.within(core, o) and not cf)
      or (cardinality(city) > 0 and pg_temp.within(city, o) and pg_temp.within(o, fl) and not cf) then

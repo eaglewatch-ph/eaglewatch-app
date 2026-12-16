@@ -63,7 +63,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
       overdueOnly: params.overdue === '1', offset, limit: LIMIT,
     }),
     caseId ? loadSevenDayById(caseId) : Promise.resolve({ ok: true as const, data: null as SevenDayGroup | null }),
-    loadPayrollPickerOptions(clientKind),
+    loadPayrollPickerOptions(clientKind, today),
   ])
 
   const pageData = 'error' in page ? null : page.data

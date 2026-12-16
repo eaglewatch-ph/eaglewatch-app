@@ -13,7 +13,8 @@ import type { PayrollPickerBatch } from './payroll-types'
 export const CLIENT_NAME: Record<SevenDayClientKind, string> = { mcdonalds: 'McDonalds', 'planet-sports': 'Planet Sports' }
 const MAX_PERIODS_PER_BATCH = 24
 
-export async function loadPayrollPickerOptions(clientKind: SevenDayClientKind): Promise<{ ok: true; data: PayrollPickerBatch[] } | { error: string }> {
+/** `today` (PHT date, from the request) bounds the picker: periods are stored ahead of time, and a day can only be approved in a period that has started. */
+export async function loadPayrollPickerOptions(clientKind: SevenDayClientKind, today: string): Promise<{ ok: true; data: PayrollPickerBatch[] } | { error: string }> {
   try {
     const supabase = await createClient()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -33,7 +34,7 @@ export async function loadPayrollPickerOptions(clientKind: SevenDayClientKind): 
         id: b.id,
         label: `Batch ${b.batch_number}`,
         periods: periods
-          .filter((p) => p.batch_id === b.id)
+          .filter((p) => p.batch_id === b.id && p.start_date <= today)
           .sort((a, c) => (a.start_date < c.start_date ? 1 : a.start_date > c.start_date ? -1 : a.id < c.id ? -1 : 1))
           .slice(0, MAX_PERIODS_PER_BATCH)
           .map((p) => ({ id: p.id, label: `${p.period_code} (${formatShortDatePHT(p.start_date, { year: true })} to ${formatShortDatePHT(p.end_date, { year: true })})` })),

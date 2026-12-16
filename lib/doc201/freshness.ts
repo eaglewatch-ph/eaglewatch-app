@@ -75,10 +75,10 @@ export interface FreshnessBatch {
 
 /** The optional columns a committed batch could not have recorded. A batch committed before the training certificate existed could never list
  *  it in absentOptionalColumns, so reading it as "carried everything" would date Training from a file that never had the column. Such a batch's
- *  stats.perType (staged by that release) has no training_sbr entry; a batch with no perType at all predates the map and keeps the old reading. */
+ *  stats.perType (staged by that release) has no training_sbr entry, and a batch with no perType map at all predates the certificate too. */
 export function unrecordedColumns(stats: { perType?: Record<string, unknown> | null } | null | undefined): string[] {
   const perType = stats?.perType
-  return perType && !('training_sbr' in perType) ? ['training_sbr'] : []
+  return !perType || !('training_sbr' in perType) ? ['training_sbr'] : []
 }
 
 export interface DocTypeFreshness {

@@ -6,6 +6,7 @@ import {
   freshnessFor,
   staleColumns,
   neverCarriedColumns,
+  unrecordedColumns,
   type FreshnessBatch,
 } from './freshness'
 import { DOC201_GRID_KEYS, DOC201_MEDICAL_KEYS } from './expiry'
@@ -242,6 +243,16 @@ describe('computeDoc201Freshness — batches that could not record a column', ()
     expect(pick(f, 'training_sbr').asOf).toBeNull()
     expect(pick(f, 'training_sbr').dataAsOf).toBeNull()
     expect(pick(f, 'neuro_psych').asOf).toBe('2026-12-01')
+  })
+
+  // Failure caught: a batch whose stats carry no perType map at all (staged before the map existed, so before the certificate) read as
+  // "recorded everything" and dated Training from a file that never had it.
+  it('unrecordedColumns: a batch with no perType map could not record the certificate; any perType with the key could', () => {
+    expect(unrecordedColumns({})).toEqual(['training_sbr'])
+    expect(unrecordedColumns({ perType: null })).toEqual(['training_sbr'])
+    expect(unrecordedColumns(null)).toEqual(['training_sbr'])
+    expect(unrecordedColumns({ perType: { nbi_clearance: {} } })).toEqual(['training_sbr'])
+    expect(unrecordedColumns({ perType: { training_sbr: {} } })).toEqual([])
   })
 
   it('a newer batch that dropped the column does not fall back to the old batch\'s date', () => {

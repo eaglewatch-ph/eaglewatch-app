@@ -1,4 +1,4 @@
-// Issue #1828, layer 2: between applied chunks the newest chunked runner re-reads the employees (guard_code,
+// Issue #1828, layer 2: between applied chunks the chunked runner re-reads the employees (guard_code,
 // full_name) and re-runs the wrong-person guard on the NEXT chunk's rows, so a holder another writer (or an
 // effect the simulation got wrong) put in place after the pre-run pass is caught before the chunk is sent.
 // Drives the runner's `apply_chunks` with `http_get` and `call_rpc` stubbed in memory: Python stdlib only,
@@ -12,10 +12,7 @@ import { join } from 'node:path'
 const SCRIPTS = join(__dirname, '..')
 const PYTHON = existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3'
 
-const runner = readdirSync(SCRIPTS)
-  .filter((f) => /^reseed_run_chunked_\d{4}_\d{2}_\d{2}\.py$/.test(f))
-  .sort()
-  .pop() as string
+const runner = 'reseed_run_chunked.py'
 
 // Runs the runner's real main() with every other step stubbed: the sheet parse, the DB-reading guards that are not
 // under test, the import-run wrapper and the stale-leave sweep. Only `http_get` (the employees read, in pages) and
@@ -99,7 +96,8 @@ type Out = {
   out: string
 }
 
-const EXPORT_DAY = runner.replace(/^reseed_run_chunked_/, '').replace(/\.py$/, '').replace(/_/g, '-')
+// the runner reads the export day from the sheet's name, so the stubbed sheet carries a fixed synthetic one
+const EXPORT_DAY = '2026-12-15'
 const summaryCount = (out: string) =>
   Number(/name\/code conflicts dropped \(code belongs to a different person\): (\d+)/.exec(out)![1])
 const dropped = (out: string) => out.split('\n').filter((l) => l.includes(': names differ - '))
@@ -361,7 +359,7 @@ describe('a same-name group whose codes belong to two different employees is not
 })
 
 // Review round 1 of #2602 (R1-B2, R1-B3): refusals that must happen before anything is read, opened or written.
-describe('the 2026-11-24 runner and report generator refuse bad input up front', () => {
+describe('the chunked runner and the 2026-11-24 report generator refuse bad input up front', () => {
   const fails = (args: string[], code: string) => {
     try {
       execFileSync(PYTHON, ['-c', code, ...args], { encoding: 'utf8', stdio: 'pipe' })
@@ -389,6 +387,37 @@ describe('the 2026-11-24 runner and report generator refuse bad input up front',
     const r = fails([join(SCRIPTS, runner), SCRIPTS], code)
     expect(r.status).toBe(2)
     expect(r.stderr).toContain('--chunk must be a positive integer')
+  })
+
+  // bug caught: a sheet whose name carries no export date reached the import run, which then recorded a guessed export day
+  // (the statistics window of the run ends on it) instead of stopping; the day now comes from the sheet name alone
+  it('refuses a sheet whose name has no export date, before any network call or import run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-nodate-'))
+    try {
+      const sheet = join(dir, 'guards-profiling.xlsx')
+      writeFileSync(sheet, 'not a real workbook')
+      const code = [
+        'import importlib.util, sys, types',
+        'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+        'sys.path.insert(0, sys.argv[2])',
+        'spec = importlib.util.spec_from_file_location("r", sys.argv[1])',
+        'm = importlib.util.module_from_spec(spec)',
+        'spec.loader.exec_module(m)',
+        'def no_network(*a, **k):',
+        '    raise AssertionError("network or import run reached")',
+        'm.r.load_env = no_network',
+        'm.r.http_get_all = no_network',
+        'm.import_run.tracked_import_run = no_network',
+        'sys.argv = ["runner", "--sheet", sys.argv[3], "--apply"]',
+        'sys.exit(m.main())',
+      ].join('\n')
+      const r = fails([join(SCRIPTS, runner), SCRIPTS, sheet], code)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('REFUSED: the sheet name must start with its export date')
+      expect(r.stderr).not.toContain('AssertionError')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   // bug caught: a stale $RESEED_SHEET pointing at another round's export made the generator write the canonical

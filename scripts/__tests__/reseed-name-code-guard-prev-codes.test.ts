@@ -5,7 +5,7 @@
 // Python stdlib only; no network, no Supabase.
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 const SCRIPTS = join(__dirname, '..')
@@ -103,12 +103,9 @@ describe('drop_name_code_conflicts resolves the RPC match (own code, then highes
   })
 })
 
-// Newest dated parser: its DB-side wrapper must hand the guard EVERY coded employee, nameless ones included.
-describe('newest parser drop_name_code_conflicts_from_db', () => {
-  const parser = readdirSync(SCRIPTS)
-    .filter((f) => /^reseed_employees_from_xls_\d{4}_\d{2}_\d{2}\.py$/.test(f))
-    .sort()
-    .pop() as string
+// The parser: its DB-side wrapper must hand the guard EVERY coded employee, nameless ones included.
+describe('parser drop_name_code_conflicts_from_db', () => {
+  const parser = 'reseed_employees_from_xls.py'
   const WRAP = [
     'import importlib.util, io, contextlib, json, sys, types',
     'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',

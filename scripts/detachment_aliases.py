@@ -53,8 +53,8 @@ A non-None canonical name is looked up in `by_norm` exactly like any other name.
 Keys in both maps are stored in the SAME normalized form (`_strip_last_paren`
 output), so a token resolves regardless of its trailing client suffix.
 
-Each copy-bumped reseed script must keep the one-line import + the alias branch
-in `resolve()` (see `reseed_employees_from_xls_*.py`). Run this file directly to
+The reseed parser must keep the one-line import + the alias branch
+in `resolve()` (see `reseed_employees_from_xls.py`). Run this file directly to
 verify every alias still points at exactly one ACTIVE detachment (needs the DB):
 
     /opt/homebrew/bin/python3.11 scripts/detachment_aliases.py

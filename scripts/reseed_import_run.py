@@ -14,12 +14,12 @@ touch_roster_import_run(run_id), which stamps the run's last_activity_at. That i
 still working, so a run that is closed as stale (idle for more than 6 hours) ends where its work ended, and a late
 finish can reinstate it (Deployment Statistics PR 3, D5 / R3 / F3).
 
-KEEP THIS WRAPPER when copy-bumping the runner for the next round: scripts/reseed_round.py refuses a
-newest runner that does not use it.
+KEEP THIS WRAPPER when editing the runner (scripts/reseed_run_chunked.py) for a new round:
+scripts/reseed_round.py refuses a runner that does not use it.
 
 Start check (20270216100100): begin_roster_import_run refuses (SQLSTATE EWI01) while the previous run (highest run id) is unfinished or
 not ok, unless the runner passes that run's id as p_accept_run_id (`--accept-run N`; accept_run_id= here). The refusal is an ImportRunError
-whose plain message names the run and the flag. KEEP the flag wiring when copy-bumping the runner.
+whose plain message names the run and the flag. KEEP the flag wiring when editing the runner.
 
 Failure rules:
   * the functions do not exist yet (HTTP 404 / PostgREST PGRST202; the migration reaches production

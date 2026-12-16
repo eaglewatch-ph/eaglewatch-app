@@ -6,22 +6,15 @@
 // library (openpyxl, the parser's one third-party import, is stubbed).
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const SCRIPTS = join(__dirname, '..')
 // Same interpreter note as reseed-apply-path.test.ts: a PATH `python3` can be a dead 2017 3.5.
 const PYTHON = existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3'
 
-function newest(prefix: string): string {
-  const re = new RegExp(`^${prefix}(\\d{4}_\\d{2}_\\d{2})\\.py$`)
-  const hits = readdirSync(SCRIPTS).filter((f) => re.test(f)).sort()
-  if (hits.length === 0) throw new Error(`no ${prefix}*.py in scripts/`)
-  return hits[hits.length - 1]
-}
-
-const parser = newest('reseed_employees_from_xls_')
-const runner = newest('reseed_run_chunked_')
+const parser = 'reseed_employees_from_xls.py'
+const runner = 'reseed_run_chunked.py'
 
 describe('detachment_aliases.py — unconfirmed-alias listing', () => {
   it('passes its own offline self-test', () => {
@@ -30,7 +23,7 @@ describe('detachment_aliases.py — unconfirmed-alias listing', () => {
   })
 })
 
-describe('unconfirmed-alias listing — wiring in the newest round', () => {
+describe('unconfirmed-alias listing — wiring in the fixed parser and runner', () => {
   // R2-B1: the listing reads each row's FINAL status, so it must run after the stale-exit sweep.
   it.each([
     [parser, 'suppress_stale_exit_dates(rows', 'list_unconfirmed_alias_moves(rows'],
@@ -48,7 +41,7 @@ describe('unconfirmed-alias listing — wiring in the newest round', () => {
   })
 })
 
-describe('unconfirmed-alias listing — the newest parser', () => {
+describe('unconfirmed-alias listing — the parser', () => {
   const DRIVER = [
     'import contextlib, importlib.util, io, json, sys, types',
     'from pathlib import Path',

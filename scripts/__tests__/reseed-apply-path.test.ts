@@ -1,15 +1,14 @@
-// The guard-roster reseed is copy-bumped by date every round
-// (reseed_employees_from_xls_YYYY_MM_DD.py + reseed_run_chunked_YYYY_MM_DD.py).
+// The guard-roster reseed scripts have fixed names (reseed_employees_from_xls.py +
+// reseed_run_chunked.py) and each round edits them in place.
 // Round 16 found that the parser module's own main() documented `--apply` while
 // missing three protections only the chunked runner performs — net_worth-zero
 // protection (~33 real declarations zeroed per round), the codeless-unmatched
 // drop (inserts duplicate people) and the stale-leave sweep. It now refuses
 // `--apply` with exit 2, and the runner is the ONLY apply path.
 //
-// A refusal that lives only in one dated file is one careless copy away from
-// being lost, so these tests pin it on whichever round is NEWEST: they fail
-// the moment a new round drops the refusal, drops a runner protection, or
-// pairs a runner with a different round's parser.
+// These tests pin that refusal and the runner protections on the current files:
+// they fail the moment a round's edit drops the refusal, drops a runner
+// protection, or points the runner at another parser.
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -17,19 +16,8 @@ import { join } from 'node:path'
 
 const SCRIPTS = join(__dirname, '..')
 
-function newest(prefix: string): { file: string; date: string } {
-  const re = new RegExp(`^${prefix}(\\d{4}_\\d{2}_\\d{2})\\.py$`)
-  const hits = readdirSync(SCRIPTS)
-    .map((f) => ({ file: f, m: re.exec(f) }))
-    .filter((x): x is { file: string; m: RegExpExecArray } => x.m !== null)
-    .map(({ file, m }) => ({ file, date: m[1] }))
-    .sort((a, b) => a.date.localeCompare(b.date))
-  if (hits.length === 0) throw new Error(`no ${prefix}*.py in scripts/`)
-  return hits[hits.length - 1]
-}
-
-const parser = newest('reseed_employees_from_xls_')
-const runner = newest('reseed_run_chunked_')
+const parser = { file: 'reseed_employees_from_xls.py' }
+const runner = { file: 'reseed_run_chunked.py' }
 const parserSrc = readFileSync(join(SCRIPTS, parser.file), 'utf8')
 const runnerSrc = readFileSync(join(SCRIPTS, runner.file), 'utf8')
 
@@ -45,7 +33,7 @@ function refusalIndex(src: string): number {
 }
 
 describe('roster reseed — the chunked runner is the only apply path', () => {
-  it(`newest parser (${parser.file}) refuses --apply before it can call the RPC`, () => {
+  it(`parser (${parser.file}) refuses --apply before it can call the RPC`, () => {
     const at = refusalIndex(parserSrc)
     expect(at, 'main() lost its `if args.apply: … REFUSED … return 2` block').toBeGreaterThan(-1)
     const rpcCall = parserSrc.indexOf('call_rpc(', parserSrc.indexOf('\ndef main('))
@@ -53,8 +41,7 @@ describe('roster reseed — the chunked runner is the only apply path', () => {
     expect(at).toBeLessThan(rpcCall)
   })
 
-  it('newest runner is the same round as the newest parser and imports it', () => {
-    expect(runner.date, `bump ${runner.file} alongside ${parser.file}`).toBe(parser.date)
+  it('the runner imports the fixed parser', () => {
     expect(runnerSrc).toMatch(
       new RegExp(`MOD_PATH = ROOT / "scripts" / "${parser.file.replace(/\./g, '\\.')}"`),
     )

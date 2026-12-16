@@ -12,7 +12,7 @@
 // successful close refreshes the statistics with exactly 120 per-day compute_deployment_stats calls (never fatal).
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { realWallClockNow } from '@/vitest.clock-offset'
@@ -211,16 +211,14 @@ describe('reseed_import_run.py — the import-run wrapper', () => {
     expect(text.length).toBeLessThan(600)
   })
 
-  it('the newest dated runner does not pass refresh_stats= to tracked_import_run', () => {
+  it('the runner does not pass refresh_stats= to tracked_import_run', () => {
     const scripts = join(__dirname, '..')
-    const newest = readdirSync(scripts).filter((n) => /^reseed_run_chunked_\d{4}_\d{2}_\d{2}\.py$/.test(n)).sort().pop()!
-    expect(readFileSync(join(scripts, newest), 'utf8')).not.toMatch(/tracked_import_run\([^#\n]*refresh_stats\s*=/)
+    expect(readFileSync(join(scripts, 'reseed_run_chunked.py'), 'utf8')).not.toMatch(/tracked_import_run\([^#\n]*refresh_stats\s*=/)
   })
 
-  it('the newest dated runner passes export_day= and reseed_round --dry-run names the export day it would record', () => {
+  it('the runner passes export_day= and reseed_round --dry-run names the export day it would record', () => {
     const scripts = join(__dirname, '..')
-    const newest = readdirSync(scripts).filter((n) => /^reseed_run_chunked_\d{4}_\d{2}_\d{2}\.py$/.test(n)).sort().pop()!
-    const day = newest.replace(/^reseed_run_chunked_/, '').replace(/\.py$/, '').replace(/_/g, '-')
+    const day = '2026-12-15' // synthetic sheet date: the round's day is read from the sheet name
     const dir = mkdtempSync(join(tmpdir(), 'reseed-dry-'))
     const sheet = join(dir, `${day}-guards-profiling-recomputed.xlsx`)
     writeFileSync(sheet, '')  // synthetic: the dry run never opens it

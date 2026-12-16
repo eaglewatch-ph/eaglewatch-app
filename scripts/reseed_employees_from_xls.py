@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Re-seed public.employees from the 2026-12-15 guards-profiling snapshot.
+Re-seed public.employees from a guards-profiling snapshot (the export day is read from the sheet's file name).
 
 This is the v2 reseed (the May-28 run was v1). Two things changed in the source
 and one in policy:
@@ -35,17 +35,17 @@ Within-xls dedup (here, before staging), identical to v1:
     - guard_code 'Unknown'                   : code=NULL, rely on name match
 
 Run:
-    /usr/bin/python3 scripts/reseed_run_chunked_2026_12_15.py --sheet PATH  # DRY RUN (default; no writes; same protections as the apply)
+    /usr/bin/python3 scripts/reseed_run_chunked.py --sheet PATH  # DRY RUN (default; no writes; same protections as the apply)
 
     # LIVE APPLY — via the chunked runner ONLY:
-    /usr/bin/python3 scripts/reseed_run_chunked_2026_12_15.py --sheet PATH --apply
+    /usr/bin/python3 scripts/reseed_run_chunked.py --sheet PATH --apply
 
 THIS MODULE CANNOT APPLY. `--apply` here hard-fails (see main()). The runner is
 not just a batching wrapper: it carries three steps this module's main() does
 NOT have — the net_worth-zero protection (~33 real positive declarations would
 be zeroed per round), the codeless-unmatched drop (inserts duplicates of
 existing people), and the stale-leave sweep. It also avoids the single 7.6 MB
-POST that hangs the REST gateway. When copy-bumping for the next round, keep
+POST that hangs the REST gateway. When editing this script in place for the next round, keep
 the refusal: this file is the parser + reporter, the runner is the only apply
 path.
 
@@ -98,9 +98,9 @@ XLSX_PATH = sheet_from_env()  # --sheet / $RESEED_SHEET (resolved in main()); NO
 ENV_FILE = ROOT / ".env.local"
 # (result key, console label) for the "protected by guard confirmation" counts line: the line prints counts only, and iterating pairs keeps it from reading as a dump of personal fields
 PROTECTED_COUNTS = (("contact_number", "contact"), ("civil_status", "civil status"), ("guards", "guard-rows"))
-REPORT_NAME = "2026-12-15-guard-roster-reseed-deliverable.html"
+REPORT_SUFFIX = "-guard-roster-reseed-deliverable.html"
 # The report carries names, so it is written OUTSIDE the repo: --report-dir, default = the sheet's own
-# folder (set in main(); gen_ship_report_*.py sets it the same way).
+# folder (set in main(); gen_ship_report.py sets it the same way).
 REPORT_PATH = None
 
 
@@ -340,7 +340,7 @@ class DetachmentResolver:
         # still names a detachment the app has terminated as a duplicate of
         # another site, and terminating does not delete the row — so the exact /
         # strip match below would re-pin the guard to the dead record every
-        # round. Keep this branch when copy-bumping to a new round's script.
+        # round. Keep this branch when editing this script for a new round.
         canon = redirect_target(sp, n)
         if canon:
             hit = self.by_norm.get(_norm(canon))
@@ -356,7 +356,7 @@ class DetachmentResolver:
             self.matched_strip += 1
             return hit[0]["id"]
         # curated variant spellings (see scripts/detachment_aliases.py) — keep
-        # this branch when copy-bumping to a new round's script.
+        # this branch when editing this script for a new round.
         canon = alias_target(sp, n)
         if canon:
             hit = self.by_norm.get(_norm(canon))
@@ -417,7 +417,7 @@ def load_rows(resolver: DetachmentResolver):
         cur = parse_code(g(r, "Guard Code"))
         # Drop known junk/test artifacts (see scripts/reseed_junk_codes.py) so they
         # can never re-seed even while they persist in the Glide source. Keep this
-        # branch when copy-bumping to a new round's script.
+        # branch when editing this script for a new round.
         if is_junk_row(cur, name):
             skipped_junk.append((cur, sheet_row))
             continue
@@ -444,7 +444,7 @@ def load_rows(resolver: DetachmentResolver):
             "city": clean(g(r, "Current Address (city only)")) or None,
             # The old site's raw cells (stripped text only: no comma-split, no lower-casing, no allow-list), saved per run by the RPC.
             # The contact is the SAME cell parse_contact picks ("Latest Contact", else "Contact Number"); a no-value spelling ("N/A", "Unknown") is kept
-            # as written, so the saved copy tells it from a blank cell (the SQL normalisers treat both as empty). KEEP when copy-bumping.
+            # as written, so the saved copy tells it from a blank cell (the SQL normalisers treat both as empty). KEEP when editing this script for a new round.
             "old_site_contact": raw_pick(g(r, "Latest Contact"), g(r, "Contact Number")),
             "old_site_civil_status": raw_pick(g(r, "Civil Status")),
             "old_site_street": raw_pick(g(r, "Current Address (complete)")),
@@ -467,7 +467,7 @@ def load_rows(resolver: DetachmentResolver):
     # values, so names read blank; the wrong-person guard then sees "no name to compare" and lets
     # that coded row through. Refuse before any database step if ANY coded row has no name
     # (a codeless row with a blank name is not this check's business). Counts only: never print
-    # names or codes. Keep when copy-bumping.
+    # names or codes. Keep when editing this script for a new round.
     # "Nameless" = the SAME rule the wrong-person guard uses: a name like "," or ", " survives clean()
     # but has no tokens, and the guard calls such a row a "match".
     unnamed_coded = sum(1 for r in rows if r["guard_code"] and not any(_name_parts(r["name"])[:2]))
@@ -814,7 +814,7 @@ def drop_name_code_conflicts_from_db(rows: list[dict], url: str, key: str,
 
     The rule + the port of the app-side comparison live in
     `scripts/reseed_name_code_guard.py` (CARRY-FORWARD module — keep the import
-    on every copy-bump). This wrapper only supplies the DB side
+    on every round's edit). This wrapper only supplies the DB side
     (`fetch_name_by_code`: one paged read).
 
     With `chunk_size` (the chunked runner, #1828) the rows are judged by
@@ -835,6 +835,11 @@ def drop_name_code_conflicts_from_db(rows: list[dict], url: str, key: str,
     tag_sheet_rows(dropped, rows_before)
     report_name_code_conflicts(dropped)
     return dropped
+
+
+def report_name() -> str:
+    """The round's report file name, dated by the sheet's export day (XLSX_PATH must be set)."""
+    return _export_date() + REPORT_SUFFIX
 
 
 def _export_date() -> str:
@@ -981,7 +986,7 @@ def suppress_app_reassigned_detachments(rows: list[dict], url: str, key: str) ->
     which is the right answer, and needs no manual un-suppression.
 
     CARRY-FORWARD: like `suppress_stale_exit_dates` / `drop_codeless_shadow_rows`
-    / `drop_name_code_conflicts_from_db`, every copy-bump of this script MUST keep
+    / `drop_name_code_conflicts_from_db`, every round's edit of this script MUST keep
     this function AND its call in `main()` AND in the chunked runner.
     """
     export_date = _export_date()
@@ -1071,7 +1076,7 @@ def drop_codeless_shadow_rows(rows: list[dict]) -> list[dict]:
     (they would INSERT a duplicate); this one drops codeless rows whose name
     match is a person the sheet ALREADY describes under a code.
 
-    Keep this call when copy-bumping to a new round's script, like
+    Keep this call when editing this script for a new round, like
     `is_junk_row` / `suppress_stale_exit_dates` / the alias resolver.
     """
     coded_names = {r["name"].strip().lower() for r in rows
@@ -1144,7 +1149,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     add_sheet_args(ap)
     ap.add_argument("--apply", action="store_true",
-                    help="REFUSED here — apply via reseed_run_chunked_2026_12_15.py --apply")
+                    help="REFUSED here — apply via reseed_run_chunked.py --apply")
     args = ap.parse_args()
 
     # SAFETY GUARD (2026-09-22): this module's main() is the DRY-RUN reporter, not
@@ -1162,19 +1167,20 @@ def main() -> int:
     #      flipped back to on_duty with a lapsed leave show as AWOL (Unverified).
     #
     # It would also send the payload as one ~7.6 MB POST, which hangs the REST
-    # gateway. Refuse rather than let a copy-bumped round 17 follow the old header.
+    # gateway. Refuse rather than let a later round follow the old header.
     if args.apply:
         print(
             "REFUSED: this module cannot apply — it lacks the net_worth-zero "
             "protection, the codeless-unmatched drop and the stale-leave sweep.\n"
             "Apply with the chunked runner instead:\n"
-            "    python3 scripts/reseed_run_chunked_2026_12_15.py --sheet PATH --apply",
+            "    python3 scripts/reseed_run_chunked.py --sheet PATH --apply",
             file=sys.stderr,
         )
         return 2
 
     global XLSX_PATH, REPORT_PATH
-    XLSX_PATH, REPORT_PATH = resolve_paths(args.sheet, args.report_dir, REPORT_NAME)
+    XLSX_PATH = require_sheet(args.sheet)  # the report's name carries the sheet's export day
+    XLSX_PATH, REPORT_PATH = resolve_paths(args.sheet, args.report_dir, report_name())
     env = load_env()
     url = env.get("NEXT_PUBLIC_SUPABASE_URL", "")
     key = env.get("SUPABASE_SERVICE_ROLE_KEY", "")
@@ -1348,7 +1354,7 @@ def main() -> int:
     )
     print(f"\nWrote ship report -> {report_path}")
     if not args.apply:
-        print("\nDRY RUN only — no rows were modified. To commit, run scripts/reseed_run_chunked_2026_12_15.py with --apply (this module cannot apply).")
+        print("\nDRY RUN only — no rows were modified. To commit, run scripts/reseed_run_chunked.py with --apply (this module cannot apply).")
     return 0
 
 
@@ -1533,7 +1539,7 @@ def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_na
 previous_guard_codes without a backing marker episode; see the unbacked-prior-codes anomaly.</div>"""
 
     html = f"""<!doctype html>
-<html><head><meta charset="utf-8"><title>Guard Roster Reseed v2 — 2026-12-15</title>
+<html><head><meta charset="utf-8"><title>Guard Roster Reseed v2 — {_export_date()}</title>
 <style>{css}</style></head><body>
 <h1>Guard Roster Reseed v2 — Ship Report {mode_pill}</h1>
 <div class="sub">Source: {_esc(XLSX_PATH.name)} &middot; Run: {dt.datetime.now().isoformat(timespec='seconds')} &middot;

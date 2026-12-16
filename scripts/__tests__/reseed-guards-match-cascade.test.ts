@@ -1,4 +1,4 @@
-// Issue #1804: the two production safety guards in the newest reseed parser
+// Issue #1804: the two production safety guards in the reseed parser
 // (`suppress_stale_exit_dates`, `suppress_app_reassigned_detachments`) must find a sheet row's employee
 // with the RPC's match cascade (detachment_aliases.match_employee over fetch_employee_index(rpc_order=True)):
 // direct code, then the highest held prev_code, then the OLDEST created_at employee for the name. Before
@@ -8,20 +8,13 @@
 // module's `http_get` replaced by an in-memory PostgREST stand-in. No network, no Supabase.
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 const SCRIPTS = join(__dirname, '..')
 const PYTHON = existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3'
 
-function newest(prefix: string): string {
-  const re = new RegExp(`^${prefix}(\\d{4}_\\d{2}_\\d{2})\\.py$`)
-  const hits = readdirSync(SCRIPTS).filter((f) => re.test(f)).sort()
-  if (hits.length === 0) throw new Error(`no ${prefix}*.py in scripts/`)
-  return hits[hits.length - 1]
-}
-
-const parser = newest('reseed_employees_from_xls_')
+const parser = 'reseed_employees_from_xls.py'
 
 const DRIVER = [
   'import importlib.util, io, contextlib, json, sys, types',

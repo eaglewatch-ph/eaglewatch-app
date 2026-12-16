@@ -27,6 +27,8 @@ export default function UniformReleaseForm({ employeeId }: { employeeId: string 
   // An Item picker write (add / rename / merge / undo) in flight: Save waits, or the old item name is submitted.
   const [itemBusy, setItemBusy] = useState(false)
   const [success, setSuccess] = useState(false)
+  // form.reset() does not clear the Item picker (its pick lives in React state): a new key remounts it empty after a save.
+  const [pickerKey, setPickerKey] = useState(0)
   const list = useOptionList('uniform_item')
 
   return (
@@ -56,6 +58,7 @@ export default function UniformReleaseForm({ employeeId }: { employeeId: string 
           if (res.ok) {
             setSuccess(true)
             formEl.reset()
+            setPickerKey((k) => k + 1)
             return
           }
           setError(res.error)
@@ -75,6 +78,7 @@ export default function UniformReleaseForm({ employeeId }: { employeeId: string 
               Item name *
             </label>
             <OptionListCombobox
+              key={pickerKey}
               listKey="uniform_item"
               id="uniform-item-name"
               name="item_name"

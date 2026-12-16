@@ -89,6 +89,25 @@ describe('UniformReleaseForm rejected save', () => {
   })
 })
 
+// Failure caught (#235): form.reset() cleared the plain fields but not the Item picker, which keeps its pick in React state,
+// so the previous item carried into the next release.
+describe('UniformReleaseForm successful save', () => {
+  it('clears the picked item, so the next entry starts with no item', async () => {
+    fetchList.mockResolvedValue({ ok: true, options: [{ id: '1', label: 'Polo shirt', count: 5 }], perms: { canAdd: false, canManage: false } })
+    createRelease.mockResolvedValue({ ok: true })
+    const { container } = render(<UniformReleaseForm employeeId="emp-1" />)
+    await waitFor(() => expect(fetchList).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Item name' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Polo shirt/ }))
+    expect((container.querySelector('input[name="item_name"]') as HTMLInputElement).value).toBe('Polo shirt')
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement)
+    expect(await screen.findByText('Saved.')).toBeTruthy()
+    expect((createRelease.mock.calls[0][0] as FormData).get('item_name')).toBe('Polo shirt')
+    expect((container.querySelector('input[name="item_name"]') as HTMLInputElement).value).toBe('')
+    expect(screen.getByRole('button', { name: 'Item name' }).textContent).not.toContain('Polo shirt')
+  })
+})
+
 // Failure caught: the fields stayed editable while the save ran, so text typed during the request was silently wiped by the
 // success reset (the FormData had already been captured).
 describe('UniformReleaseForm pending save', () => {

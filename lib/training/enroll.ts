@@ -1,4 +1,5 @@
 import { resolveEnrolledCurriculumIds, resolveAdminCurriculumIds } from '@/lib/training/assignment'
+import { TrainingReadError } from '@/lib/training/read-error'
 
 export type EnrollResult = { ok: true; count: number } | { ok: false; error: string }
 
@@ -61,9 +62,17 @@ export async function enrollInTargetedCurricula(
   employeeId: string,
   isAdmin: boolean,
 ): Promise<EnrollResult> {
-  const curriculumIds = isAdmin
-    ? await resolveAdminCurriculumIds(admin)
-    : await resolveEnrolledCurriculumIds(admin, employeeId)
+  let curriculumIds: string[]
+  try {
+    curriculumIds = isAdmin
+      ? await resolveAdminCurriculumIds(admin)
+      : await resolveEnrolledCurriculumIds(admin, employeeId)
+  } catch (e) {
+    // A short read must not look like "nothing to enroll": callers stamp the sync
+    // as fresh on ok, which would hide the missing tracks for the TTL.
+    if (e instanceof TrainingReadError) return { ok: false, error: "Couldn't read your training tracks. Try again." }
+    throw e
+  }
   if (curriculumIds.length === 0) return { ok: true, count: 0 }
   const { error } = await admin.from('training_enrollments').upsert(
     curriculumIds.map((curriculum_id) => ({ employee_id: employeeId, curriculum_id })),

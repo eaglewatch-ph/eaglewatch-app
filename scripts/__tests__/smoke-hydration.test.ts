@@ -96,7 +96,7 @@ describe('pagesFor', () => {
     const ok = { status: 200, markerVisible: true, hydrationErrors: [], cardErrors: [], swControlled: false }
     const spec = pagesFor('guard').find((p) => p.path === '/dashboard')!
     expect(judgePage({ ...ok, finalPath: '/dashboard/training' }, spec).pass).toBe(true)
-    expect(new RegExp(spec.marker, 'i').test('Your training')).toBe(true)
+    expect(new RegExp(spec.marker, 'i').test('Overall progress')).toBe(true)
     expect(spec.renderWrites).toBe(true)
   })
   it('render writers are refused BEFORE navigation unless --allow-render-writes', () => {

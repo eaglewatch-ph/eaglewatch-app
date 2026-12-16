@@ -1,6 +1,8 @@
 // lib/training/__tests__/assignment.test.ts
 import { describe, it, expect } from 'vitest'
-import { matchAssignedCurricula } from '@/lib/training/assignment'
+import { matchAssignedCurricula, resolveVisibleCurriculumIds, resolveAdminCurriculumIds } from '@/lib/training/assignment'
+import { enrollInTargetedCurricula } from '@/lib/training/enroll'
+import { TrainingReadError } from '@/lib/training/read-error'
 
 const DEFAULT = 'cur-default'
 const FL = 'cur-fl'
@@ -140,5 +142,60 @@ describe('matchAssignedCurricula', () => {
       ],
     })
     expect(out).toEqual([DEFAULT, SUP])
+  })
+})
+
+// A chainable fake of the service-role client: every builder step returns itself and
+// awaiting it yields the table's canned result, so a table can be made to answer with a
+// database error.
+function fakeAdmin(rows: Record<string, unknown>, errorTables: string[] = []) {
+  const upserts: unknown[] = []
+  const admin = {
+    from: (table: string) => {
+      const result = errorTables.includes(table)
+        ? { data: null, error: { message: 'db text must never surface' } }
+        : { data: rows[table] ?? null, error: null }
+      const chain: any = new Proxy({}, {
+        get: (_t, prop) => {
+          if (prop === 'then') return (res: (v: unknown) => unknown) => Promise.resolve(result).then(res)
+          if (prop === 'upsert') return (v: unknown) => { upserts.push(v); return Promise.resolve({ error: null }) }
+          return () => chain
+        },
+      })
+      return chain
+    },
+  }
+  return { admin, upserts }
+}
+
+describe('checked assignment reads', () => {
+  it('a failed default-curriculum read throws instead of resolving to "no tracks"', async () => {
+    const { admin } = fakeAdmin({ employees: { detachment_id: null } }, ['training_curricula'])
+    await expect(resolveVisibleCurriculumIds(admin, 'emp-1')).rejects.toBeInstanceOf(TrainingReadError)
+  })
+
+  it('a failed admin curriculum read throws, and carries only a fixed key', async () => {
+    const { admin } = fakeAdmin({}, ['training_curricula'])
+    const err = await resolveAdminCurriculumIds(admin).catch((e) => e)
+    expect(err).toBeInstanceOf(TrainingReadError)
+    expect(err.read).toBe('training_curricula')
+    expect(err.message).not.toContain('db text')
+  })
+
+  it('a read with no rows and no error keeps meaning "none"', async () => {
+    const { admin } = fakeAdmin({ employees: { detachment_id: null }, training_curricula: [] })
+    await expect(resolveAdminCurriculumIds(admin)).resolves.toEqual([])
+  })
+
+  it('enrollInTargetedCurricula returns not-ok after a short read, so the sync is not stamped fresh', async () => {
+    const { admin, upserts } = fakeAdmin({ employees: { detachment_id: null } }, ['training_curricula'])
+    const out = await enrollInTargetedCurricula(admin, 'emp-1', false)
+    expect(out.ok).toBe(false)
+    expect(upserts).toHaveLength(0)
+  })
+
+  it('enrollInTargetedCurricula rethrows an error that is not a training read error', async () => {
+    const admin = { from: () => { throw new Error('boom') } }
+    await expect(enrollInTargetedCurricula(admin, 'emp-1', false)).rejects.toThrow('boom')
   })
 })

@@ -5,6 +5,7 @@ import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { resolveOpenKioskSession } from '@/lib/training/kiosk'
 import { resolveEnrolledCurriculumIds } from '@/lib/training/assignment'
+import { TrainingReadError } from '@/lib/training/read-error'
 import { scoreAttempt } from '@/lib/training/exam-scoring'
 import { recomputeAndFlipEnrollment, curriculumIdForModule, curriculumIdForLesson } from '@/lib/training/completion'
 import type { ActionResult } from '@/types/training-auth'
@@ -28,7 +29,13 @@ export async function startKioskSession(employeeId: string): Promise<ActionResul
   const admin: any = createAdminClient()
   const { data: emp } = await admin.from('employees').select('id').eq('id', employeeId).maybeSingle()
   if (!emp) return { ok: false, error: 'Guard not found.' }
-  const curriculumIds = await resolveEnrolledCurriculumIds(admin, employeeId)
+  let curriculumIds: string[]
+  try {
+    curriculumIds = await resolveEnrolledCurriculumIds(admin, employeeId)
+  } catch (e) {
+    if (e instanceof TrainingReadError) return { ok: false, error: "Couldn't read this guard's training. Try again." }
+    throw e
+  }
   if (curriculumIds.length) {
     await admin.from('training_enrollments')
       .upsert(curriculumIds.map((curriculum_id) => ({ employee_id: employeeId, curriculum_id })),

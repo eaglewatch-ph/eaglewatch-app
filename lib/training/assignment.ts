@@ -1,6 +1,7 @@
 // lib/training/assignment.ts
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
+import { assertRead } from '@/lib/training/read-error'
 
 export interface CurriculumAssignmentRow {
   curriculumId: string
@@ -56,11 +57,17 @@ async function fetchAssignmentContext(admin: any, employeeId: string): Promise<{
   assignments: CurriculumAssignmentRow[]
 }> {
   // Default-curriculum + roster-position lookups are independent of the employee chain — run in parallel.
-  const [{ data: emp }, { data: def }, { data: posRows }] = await Promise.all([
+  const [empRes, defRes, posRes] = await Promise.all([
     admin.from('employees').select('detachment_id').eq('id', employeeId).maybeSingle(),
     admin.from('training_curricula').select('id').eq('is_default', true).eq('active', true).limit(1).maybeSingle(),
     admin.from('detachment_supervisors').select('position').eq('employee_id', employeeId),
   ])
+  assertRead(empRes, 'employees')
+  assertRead(defRes, 'training_curricula')
+  assertRead(posRes, 'detachment_supervisors')
+  const { data: emp } = empRes
+  const { data: def } = defRes
+  const { data: posRows } = posRes
   const detachmentId: string | null = emp?.detachment_id ?? null
   const defaultCurriculumId: string | null = def?.id ?? null
   const positions: string[] = [...new Set(
@@ -69,9 +76,10 @@ async function fetchAssignmentContext(admin: any, employeeId: string): Promise<{
 
   let clientId: string | null = null
   if (detachmentId) {
-    const { data: det } = await admin.from('detachments')
+    const detRes = await admin.from('detachments')
       .select('client_id').eq('id', detachmentId).maybeSingle()
-    clientId = det?.client_id ?? null
+    assertRead(detRes, 'detachments')
+    clientId = detRes.data?.client_id ?? null
   }
 
   // Skip the assignment queries entirely when there is nothing to match against.
@@ -85,7 +93,7 @@ async function fetchAssignmentContext(admin: any, employeeId: string): Promise<{
   // The .eq('training_curricula.active', true) excludes inactive curricula in SQL;
   // !inner alone only requires the joined row to exist — it does not filter on column values.
   const SELECT = 'curriculum_id, detachment_id, client_id, position, training_curricula!inner(active)'
-  const [{ data: scopedRows }, { data: positionRows }] = await Promise.all([
+  const [scopedRes, positionRes] = await Promise.all([
     (detachmentId || clientId)
       ? admin.from('training_curriculum_assignments')
           .select(SELECT)
@@ -99,7 +107,9 @@ async function fetchAssignmentContext(admin: any, employeeId: string): Promise<{
           .in('position', positions)
       : Promise.resolve({ data: [] }),
   ])
-  const assignments: CurriculumAssignmentRow[] = [...(scopedRows ?? []), ...(positionRows ?? [])]
+  assertRead(scopedRes, 'training_curriculum_assignments')
+  assertRead(positionRes, 'training_curriculum_assignments')
+  const assignments: CurriculumAssignmentRow[] = [...(scopedRes.data ?? []), ...(positionRes.data ?? [])]
     .map((r: any) => ({ curriculumId: r.curriculum_id, detachmentId: r.detachment_id, clientId: r.client_id, position: r.position ?? null }))
 
   return { detachmentId, clientId, positions, defaultCurriculumId, assignments }
@@ -116,12 +126,13 @@ export async function resolveEnrolledCurriculumIds(admin: any, employeeId: strin
 /** Visible-set: default ⋃ show_to_all ⋃ detachment-targeted ⋃ client-targeted ⋃ position-targeted.
  *  Used for portal rendering — includes optional tracks the guard may explore. */
 export async function resolveVisibleCurriculumIds(admin: any, employeeId: string): Promise<string[]> {
-  const [ctx, { data: showAll }] = await Promise.all([
+  const [ctx, showAllRes] = await Promise.all([
     fetchAssignmentContext(admin, employeeId),
     admin.from('training_curricula').select('id').eq('show_to_all', true).eq('active', true).order('name', { ascending: true }),
   ])
+  assertRead(showAllRes, 'training_curricula')
   const { detachmentId, clientId, positions, defaultCurriculumId, assignments } = ctx
-  const showAllIds: string[] = (showAll ?? []).map((r: any) => r.id)
+  const showAllIds: string[] = (showAllRes.data ?? []).map((r: any) => r.id)
   const alwaysOnCurriculumIds = [...(defaultCurriculumId ? [defaultCurriculumId] : []), ...showAllIds]
   return matchAssignedCurricula({ alwaysOnCurriculumIds, detachmentId, clientId, positions, assignments })
 }
@@ -246,9 +257,10 @@ export async function getTracksForClient(admin: any, clientId: string): Promise<
 /** Every active curriculum id (admins see/enroll in ALL trainings, not just
  *  their assigned set). Order is irrelevant here — callers re-sort default-first. */
 export async function resolveAdminCurriculumIds(admin: any): Promise<string[]> {
-  const { data } = await admin.from('training_curricula')
+  const res = await admin.from('training_curricula')
     .select('id').eq('active', true)
-  return ((data ?? []) as { id: string }[]).map((r) => r.id)
+  assertRead(res, 'training_curricula')
+  return ((res.data ?? []) as { id: string }[]).map((r) => r.id)
 }
 
 /** Count DISTINCT active-workforce employees a target set reaches: guards whose

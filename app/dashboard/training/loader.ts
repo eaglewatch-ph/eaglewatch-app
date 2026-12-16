@@ -6,6 +6,8 @@ import { getAuthUser, getMyEmployeeId, getMyActiveRoles } from '@/lib/auth'
 import { isAdminRole } from '@/lib/roles'
 import { computeCurriculumProgress, type PortalModuleInput } from '@/lib/training/portal-progress'
 import { resolveVisibleCurriculumIds, resolveAdminCurriculumIds } from '@/lib/training/assignment'
+import { isUuid } from '@/lib/uuid'
+import { assertRead } from '@/lib/training/read-error'
 import { buildModuleToc } from '@/lib/training/toc'
 import { examPassedInCurrentCycle, effectiveDueAt, recertState, currentVersionAckLessonIds } from '@/lib/training/recert'
 import { loadCadenceContextOrDefaults } from '@/lib/training/cadence-context'
@@ -55,7 +57,8 @@ export function resolveTarget(
   previewEmployeeId?: string,
 ): { employeeId: string | null; preview: boolean } {
   const preview = Boolean(previewEmployeeId && viewer.isAdmin)
-  return { employeeId: preview ? previewEmployeeId! : viewer.employeeId, preview }
+  // A malformed ?as= id would make every read error out (a Retry that can never work): no target instead.
+  return { employeeId: preview ? (isUuid(previewEmployeeId) ? previewEmployeeId : null) : viewer.employeeId, preview }
 }
 
 /** Authorization-resolved target employee for a certificate download.
@@ -72,10 +75,12 @@ export async function resolveCertificateTarget(previewEmployeeId?: string): Prom
 }
 
 async function loadIdentity(supabase: any, employeeId: string): Promise<GuardPortalIdentity | null> {
-  const { data: emp } = await supabase
+  const empRes = await supabase
     .from('employees')
     .select('id, full_name, guard_code, position, status, start_date, detachment_id, detachments!detachment_id(name)')
     .eq('id', employeeId).maybeSingle()
+  assertRead(empRes, 'employees')
+  const emp = empRes.data
   if (!emp) return null
 
   let supervisorName: string | null = null
@@ -84,12 +89,13 @@ async function loadIdentity(supabase: any, employeeId: string): Promise<GuardPor
     // Detachment Commander > Supervisor > Supervisor Reliever. Derived from the
     // canonical POSITION_ORDER so it can't drift — this list used to be
     // hand-rolled here and silently omitted 'Supervisor'.
-    const { data: sups } = await supabase
+    const supsRes = await supabase
       .from('detachment_supervisors')
       .select('position, employees!detachment_supervisors_employee_id_fkey(full_name)')
       .eq('detachment_id', emp.detachment_id)
       .in('position', ON_SITE_COMMAND_POSITIONS)
-    const picked = ((sups ?? []) as { position: string; employees?: { full_name: string | null } | null }[])
+    assertRead(supsRes, 'detachment_supervisors')
+    const picked = ((supsRes.data ?? []) as { position: string; employees?: { full_name: string | null } | null }[])
       .filter((s) => s.employees)
       .sort((a, b) => positionRank(a.position) - positionRank(b.position))[0] ?? null
     supervisorName = picked?.employees?.full_name ?? null
@@ -123,10 +129,11 @@ async function loadCatalogs(
     : await resolveVisibleCurriculumIds(admin, employeeId)
   if (curriculumIds.length === 0) return []
 
-  const { data: curricula } = await supabase
+  const curriculaRes = await supabase
     .from('training_curricula').select('id, name, description, is_default')
     .in('id', curriculumIds).eq('active', true)
-  const metaById = new Map<string, any>((curricula ?? []).map((c: any) => [c.id, c]))
+  assertRead(curriculaRes, 'training_curricula')
+  const metaById = new Map<string, any>((curriculaRes.data ?? []).map((c: any) => [c.id, c]))
   const orderedIds = curriculumIds
     .filter((id) => metaById.has(id))
     .sort((a, b) => {
@@ -135,19 +142,24 @@ async function loadCatalogs(
       return (ca.name ?? '').localeCompare(cb.name ?? '')
     })
 
-  const { data: modules } = await supabase
+  const modulesRes = await supabase
     .from('training_modules').select('*')
     .in('curriculum_id', orderedIds).eq('status', 'published')
     .order('position', { ascending: true })
-  const allModules = (modules ?? []) as TrainingModule[]
+  assertRead(modulesRes, 'training_modules')
+  const allModules = (modulesRes.data ?? []) as TrainingModule[]
   const allModuleIds = allModules.map((m) => m.id)
 
-  const [{ data: lessons }, { data: exams }] = allModuleIds.length
+  const [lessonsRes, examsRes] = allModuleIds.length
     ? await Promise.all([
         supabase.from('training_lessons').select('*').in('module_id', allModuleIds).order('position', { ascending: true }),
         supabase.from('training_exams').select('id, module_id, pass_pct').in('module_id', allModuleIds),
       ])
     : [{ data: [] }, { data: [] }]
+  assertRead(lessonsRes, 'training_lessons')
+  assertRead(examsRes, 'training_exams')
+  const lessons = lessonsRes.data
+  const exams = examsRes.data
 
   const modulesByCurr = new Map<string, TrainingModule[]>()
   for (const m of allModules) {
@@ -214,7 +226,7 @@ export async function getGuardPortalHome(
     return { identity, employmentHistory, curricula: [], overallPct: 0, requiredComplete: false, continueLessonId: null, continueExamModuleId: null, preview, isAdmin: viewer.isAdmin }
   }
 
-  const [{ data: progressRows }, { data: ackRows }, { data: passRows }, { data: cycleRows }] = await Promise.all([
+  const [progressRes, ackRes, passRes, cycleRes] = await Promise.all([
     supabase.from('training_lesson_progress').select('lesson_id, status').eq('employee_id', employeeId),
     supabase.from('training_acknowledgements').select('lesson_id, content_version').eq('employee_id', employeeId),
     supabase.from('training_exam_attempts').select('exam_id, submitted_at').eq('employee_id', employeeId).eq('passed', true),
@@ -222,6 +234,14 @@ export async function getGuardPortalHome(
       .select('module_id, cycle, completed_at, started_at')
       .eq('employee_id', employeeId).is('superseded_at', null),
   ])
+  assertRead(progressRes, 'training_lesson_progress')
+  assertRead(ackRes, 'training_acknowledgements')
+  assertRead(passRes, 'training_exam_attempts')
+  assertRead(cycleRes, 'training_module_completions')
+  const { data: progressRows } = progressRes
+  const { data: ackRows } = ackRes
+  const { data: passRows } = passRes
+  const { data: cycleRows } = cycleRes
   const completedLessonIds = new Set<string>((progressRows ?? []).filter((r: any) => r.status === 'completed').map((r: any) => r.lesson_id))
   const globalVersionByLesson = new Map<string, number>()
   for (const cat of catalogs) {
@@ -331,17 +351,20 @@ export async function getGuardEmploymentHistory(
 }
 
 export async function getLessonForGuard(lessonId: string, previewEmployeeId?: string): Promise<GuardLessonView | null> {
+  if (!isUuid(lessonId)) return null   // a malformed id is a 404, not a read error
   const viewer = await resolveViewer()
   const { employeeId, preview } = resolveTarget(viewer, previewEmployeeId)
   if (!employeeId) return null
   const { supabase } = viewer
-  const { data: lesson } = await supabase.from('training_lessons').select('*').eq('id', lessonId).maybeSingle()
+  const lessonRes = await supabase.from('training_lessons').select('*').eq('id', lessonId).maybeSingle()
+  assertRead(lessonRes, 'training_lessons')
+  const lesson = lessonRes.data
   if (!lesson) return null   // RLS hides unpublished-module lessons
   // module title/version + the guard's progress/ack are all independent of each
   // other once we have the lesson — fetch them in one parallel round-trip. Also
   // pull the whole module's lessons + the guard's module-wide progress so we can
   // compute where to send the guard NEXT (next incomplete lesson → exam → home).
-  const [{ data: mod }, { data: prog }, { data: ack }, { data: siblingLessons }, { data: modProg }, { data: modAcks }, { data: exam }] = await Promise.all([
+  const [modRes, progRes, ackOneRes, siblingRes, modProgRes, modAcksRes, examRes] = await Promise.all([
     supabase.from('training_modules').select('title, version').eq('id', lesson.module_id).maybeSingle(),
     supabase.from('training_lesson_progress').select('status')
       .eq('employee_id', employeeId).eq('lesson_id', lessonId).maybeSingle(),
@@ -354,6 +377,20 @@ export async function getLessonForGuard(lessonId: string, previewEmployeeId?: st
     supabase.from('training_acknowledgements').select('lesson_id').eq('employee_id', employeeId),
     supabase.from('training_exams').select('id').eq('module_id', lesson.module_id).maybeSingle(),
   ])
+  assertRead(modRes, 'training_modules')
+  assertRead(progRes, 'training_lesson_progress')
+  assertRead(ackOneRes, 'training_acknowledgements')
+  assertRead(siblingRes, 'training_lessons')
+  assertRead(modProgRes, 'training_lesson_progress')
+  assertRead(modAcksRes, 'training_acknowledgements')
+  assertRead(examRes, 'training_exams')
+  const { data: mod } = modRes
+  const { data: prog } = progRes
+  const { data: ack } = ackOneRes
+  const { data: siblingLessons } = siblingRes
+  const { data: modProg } = modProgRes
+  const { data: modAcks } = modAcksRes
+  const { data: exam } = examRes
 
   // Actual module-wide completion (for the TOC step states).
   const rawCompleted = new Set<string>((modProg ?? []).map((r: any) => r.lesson_id))
@@ -361,9 +398,10 @@ export async function getLessonForGuard(lessonId: string, previewEmployeeId?: st
   // Has the guard passed this module's exam? (Needed for both nextHref + the TOC.)
   let examPassed = false
   if (exam?.id) {
-    const { data: passed } = await supabase.from('training_exam_attempts')
+    const passedRes = await supabase.from('training_exam_attempts')
       .select('id').eq('employee_id', employeeId).eq('exam_id', exam.id).eq('passed', true).limit(1).maybeSingle()
-    examPassed = Boolean(passed)
+    assertRead(passedRes, 'training_exam_attempts')
+    examPassed = Boolean(passedRes.data)
   }
 
   // Treat THIS lesson as just-completed when picking the next step (the write that
@@ -405,7 +443,7 @@ export async function getGuardRecords(previewEmployeeId?: string): Promise<Guard
   const { employeeId } = resolveTarget(viewer, previewEmployeeId)
   if (!employeeId) return []
   const { supabase } = viewer
-  const [{ data: prog }, { data: acks }] = await Promise.all([
+  const [progRes, acksRes] = await Promise.all([
     supabase.from('training_lesson_progress')
       .select('lesson_id, completed_at, status, training_lessons(title, module_id, type)')
       .eq('employee_id', employeeId).eq('status', 'completed'),
@@ -413,12 +451,17 @@ export async function getGuardRecords(previewEmployeeId?: string): Promise<Guard
       .select('lesson_id, ack_at, signature_text, training_lessons(title, module_id)')
       .eq('employee_id', employeeId),
   ])
+  assertRead(progRes, 'training_lesson_progress')
+  assertRead(acksRes, 'training_acknowledgements')
+  const { data: prog } = progRes
+  const { data: acks } = acksRes
   const moduleIds = new Set<string>()
   ;[...(prog ?? []), ...(acks ?? [])].forEach((r: any) => { if (r.training_lessons?.module_id) moduleIds.add(r.training_lessons.module_id) })
   const titleByModule = new Map<string, string>()
   if (moduleIds.size) {
-    const { data: mods } = await supabase.from('training_modules').select('id, title').in('id', [...moduleIds])
-    ;(mods ?? []).forEach((m: any) => titleByModule.set(m.id, m.title))
+    const modsRes = await supabase.from('training_modules').select('id, title').in('id', [...moduleIds])
+    assertRead(modsRes, 'training_modules')
+    ;(modsRes.data ?? []).forEach((m: any) => titleByModule.set(m.id, m.title))
   }
   const rows: GuardRecordRow[] = []
   for (const r of (prog ?? [])) {
@@ -436,14 +479,17 @@ export async function getGuardRecords(previewEmployeeId?: string): Promise<Guard
     moduleTitle: titleByModule.get(r.training_lessons?.module_id) ?? '', at: r.ack_at, signatureText: r.signature_text,
   })
 
-  const { data: examAttempts } = await supabase
+  const attemptsRes = await supabase
     .from('training_exam_attempts')
     .select('exam_id, score_pct, passed, submitted_at, training_exams(module_id)')
     .eq('employee_id', employeeId).not('submitted_at', 'is', null)
+  assertRead(attemptsRes, 'training_exam_attempts')
+  const examAttempts = attemptsRes.data
   const examModuleIds2 = new Set<string>((examAttempts ?? []).map((a: any) => a.training_exams?.module_id).filter(Boolean))
   if (examModuleIds2.size) {
-    const { data: mods2 } = await supabase.from('training_modules').select('id, title').in('id', [...examModuleIds2])
-    ;(mods2 ?? []).forEach((m: any) => titleByModule.set(m.id, m.title))
+    const mods2Res = await supabase.from('training_modules').select('id, title').in('id', [...examModuleIds2])
+    assertRead(mods2Res, 'training_modules')
+    ;(mods2Res.data ?? []).forEach((m: any) => titleByModule.set(m.id, m.title))
   }
   for (const a of (examAttempts ?? [])) {
     const moduleTitle = titleByModule.get(a.training_exams?.module_id) ?? ''
@@ -458,39 +504,53 @@ export async function getGuardRecords(previewEmployeeId?: string): Promise<Guard
 
 /** Intro/summary for one module's exam: meta, unlock state, attempt history. */
 export async function getExamIntro(moduleId: string, previewEmployeeId?: string): Promise<ExamIntro | null> {
+  if (!isUuid(moduleId)) return null   // a malformed id is a 404, not a read error
   const viewer = await resolveViewer()
   const { employeeId, preview } = resolveTarget(viewer, previewEmployeeId)
   if (!employeeId) return null
   const { supabase } = viewer
 
-  const { data: mod } = await supabase.from('training_modules')
+  const modRes = await supabase.from('training_modules')
     .select('id, title, status').eq('id', moduleId).maybeSingle()
+  assertRead(modRes, 'training_modules')
+  const mod = modRes.data
   if (!mod || mod.status !== 'published') return null   // RLS also hides drafts
 
-  const { data: exam } = await supabase.from('training_exams')
+  const examRes = await supabase.from('training_exams')
     .select('id, pass_pct, draw_count, time_limit_seconds, attempts_before_alert, show_answers_policy')
     .eq('module_id', moduleId).maybeSingle()
+  assertRead(examRes, 'training_exams')
+  const exam = examRes.data
   if (!exam) return null
 
-  const { data: lessons } = await supabase.from('training_lessons')
+  const lessonsRes = await supabase.from('training_lessons')
     .select('id, position, type, title, ack_requires_signature').eq('module_id', moduleId)
+  assertRead(lessonsRes, 'training_lessons')
+  const lessons = lessonsRes.data
   const lessonIds = (lessons ?? []).map((l: any) => l.id)
   const ackIds = (lessons ?? []).filter((l: any) => l.type === 'acknowledgement' && l.ack_requires_signature).map((l: any) => l.id)
 
-  const [{ data: progress }, { data: acks }, { data: attempts }] = await Promise.all([
+  const [progressRes, acksRes, attemptsRes] = await Promise.all([
     supabase.from('training_lesson_progress').select('lesson_id, status').eq('employee_id', employeeId).eq('status', 'completed'),
     supabase.from('training_acknowledgements').select('lesson_id').eq('employee_id', employeeId),
     supabase.from('training_exam_attempts').select('id, score_pct, passed, submitted_at')
       .eq('employee_id', employeeId).eq('exam_id', exam.id).not('submitted_at', 'is', null)
       .order('submitted_at', { ascending: false }),
   ])
+  assertRead(progressRes, 'training_lesson_progress')
+  assertRead(acksRes, 'training_acknowledgements')
+  assertRead(attemptsRes, 'training_exam_attempts')
+  const { data: progress } = progressRes
+  const { data: acks } = acksRes
+  const { data: attempts } = attemptsRes
   // Bank size is admin-only on training_exam_questions (no guard RLS read) and is only
   // displayed in admin preview — so skip the always-0 round-trip for real guards.
   let bankCount = 0
   if (viewer.isAdmin) {
-    const { count } = await supabase.from('training_exam_questions')
+    const bankRes = await supabase.from('training_exam_questions')
       .select('id', { count: 'exact', head: true }).eq('exam_id', exam.id).eq('active', true)
-    bankCount = count ?? 0
+    assertRead(bankRes, 'training_exam_questions')
+    bankCount = bankRes.count ?? 0
   }
 
   const completed = new Set<string>((progress ?? []).map((r: any) => r.lesson_id))
@@ -527,19 +587,21 @@ export async function getGuardCertifications(previewEmployeeId?: string): Promis
   const { employeeId } = resolveTarget(viewer, previewEmployeeId)
   if (!employeeId) return []
   const { supabase } = viewer
-  const { data: rows } = await supabase
+  const rowsRes = await supabase
     .from('training_module_completions')
     .select('module_id, curriculum_id, cycle, source, completed_at, superseded_at')
     .eq('employee_id', employeeId)
     .not('completed_at', 'is', null)
     .order('completed_at', { ascending: false, nullsFirst: false })
-  const cycles = (rows ?? []) as Pick<TrainingModuleCompletion, 'module_id' | 'curriculum_id' | 'cycle' | 'source' | 'completed_at' | 'superseded_at'>[]
+  assertRead(rowsRes, 'training_module_completions')
+  const cycles = (rowsRes.data ?? []) as Pick<TrainingModuleCompletion, 'module_id' | 'curriculum_id' | 'cycle' | 'source' | 'completed_at' | 'superseded_at'>[]
   if (cycles.length === 0) return []
 
   const moduleIds = [...new Set(cycles.map((c) => c.module_id))]
-  const { data: mods } = await supabase.from('training_modules')
+  const modsRes = await supabase.from('training_modules')
     .select('id, title, refresher_interval_value, refresher_interval_unit').in('id', moduleIds)
-  const modById = new Map<string, any>((mods ?? []).map((m: any) => [m.id, m]))
+  assertRead(modsRes, 'training_modules')
+  const modById = new Map<string, any>((modsRes.data ?? []).map((m: any) => [m.id, m]))
   const certCtx = await loadCadenceContextOrDefaults(
     createAdminClient() as any,
     employeeId ? [employeeId] : [],
@@ -579,14 +641,15 @@ export async function getGuardCurriculumCertifications(
   const viewer = await resolveViewer()
   const { employeeId } = resolveTarget(viewer, previewEmployeeId)
   if (!employeeId) return []
-  const { data } = await viewer.supabase
+  const res = await viewer.supabase
     .from('training_enrollments')
     .select('curriculum_id, completed_at, training_curricula!inner(name)')
     .eq('employee_id', employeeId)
     .eq('status', 'complete')
     .not('completed_at', 'is', null)
     .order('completed_at', { ascending: false })
-  return ((data ?? []) as any[]).map((r) => ({
+  assertRead(res, 'training_enrollments')
+  return ((res.data ?? []) as any[]).map((r) => ({
     curriculumId: r.curriculum_id,
     name: r.training_curricula?.name ?? 'Training curriculum',
     completedAt: r.completed_at,

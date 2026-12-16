@@ -3,9 +3,11 @@
 -- BEFORE (20270203100000, #3358): transfer A->B undone while the guard is on its ONE open loan B->C keeps the loan and repoints the loan's return store (guard_movement_reports.prior_detachment_id) from B (the transfer
 -- movement's store) to A (the request's home store), then 20270223100000 (#216) repoints the licence ledger row to follow. That is right when the transfer really moved the guard A->B. It is wrong when the transfer
 -- changed nothing: the guard already sat at B when it applied (a no-op transfer), so the guard never was at A and the loan's later return put the guard at a store it never worked at.
--- NOW: the repoint (and with it the ledger repoint that follows inside the same branch) happens only on positive proof that the transfer's movement moved the guard away from the home store: the movement row's own apply
--- snapshot shows prior_detachment_id = the request's home store AND prior_detachment_id differs from the movement's store. No proof (a no-op transfer, a legacy row with no snapshot, a guard that came from some other
--- store) leaves the loan alone: no repoint and no P0002 raise (that raise still fires only when the repoint should have happened). The undo otherwise proceeds exactly as before. This mirrors #225's licence-ledger proof (home -> store).
+-- NOW: the repoint (and with it the ledger repoint that follows inside the same branch) happens only on positive proof that the transfer moved the guard from the home store to its store: the transfer's own licence
+-- ledger row (licence_applied_ops: request, movement, prior store = the home store, applied store = the transfer's store). The posting guard writes that row on every real status or store change in any licence mode;
+-- a no-op transfer writes none (materialize_one_request notes it only when it changes something). The movement row itself is no proof: materialize writes no prior_status / prior_detachment_id on it. No proof (a no-op
+-- transfer, one from another store, a transfer from before the ledger, or a superseded row pruned after 90 days) leaves the loan alone: no repoint and no P0002 raise (that raise still fires only when the repoint should
+-- have happened), i.e. the loan keeps its own recorded return store, as before #3358. The undo otherwise proceeds exactly as before. Same proof as #225 / #216 (home -> store).
 -- gm_transfer_undo_keeps_store (read-only, INVOKER) is unchanged: it only decides whether the guard's store is kept, which is still true here (the guard stays on the loan at C).
 -- One anchored replacement of the live gm_revert_request_bound body (pg_get_functiondef: every SET, SECURITY mode and ACL carried), not a restatement: nothing else moves. No grant changes.
 SET LOCAL lock_timeout = '5s';
@@ -19,11 +21,13 @@ DECLARE
   v_anchor constant text := $anc$        IF v_n = 1 AND v_tstore IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM public.guard_movement_reports y
 $anc$;
-  v_ins    constant text := $ins$        -- #241: only when the transfer's movement MOVED the guard from the home store (its own apply snapshot: prior store = the home store, and not its own store). A no-op transfer (the guard already sat at its store),
-        -- a row with no snapshot or one that came from another store proves nothing about the home store: the loan keeps returning where it did (no repoint, no raise).
+  v_ins    constant text := $ins$        -- #241: only when the transfer MOVED the guard from the home store to its store: its own licence ledger row (written by every real status/store change, any licence mode) shows home -> store,
+        -- the same proof #225/#216 use. A no-op transfer (the guard already sat at its store) wrote no row; a transfer from another store, or one whose superseded row was pruned, proves nothing about the home store:
+        -- the loan keeps returning where it did (no repoint, no raise).
         IF v_n = 1 AND v_tstore IS NOT NULL
-           AND EXISTS (SELECT 1 FROM public.guard_movement_reports pt
-                        WHERE pt.id = v_mid AND pt.prior_detachment_id = v_rdet AND pt.prior_detachment_id IS DISTINCT FROM pt.detachment_id)
+           AND EXISTS (SELECT 1 FROM public.licence_applied_ops pt
+                        WHERE pt.employee_id = v_req.subject_guard_id AND pt.request_id = p_request_id AND pt.movement_id = v_mid
+                          AND pt.prior_detachment_id = v_rdet AND pt.applied_detachment_id = v_tstore)
            AND NOT EXISTS (SELECT 1 FROM public.guard_movement_reports y
 $ins$;
 BEGIN
@@ -54,7 +58,7 @@ BEGIN
   IF to_regprocedure(v_sig) IS NULL THEN
     RAISE EXCEPTION 'transfer_undo_loan_noop: % is missing', v_sig;
   END IF;
-  IF position('AND pt.prior_detachment_id = v_rdet AND pt.prior_detachment_id IS DISTINCT FROM pt.detachment_id' IN (SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure(v_sig))) = 0 THEN problems := problems || format('%s does not hold its new gate', v_sig); END IF;
+  IF position('AND pt.prior_detachment_id = v_rdet AND pt.applied_detachment_id = v_tstore' IN (SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure(v_sig))) = 0 THEN problems := problems || format('%s does not hold its new gate', v_sig); END IF;
   IF position('UPDATE public.licence_applied_ops l SET prior_detachment_id = v_rdet' IN (SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure(v_sig))) = 0 THEN problems := problems || format('%s lost the #216 ledger repoint', v_sig); END IF;
   IF NOT (SELECT p.prosecdef FROM pg_proc p WHERE p.oid = to_regprocedure(v_sig)) THEN problems := problems || format('%s lost SECURITY DEFINER', v_sig); END IF;
   IF (SELECT p.proconfig FROM pg_proc p WHERE p.oid = to_regprocedure(v_sig)) IS NULL

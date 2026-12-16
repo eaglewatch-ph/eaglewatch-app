@@ -37,7 +37,7 @@ import { MilestoneCard } from './MilestoneCard'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
-import { ExperienceReadError } from '@/lib/experience/read-error'
+import { ExperienceReadError, readFailed } from '@/lib/experience/read-error'
 import { missingPanelsNotice } from '@/lib/experience/panel-notice'
 import { PanelNotice } from './PanelNotice'
 
@@ -220,10 +220,9 @@ export default async function ExperiencePage({
   // EW-scope only: outside experience has no reliable as-of encoding date.
   let thenBands: import('@/lib/experience/types').BandCount[] | null = null
   if (comparing) {
-    const snapErr = snapRes?.error
     const snapRaw = snapRes?.data
-    if (snapErr) {
-      console.error('[experience] snapshot RPC failed', snapErr)
+    if (readFailed(snapRes)) {
+      console.error('[experience] snapshot RPC failed', snapRes?.error)
       thenBands = null // panel degrades to the plain distribution + a notice
     } else {
       let snap = (snapRaw ?? []) as SnapshotFact[]
@@ -255,8 +254,8 @@ export default async function ExperiencePage({
   // Row-1 stock sparklines. Degrades to null (tiles keep their headline
   // numbers, lose their sparklines) rather than failing the page — same
   // posture as the snapshot/cohort/award reads.
-  if (stockSeriesRes?.error) console.error('[experience] stock-series RPC failed', stockSeriesRes.error)
-  const stockSeriesRows = (stockSeriesRes?.error ? [] : (stockSeriesRes?.data ?? [])) as StockSeriesRow[]
+  if (readFailed(stockSeriesRes)) console.error('[experience] stock-series RPC failed', stockSeriesRes?.error)
+  const stockSeriesRows = (readFailed(stockSeriesRes) ? [] : (stockSeriesRes?.data ?? [])) as StockSeriesRow[]
   const stockSpark = stockSeriesRows.length > 0
     ? (() => {
         const s = stockSparklines(stockSeriesRows, sparkMonths)
@@ -330,12 +329,12 @@ export default async function ExperiencePage({
 
   // Honesty caption + retention chart + new-hire share (all live-derived; a
   // failed read degrades its own segment, never the page).
-  if (cohortsRes?.error) console.error('[experience] hire-cohorts RPC failed', cohortsRes.error)
+  if (readFailed(cohortsRes)) console.error('[experience] hire-cohorts RPC failed', cohortsRes?.error)
   const cohortRows = cohortChartRows(((cohortsRes?.data ?? []) as HireCohort[]), data.today, 12)
-  if (undatedPriorRes?.error) console.error('[experience] undated-prior counts failed', undatedPriorRes.error)
+  if (readFailed(undatedPriorRes)) console.error('[experience] undated-prior counts failed', undatedPriorRes?.error)
   const undatedPrior = (undatedPriorRes?.data?.[0] ?? null) as { stints: number; guards: number } | null
-  if (outsideCountRes?.error) console.error('[experience] outside count failed', outsideCountRes.error)
-  const outsideCount = outsideCountRes?.error ? null : outsideCountRes?.count ?? 0
+  if (readFailed(outsideCountRes)) console.error('[experience] outside count failed', outsideCountRes?.error)
+  const outsideCount = readFailed(outsideCountRes) ? null : outsideCountRes?.count ?? 0
   const hireShare = newHireShare(activeFacts, data.today)
 
   // Pending-count badge on the MilestoneCard's "Awards worklist" link: current-
@@ -348,8 +347,8 @@ export default async function ExperiencePage({
   // extra: no new query, just one more filter over `mile` already in memory.
   let pendingAwards = 0
   let overdueAwards = 0
-  if (awardRowsRes?.error) {
-    console.error('[experience] award-rows read failed', awardRowsRes.error)
+  if (readFailed(awardRowsRes)) {
+    console.error('[experience] award-rows read failed', awardRowsRes?.error)
   } else {
     const awardRows = (awardRowsRes?.data ?? []) as
       { employee_id: string; milestone_years: number; anniversary_date: string }[]
@@ -361,12 +360,12 @@ export default async function ExperiencePage({
 
   // Which secondary reads came back with an error: named in one notice under the heading (each panel still degrades on its own).
   const panelNotice = missingPanelsNotice({
-    snapshot: Boolean(snapRes?.error),
-    awardRows: Boolean(awardRowsRes?.error),
-    cohorts: Boolean(cohortsRes?.error),
-    undatedPrior: Boolean(undatedPriorRes?.error),
-    outsideCount: Boolean(outsideCountRes?.error),
-    stockSeries: Boolean(stockSeriesRes?.error),
+    snapshot: readFailed(snapRes),
+    awardRows: readFailed(awardRowsRes),
+    cohorts: readFailed(cohortsRes),
+    undatedPrior: readFailed(undatedPriorRes),
+    outsideCount: readFailed(outsideCountRes),
+    stockSeries: readFailed(stockSeriesRes),
   }, comparing)
 
   const mileQs = new URLSearchParams()

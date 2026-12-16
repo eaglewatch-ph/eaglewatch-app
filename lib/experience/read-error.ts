@@ -13,13 +13,23 @@ export class ExperienceReadError extends Error {
   }
 }
 
-/** Throw an ExperienceReadError when a Supabase result carries an `.error`. */
-export function assertExperienceRead(result: { error?: unknown } | null | undefined, read: string): void {
+type ReadResult = { error?: unknown; status?: number } | null | undefined
+
+/**
+ * A Supabase result that did not read: it carries an `.error`, or it is the error-less `status: 0` reply
+ * supabase-js resolves when the request never reached the server (same contract as fetchAllRows).
+ */
+export function readFailed(result: ReadResult): boolean {
+  return Boolean(result?.error) || result?.status === 0
+}
+
+/** Throw an ExperienceReadError when a Supabase result failed to read (see readFailed). */
+export function assertExperienceRead(result: ReadResult, read: string): void {
+  if (!readFailed(result)) return
   const error = result?.error
-  if (!error) return
   // Callers turn this into a panel, so log once here: the fixed key and the database error
   // code only, never the message.
-  const code = typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : undefined
+  const code = typeof (error as { code?: unknown } | null | undefined)?.code === 'string' ? (error as { code: string }).code : undefined
   console.error('[experience] read error', { read, code })
   throw new ExperienceReadError(read)
 }

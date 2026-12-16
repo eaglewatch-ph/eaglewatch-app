@@ -121,12 +121,12 @@ export function ExperienceFilterBar({
         <div className="flex gap-1">
           <Button type="button" size="sm" variant={currentScope === 'ew' ? 'default' : 'outline'}
             aria-pressed={currentScope === 'ew'} onClick={() => setScope('ew')}
-            className={cn('flex-1 basis-0 sm:flex-none sm:basis-auto', TAP_LG)}>
+            className={cn('min-w-0 flex-1 basis-0 whitespace-normal sm:flex-none sm:basis-auto', TAP_LG)}>
             Within Eagle Watch
           </Button>
           <Button type="button" size="sm" variant={currentScope === 'all' ? 'default' : 'outline'}
             aria-pressed={currentScope === 'all'} onClick={() => setScope('all')}
-            className={cn('flex-1 basis-0 sm:flex-none sm:basis-auto', TAP_LG)}>
+            className={cn('min-w-0 flex-1 basis-0 whitespace-normal sm:flex-none sm:basis-auto', TAP_LG)}>
             Include outside
           </Button>
         </div>
@@ -138,12 +138,12 @@ export function ExperienceFilterBar({
         <div className="flex gap-1">
           <Button type="button" size="sm" variant={currentGroup === 'det' ? 'default' : 'outline'}
             aria-pressed={currentGroup === 'det'} onClick={() => setGroup('det')}
-            className={cn('flex-1 basis-0 sm:flex-none sm:basis-auto', TAP_LG)}>
+            className={cn('min-w-0 flex-1 basis-0 whitespace-normal sm:flex-none sm:basis-auto', TAP_LG)}>
             Detachment
           </Button>
           <Button type="button" size="sm" variant={currentGroup === 'client' ? 'default' : 'outline'}
             aria-pressed={currentGroup === 'client'} onClick={() => setGroup('client')}
-            className={cn('flex-1 basis-0 sm:flex-none sm:basis-auto', TAP_LG)}>
+            className={cn('min-w-0 flex-1 basis-0 whitespace-normal sm:flex-none sm:basis-auto', TAP_LG)}>
             Client
           </Button>
         </div>

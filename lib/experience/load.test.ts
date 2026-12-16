@@ -49,6 +49,10 @@ describe('loadExperienceData read errors', () => {
     await expect(load({ facts: bad })).rejects.toBeInstanceOf(ExperienceReadError)
   })
 
+  it('an error-less status 0 reply (request never reached the server) throws, not facts: []', async () => {
+    await expect(load({ facts: { data: null, error: null, status: 0 } })).rejects.toBeInstanceOf(ExperienceReadError)
+  })
+
   it('scoped facts RPC error throws ExperienceReadError', async () => {
     await expect(load({ factsFor: bad }, { factsScope: 'episode-guards' })).rejects.toBeInstanceOf(ExperienceReadError)
   })

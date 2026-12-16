@@ -18,7 +18,9 @@ import { formatTenure } from '@/lib/tenure'
 import { ageOnDate } from '@/lib/screening/age'
 import { employeeNameForTitle } from '@/lib/page-titles'
 import { loadEmploymentHistory } from '@/lib/experience/employment-history-load'
+import { EmploymentHistoryReadError } from '@/lib/experience/employment-history-read-error'
 import { EmploymentHistoryList } from '@/components/experience/EmploymentHistoryList'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -106,7 +108,11 @@ export default async function GuardLimitedProfile({
     (supabase as any).from('guard_movement_reports')
       .select('detachment_id, prior_detachment_id, effective_date, review_status')
       .eq('guard_id', id),
-    loadEmploymentHistory(supabase, id),
+    // A history read error shows the load alert in that section only, never an empty history.
+    loadEmploymentHistory(supabase, id).catch((e: unknown) => {
+      if (e instanceof EmploymentHistoryReadError) return null
+      throw e
+    }),
   ])
 
   const today = getRequestTodayPHT()
@@ -197,7 +203,8 @@ export default async function GuardLimitedProfile({
         )}
       </div>
 
-      {employmentHistory.hasPrior && (
+      {employmentHistory === null && <LoadFailedAlert what="the earlier employment history" />}
+      {employmentHistory?.hasPrior && (
         <section className="bg-white border border-gray-200 rounded-lg p-5">
           <EmploymentHistoryList history={employmentHistory} today={today} />
         </section>

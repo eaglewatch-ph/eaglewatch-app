@@ -3,6 +3,7 @@ import { CardShell } from '@/components/dashboard/CardShell'
 import { getGuardServiceSnapshot } from '@/lib/dashboard/role-home/fetchers/guard/service-milestone'
 import { fmtDate, humanizeDaysAway } from '@/lib/experience/format'
 import { loadEmploymentHistory } from '@/lib/experience/employment-history-load'
+import { EmploymentHistoryReadError } from '@/lib/experience/employment-history-read-error'
 import { formatDaysYrMo } from '@/lib/experience/employment-history'
 import { sumMergedDays } from '@/lib/experience/intervals'
 import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
@@ -18,7 +19,11 @@ export default async function YearsOfServiceCard({ ctx }: { ctx: RoleHomeContext
   const supabase = await createClient()
   const [snapshot, history] = await Promise.all([
     getGuardServiceSnapshot(supabase, ctx.employeeId),
-    loadEmploymentHistory(supabase, ctx.employeeId),
+    // The tenure above comes from a separate read and must still show when this one errors.
+    loadEmploymentHistory(supabase, ctx.employeeId).catch((e: unknown) => {
+      if (e instanceof EmploymentHistoryReadError) return null
+      throw e
+    }),
   ])
 
   // Unknown start date (or not actually a tracked guard record) — show
@@ -49,7 +54,12 @@ export default async function YearsOfServiceCard({ ctx }: { ctx: RoleHomeContext
           🏅 {awardedMilestoneYears} Years of Service
         </p>
       )}
-      {history.hasPrior && (
+      {history === null && (
+        <p className="mt-2 text-xs text-gray-400" title="Could not load earlier employment">
+          Earlier employment: —
+        </p>
+      )}
+      {history?.hasPrior && (
         <p className="mt-2 text-xs text-gray-500">
           {(() => {
             const priors = history.employments.filter(e => !e.isCurrent)

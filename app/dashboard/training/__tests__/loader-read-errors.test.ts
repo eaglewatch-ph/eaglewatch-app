@@ -9,6 +9,7 @@ type Table = { many?: unknown[]; one?: unknown }
 const h = vi.hoisted(() => ({
   session: { tables: {} as Record<string, { many?: unknown[]; one?: unknown }>, errors: [] as string[] },
   admin: { tables: {} as Record<string, { many?: unknown[]; one?: unknown }>, errors: [] as string[] },
+  historyError: false,
 }))
 
 function fakeClient(state: { tables: Record<string, Table>; errors: string[] }) {
@@ -41,13 +42,19 @@ vi.mock('@/lib/auth', () => ({
   getMyActiveRoles: async () => ['guard'],
 }))
 vi.mock('@/lib/experience/employment-history-load', () => ({
-  loadEmploymentHistory: async () => ({ employments: [], totalDays: null, allDated: false, hasPrior: false }),
+  loadEmploymentHistory: async () => {
+    if (h.historyError) {
+      const { EmploymentHistoryReadError } = await import('@/lib/experience/employment-history-read-error')
+      throw new EmploymentHistoryReadError('employee_employment_episodes')
+    }
+    return { employments: [], totalDays: null, allDated: false, hasPrior: false }
+  },
 }))
 vi.mock('@/lib/training/cadence-context', () => ({ loadCadenceContextOrDefaults: async () => ({ cadenceFor: () => ({ value: null, unit: null, source: 'module' }) }) }))
 vi.mock('@/lib/training/settings', () => ({ getRefresherDueSoonDays: async () => 14 }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-09-10' }))
 
-import { getGuardPortalHome, getExamIntro, getGuardRecords, getLessonForGuard, resolveTarget } from '../loader'
+import { getGuardPortalHome, getGuardEmploymentHistory, getExamIntro, getGuardRecords, getLessonForGuard, resolveTarget } from '../loader'
 import { TrainingReadError } from '@/lib/training/read-error'
 
 const MODULE_ID = '00000000-0000-4000-8000-000000000001'
@@ -55,6 +62,7 @@ const MODULE_ID = '00000000-0000-4000-8000-000000000001'
 beforeEach(() => {
   h.session.errors = []
   h.admin.errors = []
+  h.historyError = false
   h.admin.tables = {
     employees: { one: { detachment_id: null } },
     training_curricula: { one: { id: 'c-1' }, many: [{ id: 'c-1' }] },
@@ -88,6 +96,14 @@ describe('training loaders reject on a read error', () => {
   it('home: a failed curricula read rejects (never "Your training isn\'t ready yet")', async () => {
     h.session.errors = ['training_curricula']
     await expect(getGuardPortalHome()).rejects.toBeInstanceOf(TrainingReadError)
+  })
+
+  // An employment-history read error used to give an empty history ("no prior service"); the training pages
+  // now get the same TrainingReadError as every other read here and show the load alert.
+  it('an employment-history read error rejects the home and the records history with TrainingReadError', async () => {
+    h.historyError = true
+    await expect(getGuardPortalHome()).rejects.toBeInstanceOf(TrainingReadError)
+    await expect(getGuardEmploymentHistory()).rejects.toBeInstanceOf(TrainingReadError)
   })
 
   it('exam intro: a failed progress read rejects (never "Finish all lessons")', async () => {

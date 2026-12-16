@@ -47,8 +47,10 @@ vi.mock('@/lib/training/cadence-context', () => ({ loadCadenceContextOrDefaults:
 vi.mock('@/lib/training/settings', () => ({ getRefresherDueSoonDays: async () => 14 }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-09-10' }))
 
-import { getGuardPortalHome, getExamIntro, getGuardRecords } from '../loader'
+import { getGuardPortalHome, getExamIntro, getGuardRecords, getLessonForGuard, resolveTarget } from '../loader'
 import { TrainingReadError } from '@/lib/training/read-error'
+
+const MODULE_ID = '00000000-0000-4000-8000-000000000001'
 
 beforeEach(() => {
   h.session.errors = []
@@ -90,11 +92,23 @@ describe('training loaders reject on a read error', () => {
 
   it('exam intro: a failed progress read rejects (never "Finish all lessons")', async () => {
     h.session.errors = ['training_lesson_progress']
-    await expect(getExamIntro('m-1')).rejects.toBeInstanceOf(TrainingReadError)
+    await expect(getExamIntro(MODULE_ID)).rejects.toBeInstanceOf(TrainingReadError)
   })
 
   it('records: a failed progress read rejects (never "No training activity yet")', async () => {
     h.session.errors = ['training_lesson_progress']
     await expect(getGuardRecords()).rejects.toBeInstanceOf(TrainingReadError)
+  })
+
+  // A malformed id used to be a clean 404 (no row). Its UUID-cast read now errors, which would show a
+  // "check your connection" Retry that can never work.
+  it('a malformed lesson or module id is "not found" (null), never a read error', async () => {
+    h.session.errors = ['training_lessons', 'training_modules']
+    await expect(getLessonForGuard('not-a-uuid')).resolves.toBeNull()
+    await expect(getExamIntro('not-a-uuid')).resolves.toBeNull()
+  })
+
+  it('an admin\'s malformed ?as= id resolves to no target', () => {
+    expect(resolveTarget({ employeeId: 'e-1', isAdmin: true }, 'nope')).toEqual({ employeeId: null, preview: true })
   })
 })

@@ -6,6 +6,7 @@ import { getAuthUser, getMyEmployeeId, getMyActiveRoles } from '@/lib/auth'
 import { isAdminRole } from '@/lib/roles'
 import { computeCurriculumProgress, type PortalModuleInput } from '@/lib/training/portal-progress'
 import { resolveVisibleCurriculumIds, resolveAdminCurriculumIds } from '@/lib/training/assignment'
+import { isUuid } from '@/lib/uuid'
 import { assertRead } from '@/lib/training/read-error'
 import { buildModuleToc } from '@/lib/training/toc'
 import { examPassedInCurrentCycle, effectiveDueAt, recertState, currentVersionAckLessonIds } from '@/lib/training/recert'
@@ -56,7 +57,8 @@ export function resolveTarget(
   previewEmployeeId?: string,
 ): { employeeId: string | null; preview: boolean } {
   const preview = Boolean(previewEmployeeId && viewer.isAdmin)
-  return { employeeId: preview ? previewEmployeeId! : viewer.employeeId, preview }
+  // A malformed ?as= id would make every read error out (a Retry that can never work): no target instead.
+  return { employeeId: preview ? (isUuid(previewEmployeeId) ? previewEmployeeId : null) : viewer.employeeId, preview }
 }
 
 /** Authorization-resolved target employee for a certificate download.
@@ -349,6 +351,7 @@ export async function getGuardEmploymentHistory(
 }
 
 export async function getLessonForGuard(lessonId: string, previewEmployeeId?: string): Promise<GuardLessonView | null> {
+  if (!isUuid(lessonId)) return null   // a malformed id is a 404, not a read error
   const viewer = await resolveViewer()
   const { employeeId, preview } = resolveTarget(viewer, previewEmployeeId)
   if (!employeeId) return null
@@ -501,6 +504,7 @@ export async function getGuardRecords(previewEmployeeId?: string): Promise<Guard
 
 /** Intro/summary for one module's exam: meta, unlock state, attempt history. */
 export async function getExamIntro(moduleId: string, previewEmployeeId?: string): Promise<ExamIntro | null> {
+  if (!isUuid(moduleId)) return null   // a malformed id is a 404, not a read error
   const viewer = await resolveViewer()
   const { employeeId, preview } = resolveTarget(viewer, previewEmployeeId)
   if (!employeeId) return null

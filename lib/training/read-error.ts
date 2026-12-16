@@ -15,5 +15,11 @@ export class TrainingReadError extends Error {
 
 /** Throw a TrainingReadError when a Supabase result carries an `.error`. */
 export function assertRead(result: { error?: unknown } | null | undefined, read: string): void {
-  if (result?.error) throw new TrainingReadError(read)
+  const error = result?.error
+  if (!error) return
+  // Every caller turns this into a panel or a result, so log once here: the fixed key and the
+  // database error code only, never the message.
+  const code = typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : undefined
+  console.error('[training] read error', { table: read, code })
+  throw new TrainingReadError(read)
 }

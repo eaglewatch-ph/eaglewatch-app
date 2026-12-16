@@ -7,7 +7,7 @@ import { isAdminRole } from '@/lib/roles'
 import { computeCurriculumProgress, type PortalModuleInput } from '@/lib/training/portal-progress'
 import { resolveVisibleCurriculumIds, resolveAdminCurriculumIds } from '@/lib/training/assignment'
 import { isUuid } from '@/lib/uuid'
-import { assertRead } from '@/lib/training/read-error'
+import { assertRead, TrainingReadError } from '@/lib/training/read-error'
 import { buildModuleToc } from '@/lib/training/toc'
 import { examPassedInCurrentCycle, effectiveDueAt, recertState, currentVersionAckLessonIds } from '@/lib/training/recert'
 import { loadCadenceContextOrDefaults } from '@/lib/training/cadence-context'
@@ -16,6 +16,7 @@ import { ON_SITE_COMMAND_POSITIONS, positionRank } from '@/lib/allowance/types'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { loadEmploymentHistory } from '@/lib/experience/employment-history-load'
 import type { EmploymentHistory } from '@/lib/experience/employment-history'
+import { EmploymentHistoryReadError } from '@/lib/experience/employment-history-read-error'
 import type {
   GuardPortalHome, GuardPortalIdentity, GuardModuleView, GuardLessonView, GuardRecordRow,
   TrainingLesson, TrainingModule, ModuleProgress, ExamIntro, ExamAttemptSummary,
@@ -217,7 +218,7 @@ export async function getGuardPortalHome(
   // exists only for read-after-write identity freshness, not this read.
   const [identity, employmentHistory] = await Promise.all([
     loadIdentity(allActive ? createAdminClient() : supabase, employeeId),
-    loadEmploymentHistory(supabase, employeeId),
+    loadTrainingEmploymentHistory(supabase, employeeId),
   ])
   if (!identity) return null
 
@@ -340,6 +341,16 @@ export async function getGuardPortalHome(
   }
 }
 
+/** The training pages show one panel for any read error: an employment-history read error becomes a TrainingReadError. */
+async function loadTrainingEmploymentHistory(supabase: unknown, employeeId: string): Promise<EmploymentHistory> {
+  try {
+    return await loadEmploymentHistory(supabase, employeeId)
+  } catch (e) {
+    if (e instanceof EmploymentHistoryReadError) throw new TrainingReadError(e.read)
+    throw e
+  }
+}
+
 /** Employment history for the resolved viewer/preview target (null = no employee). */
 export async function getGuardEmploymentHistory(
   previewEmployeeId?: string,
@@ -347,7 +358,7 @@ export async function getGuardEmploymentHistory(
   const viewer = await resolveViewer()
   const { employeeId } = resolveTarget(viewer, previewEmployeeId)
   if (!employeeId) return null
-  return { history: await loadEmploymentHistory(viewer.supabase, employeeId), today: getRequestTodayPHT() }
+  return { history: await loadTrainingEmploymentHistory(viewer.supabase, employeeId), today: getRequestTodayPHT() }
 }
 
 export async function getLessonForGuard(lessonId: string, previewEmployeeId?: string): Promise<GuardLessonView | null> {

@@ -56,15 +56,15 @@ const PAGES = {
   guard: [
     // May redirect to /dashboard/training (a guard with pending training), which provisions enrollments on GET →
     // render writer (a redirect cannot be refused after the fact). 2026-10-07 batch 2: 6 ✗ from exactly this redirect.
-    { path: '/dashboard', marker: String.raw`·\s*Guard\b|Your training`, role: 'text', allowedFinal: ['/dashboard/reports/guard', '/dashboard/training'], renderWrites: true },
+    { path: '/dashboard', marker: String.raw`·\s*Guard\b|Overall progress`, role: 'text', allowedFinal: ['/dashboard/reports/guard', '/dashboard/training'], renderWrites: true },
     { path: '/dashboard/reports/guard', marker: String.raw`·\s*Guard\b`, role: 'text' },
     { path: '/dashboard/reports/guard/soundoff', marker: 'Sound-off History', role: 'heading' },
     { path: '/dashboard/reports/guard/soundoff/new', marker: 'Guard Sound-off', role: 'heading' },
     { path: '/dashboard/reports/guard/arrival', marker: 'Confirm Arrival', role: 'heading' },
     { path: '/dashboard/reports/guard/uir', marker: 'My UIR Reports', role: 'heading' },
     { path: '/dashboard/reports/guard/uir/new', marker: 'New Unusual Incident Report', role: 'heading' },
-    { path: '/dashboard/training?as={selfEmployeeId}', marker: 'Your training', role: 'heading' },
-    { path: '/dashboard/training', marker: 'Your training', role: 'heading', renderWrites: true },
+    { path: '/dashboard/training?as={selfEmployeeId}', marker: 'Overall progress', role: 'heading' },
+    { path: '/dashboard/training', marker: 'Overall progress', role: 'heading', renderWrites: true },
     { path: '/dashboard/notifications', marker: '^Inbox$', role: 'heading' },
     // Sentry EWIAPP-2M (hydration mismatch). Inserts a page view on render (lib/page-views.ts) → render writer.
     { path: '/dashboard/documents', marker: 'My Documents', role: 'heading', renderWrites: true },

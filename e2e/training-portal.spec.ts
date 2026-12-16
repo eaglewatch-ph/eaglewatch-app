@@ -138,7 +138,7 @@ test.describe('Admin preview as guard', () => {
     // change. Assert the provisioning worked rather than the retired empty state.
     await page.goto('/dashboard/training')
     await page.waitForLoadState('networkidle')
-    await expect(page.getByRole('heading', { name: 'Your training' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('heading', { name: 'Overall progress' })).toBeVisible({ timeout: 30_000 })
     await expect(page.getByText(/No training profile is linked/i)).toHaveCount(0)
 
     // With ?as=<seeded guard> → preview banner + published content visible.

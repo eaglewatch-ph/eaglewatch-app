@@ -200,7 +200,7 @@ export function ExperienceFilterBar({
           <a
             href={`/dashboard/admin/human-resources/experience/export-pdf?${params?.toString() ?? ''}`}
             target="_blank" rel="noopener"
-            className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'w-full sm:w-auto', TAP_LG)}
+            className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'inline-flex items-center w-full sm:w-auto', TAP_LG)}
           >
             PDF
           </a>

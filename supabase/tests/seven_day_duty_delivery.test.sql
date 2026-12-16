@@ -16,7 +16,7 @@
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(49);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -209,6 +209,20 @@ select is(pg_temp.rec('seven_day.approved', pg_temp.first_after('scope')), array
 select is((select payload ->> 'duty_id' from public.notifications where kind = 'seven_day.approved' and recipient_id = pg_temp.u(3)), pg_temp.dut(14)::text, 'scope: the site A submitter is linked to the site A day only');
 select is((select (payload ->> 'detachment_name') || '/' || (payload ->> 'day_count') || '/' || (payload ->> 'first_work_date') from public.notifications where kind = 'seven_day.approved' and recipient_id = pg_temp.u(8)),
           'pgTAP SDD B/1/2027-02-02', 'scope: the site B submitter reads site B, one day and its own date, nothing of site A');
+
+-- one decide call over two sites for ONE reader who can read both: a notice per site, never one notice naming the first site over days of two (the email recheck is per site)
+insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set) values
+  (pg_temp.sub(8), 'emergency', 'a valid justification', pg_temp.u(10), pg_temp.e(5), array[pg_temp.e(5)]);
+insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, current_submission_id) values
+  (pg_temp.dut(18), pg_temp.e(29), '2027-03-01', pg_temp.d(1), 'mcdonalds', 'DS', '2027-02-23', true, 7, 'approved', pg_temp.sub(8)),
+  (pg_temp.dut(19), pg_temp.e(29), '2027-03-02', pg_temp.d(2), 'mcdonalds', 'DS', '2027-02-23', true, 8, 'approved', pg_temp.sub(8));
+delete from public.notifications where kind like 'seven_day.%';
+select pg_temp.mk('twosite');
+select pg_temp.ev('approved', 18, 8, null, 4);
+select pg_temp.ev('approved', 19, 8, null, 4, p_det => 2);
+select pg_temp.run();
+select is((select string_agg((payload ->> 'detachment_name') || '/' || (payload ->> 'day_count'), ',' order by payload ->> 'detachment_name') from public.notifications
+            where kind = 'seven_day.approved' and recipient_id = pg_temp.u(10)), 'pgTAP SDD A/1,pgTAP SDD B/1', 'scope: one reader with two sites in one decision gets one notice per site');
 
 -- two guards created at site A; one of them is corrected to site B before delivery: each site is told about its own guard only
 delete from public.notifications where kind like 'seven_day.%';

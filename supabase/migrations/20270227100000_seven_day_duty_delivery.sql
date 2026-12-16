@@ -18,15 +18,15 @@
 --                                                  submitter is the one excluded); the count is of those days only
 --   advance_applied                               the approvers as above, only while the duty is still in the status it was applied in and on the same submission (a day decided or
 --                                                  returned since makes no notice); the payload carries that status (applied_status)
---   approved / returned / rejected / reopened     the submitter of each decided submission, from the decided days they can read (seven_day_user_can_read); one notice per submitter
---   voided (of an approved or rejected day)       the submitter and the decider, each from the decided days they can still read; `was` is the common decided status, null when mixed
+--   approved / returned / rejected / reopened     the submitter of each decided submission, from the decided days they can read (seven_day_user_can_read); one notice per submitter AND site
+--   voided (of an approved or rejected day)       the submitter and the decider, each per site, from the decided days they can still read; `was` is the common decided status, null when mixed
 --   repeat                                        the discipline audience: active profiles with the `discipline` admin classification, or the `discipline` manager classification
 --                                                  AND an admin-tier role. This is lib/discipline/nudge-core.ts resolveDisciplineRecipients (NUDGE_TARGETS: class_admin + class_manager
 --                                                  `discipline`) as resolved by profileFilterFor in lib/notifications/resolve-audience.ts.
 -- Grouping (one writer transaction = one `at`): created -> (site, at); submitted / resubmitted -> submission; decisions -> (at, actor): one decide call is ONE group, so a submitter whose
 -- two submissions were decided together is told once; restored / site_changed / overdue / voided -> (guard, site, at); advance_* -> the request; repeat -> the event.
 -- Notice payload.event_id = the group's first event id (the dedupe key with the recipient); a regrouped created / restored / site_changed / overdue notice uses the first event id of
--- ITS days, so the several notices one recipient may get from one group stay distinct. The payload holds ids, dates and names, never a reason or note.
+-- ITS days, and a decision / voided recipient's second and later site notices the first event id of THEIR days, so the several notices one recipient may get from one group stay distinct. The payload holds ids, dates and names, never a reason or note.
 --
 -- Order of writes and the cursor: seven_day_deliver takes a SHARE lock on seven_day_events BEFORE the control row, so every event writer (submit, decide, reconcile, expire) has
 -- committed or not started: an event id below the cursor is never still in an open transaction (the identity column hands out ids in a different order than commits). Writers
@@ -271,9 +271,10 @@ begin
     v_items := (select coalesce(jsonb_agg(jsonb_build_object('r', r, 'payload', v_payload)), '[]'::jsonb) from unnest(v_rec) r);
 
   elsif p_event in ('approved', 'returned', 'rejected', 'reopened') then
-    -- one notice per submitter, from the decided days that submitter can read
+    -- one notice per (submitter, site), from the decided days that submitter can read: a notice never spans two sites, so its detachment_id is true for every day it counts
     for v_s in
       select s.submitted_by_login as login,
+             case when row_number() over (partition by s.submitted_by_login order by min(e.id)) = 1 then p_ids[1] else min(e.id) end as eid,
              coalesce(array_agg(d.id order by d.work_date, d.id) filter (where d.id is not null), '{}'::uuid[]) as duty_ids,
              (array_agg(e.advance_request_id) filter (where e.advance_request_id is not null))[1] as req
         from public.seven_day_events e
@@ -282,10 +283,11 @@ begin
         left join public.seven_day_advance_requests a on a.id = e.advance_request_id
        where e.id = any (p_ids)
          and public.seven_day_user_can_read(s.submitted_by_login, coalesce(d.detachment_id, a.detachment_id), coalesce(d.work_date, a.expected_date))
-       group by s.submitted_by_login
+       group by s.submitted_by_login, coalesce(d.detachment_id, a.detachment_id)
+       order by min(e.id)
     loop
       v_payload := public.seven_day_notice_payload(case when cardinality(v_s.duty_ids) > 0 then v_s.duty_ids end, case when cardinality(v_s.duty_ids) = 0 then v_s.req end)
-                   || jsonb_build_object('outcome', p_event, 'event_id', p_ids[1]);
+                   || jsonb_build_object('outcome', p_event, 'event_id', v_s.eid);
       v_items := v_items || jsonb_build_object('r', v_s.login, 'payload', v_payload);
     end loop;
 
@@ -293,21 +295,22 @@ begin
     -- only a day that had been decided; the submitter and the decider, each from the decided days they can still read
     for v_s in
       with x as (
-        select s.submitted_by_login as login, d.id as duty_id, d.work_date, d.detachment_id, e.from_status
+        select s.submitted_by_login as login, d.id as duty_id, d.work_date, d.detachment_id, e.from_status, e.id as eid
           from public.seven_day_events e join public.seven_day_submissions s on s.id = e.submission_id join public.seven_day_duties d on d.id = e.duty_id
          where e.id = any (p_ids) and e.from_status in ('approved', 'rejected')
         union
-        select c.decided_by_login, d.id, d.work_date, d.detachment_id, e.from_status
+        select c.decided_by_login, d.id, d.work_date, d.detachment_id, e.from_status, e.id
           from public.seven_day_events e join public.seven_day_decisions c on c.id = e.decision_id join public.seven_day_duties d on d.id = e.duty_id
          where e.id = any (p_ids) and e.from_status in ('approved', 'rejected')
       )
-      select x.login, array_agg(x.duty_id order by x.work_date, x.duty_id) as duty_ids,
+      select x.login, case when row_number() over (partition by x.login order by min(x.eid)) = 1 then p_ids[1] else min(x.eid) end as eid, array_agg(x.duty_id order by x.work_date, x.duty_id) as duty_ids,
              case when count(distinct x.from_status) = 1 then min(x.from_status) end as was
         from x
        where public.seven_day_user_can_read(x.login, x.detachment_id, x.work_date)
-       group by x.login
+       group by x.login, x.detachment_id
+       order by min(x.eid)
     loop
-      v_payload := public.seven_day_notice_payload(v_s.duty_ids, null) || jsonb_build_object('was', v_s.was, 'event_id', p_ids[1]);
+      v_payload := public.seven_day_notice_payload(v_s.duty_ids, null) || jsonb_build_object('was', v_s.was, 'event_id', v_s.eid);
       v_items := v_items || jsonb_build_object('r', v_s.login, 'payload', v_payload);
     end loop;
 

@@ -18,6 +18,8 @@ import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import PlanetSportsTabBar from '@/components/nav/PlanetSportsTabBar'
 import { PageHeading } from '@/components/ui/page-heading'
 import SevenDayQueue from '@/components/seven-day/SevenDayQueue'
+import { PayrollListButton } from '@/components/seven-day/PayrollListButton'
+import { loadPayrollPickerOptions } from '@/lib/seven-day/payroll-options'
 import { SECTION_ORDER, legacyKeyFor } from '@/components/seven-day/helpers'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { cn } from '@/lib/utils'
@@ -46,7 +48,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
   const offset = Math.max(0, Number.parseInt(params.offset ?? '0', 10) || 0)
   const caseId = params.case ?? ''
 
-  const [nc, page, linked] = await Promise.all([
+  const [nc, page, linked, payrollOptions] = await Promise.all([
     loadNonComplianceData({
       supabase, userId: user.id, isAdmin: isAdminRole(roles), isSA,
       headClientIds: isSA && !isAdminRole(roles) ? await getHeadClientIds() : [],
@@ -61,6 +63,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
       overdueOnly: params.overdue === '1', offset, limit: LIMIT,
     }),
     caseId ? loadSevenDayById(caseId) : Promise.resolve({ ok: true as const, data: null as SevenDayGroup | null }),
+    loadPayrollPickerOptions(clientKind),
   ])
 
   const pageData = 'error' in page ? null : page.data
@@ -83,7 +86,10 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
     <div>
       <TabBar />
       <div className={cn(WIDE_PAGE, 'py-6 space-y-4')}>
-        <PageHeading title="7th-Day Duty" caption="Every 7th straight duty day needs a reason from the SA and a decision from management." />
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <PageHeading title="7th-Day Duty" caption="Every 7th straight duty day needs a reason from the SA and a decision from management." />
+          <PayrollListButton clientKind={clientKind} batches={'error' in payrollOptions ? [] : payrollOptions.data} loadError={'error' in payrollOptions ? payrollOptions.error : null} />
+        </div>
         <SevenDayQueue
           clientKind={clientKind} today={today} viewerId={user.id} rights={rights}
           page={pageData} loadError={'error' in page ? page.error : null}

@@ -278,6 +278,33 @@ describe('renderPersonalNotif — dar.claim_clash_decided closed-pay hold outcom
   })
 })
 
+describe('personalNotifHref / renderPersonalNotif — seven_day.* notices', () => {
+  const DUTY = '66666666-6666-4666-8666-666666666666'
+  const DET = '77777777-7777-4777-8777-777777777777'
+  const GUARD = '88888888-8888-4888-8888-888888888888'
+  const KINDS = ['created', 'restored', 'site_changed', 'overdue', 'voided', 'submitted', 'resubmitted', 'advance_submitted', 'advance_resubmitted', 'advance_applied',
+    'approved', 'returned', 'rejected', 'reopened', 'repeat']
+  // failure caught: a kind with no case falling through to the generic "new notification" card, or a link into the wrong client's tab
+  it('every kind has its own card and the day kinds open the tab of their client on the case', () => {
+    for (const e of KINDS) {
+      const card = renderPersonalNotif(`seven_day.${e}`, { guard_name: 'Sample, Guard', client_kind: 'planet-sports', duty_id: DUTY, day_count: 2, first_work_date: '2027-01-10', last_work_date: '2027-01-11' }, NO_JOINS)
+      expect(card.title, e).not.toBe('7th-day duty update')
+    }
+    expect(personalNotifHref('seven_day.approved', { client_kind: 'planet-sports', duty_id: DUTY }, null, null, false))
+      .toBe(`/dashboard/reports/securityassistant/planet-sports/seven-day-duty?case=${DUTY}`)
+  })
+  it('the batch notice opens the tab on its site and the repeat flag opens the guard history', () => {
+    expect(personalNotifHref('seven_day.created', { client_kind: 'mcdonalds', detachment_id: DET }, null, null, false))
+      .toBe(`/dashboard/reports/securityassistant/mcdonalds/seven-day-duty?detachment=${DET}`)
+    expect(personalNotifHref('seven_day.repeat', { guard_id: GUARD }, null, null, true)).toBe(`/dashboard/employees/${GUARD}/deviations`)
+  })
+  // failure caught: a stored id or client put into the URL unchecked
+  it('a malformed id or client never reaches the URL', () => {
+    expect(personalNotifHref('seven_day.approved', { client_kind: 'mcdonalds', duty_id: '../x' }, null, null, false)).toBe('/dashboard/reports/securityassistant/mcdonalds/seven-day-duty')
+    expect(personalNotifHref('seven_day.approved', { client_kind: 'other', duty_id: DUTY }, null, null, false)).toBeNull()
+  })
+})
+
 describe('personalNotifHref / renderPersonalNotif — dmc.signed_overdue_sa and dmc.signed_overdue_admin_count', () => {
   const DET = '55555555-5555-4555-8555-555555555555'
   const sa = { detachment_id: DET, client_name: 'McDonalds', period_start: '2026-12-07', period_end: '2026-12-21' }

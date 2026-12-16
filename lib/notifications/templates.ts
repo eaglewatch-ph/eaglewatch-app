@@ -12,6 +12,7 @@ import 'server-only'
 import { KIND_LABELS, OPTIONAL_NOTIFICATIONS, REQUEST_TYPE_LABEL } from '@/lib/guard-requests/types'
 import type { NotificationKind, RequestType, GuardRequestRow } from '@/lib/guard-requests/types'
 import { signUnsubscribeToken, UNSUBSCRIBE_ALL } from './unsubscribe-tokens'
+import { sevenDayNoticeCopy, sevenDayNoticeHref } from '@/lib/seven-day/notice-copy'
 
 export type EmailTemplateRequest = Pick<
   GuardRequestRow,
@@ -510,4 +511,17 @@ export function buildDisciplineEscalationDigestEmail(
   const list = `<ul style="margin:0 0 4px 18px;padding:0;color:#111827;font-size:14px;line-height:1.5;font-family:Arial,Helvetica,sans-serif;">${items}</ul>${more}`
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:520px;">${lead}${list}<div style="margin-top:18px;">${ctaButton(cta.href, cta.label)}</div>${footer}</div>`
   return { subject, html }
+}
+
+/** 7th-Day Duty notice email (only sent when an admin turned email on for the kind in Settings): the same title and body as the in-app card, plus its deep link.
+ *  Mandatory kind → mandatory footer. */
+export function buildSevenDayNoticeEmail(
+  n: { kind: string; payload: Record<string, unknown> | null },
+  opts: { appUrl: string; recipientId: string | null },
+): EmailContent {
+  const { title, body } = sevenDayNoticeCopy(n.kind, n.payload)
+  const href = sevenDayNoticeHref(n.kind, n.payload)
+  const cta = { href: opts.appUrl + (href ?? '/dashboard/notifications'), label: href ? 'Open' : 'View in Inbox' }
+  const footer = buildFooter(n.kind, opts.recipientId, opts.appUrl)
+  return { subject: title, html: wrap([escape(body)], cta, footer) }
 }

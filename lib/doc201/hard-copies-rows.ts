@@ -39,7 +39,7 @@ export interface HardCopyGuardRow {
   guardCode: string | null
   /** The owed original per SELECTED grid document (absent key = nothing owed for it). */
   cells: Partial<Record<Doc201GridKey, BringOriginalLine>>
-  /** Owed originals of documents outside the eight grid columns (the grid has no column for them), in label order. */
+  /** Owed originals of documents outside the nine grid columns (the grid has no column for them), in label order. */
   others: BringOriginalLine[]
   /** Everything this guard owes (grid cells + others): the "Owed" column. */
   owed: number
@@ -72,12 +72,14 @@ export function hardCopyTotals(sites: readonly HardCopySite[]): HardCopyCounts {
 
 // ------------------------------------------------------------------------------------------------------------------- paper cell
 
-/** The words a hard-copy cell prints (day-month dates, as the compliance grid does). Exported so the tests fit-check every possible value. */
-export const HARD_COPY_CELL_WORDS = { line1: 'bring orig.', pastDue: 'past due', supervisor: 'w/ supervisor' } as const
+/** The words a hard-copy cell prints (day-month dates, as the compliance grid does). Exported so the tests fit-check every possible value.
+ *  `supervisor` is the full phrase (the "Other documents" lines and the sheets); `supervisorCell` is its grid-cell short form: at nine document
+ *  columns (the license training certificate joined) a cell has 38pt of text and "w/ supervisor" is 41.2pt at 7pt. */
+export const HARD_COPY_CELL_WORDS = { line1: 'bring orig.', pastDue: 'past due', supervisor: 'w/ supervisor', supervisorCell: 'w/ superv.' } as const
 export const hardCopyDueText = (isoDay: string): string => `due ${dayMonthLabel(isoDay)}`
 
 /**
- * What one owed original prints in its document's column: "bring orig." and, under it, `due 20 Nov` / `past due` / `w/ supervisor`; just
+ * What one owed original prints in its document's column: "bring orig." and, under it, `due 20 Nov` / `past due` / `w/ superv.`; just
  * "bring orig." while nobody has set a date. Fixed vocabulary, no free text, so it always fits a document column at 7pt. Red = past the
  * promised day, amber = owed, muted = a supervisor already holds it.
  */
@@ -85,10 +87,10 @@ export function hardCopyCellFor(line: BringOriginalLine | undefined): PdfCell {
   if (!line) return {}
   if (line.possession === 'with_supervisor') {
     // A supervisor-held paper can carry the hand-over date they promised HR: that date (or its lateness) is the news, so it takes line 2 and
-    // "w/ supervisor" moves up to line 1. Without a date it stays "bring orig." over "w/ supervisor".
-    if (line.deadline === 'overdue') return { line1: { text: HARD_COPY_CELL_WORDS.supervisor, tone: 'muted' }, line2: { text: HARD_COPY_CELL_WORDS.pastDue, tone: 'red' } }
-    if (line.dueDate) return { line1: { text: HARD_COPY_CELL_WORDS.supervisor, tone: 'muted' }, line2: { text: hardCopyDueText(line.dueDate), tone: 'amber' } }
-    return { line1: { text: HARD_COPY_CELL_WORDS.line1, tone: 'amber' }, line2: { text: HARD_COPY_CELL_WORDS.supervisor, tone: 'muted' } }
+    // "w/ superv." moves up to line 1. Without a date it stays "bring orig." over "w/ superv.".
+    if (line.deadline === 'overdue') return { line1: { text: HARD_COPY_CELL_WORDS.supervisorCell, tone: 'muted' }, line2: { text: HARD_COPY_CELL_WORDS.pastDue, tone: 'red' } }
+    if (line.dueDate) return { line1: { text: HARD_COPY_CELL_WORDS.supervisorCell, tone: 'muted' }, line2: { text: hardCopyDueText(line.dueDate), tone: 'amber' } }
+    return { line1: { text: HARD_COPY_CELL_WORDS.line1, tone: 'amber' }, line2: { text: HARD_COPY_CELL_WORDS.supervisorCell, tone: 'muted' } }
   }
   if (line.deadline === 'overdue') return { line1: { text: HARD_COPY_CELL_WORDS.line1, tone: 'red' }, line2: { text: HARD_COPY_CELL_WORDS.pastDue, tone: 'red' } }
   if (line.dueDate) return { line1: { text: HARD_COPY_CELL_WORDS.line1, tone: 'amber' }, line2: { text: hardCopyDueText(line.dueDate), tone: 'amber' } }

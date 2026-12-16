@@ -38,14 +38,14 @@ describe('hardCopyCellFor', () => {
       line1: { text: 'bring orig.', tone: 'red' }, line2: { text: 'past due', tone: 'red' },
     })
   })
-  it('a supervisor holds it: "w/ supervisor" (muted), whatever the promised day', () => {
+  it('a supervisor holds it: "w/ superv." (muted), whatever the promised day', () => {
     expect(hardCopyCellFor(line({ possession: 'with_supervisor', collected_by_name: 'Ana Sup', promised_by: '2026-10-01' }))).toEqual({
-      line1: { text: 'bring orig.', tone: 'amber' }, line2: { text: 'w/ supervisor', tone: 'muted' },
+      line1: { text: 'bring orig.', tone: 'amber' }, line2: { text: 'w/ superv.', tone: 'muted' },
     })
   })
   it('every possible line fits a document column (CELL_TEXT_BUDGET_PT at 7pt, bold for red), for every month and a wide-digit day', () => {
     const texts: Array<[string, boolean]> = [
-      [HARD_COPY_CELL_WORDS.line1, true], [HARD_COPY_CELL_WORDS.pastDue, true], [HARD_COPY_CELL_WORDS.supervisor, false],
+      [HARD_COPY_CELL_WORDS.line1, true], [HARD_COPY_CELL_WORDS.pastDue, true], [HARD_COPY_CELL_WORDS.supervisorCell, false],
     ]
     for (let m = 1; m <= 12; m++) for (const d of [8, 28, 30]) texts.push([hardCopyDueText(`2027-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`), false])
     for (const [t, bold] of texts) expect(arimoTextWidth(t, bold), t).toBeLessThanOrEqual(CELL_TEXT_BUDGET_PT)
@@ -64,10 +64,10 @@ describe('a supervisor-held original keeps its hand-over date and lateness', () 
   it('the shared bring-original builder still blanks them (the checklists are unchanged)', () => {
     expect(buildBringOriginalLines([held()], TODAY)[0]).toMatchObject({ dueDate: null, deadline: 'none' })
   })
-  it('PDF cell: "w/ supervisor" over "due 28 Nov" / "past due"; no date keeps "bring orig." over "w/ supervisor"', () => {
-    expect(hardCopyCellFor(lineOf())).toEqual({ line1: { text: 'w/ supervisor', tone: 'muted' }, line2: { text: 'due 28 Nov', tone: 'amber' } })
-    expect(hardCopyCellFor(lineOf({ promised_by: '2026-11-06' }))).toEqual({ line1: { text: 'w/ supervisor', tone: 'muted' }, line2: { text: 'past due', tone: 'red' } })
-    expect(hardCopyCellFor(lineOf({ promised_by: null, deadline: 'none' }))).toEqual({ line1: { text: 'bring orig.', tone: 'amber' }, line2: { text: 'w/ supervisor', tone: 'muted' } })
+  it('PDF cell: "w/ superv." over "due 28 Nov" / "past due"; no date keeps "bring orig." over "w/ superv."', () => {
+    expect(hardCopyCellFor(lineOf())).toEqual({ line1: { text: 'w/ superv.', tone: 'muted' }, line2: { text: 'due 28 Nov', tone: 'amber' } })
+    expect(hardCopyCellFor(lineOf({ promised_by: '2026-11-06' }))).toEqual({ line1: { text: 'w/ superv.', tone: 'muted' }, line2: { text: 'past due', tone: 'red' } })
+    expect(hardCopyCellFor(lineOf({ promised_by: null, deadline: 'none' }))).toEqual({ line1: { text: 'bring orig.', tone: 'amber' }, line2: { text: 'w/ superv.', tone: 'muted' } })
   })
   it('Excel status words and the other-documents phrase say it too', () => {
     expect(hardCopyStatus(lineOf())).toBe('With supervisor')

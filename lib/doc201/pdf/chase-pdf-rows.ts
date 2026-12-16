@@ -57,9 +57,9 @@ export function arimoTextWidth(text: string, bold: boolean, size = 7): number {
   return (units * size) / 1000
 }
 
-/** Text width available to one line in a document cell at 8 documents: docW 47 less 1pt of padding each side, the 0.5pt column rule and
+/** Text width available to one line in a document cell at 9 documents: docW 41 less 1pt of padding each side, the 0.5pt column rule and
  *  0.5pt in hand. Detachment201Pdf.test.ts ties this to chaseGridLayout / PDF_DOC_CELL_PAD_X so the two cannot drift apart. */
-export const CELL_TEXT_BUDGET_PT = 44
+export const CELL_TEXT_BUDGET_PT = 38
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -76,7 +76,7 @@ export interface PdfCellLine { text: string; tone: PdfCellTone }
 /** What one document cell prints: at most two short lines, each with its own tone. */
 export interface PdfCell { line1?: PdfCellLine; line2?: PdfCellLine }
 
-/** THE cell vocabulary (fixed, no free text, so it always fits a 47pt column at 7pt): the need (`Not filed` / `142d over` / `due in 12d` /
+/** THE cell vocabulary (fixed, no free text, so it always fits a 41pt column at 7pt): the need (`Not filed` / `142d over` / `due in 12d` /
  *  `due today`), else `pending`, else blank. One line. */
 export function pdfCellFor(need: Pick<Detachment201PdfNeed, 'text' | 'tone'> | undefined, pending: boolean): PdfCell {
   if (need) return { line1: { text: need.text, tone: need.tone } }
@@ -92,7 +92,7 @@ export function chaseListRowToPdfRow(row: Doc201ChaseListRow): Detachment201PdfC
     name: row.guard.fullName,
     ...(roleTag ? { roleTag } : {}),
     guardCode: row.guard.guardCode,
-    // Paper says "Not filed" (sentence case fits a 47pt column on one line); the screen and the Excel keep "NEVER FILED".
+    // Paper says "Not filed" (sentence case fits a 41pt column on one line); the screen and the Excel keep "NEVER FILED".
     needs: row.needs.map((n) => ({ key: n.key, label: n.label, text: n.kind === 'missing' ? 'Not filed' : n.text, tone: n.tone })),
     pending: row.pending.map((p) => ({ key: p.key, label: p.label })),
     okCount: row.okCount,

@@ -13,6 +13,7 @@ import {
   type NonComplianceViewRaw,
 } from '@/lib/deviations/noncompliance-view'
 import { resolveNonComplianceScope } from './noncompliance-scope'
+import { attachSevenDay } from './noncompliance-seven-day'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 
@@ -178,6 +179,8 @@ export async function loadNonComplianceData(p: LoadParams): Promise<NonComplianc
     const raw = view.pages[c]
     if (raw) pages[c] = { total: raw.total, rows: raw.rows.map((r) => mapNcRow(r, ctx)) }
   }
+  // 7th-day rows: the case status + link (or Queued / unavailable) in place of the old menu. The paging action does the same for page 2+.
+  if (!p.summaryOnly) await attachSevenDay(CATEGORIES.flatMap((c) => pages[c].rows))
 
   // Action histories (notes / for-discipline / approved) are NEVER cached: one call for the visible page keys + the duty
   // warning keys, so a fresh reason shows immediately after the revalidate.

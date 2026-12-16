@@ -87,7 +87,7 @@ const SESSION_GRANT = (sig: string) => [
 const CASES = [
   { name: 'doc201_due_by_month', prev: '20260805150500_medical_department_due_by_month.sql', lists: 1, grants: SESSION_GRANT('public.doc201_due_by_month(date, int)') },
   { name: 'doc201_expired_backlog_by_detachment', prev: '20261108140200_doc201_expired_counts_issue_date.sql', lists: 1, grants: SESSION_GRANT('public.doc201_expired_backlog_by_detachment(date, date)') },
-  { name: 'doc201_expired_by_detachment', prev: '20270223090000_doc201_expiring_guard_sets.sql', lists: 2, grants: SESSION_GRANT('public.doc201_expired_by_detachment(date)'), createToReplace: true },
+  { name: 'doc201_expired_by_detachment', prev: '20270226090000_doc201_expired_by_detachment_expiring_only_rows.sql', lists: 2, grants: SESSION_GRANT('public.doc201_expired_by_detachment(date)') },
   { name: 'doc201_expired_counts_asof', prev: '20261108140200_doc201_expired_counts_issue_date.sql', lists: 1, grants: SESSION_GRANT('public.doc201_expired_counts_asof(date, uuid)') },
   { name: 'doc201_expired_history', prev: '20261015120000_doc201_expired_history_snapshots.sql', lists: 1, grants: SESSION_GRANT('public.doc201_expired_history(date, date, uuid)') },
   { name: 'doc201_expired_history_by_detachment', prev: '20261015120000_doc201_expired_history_snapshots.sql', lists: 1, grants: SESSION_GRANT('public.doc201_expired_history_by_detachment(date, date)') },
@@ -113,7 +113,7 @@ describe('20270227090000: the eight functions read the key list from doc201_doc_
       expect(occurrences(newBody, OLD_LIST), 'no hand-spelled list is left').toBe(0)
       expect(occurrences(newBody, NEW_LIST)).toBe(c.lists)
       const expected = oldBody.split(OLD_LIST).join(NEW_LIST)
-      expect(newBody).toBe(c.createToReplace ? expected.replace(/^CREATE FUNCTION /, 'CREATE OR REPLACE FUNCTION ') : expected)
+      expect(newBody).toBe(expected)
     })
 
     it(`${c.name}: ${c.prev} is the latest definition before the new migration`, () => {

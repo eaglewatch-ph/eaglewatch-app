@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // The thin loader: scope -> ONE view call (page 1 of each table) + earliest in parallel -> uncached actions for the page keys
 // and the duty-warning keys -> mapped result. Every number comes from the database; the loader never builds rows itself.
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-06' }))
+const lookupSevenDay = vi.hoisted(() => vi.fn(async (_keys: unknown) => ({ ok: true as const, data: [] as unknown[] })))
+vi.mock('@/lib/seven-day/load', () => ({ lookupSevenDay }))
 import { loadNonComplianceData } from '../noncompliance-loader'
 
 const rawRow = (over: Record<string, unknown>) => ({
@@ -93,6 +95,23 @@ describe('loadNonComplianceData — thin loader over non_compliance_view', () =>
     expect(res.pages.attendance.total).toBe(25)
     expect(res.pages.attendance.rows.map((r) => r.rowUid)).toEqual(['inc:late_start:s1', 'inc:late_start:s2'])
     expect(res.loadError).toBeNull()
+  })
+
+  // Failure caught: only the paging action attached the 7th-day status, so the first render (page 1, what everyone sees) kept the old
+  // approve / reason menu on a day the 7th-Day Duty tab owns.
+  it('attaches the 7th-day status to page 1 seven_day rows (and fails closed when the lookup fails)', async () => {
+    const sevenDay = rawRow({ kind: 'seven_day', row_key: 'seven_day:g3:2026-10-01', row_uid: 'streak:seven_day:g3', guard_id: 'g3', row_at: null, shift: null, duty_streak_days: 7 })
+    results.non_compliance_view = { data: { ...VIEW, pages: { ...VIEW.pages, attendance: { total: 3, rows: [rawRow({}), sevenDay] } } } }
+    lookupSevenDay.mockResolvedValueOnce({ ok: true, data: [{ guard_id: 'g3', work_date: '2026-10-01', duty_id: 'duty-3', status: 'approved', client_kind: 'mcdonalds', eligible: 'case' }] })
+    const res = await loadNonComplianceData({ supabase: stub(), ...base() })
+    expect(lookupSevenDay).toHaveBeenCalledWith([{ guardId: 'g3', workDate: '2026-10-01' }])
+    const [late, seven] = res.pages.attendance.rows as Array<{ sevenDay?: unknown }>
+    expect(late.sevenDay).toBeUndefined()
+    expect(seven.sevenDay).toEqual({ state: 'case', dutyId: 'duty-3', status: 'approved' })
+
+    lookupSevenDay.mockResolvedValueOnce({ error: 'x' } as never)
+    const failed = await loadNonComplianceData({ supabase: stub(), ...base() })
+    expect((failed.pages.attendance.rows[1] as { sevenDay?: unknown }).sevenDay).toEqual({ state: 'unavailable' })
   })
 
   it('the "All" start is the earliest over the client\'s WHOLE detachment set, not the store filter', async () => {

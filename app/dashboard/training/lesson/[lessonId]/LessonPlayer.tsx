@@ -2,7 +2,9 @@
 import { useState, useRef, useEffect, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
+import { Input } from '@/components/ui/input'
+import { PageHeading } from '@/components/ui/page-heading'
+import { Eye, Pause, Play, Square } from 'lucide-react'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { markLessonComplete, signAcknowledgement, getLessonMediaUrl } from '../../actions'
 import type { GuardLessonView } from '@/types/training'
@@ -158,31 +160,35 @@ export function LessonPlayer({ view, previewAs }: { view: GuardLessonView; previ
   // guide is self-paced — reading is the consumption, so it's completable immediately.
   const needsMediaGate = lesson.type === 'audio' || lesson.type === 'video'
   const gateSatisfied = view.completed || !needsMediaGate || played
+  // Says why "Mark complete" is not available yet (shown while the gate is not met, not in preview).
+  const gateReason = readOnly || gateSatisfied ? null
+    : lesson.type === 'video' ? (lesson.video_url ? 'Tick “I have watched this video” to continue.' : 'No video is available for this lesson yet. Tell your supervisor.')
+    : 'Play the audio to the end to continue.'
 
   return (
     <div className="space-y-5">
       {readOnly && (
-        <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
-          <span aria-hidden="true">👁</span>
+        <div className="flex items-center gap-2 rounded-xl border border-warning-border bg-warning-surface px-4 py-2.5 text-sm text-warning-fg">
+          <Eye className="size-4 shrink-0" aria-hidden="true" />
           <span><span className="font-semibold">Preview — read only.</span> Completing and signing are disabled.</span>
         </div>
       )}
-      <h1 className="text-xl font-semibold text-slate-900">{lesson.title}</h1>
+      <PageHeading title={lesson.title} />
 
       {modes.length > 1 && (
-        <div className="inline-flex rounded-lg border bg-white p-1 text-sm" role="group" aria-label="Lesson mode">
+        <div className="inline-flex gap-2 rounded-lg border bg-card p-1 text-sm" role="group" aria-label="Lesson mode">
           {modes.map((md) => (
             <button key={md} type="button" onClick={() => setMode(md)} aria-pressed={mode === md}
-              className={`inline-flex min-h-[44px] items-center rounded-md px-4 py-2 capitalize ${mode === md ? 'bg-indigo-600 text-white' : 'text-slate-600'}`}>
+              className={`inline-flex min-h-[44px] items-center rounded-md px-4 py-2 capitalize ${mode === md ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'}`}>
               {md}
             </button>
           ))}
         </div>
       )}
 
-      <div className="rounded-2xl border bg-white p-4">
+      <div className="rounded-2xl border bg-card p-4">
         {mode === 'read' && (
-          <div className="prose prose-sm max-w-none whitespace-pre-wrap text-slate-800">
+          <div className="prose prose-sm max-w-none whitespace-pre-wrap text-foreground">
             {lesson.type === 'acknowledgement' ? lesson.ack_text : lesson.guide_markdown}
           </div>
         )}
@@ -196,11 +202,12 @@ export function LessonPlayer({ view, previewAs }: { view: GuardLessonView; previ
               <div className="space-y-3">
                 <div className="flex flex-wrap gap-2">
                   <Button variant="outline" onClick={toggleReadAloud} className="min-h-[44px]">
-                    {speaking ? '⏸ Pause' : '▶ Listen'}
+                    {speaking ? <Pause className="size-4" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}
+                    {speaking ? 'Pause' : 'Listen'}
                   </Button>
-                  {speaking && <Button variant="outline" onClick={stopReadAloud} className="min-h-[44px]">⏹ Stop</Button>}
+                  {speaking && <Button variant="outline" onClick={stopReadAloud} className="min-h-[44px]"><Square className="size-4" aria-hidden="true" /> Stop</Button>}
                 </div>
-                <p className="text-xs text-slate-500">Read-aloud uses your device&apos;s voice. Switch to <span className="font-medium">Read</span> to follow along.</p>
+                <p className="text-xs text-muted-foreground">Read-aloud uses your device&apos;s voice. Switch to <span className="font-medium">Read</span> to follow along.</p>
               </div>
             )
         )}
@@ -217,16 +224,16 @@ export function LessonPlayer({ view, previewAs }: { view: GuardLessonView; previ
                           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen />
                 </div>
               ) : lesson.video_url ? (
-                <p className="text-sm text-slate-500">
+                <p className="text-sm text-muted-foreground">
                   {/* tap-ok: inline prose link mid-sentence — forcing a 44px box
                       here would break the paragraph's flow. */}
-                  This video can&apos;t play here. <a href={lesson.video_url} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo-600 underline">Open it in a new tab</a>, then check the box below.
+                  This video can&apos;t play here. <a href={lesson.video_url} target="_blank" rel="noopener noreferrer" className="font-medium text-link underline">Open it in a new tab</a>, then check the box below.
                 </p>
               ) : (
-                <p className="text-sm text-slate-500">No video available.</p>
+                <p className="text-sm text-muted-foreground">No video available.</p>
               )}
               {(embed || lesson.video_url) && (
-                <label className={`flex items-center gap-2 text-sm text-slate-600 ${TAP_ALWAYS}`}>
+                <label className={`flex items-center gap-2 text-sm text-foreground ${TAP_ALWAYS}`}>
                   {/* tap-ok: the checkbox itself must stay a small h-4 w-4 box —
                       the wrapping <label> above carries TAP_ALWAYS and is the
                       real 44px row a thumb lands on. */}
@@ -239,14 +246,14 @@ export function LessonPlayer({ view, previewAs }: { view: GuardLessonView; previ
         })()}
       </div>
 
-      {err && <p className="text-sm text-red-600" role="alert">{err}</p>}
+      {err && <p className="text-sm text-danger-fg" role="alert">{err}</p>}
 
       {lesson.type === 'acknowledgement' ? (
         <div className="space-y-3">
           {lesson.ack_requires_signature && (
             <div className="space-y-1">
-              <label htmlFor="ack-sig" className="text-sm font-medium text-slate-700">Type your full name to sign</label>
-              <Textarea id="ack-sig" rows={2} value={signature} onChange={(e) => setSignature(e.target.value)} disabled={readOnly} />
+              <label htmlFor="ack-sig" className="text-sm font-medium text-foreground">Type your full name to sign</label>
+              <Input id="ack-sig" autoComplete="name" className={TAP_ALWAYS} value={signature} onChange={(e) => setSignature(e.target.value)} disabled={readOnly} />
             </div>
           )}
           <Button className="min-h-[44px]" onClick={sign} disabled={readOnly || pending || ackDone || (lesson.ack_requires_signature && !signature.trim())}>
@@ -254,9 +261,13 @@ export function LessonPlayer({ view, previewAs }: { view: GuardLessonView; previ
           </Button>
         </div>
       ) : (
-        <Button className="min-h-[44px]" onClick={complete} disabled={readOnly || pending || view.completed || !gateSatisfied}>
-          {readOnly ? 'Read-only preview' : view.completed ? 'Completed' : pending ? 'Saving…' : gateSatisfied ? 'Mark complete' : 'Finish the lesson to continue'}
-        </Button>
+        <div className="space-y-2">
+          <Button className="min-h-[44px]" onClick={complete} disabled={readOnly || pending || view.completed || !gateSatisfied}
+                  aria-describedby={gateReason ? 'gate-reason' : undefined}>
+            {readOnly ? 'Read-only preview' : view.completed ? 'Completed' : pending ? 'Saving…' : gateSatisfied ? 'Mark complete' : 'Finish the lesson to continue'}
+          </Button>
+          {gateReason && <p id="gate-reason" className="text-sm text-muted-foreground">{gateReason}</p>}
+        </div>
       )}
     </div>
   )

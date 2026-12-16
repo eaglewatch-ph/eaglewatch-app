@@ -74,11 +74,21 @@ describe('unconfirmed-alias listing — the newest parser', () => {
     'p.fetch_employee_index("u", "k")',
     'p.fetch_employee_index("u", "k", rpc_order=True)',
     'out["paths"] = seen',
+    '# R7-S2: two codeless rows share a name; only the SECOND one is moved, so the warning must name the second row.',
+    'key = sorted(p.UNCONFIRMED_ALIAS_KEYS)[0]',
+    'p.fetch_employee_index = lambda url, key, rpc_order=False: ({}, {"same, name": {"detachment_id": "D1", "status": "on_duty"}})',
+    'def r(sheet_row, det):',
+    '    return {"guard_code": "", "name": "Same, Name", "status": "on_duty", "_alias_key": key, "detachment_id": det, "_sheet_row": sheet_row}',
+    'buf = io.StringIO()',
+    'with contextlib.redirect_stdout(buf):',
+    '    moves = p.list_unconfirmed_alias_moves([r(5, "D1"), r(9, "D2")], [{"id": "D1", "name": "One"}, {"id": "D2", "name": "Two"}], "u", "k")',
+    'out["move_rows"] = [m["sheet_row"] for m in moves]',
+    'out["move_console"] = buf.getvalue()',
     'print(json.dumps(out))',
   ].join('\n')
   const out = JSON.parse(
     execFileSync(PYTHON, ['-c', DRIVER, join(SCRIPTS, parser)], { encoding: 'utf8' }),
-  ) as Record<string, string | string[]>
+  ) as Record<string, string | string[] | number[]>
 
   it('write_report defaults the listing to None, and None renders "not computed", not "None"', () => {
     expect(out.write_report_default).toBe('None')
@@ -91,6 +101,14 @@ describe('unconfirmed-alias listing — the newest parser', () => {
     expect(out.empty).toContain('0 active guard(s)')
     expect(out.one).toContain('<details open>')
     expect(out.one).toContain('new guard')
+  })
+
+  // bug caught: the warning tagged the FIRST same-name row, so with names off the console HR checked the wrong sheet row
+  it('a move is tagged with the row that qualified, not an earlier row with the same code and name', () => {
+    expect(out.move_rows).toEqual([9])
+    expect(out.move_console).toContain('sheet row 9')
+    expect(out.move_console).not.toContain('sheet row 5')
+    expect(out.move_console).not.toContain('Same, Name')
   })
 
   it('fetch_employee_index keeps order=id by default and orders by created_at,id for the RPC cascade', () => {

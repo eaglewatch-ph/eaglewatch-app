@@ -55,14 +55,19 @@ export function aggregateRankedRows(children: readonly RankedDetachmentRow[], in
 /** detachment id -> its owner-set target (the table's `targets` prop). */
 type Targets = Record<string, { value: number } | undefined>
 
-/** A group's vs-target value: the sum of its stores' targets, only when EVERY store has one (else null = "—"). Target editing stays per store. */
+/** A group's vs-target value: the sum of its stores' targets, only when EVERY store that carries a backlog has one (else null = "—"). A store
+ *  with nothing expired and no target (listed only for its expiring guards) has no backlog to plan against and is left out. Target editing stays per store. */
 export function groupTargetValue(children: readonly RankedDetachmentRow[], targets: Targets): number | null {
-  if (children.length === 0) return null
   let sum = 0
+  let counted = 0
   for (const c of children) {
     const t = c.detachmentId ? targets[c.detachmentId] : undefined
-    if (!t) return null
+    if (!t) {
+      if (c.detachmentId && c.expiredDocs === 0) continue
+      return null
+    }
     sum += t.value
+    counted += 1
   }
-  return sum
+  return counted === 0 ? null : sum
 }

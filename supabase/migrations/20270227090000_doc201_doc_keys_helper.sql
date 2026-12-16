@@ -14,8 +14,8 @@
 -- (2) The eight functions below re-created from their CURRENT bodies (the latest CREATE of each, checked against every later migration) with the
 -- ONLY change dt.key IN (<seven keys>) -> dt.key = ANY (public.doc201_doc_keys()) (doc201_expired_by_detachment has two such lists). Signatures,
 -- RETURNS, LANGUAGE, volatility, SECURITY, every SET clause, bodies, COMMENTs and the explicit REVOKE / GRANT lines are carried unchanged.
--- doc201_expired_by_detachment was last created by a plain CREATE FUNCTION after a DROP; here it is CREATE OR REPLACE (same signature and columns),
--- which keeps its ACL. doc201_clinic_episodes / doc201_clinic_flow do not hold this list (they read medical_cert and chest_xray only) and are untouched.
+-- doc201_expired_by_detachment is carried from 20270226090000 (the expiring-only rows, PR #242), the newest body; CREATE OR REPLACE (same
+-- signature and columns) keeps its ACL. doc201_clinic_episodes / doc201_clinic_flow do not hold this list (they read medical_cert and chest_xray only) and are untouched.
 -- Proof: lib/doc201/__tests__/doc-keys-helper-body-parity.test.ts (each body = its previous one with exactly the enumerated replacements; no later
 -- migration may re-spell the list) and section 8 of supabase/tests/doc201_expired_by_detachment_selection.test.sql.
 --
@@ -181,7 +181,7 @@ COMMENT ON FUNCTION public.doc201_expired_backlog_by_detachment(date, date) IS
 REVOKE ALL ON FUNCTION public.doc201_expired_backlog_by_detachment(date, date) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.doc201_expired_backlog_by_detachment(date, date) TO authenticated, service_role;
 
--- doc201_expired_by_detachment: 2 key lists (from 20270223090000_doc201_expiring_guard_sets.sql)
+-- doc201_expired_by_detachment: 2 key lists (from 20270226090000_doc201_expired_by_detachment_expiring_only_rows.sql)
 CREATE OR REPLACE FUNCTION public.doc201_expired_by_detachment(p_today date)
 RETURNS TABLE(
   detachment_id       uuid,
@@ -329,23 +329,30 @@ AS $$
     SELECT s.detachment_id, jsonb_object_agg(s.set_key, s.n) AS expiring_guard_sets
     FROM exp_sets s
     GROUP BY s.detachment_id
+  ),
+  -- Every detachment with an expired OR a due-soon document (UNION: the NULL "Unassigned" detachment is one row).
+  row_keys AS (
+    SELECT x.detachment_id FROM expired x
+    UNION
+    SELECT x.detachment_id FROM expiring x
   )
-  SELECT t.detachment_id,
+  SELECT k.detachment_id,
          COALESCE(d.name, 'Unassigned') AS detachment_name,
-         t.expired_docs,
-         t.guards_affected,
-         t.worst_days_overdue,
-         t.severe_docs,
+         COALESCE(t.expired_docs, 0)::bigint            AS expired_docs,
+         COALESCE(t.guards_affected, 0)::bigint         AS guards_affected,
+         COALESCE(t.worst_days_overdue, 0)::int         AS worst_days_overdue,
+         COALESCE(t.severe_docs, 0)::bigint             AS severe_docs,
          COALESCE(pj.per_type, '{}'::jsonb)             AS per_type,
          COALESCE(pj.per_type_worst, '{}'::jsonb)       AS per_type_worst,
          COALESCE(sj.guard_sets, '{}'::jsonb)           AS guard_sets,
          COALESCE(ej.expiring_guard_sets, '{}'::jsonb)  AS expiring_guard_sets
-  FROM totals t
-  LEFT JOIN public.detachments d ON d.id = t.detachment_id
-  LEFT JOIN per_json pj ON pj.detachment_id IS NOT DISTINCT FROM t.detachment_id
-  LEFT JOIN sets_json sj ON sj.detachment_id IS NOT DISTINCT FROM t.detachment_id
-  LEFT JOIN exp_sets_json ej ON ej.detachment_id IS NOT DISTINCT FROM t.detachment_id
-  ORDER BY t.expired_docs DESC, t.guards_affected DESC, detachment_name ASC
+  FROM row_keys k
+  LEFT JOIN public.detachments d ON d.id = k.detachment_id
+  LEFT JOIN totals t ON t.detachment_id IS NOT DISTINCT FROM k.detachment_id
+  LEFT JOIN per_json pj ON pj.detachment_id IS NOT DISTINCT FROM k.detachment_id
+  LEFT JOIN sets_json sj ON sj.detachment_id IS NOT DISTINCT FROM k.detachment_id
+  LEFT JOIN exp_sets_json ej ON ej.detachment_id IS NOT DISTINCT FROM k.detachment_id
+  ORDER BY expired_docs DESC, guards_affected DESC, detachment_name ASC
 $$;
 
 REVOKE ALL ON FUNCTION public.doc201_expired_by_detachment(date) FROM PUBLIC, anon;

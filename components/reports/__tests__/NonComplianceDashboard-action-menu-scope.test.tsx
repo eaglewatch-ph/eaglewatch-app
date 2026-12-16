@@ -29,10 +29,6 @@ const ROW_OWN: DeviationRow & { kind: 'late_start' } = {
   date: '2026-10-01', time: null, shift: null, kind: 'late_start',
 }
 const ROW_OTHER = { ...ROW_OWN, id: 'late_start:g2:2026-10-02', guardId: 'g2', guardName: 'Guard Two', detachmentId: 'd-other', detachmentName: 'Other Store', date: '2026-10-02' }
-const WARN = (over: Record<string, unknown>) => ({
-  guardId: 'g3', guardName: 'Guard Three', guardCode: 'C3', detachmentId: 'd-own', detachmentName: 'Own Store',
-  saName: null, currentStreak: 6, latestWorkDate: '2026-10-05', shift: 'DS', ...over,
-})
 
 function renderDashboard(writableDetachmentIds: string[] | null, clientKind: 'mcdonalds' | 'planet-sports' = 'mcdonalds', lateStartUncheckedStores: number | null = null) {
   return render(
@@ -46,7 +42,6 @@ function renderDashboard(writableDetachmentIds: string[] | null, clientKind: 'mc
       pages={{ attendance: { total: 2, rows: [ROW_OWN, ROW_OTHER] }, uir: { total: 0, rows: [] }, inspection: { total: 0, rows: [] } }}
       allStart={null}
       search=""
-      dutyWarnings={[WARN({}), WARN({ guardId: 'g4', guardName: 'Guard Four', detachmentId: 'd-other', currentStreak: 5, latestWorkDate: '2026-10-04' })]}
       lateStartUncheckedStores={lateStartUncheckedStores}
       saOptions={[]}
       detachments={[]}
@@ -75,16 +70,14 @@ beforeAll(() => {
 afterEach(cleanup)
 
 describe('NonComplianceDashboard — Action menu follows the write scope', () => {
-  it('shows menus only for rows (warnings and tables) inside the writable detachments', () => {
+  it('shows menus only for table rows inside the writable detachments', () => {
     renderDashboard(['d-own'])
-    const detachments = payloads().map((p) => p.detachmentId)
-    expect(detachments.length).toBe(2) // one warning + one attendance row
-    expect(new Set(detachments)).toEqual(new Set(['d-own']))
+    expect(payloads().map((p) => p.detachmentId)).toEqual(['d-own'])
   })
 
   it('shows menus at every row for null (admin tier)', () => {
     renderDashboard(null)
-    expect(payloads().map((p) => p.detachmentId).sort()).toEqual(['d-other', 'd-other', 'd-own', 'd-own'])
+    expect(payloads().map((p) => p.detachmentId).sort()).toEqual(['d-other', 'd-own'])
   })
 
   it('shows no menu at all for [] (failed scope lookup fails closed)', () => {
@@ -97,12 +90,10 @@ describe('NonComplianceDashboard — Action menu follows the write scope', () =>
     expect(screen.queryAllByTestId('menu')).toHaveLength(0)
   })
 
-  it('carries rowDate (row date; the latest work date for a warning) and the page client kind into the payload', () => {
+  it('carries rowDate and the page client kind into the payload', () => {
     renderDashboard(null, 'planet-sports')
     const byKey = Object.fromEntries(payloads().map((p) => [p.deviationKey, p]))
     expect(byKey['late_start:g1:2026-10-01']).toMatchObject({ rowDate: '2026-10-01', clientKind: 'planet-sports', guardId: 'g1', detachmentId: 'd-own' })
-    expect(byKey['warning:duty:g3:2026-10-05']).toMatchObject({ rowDate: '2026-10-05', clientKind: 'planet-sports', guardId: 'g3' })
-    expect(byKey['warning:duty:g4:2026-10-04']).toMatchObject({ rowDate: '2026-10-04' })
   })
 
   it('no longer sends a client-side category / kind (the database derives them)', () => {
@@ -131,5 +122,15 @@ describe('NonComplianceDashboard — late-start coverage note', () => {
     cleanup()
     renderDashboard(null, 'mcdonalds', null)
     expect(screen.queryByTestId('late-start-unchecked-note')).toBeNull()
+  })
+})
+
+describe('NonComplianceDashboard — the day 5-6 warning panel moved to the 7th-Day Duty tab', () => {
+  // A panel left behind would keep offering the old reason / Approve menu for warning:duty keys, which the database now refuses.
+  it('has no warning panel or warning menu, and links to THIS client\'s 7th-Day Duty tab', () => {
+    renderDashboard(null, 'planet-sports')
+    expect(screen.queryByText('7th-Day Duty Warning')).toBeNull()
+    expect(payloads().some((p) => String(p.deviationKey).startsWith('warning:duty:'))).toBe(false)
+    expect(screen.getByRole('link', { name: '7th-Day Duty tab' })).toHaveAttribute('href', '/dashboard/reports/securityassistant/planet-sports/seven-day-duty')
   })
 })

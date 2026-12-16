@@ -34,6 +34,7 @@ import {
 } from '@/lib/deviations/noncompliance-view'
 import type { KindedDeviationRow } from '@/components/reports/NonComplianceDashboard'
 import { resolveNonComplianceScope } from './noncompliance-scope'
+import { attachSevenDay } from './noncompliance-seven-day'
 
 type NcFilterInput = {
   clientKind: NcClientKind
@@ -213,6 +214,8 @@ export async function loadNonCompliancePage(input: NcPageInput): Promise<NcPageR
       track: scope.track,
     })
     for (const r of rows) r.actions = byKey.get(r.id)
+    // The same 7th-day attach as the first render: page 2+ must not fall back to the old menu.
+    await attachSevenDay(rows)
     return {
       ok: true,
       data: { total: page.total, rows, ...(actionsError ? { actionsUnavailable: true as const } : {}) },

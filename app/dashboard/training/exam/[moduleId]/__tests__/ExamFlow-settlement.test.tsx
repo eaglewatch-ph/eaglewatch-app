@@ -143,3 +143,91 @@ describe('ExamFlow rejected actions', () => {
     expect(await screen.findByText('Where is the exit?')).toBeTruthy()
   })
 })
+
+const two: ExamDrawResult = {
+  attemptId: 'a1', timeLimitSeconds: null,
+  questions: [
+    draw.questions[0],
+    { id: 'q2', stem: 'Where is the alarm?', language: 'en', options: [{ key: 'a', text: 'Hall' }, { key: 'b', text: 'Roof' }] },
+  ],
+}
+const PASSED = { scorePct: 100, passed: true, total: 2, correct: 2, attemptNumber: 1, showAnswersPolicy: 'after_pass' }
+
+describe('ExamFlow unanswered check and failed result', () => {
+  // Failure caught: Submit on the last question sent blank answers with no warning, so a guard lost a pass to a skipped
+  // question; or the dialog's "Submit anyway" never submitted.
+  it('Submit with a blank question asks first and only "Submit anyway" submits', async () => {
+    h.startExamAttempt.mockResolvedValue({ ok: true, data: two })
+    h.submitExamAttempt.mockResolvedValue({ ok: true, data: PASSED })
+    render(<ExamFlow intro={intro} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start exam' }))
+    fireEvent.click(await screen.findByLabelText('Left')) // question 1 answered, question 2 left blank
+    fireEvent.click(screen.getByRole('button', { name: 'Question 2, not answered' })) // jump to the last question
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit exam' }))
+
+    // The dialog is lazy: a "Loading…" shell shows first, so wait for its real content.
+    expect(await screen.findByText('Submit with unanswered questions?')).toBeTruthy()
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('1 question is not answered (question 2)')
+    expect(h.submitExamAttempt).not.toHaveBeenCalled()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit anyway' }))
+    await waitFor(() => expect(h.submitExamAttempt).toHaveBeenCalledTimes(1))
+    await msg('Passed!')
+  })
+
+  // Failure caught: the countdown's auto-submit at 0:00 sat behind the confirm dialog, so a timed-out exam never submitted.
+  it('the time-up auto-submit with a blank question submits with no dialog', async () => {
+    h.startExamAttempt.mockResolvedValue({ ok: true, data: { ...two, timeLimitSeconds: 0 } })
+    h.submitExamAttempt.mockResolvedValue({ ok: true, data: PASSED })
+    render(<ExamFlow intro={intro} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start exam' }))
+    await waitFor(() => expect(h.submitExamAttempt).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    await msg('Passed!')
+  })
+
+  // Failure caught: a not-passed result told the guard to "try again" but offered only "Back to training" (a dead end).
+  it('a not-passed result offers Try again (starts a new attempt) and Review lessons (first lesson)', async () => {
+    const withLessons = {
+      ...intro,
+      toc: {
+        moduleId: 'm1', moduleTitle: 'Fire Safety',
+        steps: [
+          { key: 'l1', title: 'Exits', type: 'guide', href: '/dashboard/training/lesson/l1', state: 'done' },
+          { key: 'exam', title: 'Module exam', type: 'exam', href: '/dashboard/training/exam/m1', state: 'current' },
+        ],
+      },
+    } as unknown as ExamIntro
+    h.startExamAttempt.mockResolvedValue({ ok: true, data: draw })
+    h.submitExamAttempt.mockResolvedValue({ ok: true, data: { scorePct: 0, passed: false, total: 1, correct: 0, attemptNumber: 1, showAnswersPolicy: 'after_pass' } })
+    render(<ExamFlow intro={withLessons} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start exam' }))
+    fireEvent.click(await screen.findByLabelText('Left'))
+    fireEvent.click(screen.getByRole('button', { name: 'Submit exam' }))
+    await msg('Almost there')
+
+    expect(screen.getByRole('link', { name: 'Review lessons' }).getAttribute('href')).toBe('/dashboard/training/lesson/l1')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(h.startExamAttempt).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('Where is the exit?')).toBeTruthy()
+  })
+
+  // Failure caught: the countdown hit 0:00 while the unanswered-questions dialog was open; the dialog stayed "open" in state,
+  // so Try again on the not-passed result reopened it on the fresh attempt and the guard could submit a blank exam.
+  it('a confirm left open when time ran out does not reopen on the Try again attempt', async () => {
+    h.startExamAttempt
+      .mockResolvedValueOnce({ ok: true, data: { ...two, timeLimitSeconds: 2 } })
+      .mockResolvedValueOnce({ ok: true, data: two })
+    h.submitExamAttempt.mockResolvedValue({ ok: true, data: { scorePct: 0, passed: false, total: 2, correct: 0, attemptNumber: 1, showAnswersPolicy: 'after_pass' } })
+    render(<ExamFlow intro={intro} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start exam' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Question 2, not answered' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit exam' }))
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+
+    await msg('Almost there') // the countdown reaches 0:00 and submits on its own
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Where is the exit?')).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+})

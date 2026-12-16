@@ -38,6 +38,10 @@ vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({ rpc: async () => db.pendingUsers }),
 }))
 
+// The 7th-day loader reads with the CALLER's session (RLS-scoped); its own tests cover the query, so here it is a stub.
+const sevenDay = vi.hoisted(() => ({ load: vi.fn() }))
+vi.mock('@/lib/seven-day/load', () => ({ loadSevenDayPendingCount: sevenDay.load }))
+
 import { GET } from '../count/route'
 
 const req = (query: string) => new Request(`https://app.example.test/api/nav/count${query}`)
@@ -53,6 +57,7 @@ beforeEach(() => {
   db.navCounts = { data: { pending_movements: 3, pending_requests: 1, open_deviations: 2 }, error: null }
   db.pendingUsers = { data: 7, error: null }
   db.throwOnClient = false
+  sevenDay.load.mockResolvedValue({ ok: true, data: 5 })
 })
 
 describe('GET /api/nav/count', () => {
@@ -190,5 +195,55 @@ describe('GET /api/nav/count', () => {
     db.headCount = { count: null, error: { message: 'boom' } }
     expect(await countOutGuards()).toBe(0)
     await expect(countOutGuards({ strict: true })).rejects.toBeTruthy()
+  })
+
+  describe('key=sevenDayPending (the 7th-Day Duty tab badge, also read by SAs)', () => {
+    const SA = { ...NON_ACTIVE, roles: ['sa'], isActive: true }
+
+    // Catches: the badge staying dead for SAs because the route is admin-only, or serving a count from a service-role read.
+    it('gives an active non-admin the count from the session loader (both clients, or the ?client= one)', async () => {
+      getAdminAccess.mockResolvedValue(SA)
+      const res = await GET(req('?key=sevenDayPending'))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ count: 5 })
+      expect(sevenDay.load).toHaveBeenLastCalledWith(null)
+      await GET(req('?key=sevenDayPending&client=planet-sports'))
+      expect(sevenDay.load).toHaveBeenLastCalledWith('planet-sports')
+    })
+
+    // Catches: a deactivated or signed-out profile reading a count (the exception must not widen past an ACTIVE profile).
+    it('answers 403 JSON to a signed-out or inactive caller, without reading anything', async () => {
+      for (const access of [null, NON_ACTIVE]) {
+        getAdminAccess.mockResolvedValue(access)
+        const res = await GET(req('?key=sevenDayPending'))
+        expect(res.status).toBe(403)
+        expect(await res.json()).toEqual({ error: 'Forbidden.' })
+      }
+      expect(sevenDay.load).not.toHaveBeenCalled()
+    })
+
+    // Catches: an arbitrary ?client= value reaching the RPC.
+    it('answers 400 for an unknown ?client=', async () => {
+      getAdminAccess.mockResolvedValue(SA)
+      const res = await GET(req('?key=sevenDayPending&client=other'))
+      expect(res.status).toBe(400)
+      expect(sevenDay.load).not.toHaveBeenCalled()
+    })
+
+    // Catches: a failed count read showing as "nothing to do" (a confident 0) and hiding the badge.
+    it('answers 500, never a 0, when the loader fails', async () => {
+      getAdminAccess.mockResolvedValue(SA)
+      sevenDay.load.mockResolvedValue({ error: "Couldn't load the 7th-day duty count — reload and try again." })
+      const res = await GET(req('?key=sevenDayPending'))
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: 'Count unavailable.' })
+    })
+
+    it('still answers an admin, and a real 0 is a 200 {count: 0}', async () => {
+      sevenDay.load.mockResolvedValue({ ok: true, data: 0 })
+      const res = await GET(req('?key=sevenDayPending'))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ count: 0 })
+    })
   })
 })

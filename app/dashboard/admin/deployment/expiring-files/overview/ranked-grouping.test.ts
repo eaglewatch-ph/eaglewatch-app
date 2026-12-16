@@ -80,4 +80,10 @@ describe('groupTargetValue', () => {
     expect(groupTargetValue([], T)).toBeNull()
     expect(groupTargetValue([row('x', { detachmentId: null })], T)).toBeNull()
   })
+  it('ignores a store with nothing expired and no target (expiring-only), but not one with a backlog', () => {
+    const quiet = row('q', { expiredDocs: 0 })
+    expect(groupTargetValue([A, quiet], { a: { value: 3 } })).toBe(3)
+    expect(groupTargetValue([A, B], { a: { value: 3 } })).toBeNull()
+    expect(groupTargetValue([quiet], {})).toBeNull()
+  })
 })

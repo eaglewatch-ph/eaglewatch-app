@@ -80,8 +80,8 @@ export function selectionFigures(r: RankedDetachmentRow, keys: readonly Doc201Gr
  * Figures of an SA group (several stores of one chain client) under a document selection, from its children's own figures.
  * A guard belongs to exactly ONE detachment, so guards add up and the worst overdue is the max across stores. Exact only if EVERY child's
  * figure is exact: one dash among the children makes the group's cell a dash ("exact only where..." holds for group cells too). The
- * children are the rows the selection still shows (a store with nothing expired in it is hidden before grouping), so a hidden store never
- * turns a group cell into a dash.
+ * children are the rows the selection still shows (a store with nothing expired or expiring in it is hidden before grouping), so a hidden
+ * store never turns a group cell into a dash.
  */
 export function groupFigures(children: readonly RankedDetachmentRow[], keys: readonly Doc201GridKey[] | null): RankedFigures {
   let expired = 0
@@ -90,9 +90,14 @@ export function groupFigures(children: readonly RankedDetachmentRow[], keys: rea
   let expiringGuards: number | null = 0
   for (const c of children) {
     const f = selectionFigures(c, keys)
+    // A store with nothing expired in the selection (listed for its expiring guards only) has no overdue figure to be unsure about: it adds
+    // no expired guards and no worst, so its dash never turns the group's figure into one.
+    const noneExpired = f.expired === 0
     expired += f.expired
-    guards = guards == null || f.guards == null ? null : guards + f.guards
-    worst = worst == null || f.worst == null ? null : Math.max(worst, f.worst)
+    if (!noneExpired) {
+      guards = guards == null || f.guards == null ? null : guards + f.guards
+      worst = worst == null || f.worst == null ? null : Math.max(worst, f.worst)
+    }
     expiringGuards = expiringGuards == null || f.expiringGuards == null ? null : expiringGuards + f.expiringGuards
   }
   return { expired, guards, worst, expiringGuards }

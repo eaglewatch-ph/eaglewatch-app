@@ -269,6 +269,12 @@ interface MatchPhase {
   statusDisagreements: Doc201StatusDisagreement[]
 }
 
+function withoutUnreadTraining(perType: DiffStats['perType'], rows: Doc201ParsedRow[]): DiffStats['perType'] {
+  if (rows.length === 0 || rows.some((r) => 'training_sbr' in r.expiries)) return perType
+  const { training_sbr: _unread, ...rest } = perType
+  return rest as DiffStats['perType'] // the done screen fills the missing key itself, as for a seven-key plan
+}
+
 function stagedMatchStats(mp: MatchPhase): StagedMatchStats {
   return {
     matchedByCode: mp.matchedByCode, matchedByName: mp.matchedByName, skippedTerminal: mp.skippedTerminal,
@@ -884,7 +890,9 @@ async function commitClaimedBatch(
     // replaying it must not write `undefined` into the stats jsonb.
     // Kept as staged: a plan staged before the ninth document keeps its seven-key map, which is how the freshness readers tell that batch
     // could not record the training certificate (lib/doc201/freshness.ts unrecordedColumns). The done screen fills the missing key itself.
-    perType: plan.diffStats.perType ?? zeroPerTypeStats(),
+    // A preview staged before the certificate existed (its rows have no training_sbr key) is re-diffed here and would persist a full map: drop
+    // the key so that batch still reads as unable to record the certificate.
+    perType: withoutUnreadTraining(plan.diffStats.perType ?? zeroPerTypeStats(), payload.rows),
     // Read back off the staged payload rather than re-parsing: the file is long
     // gone by commit time. `?? []` covers a preview staged by a deploy that
     // predates the field — same "carried everything" default the freshness

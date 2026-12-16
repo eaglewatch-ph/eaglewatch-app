@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { DOC201_DOC_KEYS } from '@/lib/doc201/types'
+import { unrecordedColumns } from '@/lib/doc201/freshness'
 import { makeFakeAdmin, hasCall, callArgs, type Call, type Handler, type RpcHandler } from './fake-admin'
 
 const mocks = vi.hoisted(() => ({
@@ -424,6 +425,34 @@ describe('shared-code warning is staged with the plan', () => {
     })
     expect(await commitDoc201Import({ importId: 'b1' })).toMatchObject({ ok: true })
     expect(flipStats(chains).sharedCodes.groups[0].rowOutcomes.map((o: any) => o.effect)).toEqual(['skipped_terminal', 'unmatched'])
+  })
+})
+
+describe('a preview staged before the training certificate is committed after it', () => {
+  // Failure caught: the commit re-diffs the old payload and persists a full perType (training_sbr included), so a batch that never had the
+  // certificate column counted as a Training carrier in the freshness and drop-rate readers.
+  const oldRow = () => {
+    const expiries: Record<string, string | null> = Object.fromEntries(DOC201_DOC_KEYS.map((k) => [k, null]))
+    delete expiries.training_sbr
+    return { rowIndex: 1, guardCode: '100', name: 'Alpha, Ana A.', fileStatus: 'Active', detachmentName: null, licenseExpiry: null, expiries }
+  }
+  const emp = [{ id: 'e1', guard_code: '100', full_name: 'Alpha, Ana A.', status: 'on_duty', license_expiry_date: null }]
+
+  it('allow: a payload with no training_sbr key commits stats that cannot record the certificate', async () => {
+    const { chains } = world({ batch: { ...stuckBatch(null), parsed_payload: { rows: [oldRow()], fileDate: '2026-10-27' } }, employees: emp })
+    expect(await commitDoc201Import({ importId: 'b1' })).toMatchObject({ ok: true })
+    const stats = flipStats(chains)
+    expect('training_sbr' in stats.perType).toBe(false)
+    expect(unrecordedColumns(stats)).toEqual(['training_sbr'])
+  })
+
+  it('deny: a payload that carries the key (even all-null) keeps the full perType', async () => {
+    const row = { ...oldRow(), expiries: Object.fromEntries(DOC201_DOC_KEYS.map((k) => [k, null])) }
+    const { chains } = world({ batch: { ...stuckBatch(null), parsed_payload: { rows: [row], fileDate: '2026-10-27' } }, employees: emp })
+    expect(await commitDoc201Import({ importId: 'b1' })).toMatchObject({ ok: true })
+    const stats = flipStats(chains)
+    expect('training_sbr' in stats.perType).toBe(true)
+    expect(unrecordedColumns(stats)).toEqual([])
   })
 })
 

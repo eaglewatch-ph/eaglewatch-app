@@ -22,7 +22,7 @@ const U1 = '11111111-1111-4111-8111-111111111111'
 const U2 = '22222222-2222-4222-8222-222222222222'
 
 // a notifications table that remembers which rows are stamped: the bulk stamp (like + is + not-in) and the stamp by id both mark rows, the batch read returns the unsent ones
-function fakeSb(rows: Row[], people: Record<string, Person>) {
+function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string, args: Record<string, unknown>) => unknown = () => true) {
   const stamped = new Set<string>()
   const unsent = () => rows.filter((r) => !stamped.has(r.id))
   const notifications = {
@@ -44,7 +44,7 @@ function fakeSb(rows: Row[], people: Record<string, Person>) {
     },
   }
   const profiles = { select: () => ({ in: () => Promise.resolve({ data: Object.entries(people).map(([id, p]) => ({ id, ...p })), error: null }) }) }
-  const sb = { from: (t: string) => (t === 'notifications' ? notifications : profiles), rpc: vi.fn() }
+  const sb = { from: (t: string) => (t === 'notifications' ? notifications : profiles), rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => { const v = access(fn, args); return v instanceof Error ? { data: null, error: v } : { data: v, error: null } }) }
   return { sb, stamped }
 }
 
@@ -136,6 +136,48 @@ describe('sweepSevenDayEmails', () => {
     expect(sendEmail).toHaveBeenCalledTimes(1)
     expect([...stamped].sort()).toEqual(['n1', 'n2', 'n3'])
     expect(out).toMatchObject({ sent: 1, skipped: 2 })
+  })
+})
+
+describe('sweepSevenDayEmails: access is rechecked before each send', () => {
+  const DET = '33333333-3333-4333-8333-333333333333'
+  const queued: Row[] = [
+    { id: 'a1', recipient_id: U1, kind: 'seven_day.submitted', payload: { event_id: 1, detachment_id: DET } },
+    { id: 'a2', recipient_id: U2, kind: 'seven_day.created', payload: { event_id: 2, detachment_id: DET } },
+    { id: 'a3', recipient_id: U1, kind: 'seven_day.approved', payload: { event_id: 3, detachment_id: DET, first_work_date: '2027-01-10' } },
+  ]
+  beforeEach(() => { registry.emailKinds = new Set(queued.map((r) => r.kind)) })
+
+  // failure caught: a notice queued before a revoke (an errored send stays queued) emailed with guard names and site details to a login that no longer has the right to see them
+  it('settles without sending when the access the notice was built for is gone, and sends when it is not', async () => {
+    const { sb, stamped } = fakeSb(queued, both, (fn, a) => !(fn === 'seven_day_user_is_approver' && a.p_user === U1))
+    const out = await sweepSevenDayEmails(sb)
+    expect(sendEmail).toHaveBeenCalledTimes(2)
+    expect(stamped.has('a1')).toBe(true)
+    expect(out).toMatchObject({ sent: 2, skipped: 1, failed: 0 })
+    const calls = (sb.rpc as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
+    expect(calls).toEqual(['seven_day_user_is_approver', 'seven_day_user_is_site_sa', 'seven_day_user_can_read'])
+  })
+
+  // failure caught: the same revoke reaching a retry (the row is still unstamped after an errored send) because only the first attempt was checked
+  it('rechecks on the retry of an errored send, and stops sending once access is revoked', async () => {
+    let revoked = false
+    sendEmail.mockResolvedValueOnce({ ok: false, error: 'provider down' })
+    const { sb, stamped } = fakeSb(queued.slice(0, 1), both, () => !revoked)
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, failed: 1 })
+    expect(stamped.size).toBe(0)
+    revoked = true
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1 })
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+    expect(stamped.has('a1')).toBe(true)
+  })
+
+  // failure caught: an access check that errors being taken for "revoked" (the notice is lost) or for "allowed" (a possible leak)
+  it('keeps the row unsent and unstamped when the access check itself errors', async () => {
+    const { sb, stamped } = fakeSb(queued.slice(0, 1), both, () => new Error('rpc down'))
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, failed: 1 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(stamped.size).toBe(0)
   })
 })
 

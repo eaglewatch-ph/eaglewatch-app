@@ -55,6 +55,32 @@ async function stampUnsentExcept(sb: any, keep: string[]): Promise<number> {
   return (data ?? []).length
 }
 
+// Which database access rule built a notice's audience (seven_day_deliver_group): the same rule is asked again before every send, first try or retry, because a notice queued while
+// an email send kept erroring must not reach a login whose access was revoked meanwhile. `repeat` is a profile-classification audience with no per-site rule: not rechecked here.
+const SITE_SA_KINDS = new Set(['seven_day.created', 'seven_day.restored', 'seven_day.site_changed', 'seven_day.overdue'])
+const APPROVER_KINDS = new Set(['seven_day.submitted', 'seven_day.resubmitted', 'seven_day.advance_submitted', 'seven_day.advance_resubmitted', 'seven_day.advance_applied'])
+const READER_KINDS = new Set(['seven_day.approved', 'seven_day.returned', 'seven_day.rejected', 'seven_day.reopened', 'seven_day.voided'])
+
+/** true = still entitled (or no rule applies), false = access is gone (settle the row, send nothing); throws when the check itself cannot be answered (the row stays for a retry). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function stillEntitled(sb: any, n: Row): Promise<boolean> {
+  const p = n.payload ?? {}
+  // a payload without a site is sent to the database as null, which every helper answers with "no access"
+  const det = typeof p.detachment_id === 'string' ? p.detachment_id : null
+  let res: { data: unknown; error: unknown }
+  if (SITE_SA_KINDS.has(n.kind)) {
+    res = await sb.rpc('seven_day_user_is_site_sa', { p_user: n.recipient_id, p_detachment_id: det })
+  } else if (APPROVER_KINDS.has(n.kind)) {
+    res = await sb.rpc('seven_day_user_is_approver', { p_user: n.recipient_id })
+  } else if (READER_KINDS.has(n.kind)) {
+    res = await sb.rpc('seven_day_user_can_read', { p_user: n.recipient_id, p_detachment_id: det, p_work_date: typeof p.first_work_date === 'string' ? p.first_work_date : null })
+  } else {
+    return true
+  }
+  if (res.error) throw new Error('checking recipient access errored')
+  return res.data === true
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; failed: number; skipped: number; total: number }> {
   // email off for the whole environment (the flag, or no key outside production): stamp everything so the backlog never grows. A missing key IN production is not silence:
@@ -95,6 +121,20 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
     const person = personById.get(n.recipient_id)
     // a notice that waited (an errored send, a long queue) must not reach a login that was deactivated meanwhile: stamp it, send nothing
     if (person && person.status !== 'active') {
+      skipped++
+      await stamp(sb, [n.id])
+      continue
+    }
+    // the access the notice was built for may be gone since (a role, a section right or the site scope revoked): settle the row without sending the guard and site details
+    let entitled: boolean
+    try {
+      entitled = await stillEntitled(sb, n)
+    } catch {
+      failed++
+      console.error('[cron/seven-day-deliver] recipient access check errored', { notificationId: n.id })
+      continue
+    }
+    if (!entitled) {
       skipped++
       await stamp(sb, [n.id])
       continue

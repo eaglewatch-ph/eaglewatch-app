@@ -27,7 +27,7 @@ DO $pre$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_proc p
                   WHERE p.oid = to_regprocedure('public.accessibility_old_site_differences_list(uuid, text, integer, integer)')
-                    AND md5(p.prosrc) = 'e827c27302e7941fe304469f7e9e6611') THEN
+                    AND md5(p.prosrc) = 'bf96f2b474c73b7b2e9fc2234093cc58') THEN
     RAISE EXCEPTION '20270228120000 precondition: the old-site differences list in place is not the body 20270224120000 wrote; apply that file first or re-derive this one from the live body';
   END IF;
 END

@@ -9,6 +9,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { ExperienceReadError } from '@/lib/experience/read-error'
+import { FetchAllRowsError } from '@/lib/dashboard/fetch-all-rows'
 import { loadAwardsWorklist } from './data'
 import { AwardsWorklistClient } from './AwardsWorklistClient'
 
@@ -21,8 +22,9 @@ export default async function AwardsWorklistPage() {
   await requireAdminSection('human-resources')
   const admin = createAdminClient()
   const worklist = await loadAwardsWorklist(admin).catch((e: unknown) => {
-    // Only an experience read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
-    if (e instanceof ExperienceReadError) return null
+    // Only a read error (the experience figures, or this list's own paged award / exit reads) becomes the
+    // "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    if (e instanceof ExperienceReadError || e instanceof FetchAllRowsError) return null
     throw e
   })
   const backLink = (

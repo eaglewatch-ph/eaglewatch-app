@@ -41,6 +41,7 @@ import {
   DOC201_IMPORT_STALE_DAYS,
   zeroPerTypeStats,
   type Doc201GridKey,
+  type Doc201PerTypeStats,
 } from '@/lib/doc201/expiry'
 import { freshnessFor } from '@/lib/doc201/freshness'
 import { getDoc201Freshness } from '@/lib/doc201/read'
@@ -269,10 +270,10 @@ interface MatchPhase {
   statusDisagreements: Doc201StatusDisagreement[]
 }
 
-function withoutUnreadTraining(perType: DiffStats['perType'], rows: Doc201ParsedRow[]): DiffStats['perType'] {
+function withoutUnreadTraining(perType: Doc201PerTypeStats, rows: Doc201ParsedRow[]): Doc201PerTypeStats {
   if (rows.length === 0 || rows.some((r) => 'training_sbr' in r.expiries)) return perType
   const { training_sbr: _unread, ...rest } = perType
-  return rest as DiffStats['perType'] // the done screen fills the missing key itself, as for a seven-key plan
+  return rest as Doc201PerTypeStats // the done screen fills the missing key itself, as for a seven-key plan
 }
 
 function stagedMatchStats(mp: MatchPhase): StagedMatchStats {

@@ -16,6 +16,8 @@ import { ExternalLink, Download } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { loadExperienceData } from '@/lib/experience/load'
+import { ExperienceReadError } from '@/lib/experience/read-error'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { resolveUnitFilter } from '@/lib/experience/unit-filter'
 import { lostRows, trailing12Months } from '@/lib/experience/flow'
 import { exitTimingSeries, exitTimingSummary } from '@/lib/experience/exit-timing'
@@ -47,7 +49,7 @@ async function PanelBody({ detachmentId, showHrLinks }: { detachmentId: string; 
   // look up. Parity is unaffected: the scoped RPC applies the same
   // employee_type + experience-view filters, so exactly the same guards resolve
   // a fact and exactly the same ones get dropped by lostRows.
-  const [data, placeholderRes] = await Promise.all([
+  const read = await Promise.all([
     loadExperienceData(admin, { skipGained: true, skipGuardMeta: true, factsScope: 'episode-guards' }),
     (admin as any)
       .from('employee_employment_episodes')
@@ -56,7 +58,14 @@ async function PanelBody({ detachmentId, showHrLinks }: { detachmentId: string; 
       .in('exit_reason', TERMINAL_EXIT_REASONS as string[])
       .eq('end_date', EXIT_BACKFILL_DATE)
       .eq('source', EXIT_BACKFILL_SOURCE),
-  ])
+  ]).catch((e: unknown) => {
+    // Only an experience read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    if (e instanceof ExperienceReadError) return null
+    throw e
+  })
+  // A short read must not look like an empty chart, and must not blank the whole detachment page.
+  if (!read) return <LoadFailedAlert what="the exit timing chart" />
+  const [data, placeholderRes] = read
 
   // Same attribution as the Experience page under ?detachment= (page.tsx:151):
   // an exit belongs to the closing episode's detachment, falling back to the

@@ -35,6 +35,11 @@ import { ExperienceCharts } from './ExperienceCharts'
 import { ExperienceTables } from './ExperienceTables'
 import { MilestoneCard } from './MilestoneCard'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { ExperienceReadError } from '@/lib/experience/read-error'
+import { missingPanelsNotice } from '@/lib/experience/panel-notice'
+import { PanelNotice } from './PanelNotice'
 
 export const metadata = { title: 'Experience' }
 
@@ -123,7 +128,11 @@ export default async function ExperiencePage({
   const { clientFilter: sparkClient, detFilter: sparkDet } = resolveUnitIds(params)
 
   const [data, snapRes, awardRowsRes, drainThresholds, cohortsRes, undatedPriorRes, outsideCountRes, stockSeriesRes] = await Promise.all([
-    loadExperienceData(admin),
+    // Only an experience read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    loadExperienceData(admin).catch((e: unknown) => {
+      if (e instanceof ExperienceReadError) return null
+      throw e
+    }),
     comparing
       ? (admin as any).rpc('get_experience_snapshot', { p_as_of: thenDate })
       : Promise.resolve(null),
@@ -143,6 +152,16 @@ export default async function ExperiencePage({
       p_client_id: sparkClient,
     }),
   ])
+
+  if (!data) {
+    // A short read must not look like real figures (0 years, no milestones, "Unknown" names).
+    return (
+      <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
+        <PageHeading title="Experience" />
+        <LoadFailedAlert what="the experience figures" />
+      </div>
+    )
+  }
 
   const win = experienceWindow(data.today, { from: params.from, to: params.to, preset: params.preset })
 
@@ -339,6 +358,16 @@ export default async function ExperiencePage({
     pendingAwards = pendingMile.length
     overdueAwards = pendingMile.filter(r => r.anniversaryDate < data.today).length
   }
+
+  // Which secondary reads came back with an error: named in one notice under the heading (each panel still degrades on its own).
+  const panelNotice = missingPanelsNotice({
+    snapshot: Boolean(snapRes?.error),
+    awardRows: Boolean(awardRowsRes?.error),
+    cohorts: Boolean(cohortsRes?.error),
+    undatedPrior: Boolean(undatedPriorRes?.error),
+    outsideCount: Boolean(outsideCountRes?.error),
+    stockSeries: Boolean(stockSeriesRes?.error),
+  }, comparing)
 
   const mileQs = new URLSearchParams()
   if (detFilter) mileQs.set('detachment', detFilter)
@@ -608,14 +637,17 @@ export default async function ExperiencePage({
 
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
-      <header className="space-y-1">
-        <h1 className="text-2xl font-bold">Experience</h1>
-        <p className="text-sm text-gray-500">
-          How much guard experience we hold, gain, and lose — {win.label},{' '}
-          {scope === 'all' ? 'including outside experience' : 'within Eagle Watch'}
-          {clientFilter ? ` — ${clientName(clientFilter) ?? 'client'}` : detFilter ? ` — ${data.detNames.get(detFilter) ?? 'detachment'}` : ''}.
-        </p>
-      </header>
+      <div className="space-y-3">
+        <PageHeading
+          title="Experience"
+          caption={<>
+            How much guard experience we hold, gain, and lose — {win.label},{' '}
+            {scope === 'all' ? 'including outside experience' : 'within Eagle Watch'}
+            {clientFilter ? ` — ${clientName(clientFilter) ?? 'client'}` : detFilter ? ` — ${data.detNames.get(detFilter) ?? 'detachment'}` : ''}.
+          </>}
+        />
+        {panelNotice && <PanelNotice text={panelNotice} />}
+      </div>
 
       <ExperienceFilterBar
         detachmentOptions={data.detachmentOptions}
@@ -639,13 +671,13 @@ export default async function ExperiencePage({
         trendExportHref={trendExportHref}
       />
       <div className="space-y-0.5">
-        <p className="text-xs text-gray-400">
+        <p className="text-xs text-muted-foreground">
           {scope === 'all' ? 'Eagle Watch + encoded outside experience' : 'Eagle Watch service only'}
           {undatedPrior && undatedPrior.stints > 0 && (
             <>
               {' · '}
               {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
-              <Link href="/dashboard/admin/human-resources/experience/backfill" className="text-blue-600 hover:underline">
+              <Link href="/dashboard/admin/human-resources/experience/backfill" className="text-link hover:underline">
                 {undatedPrior.stints.toLocaleString('en-US')} earlier {undatedPrior.stints === 1 ? 'stint' : 'stints'} on{' '}
                 {undatedPrior.guards.toLocaleString('en-US')} reapplied {undatedPrior.guards === 1 ? 'guard' : 'guards'} not yet dated
               </Link>
@@ -657,7 +689,7 @@ export default async function ExperiencePage({
               : ` · ${outsideCount.toLocaleString('en-US')} outside-experience records encoded`
           )}
         </p>
-        <p className="text-xs text-gray-400">
+        <p className="text-xs text-muted-foreground">
           Drain alert thresholds: warn {drainThresholds.thresholds.warn} / danger {drainThresholds.thresholds.danger} net-yrs per 30 days
           {drainThresholds.source === 'manual'
             ? ' · manual override'
@@ -666,7 +698,7 @@ export default async function ExperiencePage({
               : ' · default calibration (auto-recalibrates monthly once ≥6 organic months exist)'}
           {' · '}
           {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
-          <Link href="/dashboard/admin/human-resources/experience/drain-calibration" className="text-blue-600 hover:underline">
+          <Link href="/dashboard/admin/human-resources/experience/drain-calibration" className="text-link hover:underline">
             View / adjust
           </Link>
         </p>

@@ -13,6 +13,10 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { ExperienceReadError } from '@/lib/experience/read-error'
 import { HealthBarChart, type BarSeries, type HealthBarChartRow } from '@/components/dashboard/charts/HealthBarChart'
 import { AWOL_EXIT_REASON, AWOL_TIMING_BUCKETS, HIGH_CHURN_MIN_EARLY_AWOL, type AwolUnitRow } from '@/lib/experience/awol90'
 import { EARLY_EXIT_DAYS } from '@/lib/experience/early-attrition'
@@ -70,7 +74,25 @@ function Kpi({ label, value, sub }: { label: string; value: string; sub: string 
 export default async function Awol90Page() {
   await requireAdminSection('human-resources')
   const admin = createAdminClient()
-  const d = await loadAwol90(admin)
+  const d = await loadAwol90(admin).catch((e: unknown) => {
+    // Only an experience read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    if (e instanceof ExperienceReadError) return null
+    throw e
+  })
+  const backLink = (
+    <Button asChild variant="outline">
+      <Link href={EXPERIENCE_PATH}>Back to Experience</Link>
+    </Button>
+  )
+
+  if (!d) {
+    return (
+      <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
+        <PageHeading title="90-day AWOL deep-dive" secondary={backLink} />
+        <LoadFailedAlert what="the experience figures" />
+      </div>
+    )
+  }
   const k = d.kpis
 
   // Drill target: the Experience page's Lost table narrowed to permanent AWOLs
@@ -153,20 +175,18 @@ export default async function Awol90Page() {
 
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
-      <header className="space-y-1">
-        <Link href={EXPERIENCE_PATH} className={cn('text-sm text-gray-500 hover:text-gray-700 inline-flex items-center', TAP_MD)}>
-          ← Experience
-        </Link>
-        <h1 className="text-2xl font-bold">90-day AWOL deep-dive</h1>
-        {/* Live share, not prose — a hardcoded "about half" would silently
-            contradict the KPI tile below it the quarter the mix shifts. */}
-        <p className="text-sm text-gray-500">
+      {/* Live share, not prose — a hardcoded "about half" would silently
+          contradict the KPI tile below it the quarter the mix shifts. */}
+      <PageHeading
+        title="90-day AWOL deep-dive"
+        caption={<>
           {k.pctOfAwol == null
             ? <>Permanent AWOLs concentrate in a guard&rsquo;s first {EARLY_EXIT_DAYS} days.</>
             : <>{Math.round(k.pctOfAwol)}% of dated permanent AWOLs happen inside a guard&rsquo;s first {EARLY_EXIT_DAYS} days.</>}
           {' '}This page shows where that concentrates — all Eagle Watch, trailing 12 months.
-        </p>
-      </header>
+        </>}
+        secondary={backLink}
+      />
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <Kpi

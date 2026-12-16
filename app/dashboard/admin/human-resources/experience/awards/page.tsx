@@ -4,7 +4,10 @@ import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
-import { TAP_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { ExperienceReadError } from '@/lib/experience/read-error'
 import { loadAwardsWorklist } from './data'
 import { AwardsWorklistClient } from './AwardsWorklistClient'
 
@@ -16,22 +19,33 @@ export const dynamic = 'force-dynamic'
 export default async function AwardsWorklistPage() {
   await requireAdminSection('human-resources')
   const admin = createAdminClient()
-  const worklist = await loadAwardsWorklist(admin)
+  const worklist = await loadAwardsWorklist(admin).catch((e: unknown) => {
+    // Only an experience read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    if (e instanceof ExperienceReadError) return null
+    throw e
+  })
+  const backLink = (
+    <Button asChild variant="outline">
+      <Link href="/dashboard/admin/human-resources/experience">Back to Experience</Link>
+    </Button>
+  )
+
+  if (!worklist) {
+    return (
+      <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
+        <PageHeading title="Loyalty awards" secondary={backLink} />
+        <LoadFailedAlert what="the award list" />
+      </div>
+    )
+  }
 
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
-      <header className="space-y-1">
-        <Link
-          href="/dashboard/admin/human-resources/experience"
-          className={cn('text-sm text-gray-500 hover:text-gray-700 inline-flex items-center', TAP_MD)}
-        >
-          ← Experience
-        </Link>
-        <h1 className="text-2xl font-bold">Loyalty awards</h1>
-        <p className="text-sm text-gray-500">
-          Service-milestone anniversaries for the trailing 12 months — acknowledge each award once it has been issued.
-        </p>
-      </header>
+      <PageHeading
+        title="Loyalty awards"
+        caption="Service-milestone anniversaries for the trailing 12 months — acknowledge each award once it has been issued."
+        secondary={backLink}
+      />
 
       <AwardsWorklistClient today={worklist.today} months={worklist.months} rows={worklist.rows} />
     </div>

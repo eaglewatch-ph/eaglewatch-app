@@ -10,7 +10,10 @@ import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
-import { TAP_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { ExperienceReadError } from '@/lib/experience/read-error'
 import { HIGH_CHURN_MIN_EARLY_AWOL } from '@/lib/experience/awol90'
 import { EARLY_EXIT_DAYS } from '@/lib/experience/early-attrition'
 import { CHECK_IN_CRITICAL_DAYS } from '@/lib/experience/retention-worklist'
@@ -44,24 +47,41 @@ export default async function RetentionWorklistPage({
   await requireAdminSection('human-resources')
   const params = await searchParams
   const admin = createAdminClient()
-  const d = await loadRetentionWorklist(admin)
+  const d = await loadRetentionWorklist(admin).catch((e: unknown) => {
+    // Only an experience read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    if (e instanceof ExperienceReadError) return null
+    throw e
+  })
+  // The back link keeps its target (the page that seeds this list), only its look changes.
+  const backLink = (
+    <Button asChild variant="outline">
+      <Link href={`${EXPERIENCE_PATH}/awol-90d`}>Back to the 90-day deep-dive</Link>
+    </Button>
+  )
+
+  if (!d) {
+    return (
+      <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
+        <PageHeading title="90-day retention worklist" secondary={backLink} />
+        <LoadFailedAlert what="the experience figures" />
+      </div>
+    )
+  }
   const k = d.kpis
 
   const pct = (n: number, of: number) => (of > 0 ? `${Math.round((n / of) * 100)}%` : '—')
 
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
-      <header className="space-y-1">
-        <Link href={`${EXPERIENCE_PATH}/awol-90d`} className={cn('text-sm text-gray-500 hover:text-gray-700 inline-flex items-center', TAP_MD)}>
-          ← AWOL deep-dive
-        </Link>
-        <h1 className="text-2xl font-bold">90-day retention worklist</h1>
-        <p className="text-sm text-gray-500">
+      <PageHeading
+        title="90-day retention worklist"
+        caption={<>
           Guards currently inside their first {EARLY_EXIT_DAYS} days at the high-churn sites
           ({HIGH_CHURN_MIN_EARLY_AWOL}+ early AWOLs in 12 months) — the standing supervisor
           check-in list the AWOL deep-dive seeds.
-        </p>
-      </header>
+        </>}
+        secondary={backLink}
+      />
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <Kpi

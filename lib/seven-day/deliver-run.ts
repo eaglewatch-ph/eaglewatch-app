@@ -4,6 +4,8 @@ import { sendEmail } from '@/lib/notifications/email'
 import { outboxOutcome } from '@/lib/notifications/outbox-outcome'
 import { logEmailSend } from '@/lib/notifications/email-log'
 import { emailableKindsForRows } from '@/lib/notifications/emailable-kinds'
+import { getNotificationMetaStrict } from '@/lib/notifications/registry'
+import { SEVEN_DAY_NOTICE_EVENTS } from './notice-copy'
 import { buildSevenDayNoticeEmail } from '@/lib/notifications/templates'
 import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
 
@@ -41,8 +43,35 @@ async function stamp(sb: any, ids: string[]): Promise<void> {
   if (error) throw new Error('stamping email_sent_at failed')
 }
 
+// Stamp EVERY unsent seven-day notice whose kind is not in `keep` (all of them when `keep` is empty), however many there are: silence must not build a backlog that a later
+// switch-on would email. Returns how many rows it stamped.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function stampUnsentExcept(sb: any, keep: string[]): Promise<number> {
+  let q = sb.from('notifications').update({ email_sent_at: new Date().toISOString() }).like('kind', 'seven_day.%').is('email_sent_at', null)
+  if (keep.length > 0) q = q.not('kind', 'in', `(${keep.map((k) => `"${k}"`).join(',')})`)
+  const { data, error } = await q.select('id')
+  if (error) throw new Error('stamping email_sent_at failed')
+  return (data ?? []).length
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; failed: number; skipped: number; total: number }> {
+  // email off for the whole environment (the flag, or no key outside production): stamp everything so the backlog never grows. A missing key IN production is not silence:
+  // sendEmail reports it as a failure, the rows stay unstamped and go out once the key is back.
+  if (process.env.EMAIL_NOTIFICATIONS_ENABLED !== 'true' || (!process.env.RESEND_API_KEY && process.env.NODE_ENV !== 'production')) {
+    const n = await stampUnsentExcept(sb, [])
+    return { sent: 0, failed: 0, skipped: n, total: n }
+  }
+  // kinds whose email channel is off (the default for these kinds): stamp ALL their unsent rows (not only the first batch), never send. The STRICT registry read throws when the
+  // settings cannot be read, so the rows stay for the next run instead of being taken for an administrator's opt-out.
+  const emailable = await emailableKindsForRows(
+    SEVEN_DAY_NOTICE_EVENTS.map((e) => `seven_day.${e}`),
+    (k) => getNotificationMetaStrict('personal', k),
+  )
+  let skipped = await stampUnsentExcept(sb, [...emailable])
+  let sent = 0
+  let failed = 0
+
   const { data, error } = await sb
     .from('notifications')
     .select('id, recipient_id, kind, payload')
@@ -52,33 +81,24 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
     .order('id', { ascending: true })
     .limit(EMAIL_BATCH)
   if (error) throw new Error('reading unsent seven-day notices failed')
-  const pending = (data ?? []) as Row[]
-  if (pending.length === 0) return { sent: 0, failed: 0, skipped: 0, total: 0 }
-
-  // email off for the whole environment: stamp everything so the backlog never grows
-  if (process.env.EMAIL_NOTIFICATIONS_ENABLED !== 'true' || !process.env.RESEND_API_KEY) {
-    await stamp(sb, pending.map((r) => r.id))
-    return { sent: 0, failed: 0, skipped: pending.length, total: pending.length }
-  }
-  // kinds whose email channel is off (the default for these kinds): stamp, never send
-  const emailable = await emailableKindsForRows(pending.map((r) => r.kind))
-  const suppressed = pending.filter((r) => !emailable.has(r.kind))
-  await stamp(sb, suppressed.map((r) => r.id))
-  const toSend = pending.filter((r) => emailable.has(r.kind))
-  let skipped = suppressed.length
-  let sent = 0
-  let failed = 0
+  const toSend = ((data ?? []) as Row[]).filter((r) => emailable.has(r.kind))
+  if (toSend.length === 0) return { sent, failed, skipped, total: skipped }
 
   const ids = [...new Set(toSend.map((r) => r.recipient_id))]
-  const emailById = new Map<string, string | null>()
-  if (ids.length > 0) {
-    const { data: people, error: pErr } = await sb.from('profiles').select('id, email').in('id', ids)
-    if (pErr) throw new Error('reading recipient addresses failed')
-    for (const p of (people ?? []) as { id: string; email: string | null }[]) emailById.set(p.id, p.email)
-  }
+  const personById = new Map<string, { email: string | null; status: string | null }>()
+  const { data: people, error: pErr } = await sb.from('profiles').select('id, email, status').in('id', ids)
+  if (pErr) throw new Error('reading recipient addresses failed')
+  for (const p of (people ?? []) as { id: string; email: string | null; status: string | null }[]) personById.set(p.id, { email: p.email, status: p.status })
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'
   for (const n of toSend) {
-    const to = emailById.get(n.recipient_id)
+    const person = personById.get(n.recipient_id)
+    // a notice that waited (an errored send, a long queue) must not reach a login that was deactivated meanwhile: stamp it, send nothing
+    if (person && person.status !== 'active') {
+      skipped++
+      await stamp(sb, [n.id])
+      continue
+    }
+    const to = person?.email
     if (!to) {
       skipped++
       await logEmailSend({ to: `(user ${n.recipient_id})`, source: 'personal', kind: n.kind, status: 'suppressed', reason: 'no_address' })
@@ -103,5 +123,5 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
     }
     if (outcome.stamp) await stamp(sb, [n.id])
   }
-  return { sent, failed, skipped, total: pending.length }
+  return { sent, failed, skipped, total: skipped + sent + failed }
 }

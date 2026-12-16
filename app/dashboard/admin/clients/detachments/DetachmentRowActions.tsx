@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState, useTransition } from 'react'
 import { useResetTimer } from '@/lib/hooks/use-reset-timer'
-import { MoreHorizontal, Copy, FileText, Trash2, CheckCircle2, Users, PanelRightOpen, ClipboardList } from 'lucide-react'
+import { MoreHorizontal, Copy, FileText, Trash2, CheckCircle2, Users, PanelRightOpen, ClipboardList, GitMerge } from 'lucide-react'
 import DetachmentCommandDrawer from './DetachmentCommandDrawer'
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
@@ -19,6 +19,7 @@ import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { deleteDetachment, updateDetachmentStatus } from './actions'
 import TerminationDateDialog from './TerminationDateDialog'
+import MergeDetachmentDialog from './MergeDetachmentDialog'
 import { showStatusChangedToast } from './status-undo-toast'
 import { useToday } from '@/lib/datetime/today-context'
 import { summarizeBlockers } from '@/lib/detachments/delete-guard'
@@ -67,10 +68,13 @@ interface Props {
   canRoster: boolean
   /** Deployment EDIT — gates the drawer's "File movement"; a viewer's "File request" opens locked to requests. */
   canFileMovement?: boolean
+  /** Super Admin only (owner decision 2026-12-15): shows "Merge into another store…" and the merge offer when a delete is refused.
+   *  The server action enforces it again; a Clients-edit section admin never gets it. */
+  canMerge?: boolean
 }
 
 
-export default function DetachmentRowActions({ detachment: d, clientName, dcName, dcContact, rosterClusterIds, canEdit, canRoster, canFileMovement = false }: Props) {
+export default function DetachmentRowActions({ detachment: d, clientName, dcName, dcContact, rosterClusterIds, canEdit, canRoster, canFileMovement = false, canMerge = false }: Props) {
   const safeRefresh = useSafeRefresh()
   const clusterSize = rosterClusterIds.length
   const rosterHref = clusterSize > 1
@@ -87,6 +91,7 @@ export default function DetachmentRowActions({ detachment: d, clientName, dcName
   // The delete dialog owns its transition; "Set to Terminated" runs through TerminationDateDialog's own busy state.
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [isDeleting, delTransition] = useTransition()
+  const [mergeOpen, setMergeOpen] = useState(false)
   const today = useToday()
   const [terminateOpen, setTerminateOpen] = useState(false)
   const [terminateBusy, setTerminateBusy] = useState(false)
@@ -174,6 +179,8 @@ export default function DetachmentRowActions({ detachment: d, clientName, dcName
                     // A termination needs a date: open the dialog (never a direct status write).
                     onClick: () => { setTerminateError(null); setTerminateOpen(true) },
                   },
+            // A duplicate store with records: a Super Admin can merge it into the one to keep instead.
+            cancel: canMerge ? { label: 'Merge into another store instead', onClick: () => setMergeOpen(true) } : undefined,
           })
           return
         }
@@ -287,6 +294,12 @@ export default function DetachmentRowActions({ detachment: d, clientName, dcName
               </DropdownMenuItem>
             </>
           )}
+          {canMerge && (
+            <DropdownMenuItem onClick={() => setMergeOpen(true)}>
+              <GitMerge className="w-3.5 h-3.5 mr-2" />
+              Merge into another store…
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -300,6 +313,9 @@ export default function DetachmentRowActions({ detachment: d, clientName, dcName
         pending={isDeleting}
         onConfirm={runDelete}
       />
+      {canMerge && mergeOpen && (
+        <MergeDetachmentDialog open={mergeOpen} onOpenChange={setMergeOpen} srcId={d.id} srcName={d.name} />
+      )}
       <DetachmentCommandDrawer
         open={drawerOpen}
         onOpenChange={setDrawerOpen}

@@ -75,8 +75,8 @@ function Tile({
   sparkCaption = '12 mo', sparkNote, sparkExportHref, sparkReconcile, className, valueClassName,
 }: TileProps) {
   const toneClass =
-    tone === 'good' ? 'text-emerald-600' : tone === 'bad' ? 'text-red-600'
-    : tone === 'amber' ? 'text-amber-600' : 'text-gray-900'
+    tone === 'good' ? 'text-success-fg' : tone === 'bad' ? 'text-danger-fg'
+    : tone === 'amber' ? 'text-warning-fg' : 'text-foreground'
   // Geometry is resolved HERE, not inside the sparkline, so the caption is
   // gated on "something will actually be drawn" rather than on the prop
   // being present. An all-null series (a detachment with no dated exits in
@@ -89,13 +89,13 @@ function Tile({
     : null
   const hasSpark = Boolean(sparkGeom && (sparkGeom.segments.length > 0 || sparkGeom.dots.length > 0))
   // Matches the sibling KPI-card pattern (components/admin/manhour/ManhourKpiStrip.tsx):
-  // border-gray-200, hover:border-indigo-400 + hover:shadow-sm on linked tiles,
+  // border-border, hover:border-ring + hover:shadow-sm on linked tiles,
   // focus-visible ring for keyboard nav, "View →" affordance so a linked tile
   // is visually distinct from the static ones.
   const inner = (
     <div className={cn(
-      'flex h-full flex-col gap-1 rounded-lg border border-gray-200 bg-white p-4',
-      href && 'transition hover:border-indigo-400 hover:shadow-sm',
+      'flex h-full flex-col gap-1 rounded-lg border border-border bg-card p-4',
+      href && 'transition hover:border-ring hover:shadow-sm',
       className,
     )}>
       {/* `text-xl` below `sm`. In the two-column phone grid a tile is ~173px
@@ -108,11 +108,11 @@ function Tile({
           flex row beside it: these labels wrap in a 1/6-width column, and a
           flex sibling would either centre the ⓘ against a two-line label or
           pin it to the first line's top edge. */}
-      <span className="text-sm font-medium text-gray-800">
+      <span className="text-sm font-medium text-foreground">
         {label}
         {hint && <MetricHint label={label} paragraphs={hint} />}
       </span>
-      {sublabel && <span className="text-xs text-gray-500">{sublabel}</span>}
+      {sublabel && <span className="text-xs text-muted-foreground">{sublabel}</span>}
       {/* The caption is passed IN rather than rendered beside the sparkline:
           it is part of the same tap target now, sharing its row with the
           "Expand" affordance. See InteractiveSparkline. */}
@@ -122,12 +122,12 @@ function Tile({
             caption={sparkCaption} note={sparkNote} exportHref={sparkExportHref} reconcile={sparkReconcile} />
         </div>
       )}
-      {href && <span className="mt-1 text-xs font-medium text-indigo-600">View →</span>}
+      {href && <span className="mt-1 text-xs font-medium text-link">View →</span>}
       {links && links.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
           {links.map(l => (
             <Link key={l.href} href={l.href}
-              className={cn('text-xs font-medium text-indigo-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded inline-flex items-center', TAP_LG)}>
+              className={cn('text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded inline-flex items-center', TAP_LG)}>
               {l.label} →
             </Link>
           ))}
@@ -137,7 +137,7 @@ function Tile({
   )
   return href
     ? (
-      <Link href={href} className={cn('block h-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500', TAP_LG)}>
+      <Link href={href} className={cn('block h-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', TAP_LG)}>
         {inner}
       </Link>
     )
@@ -367,7 +367,7 @@ export function ExperienceKpis({
           tone={netTone}
           className={cn(
             'col-span-2 border-l-4',
-            netTone === 'good' ? 'border-l-emerald-500' : netTone === 'bad' ? 'border-l-red-500' : 'border-l-gray-300',
+            netTone === 'good' ? 'border-l-success-solid' : netTone === 'bad' ? 'border-l-danger-fg' : 'border-l-border',
           )}
           // The hero tile spans both phone columns, so it can afford one step
           // more than its neighbours at every width.

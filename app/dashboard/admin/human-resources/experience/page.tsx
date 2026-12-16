@@ -35,6 +35,11 @@ import { ExperienceCharts } from './ExperienceCharts'
 import { ExperienceTables } from './ExperienceTables'
 import { MilestoneCard } from './MilestoneCard'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { ExperienceReadError, readFailed } from '@/lib/experience/read-error'
+import { missingPanelsNotice } from '@/lib/experience/panel-notice'
+import { PanelNotice } from './PanelNotice'
 
 export const metadata = { title: 'Experience' }
 
@@ -123,7 +128,11 @@ export default async function ExperiencePage({
   const { clientFilter: sparkClient, detFilter: sparkDet } = resolveUnitIds(params)
 
   const [data, snapRes, awardRowsRes, drainThresholds, cohortsRes, undatedPriorRes, outsideCountRes, stockSeriesRes] = await Promise.all([
-    loadExperienceData(admin),
+    // Only an experience read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    loadExperienceData(admin).catch((e: unknown) => {
+      if (e instanceof ExperienceReadError) return null
+      throw e
+    }),
     comparing
       ? (admin as any).rpc('get_experience_snapshot', { p_as_of: thenDate })
       : Promise.resolve(null),
@@ -143,6 +152,16 @@ export default async function ExperiencePage({
       p_client_id: sparkClient,
     }),
   ])
+
+  if (!data) {
+    // A short read must not look like real figures (0 years, no milestones, "Unknown" names).
+    return (
+      <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
+        <PageHeading title="Experience" />
+        <LoadFailedAlert what="the experience figures" />
+      </div>
+    )
+  }
 
   const win = experienceWindow(data.today, { from: params.from, to: params.to, preset: params.preset })
 
@@ -201,10 +220,9 @@ export default async function ExperiencePage({
   // EW-scope only: outside experience has no reliable as-of encoding date.
   let thenBands: import('@/lib/experience/types').BandCount[] | null = null
   if (comparing) {
-    const snapErr = snapRes?.error
     const snapRaw = snapRes?.data
-    if (snapErr) {
-      console.error('[experience] snapshot RPC failed', snapErr)
+    if (readFailed(snapRes)) {
+      console.error('[experience] snapshot RPC failed', snapRes?.error)
       thenBands = null // panel degrades to the plain distribution + a notice
     } else {
       let snap = (snapRaw ?? []) as SnapshotFact[]
@@ -236,8 +254,8 @@ export default async function ExperiencePage({
   // Row-1 stock sparklines. Degrades to null (tiles keep their headline
   // numbers, lose their sparklines) rather than failing the page — same
   // posture as the snapshot/cohort/award reads.
-  if (stockSeriesRes?.error) console.error('[experience] stock-series RPC failed', stockSeriesRes.error)
-  const stockSeriesRows = (stockSeriesRes?.error ? [] : (stockSeriesRes?.data ?? [])) as StockSeriesRow[]
+  if (readFailed(stockSeriesRes)) console.error('[experience] stock-series RPC failed', stockSeriesRes?.error)
+  const stockSeriesRows = (readFailed(stockSeriesRes) ? [] : (stockSeriesRes?.data ?? [])) as StockSeriesRow[]
   const stockSpark = stockSeriesRows.length > 0
     ? (() => {
         const s = stockSparklines(stockSeriesRows, sparkMonths)
@@ -311,12 +329,12 @@ export default async function ExperiencePage({
 
   // Honesty caption + retention chart + new-hire share (all live-derived; a
   // failed read degrades its own segment, never the page).
-  if (cohortsRes?.error) console.error('[experience] hire-cohorts RPC failed', cohortsRes.error)
+  if (readFailed(cohortsRes)) console.error('[experience] hire-cohorts RPC failed', cohortsRes?.error)
   const cohortRows = cohortChartRows(((cohortsRes?.data ?? []) as HireCohort[]), data.today, 12)
-  if (undatedPriorRes?.error) console.error('[experience] undated-prior counts failed', undatedPriorRes.error)
+  if (readFailed(undatedPriorRes)) console.error('[experience] undated-prior counts failed', undatedPriorRes?.error)
   const undatedPrior = (undatedPriorRes?.data?.[0] ?? null) as { stints: number; guards: number } | null
-  if (outsideCountRes?.error) console.error('[experience] outside count failed', outsideCountRes.error)
-  const outsideCount = outsideCountRes?.error ? null : outsideCountRes?.count ?? 0
+  if (readFailed(outsideCountRes)) console.error('[experience] outside count failed', outsideCountRes?.error)
+  const outsideCount = readFailed(outsideCountRes) ? null : outsideCountRes?.count ?? 0
   const hireShare = newHireShare(activeFacts, data.today)
 
   // Pending-count badge on the MilestoneCard's "Awards worklist" link: current-
@@ -329,8 +347,8 @@ export default async function ExperiencePage({
   // extra: no new query, just one more filter over `mile` already in memory.
   let pendingAwards = 0
   let overdueAwards = 0
-  if (awardRowsRes?.error) {
-    console.error('[experience] award-rows read failed', awardRowsRes.error)
+  if (readFailed(awardRowsRes)) {
+    console.error('[experience] award-rows read failed', awardRowsRes?.error)
   } else {
     const awardRows = (awardRowsRes?.data ?? []) as
       { employee_id: string; milestone_years: number; anniversary_date: string }[]
@@ -339,6 +357,16 @@ export default async function ExperiencePage({
     pendingAwards = pendingMile.length
     overdueAwards = pendingMile.filter(r => r.anniversaryDate < data.today).length
   }
+
+  // Which secondary reads came back with an error: named in one notice under the heading (each panel still degrades on its own).
+  const panelNotice = missingPanelsNotice({
+    snapshot: readFailed(snapRes),
+    awardRows: readFailed(awardRowsRes),
+    cohorts: readFailed(cohortsRes),
+    undatedPrior: readFailed(undatedPriorRes),
+    outsideCount: readFailed(outsideCountRes),
+    stockSeries: readFailed(stockSeriesRes),
+  }, comparing)
 
   const mileQs = new URLSearchParams()
   if (detFilter) mileQs.set('detachment', detFilter)
@@ -608,14 +636,17 @@ export default async function ExperiencePage({
 
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
-      <header className="space-y-1">
-        <h1 className="text-2xl font-bold">Experience</h1>
-        <p className="text-sm text-gray-500">
-          How much guard experience we hold, gain, and lose — {win.label},{' '}
-          {scope === 'all' ? 'including outside experience' : 'within Eagle Watch'}
-          {clientFilter ? ` — ${clientName(clientFilter) ?? 'client'}` : detFilter ? ` — ${data.detNames.get(detFilter) ?? 'detachment'}` : ''}.
-        </p>
-      </header>
+      <div className="space-y-3">
+        <PageHeading
+          title="Experience"
+          caption={<>
+            How much guard experience we hold, gain, and lose — {win.label},{' '}
+            {scope === 'all' ? 'including outside experience' : 'within Eagle Watch'}
+            {clientFilter ? ` — ${clientName(clientFilter) ?? 'client'}` : detFilter ? ` — ${data.detNames.get(detFilter) ?? 'detachment'}` : ''}.
+          </>}
+        />
+        {panelNotice && <PanelNotice text={panelNotice} />}
+      </div>
 
       <ExperienceFilterBar
         detachmentOptions={data.detachmentOptions}
@@ -639,13 +670,13 @@ export default async function ExperiencePage({
         trendExportHref={trendExportHref}
       />
       <div className="space-y-0.5">
-        <p className="text-xs text-gray-400">
+        <p className="text-xs text-muted-foreground">
           {scope === 'all' ? 'Eagle Watch + encoded outside experience' : 'Eagle Watch service only'}
           {undatedPrior && undatedPrior.stints > 0 && (
             <>
               {' · '}
               {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
-              <Link href="/dashboard/admin/human-resources/experience/backfill" className="text-blue-600 hover:underline">
+              <Link href="/dashboard/admin/human-resources/experience/backfill" className="text-link hover:underline">
                 {undatedPrior.stints.toLocaleString('en-US')} earlier {undatedPrior.stints === 1 ? 'stint' : 'stints'} on{' '}
                 {undatedPrior.guards.toLocaleString('en-US')} reapplied {undatedPrior.guards === 1 ? 'guard' : 'guards'} not yet dated
               </Link>
@@ -657,7 +688,7 @@ export default async function ExperiencePage({
               : ` · ${outsideCount.toLocaleString('en-US')} outside-experience records encoded`
           )}
         </p>
-        <p className="text-xs text-gray-400">
+        <p className="text-xs text-muted-foreground">
           Drain alert thresholds: warn {drainThresholds.thresholds.warn} / danger {drainThresholds.thresholds.danger} net-yrs per 30 days
           {drainThresholds.source === 'manual'
             ? ' · manual override'
@@ -666,7 +697,7 @@ export default async function ExperiencePage({
               : ' · default calibration (auto-recalibrates monthly once ≥6 organic months exist)'}
           {' · '}
           {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
-          <Link href="/dashboard/admin/human-resources/experience/drain-calibration" className="text-blue-600 hover:underline">
+          <Link href="/dashboard/admin/human-resources/experience/drain-calibration" className="text-link hover:underline">
             View / adjust
           </Link>
         </p>

@@ -30,7 +30,7 @@ function mutate(sql, re, to, what) {
 
 const CLEAR_FN = cut(MIG, /CREATE OR REPLACE FUNCTION public\.gm_clear_untrusted_movement\(p_id uuid, p_note text, p_expected_updated_at timestamptz\)[\s\S]*?\n\$fn\$;/, 'gm_clear_untrusted_movement')
 const GRANT = 'GRANT EXECUTE ON FUNCTION public.gm_clear_untrusted_movement(uuid, text, timestamptz) TO authenticated;'
-cut(MIG, new RegExp(GRANT.replace(/[()]/g, '\\$&')), 'the grant')
+cut(MIG, new RegExp(GRANT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'the grant')
 const PAYLOAD = `${CLEAR_FN}\n${GRANT}`
 // control = the same function with the row lock removed: a plain read of the version
 const NO_LOCK = `${mutate(CLEAR_FN, /WHERE r\.id = p_id FOR UPDATE;/, 'WHERE r.id = p_id;', 'clear without FOR UPDATE')}\n${GRANT}`

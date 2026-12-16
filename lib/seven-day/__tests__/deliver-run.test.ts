@@ -17,7 +17,7 @@ vi.mock('@/lib/notifications/templates', () => ({ buildSevenDayNoticeEmail: (n: 
 import { deliverSevenDayNotices, sweepSevenDayEmails } from '../deliver-run'
 
 type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown> }
-type Person = { email: string | null; status: string }
+type Person = { email: string | null; status: string; roles?: string[]; admin_classifications?: string[]; manager_classifications?: string[] }
 const U1 = '11111111-1111-4111-8111-111111111111'
 const U2 = '22222222-2222-4222-8222-222222222222'
 
@@ -170,6 +170,21 @@ describe('sweepSevenDayEmails: access is rechecked before each send', () => {
     expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1 })
     expect(sendEmail).toHaveBeenCalledTimes(1)
     expect(stamped.has('a1')).toBe(true)
+  })
+
+  // failure caught: a discipline flag (guard name, month) emailed to a login whose discipline classification was removed after the notice was queued
+  it('sends a repeat flag only while the recipient is still in the discipline audience', async () => {
+    const repeat: Row[] = [{ id: 'r1', recipient_id: U1, kind: 'seven_day.repeat', payload: { event_id: 9 } }, { id: 'r2', recipient_id: U2, kind: 'seven_day.repeat', payload: { event_id: 9 } }]
+    registry.emailKinds = new Set(['seven_day.repeat'])
+    const still = { [U1]: { email: 'a@pgtap.invalid', status: 'active', roles: ['admin'], admin_classifications: ['discipline'] }, [U2]: { email: 'b@pgtap.invalid', status: 'active', roles: ['admin'], manager_classifications: ['discipline'] } }
+    const allowed = fakeSb(repeat, still)
+    expect(await sweepSevenDayEmails(allowed.sb)).toMatchObject({ sent: 2, skipped: 0 })
+    sendEmail.mockClear()
+    // U1 lost the classification, U2 is a discipline manager who is no longer an admin-tier login
+    const revoked = fakeSb(repeat, { [U1]: { ...still[U1], admin_classifications: ['deployment'] }, [U2]: { ...still[U2], roles: ['sa'] } })
+    expect(await sweepSevenDayEmails(revoked.sb)).toMatchObject({ sent: 0, skipped: 2 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect([...revoked.stamped].sort()).toEqual(['r1', 'r2'])
   })
 
   // failure caught: an access check that errors being taken for "revoked" (the notice is lost) or for "allowed" (a possible leak)

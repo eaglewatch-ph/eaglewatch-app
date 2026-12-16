@@ -13,7 +13,7 @@
 import { cache } from 'react'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { phtDateOf } from '@/lib/datetime/pht'
-import { computeDoc201Freshness } from '@/lib/doc201/freshness'
+import { computeDoc201Freshness, unrecordedColumns } from '@/lib/doc201/freshness'
 import { countUnfinishedImports, dataBehindLine } from '@/lib/doc201/freshness-labels'
 import { isExplicitExpiredHistoryYear, parseExpiredHistoryYear } from '@/lib/doc201/expired-history'
 import type { Doc201RenewalSource } from '@/lib/doc201/renewal-events'
@@ -67,6 +67,7 @@ export function toFreshnessBatches(
     importDate: phtDateOf(b.importedAt),
     fileDate: b.fileDate,
     absentColumns: b.stats?.absentOptionalColumns ?? null,
+    unrecordedColumns: unrecordedColumns(b.stats),
   }))
 }
 

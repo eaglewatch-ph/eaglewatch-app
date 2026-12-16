@@ -882,6 +882,8 @@ async function commitClaimedBatch(
     // ?? zeroPerTypeStats(): same reason as the licence counters above — a
     // commit_plan staged by the previous deploy has no per-type map, and
     // replaying it must not write `undefined` into the stats jsonb.
+    // Kept as staged: a plan staged before the ninth document keeps its seven-key map, which is how the freshness readers tell that batch
+    // could not record the training certificate (lib/doc201/freshness.ts unrecordedColumns). The done screen fills the missing key itself.
     perType: plan.diffStats.perType ?? zeroPerTypeStats(),
     // Read back off the staged payload rather than re-parsing: the file is long
     // gone by commit time. `?? []` covers a preview staged by a deploy that

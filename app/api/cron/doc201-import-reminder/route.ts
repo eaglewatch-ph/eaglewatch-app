@@ -40,7 +40,7 @@ import {
   decideDoc201ColumnStaleness,
   formatColumnStalenessCursor,
 } from '@/lib/doc201/import-reminder'
-import { computeDoc201Freshness } from '@/lib/doc201/freshness'
+import { computeDoc201Freshness, unrecordedColumns } from '@/lib/doc201/freshness'
 import { staleColumnsAlert } from '@/lib/doc201/freshness-labels'
 import { decideDoc201RenewalAging, RENEWAL_AGING_THRESHOLD_DAYS } from '@/lib/doc201/renewal'
 import { DOC201_IMPORT_STALE_DAYS } from '@/lib/doc201/expiry'
@@ -196,6 +196,7 @@ export const GET = withCronHealth(doc201ImportReminder, async (sb) => {
       importDate: phtDateOf(b.imported_at as string),
       fileDate: (b.file_date as string | null) ?? null,
       absentColumns: (b.stats?.absentOptionalColumns as string[] | undefined) ?? null,
+      unrecordedColumns: unrecordedColumns(b.stats),
     })),
   )
 

@@ -6,7 +6,7 @@
 // terminal after their records were written.
 
 import { DOC201_DOC_KEYS, DOC201_LESC_KEY, type Doc201DocKey, type Doc201GridKey } from './expiry'
-import { computeDoc201Freshness, type Doc201Freshness } from './freshness'
+import { computeDoc201Freshness, unrecordedColumns, type Doc201Freshness } from './freshness'
 import { phtDateOf, addDaysPHT, phtDayBoundsUtc } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import type { Doc201Record, Doc201RenewedEvent } from './portal-rows'
@@ -261,6 +261,7 @@ export async function getDoc201Freshness(supabase: any, limit = 12): Promise<Doc
       importDate: phtDateOf(b.imported_at as string),
       fileDate: (b.file_date as string | null) ?? null,
       absentColumns: (b.stats?.absentOptionalColumns as string[] | undefined) ?? null,
+      unrecordedColumns: unrecordedColumns(b.stats),
     })),
   )
 }

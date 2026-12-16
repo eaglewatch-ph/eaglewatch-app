@@ -69,6 +69,16 @@ export interface FreshnessBatch {
    *  batch predates the field being recorded (committed before 2026-08-13) —
    *  treated as "carried everything", which is what those exports did. */
   absentColumns?: readonly string[] | null
+  /** Optional columns this batch had no way to record (see unrecordedColumns). Neither a carrier nor a drop for those keys. */
+  unrecordedColumns?: readonly string[] | null
+}
+
+/** The optional columns a committed batch could not have recorded. A batch committed before the training certificate existed could never list
+ *  it in absentOptionalColumns, so reading it as "carried everything" would date Training from a file that never had the column. Such a batch's
+ *  stats.perType (staged by that release) has no training_sbr entry; a batch with no perType at all predates the map and keeps the old reading. */
+export function unrecordedColumns(stats: { perType?: Record<string, unknown> | null } | null | undefined): string[] {
+  const perType = stats?.perType
+  return perType && !('training_sbr' in perType) ? ['training_sbr'] : []
 }
 
 export interface DocTypeFreshness {
@@ -126,6 +136,7 @@ export function computeDoc201Freshness(batches: readonly FreshnessBatch[]): Doc2
     let droppedFrom = 0
     let carrier: FreshnessBatch | null = null
     for (const b of batches) {
+      if (b.unrecordedColumns?.includes(key)) continue // could not record it: not a carrier and not a drop
       // A required column is present in every parseable file, so only the
       // optional keys can ever be listed as absent — but keying off the
       // recorded list (rather than DOC201_OPTIONAL_GRID_KEYS) means a future

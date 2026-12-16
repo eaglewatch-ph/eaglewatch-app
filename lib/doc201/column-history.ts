@@ -40,6 +40,8 @@ export interface ColumnHistoryBatch {
   /** Optional columns this file did NOT carry. `null`/`undefined` means the
    *  batch predates column-presence recording — NOT counted either way. */
   absentColumns?: readonly string[] | null
+  /** Optional columns this batch had no way to record (freshness.ts unrecordedColumns): left out of that column's counts. */
+  unrecordedColumns?: readonly string[] | null
 }
 
 /** One import's verdict for one column. Only ever built from batches that
@@ -106,7 +108,8 @@ export function computeColumnDropHistory(
 
   const columns: ColumnDropHistory[] = []
   for (const key of keys) {
-    const marks: ColumnDropMark[] = recorded.map((b) => ({
+    const recordedForKey = recorded.filter((b) => !b.unrecordedColumns?.includes(key))
+    const marks: ColumnDropMark[] = recordedForKey.map((b) => ({
       importDate: b.importDate,
       fileDate: b.fileDate,
       dropped: b.absentColumns!.includes(key),
@@ -130,7 +133,7 @@ export function computeColumnDropHistory(
       key,
       label: DOC201_GRID_SHORT_LABELS[key],
       dropped,
-      considered: recorded.length,
+      considered: recordedForKey.length,
       currentRun,
       longestRun,
       marks,

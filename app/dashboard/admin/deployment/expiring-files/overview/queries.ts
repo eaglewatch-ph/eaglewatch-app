@@ -59,6 +59,8 @@ export interface CommittedBatchLite {
      *  freshness line (lib/doc201/freshness.ts). Absent on batches committed
      *  before 2026-08-13, which reads as "carried everything". */
     absentOptionalColumns?: string[]
+    /** The per-type counts the batch was staged with; its keys say which documents it could record (freshness.ts unrecordedColumns). */
+    perType?: Record<string, unknown>
     /** The batch's recorded snapshot (parsed rows; created / updated from the
      *  commit plan). Optional — see lastImportCountsLine. */
     rowsRead?: number

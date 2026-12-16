@@ -232,3 +232,34 @@ describe('computeDoc201Freshness - headline basis', () => {
     expect(pick(f, 'medical_cert').dataAsOf).toBeNull()
   })
 })
+
+describe('computeDoc201Freshness — batches that could not record a column', () => {
+  // Failure caught: a batch imported before the training certificate existed could never list it as absent, so it counted as a carrier: the
+  // Overview chip showed that old import date for Training instead of "never", and the staleness alarm aged a date the column never had.
+  const OLD = { fileDate: null, absentColumns: [], unrecordedColumns: ['training_sbr'] }
+  it('an old batch is not a carrier of the column it could not record', () => {
+    const f = computeDoc201Freshness([{ importDate: '2026-12-01', ...OLD }])
+    expect(pick(f, 'training_sbr').asOf).toBeNull()
+    expect(pick(f, 'training_sbr').dataAsOf).toBeNull()
+    expect(pick(f, 'neuro_psych').asOf).toBe('2026-12-01')
+  })
+
+  it('a newer batch that dropped the column does not fall back to the old batch\'s date', () => {
+    const f = computeDoc201Freshness([
+      { importDate: '2026-12-15', fileDate: null, absentColumns: ['training_sbr'] },
+      { importDate: '2026-12-01', ...OLD },
+    ])
+    expect(pick(f, 'training_sbr').asOf).toBeNull()
+    expect(neverCarriedColumns(f).map((t) => t.key)).toEqual(['training_sbr'])
+    expect(staleColumns(f, '2027-03-01', 14)).toEqual([])
+  })
+
+  it('a batch that read the column is still the carrier, ahead of an old one', () => {
+    const f = computeDoc201Freshness([
+      { importDate: '2026-12-15', fileDate: null, absentColumns: [], unrecordedColumns: [] },
+      { importDate: '2026-12-01', ...OLD },
+    ])
+    expect(pick(f, 'training_sbr').asOf).toBe('2026-12-15')
+    expect(pick(f, 'training_sbr').lagging).toBe(false)
+  })
+})

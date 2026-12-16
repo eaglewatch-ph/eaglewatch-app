@@ -446,6 +446,13 @@ describe('a preview staged before the training certificate is committed after it
     expect(unrecordedColumns(stats)).toEqual(['training_sbr'])
   })
 
+  // Failure caught: a header-only legacy preview has no rows to show the missing key, kept the full perType and counted as a Training carrier.
+  it('allow: a payload with zero rows cannot carry a certificate date either', async () => {
+    const { chains } = world({ batch: { ...stuckBatch(null), parsed_payload: { rows: [], fileDate: '2026-10-27' } }, employees: emp })
+    expect(await commitDoc201Import({ importId: 'b1' })).toMatchObject({ ok: true })
+    expect(unrecordedColumns(flipStats(chains))).toEqual(['training_sbr'])
+  })
+
   it('deny: a payload that carries the key (even all-null) keeps the full perType', async () => {
     const row = { ...oldRow(), expiries: Object.fromEntries(DOC201_DOC_KEYS.map((k) => [k, null])) }
     const { chains } = world({ batch: { ...stuckBatch(null), parsed_payload: { rows: [row], fileDate: '2026-10-27' } }, employees: emp })

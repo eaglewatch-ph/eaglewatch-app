@@ -271,7 +271,8 @@ interface MatchPhase {
 }
 
 function withoutUnreadTraining(perType: Doc201PerTypeStats, rows: Doc201ParsedRow[]): Doc201PerTypeStats {
-  if (rows.length === 0 || rows.some((r) => 'training_sbr' in r.expiries)) return perType
+  // Zero rows too: an empty file can carry no certificate date.
+  if (rows.some((r) => 'training_sbr' in r.expiries)) return perType
   const { training_sbr: _unread, ...rest } = perType
   return rest as Doc201PerTypeStats // the done screen fills the missing key itself, as for a seven-key plan
 }

@@ -22,7 +22,8 @@ const U1 = '11111111-1111-4111-8111-111111111111'
 const U2 = '22222222-2222-4222-8222-222222222222'
 
 // a notifications table that remembers which rows are stamped: the bulk stamp (like + is + not-in) and the stamp by id both mark rows, the batch read returns the unsent ones
-function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string, args: Record<string, unknown>) => unknown = () => true) {
+// `fresh` is what a single-row profile read returns at send time (default: the same people); 'error' makes that read error
+function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string, args: Record<string, unknown>) => unknown = () => true, fresh: Record<string, Person> | 'error' = people) {
   const stamped = new Set<string>()
   const unsent = () => rows.filter((r) => !stamped.has(r.id))
   const notifications = {
@@ -43,7 +44,12 @@ function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string
       return c
     },
   }
-  const profiles = { select: () => ({ in: () => Promise.resolve({ data: Object.entries(people).map(([id, p]) => ({ id, ...p })), error: null }) }) }
+  const profiles = {
+    select: () => ({
+      in: () => Promise.resolve({ data: Object.entries(people).map(([id, p]) => ({ id, ...p })), error: null }),
+      eq: (_c: string, id: string) => ({ maybeSingle: () => Promise.resolve(fresh === 'error' ? { data: null, error: new Error('read errored') } : { data: fresh[id] ?? null, error: null }) }),
+    }),
+  }
   const sb = { from: (t: string) => (t === 'notifications' ? notifications : profiles), rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => { const v = access(fn, args); return v instanceof Error ? { data: null, error: v } : { data: v, error: null } }) }
   return { sb, stamped }
 }
@@ -172,19 +178,29 @@ describe('sweepSevenDayEmails: access is rechecked before each send', () => {
     expect(stamped.has('a1')).toBe(true)
   })
 
-  // failure caught: a discipline flag (guard name, month) emailed to a login whose discipline classification was removed after the notice was queued
-  it('sends a repeat flag only while the recipient is still in the discipline audience', async () => {
+  // failure caught: a discipline flag (guard name, month) emailed to a login whose discipline classification was removed after the notice was queued, or while an earlier send of the
+  // same run was in flight (the batch profile read is older than the send, so the classification is read again right before it)
+  it('sends a repeat flag only while the recipient is still in the discipline audience, read fresh before the send', async () => {
     const repeat: Row[] = [{ id: 'r1', recipient_id: U1, kind: 'seven_day.repeat', payload: { event_id: 9 } }, { id: 'r2', recipient_id: U2, kind: 'seven_day.repeat', payload: { event_id: 9 } }]
     registry.emailKinds = new Set(['seven_day.repeat'])
     const still = { [U1]: { email: 'a@pgtap.invalid', status: 'active', roles: ['admin'], admin_classifications: ['discipline'] }, [U2]: { email: 'b@pgtap.invalid', status: 'active', roles: ['admin'], manager_classifications: ['discipline'] } }
     const allowed = fakeSb(repeat, still)
     expect(await sweepSevenDayEmails(allowed.sb)).toMatchObject({ sent: 2, skipped: 0 })
     sendEmail.mockClear()
-    // U1 lost the classification, U2 is a discipline manager who is no longer an admin-tier login
-    const revoked = fakeSb(repeat, { [U1]: { ...still[U1], admin_classifications: ['deployment'] }, [U2]: { ...still[U2], roles: ['sa'] } })
+    // the batch read still shows both as discipline; by the send U1 lost the classification and U2 (a discipline manager) is no longer admin-tier
+    const revoked = fakeSb(repeat, still, undefined, { [U1]: { ...still[U1], admin_classifications: ['deployment'] }, [U2]: { ...still[U2], roles: ['sa'] } })
     expect(await sweepSevenDayEmails(revoked.sb)).toMatchObject({ sent: 0, skipped: 2 })
     expect(sendEmail).not.toHaveBeenCalled()
     expect([...revoked.stamped].sort()).toEqual(['r1', 'r2'])
+  })
+
+  // failure caught: a fresh profile read that errors being taken for "revoked" (the flag is lost) or "allowed" (a possible leak)
+  it('keeps a repeat flag unsent and unstamped when the fresh profile read errors', async () => {
+    registry.emailKinds = new Set(['seven_day.repeat'])
+    const { sb, stamped } = fakeSb([{ id: 'r1', recipient_id: U1, kind: 'seven_day.repeat', payload: { event_id: 9 } }], both, undefined, 'error')
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, failed: 1 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(stamped.size).toBe(0)
   })
 
   // failure caught: an access check that errors being taken for "revoked" (the notice is lost) or for "allowed" (a possible leak)

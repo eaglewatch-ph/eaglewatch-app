@@ -15,7 +15,7 @@ const DELIVER_LIMIT = 200
 const EMAIL_BATCH = 50
 
 type DeliverResult = { busy?: boolean; events?: number; notices?: number; skipped_backlog?: number; skipped_disabled?: number; gave_up?: number; gave_up_events?: number[]; errors?: string[] }
-type Person = { email: string | null; status: string | null; roles: string[] | null; admin_classifications: string[] | null; manager_classifications: string[] | null }
+type Person = { email: string | null; status: string | null }
 type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown> | null }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -58,14 +58,14 @@ async function stampUnsentExcept(sb: any, keep: string[]): Promise<number> {
 }
 
 // Which database access rule built a notice's audience (seven_day_deliver_group): the same rule is asked again before every send, first try or retry, because a notice queued while
-// an email send kept erroring must not reach a login whose access was revoked meanwhile. `repeat` has no per-site rule: its audience is the discipline classification, rechecked from the recipient's profile row.
+// an email send kept erroring must not reach a login whose access was revoked meanwhile. `repeat` has no per-site rule: its audience is the discipline classification, read fresh from the recipient's profile row right before the send (the batch read is older than every send before it).
 const SITE_SA_KINDS = new Set(['seven_day.created', 'seven_day.restored', 'seven_day.site_changed', 'seven_day.overdue'])
 const APPROVER_KINDS = new Set(['seven_day.submitted', 'seven_day.resubmitted', 'seven_day.advance_submitted', 'seven_day.advance_resubmitted', 'seven_day.advance_applied'])
 const READER_KINDS = new Set(['seven_day.approved', 'seven_day.returned', 'seven_day.rejected', 'seven_day.reopened', 'seven_day.voided'])
 
 /** true = still entitled (or no rule applies), false = access is gone (settle the row, send nothing); throws when the check itself cannot be answered (the row stays for a retry). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function stillEntitled(sb: any, n: Row, person: Person | undefined): Promise<boolean> {
+async function stillEntitled(sb: any, n: Row): Promise<boolean> {
   const p = n.payload ?? {}
   // a payload without a site is sent to the database as null, which every helper answers with "no access"
   const det = typeof p.detachment_id === 'string' ? p.detachment_id : null
@@ -78,7 +78,10 @@ async function stillEntitled(sb: any, n: Row, person: Person | undefined): Promi
     res = await sb.rpc('seven_day_user_can_read', { p_user: n.recipient_id, p_detachment_id: det, p_work_date: typeof p.first_work_date === 'string' ? p.first_work_date : null })
   } else if (n.kind === 'seven_day.repeat') {
     // the discipline audience of seven_day_deliver_group: the `discipline` admin classification, or the `discipline` manager classification AND an admin-tier role (isAdminRole = has_admin_tier_role)
-    return !!person && ((person.admin_classifications ?? []).includes('discipline') || ((person.manager_classifications ?? []).includes('discipline') && isAdminRole(person.roles)))
+    const { data: prof, error: profErr } = await sb.from('profiles').select('status, roles, admin_classifications, manager_classifications').eq('id', n.recipient_id).maybeSingle()
+    if (profErr) throw new Error('checking recipient access errored')
+    const q = prof as { status: string | null; roles: string[] | null; admin_classifications: string[] | null; manager_classifications: string[] | null } | null
+    return !!q && q.status === 'active' && ((q.admin_classifications ?? []).includes('discipline') || ((q.manager_classifications ?? []).includes('discipline') && isAdminRole(q.roles)))
   } else {
     return true
   }
@@ -118,7 +121,7 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
 
   const ids = [...new Set(toSend.map((r) => r.recipient_id))]
   const personById = new Map<string, Person>()
-  const { data: people, error: pErr } = await sb.from('profiles').select('id, email, status, roles, admin_classifications, manager_classifications').in('id', ids)
+  const { data: people, error: pErr } = await sb.from('profiles').select('id, email, status').in('id', ids)
   if (pErr) throw new Error('reading recipient addresses failed')
   for (const p of (people ?? []) as (Person & { id: string })[]) personById.set(p.id, p)
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'
@@ -133,7 +136,7 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
     // the access the notice was built for may be gone since (a role, a section right or the site scope revoked): settle the row without sending the guard and site details
     let entitled: boolean
     try {
-      entitled = await stillEntitled(sb, n, person)
+      entitled = await stillEntitled(sb, n)
     } catch {
       failed++
       console.error('[cron/seven-day-deliver] recipient access check errored', { notificationId: n.id })

@@ -13,6 +13,11 @@ describe('buildTrail', () => {
     expect(buildTrail({ pathname: '/dashboard/admin/health/tenure', homePath: ADMIN_HOME })?.at(-1)).toEqual({ label: 'Tenure' })
   })
 
+  it('labels the 7th-Day Duty report "7th-Day Duty", matching its tab bars and title, not "Seven Day Duty"', () => {
+    expect(buildTrail({ pathname: '/dashboard/reports/securityassistant/mcdonalds/seven-day-duty', homePath: ADMIN_HOME })?.at(-1)).toEqual({ label: '7th-Day Duty' })
+    expect(buildTrail({ pathname: '/dashboard/reports/securityassistant/planet-sports/seven-day-duty', homePath: ADMIN_HOME })?.at(-1)).toEqual({ label: '7th-Day Duty' })
+  })
+
   it('renders nothing on the home page, /dashboard, print views and non-dashboard paths', () => {
     expect(buildTrail({ pathname: ADMIN_HOME, homePath: ADMIN_HOME })).toBeNull()
     expect(buildTrail({ pathname: `${ADMIN_HOME}/`, homePath: ADMIN_HOME })).toBeNull()

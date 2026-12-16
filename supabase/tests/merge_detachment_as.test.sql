@@ -115,10 +115,13 @@ select is((select prior_detachment_id::text || '/' || applied_detachment_id::tex
 
 -- catches (deny, NULL counterpart): a ledger row or status change naming the old store with NO other store (a late 'resigned' write) escaping the
 -- after-check because `not (NULL and ...)` is NULL and EXISTS skips it. The late rows are written by AFTER DELETE triggers, one per table.
+set local session_replication_role = replica;
+insert into public.employees (id, employee_type, full_name, guard_code, detachment_id) values (pg_temp.u(202), 'guard', 'pgTAP as-merge guard 2', 'PGT-MGA-202', pg_temp.u(16));
+set local session_replication_role = origin;
 create function pg_temp.late_status_change() returns trigger language plpgsql as $$
 begin
   insert into public.licence_status_changes (employee_id, change_id, prior_status, prior_detachment_id, new_status, new_detachment_id, writer, source_kind, changed_txid, changed_on)
-    values (pg_temp.u(201), 777902, 'on_duty', old.id, 'resigned', null, 'system', 'unnoted', 1, current_date);
+    values (pg_temp.u(202), 777902, 'on_duty', old.id, 'resigned', null, 'system', 'unnoted', 1, current_date);
   return old;
 end $$;
 create function pg_temp.late_ledger_row() returns trigger language plpgsql as $$
@@ -143,18 +146,18 @@ drop trigger pgtap_late_ledger_row on public.detachments;
 -- kept store. merge_detachment supersedes that row and (on purpose) leaves its old store id; the wrapper must recognise it by its recorded before-image.
 set local session_replication_role = replica;
 insert into public.doc201_licence_notice_outbox (stage, recipient_role, recipient_user_id, detachment_id, channel, batch_key, batch_day, state)
-  values ('expired', 'supervisor', pg_temp.u(2), pg_temp.u(22), 'in_app', 'pgtap-batch-' || pg_temp.u(9501), '2026-12-01', 'pending');
+  values ('expired', 'supervisor', pg_temp.u(2), pg_temp.u(22), 'in_app', format('manual:%s', pg_temp.u(9501)), '2026-12-01', 'pending');
 set local session_replication_role = origin;
 set local role service_role;
 select lives_ok(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(22), pg_temp.u(23), pg_temp.u(1), 'pgTAP as-merge site 22'), 'allow: a merge that supersedes a pending supervisor notice goes through');
 reset role;
-select is((select state || '/' || suppressed_reason || '/' || (detachment_id = pg_temp.u(22))::text from public.doc201_licence_notice_outbox where batch_key = 'pgtap-batch-' || pg_temp.u(9501)), 'suppressed/superseded/true', 'the superseded notice ends suppressed and keeps the old store id (recorded, so not a late arrival)');
+select is((select state || '/' || suppressed_reason || '/' || (detachment_id = pg_temp.u(22))::text from public.doc201_licence_notice_outbox where batch_key = format('manual:%s', pg_temp.u(9501))), 'suppressed/superseded/true', 'the superseded notice ends suppressed and keeps the old store id (recorded, so not a late arrival)');
 
 -- catches (deny): a supervisor notice naming the old store that merge_detachment neither recorded nor left as a terminal twin (written while the merge ran)
 create function pg_temp.late_outbox_row() returns trigger language plpgsql as $$
 begin
   insert into public.doc201_licence_notice_outbox (stage, recipient_role, recipient_user_id, detachment_id, channel, batch_key, batch_day, state)
-    values ('expired', 'supervisor', pg_temp.u(2), old.id, 'in_app', 'pgtap-batch-' || pg_temp.u(9502), '2026-12-01', 'pending');
+    values ('expired', 'supervisor', pg_temp.u(2), old.id, 'in_app', format('manual:%s', pg_temp.u(9502)), '2026-12-01', 'pending');
   return old;
 end $$;
 create trigger pgtap_late_outbox_row after delete on public.detachments for each row when (old.id = '29250000-0000-4000-8000-000000000024') execute function pg_temp.late_outbox_row();

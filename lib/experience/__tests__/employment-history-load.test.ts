@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // saw "no prior service" instead of being told the history could not load.
 
 type Table = { many?: unknown[]; one?: unknown }
-const h = vi.hoisted(() => ({ tables: {} as Record<string, { many?: unknown[]; one?: unknown }>, errors: [] as string[] }))
+const h = vi.hoisted(() => ({ tables: {} as Record<string, { many?: unknown[]; one?: unknown }>, errors: [] as string[], siblingError: false }))
 
 function fakeClient() {
   return {
@@ -14,7 +14,8 @@ function fakeClient() {
         get: (_t, prop) => {
           if (prop === 'then') {
             return (res: (v: unknown) => unknown) => {
-              if (h.errors.includes(table)) return Promise.resolve({ data: null, error: { code: 'XX000', message: 'db text' } }).then(res)
+              // The sibling lookup is the one employees read that is not a maybeSingle.
+              if (h.errors.includes(table) || (table === 'employees' && !single && h.siblingError)) return Promise.resolve({ data: null, error: { code: 'XX000', message: 'db text' } }).then(res)
               const t: Table = h.tables[table] ?? {}
               return Promise.resolve({ data: single ? (t.one ?? null) : (t.many ?? []), error: null }).then(res)
             }
@@ -35,6 +36,7 @@ import { EmploymentHistoryReadError } from '../employment-history-read-error'
 
 beforeEach(() => {
   h.errors = []
+  h.siblingError = false
   h.tables = {
     employees: { one: { person_group_id: 'pg-1' }, many: [{ id: 'emp-1' }] },
     employee_employment_episodes: {
@@ -56,6 +58,11 @@ describe('loadEmploymentHistory read errors', () => {
 
   it('a read error on the person-group read rejects with EmploymentHistoryReadError', async () => {
     h.errors = ['employees']
+    await expect(loadEmploymentHistory(fakeClient(), 'emp-1')).rejects.toBeInstanceOf(EmploymentHistoryReadError)
+  })
+
+  it('a read error on the sibling employees read rejects with EmploymentHistoryReadError', async () => {
+    h.siblingError = true
     await expect(loadEmploymentHistory(fakeClient(), 'emp-1')).rejects.toBeInstanceOf(EmploymentHistoryReadError)
   })
 

@@ -55,9 +55,7 @@ export default async function YearsOfServiceCard({ ctx }: { ctx: RoleHomeContext
         </p>
       )}
       {history === null && (
-        <p className="mt-2 text-xs text-muted-foreground" title="Could not load earlier employment">
-          Earlier employment: —
-        </p>
+        <p className="mt-2 text-xs text-muted-foreground">Earlier employment could not load</p>
       )}
       {history?.hasPrior && (
         <p className="mt-2 text-xs text-gray-500">

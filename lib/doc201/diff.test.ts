@@ -454,7 +454,7 @@ describe('diffDoc201 — a preview staged before the ninth document', () => {
     const out = diffDoc201(base({ matched: [legacy('e1'), legacy('e2')], currentByKey: held }))
     expect(out.recordWrites).toEqual([])
     expect(out.stats.wentBlank).toBe(0)
-    expect(out.stats.perType.training_sbr).toEqual({ created: 0, updated: 0, expiredIncoming: 0 })
+    expect(out.stats.perType!.training_sbr).toEqual({ created: 0, updated: 0, expiredIncoming: 0 })
   })
 })
 

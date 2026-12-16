@@ -45,7 +45,7 @@ export function buildMissingColumnsMessage(missingIdentity: string[], missingDoc
 
 /** Parse a 201-list .xls/.xlsx buffer into typed rows. Header-name based
  *  (never positional): identity headers matched by exact normalized name, the
- *  date columns by keyword. Optional columns (APE, Chest PA, LESC) may be
+ *  date columns by keyword. Optional columns (APE, Chest PA, Training, LESC) may be
  *  absent — they parse as null and are named in absentOptionalColumns. Throws
  *  Doc201ParseError on a bad shape. */
 export function parseDoc201Workbook(buf: Buffer | ArrayBuffer): Doc201ParseResult {
@@ -80,8 +80,8 @@ export function parseDoc201Workbook(buf: Buffer | ArrayBuffer): Doc201ParseResul
     if (hits.length === 0) {
       if (!matcher.optional) { missingDocKeys.push(matcher.key); continue }
       docColIndex[matcher.key] = -1
-      // Safe: the only optional matchers are the two medical keys, both
-      // members of Doc201OptionalColumnKey.
+      // Safe: the only optional matchers are APE, Chest PA and the training
+      // certificate, all members of Doc201OptionalColumnKey.
       absentOptionalColumns.push(matcher.key as Doc201OptionalColumnKey)
       continue
     }

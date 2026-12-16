@@ -6,12 +6,12 @@ import type { Doc201ParsedRow } from './types'
 const TYPE_IDS = {
   neuro_psych: 't-neuro', drug_test: 't-drug', nbi_clearance: 't-nbi',
   barangay_clearance: 't-brgy', police_clearance: 't-police',
-  medical_cert: 't-ape', chest_xray: 't-chestpa',
+  medical_cert: 't-ape', chest_xray: 't-chestpa', training_sbr: 't-training',
 }
 const REMINDER_DAYS = {
   neuro_psych: [60, 30, 7], drug_test: [60, 30, 7], nbi_clearance: [60, 30, 7],
   barangay_clearance: [60, 30, 7], police_clearance: [60, 30, 7],
-  medical_cert: [60, 30, 7], chest_xray: [60, 30, 7],
+  medical_cert: [60, 30, 7], chest_xray: [60, 30, 7], training_sbr: [60, 30, 7],
 }
 const TODAY = '2026-07-16'
 // Expected reminder stamp for an imported expiry (tiers already crossed as of TODAY).
@@ -29,7 +29,7 @@ const row = (
     expiries: {
       neuro_psych: e.neuro_psych ?? null, drug_test: e.drug_test ?? null, nbi_clearance: e.nbi_clearance ?? null,
       barangay_clearance: e.barangay_clearance ?? null, police_clearance: e.police_clearance ?? null,
-      medical_cert: e.medical_cert ?? null, chest_xray: e.chest_xray ?? null,
+      medical_cert: e.medical_cert ?? null, chest_xray: e.chest_xray ?? null, training_sbr: e.training_sbr ?? null,
     },
   },
 })

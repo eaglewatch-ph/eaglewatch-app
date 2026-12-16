@@ -80,7 +80,7 @@ function Chip({ href, count, text }: { href: string; count: number; text: string
  *     now returns only the minority of records that actually qualify, and
  *     the definition still lives in ONE place (the reader), not duplicated
  *     here.
- *   - LESC (employees.license_expiry_date, the eighth pseudo-doc) counts too
+ *   - LESC (employees.license_expiry_date, the ninth grid document) counts too
  *     — the filing-time callout now includes it (doc201-actions.ts), so this
  *     chip must as well to stay in parity. It folds in the SAME way, without
  *     regressing into "fetch everything and filter": the expired

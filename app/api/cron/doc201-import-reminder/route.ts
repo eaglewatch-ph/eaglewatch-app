@@ -26,7 +26,7 @@
 // and the two results merge into one returned payload.
 //
 // Third check on the same tick: per-COLUMN staleness (kind
-// doc201_import.column_stale). Three of the eight 201 grid columns are
+// doc201_import.column_stale). Four of the nine 201 grid columns are
 // optional at source, so a perfectly punctual export can still leave one
 // document type frozen — the import-staleness check above cannot see that,
 // because from its point of view the import arrived. This one also sets the
@@ -172,8 +172,8 @@ export const GET = withCronHealth(doc201ImportReminder, async (sb) => {
   // ---- per-COLUMN staleness — third independent check on the same tick.
   //
   // The first check asks whether a 201 list is arriving at all. This one asks
-  // whether the list that IS arriving still carries every column: three of the
-  // eight are optional at source, and an export that drops one leaves that
+  // whether the list that IS arriving still carries every column: four of the
+  // nine are optional at source, and an export that drops one leaves that
   // document type frozen while the import itself looks perfectly healthy. Past
   // the same 21-day threshold, a frozen column is as stale as no import.
   //

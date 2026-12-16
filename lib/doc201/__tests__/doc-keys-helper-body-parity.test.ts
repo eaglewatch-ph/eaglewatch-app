@@ -15,6 +15,7 @@ const ALL = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort()
 
 const NEW_NAME = '20270227090000_doc201_doc_keys_helper.sql'
 const NEW_MIGRATION = read(NEW_NAME)
+const TRAINING_NAME = '20270228090000_doc201_training_certificate.sql'
 
 const OLD_LIST =
   "dt.key IN ('neuro_psych','drug_test','nbi_clearance','barangay_clearance','police_clearance','medical_cert','chest_xray')"
@@ -67,9 +68,10 @@ function statement(file: string, name: string): string {
   return defs.at(-1)!.text
 }
 
-// A hand-spelled copy of the seven keys, in any wrapper (IN (...), ARRAY[...]), with any spacing or ::text casts.
+// A hand-spelled copy of the key list, in any wrapper (IN (...), ARRAY[...]), with any spacing or ::text casts. It matches the original SEVEN keys
+// (a prefix of today's list), so a stale seven-key copy and any longer copy are both caught.
 const KEY = (k: string) => `'${k}'(?:::text)?`
-const HAND_SPELLED = new RegExp(DOC201_DOC_KEYS.map(KEY).join('\\s*,\\s*'), 'i')
+const HAND_SPELLED = new RegExp(DOC201_DOC_KEYS.slice(0, 7).map(KEY).join('\\s*,\\s*'), 'i')
 
 /** Latest bodies that still spell the seven keys by hand, as "function (file)"; doc201_doc_keys itself is the one allowed copy. */
 function handSpelled(files: string[]): string[] {
@@ -132,7 +134,7 @@ describe('20270227090000: the eight functions read the key list from doc201_doc_
     })
   }
 
-  it('the helper: IMMUTABLE, search_path pinned, EXECUTE for authenticated + service_role only', () => {
+  it('the first helper (PR 1): IMMUTABLE, search_path pinned, EXECUTE for authenticated + service_role only', () => {
     // Catches: a VOLATILE/STABLE helper (the planner stops folding it to a constant), or one callable by anon / PUBLIC.
     const helper = statement(NEW_NAME, 'doc201_doc_keys')
     expect(helper).toContain('RETURNS text[]\nLANGUAGE sql\nIMMUTABLE\nSET search_path = \'\'')
@@ -141,13 +143,31 @@ describe('20270227090000: the eight functions read the key list from doc201_doc_
     expect(NEW_MIGRATION).toMatch(/COMMENT ON FUNCTION public\.doc201_doc_keys\(\) IS[^;]*DOC201_DOC_KEYS/)
   })
 
-  it('the helper lists DOC201_DOC_KEYS in order', () => {
-    // Catches: the SQL list and the TypeScript list drifting apart.
-    const helper = statement(NEW_NAME, 'doc201_doc_keys')
+  it('the LATEST doc201_doc_keys() lists DOC201_DOC_KEYS in order (eight keys, training_sbr last)', () => {
+    // Catches: the SQL list and the TypeScript list drifting apart (a key added to one only: the RPC totals then disagree with the grids).
+    const helper = latestDefinitions(ALL).get('doc201_doc_keys')!.text
     const literal = /ARRAY\[([^\]]*)\]/.exec(helper)
     expect(literal, 'ARRAY[...] literal in doc201_doc_keys()').not.toBeNull()
     const keys = [...literal![1].matchAll(/'([a-z_0-9]+)'/g)].map((m) => m[1])
     expect(keys).toEqual([...DOC201_DOC_KEYS])
+    expect(keys).toHaveLength(8)
+    expect(keys.at(-1)).toBe('training_sbr')
+    expect(latestDefinitions(ALL).get('doc201_doc_keys')!.file).toBe(TRAINING_NAME)
+  })
+
+  it('the training-certificate migration restates the helper\'s IMMUTABLE / search_path / grants and flips the type with the 60/30/7 reminders', () => {
+    // Catches: CREATE OR REPLACE dropping IMMUTABLE or the pinned search_path (h33), re-opening EXECUTE to anon (h28), or the type left optional so
+    // the reminders / Missing tab never see the certificate.
+    const sql = read(TRAINING_NAME)
+    expect(statement(TRAINING_NAME, 'doc201_doc_keys')).toContain('RETURNS text[]\nLANGUAGE sql\nIMMUTABLE\nSET search_path = \'\'')
+    expect(sql).toContain('REVOKE ALL ON FUNCTION public.doc201_doc_keys() FROM PUBLIC, anon;')
+    expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.doc201_doc_keys() TO authenticated, service_role;')
+    expect(sql).toMatch(/COMMENT ON FUNCTION public\.doc201_doc_keys\(\) IS[^;]*DOC201_DOC_KEYS/)
+    expect(sql).toContain("label           = 'License Training Certificate'")
+    expect(sql).toContain('requires_expiry = true')
+    expect(sql).toContain('is_required     = true')
+    expect(sql).toContain("reminder_days   = '{60,30,7}'")
+    expect(sql).toContain("WHERE key = 'training_sbr'")
   })
 })
 

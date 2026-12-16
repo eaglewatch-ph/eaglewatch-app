@@ -240,7 +240,7 @@ function resolveDocRows(
   })
 }
 
-/** document_types.id → label. The seven record types use their short grid
+/** document_types.id → label. The eight record types use their short grid
  *  label; the security licence (not an employee_document_records type) gets its
  *  full name so its rows never read "Unknown document". */
 function buildDocLabelByTypeId(

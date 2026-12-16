@@ -2,7 +2,7 @@
 
 // components/doc201/DocSelectControl.tsx
 //
-// The chase list's per-document include/exclude control: one checkbox per grid document (the eight columns, in grid order) plus "Other 201
+// The chase list's per-document include/exclude control: one checkbox per grid document (the nine columns, in grid order) plus "Other 201
 // documents", behind a disclosure next to the preset chips. The preset chips are shortcuts into this same selection (a chip click replaces
 // it; a selection that matches no preset lights no chip), and `?types=` carries it — see lib/doc201/doc-selection.ts for the URL form and
 // what `other` governs (only the Bring-original lines for documents outside the grid, which has no column for them).
@@ -125,7 +125,7 @@ export default function DocSelectControl({
               })}
               {!hideOther && (
               <label
-                title="Documents outside the eight columns have no column here; this only governs their “Bring original” lines"
+                title="Documents outside the nine columns have no column here; this only governs their “Bring original” lines"
                 className={cn(TAP_MD, 'mt-1 flex cursor-pointer items-center gap-2 rounded border-t border-gray-100 px-2 py-0 text-sm hover:bg-gray-50 md:py-1.5')}
               >
                 {/* tap-ok: the wrapping <label> carries TAP_MD and is the real target; a tap on it is forwarded to this checkbox. */}

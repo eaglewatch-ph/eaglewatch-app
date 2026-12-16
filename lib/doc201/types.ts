@@ -25,13 +25,16 @@ export const DOC201_HEADER_MATCHERS: { key: Doc201DocKey; test: (norm: string) =
   { key: 'medical_cert',      test: (h) => h.includes('(ape)') && h.includes('expiration'), optional: true },
   // Real header: "Medical Result (Chest PA) Expiration".
   { key: 'chest_xray',        test: (h) => h.includes('chest pa') && h.includes('expiration'), optional: true },
+  // Real header: "License Training Certificates Expiration". Needs "training": the Security License (LESC) header also says "License" and the
+  // export's "Document Status" column is not read. Optional: exports before the certificate was added lack the column.
+  { key: 'training_sbr',      test: (h) => h.includes('training') && h.includes('expiration'), optional: true },
 ]
 
 /** Security licence (LESC) rides its own channel, NOT DOC201_HEADER_MATCHERS.
- *  It is deliberately not a Doc201DocKey: the seven above live in
+ *  It is deliberately not a Doc201DocKey: the eight above live in
  *  employee_document_records, whereas LESC's expiry lives on
  *  employees.license_expiry_date (see expiry.ts DOC201_LESC_KEY and
- *  portal-rows.ts lescRecords). Keeping it separate is what stops an eighth key
+ *  portal-rows.ts lescRecords). Keeping it separate is what stops a ninth key
  *  rippling through every grid, label map and RPC.
  *
  *  OPTIONAL by design — the column only appeared in the 2026-07-23 export
@@ -45,10 +48,11 @@ export const DOC201_LESC_HEADER_MATCHER = {
  *  Used by the import preview to list what a given file did not carry — loud
  *  enough to catch a renamed header at source, forgiving enough that an
  *  archival re-import of an older export still works. */
-export type Doc201OptionalColumnKey = 'medical_cert' | 'chest_xray' | 'lesc'
+export type Doc201OptionalColumnKey = 'medical_cert' | 'chest_xray' | 'training_sbr' | 'lesc'
 export const DOC201_OPTIONAL_COLUMN_LABELS: Record<Doc201OptionalColumnKey, string> = {
   medical_cert: 'Annual Physical Exam (APE)',
   chest_xray: 'Chest X-Ray (PA)',
+  training_sbr: 'License Training Certificate',
   lesc: 'Security License (LESC)',
 }
 
@@ -244,7 +248,7 @@ export interface Doc201BatchStats {
    *  lack it — readers default to empty. */
   statusDisagreements?: Doc201StatusDisagreement[]
   skippedTerminal: number
-  /** Rows INSERTed into employee_document_records (the seven 201 doc types).
+  /** Rows INSERTed into employee_document_records (the eight 201 doc types).
    *  Excludes the security-licence channel — see licensesCreated. */
   recordsCreated: number
   /** Rows UPDATEd in employee_document_records. Excludes licences. */
@@ -261,7 +265,7 @@ export interface Doc201BatchStats {
    *  Optional at the type level because a commit_plan staged by an older
    *  deploy carries no per-type map — readers default via zeroPerTypeStats(). */
   perType?: Doc201PerTypeStats
-  /** Optional columns the source file did not carry (APE / Chest PA / LESC).
+  /** Optional columns the source file did not carry (APE / Chest PA / Training / LESC).
    *  Persisted here — NOT only in parsed_payload — because every freshness
    *  reader selects `stats` already, whereas parsed_payload is ~660 KB of
    *  parsed rows per batch and is documented as clearable.

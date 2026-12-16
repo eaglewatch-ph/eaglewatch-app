@@ -76,7 +76,7 @@ export function decideDoc201ImportReminder(
 // Per-COLUMN staleness — the same tripwire as above, one level down.
 //
 // The check above asks "is a 201 list arriving at all". A file can arrive
-// every week and still leave a document type frozen: three of the eight grid
+// every week and still leave a document type frozen: four of the nine grid
 // columns are optional at source, and an export that drops one writes nothing
 // for it. Whoever ran that import saw an amber preview notice; nobody else saw
 // anything, and by the next export it is invisible. Twenty-one days later

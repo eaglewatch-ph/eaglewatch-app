@@ -67,12 +67,12 @@ export function parseDoc201FilterView(raw: string | undefined): Doc201FilterView
 
 /**
  * Owner's left-to-right / top-to-bottom order for the Overview's per-document
- * tables: LESC, NBI, Police, Barangay, then the clinic APE + Chest PA, Neuro,
- * Drug test. Display order only — DOC201_GRID_KEYS (used app-wide) and the
+ * tables: LESC, the license training certificate, NBI, Police, Barangay, then the
+ * clinic APE + Chest PA, Neuro, Drug test. Display order only — DOC201_GRID_KEYS (used app-wide) and the
  * KPI-sheet clipboard layout (it mirrors an external sheet) are unchanged.
  */
 export const DOC201_OVERVIEW_DOC_ORDER: readonly Doc201GridKey[] = [
-  'lesc', 'nbi_clearance', 'police_clearance', 'barangay_clearance',
+  'lesc', 'training_sbr', 'nbi_clearance', 'police_clearance', 'barangay_clearance',
   'medical_cert', 'chest_xray', 'neuro_psych', 'drug_test',
 ]
 

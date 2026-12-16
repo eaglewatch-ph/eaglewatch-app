@@ -3,7 +3,7 @@
 //
 // Replaces the old single "Last import: <date>" line, which was wrong whenever
 // an export dropped an optional column: the header claimed the newest import
-// date for all eight document types even though the dropped ones still held
+// date for all nine document types even though the dropped ones still held
 // values from an older file. Now every type states the import its dates
 // actually came from, and any type behind the newest import reads amber.
 //

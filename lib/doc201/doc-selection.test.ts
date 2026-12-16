@@ -106,7 +106,7 @@ describe('scope label and filename suffix', () => {
     expect(docSelectionScopeLabel(makeDocSelection(DOC201_MEDICAL_KEYS, true))).toBe('Selected documents (APE, Chest PA, Other 201 documents)')
     expect(docSelectionFileSuffix(makeDocSelection(DOC201_MEDICAL_KEYS, true))).toBe('-filtered')
     expect(docSelectionScopeLabel(makeDocSelection(DOC201_GRID_KEYS, false))).toBe(
-      'Selected documents (Neuro-Psych, Drug Test, NBI, Barangay, Police, APE, Chest PA, LESC)',
+      'Selected documents (Neuro-Psych, Drug Test, NBI, Barangay, Police, APE, Chest PA, Training, LESC)',
     )
     expect(docSelectionFileSuffix(makeDocSelection(DOC201_GRID_KEYS, false))).toBe('-filtered')
     expect(docSelectionScopeLabel(makeDocSelection(NO_DRUG, true))).toContain('Other 201 documents')

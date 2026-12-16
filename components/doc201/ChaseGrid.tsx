@@ -19,7 +19,7 @@
 // on-screen Bring-original notes, and every download (PDF, Excel, the
 // Bring-originals checklist), because they all derive from the same selection
 // object. That replaces the earlier design where a chip narrowed WHICH GUARDS
-// showed but the grid always rendered all eight columns and the page header
+// showed but the grid always rendered all nine columns and the page header
 // counted the whole site regardless: the owner wants to drop items such as Drug
 // Test, Neuro-Psych and APE from the chase list, and a column or a count that
 // still described them would contradict the list beside it.
@@ -183,7 +183,7 @@ export default function ChaseGrid({
   // SAME builder call — not two readers independently deciding "who's on the
   // chase list". That is what guarantees the grid and the Download-PDF button
   // beside it can never describe different populations of guards, even as the
-  // eight columns' underlying state changes under them.
+  // nine columns' underlying state changes under them.
   const list: Doc201ChaseListRow[] = useMemo(
     () => buildChaseListRows(rows, selectionDocKeys(selection)),
     [rows, selection],

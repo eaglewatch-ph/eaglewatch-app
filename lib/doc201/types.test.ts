@@ -73,10 +73,10 @@ describe('parseDoc201FileDate', () => {
 })
 
 describe('DOC201_DOC_KEYS', () => {
-  it('is the seven imported keys in order', () => {
+  it('is the eight imported keys in order', () => {
     expect(DOC201_DOC_KEYS).toEqual([
       'neuro_psych', 'drug_test', 'nbi_clearance', 'barangay_clearance', 'police_clearance',
-      'medical_cert', 'chest_xray',
+      'medical_cert', 'chest_xray', 'training_sbr',
     ])
   })
 })

@@ -3,8 +3,8 @@
 // Per-document-type freshness for the 201 list.
 //
 // "Last import" is a single date only if every export carries every column.
-// It doesn't. Three of the eight grid columns are OPTIONAL at the source
-// (APE, Chest PA, LESC — see DOC201_OPTIONAL_COLUMN_LABELS): when HR's export
+// It doesn't. Four of the nine grid columns are OPTIONAL at the source
+// (APE, Chest PA, Training, LESC — see DOC201_OPTIONAL_COLUMN_LABELS): when HR's export
 // drops one, the parser records it in Doc201ParseResult.absentOptionalColumns,
 // the import writes NOTHING for that type, and the previously-imported values
 // simply stay put. The Overview then reported one global "Last import" date
@@ -25,7 +25,7 @@ import { DOC201_GRID_KEYS, DOC201_GRID_SHORT_LABELS, type Doc201GridKey } from '
  *  module (and its client-component consumers) stay off the xlsx-importing
  *  module. The other five are required — a file missing one fails to parse at
  *  all, so they can never lag. */
-export const DOC201_OPTIONAL_GRID_KEYS: readonly Doc201GridKey[] = ['medical_cert', 'chest_xray', 'lesc']
+export const DOC201_OPTIONAL_GRID_KEYS: readonly Doc201GridKey[] = ['medical_cert', 'chest_xray', 'training_sbr', 'lesc']
 
 /** The ONE date every 201 surface headlines as "how old is this data" (#1763).
  *

@@ -13,7 +13,7 @@ const idx = buildEmployeeIndexes(EMP)
 const row = (p: Partial<Doc201ParsedRow>): Doc201ParsedRow => ({
   rowIndex: 1, guardCode: null, name: '', fileStatus: null, detachmentName: null,
   licenseExpiry: null,
-  expiries: { neuro_psych: null, drug_test: null, nbi_clearance: null, barangay_clearance: null, police_clearance: null, medical_cert: null, chest_xray: null },
+  expiries: { neuro_psych: null, drug_test: null, nbi_clearance: null, barangay_clearance: null, police_clearance: null, medical_cert: null, chest_xray: null, training_sbr: null },
   ...p,
 })
 

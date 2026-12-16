@@ -43,7 +43,7 @@ import { daysBetween } from './import-reminder'
  *  budget. */
 export const BACKLOG_GUARD_CAP = 25
 
-/** Documents named inline before a guard's list is summarised. Five of seven
+/** Documents named inline before a guard's list is summarised. Five of eight
  *  types is the point where naming them stops helping — "everything" is the
  *  real message. */
 const DOC_NAME_CAP = 4

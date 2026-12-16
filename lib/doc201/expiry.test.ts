@@ -47,10 +47,10 @@ describe('summarizeChipCounts', () => {
 })
 
 describe('constants', () => {
-  it('seven doc keys, stable order', () => {
+  it('eight doc keys, stable order', () => {
     expect(DOC201_DOC_KEYS).toEqual([
       'neuro_psych', 'drug_test', 'nbi_clearance', 'barangay_clearance', 'police_clearance',
-      'medical_cert', 'chest_xray',
+      'medical_cert', 'chest_xray', 'training_sbr',
     ])
   })
   it('window and staleness thresholds', () => {

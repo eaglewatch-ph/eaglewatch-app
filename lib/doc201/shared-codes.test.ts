@@ -22,7 +22,7 @@ const employeesById = new Map(EMP.map((e) => [e.id, e]))
 let n = 0
 const r = (guardCode: string | null, name: string, fileStatus: string | null = 'Active'): Doc201ParsedRow => ({
   rowIndex: ++n, guardCode, name, fileStatus, detachmentName: null, licenseExpiry: null,
-  expiries: { neuro_psych: null, drug_test: null, nbi_clearance: null, barangay_clearance: null, police_clearance: null, medical_cert: null, chest_xray: null },
+  expiries: { neuro_psych: null, drug_test: null, nbi_clearance: null, barangay_clearance: null, police_clearance: null, medical_cert: null, chest_xray: null, training_sbr: null },
 })
 // Mirrors runMatchPhase: the kept row per guard comes from the real dedupe.
 const build = (rows: Doc201ParsedRow[]) => {

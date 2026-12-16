@@ -291,7 +291,7 @@ async function loadRenewedSourceCountsForDocs(
 /** Server-paginated renewals (`renewed` events plus hand renewals: a manual
  *  edit that moved an expired document into the future, via the
  *  `doc201_is_renewal` computed field) within the last `windowDays`, newest
- *  first unless `sort` says otherwise. Pass a pre-fetched EVENT type map (`getDoc201EventTypeMap`: the seven types plus Security License) to skip
+ *  first unless `sort` says otherwise. Pass a pre-fetched EVENT type map (`getDoc201EventTypeMap`: the eight types plus Security License) to skip
  *  the document_types round-trip (same single-fetch-per-render rule as the loaders above).
  *
  *  Sorting is exact across pages. renewed / old_expiry / new_expiry are columns of the events

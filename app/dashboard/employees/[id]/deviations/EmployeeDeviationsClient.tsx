@@ -10,8 +10,8 @@ import {
   KIND_BADGE_CLASSES,
 } from '@/lib/deviations/labels'
 import PeriodFilterChips from '@/components/PeriodFilterChips'
-import DeviationLoadBanner, { emptyTextFor } from '@/components/deviations/DeviationLoadBanner'
-import type { DeviationLoadFailure } from '@/lib/deviations/load-error'
+import DeviationLoadBanner from '@/components/deviations/DeviationLoadBanner'
+import { emptyTextFor, type DeviationLoadFailure } from '@/lib/deviations/load-error'
 import { useUrlParams } from '@/lib/use-url-params'
 import { addDaysPHT, addYearsPHT, diffDaysPHT } from '@/lib/datetime/pht'
 import type {

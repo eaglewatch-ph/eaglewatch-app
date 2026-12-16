@@ -2,7 +2,7 @@
 // "3+ streaks this month" chip. Read-only and hook-free, so the server page can render it. A failed load is an error line, never an empty list.
 import { StatusChip } from '@/components/ui/status-chip'
 import { PhtDate } from '@/components/datetime/PhtDate'
-import { emptyTextFor } from '@/components/deviations/DeviationLoadBanner'
+import { emptyTextFor } from '@/lib/deviations/load-error'
 import { SEVEN_DAY_STATUS_LABELS, type SevenDayClientKind, type SevenDayGroup } from '@/lib/seven-day/types'
 import { STATUS_TONE } from './helpers'
 

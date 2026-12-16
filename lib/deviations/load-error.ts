@@ -158,3 +158,15 @@ export function describeLoadFailure(failure: DeviationLoadFailure): LoadFailureC
     offerShorterPeriod: true,
   }
 }
+
+/**
+ * Empty-state text for a list whose source failed. Callers pass their normal
+ * "nothing found" copy and get it back unchanged when nothing went wrong, so
+ * a table can never claim "none" off the back of a failed read.
+ */
+export function emptyTextFor(
+  failure: DeviationLoadFailure | null | undefined,
+  emptyText: string,
+): string {
+  return failure?.fatal ? "Couldn't load — this is not a zero." : emptyText
+}

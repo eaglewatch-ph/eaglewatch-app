@@ -110,14 +110,22 @@ function ModuleCard({ m, withAs, previewAs, nowMs }: { m: GuardModuleView; withA
               </span>
             )}
           </span>
-          {!previewAs && <RetakeButton moduleId={m.id} title={m.title} />}
+          {!previewAs && <RetakeButton moduleId={m.id} title={m.title} scope={m.refresher_scope} hasExam={m.hasExam} />}
         </div>
       )}
     </div>
   )
 }
 
-function RetakeButton({ moduleId, title }: { moduleId: string; title: string }) {
+// What a retake resets, mirroring reopenModule: an exam-only refresher keeps the lessons, and it
+// degrades to a full retake on a module with no exam. Acknowledgement lessons are never reset.
+function retakeDescription(title: string, scope: GuardModuleView['refresher_scope'], hasExam: boolean): string {
+  const kept = 'Your past completion stays in My records.'
+  if (scope === 'exam_only' && hasExam) return `Your exam for “${title}” starts again. Your lessons stay done. ${kept}`
+  return `Your lessons${hasExam ? ' and exam' : ''} for “${title}” start again. Signed acknowledgements are kept. ${kept}`
+}
+
+function RetakeButton({ moduleId, title, scope, hasExam }: { moduleId: string; title: string; scope: GuardModuleView['refresher_scope']; hasExam: boolean }) {
   const safeRefresh = useSafeRefresh()
   const [pending, startTransition] = useTransition()
   const [confirming, setConfirming] = useState(false)
@@ -154,7 +162,7 @@ function RetakeButton({ moduleId, title }: { moduleId: string; title: string }) 
         open={confirming}
         onOpenChange={(open) => { if (!pending) setConfirming(open) }}
         title="Retake this module?"
-        description={`Your lessons and exam for “${title}” start again. Your past completion stays in My records.`}
+        description={retakeDescription(title, scope, hasExam)}
         confirmLabel="Retake"
         pendingLabel="Restarting…"
         pending={pending}
@@ -275,7 +283,7 @@ export function PortalHome({ home, previewAs, today, nowMs }: { home: GuardPorta
           <h2 className="text-sm font-semibold text-foreground">Overall progress</h2>
           <span className="text-sm font-semibold tabular-nums text-foreground">{overallPct}%</span>
         </div>
-        <Progress value={overallPct} aria-valuetext={`${overallPct}% complete`} aria-label="Overall training progress" />
+        <Progress value={overallPct} aria-valuenow={overallPct} aria-valuetext={`${overallPct}% complete`} aria-label="Overall training progress" />
       </section>
 
       <section className="space-y-3 rounded-2xl border bg-card p-5">

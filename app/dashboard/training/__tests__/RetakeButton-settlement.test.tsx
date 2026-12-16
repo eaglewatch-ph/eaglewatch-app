@@ -52,8 +52,8 @@ const home: GuardPortalHome = {
 }
 
 // No previewAs → the Retake button renders. Open the confirm dialog, then confirm.
-const open = async () => {
-  render(<PortalHome home={home} today="2026-09-10" nowMs={Date.parse('2026-09-10T04:00:00Z')} />)
+const open = async (h0: GuardPortalHome = home) => {
+  render(<PortalHome home={h0} today="2026-09-10" nowMs={Date.parse('2026-09-10T04:00:00Z')} />)
   fireEvent.click(screen.getByRole('button', { name: /Retake/ }))
   await dialog()
 }
@@ -81,6 +81,15 @@ describe('RetakeButton confirm dialog', () => {
     fireEvent.click(await dialogBtn('Cancel'))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(h.retakeModule).not.toHaveBeenCalled()
+  })
+
+  it('an exam-only refresher says only the exam starts again (the lessons are kept)', async () => {
+    const examOnly: GuardModuleView = { ...module_, refresher_scope: 'exam_only', hasExam: true }
+    await open({ ...home, curricula: [{ ...block, modules: [examOnly] }] })
+    const text = (await dialog()).textContent ?? ''
+    expect(text).toMatch(/Your exam for “Fire Safety” starts again/)
+    expect(text).toMatch(/lessons stay done/)
+    expect(text).not.toMatch(/lessons and exam/)
   })
 
   it('"Retake" in the dialog calls retakeModule once', async () => {

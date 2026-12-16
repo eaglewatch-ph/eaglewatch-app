@@ -25,9 +25,10 @@ export const DOC201_HEADER_MATCHERS: { key: Doc201DocKey; test: (norm: string) =
   { key: 'medical_cert',      test: (h) => h.includes('(ape)') && h.includes('expiration'), optional: true },
   // Real header: "Medical Result (Chest PA) Expiration".
   { key: 'chest_xray',        test: (h) => h.includes('chest pa') && h.includes('expiration'), optional: true },
-  // Real header: "License Training Certificates Expiration". Needs "license" AND "training": another training expiry column (e.g. first aid) is not this certificate, and the Security
-  // License (LESC) header says "License" but not "training"; the export's "Document Status" column is not read. Optional: exports before the certificate was added lack the column.
-  { key: 'training_sbr',      test: (h) => h.includes('license') && h.includes('training') && h.includes('expiration'), optional: true },
+  // Real header: "License Training Certificates Expiration". Needs the phrase "license training certificate": another training or licence expiry column (first aid,
+  // "Driver License Training Expiration") is not this certificate, and the Security License (LESC) header lacks the phrase; the export's "Document Status" column is not read.
+  // Optional: exports before the certificate was added lack the column.
+  { key: 'training_sbr',      test: (h) => h.includes('license training certificate') && h.includes('expiration'), optional: true },
 ]
 
 /** Security licence (LESC) rides its own channel, NOT DOC201_HEADER_MATCHERS.

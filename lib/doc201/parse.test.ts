@@ -228,6 +228,21 @@ describe('APE + Chest PA columns', () => {
     expect(res.ignoredDateColumns).toEqual(['First Aid Training Expiration'])
   })
 
+  // Failure caught (deny): a driver-licence training expiry sitting before (or instead of) the certificate column was read as the
+  // certificate, overwriting its expiry or confirming a renewal.
+  it('does not read a "licence training" expiry that is not the certificate column', () => {
+    const headers = [...HEADERS_24, 'Driver License Training Expiration']
+    const row = [
+      'On Duty', '110', 'Zuvogu, Tilera G.', 'Guard', 'UP-Ayala', 'Quezon City', 'Metro Manila', '5',
+      47010, 'OK', 46243, 'OK', 46180, 'Expired', 44583, 'Expired', 44397, 'Expired', 45254, 'Expired',
+      46302, 'Almost Expiring', 46119, 'Expired', 46500,
+    ]
+    const res = parseDoc201Workbook(bufFromRows([headers, row]))
+    expect(res.rows[0].expiries.training_sbr).toBeNull()
+    expect(res.absentOptionalColumns).toEqual(['training_sbr'])
+    expect(res.ignoredDateColumns).toEqual(['Driver License Training Expiration'])
+  })
+
   it('lists no ignored columns for a current export', () => {
     const row = [
       'On Duty', '110', 'Zuvogu, Tilera G.', 'Guard', 'UP-Ayala', 'Quezon City', 'Metro Manila', '5',

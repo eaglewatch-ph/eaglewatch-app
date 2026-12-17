@@ -16,3 +16,19 @@ export async function loadRecordGenerations(supabase: any, recordIds: string[]):
   for (const r of rows) if (r.generation) out.set(r.id, r.generation)
   return out
 }
+
+/**
+ * record id -> status of the submission its pending marker points at, for the records of a page that carry a marker (the view does not carry it).
+ * The embed is disambiguated by the marker column (h26). A record whose read failed maps to nothing: markerBlocksDelete then treats the status as
+ * unknown and keeps Delete hidden (the server stays the authority either way).
+ */
+export async function loadMarkerStatuses(supabase: any, recordIds: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(recordIds)]
+  const rows = await selectAllInChunks<{ id: string; doc201_renewal_submissions: { status: string } | null }>(
+    ids,
+    (chunk) => supabase.from('employee_document_records').select('id, doc201_renewal_submissions!pending_renewal_id(status)').in('id', chunk),
+  )
+  const out = new Map<string, string>()
+  for (const r of rows) if (r.doc201_renewal_submissions?.status) out.set(r.id, r.doc201_renewal_submissions.status)
+  return out
+}

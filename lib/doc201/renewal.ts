@@ -55,6 +55,18 @@ export const RENEWAL_MAX_YEARS_OUT = 15
 export const RENEWAL_CHANGED_WHILE_SAVING = 'This renewal changed while it was being saved — refresh to see where it stands.'
 export const RENEWAL_CHANGED_SINCE_OPENED = 'This renewal changed since you opened it — refresh and try again.'
 
+/** The refusal / hint for deleting a record whose marker belongs to a live renewal (the database's delete branch refuses it with this sentence). */
+export const RENEWAL_DELETE_BLOCKED = 'A renewal for this document is awaiting review — approve or reject it before deleting the document.'
+
+/** Submission statuses whose marker is STALE: the record may be deleted. Any other status, and a marker whose status could not be read, blocks (the server stays the authority). */
+const STALE_MARKER_STATUSES: readonly string[] = ['rejected', 'withdrawn', 'confirmed_by_import']
+
+/** Should the Delete action be hidden for a record carrying this marker? `status` = the marked submission's status (null/undefined = unknown). */
+export function markerBlocksDelete(markerId: string | null | undefined, status: string | null | undefined): boolean {
+  if (!markerId) return false
+  return !(typeof status === 'string' && STALE_MARKER_STATUSES.includes(status))
+}
+
 /** Soft entry-time sanity floor. Every 201 document type is issued with at
  *  least ~6 months of validity (NBI/police/barangay clearances run a year,
  *  drug/neuro-psych 6-12 months, APE/chest X-ray a year, LESC three years),

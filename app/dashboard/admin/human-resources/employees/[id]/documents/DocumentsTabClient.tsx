@@ -1,5 +1,6 @@
 'use client'
 
+import { RENEWAL_DELETE_BLOCKED, markerBlocksDelete } from '@/lib/doc201/renewal'
 import { useMemo, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { DocumentRecordDialog } from '@/components/employees/DocumentRecordDialog'
@@ -279,16 +280,20 @@ export default function DocumentsTabClient({
                 licenseGeneration={licenseGenerationProp}
                 trigger={<Button type="button" variant="outline" size="sm" className={TAP_MD}>Edit</Button>}
               />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => handleDelete(r)}
-                disabled={isDeleting && deletingId === r.id}
-                className={cn(TAP_MD, 'text-danger-fg hover:text-danger-fg')}
-              >
-                {isDeleting && deletingId === r.id ? 'Deleting…' : 'Delete'}
-              </Button>
+              {markerBlocksDelete(r.pending_renewal_id, r.pending_renewal_status) ? (
+                <span className="max-w-[10rem] whitespace-normal text-left text-xs text-muted-foreground">{RENEWAL_DELETE_BLOCKED}</span>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleDelete(r)}
+                  disabled={isDeleting && deletingId === r.id}
+                  className={cn(TAP_MD, 'text-danger-fg hover:text-danger-fg')}
+                >
+                  {isDeleting && deletingId === r.id ? 'Deleting…' : 'Delete'}
+                </Button>
+              )}
             </span>
           ),
         } satisfies RTColumn<DocumentRecord>]

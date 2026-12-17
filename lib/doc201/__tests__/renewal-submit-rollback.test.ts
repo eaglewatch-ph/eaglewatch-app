@@ -5,8 +5,8 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 // so the result must say so (submissionMayExist) and the client must NOT delete the scan.
 // Every other { error } return precedes the insert or follows a verified rollback.
 vi.mock('server-only', () => ({}))
-const { stamp, audit } = vi.hoisted(() => ({ stamp: vi.fn(), audit: vi.fn() }))
-vi.mock('@/lib/doc201/renewal-server', () => ({ stampPendingMarker: stamp, clearMarkerAndStub: vi.fn() }))
+const { stamp, recover, audit } = vi.hoisted(() => ({ stamp: vi.fn(), recover: vi.fn(), audit: vi.fn() }))
+vi.mock('@/lib/doc201/renewal-server', () => ({ stampPendingMarker: stamp, recoverPendingMarker: recover, clearMarkerAndStub: vi.fn() }))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: audit }))
 
 import { performRenewalSubmit, performRenewalWithdraw, type RenewalSubmitInput } from '../renewal-submit'
@@ -39,7 +39,7 @@ function fakeAdmin(rollback: Rollback, insertResult?: InsertResult, pathRead: Pa
   const pathReads: Array<[string, string]> = []
   const deleted: string[] = []
   const inserts: Array<Record<string, unknown>> = []
-  const deleteEqs: Array<[string, string]> = []
+  const deleteEqs: Array<[string, unknown]> = []
   const admin = {
     async rpc(name: string, args: unknown) {
       fresh.calls.push([name, args])
@@ -53,13 +53,13 @@ function fakeAdmin(rollback: Rollback, insertResult?: InsertResult, pathRead: Pa
       let op: 'select' | 'insert' | 'delete' = 'select'
       let eqId: string | null = null
       let selected = false
-      const eqs: Array<[string, string]> = []
+      const eqs: Array<[string, unknown]> = []
       const chain = () => q
       q.select = (..._a: unknown[]) => { selected = true; return chain() }
       q.limit = () => chain()
       q.insert = (payload: Record<string, unknown>) => { op = 'insert'; inserts.push(payload); return chain() }
       q.delete = () => { op = 'delete'; return chain() }
-      q.eq = (c: string, v: string) => { eqId = v; eqs.push([c, v]); return chain() }
+      q.eq = (c: string, v: unknown) => { if (c === 'id') eqId = v as string; eqs.push([c, v]); return chain() }
       q.maybeSingle = async () => {
         if (table === 'employees') return { data: EMP }
         if (table === 'document_types') return { data: { id: 'dt-1' } }
@@ -94,6 +94,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   fresh.result = { data: true, error: null }; fresh.calls = []; fresh.queue = []
   audit.mockResolvedValue(undefined)
+  recover.mockResolvedValue('not_pending')
 })
 
 // The scan path must be this employee's AND this docKey's folder, and no submission (any status) may
@@ -257,16 +258,17 @@ describe('performRenewalSubmit insert-error split', () => {
       ['a dropped connection (08006)', { message: 'connection failure', code: '08006' }, 503],
       ['a server shutdown (57P01)', { message: 'terminating connection', code: '57P01' }, 503],
       ['PostgREST cannot reach the database (PGRST001)', { message: 'no connection', code: 'PGRST001' }, 503],
-    ])('%s: the id-keyed delete runs, and the result is flagged even when the delete succeeds', async (_n, error, status) => {
+    ])('%s: the fenced delete runs, and the result is flagged even when the delete succeeds', async (_n, error, status) => {
       const { admin, deleteEqs, inserts } = fakeAdmin({ error: null }, { data: null, error, status })
       const res = await performRenewalSubmit(admin, INPUT(), OPTS)
       expect(res).toEqual({ error: SAVE_ERR, submissionMayExist: true })
       // The server generated the id and put it in the insert payload, and the rollback deletes that id and
       // nothing else: file_path is client-supplied and not unique, so a delete keyed on it could remove another
-      // caller's committed row.
+      // caller's committed row. It also deletes only a row still in the state its own insert created (pending,
+      // rev 1): a late undo must never remove a row a reject, reopen or edit has since moved on (R4b).
       expect(inserts).toHaveLength(1)
       expect(inserts[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
-      expect(deleteEqs).toEqual([['id', inserts[0].id]])
+      expect(deleteEqs).toEqual([['id', inserts[0].id], ['status', 'pending'], ['rev', 1]])
       expect(deleteEqs.some(([col]) => col === 'file_path')).toBe(false)
       expect(stamp).not.toHaveBeenCalled()
     })
@@ -275,13 +277,38 @@ describe('performRenewalSubmit insert-error split', () => {
       const { admin, deleteEqs, inserts } = fakeAdmin({ error: { message: 'connection reset' } }, LOST)
       const res = await performRenewalSubmit(admin, INPUT(), OPTS)
       expect(res).toEqual({ error: SAVE_ERR, submissionMayExist: true })
-      expect(deleteEqs).toEqual([['id', inserts[0].id]])
+      expect(deleteEqs).toEqual([['id', inserts[0].id], ['status', 'pending'], ['rev', 1]])
+      expect(recover).not.toHaveBeenCalled()
     })
 
-    it('rollback delete throws: still flagged', async () => {
+    it('rollback delete throws: still flagged, no recovery', async () => {
       const { admin } = fakeAdmin('throw', LOST)
       const res = await performRenewalSubmit(admin, INPUT(), OPTS)
       expect(res).toEqual({ error: SAVE_ERR, submissionMayExist: true })
+      expect(recover).not.toHaveBeenCalled()
+    })
+
+    // Catches: after a lost insert response the fenced delete matches zero rows, either because the insert never committed (the usual
+    // case) or because a row exists that is no longer rev 1 / pending and may be pending WITHOUT its marker. The recovery stamp only
+    // repairs: a not_found keeps today's SAVE_FAILED answer; any other outcome answers the neutral "changed" sentence. The scan stays either way.
+    describe('the fenced delete matches ZERO rows', () => {
+      const CHANGED = 'This renewal changed while it was being saved — refresh to see where it stands.'
+      it('recovery not_found (the insert never committed): SAVE_FAILED, scan kept, recovery asked for THIS submission', async () => {
+        recover.mockResolvedValue('not_found')
+        const { admin, inserts } = fakeAdmin({ error: null, data: [] }, LOST)
+        expect(await performRenewalSubmit(admin, INPUT(), OPTS)).toEqual({ error: SAVE_ERR, submissionMayExist: true })
+        expect(recover).toHaveBeenCalledTimes(1)
+        expect(recover).toHaveBeenCalledWith(admin, { submissionId: inserts[0].id, actorUserId: 'user-1' })
+      })
+
+      it.each(['stamped', 'already_stamped', 'not_pending', 'marker_taken', 'failed'])('recovery %s: the neutral "changed" answer, scan kept, no ordinary success', async (outcome) => {
+        recover.mockResolvedValue(outcome)
+        const { admin } = fakeAdmin({ error: null, data: [] }, LOST)
+        const res = await performRenewalSubmit(admin, INPUT(), OPTS)
+        expect(res).toEqual({ error: CHANGED, submissionMayExist: true })
+        expect(audit).not.toHaveBeenCalled()
+        expect(stamp).not.toHaveBeenCalled()
+      })
     })
   })
 
@@ -353,14 +380,25 @@ describe('performRenewalSubmit marker-failure rollback', () => {
     stamp.mockResolvedValue({ error: 'Could not mark the record.' })
     const { admin, deleteEqs, inserts } = fakeAdmin({ error: null })
     await performRenewalSubmit(admin, INPUT(), OPTS)
-    expect(deleteEqs).toEqual([['status', 'pending'], ['id', inserts[0].id]])
+    // ... and only the revision its own insert created (rev 1): a reject / reopen / promise edit / merge bumps rev, so a stamp that failed
+    // and an undo that arrives after any of those misses instead of deleting the later state (R4b).
+    expect(deleteEqs).toEqual([['id', inserts[0].id], ['status', 'pending'], ['rev', 1]])
   })
 
-  it('rollback delete matches ZERO rows (the import confirmed the submission meanwhile): { error, submissionMayExist: true }, never a plain retry error', async () => {
-    stamp.mockResolvedValue({ error: 'Could not mark the record.' })
-    const { admin } = fakeAdmin({ error: null, data: [] })
-    const res = await performRenewalSubmit(admin, INPUT(), OPTS)
-    expect(res).toEqual({ error: 'Could not mark the record.', submissionMayExist: true })
+  // Catches: a zero-row undo (the import confirmed it, a reject or a promise edit moved it on) leaving a pending row without its marker, or
+  // telling the guard the save simply failed. The recovery stamp repairs; the answer is neutral either way and the scan stays.
+  describe('rollback delete matches ZERO rows (the row moved on meanwhile)', () => {
+    const CHANGED = 'This renewal changed while it was being saved — refresh to see where it stands.'
+    it.each(['stamped', 'already_stamped', 'not_pending', 'not_found', 'marker_taken', 'failed'])('recovery %s: the neutral "changed" answer + submissionMayExist, never a plain retry error', async (outcome) => {
+      stamp.mockResolvedValue({ error: 'Could not mark the record.' })
+      recover.mockResolvedValue(outcome)
+      const { admin, inserts } = fakeAdmin({ error: null, data: [] })
+      const res = await performRenewalSubmit(admin, INPUT(), OPTS)
+      expect(res).toEqual({ error: CHANGED, submissionMayExist: true })
+      expect(recover).toHaveBeenCalledTimes(1)
+      expect(recover).toHaveBeenCalledWith(admin, { submissionId: inserts[0].id, actorUserId: 'user-1' })
+      expect(audit).not.toHaveBeenCalled()
+    })
   })
 
   it('rollback delete fails: { error, submissionMayExist: true }', async () => {
@@ -369,13 +407,15 @@ describe('performRenewalSubmit marker-failure rollback', () => {
     const res = await performRenewalSubmit(admin, INPUT(), OPTS)
     expect(res).toEqual({ error: 'Could not mark the record.', submissionMayExist: true })
     expect(deleted).toEqual([inserts[0].id])
+    expect(recover).not.toHaveBeenCalled() // an error is not a zero-row miss: only a proven miss triggers the recovery
   })
 
-  it('rollback delete throws: still flagged (the row may survive)', async () => {
+  it('rollback delete throws: still flagged (the row may survive), no recovery', async () => {
     stamp.mockResolvedValue({ error: 'Could not mark the record.' })
     const { admin } = fakeAdmin('throw')
     const res = await performRenewalSubmit(admin, INPUT(), OPTS)
     expect(res).toEqual({ error: 'Could not mark the record.', submissionMayExist: true })
+    expect(recover).not.toHaveBeenCalled()
   })
 
   it('pre-insert error returns never carry the flag', async () => {

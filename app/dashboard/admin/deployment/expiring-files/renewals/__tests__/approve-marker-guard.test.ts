@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   takeoverErr: { current: null as any },
   // when not undefined, what the reload shows after a take-over update (null = row not readable)
   reloadAfterHit: { current: undefined as any },
+  // the claim misses because the row's rev moved on, while the row is still pending (a promise edit, a detachment merge, a reopen)
+  revMiss: { current: false },
   filters: [] as any[],
   subUpdates: [] as any[],
   apply: vi.fn(),
@@ -77,7 +79,11 @@ vi.mock('@/lib/supabase/admin', () => ({
             for (const n of ['eq', 'lt']) u[n] = (...a: unknown[]) => { mocks.filters.push([n, ...a]); return u }
             u.select = () => u
             u.maybeSingle = async () => {
-              if (patch.status !== 'pending') return { data: mocks.claim.current, error: null }
+              if (patch.status !== 'pending') {
+                // a lost claim = someone decided the row meanwhile (a rev miss on a still-pending row: revMiss)
+                if (!mocks.claim.current && !mocks.revMiss.current) mocks.sub.current = { ...mocks.sub.current, status: 'approved' }
+                return { data: mocks.claim.current, error: null }
+              }
               if (mocks.takeoverErr.current) {
                 if (mocks.reloadAfterHit.current !== undefined) mocks.sub.current = mocks.reloadAfterHit.current
                 return { data: null, error: mocks.takeoverErr.current }
@@ -120,9 +126,10 @@ beforeEach(() => {
   mocks.takeoverErr.current = null
   mocks.reloadAfterHit.current = undefined
   mocks.filters.length = 0
+  mocks.revMiss.current = false
   mocks.apply.mockReset()
   mocks.sub.current = {
-    id: 'sub-1', status: 'pending', employee_id: 'emp-1', document_type_id: 'type-A', detachment_id: null,
+    id: 'sub-1', status: 'pending', rev: 4, employee_id: 'emp-1', document_type_id: 'type-A', detachment_id: null,
     submitted_by: 'u2', submitted_at: '2026-11-01T00:00:00Z', proposed_expiry: addDaysPHT(todayPHT(), 200),
     issue_date: null, document_number: null, file_path: 'renewals/emp-1/x.pdf', file_name: 'x.pdf', file_size: 1, mime_type: 'application/pdf',
     document_types: { key: 'medical_cert', label: 'Medical', reminder_days: [60, 30, 7] },
@@ -156,6 +163,31 @@ describe('approve marker guard', () => {
     expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(DECIDED)
     expect(mocks.subUpdates).toHaveLength(1)
     expect(mocks.subUpdates[0]).toMatchObject({ status: 'approved' })
+  })
+
+  // R3 residual: an approver paused after verifying the marker, the row was rejected + cleared + reopened (rev moved on), and the
+  // paused claim (id + status only) then landed on the reopened row, whose marker was not yet re-stamped. The claim is bound to the revision
+  // the approver loaded, so it misses instead.
+  describe('the claim is bound to the loaded revision', () => {
+    const CHANGED = { error: 'This renewal changed since you opened it — refresh and try again.' }
+
+    it('the plain claim carries the rev the submission was loaded at', async () => {
+      mocks.claim.current = { id: 'sub-1' }
+      mocks.apply.mockResolvedValue({ error: null, status: 200 })
+      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual({ ok: true, outcome: 'approved' })
+      expect(mocks.filters).toEqual(expect.arrayContaining([['eq', 'id', 'sub-1'], ['eq', 'status', 'pending'], ['eq', 'rev', 4]]))
+    })
+
+    it('a claim that misses on a STILL-PENDING row (the rev moved) says it changed: not "already decided", nothing copied or applied', async () => {
+      mocks.revMiss.current = true
+      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(CHANGED)
+      expect(mocks.copy).not.toHaveBeenCalled()
+      expect(mocks.apply).not.toHaveBeenCalled()
+    })
+
+    it('a claim that misses because the row was decided keeps the already-decided answer', async () => {
+      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(DECIDED)
+    })
   })
 
   // doc201_apply_renewal can COMMIT (record written, marker cleared, 'renewed' event inserted with this

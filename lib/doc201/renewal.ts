@@ -49,6 +49,12 @@ export function pendingKey(employeeId: string, docKey: Doc201GridKey): string {
  *  the server checks are the real gate. Owner-tunable. */
 export const RENEWAL_MAX_YEARS_OUT = 15
 
+/** The two neutral answers of the revision fences (the row's database-kept `rev`). They live HERE, not in renewal-server: the submit and
+ *  approve tests mock that module wholesale. The first answers an undo that matched nothing (the row moved on while it was being saved);
+ *  the second a decision (approve claim) whose loaded revision is no longer the row's. Neither says "decided": the row may still be pending. */
+export const RENEWAL_CHANGED_WHILE_SAVING = 'This renewal changed while it was being saved — refresh to see where it stands.'
+export const RENEWAL_CHANGED_SINCE_OPENED = 'This renewal changed since you opened it — refresh and try again.'
+
 /** Soft entry-time sanity floor. Every 201 document type is issued with at
  *  least ~6 months of validity (NBI/police/barangay clearances run a year,
  *  drug/neuro-psych 6-12 months, APE/chest X-ray a year, LESC three years),

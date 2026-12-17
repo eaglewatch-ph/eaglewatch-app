@@ -178,6 +178,7 @@ export function approverCheckPayload(plan: ParsedApproverCheck, viaBulk: boolean
 export type CheckedTransition =
   | { kind: 'ok' }
   | { kind: 'already_decided' }
+  | { kind: 'rev_changed' }       // claim only: the row is still pending but its revision is no longer the one the approver loaded
   | { kind: 'already_applied' }   // claim only: a pending submission whose apply already committed (only the recovery may approve it)
   | { kind: 'no_event' }
   | { kind: 'cancelled' }
@@ -209,6 +210,7 @@ export function mapCheckedTransition(
   const s = (data as { status?: string } | null)?.status
   if (s === 'ok') return { kind: 'ok' }
   if (s === 'already_decided') return { kind: 'already_decided' }
+  if (s === 'rev_changed') return { kind: 'rev_changed' }
   if (s === 'already_applied') return { kind: 'already_applied' }
   if (s === 'no_event') return { kind: 'no_event' }
   if (s === 'cancelled') return { kind: 'cancelled' }

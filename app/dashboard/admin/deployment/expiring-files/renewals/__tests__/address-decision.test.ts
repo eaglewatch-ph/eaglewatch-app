@@ -102,7 +102,7 @@ beforeEach(() => {
   m.calls.length = 0
   m.subUpdates.length = 0
   m.sub.current = {
-    id: 'sub-1', status: 'pending', employee_id: 'emp-1', document_type_id: 'type-A', detachment_id: null, submitted_by: 'u2',
+    id: 'sub-1', status: 'pending', rev: 4, employee_id: 'emp-1', document_type_id: 'type-A', detachment_id: null, submitted_by: 'u2',
     submitted_at: '2026-11-01T00:00:00Z', proposed_expiry: PROPOSED, issue_date: null, document_number: null,
     file_path: 'renewals/emp-1/x.pdf', file_name: 'x.pdf', file_size: 1, mime_type: 'application/pdf',
     document_types: { key: 'nbi', label: 'NBI', reminder_days: [60, 30, 7] }, employees: { full_name: 'Juan', user_id: null, linked_user_ids: [] },
@@ -500,6 +500,21 @@ describe('F5: approving an address document needs the approver check', () => {
     expect(m.calls.indexOf('doc201_renewal_claim_approve_checked')).toBeLessThan(m.calls.indexOf('copy'))
     expect(m.calls.indexOf('copy')).toBeLessThan(m.calls.indexOf('doc201_apply_renewal'))
     expect(m.subUpdates).toEqual([]) // no plain claim UPDATE
+  })
+
+  // R3 residual (checked path): the claim carries the revision the approver loaded, and the database's distinct answer for a miss on a
+  // still-pending row ("rev_changed") reads as "changed since you opened it", never as "already decided".
+  it('the checked claim carries expected_rev = the loaded rev inside p_check', async () => {
+    expect(await approveRenewal({ submissionId: 'sub-1', addressCheck: CHECK })).toEqual({ ok: true, outcome: 'approved' })
+    expect(claimCalls()[0][1].p_check).toMatchObject({ check: 'matches', expected_rev: 4 })
+  })
+
+  it('rev_changed from the checked claim: "changed since you opened it", no copy, no apply, no revert', async () => {
+    h.doc201_renewal_claim_approve_checked = { data: { status: 'rev_changed' }, error: null, status: 200 }
+    expect(await approveRenewal({ submissionId: 'sub-1', addressCheck: CHECK })).toEqual({ error: 'This renewal changed since you opened it — refresh and try again.' })
+    expect(m.calls).not.toContain('copy')
+    expect(rpcNames('doc201_apply_renewal')).toHaveLength(0)
+    expect(revertCalls()).toHaveLength(0)
   })
 
   it.each([

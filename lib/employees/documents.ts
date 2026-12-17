@@ -133,6 +133,8 @@ const DELETED_BY_OTHER = 'This document was deleted by someone else — close an
 const CHANGED_BY_OTHER = 'This document was just changed by someone else — reload and try again.'
 const DUPLICATE_TYPE = 'This employee already has a record for that document type — edit it instead.'
 const PENDING_RENEWAL_LOCK = 'A renewal for this document is awaiting review — approve or reject it before changing the type.'
+// The delete branch of doc201_manual_record_write refuses (P0001, DETAIL doc201_pending_renewal) a record whose marker belongs to a pending or approved renewal.
+const PENDING_RENEWAL_ON_DELETE = 'A renewal for this document is awaiting review — approve or reject it before deleting the document.'
 const PENDING_RENEWAL_ON_TARGET = 'A renewal for that document type is awaiting review — decide it first.'
 const LESC_NO_TYPE_CHANGE = "Security License records can't change type here."
 const EXPIRY_CHANGED_SINCE_OPEN = "This document's expiry changed since you opened it — reload and try again."
@@ -206,6 +208,12 @@ type ManualWriteResult = { row: { id: string; file_path?: string | null } | null
 // Matched on code AND exact message, never logged by message (house rule h14).
 function isLescTypeChange(error: any, status: number | undefined): boolean {
   return error?.code === '22023' && error?.message === 'doc201_lesc_type_change' && isDefiniteRefusal(error, status)
+}
+
+// The delete branch's refusal of a record whose marker is a pending or approved renewal's: P0001 on a real response, matched on the constant DETAIL
+// (never the message text). Nothing was deleted.
+function isPendingRenewalRefusal(error: any, status: number | undefined): boolean {
+  return error?.code === 'P0001' && error?.details === 'doc201_pending_renewal' && isDefiniteRefusal(error, status)
 }
 
 // A blank date and null are the same "no date" (the dialog submits `expiry || null`).
@@ -879,6 +887,7 @@ export async function deleteDocumentRecord(id: string): Promise<Result> {
     p: { op: 'delete', id, doc201_type_ids: typeIds },
   })
   if (retryLater) return { ok: false, error: TRY_AGAIN_MINUTE }
+  if (error && isPendingRenewalRefusal(error, status)) return { ok: false, error: PENDING_RENEWAL_ON_DELETE }
   if (error) {
     return { ok: false, ...writeFailure(error, status, { verb: 'Delete', done: 'deleted', refused: 'Could not delete the document — try again.' }) }
   }

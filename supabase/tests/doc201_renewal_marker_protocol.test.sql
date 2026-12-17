@@ -12,7 +12,7 @@
 --   T  #2664 R5-B2/R5-B3: doc201_stamp_renewal_marker (20270121100300): stamps only a PENDING submission, never over another's marker, never a stub for a decided one
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(97);
+select plan(104);
 
 create function pg_temp.uid(n int) returns uuid language sql immutable as $$ select ('d0c24b00-0000-4000-b000-' || lpad(to_hex(n), 12, '0'))::uuid $$;
 create function pg_temp.eid(n int) returns uuid language sql immutable as $$ select ('d0c24b00-0000-4000-9000-' || lpad(to_hex(n), 12, '0'))::uuid $$;
@@ -304,6 +304,34 @@ select is(pg_temp.marker(57), 'null', 'T8b. ... the marker stays null');
 
 -- T9: unknown id
 select is(public.doc201_stamp_renewal_marker('d0c24b00-0000-4000-a000-0000000000ff', pg_temp.uid(1)), 'not_found', 'T9. an unknown submission id: not_found');
+
+-- ---- V. doc201_renewal_submissions.rev (20270227100200): a database-kept row revision ---------------------------------------------
+-- Failure caught: the app's undo writes (submit compensation deletes, reopen revert, approval claim) fence on rev; if the trigger skipped an
+-- UPDATE shape (same timestamp, claim_id only) or let a caller set rev, an undo could still act on a LATER state of the row.
+insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name)
+select pg_temp.eid(n), 'guard', 'on_duty', 'd0c24b00-0000-4000-8000-000000000001', 'pgtap', 'mp-' || n from generate_series(60, 63) n;
+create function pg_temp.rev(n int) returns bigint language sql as $$ select rev from public.doc201_renewal_submissions where id = pg_temp.sid(n) $$;
+select ok((select data_type = 'bigint' and is_nullable = 'NO' and column_default = '1' from information_schema.columns
+            where table_schema = 'public' and table_name = 'doc201_renewal_submissions' and column_name = 'rev'), 'V0a. rev is bigint NOT NULL default 1');
+select ok(not has_function_privilege('anon', 'public.doc201_renewal_submissions_rev()', 'EXECUTE') and not has_function_privilege('authenticated', 'public.doc201_renewal_submissions_rev()', 'EXECUTE'),
+          'V0b. deny: the trigger function has no EXECUTE for anon or authenticated');
+-- INSERT: a caller-supplied rev is overwritten with 1
+insert into public.doc201_renewal_submissions (id, employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by, rev)
+values (pg_temp.sid(80), pg_temp.eid(60), pg_temp.ta(), 'd0c24b00-0000-4000-8000-000000000001', 'pending', '2031-01-01', 'renewals/pgtap-mp-80', pg_temp.uid(1), 7);
+select is(pg_temp.rev(80), 1::bigint, 'V1. a fresh insert is always rev 1, even when the caller supplies another value');
+-- UPDATE that writes the same value to the same timestamp column still bumps
+update public.doc201_renewal_submissions set updated_at = updated_at where id = pg_temp.sid(80);
+select is(pg_temp.rev(80), 2::bigint, 'V2. an UPDATE that keeps updated_at the same still bumps rev');
+-- a caller-set rev on UPDATE is ignored: always OLD.rev + 1
+update public.doc201_renewal_submissions set rev = 99 where id = pg_temp.sid(80);
+select is(pg_temp.rev(80), 3::bigint, 'V3. a caller-set rev on UPDATE is ignored (OLD.rev + 1)');
+-- an UPDATE that changes ONLY claim_id
+select pg_temp.sub(81, 61, 'approved');
+update public.doc201_renewal_submissions set claim_id = 'd0c24b00-0000-4000-d000-000000000002' where id = pg_temp.sid(81);
+select is(pg_temp.rev(81), 2::bigint, 'V4. an UPDATE that changes only claim_id bumps rev');
+-- a row that no UPDATE touched stays at 1 (the bump is per row, not global)
+select pg_temp.sub(82, 62);
+select is(pg_temp.rev(82), 1::bigint, 'V5. an untouched row stays at rev 1');
 
 select * from finish();
 rollback;

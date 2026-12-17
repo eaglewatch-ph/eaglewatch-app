@@ -8,10 +8,11 @@
 -- Employees are numbered: pg_temp.eid(n). Types: TA / TB / TC are 201 types, TN is a non-201 type (not in doc201_type_ids).
 -- Sections: 1 grants + definition   2 insert   3 update (CAS, type change, reset, files, allowlist)   4 delete
 --           5 invalid op + duplicate   6 stamps (ordering, monotonic)   7 an event failure is not swallowed
+--           8 delete guard (a pending / approved renewal's marker refuses the delete; stale marker and missing id allowed)
 -- The cross-session ordering (waiting on another transaction's lock) is proved by scripts/sql-arms/20261103120000-*.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(80);
+select plan(89);
 
 -- ---- fixtures, created as the privileged connection ------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -374,6 +375,47 @@ select ok(pg_temp.exp(28, pg_temp.ta()) = '2026-01-01' and pg_temp.rid(28, pg_te
 drop trigger dmrw_boom on public.employee_document_events;
 select lives_ok(format($f$ select public.doc201_manual_record_write(%L::jsonb) $f$, pg_temp.ins(27, pg_temp.tc(), '2026-09-09')),
                 '7j. control: with the trigger gone the same insert succeeds');
+
+-- ---- 8. delete guard: a record carrying a live renewal's marker cannot be deleted (20270227100200) ----------------------------
+-- Failure caught: deleting the record under a pending/approved renewal left that submission pending with no marker (never confirmed by the
+-- import, the guard nagged forever, Renewals listed it with the record gone). Deny: P0001, MESSAGE = the human sentence (the old app shows
+-- it verbatim), DETAIL = doc201_pending_renewal. Allow: a STALE marker (rejected submission) and a missing id.
+create function pg_temp.errdetail(q text) returns text language plpgsql as $$
+declare d text;
+begin
+  execute q;
+  return 'no error';
+exception when others then
+  get stacked diagnostics d = pg_exception_detail;
+  return d;
+end $$;
+insert into public.doc201_renewal_submissions (id, employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by) values
+  ('d0c20400-0000-4000-8000-0000000c0001', pg_temp.eid(29), pg_temp.ta(), 'd0c20400-0000-4000-8000-000000000001', 'pending',  '2031-01-01', 'renewals/pgtap-dmrw-1', pg_temp.usr()),
+  ('d0c20400-0000-4000-8000-0000000c0002', pg_temp.eid(30), pg_temp.ta(), 'd0c20400-0000-4000-8000-000000000001', 'approved', '2031-01-01', 'renewals/pgtap-dmrw-2', pg_temp.usr()),
+  ('d0c20400-0000-4000-8000-0000000c0003', pg_temp.eid(19), pg_temp.ta(), 'd0c20400-0000-4000-8000-000000000001', 'rejected', '2031-01-01', 'renewals/pgtap-dmrw-3', pg_temp.usr());
+insert into public.employee_document_records (employee_id, document_type_id, expiry_date, pending_renewal_id) values
+  (pg_temp.eid(29), pg_temp.ta(), '2026-03-03', 'd0c20400-0000-4000-8000-0000000c0001'),
+  (pg_temp.eid(30), pg_temp.ta(), '2026-03-03', 'd0c20400-0000-4000-8000-0000000c0002'),
+  (pg_temp.eid(19), pg_temp.ta(), '2026-03-03', 'd0c20400-0000-4000-8000-0000000c0003');
+select throws_ok(format($f$ select public.doc201_manual_record_write(%L::jsonb) $f$, pg_temp.del(pg_temp.rid(29, pg_temp.ta()))),
+                 'P0001', 'A renewal for this document is awaiting review — approve or reject it before deleting the document.',
+                 '8a. deny: deleting a record marked by a PENDING submission raises P0001 with the human sentence');
+select is(pg_temp.errdetail(format($f$ select public.doc201_manual_record_write(%L::jsonb) $f$, pg_temp.del(pg_temp.rid(29, pg_temp.ta())))),
+          'doc201_pending_renewal', '8b. ... and DETAIL = doc201_pending_renewal (what the new app matches on)');
+select ok(pg_temp.rid(29, pg_temp.ta()) is not null and pg_temp.exp(29, pg_temp.ta()) = '2026-03-03' and pg_temp.evn(29, pg_temp.ta()) = 0
+          and (select pending_renewal_id from public.employee_document_records where employee_id = pg_temp.eid(29)) = 'd0c20400-0000-4000-8000-0000000c0001',
+          '8c. ... the record, its marker and the (empty) event history are untouched');
+select throws_ok(format($f$ select public.doc201_manual_record_write(%L::jsonb) $f$, pg_temp.del(pg_temp.rid(30, pg_temp.ta()))),
+                 'P0001', 'A renewal for this document is awaiting review — approve or reject it before deleting the document.',
+                 '8d. deny: an APPROVED (mid-copy) submission''s marker refuses the delete too');
+select ok(pg_temp.rid(30, pg_temp.ta()) is not null and pg_temp.evn(30, pg_temp.ta()) = 0, '8e. ... the record is still there, no event');
+select lives_ok(format($f$ select pg_temp.run('d8', %L::jsonb) $f$, pg_temp.del(pg_temp.rid(19, pg_temp.ta()))),
+                '8f. allow: a record whose marker is STALE (the submission was rejected) deletes');
+select ok((pg_temp.j('d8')->>'events')::int = 1 and pg_temp.rid(19, pg_temp.ta()) is null and pg_temp.j('d8')->'row'->>'id' is not null,
+          '8g. ... the row is gone and its manual_edit event was written');
+select lives_ok(format($f$ select pg_temp.run('d9', %L::jsonb) $f$, pg_temp.del('d0c20400-0000-4000-8000-0000000000fc')),
+                '8h. allow: a missing id does not raise');
+select ok(pg_temp.j('d9') = '{"row": null, "events": 0}'::jsonb, '8i. ... it answers the already-gone shape (row null, events 0)');
 
 select * from finish();
 rollback;

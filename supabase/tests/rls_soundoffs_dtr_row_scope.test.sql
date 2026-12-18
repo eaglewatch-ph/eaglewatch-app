@@ -15,7 +15,7 @@
 --               608 null det, store S · 609 null det null store · 610 the SA's OWN employee @B 11-11 · 611 the guard user's employee @B 11-11
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(105);
+select plan(107);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -480,6 +480,17 @@ select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000
 select is(pg_temp.dtr_cells(), '619', 'fixture (#204 R1-B1): the guard the cell was re-pointed to sees the cell (so a deny below is not a hidden parent)');
 -- FAILS IF a cell re-pointed to another guard hands the first guard's confirmation history to the new one (the own-row arm read the parent cell's current guard)
 select is(position('619' in pg_temp.dtr_audit()), 0, 'history_own_deny_repointed (#204 R1-B1): the guard the cell was re-pointed to does NOT read the history of the first guard');
+reset role;
+
+-- R2-B1: the same-site arm must not grant it either. e(6) has a cell at A (id ...640), confirmed (history: guard e(6), recorded at A). The cell STAYS at A and is re-pointed to e(11) (no scope: reads only their own cell).
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values ('26200000-0000-4000-8000-000000000640', pg_temp.e(6), pg_temp.d(1), null, '2026-11-19', 'present', 'soundoff');
+update public.dtr_entries set confirmed_by = pg_temp.u(8), confirmed_at = now() where id = '26200000-0000-4000-8000-000000000640';
+update public.dtr_entries set guard_id = pg_temp.e(11) where id = '26200000-0000-4000-8000-000000000640';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0011","role":"authenticated"}', true);
+select is((select count(*)::int from public.dtr_entries where id = '26200000-0000-4000-8000-000000000640'), 1, 'fixture (#204 R2-B1): the guard the cell was re-pointed to (cell still at the recorded site) sees the cell');
+-- FAILS IF the same-site arm grants on the parent cell's site alone: a cell re-pointed to another guard at the SAME site would hand the first guard's history to the new guard
+select is((select count(*)::int from public.dtr_confirmation_audit where dtr_entry_id = '26200000-0000-4000-8000-000000000640'), 0, 'history_same_site_deny_repointed (#204 R2-B1): the guard a same-site cell was re-pointed to does NOT read the history of the first guard');
 reset role;
 
 select * from finish();

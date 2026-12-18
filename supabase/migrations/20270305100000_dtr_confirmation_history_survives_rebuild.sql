@@ -23,8 +23,9 @@
 --   (lock_timeout 5 s: a busy moment refuses and changes nothing; re-run). No cell or confirmation data changes; only guard_id is added to existing audit rows.
 --
 -- ROLLBACK (one transaction): drop the three triggers and their functions (trg_dtr_confirmation_history_relink / _close on dtr_entries, trg_dtr_confirmation_audit_fill_guard on the audit table);
+--   re-run the ALTER POLICY of 20270118130000 section 7 for dtr_confirmation_audit (own-row arm p.guard_id; it must come BEFORE drop column guard_id: the policy now reads that column);
 --   delete from dtr_confirmation_audit where dtr_entry_id is null; drop the dtr_entry_id foreign key, set it NOT NULL again, re-add it ON DELETE CASCADE, drop column guard_id;
---   re-run the create or replace function public.snapshot_dtr_confirmation() of 20270118130000 section 4 verbatim and the ALTER POLICY of its section 7 for dtr_confirmation_audit (own-row arm p.guard_id).
+--   re-run the create or replace function public.snapshot_dtr_confirmation() of 20270118130000 section 4 verbatim.
 -- replay-ok: the guard reads only objects earlier migrations created.
 
 -- 0. Guard.
@@ -193,7 +194,7 @@ BEGIN
 END
 $trg$;
 
--- 5b. R1-B1: the own-row arm reads the history row's OWN guard_id (20270118130000 section 7 read it from the parent cell, p.guard_id, which follows a re-pointed cell). Every other arm is verbatim; ALTER POLICY keeps the name, command and roles.
+-- 5b. R1-B1: the own-row arm reads the history row's OWN guard_id (20270118130000 section 7 read it from the parent cell, p.guard_id, which follows a re-pointed cell). R2-B1: the same-site arm also requires the cell to still belong to the history row's guard, so a cell re-pointed at the same site does not hand the first guard's history to the new guard. Every other arm is verbatim; ALTER POLICY keeps the name, command and roles.
 ALTER POLICY "dtr_confirmation_audit: authenticated read" ON public.dtr_confirmation_audit
   USING (
     (select public.is_active_user()) and (
@@ -202,7 +203,7 @@ ALTER POLICY "dtr_confirmation_audit: authenticated read" ON public.dtr_confirma
         select 1 from public.dtr_entries p
          where p.id = dtr_confirmation_audit.dtr_entry_id and (
                dtr_confirmation_audit.guard_id = any ((select public.viewer_employee_ids())::uuid[])
-            or p.detachment_id = dtr_confirmation_audit.recorded_detachment_id
+            or (p.detachment_id = dtr_confirmation_audit.recorded_detachment_id and p.guard_id = dtr_confirmation_audit.guard_id)
             or dtr_confirmation_audit.recorded_detachment_id = any ((select public.viewer_scope_detachment_ids())::uuid[])
             or (dtr_confirmation_audit.recorded_detachment_id = any ((select public.viewer_coverage_detachment_ids())::uuid[])
                 and exists (
@@ -276,8 +277,8 @@ BEGIN
   END IF;
   SELECT pg_get_expr(po.polqual, po.polrelid) INTO v_src FROM pg_policy po
    WHERE po.polrelid = 'public.dtr_confirmation_audit'::regclass AND po.polname = 'dtr_confirmation_audit: authenticated read';
-  IF v_src IS NULL OR strpos(v_src, 'dtr_confirmation_audit.guard_id = ANY') = 0 OR strpos(v_src, 'p.guard_id') > 0 THEN
-    problems := problems || 'the dtr_confirmation_audit read policy is missing or its own-row arm does not read the history row''s own guard_id'::text;
+  IF v_src IS NULL OR strpos(v_src, 'dtr_confirmation_audit.guard_id = ANY') = 0 OR strpos(v_src, 'p.guard_id = ANY') > 0 OR strpos(v_src, 'p.guard_id = dtr_confirmation_audit.guard_id') = 0 THEN
+    problems := problems || 'the dtr_confirmation_audit read policy is missing, its own-row arm does not read the history row''s own guard_id, or its same-site arm does not require the cell to still be that guard''s'::text;
   END IF;
   SELECT p.prosrc INTO v_src FROM pg_proc p WHERE p.oid = 'public.dtr_confirmation_history_close()'::regprocedure;
   IF strpos(v_src, 'clock_timestamp()') = 0 THEN

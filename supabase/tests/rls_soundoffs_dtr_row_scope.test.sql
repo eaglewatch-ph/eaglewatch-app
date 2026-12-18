@@ -26,8 +26,8 @@ create function pg_temp.dtr() returns text language sql stable as $$
   select coalesce(string_agg(right(id::text, 3), ',' order by id), '') from public.dtr_entries where id::text like '26200000-0000-4000-8000-0000000%' $$;
 create function pg_temp.so_audit() returns text language sql stable as $$
   select coalesce(string_agg(right(soundoff_id::text, 3), ',' order by soundoff_id), '') from public.guard_soundoff_audit where soundoff_id::text like '26200000-0000-4000-8000-0000000%' $$;
-create function pg_temp.dtr_cells() returns text language sql stable as $
-  select coalesce(string_agg(right(id::text, 3), ',' order by id), '') from public.dtr_entries where id = '26200000-0000-4000-8000-000000000619' $;
+create function pg_temp.dtr_cells() returns text language sql stable as $$
+  select coalesce(string_agg(right(id::text, 3), ',' order by id), '') from public.dtr_entries where id = '26200000-0000-4000-8000-000000000619' $$;
 grant execute on function pg_temp.dtr_cells() to public;
 create function pg_temp.dtr_audit() returns text language sql stable as $$
   select coalesce(string_agg(right(dtr_entry_id::text, 3), ',' order by dtr_entry_id), '') from public.dtr_confirmation_audit where dtr_entry_id::text like '26200000-0000-4000-8000-0000000%' $$;

@@ -192,7 +192,8 @@ async function setDeleted(kind: Kind, ids: string[], restore: boolean): Promise<
   }
 
   // Guard sound-offs restore ONE row per call under the guard's own lock (restore_guard_soundoff_locked): the restore re-derives the
-  // guard's DTR cell and can change what a concurrent delete / edit of the same guard judged. Guards ascending, then oldest first.
+  // guard's DTR cell and can change what a concurrent delete / edit of the same guard judged. Guards ascending, then NEWEST first (#187: a trashed Start + End pair comes back End first,
+  // so the Start meets its own End, not a later End with a pending report; the reverse of the oldest-first Trash order).
   if (kind === 'guard_soundoff' && restore) {
     const rows: { id: string; guard_id: string; submitted_at: string }[] = []
     for (const c of chunk(ids, PURGE_CHUNK)) {
@@ -201,7 +202,7 @@ async function setDeleted(kind: Kind, ids: string[], restore: boolean): Promise<
       if (error) return { ok: false, error: failedText('Restore') }
       rows.push(...((data ?? []) as { id: string; guard_id: string; submitted_at: string }[]))
     }
-    rows.sort((a, b) => (a.guard_id < b.guard_id ? -1 : a.guard_id > b.guard_id ? 1 : a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : a.id < b.id ? -1 : 1))
+    rows.sort((a, b) => (a.guard_id < b.guard_id ? -1 : a.guard_id > b.guard_id ? 1 : a.submitted_at < b.submitted_at ? 1 : a.submitted_at > b.submitted_at ? -1 : a.id < b.id ? -1 : 1))
     const restored: string[] = []
     // The request's ip / user agent, resolved once: the audit row is written inside the restore transaction (R7-B7).
     const { ip, userAgent } = await resolveAuditContext()

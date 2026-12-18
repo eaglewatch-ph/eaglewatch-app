@@ -12,7 +12,7 @@
 -- The cross-session ordering (waiting on another transaction's lock) is proved by scripts/sql-arms/20261103120000-*.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(89);
+select plan(91);
 
 -- ---- fixtures, created as the privileged connection ------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -416,6 +416,17 @@ select ok((pg_temp.j('d8')->>'events')::int = 1 and pg_temp.rid(19, pg_temp.ta()
 select lives_ok(format($f$ select pg_temp.run('d9', %L::jsonb) $f$, pg_temp.del('d0c20400-0000-4000-8000-0000000000fc')),
                 '8h. allow: a missing id does not raise');
 select ok(pg_temp.j('d9') = '{"row": null, "events": 0}'::jsonb, '8i. ... it answers the already-gone shape (row null, events 0)');
+
+-- Failure caught: a gate that refuses EVERY approved submission (the old IN ('pending','approved')) leaves a completed approval's leftover marker
+-- (approved, claim consumed: claim_id null) undeletable, and approve / reject both answer already-decided, so nobody could clear it.
+insert into public.doc201_renewal_submissions (id, employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by, claim_id) values
+  ('d0c20400-0000-4000-8000-0000000c0004', pg_temp.eid(29), pg_temp.tb(), 'd0c20400-0000-4000-8000-000000000001', 'approved', '2031-01-01', 'renewals/pgtap-dmrw-4', pg_temp.usr(), null);
+insert into public.employee_document_records (employee_id, document_type_id, expiry_date, pending_renewal_id) values
+  (pg_temp.eid(29), pg_temp.tb(), '2026-03-03', 'd0c20400-0000-4000-8000-0000000c0004');
+select lives_ok(format($f$ select pg_temp.run('d10', %L::jsonb) $f$, pg_temp.del(pg_temp.rid(29, pg_temp.tb()))),
+                '8j. allow: a marker whose submission is APPROVED with no claim (a completed approval''s leftover) deletes');
+select ok((pg_temp.j('d10')->>'events')::int = 1 and pg_temp.rid(29, pg_temp.tb()) is null and pg_temp.evn(29, pg_temp.tb()) = 1,
+          '8k. ... the row is gone and its manual_edit event was written');
 
 select * from finish();
 rollback;

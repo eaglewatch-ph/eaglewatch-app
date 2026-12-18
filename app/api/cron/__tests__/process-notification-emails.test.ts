@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The outbox email cron (#265): how a failing send is recorded and which rows a run reads. The notifications table is an in-memory fake that honours the filters and the order the route sends.
 
 type Row = { id: string; recipient_id: string; kind: string; email_attempts: number; email_retry_at: string | null; stamped?: boolean }
-const h = vi.hoisted(() => ({ sendEmail: vi.fn(), logEmailSend: vi.fn(), rows: [] as unknown[], reads: [] as string[][], kindsOff: [] as string[] }))
+const h = vi.hoisted(() => ({ sendEmail: vi.fn(), logEmailSend: vi.fn(), rows: [] as unknown[], reads: [] as string[][], kindsOff: [] as string[], registryDown: false }))
 const rows = () => h.rows as Row[]
 
 vi.mock('server-only', () => ({}))
@@ -11,7 +11,15 @@ vi.mock('@/lib/cron-health/with-cron-health', () => ({ withCronHealth: (_cron: u
 vi.mock('@/lib/cron-health/registry', () => ({ processNotificationEmails: { key: 'process-notification-emails' } }))
 vi.mock('@/lib/notifications/email', () => ({ sendEmail: h.sendEmail }))
 vi.mock('@/lib/notifications/email-log', () => ({ logEmailSend: h.logEmailSend }))
-vi.mock('@/lib/notifications/emailable-kinds', () => ({ emailableKindsForRows: async (kinds: string[]) => new Set(kinds.filter((k) => !h.kindsOff.includes(k))) }))
+// like the real helper: with the strict resolver a failed registry read rejects; with the default one it falls back to an empty registry, where every kind is in_app only (email off)
+vi.mock('@/lib/notifications/emailable-kinds', () => ({
+  emailableKindsForRows: async (kinds: string[], resolve?: (k: string) => Promise<unknown>) => {
+    if (resolve) for (const k of kinds) await resolve(k)
+    else if (h.registryDown) return new Set<string>()
+    return new Set(kinds.filter((k) => !h.kindsOff.includes(k)))
+  },
+}))
+vi.mock('@/lib/notifications/registry', () => ({ getNotificationMetaStrict: async () => { if (h.registryDown) throw new Error('registry read failed'); return {} } }))
 vi.mock('@/lib/notifications/templates', () => ({ buildEmailContent: () => ({ subject: 's', html: '<p>h</p>' }) }))
 
 const request = { id: 'q-1', request_type: 'leave', start_date: '2027-03-01', end_date: '2027-03-02', status: 'approved', employees: { full_name: 'Test Guard' }, detachments: { name: 'Test Site' } }
@@ -73,6 +81,7 @@ beforeEach(() => {
   h.rows = []
   h.reads = []
   h.kindsOff = []
+  h.registryDown = false
   vi.clearAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'true')
@@ -169,5 +178,37 @@ describe('process-notification-emails cron: a parked row does not outlive an ema
     const out = await run()
     expect(rows()[0].stamped).toBe(true)
     expect(out).toMatchObject({ sent: 0, skipped: 1, reason: 'email_disabled' })
+  })
+})
+
+describe('process-notification-emails cron: an outage is not an email switch-off', () => {
+  // failure caught: a failed registry read looking like "email off for every kind", so the whole backlog (parked retries included) is stamped sent and can never be delivered
+  it('a failed registry read stamps nothing', async () => {
+    h.registryDown = true
+    h.rows = [row('n1'), row('p1', { email_attempts: 2, email_retry_at: at(60 * MIN) })]
+    await expect(run()).rejects.toThrow('registry read failed')
+    expect(rows().every((r) => !r.stamped)).toBe(true)
+    expect(h.sendEmail).not.toHaveBeenCalled()
+  })
+
+  // failure caught: a missing key in production treated as "email off": the queue is stamped sent for good, or the outage uses up the five attempts and gives every row up
+  it('a missing key in production stamps nothing and charges no attempt', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('RESEND_API_KEY', '')
+    h.sendEmail.mockResolvedValue({ ok: false, error: 'not configured' })
+    h.rows = [row('n1'), row('p1', { email_attempts: 2, email_retry_at: at(-1 * MIN) })]
+    const out = await run()
+    expect(rows().every((r) => !r.stamped)).toBe(true)
+    expect(rows().map((r) => r.email_attempts)).toEqual([0, 2])
+    expect(out).toMatchObject({ sent: 0, failed: 2, degraded: true })
+  })
+
+  it('a missing key outside production still stamps the queue (nothing to send with)', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('RESEND_API_KEY', '')
+    h.rows = [row('n1')]
+    const out = await run()
+    expect(rows()[0].stamped).toBe(true)
+    expect(out).toMatchObject({ reason: 'email_disabled' })
   })
 })

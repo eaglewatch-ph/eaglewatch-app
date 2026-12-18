@@ -7,8 +7,9 @@
 // the template + send via Resend, then stamp email_sent_at so the next run
 // skips it. Stamp also when the recipient has no email on file — there's
 // nothing to retry. Short-circuit (and stamp everything) when
-// EMAIL_NOTIFICATIONS_ENABLED is off or RESEND_API_KEY is missing, so
-// disabled-email envs don't accumulate a backlog.
+// EMAIL_NOTIFICATIONS_ENABLED is off or RESEND_API_KEY is missing outside
+// production, so disabled-email envs don't accumulate a backlog. A missing key
+// IN production is an outage, not a switch-off: rows stay queued and each send fails.
 //
 // Idempotent: the partial index + email_sent_at guard mean re-running before
 // the previous batch finished is safe. Bearer auth, admin-client guard,
@@ -23,6 +24,7 @@ import { sendEmail } from '@/lib/notifications/email'
 import { outboxOutcome } from '@/lib/notifications/outbox-outcome'
 import { logEmailSend } from '@/lib/notifications/email-log'
 import { emailableKindsForRows } from '@/lib/notifications/emailable-kinds'
+import { getNotificationMetaStrict } from '@/lib/notifications/registry'
 import { buildEmailContent, type EmailTemplateRequest } from '@/lib/notifications/templates'
 import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
 import { MAX_EMAIL_ATTEMPTS, emailRetryDueFilter } from '@/lib/notifications/email-retry-policy'
@@ -72,9 +74,11 @@ async function stampUnsent(sbAny: SbAny, kinds: string[]): Promise<number> {
 export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
   // Email-disabled short-circuit: stamp everything so the backlog never grows
   // in a non-emailing env. One UPDATE, not N. Still a successful run.
-  const emailEnabled =
-    process.env.EMAIL_NOTIFICATIONS_ENABLED === 'true' && !!process.env.RESEND_API_KEY
-  if (!emailEnabled) {
+  // (same condition as the seven-day sweep: a missing key in production is a plain retryable failure)
+  const emailOff =
+    process.env.EMAIL_NOTIFICATIONS_ENABLED !== 'true' ||
+    (!process.env.RESEND_API_KEY && process.env.NODE_ENV !== 'production')
+  if (emailOff) {
     const stamped = await stampUnsent(sbAny, CRON_KINDS)
     if (stamped > 0) {
       console.log(
@@ -94,7 +98,8 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
 
   // Per-kind registry check: suppress kinds whose email channel is disabled.
   // Matches the global-off bulk-stamp path so suppressed rows don't retry forever.
-  const emailable = await emailableKindsForRows(CRON_KINDS)
+  // strict resolver: a failed registry read throws and the rows stay queued, instead of reading as "email off" and stamping the backlog
+  const emailable = await emailableKindsForRows(CRON_KINDS, (k) => getNotificationMetaStrict('personal', k))
   const suppressedKinds = CRON_KINDS.filter((k) => !emailable.has(k))
   const suppressedCount = suppressedKinds.length > 0 ? await stampUnsent(sbAny, suppressedKinds) : 0
 
@@ -217,7 +222,8 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
         '[cron/process-notification-emails] send failed',
         { notificationId: n.id, error: result.ok ? undefined : result.error },
       )
-      if ((await recordEmailFailure(sbAny, n)).gaveUp) gaveUp++
+      // a missing key is an outage, not this row's fault: charge no attempt, so the five are not used up (the run still counts the failure)
+      if (process.env.RESEND_API_KEY && (await recordEmailFailure(sbAny, n)).gaveUp) gaveUp++
     }
     if (outcome.stamp) {
       await sbAny

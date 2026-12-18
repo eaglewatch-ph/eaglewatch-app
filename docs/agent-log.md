@@ -179,3 +179,4 @@ full record.
 - 2026-12-18 · #276 · Loans: undoing a transfer during a loan keeps the guard's earlier licence record usable (#229) · risk high · rounds 3 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1193 runs (392 high)
 - 2026-12-18 · #300 · Loans: cancelling a transfer during a loan sends the guard home even when they were at another store before it (#275) · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1199 runs (397 high)
 - 2026-12-18 · #300 · Loans: cancelling a transfer during a loan sends the guard home even when they were at another store before it (#275) · risk high · rounds 3 · arbiter 3 (opus 1) · awaiting-owner-merge · Codex 7d: 1201 runs (398 high)
+- 2026-12-18 · #294 · Held movements: a clear always leaves its audit entry, and a changed movement is not cleared as if unchanged · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1204 runs (398 high)

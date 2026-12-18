@@ -71,7 +71,12 @@ export default function OffenseForm({ employeeId, existing }: Props) {
 
   return (
     <form
-      action={handleSubmit}
+      // onSubmit (not action={...}) so a save that errors keeps the user's typed values:
+      // React resets an action-form's fields on submit BEFORE the async action resolves.
+      onSubmit={(e) => {
+        e.preventDefault()
+        handleSubmit(new FormData(e.currentTarget))
+      }}
       className="rounded border border-border bg-card p-4 space-y-3"
     >
       <h3 className="text-sm font-medium text-foreground">

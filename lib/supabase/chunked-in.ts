@@ -147,6 +147,8 @@ async function runWindowed<I, O>(items: I[], limit: number, fn: (item: I) => Pro
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker))
+  // NaN / non-finite / < 1 would start zero workers and return [] silently: use the default window.
+  const window = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : CHUNK_CONCURRENCY
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(window, items.length)) }, worker))
   return out
 }

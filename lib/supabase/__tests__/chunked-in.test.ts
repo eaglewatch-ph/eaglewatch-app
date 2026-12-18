@@ -36,4 +36,12 @@ describe('selectAllInChunks', () => {
     const state = { inFlight: 0, peak: 0 }
     await expect(selectAllInChunks(ids, makeBuilder(state, { failChunk: 'id-0250' }))).rejects.toThrow('boom')
   })
+
+  // Catches: a NaN window starting zero workers and returning [] for a non-empty id list, with no error.
+  it('falls back to the default window when concurrency is not a usable number', async () => {
+    const ids = Array.from({ length: 120 }, (_, i) => `id-${String(i).padStart(4, '0')}`)
+    const state = { inFlight: 0, peak: 0 }
+    const rows = await selectAllInChunks<{ id: string }>(ids, makeBuilder(state), { concurrency: Number.NaN })
+    expect(rows.map((r) => r.id)).toEqual(ids)
+  })
 })

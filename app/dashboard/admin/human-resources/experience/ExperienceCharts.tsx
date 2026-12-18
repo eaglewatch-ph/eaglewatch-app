@@ -24,7 +24,7 @@ import type { CohortChartRow } from '@/lib/experience/cohorts'
 const EMPLOYEES_LIST = '/dashboard/admin/human-resources/employees/list'
 
 /** Shared class for a panel's outlined CSV / Export affordance. */
-const PANEL_ACTION_BTN = cn(buttonVariants({ variant: 'outline', size: 'sm' }), TAP_LG)
+const PANEL_ACTION_BTN = cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'inline-flex items-center', TAP_LG)
 /** Shared class for a panel's inline text link (drill / clear / worklist). */
 const PANEL_ACTION_LINK = cn(
   'inline-flex items-center text-xs font-medium text-link hover:underline',
@@ -255,7 +255,7 @@ export function ExperienceCharts({
             <Link
               href={compareToggleHref}
               aria-pressed={comparing}
-              className={cn(buttonVariants({ variant: comparing ? 'default' : 'outline', size: 'sm' }), TAP_LG)}
+              className={cn(buttonVariants({ variant: comparing ? 'default' : 'outline', size: 'sm' }), 'inline-flex items-center', TAP_LG)}
             >
               Compare to 6 months ago
             </Link>

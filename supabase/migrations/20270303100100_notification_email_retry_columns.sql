@@ -14,6 +14,9 @@
 -- Index: none added. The only index serving the sweeps is idx_notifications_pending_email (created_at, partial on email_sent_at is null and the two request kinds); the seven_day.% sweep never used an index and the unsent set is a handful of
 -- rows (everything not sent is stamped, suppressed rows included), so the extra ordering columns sort a tiny set. A partial index on (email_attempts, created_at) would be one more write per notification for no measured gain.
 --
+-- ROLLOUT ORDER: apply this migration BEFORE the PR's code is live (the owner's go before the merge, or this file shipped first). Both sweeps select and filter on email_attempts / email_retry_at: on a build that is live while the columns do not exist,
+-- every run of both crons errors on the unknown column and no notification email goes out until the columns are there. Adding the columns first is harmless to the old build (it neither reads nor writes them).
+--
 -- ROLLBACK: alter table public.notifications drop column email_retry_at, drop column email_attempts;  (the sweeps of this PR must be rolled back first: they select the columns.)
 
 -- A DO block so lock_timeout applies when the file is sent statement by statement: the ADD COLUMNs take a brief ACCESS EXCLUSIVE lock on the live table (a constant default is metadata only, no rewrite); waiting longer than 5 s

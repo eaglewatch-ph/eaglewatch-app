@@ -10,13 +10,14 @@
 --
 -- ROLLBACK: re-run `create or replace function public.seven_day_reconcile(...)` from section 3 of 20270221100200_seven_day_duty_reconcile.sql (its grants are unchanged and stay). Events already written stay (append-only).
 
--- predecessor guard: refuse (change nothing) when the live body is not the one this file was written against. Reconcile is edited by no other open work; if it was changed meanwhile, take that change into account first.
+-- predecessor guard: refuse (change nothing) when the live body is neither the one this file was written against (20270221100200) nor the one this file itself writes (so a second apply of this file is accepted and replaces the body with
+-- the same text). Reconcile is edited by no other open work; if it was changed meanwhile, take that change into account first. supabase/tests/seven_day_duty_reconcile.test.sql asserts the second md5 against the live body.
 do $guard_reconcile$
 declare
   v_md5 text := (select md5(p.prosrc) from pg_proc p where p.oid = to_regprocedure('public.seven_day_reconcile(text,boolean)'));
 begin
-  if v_md5 is null or v_md5 <> '2b4330b8555160672df4e160c6965e3c' then
-    raise exception 'seven_day_reconcile site_changed migration refused, nothing was changed: seven_day_reconcile (md5 %) is not the body this file was written against (20270221100200). A later migration changed it: take it into account first.',
+  if v_md5 is null or v_md5 not in ('2b4330b8555160672df4e160c6965e3c', '0788840ea3810ddec04f5a6018a4a8c0') then
+    raise exception 'seven_day_reconcile site_changed migration refused, nothing was changed: seven_day_reconcile (md5 %) is neither the body this file was written against (20270221100200) nor the one it writes. A later migration changed it: take it into account first.',
       coalesce(v_md5, 'NULL') using errcode = '55000';
   end if;
 end

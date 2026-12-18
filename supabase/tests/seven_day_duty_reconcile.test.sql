@@ -17,7 +17,7 @@
 --   ACL                   a session role (or a JWT-bearing caller) running reconcile.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(139);
+select plan(140);
 
 create function pg_temp.t0() returns date language sql stable as $$ select (now() at time zone 'Asia/Manila')::date $$;
 create function pg_temp.u() returns uuid language sql immutable as $$ select '27300000-0000-4000-8000-0000000a0001'::uuid $$;
@@ -449,6 +449,9 @@ select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']
 -- a caller with a JWT (even the table owner here) is refused
 select set_config('request.jwt.claims', json_build_object('sub', pg_temp.u(), 'role', 'authenticated')::text, true);
 select is(pg_temp.st_sql('select * from public.seven_day_reconcile(''recent'', false)'), '42501', 'deny: reconcile raises when auth.uid() is not null');
+-- the predecessor guard of 20270303100200 accepts the md5 of the body that file writes (a second apply must not be refused); this is the live body after all migrations
+select is((select md5(p.prosrc) from pg_proc p where p.oid = 'public.seven_day_reconcile(text,boolean)'::regprocedure), '0788840ea3810ddec04f5a6018a4a8c0',
+  'guard: the md5 the 20270303100200 predecessor guard also accepts is the live reconcile body (FAILS IF a second apply of that file would be refused)');
 select is(pg_temp.st_sql('select public.seven_day_reconcile_tick()'), '42501', 'deny: the tick raises when auth.uid() is not null');
 select is(pg_temp.st_sql('select * from public.seven_day_hourly()'), '42501', 'deny: the hourly job raises when auth.uid() is not null');
 select set_config('request.jwt.claims', '', true);

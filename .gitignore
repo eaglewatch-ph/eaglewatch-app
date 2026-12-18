@@ -92,7 +92,7 @@ e2e/tap-targets/mg-probe/
 # reconcile-profiling-dryrun.mjs scratch output (regenerated every run)
 _reconcile_dryrun.json
 # Dry-run reseed reports — the canonical applied deliverable is committed, its
-# dry-run twin is scratch (see write_report in reseed_employees_from_xls_*.py).
+# dry-run twin is scratch (see write_report in reseed_employees_from_xls.py).
 docs/ship-reports/*-dryrun.html
 
 # Agent pipeline scratch (scripts/verify.mjs reports/logs/screenshots; pipeline review state)

@@ -70,7 +70,7 @@ if _HERE_DIR not in sys.path:
     sys.path.insert(0, _HERE_DIR)
 from reseed_sheet_args import add_sheet_args, require_sheet  # noqa: E402  (--sheet / $RESEED_SHEET; never in the repo)
 import reseed_import_run as import_run  # noqa: E402  (records the import run for the statistics)
-from reseed_round import sheet_date  # noqa: E402  (the date a sheet's file name starts with)
+from reseed_round import live_import_day_problem, sheet_date  # noqa: E402  (the date a sheet's file name starts with; the live-import window check)
 
 ROOT = Path(__file__).resolve().parent.parent
 MOD_PATH = ROOT / "scripts" / "reseed_employees_from_xls.py"
@@ -243,6 +243,14 @@ def main() -> int:
     if EXPORT_DAY is None:
         print(f"REFUSED: the sheet name must start with its export date (YYYY-MM-DD-...): {r.XLSX_PATH.name}", file=sys.stderr)
         return 2
+    # The database refuses a future or older-than-14-days export day only after the run is opened (and then blocks the next import):
+    # stop the wrong round's sheet before anything is read or opened. A dry run opens no run, so it only warns.
+    problem = live_import_day_problem(EXPORT_DAY, import_run.today_pht())
+    if problem and args.apply:
+        print(f"REFUSED: {problem}", file=sys.stderr)
+        return 2
+    if problem:
+        print(f"WARNING: {problem} — an --apply of this sheet would be refused", file=sys.stderr)
 
     env = r.load_env()
     url = env.get("NEXT_PUBLIC_SUPABASE_URL", "")

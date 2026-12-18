@@ -47,7 +47,7 @@ describe('roster reseed — the chunked runner is the only apply path', () => {
     )
   })
 
-  it('newest runner still performs the three protections the parser lacks', () => {
+  it('the fixed runner still performs the three protections the parser lacks', () => {
     // net_worth-zero protection (owner decision 2026-07-03)
     expect(runnerSrc).toMatch(/float\(x\["net_worth"\]\) == 0:\s*\n\s*x\["net_worth"\] = None/)
     // codeless shadow + codeless-unmatched drop (2026-08-12 / advisor-flagged)
@@ -83,8 +83,8 @@ describe('refusalIndex (control shapes)', () => {
 // begin_roster_import_run / finish_roster_import_run, so the statistics know exactly when a run
 // started and ended. The wrapper lives in scripts/reseed_import_run.py (its own self-test covers
 // the behaviour: dry run never calls either, a missing function warns and carries on, another begin
-// error aborts before a chunk, finish runs even when a chunk raises). A dated runner is copied
-// every round, so these pin the wiring on whichever runner is NEWEST: the with-block must open
+// error aborts before a chunk, finish runs even when a chunk raises). The runner keeps one fixed name
+// and is edited in place every round, so these pin the wiring on it: the with-block must open
 // before the first chunk and still be open for the stale-leave sweep.
 // Lines of the first `with import_run.tracked_import_run(...)` block, by index into `lines`.
 function trackedBlock(src: string): { start: number; end: number; lines: string[] } | null {
@@ -101,7 +101,7 @@ function trackedBlock(src: string): { start: number; end: number; lines: string[
   return { start, end, lines }
 }
 
-describe('roster reseed — the newest runner records the import run', () => {
+describe('roster reseed — the fixed runner records the import run', () => {
   const block = trackedBlock(runnerSrc)
 
   it('wraps the chunk loop and the stale-leave sweep in tracked_import_run, apply-only', () => {
@@ -149,11 +149,11 @@ describe('roster reseed — the newest runner records the import run', () => {
   })
 })
 
-// Deployment Statistics PR 3 ([F4], [R3], [X3]): the NEWEST runner also stamps the run's last activity after each
+// Deployment Statistics PR 3 ([F4], [R3], [X3]): the fixed runner also stamps the run's last activity after each
 // chunk it committed (touch_roster_import_run, retried and never fatal), so a run that is closed as stale ends where its
-// work ended; and it prints how many returns to duty the import filed. A dated runner is copy-bumped every round, so these
-// pin the wiring on whichever runner is NEWEST (the shared helper's own self-test covers the retry and the non-fatal rules).
-describe('roster reseed — the newest runner touches the run and reports the returns it filed', () => {
+// work ended; and it prints how many returns to duty the import filed. The runner is edited in place every round, so these
+// pin the wiring on it (the shared helper's own self-test covers the retry and the non-fatal rules).
+describe('roster reseed — the fixed runner touches the run and reports the returns it filed', () => {
   const block = trackedBlock(runnerSrc)!
   const inside = block.lines.slice(block.start + 1, block.end + 1).join('\n')
   const callAt = inside.indexOf('res = r.call_rpc(url, key, batch, args.apply, export_day=EXPORT_DAY, import_run_id=run_id)')
@@ -306,7 +306,7 @@ describe('roster reseed — the detachment guard ignores system-filed assignment
 })
 
 // Round 22 lost 12 single-guard status transitions because the runner printed only the top 25,
-// and the ship report copies its table from that print. Pin the full list on the newest runner.
+// and the ship report copies its table from that print. Pin the full list on the fixed runner.
 // Returns the line that prints the transition table, or null when the runner has none. The loop
 // header must sit on ONE line ending in `:` (an optional comment after it), so a loop wrapped onto
 // a continuation line, where a slice could hide, is not found and the test fails closed.
@@ -350,7 +350,7 @@ function newestStatusTransitionsMigration(): string | null {
   return null
 }
 
-describe('roster reseed — the newest runner prints every status transition', () => {
+describe('roster reseed — the fixed runner prints every status transition', () => {
   it(`${runner.file} prints the whole transition table, not a top-N cut`, () => {
     const loop = transitionPrintLoop(runnerSrc)
     expect(loop, `${runner.file} no longer prints a status-transition table — update this test`).not.toBeNull()

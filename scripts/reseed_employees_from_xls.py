@@ -1672,7 +1672,7 @@ every other field still imports. <b>Fix at source in Glide</b>, then the next ro
 </body></html>"""
 
     # A dry run must NEVER land on the canonical deliverable path. The applied
-    # report for a round is written once, by the round's ship-report generator (scripts/gen_ship_report_<MMDD>.py), and is the
+    # report for a round is written once, by the round's ship-report generator (scripts/gen_ship_report.py), and is the
     # durable record of what went to prod — but write_report() targeted the same
     # file, so a later dry run (the ONLY mode this module still has, now that
     # --apply is refused) would silently replace "APPLIED (LIVE)" with

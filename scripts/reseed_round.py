@@ -22,7 +22,8 @@ Steps:
 
 Refuses to start when the sheet name has no export date, when --backup does not name that date's
 backup (employees_backup_<sheet date YYYYMMDD>), or when the runner no longer records the import
-run (see below). The round's date is the sheet's date; the runner reads the export day from the sheet too.
+run (see below), or when the sheet's date is not a real day within the last 14 days (today in Manila at most; the database
+refuses any other export day, but only after it opened the run). The round's date is the sheet's date; the runner reads the export day from the sheet too.
 
 The runner records the import run: on --apply it opens a run (begin_roster_import_run) before the
 first chunk and closes it (finish_roster_import_run) after the stale-leave sweep, printing
@@ -60,6 +61,7 @@ import argparse
 import re
 import subprocess
 import sys
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -79,11 +81,40 @@ RunStep = Callable[[str, "list[str]", Path], "tuple[int, str]"]
 
 
 def sheet_date(sheet: Path) -> str | None:
-    m = re.match(r"(\d{4}-\d{2}-\d{2})", sheet.name)
-    return m.group(1) if m else None
+    """The real calendar date (YYYY-MM-DD) the sheet's file name starts with, or None (no date, a cut-off one, or one that does not exist)."""
+    m = re.match(r"(\d{4}-\d{2}-\d{2})(?!\d)", sheet.name)
+    if not m:
+        return None
+    try:
+        date.fromisoformat(m.group(1))
+    except ValueError:
+        return None
+    return m.group(1)
 
 
-def preflight_errors(sheet: Path, backup: str, runner_exists: bool = True) -> list[str]:
+_PHT = timezone(timedelta(hours=8))
+LIVE_WINDOW_DAYS = 14  # the database refuses an export day older than this many days before the run day (set_roster_import_export_day)
+
+
+def live_import_day_problem(export_day: str, today: date | None = None) -> str | None:
+    """Why a LIVE import of a sheet exported on export_day (YYYY-MM-DD) would be refused, or None.
+
+    Mirrors set_roster_import_export_day (supabase/migrations/20261111100100_stats_import_windows_loans.sql): it raises when the
+    export day is after the run day or more than 14 days before it (the run day is the Manila date of the run's start).
+    It does so only AFTER the run has been opened: the run then ends unsuccessfully and blocks the next import until an operator accepts it. Check it before the run
+    opens. The database stays the authority; this only stops the wrong sheet earlier. `today` = the run day in Manila.
+    """
+    day = date.fromisoformat(export_day)
+    run_day = today if today is not None else datetime.now(_PHT).date()
+    if day > run_day:
+        return f"the sheet's export day {export_day} is after today ({run_day}); use the sheet exported for this round"
+    if day < run_day - timedelta(days=LIVE_WINDOW_DAYS):
+        return (f"the sheet's export day {export_day} is more than {LIVE_WINDOW_DAYS} days before today ({run_day}); "
+                "the database would refuse it after opening the import run; use the sheet exported for this round")
+    return None
+
+
+def preflight_errors(sheet: Path, backup: str, runner_exists: bool = True, today: date | None = None) -> list[str]:
     errs: list[str] = []
     if not runner_exists:
         return [f"{RUNNER.name} not found in scripts/"]
@@ -93,6 +124,9 @@ def preflight_errors(sheet: Path, backup: str, runner_exists: bool = True) -> li
     want = "employees_backup_" + sdate.replace("-", "")
     if backup.removeprefix("backups.") != want:
         errs.append(f"--backup must name this round's backup table ({want}); got {backup!r}")
+    problem = live_import_day_problem(sdate, today)  # the round always applies live, so its dry run applies the same window
+    if problem:
+        errs.append(problem)
     return errs
 
 
@@ -592,17 +626,30 @@ def self_test() -> int:
     check("backfill failure → exit 1", run_round(run, ["runner"], ["backfill"], logs)[0] == 1)
 
     # --- pre-flight refusals
+    today = date(2026, 10, 21)  # the pinned run day: the live window is checked against it
     ok = Path("/tmp/x/2026-10-14-guards-profiling-recomputed.xlsx")
-    check("matching sheet + backup passes", preflight_errors(ok, "employees_backup_20261014") == [])
-    check("schema-qualified backup passes", preflight_errors(ok, "backups.employees_backup_20261014") == [])
-    check("backup must match the sheet's date", len(preflight_errors(ok, "employees_backup_20261006")) == 1)
+    check("matching sheet + backup passes", preflight_errors(ok, "employees_backup_20261014", today=today) == [])
+    check("schema-qualified backup passes", preflight_errors(ok, "backups.employees_backup_20261014", today=today) == [])
+    check("backup must match the sheet's date", len(preflight_errors(ok, "employees_backup_20261006", today=today)) == 1)
     check("a later sheet needs its own backup (no runner date to hide behind)",
-          preflight_errors(Path("/tmp/x/2026-10-21-guards-profiling-recomputed.xlsx"), "employees_backup_20261021") == []
-          and len(preflight_errors(Path("/tmp/x/2026-10-21-guards-profiling-recomputed.xlsx"), "employees_backup_20261014")) == 1)
-    undated = preflight_errors(Path("/tmp/x/guards-profiling-20261014.xlsx"), "employees_backup_20261014")
+          preflight_errors(Path("/tmp/x/2026-10-21-guards-profiling-recomputed.xlsx"), "employees_backup_20261021", today=today) == []
+          and len(preflight_errors(Path("/tmp/x/2026-10-21-guards-profiling-recomputed.xlsx"), "employees_backup_20261014", today=today)) == 1)
+    undated = preflight_errors(Path("/tmp/x/guards-profiling-20261014.xlsx"), "employees_backup_20261014", today=today)
     check("a sheet without a date is refused", len(undated) == 1 and "export date" in undated[0])
-    check("a missing fixed runner is refused", preflight_errors(ok, "employees_backup_20261014", runner_exists=False)
+    check("a missing fixed runner is refused", preflight_errors(ok, "employees_backup_20261014", runner_exists=False, today=today)
           == ["reseed_run_chunked.py not found in scripts/"])
+    stale = preflight_errors(Path("/tmp/x/2026-10-06-guards-profiling-recomputed.xlsx"), "employees_backup_20261006", today=today)
+    check("a sheet older than 14 days is refused (the database would refuse it after opening a run)",
+          len(stale) == 1 and "more than 14 days" in stale[0])
+    check("a sheet exactly 14 days old passes",
+          preflight_errors(Path("/tmp/x/2026-10-07-guards-profiling-recomputed.xlsx"), "employees_backup_20261007", today=today) == [])
+    future = preflight_errors(Path("/tmp/x/2026-10-22-guards-profiling-recomputed.xlsx"), "employees_backup_20261022", today=today)
+    check("a future-dated sheet is refused", len(future) == 1 and "after today" in future[0])
+    impossible = preflight_errors(Path("/tmp/x/2026-02-31-guards-profiling-recomputed.xlsx"), "employees_backup_20260231", today=today)
+    check("an impossible calendar date is refused as undated", len(impossible) == 1 and "export date" in impossible[0])
+    check("a cut-off date token is not a date",
+          sheet_date(Path("2026-10-1-guards.xlsx")) is None and sheet_date(Path("2026-10-155-guards.xlsx")) is None
+          and sheet_date(Path("2026-10-15-guards.xlsx")) == "2026-10-15")
 
     # --- the import run must be recorded by the runner (editing the runner cannot drop it)
     good_runner = ("def main():\n    with import_run.tracked_import_run(url, key, args.apply, export_day=EXPORT_DAY) as run_id:\n"

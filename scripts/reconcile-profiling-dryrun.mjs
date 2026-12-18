@@ -17,7 +17,7 @@
 //
 // ── WHAT THIS IS NOT ────────────────────────────────────────────────────────
 // This is an ADVISORY report. The authoritative "what will change" is the
-// reseed dry run (`reseed_run_chunked_<date>.py`), which runs the real matching
+// reseed dry run (`reseed_run_chunked.py`), which runs the real matching
 // and COALESCE server-side. This script exists for the one thing that report
 // does not give you: the fill-vs-overwrite split and sample diffs.
 //
@@ -631,7 +631,7 @@ for (const f of NOT_IMPORTED) console.log(line(f))
 const phantom = NOT_IMPORTED.reduce((a, f) => a + stats[f.db].fill + stats[f.db].overwrite, 0)
 console.log(`(${phantom} sheet-vs-DB differences above are NOT pending changes.)`)
 
-console.log('\nADVISORY. The authoritative change set is the reseed dry run (reseed_run_chunked_<date>.py).')
+console.log('\nADVISORY. The authoritative change set is the reseed dry run (reseed_run_chunked.py).')
 console.log('\n--- sample OVERWRITES (DB value -> export value), fields the reseed writes ---')
 for (const f of IMPORTED) {
   const s = stats[f.db]

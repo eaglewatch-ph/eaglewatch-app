@@ -14,14 +14,17 @@
 --   5. AFTER INSERT trigger on dtr_entries (SECURITY DEFINER): history of that guard-day with no cell is re-attached to the new cell (dtr_entry_id only). recorded_detachment_id / detachment_id are NOT touched: the #2968
 --      read policy trusts the recorded site, so a cell rebuilt at another site never hands the old site's history to the new site. DEFINER because the audit table has no write policy for sessions (lint:trigger-rls).
 --      Every cell INSERT holds the guard-day lock (dar_claim_lock), so re-links of one guard-day serialise.
---   The read policy is UNCHANGED: it reads through the parent cell, so a row whose cell is gone for good is readable by the admin tier only. That fails closed on purpose.
+--   6. The read policy "dtr_confirmation_audit: authenticated read" (ALTER POLICY, every arm restated from 20270118130000 section 7) takes its own-row arm from the HISTORY row's own guard_id, no longer from the parent
+--      cell's current guard (R1-B1): a cell re-pointed to another guard no longer hands the first guard's history to the second. It still reads through the parent cell, so a row whose cell is gone for good is
+--      readable by the admin tier only. That fails closed on purpose.
+--   The close row of section 4 is stamped audited_at = clock_timestamp() (R1-B4), not the column default now() (the transaction start): a confirm committed while the rebuild waited for its lock sorts BEFORE the close.
 --
 -- ORDER. Schema first: the audit page labels the guard from the new guard_id column, so this file is applied on the owner's go BEFORE the merge. Old app + new database is safe. The DDL takes brief locks
 --   (lock_timeout 5 s: a busy moment refuses and changes nothing; re-run). No cell or confirmation data changes; only guard_id is added to existing audit rows.
 --
 -- ROLLBACK (one transaction): drop the three triggers and their functions (trg_dtr_confirmation_history_relink / _close on dtr_entries, trg_dtr_confirmation_audit_fill_guard on the audit table);
 --   delete from dtr_confirmation_audit where dtr_entry_id is null; drop the dtr_entry_id foreign key, set it NOT NULL again, re-add it ON DELETE CASCADE, drop column guard_id;
---   re-run the create or replace function public.snapshot_dtr_confirmation() of 20270118130000 section 4 verbatim.
+--   re-run the create or replace function public.snapshot_dtr_confirmation() of 20270118130000 section 4 verbatim and the ALTER POLICY of its section 7 for dtr_confirmation_audit (own-row arm p.guard_id).
 -- replay-ok: the guard reads only objects earlier migrations created.
 
 -- 0. Guard.
@@ -149,8 +152,9 @@ BEGIN
     RETURN NULL;
   END IF;
   -- no cell: re-linked by dtr_confirmation_history_relink when the guard-day gets its next cell. recorded_detachment_id = the site the removed cell had (the confirmation it closes belongs there).
-  INSERT INTO public.dtr_confirmation_audit (dtr_entry_id, guard_id, detachment_id, recorded_detachment_id, work_date, action, actor_id)
-  VALUES (NULL, OLD.guard_id, OLD.detachment_id, OLD.detachment_id, OLD.work_date, 'unconfirmed', auth.uid());
+  -- audited_at = clock_timestamp(): the column default now() is the transaction start, which can sort before a confirm that committed while this rebuild waited for its lock (the history page and CSV order by audited_at).
+  INSERT INTO public.dtr_confirmation_audit (dtr_entry_id, guard_id, detachment_id, recorded_detachment_id, work_date, action, actor_id, audited_at)
+  VALUES (NULL, OLD.guard_id, OLD.detachment_id, OLD.detachment_id, OLD.work_date, 'unconfirmed', auth.uid(), clock_timestamp());
   RETURN NULL;
 END
 $fn$;
@@ -188,6 +192,28 @@ BEGIN
     FOR EACH ROW EXECUTE FUNCTION public.dtr_confirmation_history_relink();
 END
 $trg$;
+
+-- 5b. R1-B1: the own-row arm reads the history row's OWN guard_id (20270118130000 section 7 read it from the parent cell, p.guard_id, which follows a re-pointed cell). Every other arm is verbatim; ALTER POLICY keeps the name, command and roles.
+ALTER POLICY "dtr_confirmation_audit: authenticated read" ON public.dtr_confirmation_audit
+  USING (
+    (select public.is_active_user()) and (
+      (select public.is_admin_tier())
+      or exists (
+        select 1 from public.dtr_entries p
+         where p.id = dtr_confirmation_audit.dtr_entry_id and (
+               dtr_confirmation_audit.guard_id = any ((select public.viewer_employee_ids())::uuid[])
+            or p.detachment_id = dtr_confirmation_audit.recorded_detachment_id
+            or dtr_confirmation_audit.recorded_detachment_id = any ((select public.viewer_scope_detachment_ids())::uuid[])
+            or (dtr_confirmation_audit.recorded_detachment_id = any ((select public.viewer_coverage_detachment_ids())::uuid[])
+                and exists (
+                  select 1
+                    from unnest(
+                      (select public.viewer_coverage_window_detachments())::uuid[],
+                      (select public.viewer_coverage_window_froms())::date[],
+                      (select public.viewer_coverage_window_untils())::date[]) as w(d, f, u)
+                   where w.d = dtr_confirmation_audit.recorded_detachment_id and p.work_date between w.f and w.u))))
+    )
+  );
 
 -- 6. Postconditions: every problem is collected and raised once.
 DO $post$
@@ -247,6 +273,15 @@ BEGIN
   IF has_function_privilege('public', 'public.snapshot_dtr_confirmation()', 'EXECUTE') OR has_function_privilege('anon', 'public.snapshot_dtr_confirmation()', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.snapshot_dtr_confirmation()', 'EXECUTE') THEN
     problems := problems || 'snapshot_dtr_confirmation is executable by PUBLIC, anon or authenticated'::text;
+  END IF;
+  SELECT pg_get_expr(po.polqual, po.polrelid) INTO v_src FROM pg_policy po
+   WHERE po.polrelid = 'public.dtr_confirmation_audit'::regclass AND po.polname = 'dtr_confirmation_audit: authenticated read';
+  IF v_src IS NULL OR strpos(v_src, 'dtr_confirmation_audit.guard_id = ANY') = 0 OR strpos(v_src, 'p.guard_id') > 0 THEN
+    problems := problems || 'the dtr_confirmation_audit read policy is missing or its own-row arm does not read the history row''s own guard_id'::text;
+  END IF;
+  SELECT p.prosrc INTO v_src FROM pg_proc p WHERE p.oid = 'public.dtr_confirmation_history_close()'::regprocedure;
+  IF strpos(v_src, 'clock_timestamp()') = 0 THEN
+    problems := problems || 'dtr_confirmation_history_close does not stamp audited_at with clock_timestamp()'::text;
   END IF;
   IF cardinality(problems) > 0 THEN
     RAISE EXCEPTION 'dtr_confirmation_history_survives_rebuild: % postcondition(s) not met:%', cardinality(problems), E'\n  - ' || array_to_string(problems, E'\n  - ');

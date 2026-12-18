@@ -15,7 +15,7 @@
 --               608 null det, store S · 609 null det null store · 610 the SA's OWN employee @B 11-11 · 611 the guard user's employee @B 11-11
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(102);
+select plan(105);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -460,6 +460,22 @@ select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000
 select is(position('617' in pg_temp.dtr_audit()), 0, 'history_relinked_deny (#204): the DC of B, whose site now holds the rebuilt cell, does NOT read the history recorded at A');
 select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0008","role":"authenticated"}', true);
 select is((select count(*)::int from public.dtr_confirmation_audit where guard_id = pg_temp.e(51)), 2, 'history_orphan_allow (#204): the admin tier reads the history of a cell that is gone');
+reset role;
+
+-- R1-B1: the own-row arm follows the HISTORY row's guard, not the parent cell's current guard. e(6) (the SA2 account, scope: store S only) has a cell at A confirmed; the cell is then re-pointed to e(11) (the unassigned supervisor).
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values ('26200000-0000-4000-8000-000000000619', pg_temp.e(6), pg_temp.d(1), null, '2026-11-18', 'present', 'soundoff');
+update public.dtr_entries set confirmed_by = pg_temp.u(8), confirmed_at = now() where id = '26200000-0000-4000-8000-000000000619';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0006","role":"authenticated"}', true);
+select is(position('619' in pg_temp.dtr_audit()) > 0, true, 'history_own_allow (#204 R1-B1): the guard the history is about reads it while the cell is still theirs');
+reset role;
+update public.dtr_entries set guard_id = pg_temp.e(11) where id = '26200000-0000-4000-8000-000000000619';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0006","role":"authenticated"}', true);
+select is(position('619' in pg_temp.dtr_audit()) > 0, true, 'history_own_allow_repointed (#204 R1-B1): the guard the history is about still reads it after the cell was re-pointed to another guard');
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a000b","role":"authenticated"}', true);
+-- FAILS IF a cell re-pointed to another guard hands the first guard's confirmation history to the new one (the own-row arm read the parent cell's current guard)
+select is(position('619' in pg_temp.dtr_audit()), 0, 'history_own_deny_repointed (#204 R1-B1): the guard the cell was re-pointed to does NOT read the history of the first guard');
 reset role;
 
 select * from finish();

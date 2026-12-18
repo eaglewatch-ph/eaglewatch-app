@@ -2577,7 +2577,7 @@ update public.licence_applied_ops t set superseded_by = l.id from public.licence
  where t.employee_id = l.employee_id and l.superseded_at is null and t.superseded_at is not null and t.superseded_by is null and t.employee_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959), pg_temp.g(5960));
 select pg_temp.expire(5957); select pg_temp.expire(5959); select pg_temp.expire(5960);
 -- M7P (#229, BUG). Failure caught: the undo of a transfer A->B while the guard is on a kept loan B->C repointed the loan's ledger row to A but left the guard's EARLIER row P (transfer X->A, superseded by the cancelled transfer's row T)
--- naming T, so the loan's return to A (posting guard rule 2) re-activated nothing and a later undo of X->A with an expired licence in enforce was refused licence_unprovable. 5961 = the sequence in full (stores X1, A2, B3, C5);
+-- naming T, so the loan's return to A (posting guard rule 2) re-activated nothing and a later undo of X->A with an expired licence in enforce was refused licence_unprovable. 5961 = the sequence in full (stores X1, A2, B5, C3: every transfer goes to an open store; the loan to the closed D3, as in M7L);
 -- 5963 = deny: the same shape whose A->B transfer is NOT undone (its chain stays P by T, T by L); 5964 = deny: P ends in a store that is not the home store A (as an unnoted store change in between leaves it): nothing is relinked.
 -- The two transfers write their ledger rows through the real materialize path (a noted change inserts a new row and links the old one); the loan's row is written by hand like M7L (the fixtures write status with plain UPDATEs,
 -- which leave no op note and, in this one transaction, rewrite the live row in place), linked as the real writer links it: T is superseded_by the loan's row.
@@ -2594,7 +2594,7 @@ begin
    where t.employee_id = pg_temp.g(p_gd) and t.request_id = pg_temp.q(p_rq2) and l.employee_id = t.employee_id and l.superseded_at is null;
 end $f$;
 -- the guard's three rows: P (transfer X->A), T (transfer A->B), L (the loan): live, or by which row each was superseded ('-' = none)
-create function pg_temp.chain(p_gd int, p_rq1 int, p_rq2 int) returns text language sql as $f$
+create function pg_temp.lchain(p_gd int, p_rq1 int, p_rq2 int) returns text language sql as $f$
   with p as (select * from public.licence_applied_ops where employee_id = pg_temp.g(p_gd) and request_id = pg_temp.q(p_rq1)),
        t as (select * from public.licence_applied_ops where employee_id = pg_temp.g(p_gd) and request_id = pg_temp.q(p_rq2)),
        l as (select o.* from public.licence_applied_ops o join public.guard_movement_reports m on m.id = o.movement_id where o.employee_id = pg_temp.g(p_gd) and m.movement_type = 'on_duty_borrowed')
@@ -2602,7 +2602,7 @@ create function pg_temp.chain(p_gd int, p_rq1 int, p_rq2 int) returns text langu
       || ' T' || (case when t.superseded_at is null then 'live' else 'by' || coalesce(case t.superseded_by when p.id then 'P' when l.id then 'L' end, '-') end)
       || ' L' || (case when l.superseded_at is null then 'live' else 'spent' end)
     from p, t, l $f$;
-select pg_temp.mkchain(5961, 5961, 5962, 1, 2, 3, 5); select pg_temp.mkchain(5963, 5963, 5964, 1, 2, 3, 5); select pg_temp.mkchain(5964, 5965, 5966, 1, 2, 3, 5);
+select pg_temp.mkchain(5961, 5961, 5962, 1, 2, 5, 3); select pg_temp.mkchain(5963, 5963, 5964, 1, 2, 5, 3); select pg_temp.mkchain(5964, 5965, 5966, 1, 2, 5, 3);
 update public.licence_applied_ops set applied_detachment_id = pg_temp.dt(1) where employee_id = pg_temp.g(5964) and request_id = pg_temp.q(5965);
 select pg_temp.expire(5961);
 -- M7a (BUG, R1-B1): transfer A->B, a standalone Assignment Order to B (a later placement that owns B), the loan B->C, undo. Failure caught: the undo repointed that loan's return store to the home store A although the later
@@ -2712,16 +2712,16 @@ insert into t_x values ('m7lsm', (select right(m.prior_detachment_id::text, 1) f
 select pg_temp.as_user('a8a8a8a8-0000-4000-8000-0000000000a1'); set local role authenticated;
 insert into t_x values ('m7pu', pg_temp.out(5962, 5961, 'cancelled'));
 reset role;
-insert into t_x values ('m7pc1', pg_temp.chain(5961, 5961, 5962));
+insert into t_x values ('m7pc1', pg_temp.lchain(5961, 5961, 5962));
 select pg_temp.as_user('a8a8a8a8-0000-4000-8000-0000000000a1'); set local role authenticated;
 insert into t_x values ('m7pr', pg_temp.retb(5961));
 reset role;
-insert into t_x values ('m7pc2', pg_temp.chain(5961, 5961, 5962));
+insert into t_x values ('m7pc2', pg_temp.lchain(5961, 5961, 5962));
 select pg_temp.as_user('a8a8a8a8-0000-4000-8000-0000000000a1'); set local role authenticated;
 insert into t_x values ('m7px', pg_temp.out(5961, 5961, 'cancelled'));
 insert into t_x values ('m7pdu', pg_temp.out(5966, 5964, 'cancelled'));
 reset role;
-insert into t_x values ('m7pd', pg_temp.chain(5963, 5963, 5964)), ('m7pe', pg_temp.chain(5964, 5965, 5966));
+insert into t_x values ('m7pd', pg_temp.lchain(5963, 5963, 5964)), ('m7pe', pg_temp.lchain(5964, 5965, 5966));
 update public.licence_posting_settings set mode = 'report' where id;
 select is((select v from t_x where k = 'u1a') || ':' || (pg_temp.mvof(5001) is null)::text || ':' || (select status from public.guard_requests where id = pg_temp.q(5002)) || ':' || (pg_temp.mvof(5002) is not null)::text,
   'restored:on_vacation_leave@1:cancelled:true:approved:true', '#3116 U1 BUG (cancel): undoing V1 while V2 still covers today keeps the vacation; V1''s movement is deleted, V2 and its movement are untouched');
@@ -2785,11 +2785,11 @@ select is((select v from t_x where k = 'm7lo'), '2', '#216 M7L deny: the ledger 
 select is((select v from t_x where k = 'm7lq') || '|' || (select v from t_x where k = 'm7lqp') || '|' || (select v from t_x where k = 'm7lqr'), 'restored:borrowed@3:cancelled|2|returned::on_duty@2', '#216 / #241 M7L deny: a transfer that posted nothing (no ledger row of its own: the guard already sat at B) proves nothing about A: the loan''s ledger row stays at B, and (#241) so does the loan''s return store, so the expired-licence return lands the guard back at B (provable), not at A');
 select is((select v from t_x where k = 'm7ls') || '|' || (select v from t_x where k = 'm7lst') || '|' || (select v from t_x where k = 'm7lsm') || '|' || (select v from t_x where k = 'm7lsp'), 'restored:borrowed@3:cancelled|22|2|2', '#241 M7L deny (status-only transfer, R1-S1): the transfer wrote a ledger row of its own but with prior store = applied store = B (it never moved the guard from A), so the undo succeeds and neither the kept loan''s return store nor its ledger row moves to A');
 select is((select v from t_x where k = 'm7lqm'), '2', '#241 M7L deny (no-op transfer): the transfer never moved the guard (it already sat at B, so its own snapshot shows prior store = its store), so the guard never was at A: the undo succeeds and the kept loan still returns to B, not to the request''s home store A');
-select is((select v from t_x where k = 'm7pu') || '|' || (select v from t_x where k = 'm7pc1'), 'restored:borrowed@5:cancelled|PbyL Tby- Llive', '#229 M7P BUG: the undo of A->B on the kept loan links the guard''s earlier transfer row P (X->A) to the loan''s row, not to the cancelled transfer''s row T (which points at nothing)');
+select is((select v from t_x where k = 'm7pu') || '|' || (select v from t_x where k = 'm7pc1'), 'restored:borrowed@3:cancelled|PbyL Tby- Llive', '#229 M7P BUG: the undo of A->B on the kept loan links the guard''s earlier transfer row P (X->A) to the loan''s row, not to the cancelled transfer''s row T (which points at nothing)');
 select is((select v from t_x where k = 'm7pr') || '|' || (select v from t_x where k = 'm7pc2'), 'returned::on_duty@2|Plive Tby- Lspent', '#229 M7P BUG: the loan''s return to home A spends the loan''s row and re-activates P (the guard has a live ledger row again)');
 select is((select v from t_x where k = 'm7px'), 'restored:on_duty@1:cancelled', '#229 M7P BUG: with an expired licence in enforce the undo of X->A is provable from the re-activated row, not refused licence_unprovable');
 select is((select v from t_x where k = 'm7pd'), 'PbyT TbyL Llive', '#229 M7P deny: a guard of the same shape whose A->B transfer is NOT undone keeps its chain (P by T, T by the loan)');
-select is((select v from t_x where k = 'm7pdu') || '|' || (select v from t_x where k = 'm7pe'), 'restored:borrowed@5:cancelled|PbyT TbyL Llive', '#229 M7P deny: when P ends in a store that is not the home store nothing is relinked (the undo still succeeds, no raise)');
+select is((select v from t_x where k = 'm7pdu') || '|' || (select v from t_x where k = 'm7pe'), 'restored:borrowed@3:cancelled|PbyT TbyL Llive', '#229 M7P deny: when P ends in a store that is not the home store nothing is relinked (the undo still succeeds, no raise)');
 select is((select v from t_x where k = 'sk7') || '|' || (select v from t_x where k = 'sk8') || '|' || (select v from t_x where k = 'sk9') || '|' || (select v from t_x where k = 'sk0'), 'true|false|true|false',
   '#3291 / #3358 store helper (as the editor the app probe reads it): a later Assignment Order keeps the store, and so does the one unreturned loan of the transfer''s store (its return store is repointed by the undo); a returned loan and no later entry do not');
 select is((select v from t_x where k = 'm10'), 'restored:on_sick_leave@1:cancelled', '#3291 M10 BUG: a transfer undone after a later sick-leave entry keeps the sick leave and the guard goes to home A');

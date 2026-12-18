@@ -15,7 +15,7 @@
 --               608 null det, store S · 609 null det null store · 610 the SA's OWN employee @B 11-11 · 611 the guard user's employee @B 11-11
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(96);
+select plan(107);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -26,6 +26,9 @@ create function pg_temp.dtr() returns text language sql stable as $$
   select coalesce(string_agg(right(id::text, 3), ',' order by id), '') from public.dtr_entries where id::text like '26200000-0000-4000-8000-0000000%' $$;
 create function pg_temp.so_audit() returns text language sql stable as $$
   select coalesce(string_agg(right(soundoff_id::text, 3), ',' order by soundoff_id), '') from public.guard_soundoff_audit where soundoff_id::text like '26200000-0000-4000-8000-0000000%' $$;
+create function pg_temp.dtr_cells() returns text language sql stable as $$
+  select coalesce(string_agg(right(id::text, 3), ',' order by id), '') from public.dtr_entries where id = '26200000-0000-4000-8000-000000000619' $$;
+grant execute on function pg_temp.dtr_cells() to public;
 create function pg_temp.dtr_audit() returns text language sql stable as $$
   select coalesce(string_agg(right(dtr_entry_id::text, 3), ',' order by dtr_entry_id), '') from public.dtr_confirmation_audit where dtr_entry_id::text like '26200000-0000-4000-8000-0000000%' $$;
 create function pg_temp.reviews() returns text language sql stable as $$
@@ -432,6 +435,63 @@ select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000
 select ok(position('615' in pg_temp.dtr_audit()) > 0 and position('615' in pg_temp.reviews()) > 0, 'history_no_post_cross_store: the admin still reads both rows');
 reset role;
 select is((select recorded_detachment_id from public.sa_coverup_reviews where dtr_entry_id = '26200000-0000-4000-8000-000000000615') is null, true, 'history_no_post_cross_store: the review keeps its NULL stamp (nothing re-stamps it to a site)');
+
+-- ---- #204 (20270305100000): history that outlives a rebuilt or removed cell keeps the site it was recorded at ----------------------------------
+-- e(50): a cell at A, confirmed (the real trigger stamps A), then the cell is removed and re-created at B (a rebuild at another site): the history is re-linked to the new cell and still says A.
+-- e(51): a cell at A, confirmed, then removed for good: the history has no cell any more.
+insert into public.employees (id, employee_type, status, linked_user_ids, store_id) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[], '26200000-0000-4000-8000-0000000e0002' from generate_series(50, 51) n;
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values
+  ('26200000-0000-4000-8000-000000000616', pg_temp.e(50), pg_temp.d(1), null, '2026-11-17', 'present', 'soundoff'),
+  ('26200000-0000-4000-8000-000000000618', pg_temp.e(51), pg_temp.d(1), null, '2026-11-17', 'present', 'soundoff');
+update public.dtr_entries set confirmed_by = pg_temp.u(8), confirmed_at = now() where id in ('26200000-0000-4000-8000-000000000616', '26200000-0000-4000-8000-000000000618');
+delete from public.dtr_entries where id in ('26200000-0000-4000-8000-000000000616', '26200000-0000-4000-8000-000000000618');
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values
+  ('26200000-0000-4000-8000-000000000617', pg_temp.e(50), pg_temp.d(2), null, '2026-11-17', 'present', 'soundoff');
+create function pg_temp.hist(p_guard uuid) returns text language sql stable as $$
+  select coalesce(string_agg(action || ':' || coalesce(right(dtr_entry_id::text, 3), '-') || ':' || (recorded_detachment_id = '26200000-0000-4000-8000-0000000d0001')::text, ',' order by action), '')
+    from public.dtr_confirmation_audit where guard_id = p_guard $$;
+grant execute on function pg_temp.hist(uuid) to public;
+select is(pg_temp.hist(pg_temp.e(50)), 'confirmed:617:true,unconfirmed:617:true', 'fixture (#204): the history of the rebuilt cell is linked to the new cell and still recorded at A');
+select is(pg_temp.hist(pg_temp.e(51)), 'confirmed:-:true,unconfirmed:-:true', 'fixture (#204): the history of the removed cell has no cell and is recorded at A');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0005","role":"authenticated"}', true);
+-- FAILS IF a re-linked row stops being readable by staff of the site it was recorded at (the head SA of both sites)
+select ok(position('617' in pg_temp.dtr_audit()) > 0, 'history_relinked_allow (#204): the head SA, whose scope holds the recorded site A, reads the history re-linked to the cell that now sits at B');
+select is((select count(*)::int from public.dtr_confirmation_audit where guard_id = pg_temp.e(51)), 0, 'history_orphan_deny (#204): a head SA reads no history of a cell that is gone (no parent to read through)');
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0002","role":"authenticated"}', true);
+-- FAILS IF the site a rebuilt cell moved to inherits the old site's history (#2968): re-linking must not re-stamp the row
+select is(position('617' in pg_temp.dtr_audit()), 0, 'history_relinked_deny (#204): the DC of B, whose site now holds the rebuilt cell, does NOT read the history recorded at A');
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0008","role":"authenticated"}', true);
+select is((select count(*)::int from public.dtr_confirmation_audit where guard_id = pg_temp.e(51)), 2, 'history_orphan_allow (#204): the admin tier reads the history of a cell that is gone');
+reset role;
+
+-- R1-B1: the own-row arm follows the HISTORY row's guard, not the parent cell's current guard. e(6) (the SA2 account, scope: store S only) has a cell at A, confirmed (history: guard e(6), recorded at A).
+-- The cell is then moved to B (still e(6)'s: only the own-row arm can grant, the same-site arm no longer matches), then re-pointed to e(11) (the unassigned supervisor, no scope: sees only their own cell).
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values ('26200000-0000-4000-8000-000000000619', pg_temp.e(6), pg_temp.d(1), null, '2026-11-18', 'present', 'soundoff');
+update public.dtr_entries set confirmed_by = pg_temp.u(8), confirmed_at = now() where id = '26200000-0000-4000-8000-000000000619';
+update public.dtr_entries set detachment_id = pg_temp.d(2) where id = '26200000-0000-4000-8000-000000000619';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0006","role":"authenticated"}', true);
+select is(position('619' in pg_temp.dtr_audit()) > 0, true, 'history_own_allow (#204 R1-B1): the guard the history is about reads it through their own cell even after the cell moved to another site');
+reset role;
+update public.dtr_entries set guard_id = pg_temp.e(11) where id = '26200000-0000-4000-8000-000000000619';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0011","role":"authenticated"}', true);
+select is(pg_temp.dtr_cells(), '619', 'fixture (#204 R1-B1): the guard the cell was re-pointed to sees the cell (so a deny below is not a hidden parent)');
+-- FAILS IF a cell re-pointed to another guard hands the first guard's confirmation history to the new one (the own-row arm read the parent cell's current guard)
+select is(position('619' in pg_temp.dtr_audit()), 0, 'history_own_deny_repointed (#204 R1-B1): the guard the cell was re-pointed to does NOT read the history of the first guard');
+reset role;
+
+-- R2-B1: the same-site arm must not grant it either. e(6) has a cell at A (id ...640), confirmed (history: guard e(6), recorded at A). The cell STAYS at A and is re-pointed to e(11) (no scope: reads only their own cell).
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values ('26200000-0000-4000-8000-000000000640', pg_temp.e(6), pg_temp.d(1), null, '2026-11-19', 'present', 'soundoff');
+update public.dtr_entries set confirmed_by = pg_temp.u(8), confirmed_at = now() where id = '26200000-0000-4000-8000-000000000640';
+update public.dtr_entries set guard_id = pg_temp.e(11) where id = '26200000-0000-4000-8000-000000000640';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0011","role":"authenticated"}', true);
+select is((select count(*)::int from public.dtr_entries where id = '26200000-0000-4000-8000-000000000640'), 1, 'fixture (#204 R2-B1): the guard the cell was re-pointed to (cell still at the recorded site) sees the cell');
+-- FAILS IF the same-site arm grants on the parent cell's site alone: a cell re-pointed to another guard at the SAME site would hand the first guard's history to the new guard
+select is((select count(*)::int from public.dtr_confirmation_audit where dtr_entry_id = '26200000-0000-4000-8000-000000000640'), 0, 'history_same_site_deny_repointed (#204 R2-B1): the guard a same-site cell was re-pointed to does NOT read the history of the first guard');
+reset role;
 
 select * from finish();
 rollback;

@@ -597,6 +597,27 @@ describe('restore (sound-offs) — one-day-off index refusal', () => {
     expect(restoreGuardSoundoffLocked).toHaveBeenCalledTimes(1)
   })
 
+  // Catches: a Restore that the database refuses for a pending report on a later End showing the generic "could not restore" text, or carrying on with the rest of the batch (#187).
+  it('restoreGuardSoundoffs answers the pending-report sentence when a later End has a report waiting, and stops there', async () => {
+    superAdmin()
+    ownerStub = { a: 'x', b: 'x' }
+    restoreGuardSoundoffLocked.mockResolvedValue({ kind: 'report-pending' })
+    const res = await restoreGuardSoundoffs(['a', 'b'])
+    expect(res).toEqual({ ok: false, error: 'a later End of Duty of this guard has a report waiting for review. Decide that report first, then restore.' })
+    expect(restoreGuardSoundoffLocked).toHaveBeenCalledTimes(1)
+  })
+
+  // Catches: a trashed Start + End pair restored oldest first, so the Start is judged while its End is still in Trash and meets a later End's pending report (#187 R1-F1).
+  it('restoreGuardSoundoffs restores a guard\'s rows newest first: the End before its Start', async () => {
+    superAdmin()
+    ownerStub = { start: 'x', end: 'x' }
+    filedStub = { start: { submitted_at: '2026-06-10T00:00:00Z', time_spent_mins: null }, end: { submitted_at: '2026-06-10T08:00:00Z', time_spent_mins: null } }
+    restoreGuardSoundoffLocked.mockResolvedValue(ok)
+    const res = await restoreGuardSoundoffs(['start', 'end'])
+    expect(res).toMatchObject({ ok: true, count: 2 })
+    expect(restoreGuardSoundoffLocked.mock.calls.map((c) => c[2])).toEqual(['end', 'start'])
+  })
+
   it('restoreSoundoffs (SA) does the same', async () => {
     superAdmin()
     updateErrors = [dayOffViolation('sa_soundoffs')]
@@ -605,7 +626,7 @@ describe('restore (sound-offs) — one-day-off index refusal', () => {
     expect((res as { error: string }).error).toMatch(FRIENDLY)
   })
 
-  it('guard sound-offs restore ONE row per locked call, guards ascending then oldest first, never a chunked UPDATE', async () => {
+  it('guard sound-offs restore ONE row per locked call, guards ascending then newest first, never a chunked UPDATE', async () => {
     superAdmin()
     ownerStub = { a: 'x', b: 'x', c: 'x' }
     guardStub = { a: 'g2', b: 'g1', c: 'g1' }

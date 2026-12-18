@@ -603,7 +603,7 @@ select is((select c.outcome || '|' || (c.guard_id = pg_temp.eid(98))::text from 
   'dtr_conflict_resolutions.guard_id', 'guard_fatigue_alerts.guard_id', 'ias_records.guard_id', 'inspection_submissions.guard_id',
   'awol_cases.employee_id', 'disciplinary_records.employee_id', 'employee_memorandums.employee_id', 'biometric_unmapped_scans.resolved_to_employee_id',
   'arrival_discipline_escalations.guard_id', 'single_post_recon_escalations.guard_id', 'seven_day_duties.guard_id',
-  'seven_day_advance_requests.guard_id']) c), 'reused|true', 'R2-B1 end to end: the claim of the placeholder after an import reuses the same placeholder');
+  'seven_day_advance_requests.guard_id', 'dtr_confirmation_audit.guard_id']) c), 'reused|true', 'R2-B1 end to end: the claim of the placeholder after an import reuses the same placeholder');
 select is(pg_temp.phone(98), null, 'R2-B1 end to end: ... and the reused placeholder carries no phone from the sheet');
 
 -- R2-B2: an apply whose only row is the placeholder-name row still records its export day (through the new person's snapshot), so an older sheet cannot follow it

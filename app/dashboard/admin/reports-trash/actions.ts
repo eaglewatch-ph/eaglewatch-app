@@ -192,7 +192,8 @@ async function setDeleted(kind: Kind, ids: string[], restore: boolean): Promise<
   }
 
   // Guard sound-offs restore ONE row per call under the guard's own lock (restore_guard_soundoff_locked): the restore re-derives the
-  // guard's DTR cell and can change what a concurrent delete / edit of the same guard judged. Guards ascending, then oldest first.
+  // guard's DTR cell and can change what a concurrent delete / edit of the same guard judged. Guards ascending, then NEWEST first (#187: a trashed Start + End pair comes back End first,
+  // so the Start meets its own End, not a later End with a pending report; the reverse of the oldest-first Trash order).
   if (kind === 'guard_soundoff' && restore) {
     const rows: { id: string; guard_id: string; submitted_at: string }[] = []
     for (const c of chunk(ids, PURGE_CHUNK)) {
@@ -201,7 +202,7 @@ async function setDeleted(kind: Kind, ids: string[], restore: boolean): Promise<
       if (error) return { ok: false, error: failedText('Restore') }
       rows.push(...((data ?? []) as { id: string; guard_id: string; submitted_at: string }[]))
     }
-    rows.sort((a, b) => (a.guard_id < b.guard_id ? -1 : a.guard_id > b.guard_id ? 1 : a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : a.id < b.id ? -1 : 1))
+    rows.sort((a, b) => (a.guard_id < b.guard_id ? -1 : a.guard_id > b.guard_id ? 1 : a.submitted_at < b.submitted_at ? 1 : a.submitted_at > b.submitted_at ? -1 : a.id < b.id ? -1 : 1))
     const restored: string[] = []
     // The request's ip / user agent, resolved once: the audit row is written inside the restore transaction (R7-B7).
     const { ip, userAgent } = await resolveAuditContext()
@@ -218,6 +219,8 @@ async function setDeleted(kind: Kind, ids: string[], restore: boolean): Promise<
       if (out.kind === 'busy') return { ok: false, error: `${stoppedText()}${LOCKED_WRITE_BUSY}` }
       // #170: an End (or the Start of one) on the actor's own record stays where it is, for every role; nothing is retried.
       if (out.kind === 'own-record-locked') return { ok: false, error: `${stoppedText()}${OWN_RECORD_LOCKED_MESSAGE}` }
+      // #187: a later End of this guard has a report waiting for review; bringing this one back would re-anchor it. Fixed copy, nothing is retried.
+      if (out.kind === 'report-pending') return { ok: false, error: `${stoppedText()}a later End of Duty of this guard has a report waiting for review. Decide that report first, then restore.` }
       if (out.kind === 'one-store') {
         // #2573: the database's one-store refusal; EWS01 = a clash (fixed sentence), the other two tokens = an unsafe-to-judge save (retry text)
         const clash = (out.error as { code?: string } | null)?.code === 'EWS01'

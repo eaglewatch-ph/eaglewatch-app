@@ -6,8 +6,10 @@
 // edits.
 //
 // Join notes:
-//   - dtr_entry_id → dtr_entries has a real FK, so the entry → guard
-//     embed works via PostgREST.
+//   - guard_id → employees has a real FK (#204), so the guard embeds
+//     directly via PostgREST. The label no longer goes through the cell
+//     (dtr_entry_id → dtr_entries is ON DELETE SET NULL now): a history
+//     row whose cell was removed or rebuilt still shows its guard.
 //   - actor_id and detachment_id on dtr_confirmation_audit are
 //     intentionally denormalized (no FK) per the original migration's
 //     "audit rows survive even after the FK target is deleted"
@@ -62,7 +64,7 @@ export default async function DtrConfirmationAuditPage({
     .from('dtr_confirmation_audit')
     .select(`
       id, work_date, action, audited_at, actor_id, detachment_id,
-      entry:dtr_entries!dtr_entry_id(guard_id, employees!guard_id(full_name, guard_code))
+      guard:employees!guard_id(full_name, guard_code)
     `, { count: 'exact' })
     .gte('audited_at', phtDayBoundsUtc(from).gteUtc)
     .lte('audited_at', phtDayBoundsUtc(to).lteUtc)
@@ -89,7 +91,7 @@ export default async function DtrConfirmationAuditPage({
     audited_at: string
     actor_id: string | null
     detachment_id: string | null
-    entry: { employees?: { full_name?: string; guard_code?: string } | null } | null
+    guard: { full_name?: string; guard_code?: string } | null
   }
   const rawRows = (data ?? []) as RawRow[]
   const total      = count ?? 0
@@ -120,7 +122,7 @@ export default async function DtrConfirmationAuditPage({
 
   const rows: DtrAuditRow[] = rawRows.map((r) => {
     const act   = r.actor_id ? actorById.get(r.actor_id) : null
-    const guard = r.entry?.employees ?? null
+    const guard = r.guard ?? null
     return {
       id:              r.id,
       work_date:       r.work_date,

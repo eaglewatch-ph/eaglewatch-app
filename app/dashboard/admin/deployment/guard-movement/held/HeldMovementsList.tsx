@@ -28,8 +28,8 @@ export type HeldRow = {
   storeName: string
   /** YYYY-MM-DD, or '' when the movement row could not be read. */
   effectiveDate: string
-  /** The movement's updated_at as read with the page ('' when the movement row could not be read): the clear is refused if it has changed since. */
-  updatedAt: string
+  /** The movement's row version (rev) as read with the page (null when the movement row could not be read): the clear is refused if the movement has changed since. */
+  rev: number | null
   /** ISO instant the hold was listed. */
   listedAt: string
   reason: string
@@ -52,7 +52,7 @@ export default function HeldMovementsList({ rows }: { rows: HeldRow[] }) {
     start(async () => {
       let res: Awaited<ReturnType<typeof clearHeldMovement>>
       try {
-        res = await clearHeldMovement(row.movementId, note, row.updatedAt)
+        res = await clearHeldMovement(row.movementId, note, row.rev)
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'held-movement:clear')
         // The call rejected (network drop, deploy, a refused session): the clear may have landed, so repaint once.

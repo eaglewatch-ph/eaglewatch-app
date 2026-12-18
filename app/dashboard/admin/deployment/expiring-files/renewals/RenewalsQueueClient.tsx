@@ -697,6 +697,7 @@ export default function RenewalsQueueClient({
           ...(numberChanged ? { correctedNumber: correctedNum } : {}),
           ...(address ? { address } : {}),
           ...(addressCheck ? { addressCheck } : {}),
+          ...(row.rev != null ? { expectedRev: row.rev } : {}),
         })
         // The server answered. approveRenewal revalidates on every ok path (approved and already-current), so that is the one repaint owner: an ok
         // needs no client refresh (which also covers a refresh an earlier rejection left owed). A returned error revalidates nothing, and the
@@ -821,7 +822,7 @@ export default function RenewalsQueueClient({
     const ids = selectedIds
     startTransition(async () => {
       try {
-        const res = await bulkApproveRenewals({ submissionIds: ids, ...(bulkNeedsCheck && bulkTicked ? { addressCheckedFor: ids.map((id) => ({ id, stamp: pending.find((r) => r.id === id)?.addressStamp ?? null })) } : {}) })
+        const res = await bulkApproveRenewals({ submissionIds: ids, ...(ids.some((id) => pending.find((r) => r.id === id)?.rev != null) ? { expectedRevs: ids.map((id) => ({ id, rev: pending.find((r) => r.id === id)?.rev ?? null })) } : {}),...(bulkNeedsCheck && bulkTicked ? { addressCheckedFor: ids.map((id) => ({ id, stamp: pending.find((r) => r.id === id)?.addressStamp ?? null })) } : {}) })
         const owed = noteServerReached()
         if ('error' in res) { setMessage(errMessage(res)); if (owed) await safeRefresh(); return }
         clearSelection()

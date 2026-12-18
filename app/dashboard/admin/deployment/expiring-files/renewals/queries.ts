@@ -111,6 +111,12 @@ export type RenewalQueueRow = {
    * approve sends it back so a checked tick is refused when HR edited the address after the reviewer's page loaded. `null` = none (or the read failed).
    */
   addressStamp: string | null
+  /**
+   * The submission's row revision (`doc201_renewal_submissions.rev`) as this page was loaded, set on the WAITING lists only. Approve sends it back
+   * (`expectedRev`) so a renewal that was rejected and reopened, or otherwise changed, after the reviewer opened it is refused instead of approved.
+   * `null` = not read (a decided row, or the read failed: the approval then binds to the revision it loads itself, as before).
+   */
+  rev: number | null
 }
 
 export type RenewalApproverCheck = {
@@ -184,6 +190,27 @@ function mapRow(r: any, nameByUserId: Map<string, string>, today: string, nowMs:
     address: null,
     approverCheck: null,
     addressStamp: null,
+    rev: null,
+  }
+}
+
+/** Stamp each waiting row with its revision (service role, one chunked read of the base table: the view does not carry `rev`). A failed read leaves `rev: null`. */
+async function attachRevisions(rows: RenewalQueueRow[]): Promise<RenewalQueueRow[]> {
+  if (rows.length === 0) return rows
+  try {
+    const found = await selectAllInChunks<{ id: string; rev: number | string }>(
+      rows.map((r) => r.id),
+      (chunk) => (createAdminClient() as any).from('doc201_renewal_submissions').select('id, rev').in('id', chunk), // eslint-disable-line @typescript-eslint/no-explicit-any
+      { tiebreak: 'id' },
+    )
+    const revById = new Map(found.map((r) => [r.id, Number(r.rev)]))
+    return rows.map((r) => {
+      const rev = revById.get(r.id)
+      return typeof rev === 'number' && Number.isSafeInteger(rev) && rev > 0 ? { ...r, rev } : r
+    })
+  } catch {
+    console.error('[doc201] renewal revisions read failed')
+    return rows
   }
 }
 
@@ -348,7 +375,7 @@ export async function loadPendingSubmissions(
   const rows = res.data as any[]
   const nameByUserId = await resolveUserNames(supabase, rows.flatMap((r) => [r.submitted_by, r.decided_by]))
   const today = getRequestTodayPHT()
-  return { rows: await attachAddressLabels(rows.map((r) => mapRow(r, nameByUserId, today, nowMs)), { stamps: opts?.canEdit === true }), total: res.count, page: res.page }
+  return { rows: await attachRevisions(await attachAddressLabels(rows.map((r) => mapRow(r, nameByUserId, today, nowMs)), { stamps: opts?.canEdit === true })), total: res.count, page: res.page }
 }
 
 /**
@@ -430,7 +457,7 @@ export async function loadWaitingAddressPage(
   rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
   const nameByUserId = await resolveUserNames(supabase, rows.flatMap((r) => [r.submitted_by, r.decided_by]))
   const today = getRequestTodayPHT()
-  return { rows: await attachAddressLabels(rows.map((r) => mapRow(r, nameByUserId, today, getRequestNow()))), total: w.total, page: shown, ok: true }
+  return { rows: await attachRevisions(await attachAddressLabels(rows.map((r) => mapRow(r, nameByUserId, today, getRequestNow())))), total: w.total, page: shown, ok: true }
 }
 
 /** The waiting count for the tab chip (labels only). Null when the read failed (the chip is then hidden, never zero). */

@@ -339,6 +339,10 @@ type ApproveInput = {
   address?: AddressDecisionInput
   /** The approver's own address check (an address document whose uploader did not propose a different address). */
   addressCheck?: ApproverCheckInput
+  /** The submission revision (`rev`) the reviewer's page showed (RenewalQueueRow.rev). When present the approval is refused unless the row is still at
+   *  exactly that revision: a renewal rejected and reopened (or edited) after the panel opened is not approved. Absent = a caller that never read it
+   *  (an older open tab): the approval binds only to the revision it loads itself. */
+  expectedRev?: number
 }
 
 /** The answer of a checked transition as the approver reads it. `null` = it won (`ok`): carry on. */
@@ -369,6 +373,11 @@ async function approveCore(
 
   let sub = await loadSubmission(admin as any, input.submissionId)
   if (!sub) return { error: 'Submission not found.' }
+  // The revision the reviewer OPENED, compared BEFORE any take-over (which bumps rev) and before every exit; the claims below then bind to the
+  // revision loaded here, so a change after this point is refused by the claim itself. A present value that is not a positive integer fails closed.
+  if (input.expectedRev !== undefined && (!Number.isSafeInteger(input.expectedRev) || input.expectedRev < 1 || input.expectedRev !== Number(sub.rev))) {
+    return { error: RENEWAL_CHANGED_SINCE_OPENED }
+  }
   if (isStaleClaim(sub, Date.now())) {
     const took = await takeOverStaleClaim(admin, sub, user.id)
     if ('error' in took) return took
@@ -991,7 +1000,8 @@ export const bulkApproveRenewals = withRateLimit(null, async (
   // `addressCheckedFor`: the ids the approver ticked "I checked the address on every selected document" for, each with the stamp of the address on
   // file the page was loaded with (RenewalQueueRow.addressStamp). It counts only when it is EXACTLY the submitted set (a hidden row that reappeared,
   // or a stale tick, is a different set); a row whose address changed since the stamp is refused per row by approveCore.
-  input: { submissionIds: string[]; addressCheckedFor?: { id: string; stamp: string | null }[] },
+  // `expectedRevs`: the revision each row showed on the reviewer's page (RenewalQueueRow.rev); a row whose revision moved is refused per row.
+  input: { submissionIds: string[]; addressCheckedFor?: { id: string; stamp: string | null }[]; expectedRevs?: { id: string; rev: number | null }[] },
 ): Promise<BulkApproveResult> => {
   const gateRes = await requireAdminSectionEdit('deployment', 'approve document renewals')
   if (!gateRes.ok) return { error: gateRes.error }
@@ -1006,6 +1016,8 @@ export const bulkApproveRenewals = withRateLimit(null, async (
 
   const stampById = new Map<string, string | null>()
   if (Array.isArray(input.addressCheckedFor)) for (const c of input.addressCheckedFor) if (c && typeof c.id === 'string') stampById.set(c.id, typeof c.stamp === 'string' ? c.stamp : null)
+  const revById = new Map<string, number>()
+  if (Array.isArray(input.expectedRevs)) for (const c of input.expectedRevs) if (c && typeof c.id === 'string' && c.rev != null) revById.set(c.id, c.rev)
   const confirmed = Array.isArray(input.addressCheckedFor) && selectionKey(input.addressCheckedFor.map((c) => String(c?.id))) === selectionKey(input.submissionIds)
   // Does the selection hold a pending address document the approver must check? Without the confirmation nothing at all is approved (a refusal here is
   // one message, not N failures). approveCore refuses such a row again by itself, for a row that only became eligible after this read.
@@ -1036,7 +1048,7 @@ export const bulkApproveRenewals = withRateLimit(null, async (
   for (const submissionId of input.submissionIds) {
     const a = addressRows.get(submissionId)
     if (a?.address_check === 'different' && a.address_decision == null) { needSingleApproval += 1; continue }
-    const res = await approveBulkRow({ submissionId }, { addressChecked: confirmed, stamp: stampById.get(submissionId) ?? null })
+    const res = await approveBulkRow({ submissionId, ...(revById.has(submissionId) ? { expectedRev: revById.get(submissionId) } : {}) }, { addressChecked: confirmed, stamp: stampById.get(submissionId) ?? null })
     if ('error' in res) failed.push({ submissionId, error: res.error })
     else if (res.outcome === 'already_current') alreadyCurrent += 1
     else approved += 1

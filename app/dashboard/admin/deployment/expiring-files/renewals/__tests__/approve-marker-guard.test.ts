@@ -188,6 +188,28 @@ describe('approve marker guard', () => {
     it('a claim that misses because the row was decided keeps the already-decided answer', async () => {
       expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(DECIDED)
     })
+
+    // R1-B2: the reviewer opened the panel at rev 3; the row was rejected and reopened elsewhere (now rev 4, pending again) before they clicked Approve.
+    // Failure caught: the action loaded rev 4 itself and approved it, so the reviewer signed off on a row they never saw in this state.
+    it('an approval whose DISPLAYED rev is stale is refused before any claim, copy or apply', async () => {
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1', expectedRev: 3 })).toEqual(CHANGED)
+      expect(mocks.subUpdates).toEqual([])
+      expect(mocks.copy).not.toHaveBeenCalled()
+      expect(mocks.apply).not.toHaveBeenCalled()
+    })
+
+    it('the bulk approval refuses a row whose displayed rev is stale, per row, and a non-integer rev fails closed', async () => {
+      const id = '5ab00000-0000-4000-8000-0000000000a1'
+      const res = await bulkApproveRenewals({ submissionIds: [id], expectedRevs: [{ id, rev: 3 }] })
+      expect(res).toMatchObject({ ok: true, approved: 0, failed: [{ submissionId: id, error: CHANGED.error }] })
+      expect(await approveRenewal({ submissionId: id, expectedRev: '4' as unknown as number })).toEqual(CHANGED)
+      expect(mocks.subUpdates).toEqual([])
+    })
+
+    it('the displayed rev that still matches goes on to the claim', async () => {
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1', expectedRev: 4 })).toEqual(DECIDED)
+      expect(mocks.subUpdates).toHaveLength(1)
+    })
   })
 
   // doc201_apply_renewal can COMMIT (record written, marker cleared, 'renewed' event inserted with this

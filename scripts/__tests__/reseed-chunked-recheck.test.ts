@@ -635,6 +635,28 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     expect(r.out).not.toContain(SHEET)
   })
 
+  // bug caught: several codeless licence entries that match no employee all printed "-", so they could not be told apart or found in the sheet
+  it('two codeless licence entries that match no employee print their own sheet rows, and a row-less one prints an explicit label', () => {
+    const lic = (name: string) => ({ guard_code: null, employee_id: null, name, employee_type: 'SG', state: 'active' })
+    const r = run(
+      [A(), row('', 'Delta, Four', [], 57), row('', 'Echo, Five', [], 61)],
+      [[]],
+      false,
+      1,
+      [emp('10000', 'Alpha, One'), { guard_code: '', full_name: 'Delta, Four' }, { guard_code: '', full_name: 'Echo, Five' }],
+      [],
+      false,
+      0,
+      [{ licence: [lic('Delta, Four'), lic('Echo, Five'), lic('Zulu, Nine')] }],
+    )
+    const lines = r.out.split('\n').filter((l) => l.includes('licence expired / no date'))
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toContain('sheet row 57')
+    expect(lines[1]).toContain('sheet row 61')
+    expect(lines[2]).toContain('unmatched, no code')
+    expect(r.out).not.toContain('Delta')
+  })
+
   it('the printed report lists and counts a guard once in both lists when two chunks report it under its old and its new code', () => {
     const lic = (guard_code: string) => ({ guard_code, name: SHEET, employee_type: 'SG', state: 'active', licence_expiry_date: '2026-01-01' })
     const kept = (guard_code: string) => ({ guard_code, name: SHEET, sheet_status: 'on_duty', app_status: 'leave', changed_on: '2026-12-01' })

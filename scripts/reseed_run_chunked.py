@@ -617,8 +617,8 @@ def main() -> int:
 
         print("\n=== BLOCKED LICENCE PUT ON DUTY ===")
         print(f"  {len(lic_blocked)} person(s) expired / no licence date, on a posted status (the reseed never skips them; HR must fix the date)")
-        for p in lic_blocked:
-            print(f"  {p.get('guard_code') or (('employee ' + str(p['employee_id'])) if p.get('employee_id') else '-'):12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
+        for p, label in zip(lic_blocked, r.licence_entry_labels(lic_blocked, rows)):
+            print(f"  {label:12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
 
         if post:
             print("\n=== POST-IMPORT DB STATE ===")

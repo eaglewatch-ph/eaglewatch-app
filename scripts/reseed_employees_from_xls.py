@@ -804,6 +804,25 @@ def tag_sheet_rows(records: list[dict], rows: list[dict], name_key: str = "sheet
         rec["sheet_row"] = hits.pop(0) if hits else None
 
 
+def licence_entry_labels(entries: list[dict], rows: list[dict]) -> list[str]:
+    """How the licence block names each entry: its guard code, else `employee <id>`, else (a sheet row that matched no one) the sheet row that carries its name (compared without case), else `unmatched, no code`.
+    The sheet rows are read in order and each is used once, so two codeless entries with the same name get two different rows. Never prints the name itself."""
+    pending: dict = {}
+    for row in rows:
+        if str(row.get("guard_code") or "").strip() in ("", "-", "—") and row.get("_sheet_row"):
+            pending.setdefault(str(row.get("name") or "").strip().lower(), []).append(row["_sheet_row"])
+    labels = []
+    for p in entries:
+        if p.get("guard_code"):
+            labels.append(str(p["guard_code"]))
+        elif p.get("employee_id"):
+            labels.append(f"employee {p['employee_id']}")
+        else:
+            hits = pending.get(str(p.get("name") or "").strip().lower())
+            labels.append(f"sheet row {hits.pop(0)}" if hits else "unmatched, no code")
+    return labels
+
+
 def drop_name_code_conflicts_from_db(rows: list[dict], url: str, key: str,
                                      chunk_size: int | None = None,
                                      trace: list | None = None) -> list[dict]:
@@ -1276,8 +1295,8 @@ def main() -> int:
     lic_blocked = result.get("licence_blocked_on_duty") or []
     print("\n=== BLOCKED LICENCE PUT ON DUTY ===")
     print(f"  {len(lic_blocked)} person(s) expired / no licence date, on a posted status (never skipped; HR must fix the date)")
-    for p in lic_blocked:
-        print(f"  {p.get('guard_code') or (('employee ' + str(p['employee_id'])) if p.get('employee_id') else '-'):12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
+    for p, label in zip(lic_blocked, licence_entry_labels(lic_blocked, rows)):
+        print(f"  {label:12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
 
     # confirmed-details protection (20261231300000): .get() so an older RPC still prints
     prot = result.get("protected_by_confirmation") or {}

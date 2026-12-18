@@ -41,7 +41,7 @@ describe('makeSoundoffHandler', () => {
   it('a rate-limit result stays queued and shows its message, not the raw code', async () => {
     const message = "You're submitting too quickly. Try again in 40 seconds."
     const h = makeSoundoffHandler(vi.fn(async () => ({ error: 'rate_limit_exceeded', message, retryAfter: 40 })))
-    expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: message, retryAfterMs: 40_000 })
+    expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: message, retryAfterMs: 40_000, rateLimited: true })
   })
   // submitSASoundoff returns { error: <readable message>, retryAfter } on the cap: it stays queued and the hub shows that message.
   it('an sa-soundoff rate-limit result ({ error: message, retryAfter }) stays queued and shows its message', async () => {

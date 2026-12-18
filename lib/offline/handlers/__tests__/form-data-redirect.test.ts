@@ -67,7 +67,7 @@ describe('makeFormDataRedirectHandler', () => {
   it('a rate-limit result shows its readable message, not the raw rate_limit_exceeded code, and stays transient (#2201)', async () => {
     const call = vi.fn(async () => ({ error: 'rate_limit_exceeded', message: 'Too many submissions. Try again in 5 minutes.', retryAfter: 300 }))
     const h = makeFormDataRedirectHandler(call)
-    expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: 'Too many submissions. Try again in 5 minutes.', retryAfterMs: 300_000 })
+    expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: 'Too many submissions. Try again in 5 minutes.', retryAfterMs: 300_000, rateLimited: true })
   })
 
   it('maps a returned { retryAfter } to a transient failure', async () => {

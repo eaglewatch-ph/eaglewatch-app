@@ -14,7 +14,7 @@
 
 import type { QueueItem } from '../queue'
 import type { ReplayResult, QueueHandler, ReplayContext } from '../queue-handlers'
-import { isNextRedirect, isNetworkError, serverRetryMs, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
+import { isNextRedirect, isNetworkError, serverRetryMs, rateLimitedFlag, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { injectPhotoUrls } from './inject-photos'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
@@ -71,7 +71,7 @@ function failureResult(res: SoundoffResult | null | undefined): ReplayResult {
   const error = failureText(res)
   if (res?.retryAfter == null) return { ok: false, transient: false, error }
   const retryAfterMs = serverRetryMs(res.retryAfter)
-  return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }) }
+  return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }), ...rateLimitedFlag(res, retryAfterMs) }
 }
 
 const INTERRUPTED: ReplayResult = { ok: false, transient: true, error: 'Sending was interrupted.' }

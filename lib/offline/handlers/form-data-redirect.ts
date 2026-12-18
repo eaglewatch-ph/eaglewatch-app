@@ -7,7 +7,7 @@
 
 import type { QueueItem } from '../queue'
 import type { ReplayResult, QueueHandler } from '../queue-handlers'
-import { isNextRedirect, isNetworkError, serverRetryMs, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
+import { isNextRedirect, isNetworkError, serverRetryMs, rateLimitedFlag, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { injectPhotoUrls } from './inject-photos'
 
@@ -29,7 +29,7 @@ export function makeFormDataRedirectHandler(call: CallAction): QueueHandler {
       const transient = !!(res && 'retryAfter' in res && res.retryAfter != null) // rate-limit refills
       if (!transient) return { ok: false, transient: false, error }
       const retryAfterMs = serverRetryMs(res && res.retryAfter) // the server's own deadline; the key only when there is one
-      return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }) }
+      return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }), ...rateLimitedFlag(res || null, retryAfterMs) }
     } catch (e) {
       // The action found no signed-in user and saved nothing (#2034, #2053): keep the item queued, retry after sign-in.
       if (isSignedOutRejection(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR }

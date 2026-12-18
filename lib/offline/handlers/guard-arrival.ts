@@ -6,7 +6,7 @@
 
 import type { QueueItem } from '../queue'
 import type { ReplayResult, QueueHandler } from '../queue-handlers'
-import { isNetworkError, serverRetryMs, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
+import { isNetworkError, serverRetryMs, rateLimitedFlag, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { alreadyRecordedMessage, type AlreadyRecordedArrival } from '@/lib/deployment-soundoff/already-recorded'
 
@@ -52,7 +52,7 @@ export function makeGuardArrivalHandler(record: RecordArrival): QueueHandler {
       const error = failure.error ?? 'Failed to record arrival.'
       if (failure.retryAfter == null) return { ok: false, transient: false, error }
       const retryAfterMs = serverRetryMs(failure.retryAfter)
-      return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }) }
+      return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }), ...rateLimitedFlag(failure, retryAfterMs) }
     } catch (e) {
       // No signed-in user, nothing saved (#2053): keep the item queued and retry after sign-in.
       if (isSignedOutRejection(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR }

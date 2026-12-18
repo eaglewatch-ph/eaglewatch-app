@@ -273,9 +273,9 @@ export default function EmployeePicker({
   const [trainingWarnings, setTrainingWarnings] = useState<Record<string, AssignmentTrainingWarning>>({})
 
   // Debounced search. Online → server action; offline → the IndexedDB cache
-  // (seeded by PickerCacheSeeder). If the online call throws mid-flight (signal
-  // dropped after isOnline() read true), fall back to the cache so the field
-  // form stays fillable.
+  // (seeded by PickerCacheSeeder). If the online call fails with a network error
+  // mid-flight (signal dropped after isOnline() read true), fall back to the cache
+  // so the field form stays fillable; any other failure (a refusal) shows no rows.
   useEffect(() => {
     const trimmed = q.trim()
     if (showTrainingBadge) setTrainingWarnings({})
@@ -301,8 +301,14 @@ export default function EmployeePicker({
         setResultsQ(trimmed)
         setFromCache(offlineNow)
         setActiveIdx(0)
-      } catch {
+      } catch (e) {
         if (cancelled) return
+        // Only a dropped request falls back to the saved roster: a refused search (lost access: Forbidden) must not list the phone's former roster.
+        if (!isNetworkError(e)) {
+          setResults([])
+          setFromCache(false)
+          return
+        }
         try {
           const rows = await searchEmployeesOffline(trimmed, searchOpts)
           if (cancelled) return

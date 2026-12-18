@@ -105,7 +105,7 @@ describe('EmployeePicker: out-of-order search responses are ignored', () => {
     const { slow, fast } = await startTwoSearches()
     vi.mocked(searchEmployeesOffline).mockResolvedValue([CACHED_HIT] as never)
     await settle(() => fast.resolve([MARIA_HIT]))
-    await settle(() => slow.reject(new Error('signal dropped')))
+    await settle(() => slow.reject(new TypeError('Failed to fetch')))
     await act(async () => { await Promise.resolve() })
     expect(screen.getByText('Maria Santos')).toBeTruthy()
     expect(screen.queryByText('Marco Cached')).toBeNull()
@@ -115,12 +115,35 @@ describe('EmployeePicker: out-of-order search responses are ignored', () => {
   it('a stale failure (online and offline both throw) does not clear the newer results or loading', async () => {
     const { slow, fast } = await startTwoSearches()
     vi.mocked(searchEmployeesOffline).mockRejectedValue(new Error('no cache'))
-    await settle(() => slow.reject(new Error('signal dropped')))
+    await settle(() => slow.reject(new TypeError('Failed to fetch')))
     await act(async () => { await Promise.resolve() })
     // stale failure must not end the newer search's loading state
     expect(screen.getByText('Searching…')).toBeTruthy()
     await settle(() => fast.resolve([MARIA_HIT]))
     expect(screen.getByText('Maria Santos')).toBeTruthy()
+  })
+})
+
+// Catches: a typed search the server REFUSES (a user who lost supervisor access: Forbidden) still listing the phone's former saved roster as pickable
+// rows, while a search whose signal drops mid-flight keeps the field form fillable from that roster.
+describe('EmployeePicker typed search falls back to the saved roster only on a network failure', () => {
+  it('online search drops mid-flight (network error): the saved roster answers', async () => {
+    vi.mocked(searchEmployees).mockRejectedValue(new TypeError('Failed to fetch')) // what a dropped request throws
+    vi.mocked(searchEmployeesOffline).mockResolvedValue([CACHED_HIT] as never)
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" /></form>)
+    await typeQuery('Mar')
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByText('Marco Cached')).toBeTruthy()
+  })
+
+  it('online search refused (Forbidden): no rows, the saved roster is not consulted', async () => {
+    vi.mocked(searchEmployees).mockRejectedValue(new Error('Forbidden'))
+    vi.mocked(searchEmployeesOffline).mockResolvedValue([CACHED_HIT] as never)
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" /></form>)
+    await typeQuery('Mar')
+    await act(async () => { await Promise.resolve() })
+    expect(screen.queryByText('Marco Cached')).toBeNull()
+    expect(searchEmployeesOffline).not.toHaveBeenCalled()
   })
 })
 

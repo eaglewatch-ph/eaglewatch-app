@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Chunked runner for the 2026-12-15 guard-roster reseed.
+Chunked runner for the guard-roster reseed (one fixed file, edited in place each round).
 
 Why this exists: the single 7.6 MB JSON POST to _reseed_employees_run hangs the
 Supabase REST gateway (the RPC itself is fast — 1000 rows ≈ 2.7 s). So we reuse
-the EXACT parsing + dedup + RPC from reseed_employees_from_xls_2026_12_15.py, but
+the EXACT parsing + dedup + RPC from reseed_employees_from_xls.py, but
 send the payload in batches and aggregate the per-batch result dicts.
 
 Correctness of chunking: the RPC matches each row independently (by code/name)
@@ -13,8 +13,8 @@ row matches. The only cross-row logic is the in-payload email-dedup; the global
 "email collides with a DIFFERENT existing employee" sanitize still catches a
 cross-batch duplicate once the first batch commits. Inserts are ~0 this run.
 
-    python3 scripts/reseed_run_chunked_2026_12_15.py --sheet PATH  # DRY RUN
-    python3 scripts/reseed_run_chunked_2026_12_15.py --sheet PATH --apply  # live apply
+    python3 scripts/reseed_run_chunked.py --sheet PATH  # DRY RUN
+    python3 scripts/reseed_run_chunked.py --sheet PATH --apply  # live apply
 
 Idempotent. Re-running a dry run after an apply should show ~0 would-change.
 
@@ -22,40 +22,40 @@ On --apply the chunks and the stale-leave sweep run inside one recorded import r
 (reseed_import_run.py: begin_roster_import_run before the first chunk, finish_roster_import_run
 after the sweep), so the statistics know exactly when the run started and ended. It prints
 `import run #N opened` / `closed`. A dry run never opens a run. KEEP THE with-BLOCK when
-copy-bumping this runner for the next round.
+editing this runner for a new round.
 
 Since Deployment Statistics PR 3 the block binds the run id (`as run_id`) and, after each chunk that
 committed on --apply, calls import_run.touch_roster_import_run(url, key, run_id): it stamps the run's
 last activity, so a run closed as stale ends where its work ended (a failed touch is retried and never
-fatal). A dry run has no run id and never touches. KEEP THE TOUCH when copy-bumping. The RPC now also
+fatal). A dry run has no run id and never touches. KEEP THE TOUCH when editing this runner for a new round. The RPC now also
 files the "returned to duty" movement of each guard it puts back on duty; the MOVEMENT ROWS block prints
 `returns filed N (no detachment M)` (dry run: `returns would file N (no detachment M)`).
 
 Since the stats-correctness work the block also passes `export_day=EXPORT_DAY`: the day the sheet was exported, read
-from THIS FILE'S NAME (reseed_run_chunked_2026_12_15.py -> 2026-12-15) and cross-checked with the --sheet name, so a
-sheet that does not belong to this runner is refused before anything is read. The helper records it with
+from the --sheet file name (YYYY-MM-DD-..., EXPORT_DAY is set in main() once the sheet is resolved), so a
+sheet whose name carries no date is refused before anything is read. The helper records it with
 set_roster_import_export_day right after the run opens (the statistics window then ends on that day), and a dry run
 prints `export day … would be recorded`. After a successful close the helper refreshes the statistics (the whole
 120-day cron horizon, one day per call, never fatal; `stats refreshed N days` / `STATS REFRESH INCOMPLETE`).
-KEEP `export_day=EXPORT_DAY` when copy-bumping: scripts/reseed_round.py refuses a runner without it.
+KEEP `export_day=EXPORT_DAY` when editing this runner for a new round: scripts/reseed_round.py refuses a runner without it.
 
 Since the confirmed-details protection the parser module's chunk call is `call_rpc(url, key, batch, args.apply, export_day=EXPORT_DAY, import_run_id=run_id)`
 (`run_id` is None on a dry run, which then reads the same previous state its apply would): the RPC keeps a contact number / civil status a
 guard confirmed in ewiapp and saves the old site's raw cells per run, and it refuses an apply without the export day and the run id. KEEP
-`export_day=EXPORT_DAY, import_run_id=run_id` on call_rpc when copy-bumping. The PROTECTED BY GUARD CONFIRMATION block prints the counts.
+`export_day=EXPORT_DAY, import_run_id=run_id` on call_rpc when editing this runner for a new round. The PROTECTED BY GUARD CONFIRMATION block prints the counts.
 
 Since #1828 the wrong-person guard knows the sheet is applied in chunks. Before the first chunk the guard SIMULATES the run
 (drop_name_code_conflicts_from_db(..., chunk_size=args.chunk) -> reseed_name_code_guard.drop_chunked_name_code_conflicts): a code an
 earlier chunk of THIS sheet creates or re-codes counts as a holder for the later chunks, in a dry run too (such rows are listed as
 prev_code_sheet). On --apply the chunk loop also re-reads the employees before every chunk after the first and re-runs the guard on
 that chunk's rows (recheck_batch), which catches another writer and any effect the simulation modelled wrongly (a mismatch is printed
-as a WARNING line naming only the code). KEEP BOTH when copy-bumping.
+as a WARNING line naming only the code). KEEP BOTH when editing this runner for a new round.
 
 Since 20270216100100 an --apply does not start while the previous import run is unfinished or not ok: the database refuses, and the runner
 stops before any chunk with a message naming that run. After checking it, `--accept-run N` (apply only) names that run and the apply goes on.
-KEEP `--accept-run` and `accept_run_id=args.accept_run` on tracked_import_run when copy-bumping. A dry run whose sheet goes in more than one chunk
+KEEP `--accept-run` and `accept_run_id=args.accept_run` on tracked_import_run when editing this runner for a new round. A dry run whose sheet goes in more than one chunk
 prints import_run.preview_detail_counts_note next to the phone / civil-status counts and again before it ends (a dry-run chunk cannot see an
-earlier dry-run chunk's rows, so those two counts may read low): KEEP the three prints when copy-bumping.
+earlier dry-run chunk's rows, so those two counts may read low): KEEP the three prints when editing this runner for a new round.
 """
 from __future__ import annotations
 
@@ -70,12 +70,12 @@ if _HERE_DIR not in sys.path:
     sys.path.insert(0, _HERE_DIR)
 from reseed_sheet_args import add_sheet_args, require_sheet  # noqa: E402  (--sheet / $RESEED_SHEET; never in the repo)
 import reseed_import_run as import_run  # noqa: E402  (records the import run for the statistics)
-from reseed_round import sheet_date  # noqa: E402  (the date a sheet's file name starts with)
+from reseed_round import live_import_day_problem, sheet_date  # noqa: E402  (the date a sheet's file name starts with; the live-import window check)
 
 ROOT = Path(__file__).resolve().parent.parent
-MOD_PATH = ROOT / "scripts" / "reseed_employees_from_xls_2026_12_15.py"
+MOD_PATH = ROOT / "scripts" / "reseed_employees_from_xls.py"
 
-spec = importlib.util.spec_from_file_location("reseed1215", str(MOD_PATH))
+spec = importlib.util.spec_from_file_location("reseed_parser", str(MOD_PATH))
 r = importlib.util.module_from_spec(spec)
 # NOTE: do NOT touch sys.argv here — the imported module only parses args inside its
 # own main() under `if __name__ == "__main__"`, which does not run on import. Resetting
@@ -83,8 +83,9 @@ r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
 
 CHUNK = 1000
-# The day the sheet was exported, from this runner's own file name (YYYY-MM-DD). The statistics window of the run ends on it.
-EXPORT_DAY = import_run.runner_export_day(Path(__file__).name)
+# The day the sheet was exported, from the sheet's file name (YYYY-MM-DD); set in main() once the sheet is resolved.
+# The statistics window of the run ends on it.
+EXPORT_DAY: str | None = None
 
 
 def build_code_components(rows: list[dict]) -> dict:
@@ -154,7 +155,7 @@ def run_stale_leave_sweep(url: str, key: str, apply: bool) -> None:
     movement ledger; guards flipped back to on_duty with a lapsed leave would
     otherwise show as AWOL (Unverified) on the roster. Dry-run prints what the
     sweep WOULD close; apply files the closing deployed-AO rows.
-    KEEP THIS STEP when copy-bumping the runner for the next round."""
+    KEEP THIS STEP when editing this runner for a new round."""
     import json as _json
     import urllib.request
     import urllib.error
@@ -220,13 +221,29 @@ def recheck_batch(batch_rows: list[dict], chunk_no: int, url: str, key: str,
     return [r._row_to_json({**x, "detachment_id": None} if x.get("detachment_id") and str(x["detachment_id"]) not in live_stores else x) for x in kept]
 
 
+def older_than_last_import_problem(export_day: str, url: str, key: str) -> str | None:
+    """The database also refuses (after the run is open) an export day earlier than the latest end day, coalesce(covered_through, run_day), of a
+    finished-ok import run. One read-only read of the run table, the same way. An older database without the table or the column is skipped with
+    a note: the database stays the authority."""
+    try:
+        runs = r.http_get_all(url, key, "roster_import_runs?select=run_id,run_day,covered_through&ok=eq.true&finished_at=not.is.null&order=run_id")
+    except Exception as e:  # noqa: BLE001 - any read problem skips the check; the database still decides
+        print(f"NOTE: could not read the earlier import runs ({type(e).__name__}); the database will still refuse an older sheet")
+        return None
+    ends = [str(x.get("covered_through") or x.get("run_day")) for x in runs if x.get("covered_through") or x.get("run_day")]
+    last = max(ends, default=None)
+    if last is not None and str(export_day) < last:
+        return f"export day {export_day} is older than the last imported sheet (covered through {last}): this is not the latest round's sheet"
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     add_sheet_args(ap, report=False)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--chunk", type=int, default=CHUNK)
     ap.add_argument("--accept-run", type=int, metavar="N",
-                    help="apply only: accept previous import run N (unfinished or not ok) after checking it, and start anyway. KEEP when copy-bumping.")
+                    help="apply only: accept previous import run N (unfinished or not ok) after checking it, and start anyway. KEEP when editing this runner for a new round.")
     args = ap.parse_args()
     if args.chunk < 1:
         ap.error("--chunk must be a positive integer")
@@ -235,12 +252,21 @@ def main() -> int:
     if args.accept_run is not None and args.accept_run < 1:
         ap.error("--accept-run must be a run number (a positive integer)")
     r.XLSX_PATH = require_sheet(args.sheet)
-    # The export day comes from this file's name; the sheet must carry the same date (reseed_round forces it too), or the
-    # window would end on a day the sheet does not belong to. Refuse before anything is read or written.
-    if EXPORT_DAY is None or sheet_date(r.XLSX_PATH) != EXPORT_DAY:
-        print(f"REFUSED: this runner is for the {EXPORT_DAY} export but the sheet is dated "
-              f"{sheet_date(r.XLSX_PATH)} ({r.XLSX_PATH.name}) — use the runner dated for the sheet", file=sys.stderr)
+    # The export day comes from the sheet's name (no file-date fallback): without it the window of the run would end on a guessed
+    # day. Refuse before anything is read or written.
+    global EXPORT_DAY
+    EXPORT_DAY = sheet_date(r.XLSX_PATH)
+    if EXPORT_DAY is None:
+        print(f"REFUSED: the sheet name must start with its export date (YYYY-MM-DD-...): {r.XLSX_PATH.name}", file=sys.stderr)
         return 2
+    # The database refuses a future or older-than-14-days export day only after the run is opened (and then blocks the next import):
+    # stop the wrong round's sheet before anything is read or opened. A dry run opens no run, so it only warns.
+    problem = live_import_day_problem(EXPORT_DAY, import_run.today_pht())
+    if problem and args.apply:
+        print(f"REFUSED: {problem}", file=sys.stderr)
+        return 2
+    if problem:
+        print(f"WARNING: {problem} — an --apply of this sheet would be refused", file=sys.stderr)
 
     env = r.load_env()
     url = env.get("NEXT_PUBLIC_SUPABASE_URL", "")
@@ -362,11 +388,11 @@ def main() -> int:
     # listed here, before any chunk runs, so a dry run surfaces them for a placement check
     # instead of leaving them buried in the detach_moved count. AFTER the stale-exit sweep (it
     # can turn a stale "resigned" row active, and the listing reads the final status).
-    # KEEP when copy-bumping.
+    # KEEP when editing this runner for a new round.
     unconfirmed_moves = r.list_unconfirmed_alias_moves(rows, dets, url, key)
 
     payload = [r._row_to_json(x) for x in rows]
-    # A dry-run chunk cannot see an earlier dry-run chunk's rows, so the phone / civil-status counts of a multi-chunk preview may read low. KEEP when copy-bumping.
+    # A dry-run chunk cannot see an earlier dry-run chunk's rows, so the phone / civil-status counts of a multi-chunk preview may read low. KEEP when editing this runner for a new round.
     preview_note = import_run.preview_detail_counts_note(args.apply, -(-len(payload) // args.chunk))
 
     mode = "APPLY (LIVE)" if args.apply else "DRY RUN"
@@ -378,7 +404,7 @@ def main() -> int:
 
     # An apply against a database that still runs the old import (no app_status_kept in the result) would overwrite a status changed in the app after the
     # export day, and the first chunk would be committed before the report below could say so. Ask first, read-only (a dry run of the first chunk), and
-    # refuse before the import run opens or any chunk is written. A dry run is not refused: its report prints the same warning. KEEP when copy-bumping.
+    # refuse before the import run opens or any chunk is written. A dry run is not refused: its report prints the same warning. KEEP when editing this runner for a new round.
     if args.apply and payload:
         probe = r.call_rpc(url, key, payload[:args.chunk], False, export_day=EXPORT_DAY)
         if "app_status_kept" not in probe:
@@ -386,9 +412,18 @@ def main() -> int:
                   "app after the export day WOULD be overwritten. NOTHING WAS APPLIED: apply the import's migrations first, then run again.")
             return 1
 
+    # Right before the run opens (apply only): the day window again with a fresh Manila today (the checks above may have crossed midnight), and
+    # the "older than the last imported sheet" refusal the database raises only after the run is open.
+    if args.apply:
+        # the run-table read first: it can take a while, so the Manila day is read after it, as close to the run opening as possible
+        problem = older_than_last_import_problem(EXPORT_DAY, url, key) or live_import_day_problem(EXPORT_DAY, import_run.today_pht())
+        if problem:
+            print(f"REFUSED: {problem}", file=sys.stderr)
+            return 2
+
     # Record the import run around the writes (Deployment Statistics, Rev 3 F2): opened before the
     # first chunk, closed after the stale-leave sweep (so its writes sit inside the run) even when a
-    # chunk raises. A dry run never opens one. KEEP THIS WITH-BLOCK when copy-bumping the runner:
+    # chunk raises. A dry run never opens one. KEEP THIS WITH-BLOCK when editing this runner for a new round:
     # scripts/reseed_round.py refuses a runner without it. A begin error other than "not deployed yet"
     # raises ImportRunError here, before any chunk is applied (handled under __main__ below).
     lic_mismatch = False
@@ -430,12 +465,12 @@ def main() -> int:
                     print(f"  batch {i//args.chunk + 1:>2} rows {i+1}-{min(i+args.chunk,n):<5} "
                           f"skipped: every row dropped by the re-check")
                     continue
-            # KEEP export_day=EXPORT_DAY, import_run_id=run_id when copy-bumping: an apply without them is refused by the RPC (and reseed_round.py refuses the runner)
+            # KEEP export_day=EXPORT_DAY, import_run_id=run_id when editing this runner for a new round: an apply without them is refused by the RPC (and reseed_round.py refuses the runner)
             res = r.call_rpc(url, key, batch, args.apply, export_day=EXPORT_DAY, import_run_id=run_id)
             if args.apply:
                 # The chunk is committed (call_rpc raises otherwise): stamp the run's last activity, so a run
                 # closed as stale ends where its work ended (PR 3 D5 / R3 / F4). Retried, never fatal, and a
-                # no-op without a run id. A dry run writes nothing and never touches. KEEP when copy-bumping.
+                # no-op without a run id. A dry run writes nothing and never touches. KEEP when editing this runner for a new round.
                 import_run.touch_roster_import_run(url, key, run_id)
             mb = res.get("match", {})
             for k in ("direct", "prev_code", "name", "inserted"):
@@ -508,7 +543,7 @@ def main() -> int:
 
         # EVERY transition, largest first (ties by name, so the order is stable): the round's ship
         # report copies this table, and a top-N cut lost 12 single-guard transitions in round 22.
-        # KEEP the full list when copy-bumping (pinned by scripts/__tests__/reseed-apply-path.test.ts).
+        # KEEP the full list when editing this runner for a new round (pinned by scripts/__tests__/reseed-apply-path.test.ts).
         print("\n=== STATUS TRANSITIONS (old -> new, all) ===")
         for (frm, to), nn in sorted(trans.items(), key=lambda kv: (-kv[1], str(kv[0][0]), str(kv[0][1]))):
             print(f"  {str(frm):22} -> {str(to):20} {nn}")
@@ -516,7 +551,7 @@ def main() -> int:
         # Since migration 20261126100000 the RPC returns EVERY (from, to) pair of a chunk (it used to cut at the 40 largest,
         # smallest dropped). Safety net, kept: reconcile the table with the RPC's own status count. Both come from the same
         # join + predicate and every missing pair has n >= 1, so a count mismatch is exactly "the table is short".
-        # KEEP when copy-bumping (pinned by scripts/__tests__/reseed-apply-path.test.ts).
+        # KEEP when editing this runner for a new round (pinned by scripts/__tests__/reseed-apply-path.test.ts).
         listed, status_total = sum(trans.values()), changes.get("status", 0)
         table_short = listed != status_total
         if table_short:
@@ -607,8 +642,8 @@ def main() -> int:
 
         print("\n=== BLOCKED LICENCE PUT ON DUTY ===")
         print(f"  {len(lic_blocked)} person(s) expired / no licence date, on a posted status (the reseed never skips them; HR must fix the date)")
-        for p in lic_blocked:
-            print(f"  {p.get('guard_code') or (('employee ' + str(p['employee_id'])) if p.get('employee_id') else '-'):12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
+        for p, label in zip(lic_blocked, r.licence_entry_labels(lic_blocked, rows)):
+            print(f"  {label:12} {p.get('employee_type') or '-':10} {p.get('state') or '-':8} licence expired / no date")
 
         if post:
             print("\n=== POST-IMPORT DB STATE ===")

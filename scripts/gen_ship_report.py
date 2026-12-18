@@ -1,4 +1,4 @@
-"""Generate the 2026-12-15 reseed ship report WITHOUT re-calling the RPC.
+"""Generate the round's reseed ship report WITHOUT re-calling the RPC (figures: see CAPTURED_FOR).
 
 The direct script's main() does a single un-chunked _reseed_employees_run POST
 (the multi-MB hang the chunked runner exists to avoid), so we never call it here.
@@ -9,22 +9,25 @@ changes / trans / post values captured from the chunked --apply run.
 The round's narrative note carries prod findings and never lives in the repo: pass it as a private
 file outside the repo (a real file, not a symlink):
 
-    python3 scripts/gen_ship_report_1215.py --sheet <export.xlsx> [--report-dir DIR] --note-file <note.html>
+    python3 scripts/gen_ship_report.py --sheet <export.xlsx> [--report-dir DIR] --note-file <note.html>
 """
 import hashlib, importlib.util, sys
 from pathlib import Path
 
+# The export day the figures below were captured from; update with the figures each round.
+CAPTURED_FOR = "2026-12-15"
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 spec = importlib.util.spec_from_file_location(
-    "reseed1215", str(ROOT / "scripts" / "reseed_employees_from_xls_2026_12_15.py"))
+    "reseed_parser", str(ROOT / "scripts" / "reseed_employees_from_xls.py"))
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
 # The sheet and the report (it carries names) both live OUTSIDE the repo: --sheet is the fresh Glide
 # export, --report-dir (default: the sheet's folder) is where the round's report was written.
 import argparse
-from reseed_sheet_args import add_sheet_args, inside_repo, resolve_paths  # noqa: E402
+from reseed_sheet_args import add_sheet_args, inside_repo, require_sheet, resolve_paths  # noqa: E402
 from reseed_round import sheet_date  # noqa: E402  (the date a sheet's file name starts with)
 
 _ap = argparse.ArgumentParser(description="Append this round's captured notes to its ship report.")
@@ -40,10 +43,11 @@ if inside_repo(_note_file):
              "findings and never goes in the repo - keep it in the round's private folder.")
 if not _note_file.is_file():
     sys.exit(f"REFUSED: the note file does not exist ({_note_file}).")
-m.XLSX_PATH, m.REPORT_PATH = resolve_paths(_args.sheet, _args.report_dir, m.REPORT_NAME)
+m.XLSX_PATH = require_sheet(_args.sheet)  # the report's name carries the sheet's export day
+m.XLSX_PATH, m.REPORT_PATH = resolve_paths(_args.sheet, _args.report_dir, m.report_name())
 # The figures below are this round's alone: refuse any other export (a stale $RESEED_SHEET) before reading or writing.
-if sheet_date(m.XLSX_PATH) != "2026-12-15":
-    print(f"REFUSED: this report is for the 2026-12-15 export but the sheet is dated "
+if sheet_date(m.XLSX_PATH) != CAPTURED_FOR:
+    print(f"REFUSED: these figures were captured from the {CAPTURED_FOR} export but the sheet is dated "
           f"{sheet_date(m.XLSX_PATH)} ({m.XLSX_PATH.name})", file=sys.stderr)
     sys.exit(2)
 # Read the note BEFORE write_report touches the report: an unreadable note must not leave a narrative-less
@@ -62,7 +66,7 @@ key = env["SUPABASE_SERVICE_ROLE_KEY"]
 dets = m.http_get_all(url, key, "detachments?select=id,name,status&order=id")
 resolver = m.DetachmentResolver(dets)
 raw_rows = m.load_rows(resolver)
-# captured from the 2026-12-15 apply log: the detachment-resolver counters the apply ran with. This script
+# captured from the CAPTURED_FOR apply log: the detachment-resolver counters the apply ran with. This script
 # re-resolves against TODAY's detachments, so a detachment added or renamed since would make the report
 # describe counts the apply never had: refuse unless every counter still matches.
 _apply_resolver = {"exact": 1963, "strip": 9068, "alias": 81, "redirect": 35, "none": 256, "unmatched": 41,
@@ -87,11 +91,13 @@ rows, skipped_same_code, merged_same_name, _kept_namesakes = m.dedupe(raw_rows) 
 # the apply actually sent. Different sets, same size logic — not a discrepancy.
 shadow_codeless = m.drop_codeless_shadow_rows(rows)
 
-# --- captured from the 2026-12-15 chunked --apply run ---
+# --- captured from the CAPTURED_FOR chunked --apply run ---
 match = {"direct": 11284, "prev_code": 1, "name": 94, "inserted": 3}
 changes = {
     "matched": 11379, "status": 100, "detachment": 14, "detach_newly_set": 3,
-    "detach_moved": 11, "gender": 0, "civil_status": 0, "religion": 0, "birth_date": 0,
+    "detach_moved": 11, "gender": 0, "civil_status": 0,
+    "religion": 0,
+    "birth_date": 0,
     "educational_attainment": 0, "contact_number": 2, "email": 1, "sss_number": 0,
     "bir_tin": 0, "philhealth_prn": 0, "atm_number": 13, "net_worth": 726,
     "start_date": 3, "height": 1,
@@ -147,12 +153,12 @@ m.write_report(
     resolver=resolver, match=match, changes=changes, trans=trans,
     samples={}, post=post, applied=True, code_supp=1, markers=0,
     stale_exits=stale_exits,
-    # captured from the 2026-12-15 apply: 0 name/code conflicts dropped, 0 app reassignments protected
+    # captured from the CAPTURED_FOR apply: 0 name/code conflicts dropped, 0 app reassignments protected
     name_code_conflicts=[],
     app_reassigns=[],
     # The pre-apply dry run listed no move through an unconfirmed alias this round.
     unconfirmed_moves=[],
-    # Same expression as main() in reseed_employees_from_xls_2026_12_15.py: without it the
+    # Same expression as main() in reseed_employees_from_xls.py: without it the
     # report's "No guard code in the sheet" section reads "None" for a round that had codeless rows.
     codeless=[r for r in rows if not r["guard_code"]],
 )

@@ -42,7 +42,7 @@ raising here would kill a whole batch over one bad row (the 2026-08-05 lesson).
 The row is left out of the payload and printed for HR to fix at source in Glide.
 
 CARRY-FORWARD: like `reseed_junk_codes.py` / `detachment_aliases.py`, every
-copy-bump of the dated reseed script MUST keep
+edit of the reseed parser (reseed_employees_from_xls.py) MUST keep
 `from reseed_name_code_guard import compare_sheet_guard_name` plus the
 `drop_name_code_conflicts()` call in `main()` AND in the chunked runner. The chunked runner calls
 `drop_chunked_name_code_conflicts()` (through the parser's `drop_name_code_conflicts_from_db(..., chunk_size=)`)

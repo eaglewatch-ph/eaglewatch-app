@@ -1,6 +1,6 @@
 // scripts/reseed_round.py is the owner's one command for a reseed round's
 // production writes (apply → confirming dry run → name backfill). Its pure
-// logic — which runner is newest, the pre-flight refusals, and the reading of
+// logic — the pre-flight refusals, and the reading of
 // the confirming dry run — is checked by its own --self-test; these tests keep
 // that self-test running in CI and pin the wiring the self-test cannot see.
 import { describe, it, expect } from 'vitest'
@@ -21,7 +21,7 @@ describe('reseed_round.py — the owner-run round command', () => {
     expect(out).toContain('self-test OK')
   })
 
-  it('applies only through the dated chunked runner', () => {
+  it('applies only through the fixed chunked runner', () => {
     expect(src).toMatch(/apply_cmd = runner_cmd \+ \["--apply"\]/)
     expect(src).toMatch(/run\("1\/3 APPLY \(live\)", apply_cmd,/)
     expect(src).toMatch(/runner_cmd = \[sys\.executable, "-u", str\(SCRIPTS \/ rname\)/)
@@ -29,7 +29,7 @@ describe('reseed_round.py — the owner-run round command', () => {
     expect(src).not.toContain('reseed_employees_from_xls_')
   })
 
-  it('refuses a newest runner that does not record the import run, before anything is applied', () => {
+  it('refuses a runner that does not record the import run, before anything is applied', () => {
     const main = src.slice(src.indexOf('\ndef main('))
     const check = main.indexOf('runner_tracking_errors(')
     expect(check, 'main() no longer checks the runner records the import run').toBeGreaterThan(-1)

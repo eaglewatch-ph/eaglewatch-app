@@ -9,27 +9,29 @@ wrapper runs the three steps in order, stops on a real failure, keeps a log of e
 step next to the sheet (never in the repo), and ends with one summary.
 
 Before it runs, the agent has already: recomputed the export to .xlsx (named
-YYYY-MM-DD-guards-profiling-recomputed.xlsx), copy-bumped the dated parser + runner,
-dry-run them, and taken the backup `backups.employees_backup_YYYYMMDD`.
+YYYY-MM-DD-guards-profiling-recomputed.xlsx), edited the fixed parser + runner in place
+(scripts/reseed_employees_from_xls.py, scripts/reseed_run_chunked.py: one path every round, so approvals
+tracked per file path carry over), dry-run them, and taken the backup `backups.employees_backup_YYYYMMDD`.
 
     /usr/bin/python3 scripts/reseed_round.py --sheet PATH --backup employees_backup_YYYYMMDD
 
 Steps:
-  1. APPLY         reseed_run_chunked_<date>.py --sheet PATH --apply   (the only apply path)
+  1. APPLY         reseed_run_chunked.py --sheet PATH --apply   (the only apply path)
   2. CONFIRM       the same runner without --apply: a settled round reads 0 everywhere
   3. NAME BACKFILL backfill_name_parts_0923.mjs --confirm
 
-Refuses to start when the sheet's date does not match the newest dated runner (the
-copy-bump was not done), when --backup does not name that date's backup, or when the newest
-runner no longer records the import run (see below).
+Refuses to start when the sheet name has no export date, when --backup does not name that date's
+backup (employees_backup_<sheet date YYYYMMDD>), or when the runner no longer records the import
+run (see below), or when the sheet's date is not a real day within the last 14 days (today in Manila at most; the database
+refuses any other export day, but only after it opened the run). The round's date is the sheet's date; the runner reads the export day from the sheet too.
 
 The runner records the import run: on --apply it opens a run (begin_roster_import_run) before the
 first chunk and closes it (finish_roster_import_run) after the stale-leave sweep, printing
 `import run #N opened` / `closed`, so the statistics know exactly when the run started and ended.
-When copy-bumping the runner for the next round, do NOT remove that with-block (the helper is
+When editing the runner for the next round, do NOT remove that with-block (the helper is
 scripts/reseed_import_run.py); this command refuses a runner without it, and refuses one whose
 tracked_import_run(...) call has no `export_day=` (the day the sheet was exported, which the statistics
-window of the run ends on; the runner reads it from its own file name and cross-checks the sheet name), and one
+window of the run ends on; the runner reads it from the sheet's file name), and one
 whose chunk call `call_rpc(...)` does not carry `export_day=` and `import_run_id=` (an apply without them is refused by the
 RPC: it keeps the contact number / civil status a guard confirmed in ewiapp and saves the old site's values per run). The summary
 shows the runner's `protected by guard confirmation: contact N · civil status M · guard-rows G` line as a `protected` row.
@@ -59,6 +61,7 @@ import argparse
 import re
 import subprocess
 import sys
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -71,40 +74,59 @@ ROOT = _HERE.parent
 SCRIPTS = ROOT / "scripts"
 BACKFILL = SCRIPTS / "backfill_name_parts_0923.mjs"
 IMPORT_RUN_HELPER = SCRIPTS / "reseed_import_run.py"
-RUNNER_RE = re.compile(r"^reseed_run_chunked_(\d{4})_(\d{2})_(\d{2})\.py$")
+RUNNER = SCRIPTS / "reseed_run_chunked.py"  # fixed name: each round edits it in place
 
 # A step runner: (label, command, log path) -> (exit code, combined output).
 RunStep = Callable[[str, "list[str]", Path], "tuple[int, str]"]
 
 
-def newest_runner(names: list[str]) -> tuple[str, str] | None:
-    """(file name, YYYY-MM-DD) of the newest dated chunked runner, or None."""
-    hits = sorted((m.group(1, 2, 3), n) for n in names if (m := RUNNER_RE.match(n)))
-    if not hits:
-        return None
-    (y, mo, d), name = hits[-1]
-    return name, f"{y}-{mo}-{d}"
-
-
 def sheet_date(sheet: Path) -> str | None:
-    m = re.match(r"(\d{4}-\d{2}-\d{2})", sheet.name)
-    return m.group(1) if m else None
+    """The real calendar date (YYYY-MM-DD) the sheet's file name starts with, or None (no date, a cut-off one, or one that does not exist)."""
+    m = re.match(r"(\d{4}-\d{2}-\d{2})(?!\d)", sheet.name)
+    if not m:
+        return None
+    try:
+        date.fromisoformat(m.group(1))
+    except ValueError:
+        return None
+    return m.group(1)
 
 
-def preflight_errors(sheet: Path, runner: tuple[str, str] | None, backup: str) -> list[str]:
+_PHT = timezone(timedelta(hours=8))
+LIVE_WINDOW_DAYS = 14  # the database refuses an export day older than this many days before the run day (set_roster_import_export_day)
+
+
+def live_import_day_problem(export_day: str, today: date | None = None) -> str | None:
+    """Why a LIVE import of a sheet exported on export_day (YYYY-MM-DD) would be refused, or None.
+
+    Mirrors set_roster_import_export_day (supabase/migrations/20261111100100_stats_import_windows_loans.sql): it raises when the
+    export day is after the run day or more than 14 days before it (the run day is the Manila date of the run's start).
+    It does so only AFTER the run has been opened: the run then ends unsuccessfully and blocks the next import until an operator accepts it. Check it before the run
+    opens. The database stays the authority; this only stops the wrong sheet earlier. `today` = the run day in Manila.
+    """
+    day = date.fromisoformat(export_day)
+    run_day = today if today is not None else datetime.now(_PHT).date()
+    if day > run_day:
+        return f"the sheet's export day {export_day} is after today ({run_day}); use the sheet exported for this round"
+    if day < run_day - timedelta(days=LIVE_WINDOW_DAYS):
+        return (f"the sheet's export day {export_day} is more than {LIVE_WINDOW_DAYS} days before today ({run_day}); "
+                "the database would refuse it after opening the import run; use the sheet exported for this round")
+    return None
+
+
+def preflight_errors(sheet: Path, backup: str, runner_exists: bool = True, today: date | None = None) -> list[str]:
     errs: list[str] = []
-    if runner is None:
-        return ["no scripts/reseed_run_chunked_YYYY_MM_DD.py found"]
-    rdate = runner[1]
+    if not runner_exists:
+        return [f"{RUNNER.name} not found in scripts/"]
     sdate = sheet_date(sheet)
     if sdate is None:
-        errs.append(f"sheet name must start with its export date (YYYY-MM-DD-…): {sheet.name}")
-    elif sdate != rdate:
-        errs.append(f"sheet is dated {sdate} but the newest runner is {runner[0]} ({rdate}) — "
-                    "copy-bump the parser + runner for this round first")
-    want = "employees_backup_" + rdate.replace("-", "")
+        return [f"sheet name must start with its export date (YYYY-MM-DD-…): {sheet.name}"]
+    want = "employees_backup_" + sdate.replace("-", "")
     if backup.removeprefix("backups.") != want:
         errs.append(f"--backup must name this round's backup table ({want}); got {backup!r}")
+    problem = live_import_day_problem(sdate, today)  # the round always applies live, so its dry run applies the same window
+    if problem:
+        errs.append(problem)
     return errs
 
 
@@ -126,28 +148,28 @@ def runner_tracking_errors(runner_name: str, runner_src: str, helper_src: str) -
     The runner must run its chunks inside `with import_run.tracked_import_run(...) as run_id:` and
     call `touch_roster_import_run(url, key, run_id)` after each committed chunk (Deployment
     Statistics PR 3: the touch is the run's completion evidence), and the helper behind it must
-    still call all three database functions. A copy-bump that drops any of them silently loses the
+    still call all three database functions. An edit of the runner that drops any of them silently loses the
     exact run start/end the statistics rely on.
     """
     errs: list[str] = []
     if not _TRACKED_RUN_RE.search(runner_src):
         errs.append(f"{runner_name} does not run its chunks inside `with import_run.tracked_import_run(...) as run_id:` "
-                    f"— it must record the import run ({' + '.join(_IMPORT_RUN_RPCS)}); copy-bump from the "
-                    "previous runner and keep that block")
+                    f"— it must record the import run ({' + '.join(_IMPORT_RUN_RPCS)}); restore it from the "
+                    "previous round and keep that block")
     elif not _EXPORT_DAY_ARG_RE.search(runner_src):
         errs.append(f"{runner_name} calls tracked_import_run(...) without `export_day=` — it must record the day the "
-                    "sheet was exported (the statistics window of the run ends on it); copy-bump from the previous "
-                    "runner and keep `export_day=EXPORT_DAY`")
+                    "sheet was exported (the statistics window of the run ends on it); restore it from the previous round and keep "
+                    "`export_day=EXPORT_DAY`")
     elif not _CALL_RPC_RE.search(runner_src):
         errs.append(f"{runner_name} has no `call_rpc(..., export_day=EXPORT_DAY, import_run_id=run_id)` call — an apply without the "
                     "export day and the run id is refused by the RPC (it dates the old-site values it saves and keeps what guards "
-                    "confirmed); copy-bump from the previous runner and keep both arguments")
+                    "confirmed); restore it from the previous round and keep both arguments")
     if _REFRESH_OVERRIDE_RE.search(runner_src):
         errs.append(f"{runner_name} passes `refresh_stats=` to tracked_import_run(...) — the statistics refresh after the "
                     "import may not be switched off or changed; remove the argument (the default refreshes)")
     if not _TOUCH_CALL_RE.search(runner_src):
         errs.append(f"{runner_name} never calls import_run.touch_roster_import_run(url, key, run_id) after a "
-                    "committed chunk; copy-bump from the previous runner and keep the touch")
+                    "committed chunk; restore it from the previous round and keep the touch")
     for rpc in _IMPORT_RUN_RPCS:
         if f'"{rpc}"' not in helper_src:
             errs.append(f"{IMPORT_RUN_HELPER.name} is missing or no longer calls {rpc}")
@@ -453,18 +475,18 @@ def main() -> int:
         ap.error("--accept-run must be a run number (a positive integer)")
 
     sheet = require_sheet(args.sheet)
-    runner = newest_runner([p.name for p in SCRIPTS.iterdir()])
-    errs = preflight_errors(sheet, runner, args.backup)
-    if runner is not None:
+    errs = preflight_errors(sheet, args.backup, RUNNER.exists())
+    if RUNNER.exists():
         errs += runner_tracking_errors(
-            runner[0], (SCRIPTS / runner[0]).read_text(encoding="utf-8"),
+            RUNNER.name, RUNNER.read_text(encoding="utf-8"),
             IMPORT_RUN_HELPER.read_text(encoding="utf-8") if IMPORT_RUN_HELPER.exists() else "")
     if errs:
         for e in errs:
             print(f"REFUSED: {e}", file=sys.stderr)
         return 2
-    assert runner is not None
-    rname, rdate = runner
+    rname = RUNNER.name
+    rdate = sheet_date(sheet)
+    assert rdate is not None
     if args.dry_run:
         for line in dry_run_plan(rname, rdate, sheet, args.backup, args.accept_run):
             print(line)
@@ -604,23 +626,32 @@ def self_test() -> int:
     check("backfill failure → exit 1", run_round(run, ["runner"], ["backfill"], logs)[0] == 1)
 
     # --- pre-flight refusals
-    names = ["reseed_run_chunked_2026_09_30.py", "reseed_run_chunked_2026_10_14.py",
-             "reseed_run_chunked_2026_10_06.py", "reseed_round.py"]
-    check("newest runner picked", newest_runner(names) == ("reseed_run_chunked_2026_10_14.py", "2026-10-14"))
-    check("no runner → None", newest_runner(["x.py"]) is None)
-    runner = ("reseed_run_chunked_2026_10_14.py", "2026-10-14")
+    today = date(2026, 10, 21)  # the pinned run day: the live window is checked against it
     ok = Path("/tmp/x/2026-10-14-guards-profiling-recomputed.xlsx")
-    check("matching sheet + backup passes", preflight_errors(ok, runner, "employees_backup_20261014") == [])
-    check("schema-qualified backup passes",
-          preflight_errors(ok, runner, "backups.employees_backup_20261014") == [])
-    check("stale runner refused", "copy-bump" in " ".join(preflight_errors(
-        Path("/tmp/x/2026-10-21-guards-profiling-recomputed.xlsx"), runner,
-        "employees_backup_20261014")))
-    check("wrong backup refused", len(preflight_errors(ok, runner, "employees_backup_20261006")) == 1)
-    check("undated sheet refused", len(preflight_errors(
-        Path("/tmp/x/guards-profiling-20261014.xlsx"), runner, "employees_backup_20261014")) == 1)
+    check("matching sheet + backup passes", preflight_errors(ok, "employees_backup_20261014", today=today) == [])
+    check("schema-qualified backup passes", preflight_errors(ok, "backups.employees_backup_20261014", today=today) == [])
+    check("backup must match the sheet's date", len(preflight_errors(ok, "employees_backup_20261006", today=today)) == 1)
+    check("a later sheet needs its own backup (no runner date to hide behind)",
+          preflight_errors(Path("/tmp/x/2026-10-21-guards-profiling-recomputed.xlsx"), "employees_backup_20261021", today=today) == []
+          and len(preflight_errors(Path("/tmp/x/2026-10-21-guards-profiling-recomputed.xlsx"), "employees_backup_20261014", today=today)) == 1)
+    undated = preflight_errors(Path("/tmp/x/guards-profiling-20261014.xlsx"), "employees_backup_20261014", today=today)
+    check("a sheet without a date is refused", len(undated) == 1 and "export date" in undated[0])
+    check("a missing fixed runner is refused", preflight_errors(ok, "employees_backup_20261014", runner_exists=False, today=today)
+          == ["reseed_run_chunked.py not found in scripts/"])
+    stale = preflight_errors(Path("/tmp/x/2026-10-06-guards-profiling-recomputed.xlsx"), "employees_backup_20261006", today=today)
+    check("a sheet older than 14 days is refused (the database would refuse it after opening a run)",
+          len(stale) == 1 and "more than 14 days" in stale[0])
+    check("a sheet exactly 14 days old passes",
+          preflight_errors(Path("/tmp/x/2026-10-07-guards-profiling-recomputed.xlsx"), "employees_backup_20261007", today=today) == [])
+    future = preflight_errors(Path("/tmp/x/2026-10-22-guards-profiling-recomputed.xlsx"), "employees_backup_20261022", today=today)
+    check("a future-dated sheet is refused", len(future) == 1 and "after today" in future[0])
+    impossible = preflight_errors(Path("/tmp/x/2026-02-31-guards-profiling-recomputed.xlsx"), "employees_backup_20260231", today=today)
+    check("an impossible calendar date is refused as undated", len(impossible) == 1 and "export date" in impossible[0])
+    check("a cut-off date token is not a date",
+          sheet_date(Path("2026-10-1-guards.xlsx")) is None and sheet_date(Path("2026-10-155-guards.xlsx")) is None
+          and sheet_date(Path("2026-10-15-guards.xlsx")) == "2026-10-15")
 
-    # --- the import run must be recorded by the runner (round 21's copy-bump cannot drop it)
+    # --- the import run must be recorded by the runner (editing the runner cannot drop it)
     good_runner = ("def main():\n    with import_run.tracked_import_run(url, key, args.apply, export_day=EXPORT_DAY) as run_id:\n"
                    "        res = r.call_rpc(url, key, batch, args.apply, export_day=EXPORT_DAY, import_run_id=run_id)\n"
                    "        run_chunks()\n        import_run.touch_roster_import_run(url, key, run_id)\n")
@@ -637,7 +668,7 @@ def self_test() -> int:
     check("a runner that never touches the run is refused", runner_tracking_errors(
         rn, good_runner.replace("        import_run.touch_roster_import_run(url, key, run_id)\n", ""), good_helper) ==
         [f"{rn} never calls import_run.touch_roster_import_run(url, key, run_id) after a committed chunk; "
-         "copy-bump from the previous runner and keep the touch"])
+         "restore it from the previous round and keep the touch"])
     check("a commented-out touch does not count", len(runner_tracking_errors(
         rn, good_runner.replace("        import_run.touch", "        # import_run.touch"), good_helper)) == 1)
     check("helper missing touch is refused", runner_tracking_errors(
@@ -646,7 +677,7 @@ def self_test() -> int:
     check("a runner whose tracked_import_run has no export_day= is refused", runner_tracking_errors(
         rn, good_runner.replace(", export_day=EXPORT_DAY", ""), good_helper) == [
         f"{rn} calls tracked_import_run(...) without `export_day=` — it must record the day the sheet was exported "
-        "(the statistics window of the run ends on it); copy-bump from the previous runner and keep "
+        "(the statistics window of the run ends on it); restore it from the previous round and keep "
         "`export_day=EXPORT_DAY`"])
     check("export_day=None is refused too", len(runner_tracking_errors(
         rn, good_runner.replace("export_day=EXPORT_DAY", "export_day=None"), good_helper)) == 1)
@@ -673,10 +704,12 @@ def self_test() -> int:
         rn, good_runner.replace("        res = r.call_rpc", "        # res = r.call_rpc"), good_helper)) == 1)
     check("the arguments in the other order pass", runner_tracking_errors(
         rn, good_runner.replace("export_day=EXPORT_DAY, import_run_id=run_id", "import_run_id=run_id, export_day=EXPORT_DAY"), good_helper) == [])
-    check("the real newest runner and helper pass", runner_tracking_errors(
+    check("a real older dated runner and helper pass", runner_tracking_errors(
         "reseed_run_chunked_2026_11_13.py",
         (Path(__file__).resolve().parent / "reseed_run_chunked_2026_11_13.py").read_text(),
         IMPORT_RUN_HELPER.read_text()) == [])
+    check("the real fixed runner and helper pass", runner_tracking_errors(
+        RUNNER.name, RUNNER.read_text(encoding="utf-8"), IMPORT_RUN_HELPER.read_text(encoding="utf-8")) == [])
     check("a commented-out or documented wrapper does not count", len(runner_tracking_errors(
         rn, '"""uses with import_run.tracked_import_run(...) as run_id:"""\n'
             "# with import_run.tracked_import_run(url) as run_id:\n"

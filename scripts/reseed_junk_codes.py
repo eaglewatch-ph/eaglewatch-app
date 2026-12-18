@@ -10,8 +10,8 @@ matches, so a junk record can never re-enter even if it stays in Glide.
 Fix at the source too: the owner should delete these rows from Glide. This
 list is the belt-and-suspenders backstop.
 
-CARRY-FORWARD: like `detachment_aliases.py`, each dated reseed script re-embeds
-the loader, so every copy-bump MUST keep `from reseed_junk_codes import
+CARRY-FORWARD: like `detachment_aliases.py`, the reseed parser (reseed_employees_from_xls.py)
+embeds the loader, so every edit of it MUST keep `from reseed_junk_codes import
 is_junk_row` + the skip branch in `load_rows()`.
 """
 from __future__ import annotations

@@ -1,15 +1,14 @@
-// The guard-roster reseed is copy-bumped by date every round
-// (reseed_employees_from_xls_YYYY_MM_DD.py + reseed_run_chunked_YYYY_MM_DD.py).
+// The guard-roster reseed scripts have fixed names (reseed_employees_from_xls.py +
+// reseed_run_chunked.py) and each round edits them in place.
 // Round 16 found that the parser module's own main() documented `--apply` while
 // missing three protections only the chunked runner performs — net_worth-zero
 // protection (~33 real declarations zeroed per round), the codeless-unmatched
 // drop (inserts duplicate people) and the stale-leave sweep. It now refuses
 // `--apply` with exit 2, and the runner is the ONLY apply path.
 //
-// A refusal that lives only in one dated file is one careless copy away from
-// being lost, so these tests pin it on whichever round is NEWEST: they fail
-// the moment a new round drops the refusal, drops a runner protection, or
-// pairs a runner with a different round's parser.
+// These tests pin that refusal and the runner protections on the current files:
+// they fail the moment a round's edit drops the refusal, drops a runner
+// protection, or points the runner at another parser.
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -17,19 +16,8 @@ import { join } from 'node:path'
 
 const SCRIPTS = join(__dirname, '..')
 
-function newest(prefix: string): { file: string; date: string } {
-  const re = new RegExp(`^${prefix}(\\d{4}_\\d{2}_\\d{2})\\.py$`)
-  const hits = readdirSync(SCRIPTS)
-    .map((f) => ({ file: f, m: re.exec(f) }))
-    .filter((x): x is { file: string; m: RegExpExecArray } => x.m !== null)
-    .map(({ file, m }) => ({ file, date: m[1] }))
-    .sort((a, b) => a.date.localeCompare(b.date))
-  if (hits.length === 0) throw new Error(`no ${prefix}*.py in scripts/`)
-  return hits[hits.length - 1]
-}
-
-const parser = newest('reseed_employees_from_xls_')
-const runner = newest('reseed_run_chunked_')
+const parser = { file: 'reseed_employees_from_xls.py' }
+const runner = { file: 'reseed_run_chunked.py' }
 const parserSrc = readFileSync(join(SCRIPTS, parser.file), 'utf8')
 const runnerSrc = readFileSync(join(SCRIPTS, runner.file), 'utf8')
 
@@ -45,7 +33,7 @@ function refusalIndex(src: string): number {
 }
 
 describe('roster reseed — the chunked runner is the only apply path', () => {
-  it(`newest parser (${parser.file}) refuses --apply before it can call the RPC`, () => {
+  it(`parser (${parser.file}) refuses --apply before it can call the RPC`, () => {
     const at = refusalIndex(parserSrc)
     expect(at, 'main() lost its `if args.apply: … REFUSED … return 2` block').toBeGreaterThan(-1)
     const rpcCall = parserSrc.indexOf('call_rpc(', parserSrc.indexOf('\ndef main('))
@@ -53,14 +41,13 @@ describe('roster reseed — the chunked runner is the only apply path', () => {
     expect(at).toBeLessThan(rpcCall)
   })
 
-  it('newest runner is the same round as the newest parser and imports it', () => {
-    expect(runner.date, `bump ${runner.file} alongside ${parser.file}`).toBe(parser.date)
+  it('the runner imports the fixed parser', () => {
     expect(runnerSrc).toMatch(
       new RegExp(`MOD_PATH = ROOT / "scripts" / "${parser.file.replace(/\./g, '\\.')}"`),
     )
   })
 
-  it('newest runner still performs the three protections the parser lacks', () => {
+  it('the fixed runner still performs the three protections the parser lacks', () => {
     // net_worth-zero protection (owner decision 2026-07-03)
     expect(runnerSrc).toMatch(/float\(x\["net_worth"\]\) == 0:\s*\n\s*x\["net_worth"\] = None/)
     // codeless shadow + codeless-unmatched drop (2026-08-12 / advisor-flagged)
@@ -96,8 +83,8 @@ describe('refusalIndex (control shapes)', () => {
 // begin_roster_import_run / finish_roster_import_run, so the statistics know exactly when a run
 // started and ended. The wrapper lives in scripts/reseed_import_run.py (its own self-test covers
 // the behaviour: dry run never calls either, a missing function warns and carries on, another begin
-// error aborts before a chunk, finish runs even when a chunk raises). A dated runner is copied
-// every round, so these pin the wiring on whichever runner is NEWEST: the with-block must open
+// error aborts before a chunk, finish runs even when a chunk raises). The runner keeps one fixed name
+// and is edited in place every round, so these pin the wiring on it: the with-block must open
 // before the first chunk and still be open for the stale-leave sweep.
 // Lines of the first `with import_run.tracked_import_run(...)` block, by index into `lines`.
 function trackedBlock(src: string): { start: number; end: number; lines: string[] } | null {
@@ -114,7 +101,7 @@ function trackedBlock(src: string): { start: number; end: number; lines: string[
   return { start, end, lines }
 }
 
-describe('roster reseed — the newest runner records the import run', () => {
+describe('roster reseed — the fixed runner records the import run', () => {
   const block = trackedBlock(runnerSrc)
 
   it('wraps the chunk loop and the stale-leave sweep in tracked_import_run, apply-only', () => {
@@ -162,11 +149,11 @@ describe('roster reseed — the newest runner records the import run', () => {
   })
 })
 
-// Deployment Statistics PR 3 ([F4], [R3], [X3]): the NEWEST runner also stamps the run's last activity after each
+// Deployment Statistics PR 3 ([F4], [R3], [X3]): the fixed runner also stamps the run's last activity after each
 // chunk it committed (touch_roster_import_run, retried and never fatal), so a run that is closed as stale ends where its
-// work ended; and it prints how many returns to duty the import filed. A dated runner is copy-bumped every round, so these
-// pin the wiring on whichever runner is NEWEST (the shared helper's own self-test covers the retry and the non-fatal rules).
-describe('roster reseed — the newest runner touches the run and reports the returns it filed', () => {
+// work ended; and it prints how many returns to duty the import filed. The runner is edited in place every round, so these
+// pin the wiring on it (the shared helper's own self-test covers the retry and the non-fatal rules).
+describe('roster reseed — the fixed runner touches the run and reports the returns it filed', () => {
   const block = trackedBlock(runnerSrc)!
   const inside = block.lines.slice(block.start + 1, block.end + 1).join('\n')
   const callAt = inside.indexOf('res = r.call_rpc(url, key, batch, args.apply, export_day=EXPORT_DAY, import_run_id=run_id)')
@@ -319,7 +306,7 @@ describe('roster reseed — the detachment guard ignores system-filed assignment
 })
 
 // Round 22 lost 12 single-guard status transitions because the runner printed only the top 25,
-// and the ship report copies its table from that print. Pin the full list on the newest runner.
+// and the ship report copies its table from that print. Pin the full list on the fixed runner.
 // Returns the line that prints the transition table, or null when the runner has none. The loop
 // header must sit on ONE line ending in `:` (an optional comment after it), so a loop wrapped onto
 // a continuation line, where a slice could hide, is not found and the test fails closed.
@@ -363,7 +350,7 @@ function newestStatusTransitionsMigration(): string | null {
   return null
 }
 
-describe('roster reseed — the newest runner prints every status transition', () => {
+describe('roster reseed — the fixed runner prints every status transition', () => {
   it(`${runner.file} prints the whole transition table, not a top-N cut`, () => {
     const loop = transitionPrintLoop(runnerSrc)
     expect(loop, `${runner.file} no longer prints a status-transition table — update this test`).not.toBeNull()

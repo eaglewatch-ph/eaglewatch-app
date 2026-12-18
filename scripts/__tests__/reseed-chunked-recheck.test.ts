@@ -1,4 +1,4 @@
-// Issue #1828, layer 2: between applied chunks the newest chunked runner re-reads the employees (guard_code,
+// Issue #1828, layer 2: between applied chunks the chunked runner re-reads the employees (guard_code,
 // full_name) and re-runs the wrong-person guard on the NEXT chunk's rows, so a holder another writer (or an
 // effect the simulation got wrong) put in place after the pre-run pass is caught before the chunk is sent.
 // Drives the runner's `apply_chunks` with `http_get` and `call_rpc` stubbed in memory: Python stdlib only,
@@ -12,10 +12,7 @@ import { join } from 'node:path'
 const SCRIPTS = join(__dirname, '..')
 const PYTHON = existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3'
 
-const runner = readdirSync(SCRIPTS)
-  .filter((f) => /^reseed_run_chunked_\d{4}_\d{2}_\d{2}\.py$/.test(f))
-  .sort()
-  .pop() as string
+const runner = 'reseed_run_chunked.py'
 
 // Runs the runner's real main() with every other step stubbed: the sheet parse, the DB-reading guards that are not
 // under test, the import-run wrapper and the stale-leave sweep. Only `http_get` (the employees read, in pages) and
@@ -30,7 +27,7 @@ const DRIVER = [
   'spec.loader.exec_module(m)',
   'case = json.loads(sys.argv[3])',
   'reads = case["db_reads"]',
-  'calls = {"get": 0, "rpc": [], "prev": [], "det": [], "det_reads": 0, "touch": 0, "sweep": [], "probe": 0}',
+  'calls = {"get": 0, "rpc": [], "prev": [], "det": [], "det_reads": 0, "touch": 0, "sweep": [], "probe": 0, "rpc_days": [], "run_days": []}',
   'chunk_results = case.get("chunk_results") or []',
   'def http_get(url, key, path):',
   '    if "offset=0" not in path:',
@@ -39,6 +36,7 @@ const DRIVER = [
   '    calls["get"] += 1',
   '    return reads[i]',
   'def call_rpc(url, key, batch, apply, export_day=None, import_run_id=None):',
+  '    calls["rpc_days"].append(export_day)',
   '    # the read-only question an apply asks before its first write is counted apart: calls["rpc"] stays the chunks the run itself sends',
   '    if case["apply"] and not apply:',
   '        calls["probe"] += 1',
@@ -59,6 +57,7 @@ const DRIVER = [
   '    calls["touch"] += 1',
   '@contextlib.contextmanager',
   'def tracked(url, key, apply, export_day=None, accept_run_id=None):',
+  '    calls["run_days"].append(export_day)',
   '    yield 7',
   'r = m.r',
   'r.http_get = http_get',
@@ -71,6 +70,8 @@ const DRIVER = [
   '        calls["det_reads"] += 1',
   '        return dr[min(calls["det_reads"] - 1, len(dr) - 1)]',
   '    # the name preflight read: the rows carry the placeholder flag and the guard code, so the runner (not the stub) decides which employees count',
+  '    if path.startswith("roster_import_runs"):',
+  '        return case.get("runs", [])',
   '    return [{"id": e.get("id"), "full_name": e["full_name"], "is_placeholder": e.get("is_placeholder", False), "guard_code": e.get("guard_code"), "previous_guard_codes": e.get("previous_guard_codes", [])} for e in case.get("employees", [])]',
   'r.http_get_all = http_get_all',
   'r.DetachmentResolver = lambda dets: types.SimpleNamespace(matched_exact=0, matched_strip=0, matched_alias=0,',
@@ -84,6 +85,13 @@ const DRIVER = [
   'r.list_unconfirmed_alias_moves = lambda rows, dets, url, key: []',
   'm.require_sheet = lambda arg: Path(arg)',
   'm.import_run.tracked_import_run = tracked',
+  '# the runner measures the live-import window against the run day: pin it so the fixed synthetic sheet dates never go stale',
+  'today_calls = {"n": 0}',
+  'def today_pht():',
+  '    today_calls["n"] += 1',
+  '    later = case.get("today_later")',
+  '    return __import__("datetime").date.fromisoformat(later if later and today_calls["n"] > 1 else case["today"])',
+  'm.import_run.today_pht = today_pht',
   'm.import_run.touch_roster_import_run = touch',
   'm.run_stale_leave_sweep = lambda url, key, apply: calls["sweep"].append([url, key, apply])',
   'sys.argv = ["runner", "--sheet", case["sheet"], "--chunk", str(case["chunk"])] + (["--apply"] if case["apply"] else [])',
@@ -95,11 +103,13 @@ const DRIVER = [
 
 type Out = {
   code: number
-  calls: { get: number; rpc: string[][]; prev: string[][][]; det: Array<Array<string | null>>; det_reads: number; touch: number; sweep: Array<[string, string, boolean]>; probe: number }
+  calls: { get: number; rpc: string[][]; prev: string[][][]; det: Array<Array<string | null>>; det_reads: number; touch: number; sweep: Array<[string, string, boolean]>; probe: number; rpc_days: string[]; run_days: string[] }
   out: string
 }
 
-const EXPORT_DAY = runner.replace(/^reseed_run_chunked_/, '').replace(/\.py$/, '').replace(/_/g, '-')
+// the runner reads the export day from the sheet's name, so the stubbed sheet carries a fixed synthetic one
+const EXPORT_DAY = '2026-12-15'
+const RUN_DAY = '2026-12-18' // the pinned "today in Manila" of the stubbed runs
 const summaryCount = (out: string) =>
   Number(/name\/code conflicts dropped \(code belongs to a different person\): (\d+)/.exec(out)![1])
 const dropped = (out: string) => out.split('\n').filter((l) => l.includes(': names differ - '))
@@ -130,11 +140,13 @@ function run(
   chunkResults: Array<{ licence?: Array<Record<string, string | null>>; kept?: Array<Record<string, string | null>> }> = [],
   detReads: Array<Array<{ id: string }>> = [],
   realDedupe = false,
+  sheetDay = EXPORT_DAY,
+  extra: Record<string, unknown> = {},
 ): Out {
-  const sheet = join('/nonexistent', `${EXPORT_DAY}-guards.xlsx`)
+  const sheet = join('/nonexistent', `${sheetDay}-guards.xlsx`)
   const out = execFileSync(
     PYTHON,
-    ['-c', DRIVER, join(SCRIPTS, runner), SCRIPTS, JSON.stringify({ rows, db_reads: dbReads, apply, chunk, sheet, employees, app_reassigns: appReassigns, old_rpc: oldRpc, chunk_results: chunkResults, det_reads: detReads, real_dedupe: realDedupe })],
+    ['-c', DRIVER, join(SCRIPTS, runner), SCRIPTS, JSON.stringify({ rows, db_reads: dbReads, apply, chunk, sheet, employees, app_reassigns: appReassigns, old_rpc: oldRpc, chunk_results: chunkResults, det_reads: detReads, real_dedupe: realDedupe, today: RUN_DAY, ...extra })],
     { encoding: 'utf8' },
   )
   const parsed = JSON.parse(out.trim().split('\n').pop() as string)
@@ -360,8 +372,20 @@ describe('a same-name group whose codes belong to two different employees is not
   })
 })
 
+// R1-S1 of the fixed-names PR. Failure caught: a runner that hard-codes (or loses) the export day instead of reading it from the sheet's name still
+// passes every other case here, and then records the wrong day in the import run and sends it to the chunk RPC (its app-wins protection and the statistics
+// window key on it). A second sheet date shows the day follows the sheet, for the run, the read-only probe and every chunk.
+describe('the runner forwards the sheet\'s own export day', () => {
+  it.each(['2026-12-15', '2026-12-10'])('an apply of the %s sheet records that day on the run and on every chunk call', (day) => {
+    const r = run([A(), R()], [[]], true, 1, [], [], false, 0, [], [], false, day)
+    expect(r.calls.rpc.length).toBe(2)
+    expect(r.calls.run_days).toEqual([day])
+    expect(r.calls.rpc_days).toEqual([day, day, day]) // the read-only probe, then the two chunks
+  })
+})
+
 // Review round 1 of #2602 (R1-B2, R1-B3): refusals that must happen before anything is read, opened or written.
-describe('the 2026-11-24 runner and report generator refuse bad input up front', () => {
+describe('the chunked runner and the 2026-11-24 report generator refuse bad input up front', () => {
   const fails = (args: string[], code: string) => {
     try {
       execFileSync(PYTHON, ['-c', code, ...args], { encoding: 'utf8', stdio: 'pipe' })
@@ -391,6 +415,91 @@ describe('the 2026-11-24 runner and report generator refuse bad input up front',
     expect(r.stderr).toContain('--chunk must be a positive integer')
   })
 
+  // bug caught: a sheet whose name carries no export date reached the import run, which then recorded a guessed export day
+  // (the statistics window of the run ends on it) instead of stopping; the day now comes from the sheet name alone
+  it('refuses a sheet whose name has no export date, before any network call or import run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-nodate-'))
+    try {
+      const sheet = join(dir, 'guards-profiling.xlsx')
+      writeFileSync(sheet, 'not a real workbook')
+      const code = [
+        'import importlib.util, sys, types',
+        'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+        'sys.path.insert(0, sys.argv[2])',
+        'spec = importlib.util.spec_from_file_location("r", sys.argv[1])',
+        'm = importlib.util.module_from_spec(spec)',
+        'spec.loader.exec_module(m)',
+        'def no_network(*a, **k):',
+        '    raise AssertionError("network or import run reached")',
+        'm.r.load_env = no_network',
+        'm.r.http_get_all = no_network',
+        'm.import_run.tracked_import_run = no_network',
+        'sys.argv = ["runner", "--sheet", sys.argv[3], "--apply"]',
+        'sys.exit(m.main())',
+      ].join('\n')
+      const r = fails([join(SCRIPTS, runner), SCRIPTS, sheet], code)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('REFUSED: the sheet name must start with its export date')
+      expect(r.stderr).not.toContain('AssertionError')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // bug caught: a sheet from another round (stale, future-dated or an impossible date) passed the runner's date-prefix check and opened a
+  // live import run; the database's export-day window then refused it AFTER the run was opened, so the run closed failed and blocked the next
+  // legitimate import until an operator accepted it. The day is validated, and the window enforced for --apply, before any network call.
+  describe.each([
+    ['older than 14 days', '2026-12-03'],
+    ['in the future', '2026-12-19'],
+    ['not a calendar date', '2026-02-31'],
+  ])('an apply with a sheet dated %s', (_label, day) => {
+    it('is refused before any network call or import run', () => {
+      const code = [
+        'import importlib.util, sys, types, datetime',
+        'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+        'sys.path.insert(0, sys.argv[2])',
+        'spec = importlib.util.spec_from_file_location("r", sys.argv[1])',
+        'm = importlib.util.module_from_spec(spec)',
+        'spec.loader.exec_module(m)',
+        'def no_network(*a, **k):',
+        '    raise AssertionError("network or import run reached")',
+        'm.r.load_env = no_network',
+        'm.r.http_get_all = no_network',
+        'm.import_run.tracked_import_run = no_network',
+        'm.import_run.today_pht = lambda: datetime.date(2026, 12, 18)',
+        'm.require_sheet = lambda arg: __import__("pathlib").Path(arg)',
+        'sys.argv = ["runner", "--sheet", sys.argv[3], "--apply"]',
+        'sys.exit(m.main())',
+      ].join('\n')
+      const r = fails([join(SCRIPTS, runner), SCRIPTS, `/nonexistent/${day}-guards.xlsx`], code)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('REFUSED')
+      expect(r.stderr).not.toContain('AssertionError')
+    })
+  })
+
+  // R2-S1 of the fixed-names PR. bug caught: a sheet exactly 14 days old passed the first window check, the preflight crossed Manila midnight, and the
+  // database then refused it after the run was open (a failed run that blocks the next import). The window is checked again right before the run opens.
+  it('an apply is refused when the Manila day has moved on during the preflight, before the run opens', () => {
+    const r = run([A()], [[]], true, 1, [], [], false, 2, [], [], false, '2026-12-04', { today_later: '2026-12-19' })
+    expect(r.calls.run_days).toEqual([])
+    expect(r.calls.rpc).toEqual([])
+  })
+
+  // R2-F1. bug caught: an earlier round's sheet (inside the 14 days) passed the window check, the run opened, and the database refused the export day
+  // as older than the last imported sheet: a failed run that blocks the next import. Read-only run-table read, refused before the run opens.
+  it('an apply with a sheet older than the last imported one is refused before the run opens', () => {
+    const r = run([A()], [[]], true, 1, [], [], false, 2, [], [], false, '2026-12-08', { runs: [{ run_id: 3, run_day: '2026-12-16', covered_through: '2026-12-15' }] })
+    expect(r.calls.run_days).toEqual([])
+    expect(r.calls.rpc).toEqual([])
+  })
+
+  it('an apply with a sheet as new as the last imported one still opens the run', () => {
+    const r = run([A()], [[]], true, 1, [], [], false, 0, [], [], false, '2026-12-15', { runs: [{ run_id: 3, run_day: '2026-12-16', covered_through: '2026-12-15' }] })
+    expect(r.calls.run_days).toEqual(['2026-12-15'])
+  })
+
   // bug caught: a stale $RESEED_SHEET pointing at another round's export made the generator write the canonical
   // 2026-11-24 "APPLIED (LIVE)" report from that sheet's names plus this round's hard-coded figures
   it('the generator refuses a sheet that is not dated 2026-11-24, before reading it or writing a report', () => {
@@ -411,6 +520,34 @@ describe('the 2026-11-24 runner and report generator refuse bad input up front',
       expect(r.stderr).toContain('REFUSED')
       expect(r.stderr).toContain('2026-11-13')
       expect(readdirSync(dir)).toEqual(['2026-11-13-guards.xlsx']) // no report written next to it
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // R1-S2 of the fixed-names PR. bug caught: the 2026-11-24 test above runs the FROZEN generator, so dropping or breaking the CAPTURED_FOR check in
+  // the permanent gen_ship_report.py (rewritten with the fixed names, and edited every round) stayed green, and a stale sheet then produced a
+  // live-labelled report combining this round's figures with another round's names. It must refuse before reading the sheet or touching the network.
+  it('the permanent generator refuses a sheet dated for another round, before the network or any report', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-gen-fixed-'))
+    try {
+      const sheet = join(dir, '2020-01-01-guards.xlsx')
+      const note = join(dir, 'note.html')
+      writeFileSync(sheet, 'not a real workbook')
+      writeFileSync(note, '<p>synthetic note</p>')
+      const code = [
+        'import runpy, sys, types',
+        'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+        'gen, scripts, sheet, note = sys.argv[1:5]',
+        'sys.path.insert(0, scripts)',
+        'sys.argv = ["gen", "--sheet", sheet, "--note-file", note]',
+        'runpy.run_path(gen, run_name="__main__")',
+      ].join('\n')
+      const r = fails([join(SCRIPTS, 'gen_ship_report.py'), SCRIPTS, sheet, note], code)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('REFUSED: these figures were captured from the')
+      expect(r.stderr).toContain('2020-01-01')
+      expect(readdirSync(dir).sort()).toEqual(['2020-01-01-guards.xlsx', 'note.html']) // no report written next to them
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -525,6 +662,49 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     expect(r.out.split('\n').filter((l) => l.includes('licence expired / no date'))[0]).toContain('employee emp-0001')
     expect(r.out.split('\n').filter((l) => l.includes('changed 2026-12-01'))[0]).toContain('employee emp-0002')
     expect(r.out).not.toContain(SHEET)
+  })
+
+  // bug caught: several codeless licence entries that match no employee all printed "-", so they could not be told apart or found in the sheet
+  it('two codeless licence entries that match no employee print their own sheet rows, and a row-less one prints an explicit label', () => {
+    const lic = (name: string) => ({ guard_code: null, employee_id: null, name, employee_type: 'SG', state: 'active' })
+    const r = run(
+      [A(), row('', 'Delta, Four', [], 57), row('', 'Echo, Five', [], 61)],
+      [[]],
+      false,
+      1,
+      [emp('10000', 'Alpha, One'), { guard_code: '', full_name: 'Delta, Four' }, { guard_code: '', full_name: 'Echo, Five' }],
+      [],
+      false,
+      0,
+      [{ licence: [lic('Delta, Four'), lic('Echo, Five'), lic('Zulu, Nine')] }],
+    )
+    const lines = r.out.split('\n').filter((l) => l.includes('licence expired / no date'))
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toContain('sheet row 57')
+    expect(lines[1]).toContain('sheet row 61')
+    expect(lines[2]).toContain('unmatched, no code')
+    expect(r.out).not.toContain('Delta')
+  })
+
+  // bug caught: two codeless sheet rows with one name where only the second is on a posting status: the entry was labelled with the FIRST row's
+  // number and HR looked at the wrong record. Every candidate row is printed, marked uncertain.
+  it('a licence entry whose name two codeless sheet rows share prints both candidate rows, not a guess', () => {
+    const lic = (name: string) => ({ guard_code: null, employee_id: null, name, employee_type: 'SG', state: 'active' })
+    const r = run(
+      [A(), row('', 'Delta, Four', [], 57), row('', 'Delta, Four', [], 61)],
+      [[]],
+      false,
+      1,
+      [emp('10000', 'Alpha, One'), { guard_code: '', full_name: 'Delta, Four' }],
+      [],
+      false,
+      0,
+      [{ licence: [lic('Delta, Four')] }],
+    )
+    const lines = r.out.split('\n').filter((l) => l.includes('licence expired / no date'))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('sheet rows 57/61?')
+    expect(lines[0]).not.toContain('Delta')
   })
 
   it('the printed report lists and counts a guard once in both lists when two chunks report it under its old and its new code', () => {

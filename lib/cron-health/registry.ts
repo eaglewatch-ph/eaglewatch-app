@@ -555,6 +555,17 @@ export const sevenDayHourly = definePgCron({
   defaultFailStreak: 3,
 })
 
+/** 7th-Day Duty notice delivery (Vercel cron, every 15 min): reads seven_day_events after the delivery cursor, writes the in-app notices, then sends the email copy of
+ *  the kinds an admin turned email on for. Degraded = a group failed or was given up after 5 attempts, or some emails failed (retried next run). */
+export const sevenDayDeliver = defineHeartbeatCron({
+  key: 'seven-day-deliver',
+  label: '7th-Day Duty notices',
+  schedule: '*/15 * * * *',
+  defaultStaleHours: 3,
+  defaultFailStreak: 3,
+  degradedDrillHref: '/dashboard/admin/notifications/email-log?source=personal&status=failed',
+})
+
 /** Nightly DAR roster snapshot (pg_cron, daily 00:30 PHT). */
 export const computeDarRosterSnapshotNightly = definePgCron({
   key: 'compute_dar_roster_snapshot_nightly',
@@ -997,6 +1008,7 @@ export const MONITORED_CRONS: MonitoredCron[] = [
   soundoffDtrDivergence,
   saOpenDutyNudge,
   dmcSignedOverdue,
+  sevenDayDeliver,
   saPayrollPeriodDigest,
   saPayrollUnsubmittedDigest,
   cronHealthDigest,

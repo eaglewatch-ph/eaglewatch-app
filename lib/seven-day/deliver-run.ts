@@ -1,0 +1,176 @@
+// The body of the seven-day-deliver cron: (1) run the database delivery (seven_day_deliver) until it has nothing left, is busy, errors, or has run 5 times;
+// (2) the email sweep for the notices an admin turned email on for. Per-email failures are counted, never thrown (the run succeeded; the unsent rows retry next run).
+import { sendEmail } from '@/lib/notifications/email'
+import { outboxOutcome } from '@/lib/notifications/outbox-outcome'
+import { logEmailSend } from '@/lib/notifications/email-log'
+import { emailableKindsForRows } from '@/lib/notifications/emailable-kinds'
+import { getNotificationMetaStrict } from '@/lib/notifications/registry'
+import { isAdminRole } from '@/lib/roles'
+import { SEVEN_DAY_NOTICE_EVENTS } from './notice-copy'
+import { buildSevenDayNoticeEmail } from '@/lib/notifications/templates'
+import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
+
+const MAX_DELIVER_CALLS = 5
+const DELIVER_LIMIT = 200
+const EMAIL_BATCH = 50
+
+type DeliverResult = { busy?: boolean; events?: number; notices?: number; skipped_backlog?: number; skipped_disabled?: number; gave_up?: number; gave_up_events?: number[]; errors?: string[] }
+type Person = { email: string | null; status: string | null }
+type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown> | null }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function deliverSevenDayNotices(sb: any): Promise<{ events: number; notices: number; skipped_backlog: number; skipped_disabled: number; gave_up: number; gave_up_events: number[]; errors: string[]; calls: number; busy: boolean }> {
+  const total = { events: 0, notices: 0, skipped_backlog: 0, skipped_disabled: 0, gave_up: 0, gave_up_events: [] as number[], errors: [] as string[], calls: 0, busy: false }
+  for (let i = 0; i < MAX_DELIVER_CALLS; i++) {
+    const { data, error } = await sb.rpc('seven_day_deliver', { p_limit: DELIVER_LIMIT })
+    if (error) throw new Error('seven_day_deliver failed')
+    total.calls++
+    const r = (data ?? {}) as DeliverResult
+    if (r.busy) { total.busy = true; break }
+    total.events += r.events ?? 0
+    total.notices += r.notices ?? 0
+    total.skipped_backlog += r.skipped_backlog ?? 0
+    total.skipped_disabled += r.skipped_disabled ?? 0
+    total.gave_up += r.gave_up ?? 0
+    total.gave_up_events.push(...(r.gave_up_events ?? []))
+    if ((r.errors ?? []).length > 0) { total.errors.push(...(r.errors ?? [])); break }
+    if ((r.events ?? 0) === 0) break
+  }
+  return total
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function stamp(sb: any, ids: string[]): Promise<void> {
+  if (ids.length === 0) return
+  const { error } = await sb.from('notifications').update({ email_sent_at: new Date().toISOString() }).in('id', ids)
+  if (error) throw new Error('stamping email_sent_at failed')
+}
+
+// Stamp EVERY unsent seven-day notice whose kind is not in `keep` (all of them when `keep` is empty), however many there are: silence must not build a backlog that a later
+// switch-on would email. Returns how many rows it stamped.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function stampUnsentExcept(sb: any, keep: string[]): Promise<number> {
+  let q = sb.from('notifications').update({ email_sent_at: new Date().toISOString() }).like('kind', 'seven_day.%').is('email_sent_at', null)
+  if (keep.length > 0) q = q.not('kind', 'in', `(${keep.map((k) => `"${k}"`).join(',')})`)
+  const { data, error } = await q.select('id')
+  if (error) throw new Error('stamping email_sent_at failed')
+  return (data ?? []).length
+}
+
+// Which database access rule built a notice's audience (seven_day_deliver_group): the same rule is asked again before every send, first try or retry, because a notice queued while
+// an email send kept erroring must not reach a login whose access was revoked meanwhile. `repeat` has no per-site rule: its audience is the discipline classification, read fresh from the recipient's profile row right before the send (the batch read is older than every send before it).
+const SITE_SA_KINDS = new Set(['seven_day.created', 'seven_day.restored', 'seven_day.site_changed', 'seven_day.overdue'])
+const APPROVER_KINDS = new Set(['seven_day.submitted', 'seven_day.resubmitted', 'seven_day.advance_submitted', 'seven_day.advance_resubmitted', 'seven_day.advance_applied'])
+const READER_KINDS = new Set(['seven_day.approved', 'seven_day.returned', 'seven_day.rejected', 'seven_day.reopened', 'seven_day.voided'])
+
+/** true = still entitled (or no rule applies), false = access is gone (settle the row, send nothing); throws when the check itself cannot be answered (the row stays for a retry). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function stillEntitled(sb: any, n: Row): Promise<boolean> {
+  const p = n.payload ?? {}
+  // a payload without a site is sent to the database as null, which every helper answers with "no access"
+  const det = typeof p.detachment_id === 'string' ? p.detachment_id : null
+  let res: { data: unknown; error: unknown }
+  if (SITE_SA_KINDS.has(n.kind)) {
+    res = await sb.rpc('seven_day_user_is_site_sa', { p_user: n.recipient_id, p_detachment_id: det })
+  } else if (APPROVER_KINDS.has(n.kind)) {
+    res = await sb.rpc('seven_day_user_is_approver', { p_user: n.recipient_id })
+  } else if (READER_KINDS.has(n.kind)) {
+    res = await sb.rpc('seven_day_user_can_read', { p_user: n.recipient_id, p_detachment_id: det, p_work_date: typeof p.first_work_date === 'string' ? p.first_work_date : null })
+  } else if (n.kind === 'seven_day.repeat') {
+    // the discipline audience of seven_day_deliver_group: the `discipline` admin classification, or the `discipline` manager classification AND an admin-tier role (isAdminRole = has_admin_tier_role)
+    const { data: prof, error: profErr } = await sb.from('profiles').select('status, roles, admin_classifications, manager_classifications').eq('id', n.recipient_id).maybeSingle()
+    if (profErr) throw new Error('checking recipient access errored')
+    const q = prof as { status: string | null; roles: string[] | null; admin_classifications: string[] | null; manager_classifications: string[] | null } | null
+    return !!q && q.status === 'active' && ((q.admin_classifications ?? []).includes('discipline') || ((q.manager_classifications ?? []).includes('discipline') && isAdminRole(q.roles)))
+  } else {
+    return true
+  }
+  if (res.error) throw new Error('checking recipient access errored')
+  return res.data === true
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; failed: number; skipped: number; total: number }> {
+  // email off for the whole environment (the flag, or no key outside production): stamp everything so the backlog never grows. A missing key IN production is not silence:
+  // sendEmail reports it as a failure, the rows stay unstamped and go out once the key is back.
+  if (process.env.EMAIL_NOTIFICATIONS_ENABLED !== 'true' || (!process.env.RESEND_API_KEY && process.env.NODE_ENV !== 'production')) {
+    const n = await stampUnsentExcept(sb, [])
+    return { sent: 0, failed: 0, skipped: n, total: n }
+  }
+  // kinds whose email channel is off (the default for these kinds): stamp ALL their unsent rows (not only the first batch), never send. The STRICT registry read throws when the
+  // settings cannot be read, so the rows stay for the next run instead of being taken for an administrator's opt-out.
+  const emailable = await emailableKindsForRows(
+    SEVEN_DAY_NOTICE_EVENTS.map((e) => `seven_day.${e}`),
+    (k) => getNotificationMetaStrict('personal', k),
+  )
+  let skipped = await stampUnsentExcept(sb, [...emailable])
+  let sent = 0
+  let failed = 0
+
+  const { data, error } = await sb
+    .from('notifications')
+    .select('id, recipient_id, kind, payload')
+    .like('kind', 'seven_day.%')
+    .is('email_sent_at', null)
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true })
+    .limit(EMAIL_BATCH)
+  if (error) throw new Error('reading unsent seven-day notices failed')
+  const toSend = ((data ?? []) as Row[]).filter((r) => emailable.has(r.kind))
+  if (toSend.length === 0) return { sent, failed, skipped, total: skipped }
+
+  const ids = [...new Set(toSend.map((r) => r.recipient_id))]
+  const personById = new Map<string, Person>()
+  const { data: people, error: pErr } = await sb.from('profiles').select('id, email, status').in('id', ids)
+  if (pErr) throw new Error('reading recipient addresses failed')
+  for (const p of (people ?? []) as (Person & { id: string })[]) personById.set(p.id, p)
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'
+  for (const n of toSend) {
+    const person = personById.get(n.recipient_id)
+    // a notice that waited (an errored send, a long queue) must not reach a login that was deactivated meanwhile: stamp it, send nothing
+    if (person && person.status !== 'active') {
+      skipped++
+      await stamp(sb, [n.id])
+      continue
+    }
+    // the access the notice was built for may be gone since (a role, a section right or the site scope revoked): settle the row without sending the guard and site details
+    let entitled: boolean
+    try {
+      entitled = await stillEntitled(sb, n)
+    } catch {
+      failed++
+      console.error('[cron/seven-day-deliver] recipient access check errored', { notificationId: n.id })
+      continue
+    }
+    if (!entitled) {
+      skipped++
+      await stamp(sb, [n.id])
+      continue
+    }
+    const to = person?.email
+    if (!to) {
+      skipped++
+      await logEmailSend({ to: `(user ${n.recipient_id})`, source: 'personal', kind: n.kind, status: 'suppressed', reason: 'no_address' })
+      await stamp(sb, [n.id])
+      continue
+    }
+    const { subject, html } = buildSevenDayNoticeEmail(n, { appUrl, recipientId: n.recipient_id })
+    // one email per (notice kind, event, recipient): the provider collapses a retry whose first attempt was in fact accepted
+    const eventId = typeof n.payload?.event_id === 'number' || typeof n.payload?.event_id === 'string' ? String(n.payload.event_id) : n.id
+    const result = await sendEmail({
+      to, subject, html,
+      log: { source: 'personal', kind: n.kind },
+      throttle: { source: 'personal', kind: n.kind },
+      idempotencyKey: notificationIdempotencyKey(`${n.kind}:${eventId}`, n.recipient_id, subject, html, to),
+    })
+    const outcome = outboxOutcome(result)
+    if (outcome.bucket === 'sent') sent++
+    else if (outcome.bucket === 'skipped') skipped++
+    else {
+      failed++
+      console.error('[cron/seven-day-deliver] email send failed', { notificationId: n.id })
+    }
+    if (outcome.stamp) await stamp(sb, [n.id])
+  }
+  return { sent, failed, skipped, total: skipped + sent + failed }
+}

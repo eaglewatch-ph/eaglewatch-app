@@ -5,6 +5,7 @@ import { getAuthUser, getMyActiveRoles } from '@/lib/auth'
 import { SetBreadcrumbs } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import type { Crumb } from '@/lib/nav/breadcrumbs/build-trail'
 import DeviationsPanel, { defaultDeviationsPeriod } from './DeviationsPanel'
+import SevenDayHistory from './SevenDayHistory'
 import { cn } from '@/lib/utils'
 import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
 import { isAdminRole } from '@/lib/roles'
@@ -122,6 +123,8 @@ export default async function EmployeeDeviationsPage({
       </div>
 
       <DeviationsPanel guardId={id} periodStart={periodStart} periodEnd={periodEnd} />
+
+      <SevenDayHistory guardId={id} />
     </div>
   )
 }

@@ -173,3 +173,4 @@ full record.
 - 2026-12-18 · #297 · Notices & exports: export fails loudly, fewer Settings reads, import repeat warning, email-off skip · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1223 runs (399 high)
 - 2026-12-18 · #298 · Replay from zero: resignation-undo tests no longer age out (date fixtures from the run day) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1216 runs (397 high)
 - 2026-12-18 · #295 · Employee form test: wait for the tab to open, so a busy CI machine no longer fails it (#289) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1217 runs (398 high)
+- 2026-12-18 · #276 · Loans: undoing a transfer during a loan keeps the guard's earlier licence record usable (#229) · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1212 runs (395 high)

@@ -168,6 +168,22 @@ describe('RenewalsQueueClient: returned results', () => {
     await expectRefreshed(h.refresh, 1)
   })
 
+  // R3-B1: the page could not read the row's revision (rev null). Failure caught: the approval was sent WITHOUT expectedRev, so a renewal rejected and
+  // reopened after the page loaded was approved with no refresh. Single and bulk both stop before any call.
+  it('a waiting row whose revision could not be read is not approved, single or bulk: a refresh message and no call', async () => {
+    render(
+      <RenewalsQueueClient
+        pending={[{ ...base, rev: null } as never]} decided={[rejectedRow as never]} decidedTotal={1} decidedPage={0} decidedPageSize={10}
+        decidedPageSizeOptions={[10, 25]} decidedSort={null as never} canEdit nowMs={Date.parse('2026-11-05T00:00:00Z')} today="2026-11-05"
+      />,
+    )
+    await approveRow()
+    expect(await screen.findByText(/version could not be read.*Refresh the page/)).toBeTruthy()
+    bulkApprove()
+    expect(h.approve).not.toHaveBeenCalled()
+    expect(h.bulk).not.toHaveBeenCalled()
+  })
+
   it('a returned reject error refreshes nothing when nothing is owed', async () => {
     h.reject.mockResolvedValue({ error: 'Not allowed.' })
     mount()

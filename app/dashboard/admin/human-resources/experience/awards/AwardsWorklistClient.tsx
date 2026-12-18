@@ -503,7 +503,7 @@ export function AwardsWorklistClient({
     if (tab === 'awarded' && r.awardId && tierAllowsCertificate(r.milestoneYears)) {
       return (
         <Button asChild variant="outline" className={TAP_MD}>
-          <a href={certificateHref(r.awardId)} target="_blank" rel="noopener noreferrer"
+          <a href={certificateHref(r.awardId)} target="_blank" rel="noopener noreferrer" className={cn('inline-flex items-center', TAP_MD)}
             aria-label={`Print milestone certificate for ${r.name} — opens a PDF in a new tab`}>
             <Award aria-hidden="true" /> Print certificate
           </a>
@@ -635,7 +635,7 @@ export function AwardsWorklistClient({
           ))}
         </div>
 
-        <a href={exportHref} download className={cn(buttonVariants({ variant: 'outline' }), TAP_MD)}>
+        <a href={exportHref} download className={cn(buttonVariants({ variant: 'outline' }), 'inline-flex items-center', TAP_MD)}>
           <Download aria-hidden="true" /> Export
         </a>
       </div>

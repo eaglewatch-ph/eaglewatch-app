@@ -5,23 +5,18 @@
 // on PHT formatting.
 'use client'
 
+import { PhtDate } from '@/components/datetime/PhtDate'
 import type { AwardTransition } from '@/lib/experience/types'
 
 export function AwardStamp({ t }: { t: AwardTransition | null }) {
-  if (!t) return <span className="text-gray-300">—</span>
+  if (!t) return <span className="text-muted-foreground">—</span>
   return (
     <div className="space-y-0.5">
-      <div className="text-gray-600">
-        {t.by ?? 'Unknown'} ·{' '}
-        {new Date(t.at).toLocaleDateString('en-PH', {
-          timeZone: 'Asia/Manila', year: 'numeric', month: 'short', day: 'numeric',
-        })}
+      <div className="text-foreground">
+        {t.by ?? 'Unknown'} · <PhtDate instant={t.at} month="short" />
       </div>
-      {t.note && (
-        <div className="max-w-56 truncate text-xs text-gray-400" title={t.note}>
-          {t.note}
-        </div>
-      )}
+      {/* The skip reason / batch note is the point of a stamp: it wraps, never cut off. */}
+      {t.note && <div className="break-words text-xs text-muted-foreground">{t.note}</div>}
     </div>
   )
 }

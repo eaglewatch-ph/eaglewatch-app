@@ -5,7 +5,7 @@
 import { DOC201_GRID_KEYS, type Doc201GridKey } from '@/lib/doc201/expiry'
 import { DOC201_FILTER_VIEWS, doc201FilterViewOption, type Doc201FilterView } from '@/lib/doc201/doc-filter-views'
 
-/** The calendar's state is the shared document-chip view (All docs · License · clearances · Clinic docs · Neuro · Drug test). */
+/** The calendar's state is the shared document-chip view (All docs · License · Training cert · clearances · Clinic docs · Neuro · Drug test). */
 export type DueByMonthView = Doc201FilterView
 
 /** The calendar exists for the clinic's batch planning (Chest PA's 6-month cycle), so it opens on the clinic documents (the old "Medical

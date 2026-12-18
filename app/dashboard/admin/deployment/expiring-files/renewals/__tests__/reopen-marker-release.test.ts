@@ -23,7 +23,7 @@ const m = vi.hoisted(() => ({
   // what the forward claim answers (a row with its own rev; null = missed)
   claimAnswer: { current: { rev: 7 } as { rev: number } | null },
   // what the revert answers
-  revertAnswer: { current: { data: [{ id: 'sub-1' }], error: null } as { data: unknown; error: unknown } | 'throw' },
+  revertAnswer: { current: { data: [{ id: '5ab00000-0000-4000-8000-0000000000a1' }], error: null } as { data: unknown; error: unknown } | 'throw' },
 }))
 
 vi.mock('server-only', () => ({}))
@@ -52,7 +52,7 @@ vi.mock('@/lib/supabase/admin', () => ({
             return { data: m.claimAnswer.current, error: null }
           }
           if (table === 'doc201_renewal_submissions') {
-            return { data: { id: 'sub-1', status: 'rejected', rev: 5, employee_id: 'emp-1', document_type_id: 'type-A', detachment_id: 'det-1', submitted_by: 'u2',
+            return { data: { id: '5ab00000-0000-4000-8000-0000000000a1', status: 'rejected', rev: 5, employee_id: 'emp-1', document_type_id: 'type-A', detachment_id: 'det-1', submitted_by: 'u2',
               submitted_at: '2026-11-01T00:00:00Z', rejected_reason: 'typo', decided_by: 'u1', decided_at: '2026-11-02T00:00:00Z',
               document_types: { key: 'nbi', label: 'NBI' }, employees: { full_name: 'Juan' } }, error: null }
           }
@@ -83,7 +83,7 @@ beforeEach(() => {
   m.claimEqs.length = 0
   m.revertEqs.length = 0
   m.claimAnswer.current = { rev: 7 }
-  m.revertAnswer.current = { data: [{ id: 'sub-1' }], error: null }
+  m.revertAnswer.current = { data: [{ id: '5ab00000-0000-4000-8000-0000000000a1' }], error: null }
   m.clear.mockImplementation(async () => { m.calls.push('clear') })
   m.recover.mockImplementation(async () => { m.calls.push('recover'); return 'not_pending' })
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -92,10 +92,10 @@ beforeEach(() => {
 describe('reopenRenewal marker release', () => {
   it('a failed marker stamp reverts the submission to rejected, then releases a marker the stamp may have committed', async () => {
     m.stamp.mockResolvedValue(STAMP_FAILED)
-    const res = await reopenRenewal({ submissionId: 'sub-1' })
+    const res = await reopenRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })
     expect(res).toEqual({ error: 'Could not reopen the submission. Please retry.' })
     expect(m.calls).toEqual(['claim', 'revert', 'clear'])
-    expect(m.clear).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'sub-1', employee_id: 'emp-1', document_type_id: 'type-A' }))
+    expect(m.clear).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: '5ab00000-0000-4000-8000-0000000000a1', employee_id: 'emp-1', document_type_id: 'type-A' }))
     expect(m.recover).not.toHaveBeenCalled()
   })
 })
@@ -104,13 +104,13 @@ describe('reopenRenewal revision fences (R4b)', () => {
   // Catches: a reopen that read rejection R1, then R2 was filed over it, flipping R2 back to pending with R1's reason.
   it('the forward reopen is fenced on the rejected revision it read and asks for its own rev back', async () => {
     m.stamp.mockResolvedValue({ ok: true })
-    expect(await reopenRenewal({ submissionId: 'sub-1' })).toEqual({ ok: true, outcome: 'reopened' })
-    expect(m.claimEqs).toEqual(expect.arrayContaining([['id', 'sub-1'], ['status', 'rejected'], ['rev', 5]]))
+    expect(await reopenRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ ok: true, outcome: 'reopened' })
+    expect(m.claimEqs).toEqual(expect.arrayContaining([['id', '5ab00000-0000-4000-8000-0000000000a1'], ['status', 'rejected'], ['rev', 5]]))
   })
 
   it('a forward reopen that misses (the row changed since it was opened) is the existing stale-row answer and writes nothing else', async () => {
     m.claimAnswer.current = null
-    expect(await reopenRenewal({ submissionId: 'sub-1' })).toEqual({ error: 'This submission was already decided.' })
+    expect(await reopenRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ error: 'This submission was already decided.' })
     expect(m.stamp).not.toHaveBeenCalled()
     expect(m.calls).toEqual(['claim'])
   })
@@ -118,8 +118,8 @@ describe('reopenRenewal revision fences (R4b)', () => {
   // Catches: the revert (id + status only) undoing a LATER state, e.g. a second rejection of the same row.
   it('the revert matches status pending AND the rev the reopen itself produced, and restores what was read at the rejected revision', async () => {
     m.stamp.mockResolvedValue(STAMP_FAILED)
-    await reopenRenewal({ submissionId: 'sub-1' })
-    expect(m.revertEqs).toEqual(expect.arrayContaining([['id', 'sub-1'], ['status', 'pending'], ['rev', 7]]))
+    await reopenRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })
+    expect(m.revertEqs).toEqual(expect.arrayContaining([['id', '5ab00000-0000-4000-8000-0000000000a1'], ['status', 'pending'], ['rev', 7]]))
     expect(m.revertPatch.current).toMatchObject({ status: 'rejected', rejected_reason: 'typo', decided_by: 'u1', decided_at: '2026-11-02T00:00:00Z' })
   })
 
@@ -127,10 +127,10 @@ describe('reopenRenewal revision fences (R4b)', () => {
   it('a revert that matches nothing runs the stamp recovery, still clears, answers the neutral "changed" sentence, and sends nothing', async () => {
     m.stamp.mockResolvedValue(STAMP_FAILED)
     m.revertAnswer.current = { data: [], error: null }
-    const res = await reopenRenewal({ submissionId: 'sub-1' })
+    const res = await reopenRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })
     expect(res).toEqual({ error: CHANGED_WHILE_SAVING })
     expect(m.calls).toEqual(['claim', 'revert', 'recover', 'clear'])
-    expect(m.recover).toHaveBeenCalledWith(expect.anything(), { submissionId: 'sub-1', actorUserId: 'u1' })
+    expect(m.recover).toHaveBeenCalledWith(expect.anything(), { submissionId: '5ab00000-0000-4000-8000-0000000000a1', actorUserId: 'u1' })
     expect(m.notify).not.toHaveBeenCalled()
     expect(m.guardNotify).not.toHaveBeenCalled()
     expect(m.audit).not.toHaveBeenCalled()
@@ -142,7 +142,7 @@ describe('reopenRenewal revision fences (R4b)', () => {
   ])('a revert that fails with %s runs no recovery (only a zero-row miss proves the row moved) and keeps the plain retry answer', async (_n, answer) => {
     m.stamp.mockResolvedValue(STAMP_FAILED)
     m.revertAnswer.current = answer
-    expect(await reopenRenewal({ submissionId: 'sub-1' })).toEqual({ error: 'Could not reopen the submission. Please retry.' })
+    expect(await reopenRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ error: 'Could not reopen the submission. Please retry.' })
     expect(m.recover).not.toHaveBeenCalled()
     expect(m.calls).toEqual(['claim', 'revert', 'clear'])
   })

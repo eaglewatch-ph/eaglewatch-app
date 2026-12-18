@@ -541,6 +541,17 @@ const arms = [
     expect: 'pass',
   },
   ...Object.entries(letterOps).flatMap(([op, def]) => all3(`letter ${op}`, { writer: def.sql, check: def.check + ' ' + assert(gone, 'letter: the merge completed') })),
+  // R2-S1 (PR #272): the REAL zz_edr_filing_site_exists trigger (20270226100100; the world has no triggers, so the arm installs it) on a plain filing that names src as a literal.
+  // employee_document_records.filing_site_id has no foreign key, so FOR KEY SHARE in edr_filing_site_exists is the only thing that makes the filing wait for the merge's FOR UPDATE on src and then find it gone.
+  // Order B (the merge holds src, the filing arrives): the insert must wait, then end 'refused:P0001' and leave no row at src.
+  // catches: dropping FOR KEY SHARE from edr_filing_site_exists (a plain SELECT sees src and does not wait), which lets a filing commit a dangling store id after the merge's after-check.
+  race('filing trigger: a filing that names src while the merge holds it waits, then is refused', {
+    setup: slice('supabase/migrations/20270226100100_merge_detachment_as_timeout_aftercheck.sql', 'create or replace function public.edr_filing_site_exists()', 'for each row execute function public.edr_filing_site_exists();'),
+    order: 'B',
+    writer: `INSERT INTO public.employee_document_records (id, employee_id, filing_site_id) VALUES ('${id(211)}', '${E2}', '${S}')`,
+    writerOkLike: `= 'refused:P0001:That store no longer exists — it may have just been merged into another. Refresh the page and try again.'`,
+    check: assert(`${gone} AND NOT EXISTS (SELECT 1 FROM public.employee_document_records WHERE id = '${id(211)}' OR filing_site_id = '${S}')`, 'filing trigger: the merge completed and no filing names the deleted store'),
+  }),
   ...all3('mcdo store save: lock the store, then link it to the kept site', {
     writer: { first: `PERFORM 1 FROM public.mcdo_stores WHERE id = '${M1}' FOR UPDATE`, rest: `UPDATE public.mcdo_stores SET detachment_id = '${D}' WHERE id = '${M1}'` },
     check: assert(`${gone} AND (SELECT detachment_id FROM public.mcdo_stores WHERE id = '${M1}') = '${D}'`, 'mcdo save: the merge completed and the store stays linked to the kept site'),

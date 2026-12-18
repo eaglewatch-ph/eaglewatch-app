@@ -98,6 +98,13 @@ describe('mergeDetachment', () => {
     expect((r as { error: string }).error).not.toMatch(/secret_fk|violates/)
     expect((r as { error: string }).error).toMatch(/Merge failed/)
   })
+  // catches: a merge stopped by the API statement timeout (57014, rolled back) shown as the generic "check your connection" text on every retry
+  it('says a timed-out merge was stopped and changed nothing (57014), without may-be-done', async () => {
+    mocks.rpc.mockResolvedValue({ data: null, status: 500, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const r = await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' })
+    expect(r).toEqual({ ok: false, error: 'The merge took too long and was stopped — nothing was changed. Try again in a quiet moment; if it keeps happening, ask for help.' })
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
   it('says merging is not available yet when the function is not applied (code deployed before the migration)', async () => {
     mocks.rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.merge_detachment_as' } })
     expect(await mergeDetachment({ srcId: SRC, dstId: DST, confirmName: 'Old Plaza' }))

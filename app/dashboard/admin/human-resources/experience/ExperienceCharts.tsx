@@ -511,7 +511,7 @@ export function ExperienceCharts({
               // `flex-wrap`, not `shrink-0`: three controls in one unshrinkable
               // row is 354px of content, which ran off a 390px screen with the
               // CSV button entirely outside the panel.
-              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:shrink-0">
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {/* The AWOL slice of this chart gets its own concentration
                     analysis (which sites/clients/hire cohorts the early AWOLs
                     cluster in) — always linked, company-wide like the chart. */}

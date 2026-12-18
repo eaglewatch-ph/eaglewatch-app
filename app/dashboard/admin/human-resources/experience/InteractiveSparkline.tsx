@@ -369,15 +369,24 @@ export function InteractiveSparkline({
         {hoverPoint && (
           <div
             role="tooltip"
-            className="pointer-events-none absolute bottom-full z-20 mb-1 -translate-x-1/2 whitespace-nowrap rounded border border-border bg-white px-1.5 py-0.5 text-xs font-medium text-foreground shadow-sm"
-            style={{ left: `${Math.min(Math.max(hoverFrac * 100, 12), 88)}%` }}
+            // Centred in the middle of the tile, anchored by its near edge toward
+            // the ends so a 12 px bubble never runs off a phone screen.
+            className={cn(
+              'pointer-events-none absolute bottom-full z-20 mb-1 whitespace-nowrap rounded border border-border bg-white px-1.5 py-0.5 text-xs font-medium text-foreground shadow-sm',
+              hoverFrac >= 0.3 && hoverFrac <= 0.7 && '-translate-x-1/2',
+            )}
+            style={hoverFrac < 0.3
+              ? { left: `${Math.max(hoverFrac, 0) * 100}%` }
+              : hoverFrac > 0.7
+                ? { right: `${(1 - Math.min(hoverFrac, 1)) * 100}%` }
+                : { left: `${hoverFrac * 100}%` }}
           >
             {/* `actual` first: on a clipped trend month `value` is the axis cap
                 the line is drawn at, not the figure — see SparkPoint. */}
             {monthLabel(hoverPoint.month)}: {hoverPoint.value == null
               ? 'no data'
               : formatSparkValue(hoverPoint.actual ?? hoverPoint.value, kind)}
-            {touchArmed && <span className="text-muted-foreground"> · tap again to expand</span>}
+            {touchArmed && <span className="block text-muted-foreground">tap again to expand</span>}
           </div>
         )}
       </div>

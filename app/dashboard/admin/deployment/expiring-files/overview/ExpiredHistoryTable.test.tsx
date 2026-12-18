@@ -94,12 +94,12 @@ describe('ExpiredHistoryTable document chips', () => {
     )
   }
 
-  it('renders the six chips in order inside a labelled group, All docs pressed', () => {
+  it('renders the seven chips in order inside a labelled group, All docs pressed', () => {
     renderMulti()
     const group = screen.getByRole('group', { name: 'Filter monthly history by document' })
     const chips = within(group).getAllByRole('button')
     expect(chips.map((c) => c.textContent)).toEqual([
-      'All docs', 'License (LESC)', 'NBI, Police, Barangay', 'Clinic docs', 'Neuro', 'Drug test',
+      'All docs', 'License (LESC)', 'Training cert', 'NBI, Police, Barangay', 'Clinic docs', 'Neuro', 'Drug test',
     ])
     expect(chips[0]).toHaveAttribute('aria-pressed', 'true')
     expect(chips[1]).toHaveAttribute('aria-pressed', 'false')

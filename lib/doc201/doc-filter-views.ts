@@ -13,7 +13,7 @@ import {
   type Doc201DocSelection,
 } from './doc-selection'
 
-export type Doc201FilterView = 'all' | 'lesc' | 'clearances' | 'clinic' | 'neuro' | 'drug'
+export type Doc201FilterView = 'all' | 'lesc' | 'training' | 'clearances' | 'clinic' | 'neuro' | 'drug'
 
 export interface Doc201FilterViewOption {
   id: Doc201FilterView
@@ -37,6 +37,10 @@ export const DOC201_FILTER_VIEWS: readonly Doc201FilterViewOption[] = [
   {
     id: 'lesc', label: 'License (LESC)', keys: ['lesc'],
     title: `Count only the security license: ${namesOf(['lesc'])}`, csvSuffix: '-lesc',
+  },
+  {
+    id: 'training', label: 'Training cert', keys: ['training_sbr'],
+    title: `Count only the license training certificate: ${namesOf(['training_sbr'])}`, csvSuffix: '-training',
   },
   {
     id: 'clearances', label: 'NBI, Police, Barangay', keys: CLEARANCE_KEYS,

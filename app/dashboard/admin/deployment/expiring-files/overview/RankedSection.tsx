@@ -17,7 +17,7 @@
 // The document selection is the chase list's own (components/doc201/DocSelectControl +
 // lib/doc201/doc-selection.ts): a "Documents" dropdown, everything ticked until you untick,
 // carried in the shared `?types=` URL param (written shallow - nothing server-side reads it
-// on this tab). The six chips of the monthly-history card are PRESETS of it, exactly like the
+// on this tab). The seven chips of the monthly-history card are PRESETS of it, exactly like the
 // detachment page's chips: a chip sets the selection, a hand-picked set lights none. The
 // selection narrows the type columns, recomputes the guard columns and re-ranks, and rides every download (?types= on the per-row menu,
 // the ticked-rows bar, the print pack and its Excel twin). The table counts GUARDS (owner decision 2026-12-15): "Gds w/ Expired" (the
@@ -522,7 +522,7 @@ export default function RankedSection({
       }
       const rawView = localStorage.getItem(TYPEVIEW_STORAGE_KEY)
       // An explicit `?types=` in the URL wins over the remembered choice. Remembered values are the older view ids
-      // ('lesc' | 'clearances' | 'clinic' | 'neuro' | 'drug' | 'all') or a `?types=` string; a legacy 'med' / unknown value is 'all'.
+      // ('lesc' | 'training' | 'clearances' | 'clinic' | 'neuro' | 'drug' | 'all') or a `?types=` string; a legacy 'med' / unknown value is 'all'.
       if (rawView && !urlHadTypes.current) {
         const restored = selectionFromStoredView(rawView)
         setSelection(restored)

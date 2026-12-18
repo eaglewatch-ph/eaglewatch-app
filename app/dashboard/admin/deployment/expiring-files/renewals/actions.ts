@@ -42,6 +42,7 @@ import {
 import { clearMarkerAndStub, recoverPendingMarker, stampPendingMarker } from '@/lib/doc201/renewal-server'
 import { notifyGuardRenewalDecided, notifyGuardRenewalReopened } from '@/lib/doc201/renewal-notify'
 import { isLicenseChanged } from '@/lib/doc201/license-changed'
+import { UUID_RE } from '@/lib/doc201/copy-messages'
 import { isDefiniteRefusal } from '@/lib/supabase/idempotency'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import {
@@ -83,6 +84,8 @@ type DecideResult =
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function loadSubmission(admin: any, id: string) {
+  // The id is caller text: a non-UUID is "not found" before any query, and is never logged (h14).
+  if (!UUID_RE.test(id)) return null
   // `rev` is the database-kept revision (every UPDATE bumps it): the decisions below are bound to the revision they loaded.
   const { data, error } = await admin
     .from('doc201_renewal_submissions')

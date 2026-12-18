@@ -7,8 +7,9 @@
 // sign-out is never blocked by a storage failure.
 //
 // Removes: the identity record and its sync stamp, the Guard Guide copy and its check stamp, every registered resource record,
-// every `seed:*` cursor, the `employees` roster with its owner/sync stamps, and the v2
-// form-shell cache. Never touches `queue` (reports waiting to send stay on the phone and
+// the `employees` roster with its owner/sync stamps, and the v2
+// form-shell cache. Every `seed:*` cursor is moved past every issued seq, not deleted: a deleted cursor restarts at 0 and would
+// accept the answer to a request started before the clear (it holds counters only, no user data). Never touches `queue` (reports waiting to send stay on the phone and
 // send at their author's next sign-in), drafts, or the shared `detachments` store.
 
 import { idbClear, idbMetaTransaction } from '@/lib/offline/idb'
@@ -18,7 +19,7 @@ import { EMPLOYEES_OWNER_META_KEY, EMPLOYEES_SYNCED_META_KEY } from '@/lib/offli
 import { IDENTITY_META_KEY, IDENTITY_SYNCED_META_KEY } from '@/lib/offline/identity'
 import { localSessionUser } from '@/lib/offline/local-session'
 import { markSignedOutLatch, newSignOutAttemptId, sendNotice } from '@/lib/offline/notices'
-import { registeredOfflineResources } from '@/lib/offline/ordered-seed'
+import { readCursor, registeredOfflineResources, revokedCursor } from '@/lib/offline/ordered-seed'
 import { resetFilingKindsCache } from '@/components/reports/ai-grammar/filing-fetch'
 
 /** The clear may delay sign-out by at most this long. */
@@ -39,10 +40,22 @@ async function clearMetaKeys(): Promise<boolean> {
   const done = await idbMetaTransaction<true>((store, finish) => {
     const req = store.getAllKeys()
     req.onsuccess = () => {
+      const cursorKeys: string[] = []
       for (const key of req.result) {
-        if (typeof key === 'string' && (named.has(key) || key.startsWith(SEED_PREFIX))) store.delete(key)
+        if (typeof key !== 'string') continue
+        if (key.startsWith(SEED_PREFIX)) cursorKeys.push(key)
+        else if (named.has(key)) store.delete(key)
       }
-      finish(true)
+      if (cursorKeys.length === 0) return finish(true)
+      // The cursor holds no user data: advance it in this same transaction (what deleting a record does), never delete it.
+      let left = cursorKeys.length
+      for (const key of cursorKeys) {
+        const get = store.get(key)
+        get.onsuccess = () => {
+          store.put({ key, value: revokedCursor(readCursor(get.result)) })
+          if (--left === 0) finish(true)
+        }
+      }
     }
   })
   return done === true

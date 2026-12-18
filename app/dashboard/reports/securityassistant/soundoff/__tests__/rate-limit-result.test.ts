@@ -30,6 +30,7 @@ describe('submitSASoundoff — rate limit', () => {
     fd.set('shift', 'DS')
     const res = await submitSASoundoff({}, fd)
     expect(res.retryAfter).toBe(1800)
+    expect(res.code).toBe('rate_limit_exceeded') // the offline replay handler reads the code to hold the rest of the backlog (#304)
     expect(res.error).toBeTruthy()
     expect(res.error).not.toBe('rate_limit_exceeded')
     expect(fake.calls.some((c) => c.op === 'insert')).toBe(false)

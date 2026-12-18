@@ -13,6 +13,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
 import { getRecentGuards, pushRecentGuard, type RecentGuard } from '@/lib/recent-guards'
 import { searchEmployeesOffline } from '@/lib/offline/offline-search'
+import { isNetworkError } from '@/lib/offline/queue-handlers'
 import { useOnlineStatus, isOnline } from '@/lib/offline/use-online-status'
 import { getTrainingWarningsForGuards } from '@/app/dashboard/admin/deployment/guard-movement/actions'
 import { liveTrainingWarningTooltip } from '@/lib/movements/training-warning'
@@ -156,8 +157,8 @@ export default function EmployeePicker({
 
   // #3013: a saved recent was picked under whatever filters applied THEN (an office employee picked before a supervisor-only roster filter existed,
   // a guard whose status changed since). Offer a chip only for a recent the picker's current searchOpts (employeeTypes, statusIn, detachmentId, the
-  // supervisor's detachment scope) still return, looked up by id through the same search. Until that answers (or when it fails / offline) no chip is
-  // offered. searchOpts is keyed by value: callers pass inline literals.
+  // supervisor's detachment scope) still return, looked up by id through the same search. Until that answers no chip is offered. Offline, or when the
+  // online lookup fails on the network, the same check runs against the saved roster (#310), under the same filters. searchOpts is keyed by value: callers pass inline literals.
   const optsKey = JSON.stringify(searchOpts ?? {})
   // The chips carry the rows the server returned (current status / detachment), in recents order, not the localStorage copies: clicking one hands
   // those fresh rows to pick() / onChange. No lookup while a guard is selected or in free-text mode (no chip can show), and a mount-time lookup
@@ -167,12 +168,22 @@ export default function EmployeePicker({
   const chipsPossible = !selected && mode !== 'free'
   useEffect(() => {
     setVerifiedRecents([])
-    if (!recentKey || recents.length === 0 || !online || !chipsPossible) return
+    if (!recentKey || recents.length === 0 || !chipsPossible) return
     let cancelled = false
     const ids = recents.map((g) => g.id)
     whenStreamSettled()
-      .then(() => (cancelled ? null : lookupRecents(recentKey + '|' + optsKey + '|' + ids.join(','), () =>
-        searchEmployees('', { ...searchOpts, ids, limit: ids.length }))))
+      .then(() => {
+        if (cancelled) return null
+        const saved = () => searchEmployeesOffline('', { ...searchOpts, ids, limit: ids.length })
+        return online
+          ? lookupRecents(recentKey + '|' + optsKey + '|' + ids.join(','), () =>
+              searchEmployees('', { ...searchOpts, ids, limit: ids.length })).catch((e) => {
+              // Only a dropped request falls back to the saved roster; a refusal (lost access) or a signed-out rejection offers no chip.
+              if (isNetworkError(e)) return saved()
+              throw e
+            })
+          : saved()
+      })
       .then((rows) => {
         if (cancelled || !rows) return
         const byId = new Map(rows.map((r) => [r.id, r]))
@@ -262,9 +273,9 @@ export default function EmployeePicker({
   const [trainingWarnings, setTrainingWarnings] = useState<Record<string, AssignmentTrainingWarning>>({})
 
   // Debounced search. Online → server action; offline → the IndexedDB cache
-  // (seeded by PickerCacheSeeder). If the online call throws mid-flight (signal
-  // dropped after isOnline() read true), fall back to the cache so the field
-  // form stays fillable.
+  // (seeded by PickerCacheSeeder). If the online call fails with a network error
+  // mid-flight (signal dropped after isOnline() read true), fall back to the cache
+  // so the field form stays fillable; any other failure (a refusal) shows no rows.
   useEffect(() => {
     const trimmed = q.trim()
     if (showTrainingBadge) setTrainingWarnings({})
@@ -290,8 +301,14 @@ export default function EmployeePicker({
         setResultsQ(trimmed)
         setFromCache(offlineNow)
         setActiveIdx(0)
-      } catch {
+      } catch (e) {
         if (cancelled) return
+        // Only a dropped request falls back to the saved roster: a refused search (lost access: Forbidden) must not list the phone's former roster.
+        if (!isNetworkError(e)) {
+          setResults([])
+          setFromCache(false)
+          return
+        }
         try {
           const rows = await searchEmployeesOffline(trimmed, searchOpts)
           if (cancelled) return

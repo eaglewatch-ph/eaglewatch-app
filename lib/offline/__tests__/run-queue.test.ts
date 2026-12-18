@@ -890,6 +890,99 @@ describe('run-queue: retry on schedule (R3-F1, R4, R5, #1874)', () => {
     await runQueueOnce({ upload: okUpload, now: () => clock })
     expect(sentAt).toEqual([base, base + THIRTY_MIN])
   })
+
+  // #304. Catches: a big backlog of one form (e.g. 80 inspections) re-refusing itself every hour, because after one rate-limit refusal
+  // the runner kept sending the same account's other rows of that form into the same refusal: a wasted request each, and every row's attempt count and backoff inflated.
+  describe('#304: one rate-limit refusal holds the same account\'s other rows of that form', () => {
+    const THIRTY_MIN = 30 * 60_000
+    const limited = { ok: false as const, error: 'rate limit', transient: true as const, retryAfterMs: THIRTY_MIN, rateLimited: true as const }
+    const sentIds = (log: string[]) => log.slice()
+
+    it('the second row of the same form is not sent before the deadline, and is sent after it', async () => {
+      const log: string[] = []
+      let refuse = true
+      registerQueueHandler('f1', async (i) => { log.push(i.id); return refuse && i.id === 'a' ? limited : { ok: true as const } })
+      await enqueue(item({ id: 'a', clientSubmissionId: 'csa' }))
+      await enqueue(item({ id: 'b', clientSubmissionId: 'csb' }))
+      let clock = base
+      const first = await runQueueOnce({ upload: okUpload, now: () => clock })
+      expect(sentIds(log)).toEqual(['a']) // b was not sent into the same refusal
+      expect(await raw('b')).toMatchObject({ status: 'pending', attempts: 0 })
+      expect(first.recheckAt).not.toBeNull()
+      refuse = false
+      clock = base + THIRTY_MIN - 1000
+      await runQueueOnce({ upload: okUpload, now: () => clock })
+      expect(sentIds(log)).toEqual(['a']) // still inside the hold
+      clock = base + THIRTY_MIN
+      await runQueueOnce({ upload: okUpload, now: () => clock })
+      expect(sentIds(log).sort()).toEqual(['a', 'a', 'b'].sort())
+      expect(await raw('b')).toBeUndefined() // sent and removed
+    })
+
+    it('a transient failure that is not a rate limit does not hold the other row', async () => {
+      const log: string[] = []
+      registerQueueHandler('f1', async (i) => { log.push(i.id); return i.id === 'a' ? { ok: false as const, error: 'Network — will retry.', transient: true as const } : { ok: true as const } })
+      await enqueue(item({ id: 'a', clientSubmissionId: 'csa' }))
+      await enqueue(item({ id: 'b', clientSubmissionId: 'csb' }))
+      await runQueueOnce({ upload: okUpload, now: () => base })
+      expect(sentIds(log)).toEqual(['a', 'b'])
+    })
+
+    // Catches: a delayed rate-limit answer (the row's lease was reclaimed and the row finished by another tab meanwhile) still
+    // starting a fresh form-wide hold, which stalls this tab's unrelated rows of that form for up to another hour.
+    it('an answer for a row that is no longer ours installs no hold', async () => {
+      const log: string[] = []
+      registerQueueHandler('f1', async (i) => {
+        log.push(i.id)
+        if (i.id !== 'a') return { ok: true as const }
+        const cur = await raw('a')
+        await idbPut('queue', { ...cur!, sendToken: 'another-tab' }) // another tab reclaimed the expired lease: this answer's completion is refused
+        return limited
+      })
+      await enqueue(item({ id: 'a', clientSubmissionId: 'csa' }))
+      await enqueue(item({ id: 'b', clientSubmissionId: 'csb' }))
+      await runQueueOnce({ upload: okUpload, now: () => base })
+      expect(sentIds(log)).toEqual(['a', 'b']) // b is not held by a stale answer
+    })
+
+    // Catches: a tab suspended while the refusal is being saved restarting the form-wide hold from the resume time, so every row of that
+    // form waits past the server's deadline (up to another hour).
+    it('the hold counts from the refusal, not from when the save finished', async () => {
+      const log: string[] = []
+      let answered = false
+      let stamped = false
+      registerQueueHandler('f1', async (i) => { log.push(i.id); if (i.id === 'a' && !answered) { answered = true; return limited } return { ok: true as const } })
+      await enqueue(item({ id: 'a', clientSubmissionId: 'csa' }))
+      await enqueue(item({ id: 'b', clientSubmissionId: 'csb' }))
+      const SUSPENDED = 20 * 60_000
+      // The refusal is stamped at `base`; every later read sees the clock after a 20-minute suspension.
+      await runQueueOnce({ upload: okUpload, now: () => { if (!answered) return base; if (!stamped) { stamped = true; return base } return base + SUSPENDED } })
+      expect(sentIds(log)).toEqual(['a'])
+      await runQueueOnce({ upload: okUpload, now: () => base + THIRTY_MIN })
+      expect(sentIds(log)).toContain('b') // the server's deadline has passed: b goes
+    })
+
+    it('a different form is not held', async () => {
+      const log: string[] = []
+      registerQueueHandler('f1', async (i) => { log.push(i.id); return limited })
+      registerQueueHandler('f2', async (i) => { log.push(i.id); return { ok: true as const } })
+      await enqueue(item({ id: 'a', clientSubmissionId: 'csa' }))
+      await enqueue(item({ id: 'c', formId: 'f2', clientSubmissionId: 'csc' }))
+      await runQueueOnce({ upload: okUpload, now: () => base })
+      expect(sentIds(log).sort()).toEqual(['a', 'c'])
+    })
+
+    it('another account\'s row of the same form is not held', async () => {
+      const log: string[] = []
+      registerQueueHandler('f1', async (i) => { log.push(i.id); return i.id === 'a' ? limited : { ok: true as const } })
+      await enqueue(item({ id: 'a', clientSubmissionId: 'csa' }))
+      await runQueueOnce({ upload: okUpload, now: () => base })
+      mockLocalUser('u2')
+      await enqueue(item({ id: 'z', userId: 'u2', clientSubmissionId: 'csz' }))
+      await runQueueOnce({ upload: okUpload, now: () => base })
+      expect(sentIds(log)).toEqual(['a', 'z'])
+    })
+  })
 })
 
 describe('run-queue: the throttle survives queue writes that do not stick (R6-F1)', () => {

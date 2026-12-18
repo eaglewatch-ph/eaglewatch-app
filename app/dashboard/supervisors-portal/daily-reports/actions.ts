@@ -137,7 +137,11 @@ export async function submitAugmentationReport(formData: FormData) {
   // idempotency short-circuit so a replay stays a free no-op, and before the
   // photo upload below so a rejected submit doesn't waste storage.
   const limit = await gate('field_report_submit', `user:${user.id}`, { userId: user.id })
-  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'field_report_submit').message }
+  if (!limit.allowed) {
+    // code + retryAfter: the offline replay keeps a rate-limited report queued and holds the rest of its backlog (#304); the form shows only `error`.
+    const refused = rateLimitError(limit, 'field_report_submit')
+    return { ok: false, error: refused.message, code: refused.error, retryAfter: refused.retryAfter }
+  }
 
   const reportDate = String(formData.get('reportDate') ?? '')
   const endDateRaw = String(formData.get('endDate') ?? '')

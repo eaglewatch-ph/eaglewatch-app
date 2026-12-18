@@ -48,7 +48,6 @@
       "Bash(gh label:*)",
       "Bash(curl *api.github.com*)",
       "Bash(wget *api.github.com*)",
-      "Bash(gh issue close:*)",
       "Bash(gh pr merge:*)",
       "Bash(gh api */labels*)",
       "Bash(gh api *graphql*)",

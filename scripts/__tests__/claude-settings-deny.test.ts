@@ -17,7 +17,8 @@
 //      That covers the label/merge/status API routes AND the issue object
 //      itself: a `labels` or `state` field sent to `issues/<n>` (the issue
 //      PATCH endpoint) sets labels or closes the issue without `gh issue edit`
-//      or `gh issue close`. The fourteen `gh api *issues/*…` rules take `-f`/`-F`
+//      (a plain `gh issue close` is left to the hook, which checks the issue's
+//      pause/rollback labels; a glob cannot). The fourteen `gh api *issues/*…` rules take `-f`/`-F`
 //      before or after the path; `-f` as a substring also catches `--field` and
 //      `--raw-field`, `-F` is separate (case-sensitive). The method is
 //      deliberately not part of the rule: with fields `gh` defaults to POST, and
@@ -205,7 +206,6 @@ describe('deny rules block what they are meant to block', () => {
     'gh api -f state\\=closed repos/o/r/issues/1',
     // trailing ":*" rules keep working
     'gh pr merge 12 --squash',
-    'gh issue close 5',
     'gh label create x',
     // pre-push bypass (public-copy prep): skipping the hook skips its publication guard (--no-verify, its unique long-option prefixes, git -C / git -c core.hooksPath). `-n` is --dry-run for push, not a bypass, so it is not denied
     'git push --no-verify',
@@ -279,6 +279,12 @@ describe('commands the pipeline relies on are not denied', () => {
     "gh pr comment 12 --body 'added the run-e2e labels; merge-gate state=PASSED'",
     "gh issue comment 1 --body 'state=closed after the labels change'",
     'gh api repos/o/r/issues/1/comments -F body=@note.md',
+    // closing a finished follow-up: a blanket `gh issue close:*` deny stopped every
+    // close, even after the owner said yes. The pipeline guard hook (git-policy.mjs)
+    // looks up the issue's labels and refuses a close of a pipeline-pause /
+    // pipeline-rollback issue (or when the lookup fails), so the glob is not needed.
+    'gh issue close 1509 -R o/r --reason completed',
+    'gh issue close 5',
   ]
 
   it.each(MUST_ALLOW)('does not deny: %s', (command) => {

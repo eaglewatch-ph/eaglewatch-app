@@ -16,7 +16,8 @@ export async function seedAt4(userId: string): Promise<void> {
 }
 
 export async function expectAt4Cleared(userId: string): Promise<void> {
-  expect((await idbGetAll<{ key: string }>('meta')).map((r) => r.key)).toEqual([])
+  // Everything is gone except the refresh counter, which is moved past every issued seq (#309), never deleted.
+  expect(await idbGetAll<{ key: string }>('meta')).toEqual([{ key: 'seed:identity', value: { nextSeq: 3, appliedSeq: 2, revision: 1 } }])
   expect(await idbGetAll('employees')).toEqual([])
   expect((await idbGetAll<{ id: string }>('queue')).map((r) => r.id)).toEqual(['q1'])
   expect(window.localStorage.getItem(`ew:draft:v1:uir:${userId}`)).toBe('{"x":1}')

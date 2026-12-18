@@ -289,8 +289,9 @@ export const reviseImportPlan = withRateLimit(null, async (
   if ('error' in revised) return { error: revised.error }
 
   // Read BEFORE saving (as parseImport does): LOAD_FAILED promises nothing was changed.
-  const existing = await loadExisting(admin)
-  if (!existing) return { error: LOAD_FAILED }
+  // The newest committed import feeds the repeat flag below; read here so its failure also leaves everything unsaved.
+  const [existing, newest] = await Promise.all([loadExisting(admin), loadNewestCommitted(admin)])
+  if (!existing || 'failed' in newest) return { error: LOAD_FAILED }
 
   const { data: saved, error: updateErr } = await (admin as any).from('mcdo_store_imports')
     // A revision changes ROWS, never which columns the file carried nor which
@@ -308,6 +309,8 @@ export const reviseImportPlan = withRateLimit(null, async (
     heldOutKeys, layoutSuspectSheets, zeroStoreSheets,
     forceNewKeys: revised.forceNewKeys,
   })
+  // Same repeat flag the first preview showed: a revise must not make it vanish.
+  markPreviousDrops(computed.columnBlanking, newest.row?.columns_present?.absent ?? [], newest.row?.source_quarter ?? null)
   const plan = await withDetachmentNames(admin, computed)
   const older = await olderFileFor(admin, savedOf({ fileSavedAt, fileDateBasis }))
   if (older.ok && older.olderFile) plan.olderFile = older.olderFile

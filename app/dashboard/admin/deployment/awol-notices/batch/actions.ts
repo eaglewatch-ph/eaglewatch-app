@@ -769,7 +769,7 @@ export async function approveBatch(
         type: 'awol.batch_approved',
         priority: 'medium',
         title: `Weekly AWOL batch approved — ${postageCount} for mailing`,
-        body: 'Print the letters + post-office transmittal, then encode registry receipts. Open AWOL Notices → Weekly Batch.',
+        body: 'Print the full pack (or the mailing list only), then enter the registry receipt numbers. Open AWOL Notices → Weekly Batch.',
         payload: { batch_id: batchId, week_of: batch.week_of, postage_count: postageCount, permanent_count: permanentGuards.length },
       })
       if (permanentGuards.length > 0) {

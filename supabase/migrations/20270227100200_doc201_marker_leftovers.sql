@@ -1,9 +1,10 @@
--- Renewal marker leftovers (continues #2619): three leftovers of the renewal marker protocol, one file.
+-- Renewal marker leftovers (continues #2619): four leftovers of the renewal marker protocol, one file.
 --
 -- WHAT. In this order: (1) a guard that refuses to apply when the widened index below would be violated by data already there;
 -- (2) uq_drs_pending (same name) now also covers an approved submission that holds a live claim; (3) doc201_renewal_submissions.rev, a
 -- database-kept row revision (column + BEFORE INSERT OR UPDATE trigger); (4) doc201_manual_record_write restated with ONE change, in its
--- delete branch; (5) doc201_renewal_claim_approve_checked restated with ONE change, an optional expected_rev in p_check.
+-- delete branch; (5) doc201_renewal_claim_approve_checked restated with ONE change, an optional expected_rev in p_check; (6) doc201_stamp_renewal_marker restated with ONE
+-- change, the takeover of a provably stale foreign marker.
 --
 -- WHY.
 --   Delete (4): deleting a document record whose renewal marker (pending_renewal_id) names a pending or approved submission left that
@@ -22,7 +23,14 @@
 --   .eq('rev', ...); checked claim: p_check.expected_rev, optional, a present non-number fails closed with 22023; a rev miss on a still
 --   pending row answers the distinct status rev_changed, a decided row keeps already_decided).
 --
--- LOCK ORDER. Nothing new: the delete branch takes the record row (FOR UPDATE, the first lock its DELETE already took), then reads the
+--   Stamp (6): a stamp answered marker_taken for ANY foreign marker, also one whose submission is already rejected (its cleanup delayed). A
+--   submission whose compensation then lost its rev fence (the promise was edited) stayed pending without a marker, and nothing restamps it. The stamp
+--   now reads the foreign marker's submission FOR SHARE under the marker lock and takes the marker over only when that submission is neither pending
+--   nor approved with a live claim (rejected / withdrawn / confirmed_by_import, approved with no claim, or gone: the same staleness the delete
+--   branch above uses); a pending or claimed one still answers marker_taken.
+--
+-- LOCK ORDER. Stamp (6): K(emp, type) -> employee KEY SHARE -> record FOR NO KEY UPDATE -> own submission FOR SHARE -> the foreign marker's
+-- submission FOR SHARE (record -> submission, the canonical order; K keeps two stamps for the same record apart). Otherwise nothing new: the delete branch takes the record row (FOR UPDATE, the first lock its DELETE already took), then reads the
 -- submission FOR SHARE (record -> submission, the canonical order of doc201_marker_release_row and the stamp), so a reopen that is still
 -- uncommitted makes the delete wait and then see the row live, never classify it stale from a status that is about to change; the checked claim keeps employee KEY SHARE,
 -- submission, tombstone read, claim, check row. The rev trigger takes no lock. The index swap holds ACCESS EXCLUSIVE on the table until
@@ -46,17 +54,21 @@
 --   select count(*) from public.employee_document_records r join public.doc201_renewal_submissions s on s.id = r.pending_renewal_id
 --     where s.status = 'approved' and s.claim_id is null;                        -- approved-without-claim markers (informational: stale, they do not block a delete)
 --   select indexdef from pg_indexes where indexname = 'uq_drs_pending';        -- must read WHERE (status = 'pending'::text) before the swap
+--   select prosrc like '%doc201-marker-leftovers%' from pg_proc where oid = 'public.doc201_stamp_renewal_marker(uuid,uuid)'::regprocedure;
+--   -- must be false before the swap (the 20270121100300 body, no takeover yet).
 --
 -- EXPECTED EFFECT (read-only postcheck): pg_indexes.indexdef of uq_drs_pending carries the OR predicate; information_schema.columns shows
 -- rev bigint NOT NULL default 1; trg_drs_rev exists and is enabled (tgtype BEFORE, INSERT + UPDATE, row level); the trigger function has
 -- no EXECUTE for PUBLIC / anon / authenticated; doc201_manual_record_write prosrc contains 'doc201_pending_renewal' and its proconfig
 -- ({search_path=public, lock_timeout=10s, statement_timeout=30s}), SECURITY DEFINER and EXECUTE grants (service_role only) are unchanged;
 -- doc201_renewal_claim_approve_checked prosrc contains 'expected_rev', proconfig {search_path=public, pg_temp, lock_timeout=10s,
--- statement_timeout=30s}, SECURITY INVOKER and EXECUTE grants (service_role only) are unchanged.
+-- statement_timeout=30s}, SECURITY INVOKER and EXECUTE grants (service_role only) are unchanged; doc201_stamp_renewal_marker prosrc contains
+-- 'doc201-marker-leftovers', proconfig {search_path=public, lock_timeout=10s, statement_timeout=30s}, SECURITY DEFINER and EXECUTE grants
+-- (service_role only) are unchanged.
 --
 -- BACKOUT, in THIS ORDER (plpgsql is late-bound: dropping rev under the new checked-claim body breaks every address-document approval with
 -- 42703): (1) revert the app; (2) restore the 20270117100100 body of doc201_renewal_claim_approve_checked (and, if wanted, the 20261115100000
--- body of doc201_manual_record_write); (3) DO-wrapped DROP TRIGGER trg_drs_rev, DROP FUNCTION doc201_renewal_submissions_rev(), then ALTER
+-- body of doc201_manual_record_write and the 20270121100300 body of doc201_stamp_renewal_marker); (3) DO-wrapped DROP TRIGGER trg_drs_rev, DROP FUNCTION doc201_renewal_submissions_rev(), then ALTER
 -- TABLE ... DROP COLUMN rev. The index swaps back independently (DROP INDEX uq_drs_pending, recreate WHERE status = 'pending').
 
 SET LOCAL lock_timeout = '5s';
@@ -636,3 +648,84 @@ COMMENT ON FUNCTION public.doc201_renewal_claim_approve_checked(uuid, uuid, uuid
 
 REVOKE ALL ON FUNCTION public.doc201_renewal_claim_approve_checked(uuid, uuid, uuid, date, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.doc201_renewal_claim_approve_checked(uuid, uuid, uuid, date, jsonb) TO service_role;
+
+-- 6. doc201_stamp_renewal_marker: the body of 20270121100300 plus ONE block (marked), the takeover of a provably stale foreign marker.
+-- Signature, SECURITY DEFINER, SET lines, COMMENT, REVOKE / GRANT carried (hard rules h28 / h33).
+
+CREATE OR REPLACE FUNCTION public.doc201_stamp_renewal_marker(p_submission uuid, p_actor uuid)
+RETURNS text
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = public
+SET lock_timeout = '10s'
+SET statement_timeout = '30s'
+AS $$
+DECLARE
+  v_emp    uuid;
+  v_type   uuid;
+  v_rec    uuid;
+  v_marker uuid;
+  v_status text;
+  -- doc201-marker-leftovers: begin
+  v_fstatus text;
+  v_fclaim  uuid;
+  -- doc201-marker-leftovers: end
+BEGIN
+  -- employee and document type of a submission never change: a plain read is enough
+  SELECT s.employee_id, s.document_type_id INTO v_emp, v_type
+    FROM public.doc201_renewal_submissions s WHERE s.id = p_submission;
+  IF NOT FOUND THEN RETURN 'not_found'; END IF;
+
+  PERFORM public.doc201_marker_lock(v_emp, v_type);
+  PERFORM 1 FROM public.employees em WHERE em.id = v_emp FOR KEY SHARE;
+  IF NOT FOUND THEN RETURN 'not_found'; END IF;
+
+  SELECT r.id, r.pending_renewal_id INTO v_rec, v_marker
+    FROM public.employee_document_records r
+   WHERE r.employee_id = v_emp AND r.document_type_id = v_type
+     FOR NO KEY UPDATE;
+
+  -- FOR SHARE blocks any status change until this transaction ends; READ COMMITTED re-reads the committed row after a wait
+  SELECT s.status INTO v_status
+    FROM public.doc201_renewal_submissions s WHERE s.id = p_submission FOR SHARE;
+  IF NOT FOUND THEN RETURN 'not_found'; END IF;
+  IF v_status <> 'pending' THEN RETURN 'not_pending'; END IF;
+
+  IF v_rec IS NULL THEN
+    INSERT INTO public.employee_document_records (employee_id, document_type_id, pending_renewal_id, created_by, updated_by)
+    VALUES (v_emp, v_type, p_submission, p_actor, p_actor)
+    ON CONFLICT (employee_id, document_type_id) DO NOTHING;
+    IF FOUND THEN RETURN 'stamped'; END IF;
+    -- a record writer outside K (manual dialog, apply) created the row meanwhile: lock it and treat it like any other record
+    SELECT r.id, r.pending_renewal_id INTO v_rec, v_marker
+      FROM public.employee_document_records r
+     WHERE r.employee_id = v_emp AND r.document_type_id = v_type
+       FOR NO KEY UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'doc201_stamp_record_moved' USING ERRCODE = 'P0001'; END IF;  -- the app retries once
+  END IF;
+
+  IF v_marker = p_submission THEN RETURN 'already_stamped'; END IF;
+  -- doc201-marker-leftovers: begin
+  -- A foreign marker is taken over ONLY when it is provably stale: its submission is read FOR SHARE (record -> submission, the order used
+  -- above and by doc201_marker_release_row) and is neither pending nor approved with a live claim (rejected / withdrawn / confirmed_by_import,
+  -- approved with no claim, or gone). A pending or claimed submission keeps its marker: marker_taken as before.
+  IF v_marker IS NOT NULL THEN
+    SELECT s.status, s.claim_id INTO v_fstatus, v_fclaim
+      FROM public.doc201_renewal_submissions s WHERE s.id = v_marker FOR SHARE;
+    IF FOUND AND (v_fstatus = 'pending' OR (v_fstatus = 'approved' AND v_fclaim IS NOT NULL)) THEN
+      RETURN 'marker_taken';
+    END IF;
+  END IF;
+  -- doc201-marker-leftovers: end
+
+  UPDATE public.employee_document_records r SET pending_renewal_id = p_submission WHERE r.id = v_rec;
+  RETURN 'stamped';
+END;
+$$;
+
+COMMENT ON FUNCTION public.doc201_stamp_renewal_marker(uuid, uuid) IS
+  'Stamps a PENDING renewal submission''s marker on its (employee, type) record in one transaction (#2664): takes the marker lock K, the employee row (key share), the record (no key update), then reads the submission FOR SHARE and writes only while it is pending and the marker is free, its own, or a provably stale foreign one (its submission is not pending and not approved with a live claim; read FOR SHARE) (inserts a bare stub when no record exists). Outcomes: stamped / already_stamped / not_pending / marker_taken / not_found. Writes nothing for a decided submission and never overwrites a live submission''s marker. Service role only.';
+
+REVOKE ALL ON FUNCTION public.doc201_stamp_renewal_marker(uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.doc201_stamp_renewal_marker(uuid, uuid) TO service_role;

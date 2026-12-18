@@ -9,10 +9,10 @@
 --   I  doc201_apply_import_writes step 5: confirm / keep / clear by status, the clear-only call, and the result as the OLD caller reads it
 --   R  a rejected / withdrawn submission's marker is released like the reject cleanup (bare stub deleted); a request without fences uses the staged plan's
 --   U  #2664: the import confirms a pending submission only when its OWN (employee, type) record already carries its marker (it stays pending otherwise)
---   T  #2664 R5-B2/R5-B3: doc201_stamp_renewal_marker (20270121100300): stamps only a PENDING submission, never over another's marker, never a stub for a decided one
+--   T  #2664 R5-B2/R5-B3: doc201_stamp_renewal_marker (20270121100300): stamps only a PENDING submission, never over a live submission's marker (a stale one, 20270227100200, is taken over), never a stub for a decided one
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(97);
+select plan(106);
 
 create function pg_temp.uid(n int) returns uuid language sql immutable as $$ select ('d0c24b00-0000-4000-b000-' || lpad(to_hex(n), 12, '0'))::uuid $$;
 create function pg_temp.eid(n int) returns uuid language sql immutable as $$ select ('d0c24b00-0000-4000-9000-' || lpad(to_hex(n), 12, '0'))::uuid $$;
@@ -279,10 +279,15 @@ select is(pg_temp.marker(52) || '/' || (select expiry_date::text from public.emp
 select is(pg_temp.stamp(71), 'already_stamped', 'T3. the same call again (a retry whose first response was lost): already_stamped');
 select is(pg_temp.marker(52), pg_temp.sid(71)::text, 'T3b. ... nothing changed');
 
--- T4: the record carries ANOTHER submission's marker (an approved one of the same employee and type)
-select pg_temp.sub(72, 53, 'approved'); select pg_temp.rec(53, 72, '2031-04-04'); select pg_temp.sub(73, 53);
-select is(pg_temp.stamp(73), 'marker_taken', 'T4. a foreign marker on the record: marker_taken');
+-- T4: the record carries ANOTHER submission's marker and that submission is LIVE (pending; another employee's, so the unique index does not forbid the shape)
+select pg_temp.sub(72, 58); select pg_temp.rec(53, 72, '2031-04-04'); select pg_temp.sub(73, 53);
+select is(pg_temp.stamp(73), 'marker_taken', 'T4. a foreign marker of a pending submission: marker_taken');
 select is(pg_temp.marker(53), pg_temp.sid(72)::text, 'T4b. ... the other submission''s marker is untouched');
+-- T4c (20270227100200): the foreign marker names a REJECTED submission whose cleanup was delayed. Failure caught: the stamp answered marker_taken, so a
+-- pending submission whose compensation lost its rev fence stayed without a marker for good. The takeover writes the stamper's marker, expiry untouched.
+select pg_temp.sub(78, 59, 'rejected'); select pg_temp.rec(59, 78, '2031-04-05'); select pg_temp.sub(79, 59);
+select is(pg_temp.stamp(79), 'stamped', 'T4c. a foreign marker of a rejected submission is taken over: stamped');
+select is(pg_temp.marker(59) || '/' || (select expiry_date::text from public.employee_document_records where employee_id = pg_temp.eid(59)), pg_temp.sid(79)::text || '/2031-04-05', 'T4d. ... the marker is now the stamper''s, expiry untouched');
 
 -- T5 / T6: a rejected or withdrawn submission (its cleanup already ran) is never stamped, and no stub is created for it
 select pg_temp.sub(74, 54, 'rejected'); select pg_temp.sub(75, 55, 'withdrawn');
@@ -304,6 +309,34 @@ select is(pg_temp.marker(57), 'null', 'T8b. ... the marker stays null');
 
 -- T9: unknown id
 select is(public.doc201_stamp_renewal_marker('d0c24b00-0000-4000-a000-0000000000ff', pg_temp.uid(1)), 'not_found', 'T9. an unknown submission id: not_found');
+
+-- ---- V. doc201_renewal_submissions.rev (20270227100200): a database-kept row revision ---------------------------------------------
+-- Failure caught: the app's undo writes (submit compensation deletes, reopen revert, approval claim) fence on rev; if the trigger skipped an
+-- UPDATE shape (same timestamp, claim_id only) or let a caller set rev, an undo could still act on a LATER state of the row.
+insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name)
+select pg_temp.eid(n), 'guard', 'on_duty', 'd0c24b00-0000-4000-8000-000000000001', 'pgtap', 'mp-' || n from generate_series(60, 63) n;
+create function pg_temp.rev(n int) returns bigint language sql as $$ select rev from public.doc201_renewal_submissions where id = pg_temp.sid(n) $$;
+select ok((select data_type = 'bigint' and is_nullable = 'NO' and column_default = '1' from information_schema.columns
+            where table_schema = 'public' and table_name = 'doc201_renewal_submissions' and column_name = 'rev'), 'V0a. rev is bigint NOT NULL default 1');
+select ok(not has_function_privilege('anon', 'public.doc201_renewal_submissions_rev()', 'EXECUTE') and not has_function_privilege('authenticated', 'public.doc201_renewal_submissions_rev()', 'EXECUTE'),
+          'V0b. deny: the trigger function has no EXECUTE for anon or authenticated');
+-- INSERT: a caller-supplied rev is overwritten with 1
+insert into public.doc201_renewal_submissions (id, employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by, rev)
+values (pg_temp.sid(80), pg_temp.eid(60), pg_temp.ta(), 'd0c24b00-0000-4000-8000-000000000001', 'pending', '2031-01-01', 'renewals/pgtap-mp-80', pg_temp.uid(1), 7);
+select is(pg_temp.rev(80), 1::bigint, 'V1. a fresh insert is always rev 1, even when the caller supplies another value');
+-- UPDATE that writes the same value to the same timestamp column still bumps
+update public.doc201_renewal_submissions set updated_at = updated_at where id = pg_temp.sid(80);
+select is(pg_temp.rev(80), 2::bigint, 'V2. an UPDATE that keeps updated_at the same still bumps rev');
+-- a caller-set rev on UPDATE is ignored: always OLD.rev + 1
+update public.doc201_renewal_submissions set rev = 99 where id = pg_temp.sid(80);
+select is(pg_temp.rev(80), 3::bigint, 'V3. a caller-set rev on UPDATE is ignored (OLD.rev + 1)');
+-- an UPDATE that changes ONLY claim_id
+select pg_temp.sub(81, 61, 'approved');
+update public.doc201_renewal_submissions set claim_id = 'd0c24b00-0000-4000-d000-000000000002' where id = pg_temp.sid(81);
+select is(pg_temp.rev(81), 2::bigint, 'V4. an UPDATE that changes only claim_id bumps rev');
+-- a row that no UPDATE touched stays at 1 (the bump is per row, not global)
+select pg_temp.sub(82, 62);
+select is(pg_temp.rev(82), 1::bigint, 'V5. an untouched row stays at rev 1');
 
 select * from finish();
 rollback;

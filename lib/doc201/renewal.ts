@@ -49,6 +49,27 @@ export function pendingKey(employeeId: string, docKey: Doc201GridKey): string {
  *  the server checks are the real gate. Owner-tunable. */
 export const RENEWAL_MAX_YEARS_OUT = 15
 
+/** The two neutral answers of the revision fences (the row's database-kept `rev`). They live HERE, not in renewal-server: the submit and
+ *  approve tests mock that module wholesale. The first answers an undo that matched nothing (the row moved on while it was being saved);
+ *  the second a decision (approve claim) whose loaded revision is no longer the row's. Neither says "decided": the row may still be pending. */
+export const RENEWAL_CHANGED_WHILE_SAVING = 'This renewal changed while it was being saved — refresh to see where it stands.'
+export const RENEWAL_CHANGED_SINCE_OPENED = 'This renewal changed since you opened it — refresh and try again.'
+
+/** The refusal / hint for deleting a record whose marker belongs to a live renewal (the database's delete branch refuses it with this sentence). */
+export const RENEWAL_DELETE_BLOCKED = 'A renewal for this document is awaiting review — approve or reject it before deleting the document.'
+
+/** Submission statuses whose marker is STALE: the record may be deleted. Any other status, and a marker whose status could not be read, blocks (the server stays the authority). */
+const STALE_MARKER_STATUSES: readonly string[] = ['rejected', 'withdrawn', 'confirmed_by_import']
+
+/** Should the Delete action be hidden for a record carrying this marker? `status` = the marked submission's status (null/undefined = unknown).
+ *  `claimId` = that submission's claim_id: an approved submission with NO claim (null) is a completed approval's leftover, so it is stale like the
+ *  rejected ones (the database's delete gate says the same); undefined = not read = unknown = blocked. */
+export function markerBlocksDelete(markerId: string | null | undefined, status: string | null | undefined, claimId?: string | null): boolean {
+  if (!markerId) return false
+  if (status === 'approved' && claimId === null) return false
+  return !(typeof status === 'string' && STALE_MARKER_STATUSES.includes(status))
+}
+
 /** Soft entry-time sanity floor. Every 201 document type is issued with at
  *  least ~6 months of validity (NBI/police/barangay clearances run a year,
  *  drug/neuro-psych 6-12 months, APE/chest X-ray a year, LESC three years),

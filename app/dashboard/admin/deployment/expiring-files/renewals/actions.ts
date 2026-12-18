@@ -37,10 +37,12 @@ import { todayPHT, addDaysPHT } from '@/lib/datetime/pht'
 import {
   planRenewalApproval, isSelfSubmittedBy, RENEWAL_MAX_YEARS_OUT, normalizeCorrectedNumber,
   checkReopenEligibility, isStaleClaim, staleClaimCutoffIso,
+  RENEWAL_CHANGED_WHILE_SAVING, RENEWAL_CHANGED_SINCE_OPENED,
 } from '@/lib/doc201/renewal'
-import { clearMarkerAndStub, stampPendingMarker } from '@/lib/doc201/renewal-server'
+import { clearMarkerAndStub, recoverPendingMarker, stampPendingMarker } from '@/lib/doc201/renewal-server'
 import { notifyGuardRenewalDecided, notifyGuardRenewalReopened } from '@/lib/doc201/renewal-notify'
 import { isLicenseChanged } from '@/lib/doc201/license-changed'
+import { UUID_RE } from '@/lib/doc201/copy-messages'
 import { isDefiniteRefusal } from '@/lib/supabase/idempotency'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import {
@@ -82,14 +84,19 @@ type DecideResult =
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function loadSubmission(admin: any, id: string) {
-  const { data } = await admin
+  // The id is caller text: a non-UUID is "not found" before any query, and is never logged (h14).
+  if (!UUID_RE.test(id)) return null
+  // `rev` is the database-kept revision (every UPDATE bumps it): the decisions below are bound to the revision they loaded.
+  const { data, error } = await admin
     .from('doc201_renewal_submissions')
-    .select(`id, status, employee_id, document_type_id, detachment_id, submitted_by, submitted_at,
+    .select(`id, status, rev, employee_id, document_type_id, detachment_id, submitted_by, submitted_at,
              proposed_expiry, issue_date, document_number, file_path, file_name, file_size, mime_type,
              rejected_reason, decided_by, decided_at, applied_claim_id, claim_id,
              document_types!document_type_id(key, label, reminder_days),
              employees!employee_id(full_name, user_id, linked_user_ids)`)
     .eq('id', id).maybeSingle()
+  // A failed read (a stack where the rev column is not live yet included) must not look like "Submission not found.": say so in the log.
+  if (error) console.error('[doc201] renewal submission read failed', { submissionId: id, code: error.code })
   return data
 }
 
@@ -273,30 +280,41 @@ async function takeOverStaleClaim(
  * claim (rejected → pending) succeeded but the marker restore after it
  * failed, so the claim must be undone back to 'rejected' with the ORIGINAL
  * decision fields (captured by the caller BEFORE the claim) — never left
- * half-reopened. Only reverts if the row is still 'pending' (i.e. nobody
- * else has since decided it). Same never-throw-to-the-caller contract as
- * `revertClaimToPending`.
+ * half-reopened. Fenced on the reopen's OWN revision (`reopenRev`, handed back
+ * by the guarded forward write): only a row still pending at exactly that
+ * revision is reverted, so a later reject / reopen / promise edit / merge is
+ * never undone, and the restored reason / actor / time are the ones read at
+ * the rejected revision the reopen was fenced on (provably the latest).
+ *   'reverted': the row went back to rejected.
+ *   'missed':   zero rows matched: the row moved on and may be pending WITHOUT its marker (the caller runs the stamp recovery).
+ *   'failed':   an error or a throw (logged): the row may or may not have reverted, nothing proves it moved on.
+ * Same never-throw-to-the-caller contract as `revertClaimToPending`.
  */
 async function revertReopenToRejected(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   admin: any,
   submissionId: string,
+  reopenRev: number,
   original: { rejectedReason: string | null; decidedBy: string | null; decidedAt: string | null },
-): Promise<void> {
+): Promise<'reverted' | 'missed' | 'failed'> {
   try {
-    const { error } = await admin
+    const { data, error } = await admin
       .from('doc201_renewal_submissions')
       .update({
         status: 'rejected', rejected_reason: original.rejectedReason,
         decided_by: original.decidedBy, decided_at: original.decidedAt,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', submissionId).eq('status', 'pending')
+      .eq('id', submissionId).eq('status', 'pending').eq('rev', reopenRev)
+      .select('id')
     if (error) {
       console.error('[doc201] failed to revert reopen to rejected', { submissionId, error })
+      return 'failed'
     }
+    return (data?.length ?? 0) > 0 ? 'reverted' : 'missed'
   } catch (err) {
     console.error('[doc201] failed to revert reopen to rejected', { submissionId, error: err })
+    return 'failed'
   }
 }
 
@@ -321,6 +339,10 @@ type ApproveInput = {
   address?: AddressDecisionInput
   /** The approver's own address check (an address document whose uploader did not propose a different address). */
   addressCheck?: ApproverCheckInput
+  /** The submission revision (`rev`) the reviewer's page showed (RenewalQueueRow.rev). When present the approval is refused unless the row is still at
+   *  exactly that revision: a renewal rejected and reopened (or edited) after the panel opened is not approved. Absent = a caller that never read it
+   *  (an older open tab): the approval binds only to the revision it loads itself. */
+  expectedRev?: number
 }
 
 /** The answer of a checked transition as the approver reads it. `null` = it won (`ok`): carry on. */
@@ -328,6 +350,7 @@ function checkedFailure(t: CheckedTransition, over: { other?: string } = {}): st
   switch (t.kind) {
     case 'ok': return null
     case 'already_decided': return ALREADY_DECIDED_ERROR
+    case 'rev_changed': return RENEWAL_CHANGED_SINCE_OPENED
     case 'changed': return ADDRESS_CHANGED
     case 'refused': return ADDRESS_CHECK_NOT_RECORDED
     case 'unavailable': return ADDRESS_CHECK_UNAVAILABLE
@@ -350,6 +373,11 @@ async function approveCore(
 
   let sub = await loadSubmission(admin as any, input.submissionId)
   if (!sub) return { error: 'Submission not found.' }
+  // The revision the reviewer OPENED, compared BEFORE any take-over (which bumps rev) and before every exit; the claims below then bind to the
+  // revision loaded here, so a change after this point is refused by the claim itself. A present value that is not a positive integer fails closed.
+  if (input.expectedRev !== undefined && (!Number.isSafeInteger(input.expectedRev) || input.expectedRev < 1 || input.expectedRev !== Number(sub.rev))) {
+    return { error: RENEWAL_CHANGED_SINCE_OPENED }
+  }
   if (isStaleClaim(sub, Date.now())) {
     const took = await takeOverStaleClaim(admin, sub, user.id)
     if ('error' in took) return took
@@ -614,7 +642,8 @@ async function approveCore(
   if (checkPlan) {
     // Winning the claim and recording the check are ONE database transaction; the row stays private until the apply below commits.
     const t = await callCheckedTransition(admin, 'doc201_renewal_claim_approve_checked', {
-      p_submission: sub.id, p_actor: user.id, p_claim_id: claimId, p_expiry: effectiveExpiry, p_check: checkJson,
+      // expected_rev binds the claim to the revision loaded above: a reject / clear / reopen in between always invalidates this paused approval.
+      p_submission: sub.id, p_actor: user.id, p_claim_id: claimId, p_expiry: effectiveExpiry, p_check: { ...checkJson, expected_rev: sub.rev },
     })
     if (t.kind === 'already_applied') {
       // The apply of this submission committed after we read it (a pending row with a durable event): only the recovery may approve it.
@@ -635,7 +664,7 @@ async function approveCore(
     const { data: claimed, error: claimErr } = await (admin as any)
       .from('doc201_renewal_submissions')
       .update({ status: 'approved', claim_id: claimId, approved_expiry: effectiveExpiry, decided_by: user.id, decided_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-      .eq('id', sub.id).eq('status', 'pending')
+      .eq('id', sub.id).eq('status', 'pending').eq('rev', sub.rev)
       .select('id').maybeSingle()
     if (claimErr) {
       // A transport error may follow a COMMITTED claim (only its response was lost): undo it with this attempt's own claim id,
@@ -645,7 +674,13 @@ async function approveCore(
       }
       return { error: CHECK_ROW_ERROR }
     }
-    if (!claimed) return { error: ALREADY_DECIDED_ERROR }
+    if (!claimed) {
+      // The claim is bound to the revision loaded above. A miss is "decided" only when the row left pending; a row that is still pending
+      // changed under the approver (a reject + reopen, a promise edit, a detachment merge): refresh, not "already decided".
+      const { data: now, error: nowErr } = await (admin as any).from('doc201_renewal_submissions').select('status').eq('id', sub.id).maybeSingle()
+      if (nowErr) console.error('[doc201] renewal status re-read failed', { submissionId: sub.id, code: nowErr.code })
+      return { error: nowErr || now?.status === 'pending' ? RENEWAL_CHANGED_SINCE_OPENED : ALREADY_DECIDED_ERROR }
+    }
   }
 
   // 1. Copy the scan out of the supervisor-writable renewals/ prefix into the
@@ -910,8 +945,8 @@ export const reopenRenewal = withRateLimit(null, async (
   const { data: claimed, error: claimErr } = await (admin as any)
     .from('doc201_renewal_submissions')
     .update({ status: 'pending', rejected_reason: null, decided_by: null, decided_at: null, updated_at: new Date().toISOString() })
-    .eq('id', sub.id).eq('status', 'rejected')
-    .select('id').maybeSingle()
+    .eq('id', sub.id).eq('status', 'rejected').eq('rev', sub.rev)
+    .select('rev').maybeSingle()
   if (claimErr || !claimed) return { error: ALREADY_DECIDED_ERROR }
 
   // Restore the pending marker exactly the way a fresh submission stamps it
@@ -920,13 +955,16 @@ export const reopenRenewal = withRateLimit(null, async (
     submissionId: sub.id, actorUserId: user.id,
   })
   if ('error' in markerRes) {
-    await revertReopenToRejected(admin as any, sub.id, {
+    const reverted = await revertReopenToRejected(admin as any, sub.id, claimed.rev, {
       rejectedReason: originalReason, decidedBy: originalDecidedBy, decidedAt: originalDecidedAt,
     })
+    // A revert that matched nothing: the row moved on after the reopen and may be pending WITHOUT its marker. Repair only (the locked, idempotent stamp).
+    if (reverted === 'missed') await recoverPendingMarker(admin as any, { submissionId: sub.id, actorUserId: user.id })
     // the stamp's first write may have committed with its response lost: release the marker the now-rejected submission
     // would otherwise hold (a no-op while the submission is pending, i.e. if the revert did not take)
     await clearMarkerAndStub(admin as any, sub)
-    return { error: 'Could not reopen the submission. Please retry.' }
+    // Neutral on a miss: the row's state is not ours to describe, and no success notification or attribution follows.
+    return { error: reverted === 'missed' ? RENEWAL_CHANGED_WHILE_SAVING : 'Could not reopen the submission. Please retry.' }
   }
 
   if (sub.detachment_id) {
@@ -962,7 +1000,8 @@ export const bulkApproveRenewals = withRateLimit(null, async (
   // `addressCheckedFor`: the ids the approver ticked "I checked the address on every selected document" for, each with the stamp of the address on
   // file the page was loaded with (RenewalQueueRow.addressStamp). It counts only when it is EXACTLY the submitted set (a hidden row that reappeared,
   // or a stale tick, is a different set); a row whose address changed since the stamp is refused per row by approveCore.
-  input: { submissionIds: string[]; addressCheckedFor?: { id: string; stamp: string | null }[] },
+  // `expectedRevs`: the revision each row showed on the reviewer's page (RenewalQueueRow.rev); a row whose revision moved is refused per row.
+  input: { submissionIds: string[]; addressCheckedFor?: { id: string; stamp: string | null }[]; expectedRevs?: { id: string; rev: number | null }[] },
 ): Promise<BulkApproveResult> => {
   const gateRes = await requireAdminSectionEdit('deployment', 'approve document renewals')
   if (!gateRes.ok) return { error: gateRes.error }
@@ -977,6 +1016,8 @@ export const bulkApproveRenewals = withRateLimit(null, async (
 
   const stampById = new Map<string, string | null>()
   if (Array.isArray(input.addressCheckedFor)) for (const c of input.addressCheckedFor) if (c && typeof c.id === 'string') stampById.set(c.id, typeof c.stamp === 'string' ? c.stamp : null)
+  const revById = new Map<string, number>()
+  if (Array.isArray(input.expectedRevs)) for (const c of input.expectedRevs) if (c && typeof c.id === 'string' && c.rev != null) revById.set(c.id, c.rev)
   const confirmed = Array.isArray(input.addressCheckedFor) && selectionKey(input.addressCheckedFor.map((c) => String(c?.id))) === selectionKey(input.submissionIds)
   // Does the selection hold a pending address document the approver must check? Without the confirmation nothing at all is approved (a refusal here is
   // one message, not N failures). approveCore refuses such a row again by itself, for a row that only became eligible after this read.
@@ -1007,7 +1048,7 @@ export const bulkApproveRenewals = withRateLimit(null, async (
   for (const submissionId of input.submissionIds) {
     const a = addressRows.get(submissionId)
     if (a?.address_check === 'different' && a.address_decision == null) { needSingleApproval += 1; continue }
-    const res = await approveBulkRow({ submissionId }, { addressChecked: confirmed, stamp: stampById.get(submissionId) ?? null })
+    const res = await approveBulkRow({ submissionId, ...(revById.has(submissionId) ? { expectedRev: revById.get(submissionId) } : {}) }, { addressChecked: confirmed, stamp: stampById.get(submissionId) ?? null })
     if ('error' in res) failed.push({ submissionId, error: res.error })
     else if (res.outcome === 'already_current') alreadyCurrent += 1
     else approved += 1

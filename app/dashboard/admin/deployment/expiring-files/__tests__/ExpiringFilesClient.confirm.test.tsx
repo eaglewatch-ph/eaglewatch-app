@@ -82,6 +82,27 @@ beforeEach(() => {
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.clearAllMocks() })
 
 describe('ExpiringFilesClient delete confirmation', () => {
+  // Catches: Delete offered on a record that carries a pending / approved renewal's marker (the database refuses it, so the click would only fail).
+  it('a row whose marker belongs to a live renewal offers no Delete, only the reason; an unmarked row still does', async () => {
+    const HINT = 'A renewal for this document is awaiting review — approve or reject it before deleting the document.'
+    render(
+      <ExpiringFilesClient
+        today="2026-10-07" rows={[A, { ...B, pendingRenewalId: 's1', deleteBlockedByRenewal: true }]} total={2} page={1} perPage={25} perPageOptions={[25]}
+        window="expiring" documentTypes={[]} sort={null} filters={FILTERS}
+        exportProps={{ filename: 'x', columns: [], params: {} }} exportAction={async () => []}
+        canEditDocuments
+      />,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getAllByRole('button', { name: /^Action ··· for Bruno Bravo,/ })[1])
+    expect(await screen.findByText(HINT)).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(document.body.style.pointerEvents).not.toBe('none'))
+    await user.click(screen.getAllByRole('button', { name: /^Action ··· for Alice Alpha,/ })[1])
+    expect(await screen.findByRole('menuitem', { name: 'Delete' })).toBeTruthy()
+  })
+
   it('a Security License record says the licence expiry stays as is; other types do not', async () => {
     const types = [
       { id: 't1', key: 'nbi_clearance', label: 'NBI Clearance' },

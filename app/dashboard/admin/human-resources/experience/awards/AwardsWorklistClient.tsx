@@ -574,7 +574,7 @@ export function AwardsWorklistClient({
       ),
       cardRender: r => <>Anniversary <PhtDate ymd={r.anniversaryDate} /></>,
     },
-    // The overdue chip on the phone card's face (the table shows it beside the date).
+    // The overdue chip on the phone card's front (the table shows it beside the date).
     { id: 'overdue', label: 'Overdue', card: 'chip', tableHidden: true, render: r => overdueChip(r) },
     ...(tab === 'prepared' ? [stampCol('prepared', 'Prepared')] : []),
     ...(tab === 'awarded' ? [stampCol('prepared', 'Prepared'), stampCol('awarded', 'Awarded')] : []),

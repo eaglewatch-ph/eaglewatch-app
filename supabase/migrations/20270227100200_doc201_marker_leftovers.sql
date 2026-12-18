@@ -3,8 +3,10 @@
 -- WHAT. In this order: (1) a guard that refuses to apply when the widened index below would be violated by data already there;
 -- (2) uq_drs_pending (same name) now also covers an approved submission that holds a live claim; (3) doc201_renewal_submissions.rev, a
 -- database-kept row revision (column + BEFORE INSERT OR UPDATE trigger); (4) doc201_manual_record_write restated with ONE change, in its
--- delete branch; (5) doc201_renewal_claim_approve_checked restated with ONE change, an optional expected_rev in p_check; (6) doc201_stamp_renewal_marker restated with ONE
--- change, the takeover of a provably stale foreign marker.
+-- delete branch; (3b) v_doc201_renewal_submissions restated with rev appended (nothing else changes); (5) doc201_renewal_claim_approve_checked restated with ONE change,
+-- an optional expected_rev in p_check; (5b) doc201_close_submission_already_current restated with ONE change, an optional fifth argument p_expected_rev (the old
+-- four-argument function is dropped, DO-wrapped, and the new signature re-granted); (5c) doc201_close_already_current_checked restated with ONE change, the same
+-- optional expected_rev in p_check handed to (5b); (6) doc201_stamp_renewal_marker restated with ONE change, the takeover of a provably stale foreign marker.
 --
 -- WHY.
 --   Delete (4): deleting a document record whose renewal marker (pending_renewal_id) names a pending or approved submission left that
@@ -21,7 +23,11 @@
 --   LATER state of the row. rev is 1 on every insert and OLD.rev + 1 on every UPDATE by any writer (SQL or app; a caller-set value is
 --   ignored), so a writer can fence on the version it created or read. The approval claim is bound to the loaded rev too (plain claim:
 --   .eq('rev', ...); checked claim: p_check.expected_rev, optional, a present non-number fails closed with 22023; a rev miss on a still
---   pending row answers the distinct status rev_changed, a decided row keeps already_decided).
+--   pending row answers the distinct status rev_changed, a decided row keeps already_decided). The already-current closers (5b, 5c) take the same
+--   optional revision: a reject + reopen after the approver's check leaves the row pending with the same marker and expiry, so without it the close
+--   would confirm the reopened revision; a pending row at another revision answers rev_changed and nothing is written or carried.
+--   View (3b): the Renewals queue read rev in a separate, later statement than the fields it displays, so an edit committed in between attached a NEWER
+--   revision to older data and the approval then cleared the revision check. rev is now a view column, read in the same statement as the displayed fields.
 --
 --   Stamp (6): a stamp answered marker_taken for ANY foreign marker, also one whose submission is already rejected (its cleanup delayed). A
 --   submission whose compensation then lost its rev fence (the promise was edited) stayed pending without a marker, and nothing restamps it. The stamp
@@ -36,7 +42,7 @@
 -- submission, tombstone read, claim, check row. The rev trigger takes no lock. The index swap holds ACCESS EXCLUSIVE on the table until
 -- commit (lock_timeout 5s; the table is small).
 --
--- DEPLOY ORDER. The app reads and writes rev: this file must be live BEFORE the new app deploys (PostgREST rejects an unknown column), so it
+-- DEPLOY ORDER. The app reads and writes rev (and selects it from the view): this file must be live BEFORE the new app deploys (PostgREST rejects an unknown column), so it
 -- is applied on the owner's go BEFORE the merge. The OLD app never reads or writes rev and is unaffected by the column, the trigger and the
 -- wider index; its checked claim sends no expected_rev (today's behaviour); its delete of a marked record now reads the P0001 message verbatim.
 --
@@ -45,6 +51,12 @@
 --   -- must equal 87dffee1fd9df5bcfee59b756fc611ec (the body of 20261115100000_doc201_license_changes_and_manual_proof.sql). A mismatch = STOP.
 --   select md5(prosrc) from pg_proc where oid = 'public.doc201_renewal_claim_approve_checked(uuid,uuid,uuid,date,jsonb)'::regprocedure;
 --   -- must equal 9c9f6cf1aa832c93323faab37738cf61 (the body of 20270117100100_doc201_renewal_address_approval.sql). A mismatch = STOP.
+--   select md5(prosrc) from pg_proc where oid = 'public.doc201_close_submission_already_current(uuid,uuid,date,date)'::regprocedure;
+--   -- must equal 791d99c253af3323ceab57bb4617b96a (the body of 20270107100100_doc201_closer_marker_lock.sql). A mismatch = STOP.
+--   select md5(prosrc) from pg_proc where oid = 'public.doc201_close_already_current_checked(uuid,uuid,uuid,date,date,jsonb)'::regprocedure;
+--   -- must equal cd95c7c466cf9943fd4ad6f5c8bbeab3 (the body of 20270117100100_doc201_renewal_address_approval.sql). A mismatch = STOP.
+--   select pg_get_viewdef('public.v_doc201_renewal_submissions'::regclass) like '%claim_id%' and pg_get_viewdef('public.v_doc201_renewal_submissions'::regclass) not like '%rev%';
+--   -- must be true (the 20270202100000 definition, no rev yet); and select reloptions from pg_class where oid = 'public.v_doc201_renewal_submissions'::regclass must read {security_invoker=true}.
 --   select count(*) from public.doc201_renewal_submissions;                      -- table size for the index swap (expected small)
 --   select count(*) from (select 1 from public.doc201_renewal_submissions
 --     where status = 'pending' or (status = 'approved' and claim_id is not null)
@@ -64,11 +76,18 @@
 -- doc201_renewal_claim_approve_checked prosrc contains 'expected_rev', proconfig {search_path=public, pg_temp, lock_timeout=10s,
 -- statement_timeout=30s}, SECURITY INVOKER and EXECUTE grants (service_role only) are unchanged; doc201_stamp_renewal_marker prosrc contains
 -- 'doc201-marker-leftovers', proconfig {search_path=public, lock_timeout=10s, statement_timeout=30s}, SECURITY DEFINER and EXECUTE grants
--- (service_role only) are unchanged.
+-- (service_role only) are unchanged; v_doc201_renewal_submissions has rev as its last column, reloptions {security_invoker=true} and the same grants
+-- (SELECT for authenticated and service_role, nothing for anon); doc201_close_submission_already_current now exists ONLY as (uuid,uuid,date,date,bigint)
+-- (the four-argument one is gone), prosrc contains 'p_expected_rev', proconfig {search_path=public, lock_timeout=10s, statement_timeout=30s},
+-- SECURITY DEFINER, EXECUTE for service_role only; doc201_close_already_current_checked prosrc contains 'expected_rev', proconfig {search_path=public,
+-- pg_temp, lock_timeout=10s, statement_timeout=30s}, SECURITY INVOKER, EXECUTE for service_role only.
 --
 -- BACKOUT, in THIS ORDER (plpgsql is late-bound: dropping rev under the new checked-claim body breaks every address-document approval with
 -- 42703): (1) revert the app; (2) restore the 20270117100100 body of doc201_renewal_claim_approve_checked (and, if wanted, the 20261115100000
--- body of doc201_manual_record_write and the 20270121100300 body of doc201_stamp_renewal_marker); (3) DO-wrapped DROP TRIGGER trg_drs_rev, DROP FUNCTION doc201_renewal_submissions_rev(), then ALTER
+-- body of doc201_manual_record_write and the 20270121100300 body of doc201_stamp_renewal_marker; for the closers: DO-wrapped DROP FUNCTION of the
+-- five-argument doc201_close_submission_already_current, then re-run the closer block of 20270107100100 and the checked-closer block of 20270117100100, and
+-- recreate v_doc201_renewal_submissions WITHOUT rev: DO-wrapped DROP VIEW, then 20270202100000 with security_invoker and the grants, since CREATE OR REPLACE
+-- cannot drop a column and the view must stop selecting rev BEFORE the column goes); (3) DO-wrapped DROP TRIGGER trg_drs_rev, DROP FUNCTION doc201_renewal_submissions_rev(), then ALTER
 -- TABLE ... DROP COLUMN rev. The index swaps back independently (DROP INDEX uq_drs_pending, recreate WHERE status = 'pending').
 
 SET LOCAL lock_timeout = '5s';
@@ -136,6 +155,52 @@ $trg$;
 CREATE TRIGGER trg_drs_rev
   BEFORE INSERT OR UPDATE ON public.doc201_renewal_submissions
   FOR EACH ROW EXECUTE FUNCTION public.doc201_renewal_submissions_rev();
+
+-- 3b. v_doc201_renewal_submissions: rev APPENDED (the last definition is 20270202100000, restated verbatim). The Renewals queue reads the revision in the SAME
+-- statement as the fields it shows, so the revision it later sends back (expectedRev) identifies the data the reviewer actually saw. security_invoker stays on
+-- (the base table's RLS still applies to the caller); CREATE OR REPLACE keeps the grants (SELECT for authenticated and service_role, nothing for anon).
+CREATE OR REPLACE VIEW public.v_doc201_renewal_submissions
+WITH (security_invoker = true) AS
+  SELECT r.id,
+    r.employee_id,
+    r.document_type_id,
+    r.detachment_id,
+    r.status,
+    r.old_expiry,
+    r.proposed_expiry,
+    r.approved_expiry,
+    r.document_number,
+    r.file_path,
+    r.file_name,
+    r.mime_type,
+    r.submitted_by,
+    r.submitted_at,
+    r.decided_by,
+    r.decided_at,
+    r.rejected_reason,
+    e.full_name AS employee_name,
+    e.guard_code,
+    e.user_id AS employee_user_id,
+    e.linked_user_ids AS employee_linked_user_ids,
+    d.name AS detachment_name,
+    dt.label AS document_label,
+    dt.key AS document_key,
+    r.issue_date,
+    r.hard_copy_promise_id,
+    r.hard_copy_promised_by,
+    r.hard_copy_promise_made_at,
+    r.hard_copy_promise_kind,
+    r.hard_copy_collected_on,
+    r.hard_copy_promiser_role,
+    COALESCE(r.approved_expiry, r.proposed_expiry) AS recorded_expiry,
+    r.claim_id,
+    -- doc201-marker-leftovers: begin
+    r.rev
+    -- doc201-marker-leftovers: end
+   FROM doc201_renewal_submissions r
+     JOIN employees e ON e.id = r.employee_id
+     LEFT JOIN detachments d ON d.id = r.detachment_id
+     JOIN document_types dt ON dt.id = r.document_type_id;
 
 -- 4. doc201_manual_record_write: the latest body (20261115100000) byte for byte, plus ONE block marked
 -- "-- doc201-marker-leftovers: begin" ... "end" in its DECLARE and ONE in its delete branch. SET lines, SECURITY DEFINER, COMMENT, REVOKE / GRANT carried.
@@ -648,6 +713,243 @@ COMMENT ON FUNCTION public.doc201_renewal_claim_approve_checked(uuid, uuid, uuid
 
 REVOKE ALL ON FUNCTION public.doc201_renewal_claim_approve_checked(uuid, uuid, uuid, date, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.doc201_renewal_claim_approve_checked(uuid, uuid, uuid, date, jsonb) TO service_role;
+
+-- 5b. doc201_close_submission_already_current: the latest body (20270107100100) plus an optional fifth argument p_expected_rev (marked blocks). The new
+-- argument changes the signature, so the old four-argument function is dropped (DO-wrapped) and the new one created; every SET, SECURITY DEFINER, the COMMENT
+-- and the REVOKE / GRANT are carried explicitly (hard rules h28 / h33). A call with four arguments (the old app) resolves to the new function with NULL.
+DO $drop_close$
+BEGIN
+  DROP FUNCTION IF EXISTS public.doc201_close_submission_already_current(uuid, uuid, date, date);
+END
+$drop_close$;
+
+CREATE OR REPLACE FUNCTION public.doc201_close_submission_already_current(
+  p_submission_id    uuid,
+  p_actor            uuid,
+  p_effective_expiry date,
+  p_current_expiry   date,
+  -- doc201-marker-leftovers: begin
+  p_expected_rev     bigint DEFAULT NULL
+  -- doc201-marker-leftovers: end
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = public
+SET lock_timeout = '10s'
+SET statement_timeout = '30s'
+AS $
+DECLARE
+  v_s     record;
+  v_rec   record;
+  v_rows  int;
+  v_carry jsonb;
+  -- doc201-marker: begin
+  v_rec_id     uuid;
+  v_status     text;
+  v_is_lesc    boolean;
+  v_cur_expiry date;
+  -- doc201-marker: end
+  -- doc201-marker-leftovers: begin
+  v_cur_rev    bigint;
+  -- doc201-marker-leftovers: end
+BEGIN
+  IF p_submission_id IS NULL OR p_actor IS NULL THEN
+    RETURN jsonb_build_object('status', 'invalid', 'reason', 'missing_argument');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.profiles pr WHERE pr.id = p_actor) THEN
+    RETURN jsonb_build_object('status', 'invalid', 'reason', 'unknown_actor');
+  END IF;
+  SELECT s.employee_id, s.document_type_id, s.status INTO v_s FROM public.doc201_renewal_submissions s WHERE s.id = p_submission_id;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'not_found');
+  END IF;
+  -- doc201-marker: begin
+
+  -- K first (before any row lock), then the employee row FOR KEY SHARE on EVERY call (rule E): HR's employee delete either waits for this
+  -- transaction or goes first and this one returns not_found, never a record -> employee wait. KEY SHARE conflicts only with FOR UPDATE / DELETE.
+  PERFORM public.doc201_marker_lock(v_s.employee_id, v_s.document_type_id);
+  PERFORM 1 FROM public.employees em WHERE em.id = v_s.employee_id FOR KEY SHARE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'not_found');
+  END IF;
+  -- doc201-marker: end
+
+  -- record row first, then the submission (the import chunk's order: it locks its record rows before it closes submissions)
+  -- doc201-marker: begin
+  SELECT r.id INTO v_rec_id FROM public.employee_document_records r
+   WHERE r.employee_id = v_s.employee_id AND r.document_type_id = v_s.document_type_id
+     FOR NO KEY UPDATE;
+  -- doc201-marker: was   PERFORM 1 FROM public.employee_document_records r
+  -- doc201-marker: was    WHERE r.employee_id = v_s.employee_id AND r.document_type_id = v_s.document_type_id
+  -- doc201-marker: was      FOR NO KEY UPDATE;
+  -- doc201-marker: end
+  -- doc201-marker: begin
+  -- Under K and the record lock, BEFORE the claim: a submission someone else already decided stays already_decided; a marker that is no longer this
+  -- submission's (a hand delete or type change of the record) or an expiry that is no longer the one the caller read (a manual correction, a licence
+  -- change) writes nothing and carries nothing: the app answers its generic retry text (no_longer_holds / changed).
+  -- doc201-marker-leftovers: begin
+  SELECT s.status, s.rev INTO v_status, v_cur_rev FROM public.doc201_renewal_submissions s WHERE s.id = p_submission_id;
+  -- doc201-marker-leftovers: was   SELECT s.status INTO v_status FROM public.doc201_renewal_submissions s WHERE s.id = p_submission_id;
+  -- doc201-marker-leftovers: end
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'not_found');
+  END IF;
+  IF v_status <> 'pending' THEN
+    RETURN jsonb_build_object('status', 'already_decided');
+  END IF;
+  -- doc201-marker-leftovers: begin
+  -- The revision the approver loaded (optional: NULL = today's unfenced close). A reject + reopen (or a promise edit, a detachment merge) after the
+  -- approver's check leaves the row pending with the same marker and expiry, so only the revision tells that this is not the row they approved.
+  IF p_expected_rev IS NOT NULL AND v_cur_rev IS DISTINCT FROM p_expected_rev THEN
+    RETURN jsonb_build_object('status', 'rev_changed');
+  END IF;
+  -- doc201-marker-leftovers: end
+  IF v_rec_id IS NULL OR NOT EXISTS (SELECT 1 FROM public.employee_document_records r WHERE r.id = v_rec_id AND r.pending_renewal_id = p_submission_id) THEN
+    RETURN jsonb_build_object('status', 'no_longer_holds');
+  END IF;
+  SELECT (dt.key = 'security_license') INTO v_is_lesc FROM public.document_types dt WHERE dt.id = v_s.document_type_id;
+  IF COALESCE(v_is_lesc, false) THEN
+    -- the licence column is the authority for LESC. Read FOR SHARE and only AFTER the record lock (record -> employee, the order of every other
+    -- writer, 20261115100000): a manual licence write holds the employee FOR NO KEY UPDATE until it commits, so it cannot commit between this check
+    -- and the carry below (the share lock is kept to the end of the transaction); the closer waits for it and then answers changed. The employee
+    -- row is already key-share locked above, so HR's delete never waits behind this share lock in a cycle.
+    SELECT em.license_expiry_date INTO v_cur_expiry FROM public.employees em WHERE em.id = v_s.employee_id FOR SHARE;
+  ELSE
+    SELECT r.expiry_date INTO v_cur_expiry FROM public.employee_document_records r WHERE r.id = v_rec_id;
+  END IF;
+  IF v_cur_expiry IS DISTINCT FROM p_current_expiry THEN
+    RETURN jsonb_build_object('status', 'changed');
+  END IF;
+  -- doc201-marker: end
+
+  -- the claim, the same guarded UPDATE as the app's (renewals/actions.ts): zero rows = a concurrent second decision (approve, reject,
+  -- import, another already-current close) already won
+  UPDATE public.doc201_renewal_submissions s
+     SET status = 'confirmed_by_import', decided_by = p_actor, decided_at = now(), updated_at = now()
+   WHERE s.id = p_submission_id AND s.status = 'pending'
+     -- doc201-marker-leftovers: begin
+     AND (p_expected_rev IS NULL OR s.rev = p_expected_rev)
+     -- doc201-marker-leftovers: end
+  ;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  IF v_rows = 0 THEN
+    -- doc201-marker-leftovers: begin
+    -- the fence (not a decision by someone else) is why the guarded claim missed when the row is still pending
+    IF p_expected_rev IS NOT NULL AND EXISTS (SELECT 1 FROM public.doc201_renewal_submissions s WHERE s.id = p_submission_id AND s.status = 'pending') THEN
+      RETURN jsonb_build_object('status', 'rev_changed');
+    END IF;
+    -- doc201-marker-leftovers: end
+    RETURN jsonb_build_object('status', 'already_decided');
+  END IF;
+
+  -- doc201-marker: begin
+  -- the shared release (a bare stub is deleted, any other record just loses its marker) on the record locked above; the stub rule is now the
+  -- five-column one of the cleanup wrapper (remarks counts), so a remarks-only record is kept
+  PERFORM public.doc201_marker_release_row(p_submission_id, v_rec_id, ARRAY['confirmed_by_import']);
+  -- doc201-marker: was   -- clearMarkerAndStub (lib/doc201/renewal-server.ts), ported exactly: a bare stub (no expiry / file / number / issue date) is deleted,
+  -- doc201-marker: was   -- any other record just loses its marker
+  -- doc201-marker: was   SELECT r.id, (r.expiry_date IS NULL AND r.file_path IS NULL AND r.document_number IS NULL AND r.issue_date IS NULL) AS is_stub
+  -- doc201-marker: was     INTO v_rec
+  -- doc201-marker: was     FROM public.employee_document_records r
+  -- doc201-marker: was    WHERE r.employee_id = v_s.employee_id AND r.document_type_id = v_s.document_type_id AND r.pending_renewal_id = p_submission_id;
+  -- doc201-marker: was   IF FOUND THEN
+  -- doc201-marker: was     IF v_rec.is_stub THEN
+  -- doc201-marker: was       DELETE FROM public.employee_document_records WHERE id = v_rec.id;
+  -- doc201-marker: was     ELSE
+  -- doc201-marker: was       UPDATE public.employee_document_records SET pending_renewal_id = NULL WHERE id = v_rec.id;
+  -- doc201-marker: was     END IF;
+  -- doc201-marker: was   END IF;
+  -- doc201-marker: end
+
+  -- R9-1 / R8-2: carry to the record's CURRENT generation, flagged when the current expiry is not the one the paper stands for
+  v_carry := public.doc201_carry_on_close(p_submission_id, p_effective_expiry, p_current_expiry);
+  RETURN jsonb_build_object('status', 'ok', 'outcome', 'already_current', 'carry', v_carry);
+END;
+$;;
+
+COMMENT ON FUNCTION public.doc201_close_submission_already_current(uuid, uuid, date, date, bigint) IS
+  'The approval''s already_current branch as ONE transaction: marker lock K, employee FOR KEY SHARE, the record, then (#2619) the checks - a submission that is not pending is {status: already_decided}, a marker that is no longer this submission''s is {status: no_longer_holds}, a current expiry (the record''s; employees.license_expiry_date for security_license) that is not p_current_expiry is {status: changed}; the last two write and carry nothing. Then the claim (pending -> confirmed_by_import, decided_by = p_actor), the marker release (a bare five-column stub is deleted, any other record just loses its marker) and the carry of the submission''s hard-copy commitments to the record''s CURRENT generation, flagged version_check = mismatch when p_current_expiry differs from p_effective_expiry (the HR-corrected expiry, else the proposed one). With the optional p_expected_rev (the revision the approver loaded) a pending submission at any other revision answers {status: rev_changed} and nothing is written or carried; NULL = no fence. Returns {status ok|already_decided|rev_changed|no_longer_holds|changed|not_found|invalid, outcome, carry}. Service role only.';
+REVOKE ALL ON FUNCTION public.doc201_close_submission_already_current(uuid, uuid, date, date, bigint) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.doc201_close_submission_already_current(uuid, uuid, date, date, bigint) TO service_role;
+
+-- 5c. doc201_close_already_current_checked: the latest body (20270117100100) plus the optional expected_rev of p_check, handed to the closer above (marked
+-- blocks). Signature, SET lines, SECURITY INVOKER, COMMENT and the grants are carried.
+CREATE OR REPLACE FUNCTION public.doc201_close_already_current_checked(
+  p_submission_id uuid, p_actor uuid, p_attempt uuid, p_effective_expiry date, p_current_expiry date, p_check jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY INVOKER
+SET search_path = public, pg_temp
+SET lock_timeout = '10s'
+SET statement_timeout = '30s'
+AS $
+DECLARE
+  v_norm jsonb;
+  v_res  jsonb;
+  -- doc201-marker-leftovers: begin
+  v_expected bigint;
+  v_exp_num  numeric;
+  -- doc201-marker-leftovers: end
+BEGIN
+  IF p_submission_id IS NULL OR p_actor IS NULL OR p_attempt IS NULL THEN
+    RAISE EXCEPTION 'doc201_address_missing_argument' USING ERRCODE = '22023';
+  END IF;
+  v_norm := doc201_private.address_check_validate(p_check);
+  -- doc201-marker-leftovers: begin
+  -- Optional revision the approver loaded (p_check.expected_rev), the same contract as doc201_renewal_claim_approve_checked: absent = the unfenced
+  -- close of today; PRESENT must be a whole JSON number in the bigint range, otherwise fail closed (never fall through to an unfenced close).
+  IF jsonb_typeof(p_check) = 'object' AND p_check ? 'expected_rev' THEN
+    IF jsonb_typeof(p_check -> 'expected_rev') IS DISTINCT FROM 'number' THEN
+      RAISE EXCEPTION 'doc201_claim_bad_expected_rev' USING ERRCODE = '22023';
+    END IF;
+    v_exp_num := (p_check ->> 'expected_rev')::numeric;
+    IF v_exp_num <> trunc(v_exp_num) OR v_exp_num < 1 OR v_exp_num > 9223372036854775807 THEN
+      RAISE EXCEPTION 'doc201_claim_bad_expected_rev' USING ERRCODE = '22023';
+    END IF;
+    v_expected := v_exp_num::bigint;
+  END IF;
+  -- doc201-marker-leftovers: end
+  -- NOTHING is locked before the existing closer: its first lock is the marker advisory lock K, then the employee KEY SHARE, the record, the submission
+  -- doc201-marker-leftovers: begin
+  v_res := public.doc201_close_submission_already_current(p_submission_id, p_actor, p_effective_expiry, p_current_expiry, v_expected);
+  -- doc201-marker-leftovers: was   v_res := public.doc201_close_submission_already_current(p_submission_id, p_actor, p_effective_expiry, p_current_expiry);
+  -- doc201-marker-leftovers: end
+  IF v_res ->> 'status' = 'ok' THEN
+    -- a refusal raises and rolls the close back with it
+    PERFORM doc201_private.address_check_store(p_submission_id, p_actor, p_attempt, 'close', v_norm, true);
+    UPDATE public.doc201_renewal_address_approval a SET close_effective_expiry = p_effective_expiry, close_current_expiry = p_current_expiry
+     WHERE a.submission_id = p_submission_id;
+    RETURN v_res;
+  END IF;
+  IF v_res ->> 'status' = 'already_decided' THEN
+    IF EXISTS (SELECT 1
+                 FROM public.doc201_renewal_address_approval a
+                 JOIN public.doc201_renewal_submissions s ON s.id = a.submission_id
+                WHERE a.submission_id = p_submission_id AND a.attempt_id = p_attempt AND a.transition = 'close'
+                  AND a.checked_by = p_actor AND s.decided_by IS NOT DISTINCT FROM p_actor AND s.status = 'confirmed_by_import'
+                  -- the same date pair the winning close used (the closer answered already_decided without reading either)
+                  AND a.close_effective_expiry IS NOT DISTINCT FROM p_effective_expiry AND a.close_current_expiry IS NOT DISTINCT FROM p_current_expiry
+                  AND to_jsonb(a) @> (v_norm -> 'image')
+                  -- a "matches" image carries no address: the stored fingerprint tells the expected address A from B (see the claim)
+                  AND a.address_fingerprint IS NOT DISTINCT FROM
+                      encode(sha256(convert_to(jsonb_build_array(p_submission_id, p_attempt, v_norm -> 'expected' ->> 'street', v_norm -> 'expected' ->> 'barangay',
+                                                                 v_norm -> 'expected' ->> 'city', v_norm -> 'expected' ->> 'province')::text, 'UTF8')), 'hex')) THEN
+      RETURN jsonb_build_object('status', 'ok', 'replay', true, 'outcome', 'already_current');
+    END IF;
+  END IF;
+  RETURN v_res;
+END;
+$;;
+
+COMMENT ON FUNCTION public.doc201_close_already_current_checked(uuid, uuid, uuid, date, date, jsonb) IS
+  'doc201_close_submission_already_current (its body is carried; the optional expected_rev of p_check is handed to it, and a pending row at another revision answers {status: rev_changed} with nothing written) AND the approver''s check in ONE transaction. Returns the closer''s own result ({status ok | already_decided | no_longer_holds | changed | not_found | invalid, outcome, carry}); after ok a PUBLISHED check row and its one audit row are recorded; ok + replay + outcome when the closer answered already_decided and the owned row matches this attempt, actor, check (the expected address included, through the stored fingerprint) and the two expiry dates stored on the row (a changed date is already_decided). Raises doc201_address_changed / doc201_address_check_refused, rolling the close back. Takes NO lock before the closer; after it the store locks the employee row FOR SHARE (after the closer''s submission lock) before its address read. SECURITY INVOKER, service role only.';
+
+REVOKE ALL ON FUNCTION public.doc201_close_already_current_checked(uuid, uuid, uuid, date, date, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.doc201_close_already_current_checked(uuid, uuid, uuid, date, date, jsonb) TO service_role;
 
 -- 6. doc201_stamp_renewal_marker: the body of 20270121100300 plus ONE block (marked), the takeover of a provably stale foreign marker.
 -- Signature, SECURITY DEFINER, SET lines, COMMENT, REVOKE / GRANT carried (hard rules h28 / h33).

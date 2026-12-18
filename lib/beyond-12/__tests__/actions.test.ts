@@ -30,7 +30,7 @@ vi.mock('@/lib/admin-rbac/require', async (orig) => ({ ...(await orig<typeof imp
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: mocks.getAdminAccess }))
 vi.mock('@/lib/rate-limit/wrap', () => ({
   gate: mocks.gate,
-  rateLimitError: () => ({ message: 'Too many reports. Try again later.', retryAfter: 30 }),
+  rateLimitError: () => ({ error: 'rate_limit_exceeded', message: 'Too many reports. Try again later.', retryAfter: 30 }),
 }))
 vi.mock('@/lib/notifications/admin-notify', () => ({ notifyAdmins: mocks.notifyAdmins }))
 vi.mock('@/lib/audit-log', async (orig) => ({ ...(await orig<typeof import('@/lib/audit-log')>()), logAuditEvent: mocks.audit }))
@@ -202,7 +202,7 @@ describe('fileBeyond12', () => {
   it('a new filing over the rate limit returns the limit message and writes nothing', async () => {
     mocks.gate.mockResolvedValue({ allowed: false, retryAfter: 30 })
     // retryAfter rides along: the offline replay keeps a rate-limited report queued only when it is set (R1-B3)
-    expect(await fileBeyond12({}, form())).toEqual({ error: 'Too many reports. Try again later.', retryAfter: 30 })
+    expect(await fileBeyond12({}, form())).toEqual({ error: 'Too many reports. Try again later.', code: 'rate_limit_exceeded', retryAfter: 30 })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
@@ -493,7 +493,7 @@ describe('updateBeyond12', () => {
   it('a new edit over the rate limit returns the limit message with retryAfter (R1-B3)', async () => {
     mocks.existing.current = { id: REPORT, applied_op_ids: [], detachment_id: DET, report_type: 'beyond_12_hours', stage: 'initial' }
     mocks.gate.mockResolvedValue({ allowed: false, retryAfter: 30 })
-    expect(await updateBeyond12({}, editForm())).toEqual({ error: 'Too many reports. Try again later.', retryAfter: 30 })
+    expect(await updateBeyond12({}, editForm())).toEqual({ error: 'Too many reports. Try again later.', code: 'rate_limit_exceeded', retryAfter: 30 })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
@@ -704,7 +704,7 @@ describe('queued replay (beyond-12-supervisor handler)', () => {
 
   it('a rate-limited report stays queued: the limit carries retryAfter so the replay marks it transient (R1-B3)', async () => {
     mocks.gate.mockResolvedValue({ allowed: false, retryAfter: 30 })
-    expect(await handler(item(form()), {})).toMatchObject({ ok: false, transient: true, error: 'Too many reports. Try again later.' })
+    expect(await handler(item(form()), {})).toMatchObject({ ok: false, transient: true, error: 'Too many reports. Try again later.', rateLimited: true })
   })
 
   it('a retryable section-gate denial stays queued (R1-F1)', async () => {

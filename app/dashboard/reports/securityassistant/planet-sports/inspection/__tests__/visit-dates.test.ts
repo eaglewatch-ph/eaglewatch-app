@@ -41,7 +41,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 }))
 vi.mock('@/lib/rate-limit/wrap', () => ({
   gate: vi.fn(async () => (s.limited ? { allowed: false, retryAfter: 42 } : { allowed: true })),
-  rateLimitError: vi.fn((r: { retryAfter: number }) => ({ message: 'slow down', retryAfter: r.retryAfter })),
+  rateLimitError: vi.fn((r: { retryAfter: number }) => ({ error: 'rate_limit_exceeded', message: 'slow down', retryAfter: r.retryAfter })),
 }))
 // the REAL idempotency matchers (isDuplicateClientSubmission / isDuplicateVisit): the visit-index branch must key on the real error shape
 vi.mock('@/lib/ai-grammar/record-filing', () => ({
@@ -210,7 +210,7 @@ describe('submitSAInspectionSP (Planet Sports) — visit dates', () => {
   // Failure caught: a queued item turned into a permanent failure by a rate-limit refill wait.
   it('a refused rate limit carries retryAfter so the offline replay waits instead of failing', async () => {
     s.limited = true
-    expect(await submit(DATED)).toEqual({ error: 'slow down', retryAfter: 42 })
+    expect(await submit(DATED)).toEqual({ error: 'slow down', code: 'rate_limit_exceeded', retryAfter: 42 })
     expect(inserted).toHaveLength(0)
   })
 

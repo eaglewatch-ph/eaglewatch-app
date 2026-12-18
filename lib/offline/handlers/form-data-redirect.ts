@@ -13,7 +13,7 @@ import { injectPhotoUrls } from './inject-photos'
 
 /** Returns void/undefined on success (after calling redirect()); an object with
  *  `error` (and optionally `retryAfter` for a rate-limit) on a handled failure. */
-type CallAction = (fd: FormData) => Promise<{ error?: string; message?: string; retryAfter?: number } | void>
+type CallAction = (fd: FormData) => Promise<{ error?: string; code?: string; message?: string; retryAfter?: number } | void>
 
 export function makeFormDataRedirectHandler(call: CallAction): QueueHandler {
   return async (item: QueueItem, uploadedUrls: Record<string, string[]>): Promise<ReplayResult> => {

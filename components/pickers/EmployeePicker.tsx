@@ -156,8 +156,8 @@ export default function EmployeePicker({
 
   // #3013: a saved recent was picked under whatever filters applied THEN (an office employee picked before a supervisor-only roster filter existed,
   // a guard whose status changed since). Offer a chip only for a recent the picker's current searchOpts (employeeTypes, statusIn, detachmentId, the
-  // supervisor's detachment scope) still return, looked up by id through the same search. Until that answers (or when it fails / offline) no chip is
-  // offered. searchOpts is keyed by value: callers pass inline literals.
+  // supervisor's detachment scope) still return, looked up by id through the same search. Until that answers no chip is offered. Offline, or when the
+  // online lookup fails, the same check runs against the saved roster (#310), under the same filters. searchOpts is keyed by value: callers pass inline literals.
   const optsKey = JSON.stringify(searchOpts ?? {})
   // The chips carry the rows the server returned (current status / detachment), in recents order, not the localStorage copies: clicking one hands
   // those fresh rows to pick() / onChange. No lookup while a guard is selected or in free-text mode (no chip can show), and a mount-time lookup
@@ -167,12 +167,18 @@ export default function EmployeePicker({
   const chipsPossible = !selected && mode !== 'free'
   useEffect(() => {
     setVerifiedRecents([])
-    if (!recentKey || recents.length === 0 || !online || !chipsPossible) return
+    if (!recentKey || recents.length === 0 || !chipsPossible) return
     let cancelled = false
     const ids = recents.map((g) => g.id)
     whenStreamSettled()
-      .then(() => (cancelled ? null : lookupRecents(recentKey + '|' + optsKey + '|' + ids.join(','), () =>
-        searchEmployees('', { ...searchOpts, ids, limit: ids.length }))))
+      .then(() => {
+        if (cancelled) return null
+        const saved = () => searchEmployeesOffline('', { ...searchOpts, ids, limit: ids.length })
+        return online
+          ? lookupRecents(recentKey + '|' + optsKey + '|' + ids.join(','), () =>
+              searchEmployees('', { ...searchOpts, ids, limit: ids.length })).catch(saved)
+          : saved()
+      })
       .then((rows) => {
         if (cancelled || !rows) return
         const byId = new Map(rows.map((r) => [r.id, r]))

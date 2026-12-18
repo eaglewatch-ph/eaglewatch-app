@@ -687,7 +687,8 @@ export default function RenewalsQueueClient({
 
   function onApprove(row: RenewalQueueRow, corrected?: string, correctedNum?: string, address?: AddressDecisionInput, addressCheck?: ApproverCheckInput) {
     // Fail closed: a waiting row whose revision the page could not read is never approved without it (that would skip the changed-since-opened check).
-    if (row.rev == null) { setMessage(REVISION_UNREAD_TEXT); return }
+    const expectedRev = row.rev
+    if (expectedRev == null) { setMessage(REVISION_UNREAD_TEXT); return }
     // A number is only SENT when it actually differs from what was submitted:
     // omitting the field is the action's "don't touch it" signal, while
     // sending a blank string means "clear it".
@@ -701,7 +702,7 @@ export default function RenewalsQueueClient({
           ...(numberChanged ? { correctedNumber: correctedNum } : {}),
           ...(address ? { address } : {}),
           ...(addressCheck ? { addressCheck } : {}),
-          expectedRev: row.rev,
+          expectedRev,
         })
         // The server answered. approveRenewal revalidates on every ok path (approved and already-current), so that is the one repaint owner: an ok
         // needs no client refresh (which also covers a refresh an earlier rejection left owed). A returned error revalidates nothing, and the

@@ -21,7 +21,9 @@ vi.mock('@/lib/supabase/admin', () => ({
         Promise.resolve(
           table === 'email_delivery_events' && h.deliveryFails
             ? { data: null, error: { message: 'delivery table down' }, status: 500 }
-            : { data: [], error: null, status: 200 },
+            : table === 'email_delivery_events'
+              ? { data: [{ provider_message_id: 'msg-1', event_type: 'delivered', recipients: ['a@example.test'], occurred_at: '2026-12-01T01:05:00Z', bounce_type: null, bounce_sub_type: null, bounce_message: null }], error: null, status: 200 }
+              : { data: [], error: null, status: 200 },
         ).then(res, rej)
       return q
     },
@@ -45,9 +47,13 @@ describe('email log CSV export', () => {
     expect(body).not.toContain('delivery table down')
   })
 
-  it('still exports when the delivery lookup works', async () => {
+  // Catches: a 200 CSV whose Delivery column is blank although the lookup worked (successful results discarded).
+  it('still exports when the delivery lookup works, with the delivery status in the row', async () => {
     const res = await GET(req())
     expect(res.status).toBe(200)
     expect(res.headers.get('Content-Type')).toContain('text/csv')
+    const body = await res.text()
+    expect(body).toContain('msg-1')
+    expect(body).toContain('1 delivered')
   })
 })

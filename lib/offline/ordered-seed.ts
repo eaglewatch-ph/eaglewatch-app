@@ -91,6 +91,11 @@ export function readCursor(row: { value?: Partial<SeedCursor> } | undefined): Se
   return { nextSeq: int(v?.nextSeq, 1), appliedSeq: int(v?.appliedSeq, 0), revision: int(v?.revision, 0) }
 }
 
+/** The cursor that refuses every seq issued so far (late answers lose) while the next request still gets a seq above it. Shared by the deletes that revoke a record and by the sign-out clear. */
+export function revokedCursor(cursor: SeedCursor): SeedCursor {
+  return { nextSeq: cursor.nextSeq + 1, appliedSeq: cursor.nextSeq, revision: cursor.revision + 1 }
+}
+
 // One controller per resource in this tab: a new request aborts the previous fetch.
 const inFlight = new Map<string, AbortController>()
 
@@ -395,7 +400,7 @@ async function deleteRecord(resource: string): Promise<boolean> {
       store.delete(resource)
       store.put({
         key: seedCursorKey(resource),
-        value: { nextSeq: cursor.nextSeq + 1, appliedSeq: cursor.nextSeq, revision: cursor.revision + 1 },
+        value: revokedCursor(cursor),
       })
       finish(true)
     }

@@ -7,7 +7,6 @@
 import { describe, it, expect } from 'vitest'
 import { MILESTONE_YEARS } from '@/lib/experience/constants'
 import { MILESTONE_TIERS, tierAllowsCertificate } from './tiers'
-import { TIER_ON_FOR_TEST } from './awards/AwardsWorklistClient'
 
 describe('MILESTONE_TIERS', () => {
   it('covers every milestone year exactly once', () => {
@@ -45,22 +44,5 @@ describe('MILESTONE_TIERS certificate policy', () => {
     for (const t of MILESTONE_TIERS) expect(tierAllowsCertificate(t.years)).toBe(t.certificate)
     // A rung nobody has classified yet should print rather than silently withhold.
     expect(tierAllowsCertificate(40)).toBe(true)
-  })
-})
-
-describe('TIER_ON selected-chip colours', () => {
-  // The worklist writes these literally so Tailwind can see them (a composed
-  // `data-[state=on]:${badge}` string is never generated). This guards the
-  // drift that buys: every tier needs an entry, and it must encode that tier's
-  // own badge colours.
-  it('covers every tier and matches that tier badge', () => {
-    for (const t of MILESTONE_TIERS) {
-      const on = TIER_ON_FOR_TEST[t.years]
-      expect(on, `no TIER_ON entry for the ${t.years}-year rung`).toBeDefined()
-      for (const cls of t.badge.split(' ')) {
-        expect(on).toContain(`data-[state=on]:${cls}`)
-      }
-    }
-    expect(Object.keys(TIER_ON_FOR_TEST).length).toBe(MILESTONE_TIERS.length)
   })
 })

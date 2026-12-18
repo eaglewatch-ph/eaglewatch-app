@@ -5,17 +5,20 @@ import Link from 'next/link'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import {
-  AlertTriangle, Award, ClipboardCheck, Download, Undo2, UserCheck, UserMinus, Users,
+  Award, ClipboardCheck, Download, Undo2, UserCheck, UserMinus, Users, TriangleAlert,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
-import { Toggle } from '@/components/ui/toggle'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { EmptyState } from '@/components/ui/empty-state'
+import { Input } from '@/components/ui/input'
+import { Panel } from '@/components/ui/panel'
+import { StatusChip } from '@/components/ui/status-chip'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
+import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
+import RowMenu, { type RowMenuItem } from '@/components/admin/list/RowMenu'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { formatDatePHT } from '@/lib/datetime/pht'
 import { monthTick } from '@/lib/experience/trend-clip'
 import { AWARDS_MAX_BATCH, exitReasonLabel, milestoneAwardKey } from '@/lib/experience/constants'
 import { daysLateMilestone, isOverdueMilestone } from '@/lib/experience/selectors'
@@ -23,7 +26,6 @@ import type { MilestoneAwardRow } from '@/lib/experience/types'
 import { markAwarded, markPrepared, markSkipped, revertMilestoneAward, revertMilestoneAwards, type MilestoneKey } from './actions'
 import { MILESTONE_TIERS, tierAllowsCertificate } from '../tiers'
 import { AwardStamp } from '@/components/experience/AwardStamp'
-import { AwardCertificateLink } from '@/components/experience/AwardCertificateLink'
 import { TAP_MD, TAP_ICON_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { SIGNED_OUT_NOTE, isSignedOutRejection } from '@/lib/auth/signed-out'
@@ -31,8 +33,10 @@ import { SIGNED_OUT_NOTE, isSignedOutRejection } from '@/lib/auth/signed-out'
 const PER_PAGE = 25
 const MAX_NOTE_LEN = 500
 const profileHref = (id: string) => `/dashboard/admin/human-resources/employees/${id}`
+// The same PDF route AwardCertificateLink opens (that component keeps its indigo pill for the profile card).
+const certificateHref = (awardId: string) =>
+  `/dashboard/admin/human-resources/experience/awards/certificate?award=${encodeURIComponent(awardId)}`
 
-const tierBadge = (years: number) => MILESTONE_TIERS.find(t => t.years === years)?.badge ?? 'bg-gray-100 text-gray-700'
 const tierLabel = (years: number) => MILESTONE_TIERS.find(t => t.years === years)?.label ?? `${years}-year`
 
 function rowKey(r: { id: string; milestoneYears: number; anniversaryDate: string }): string {
@@ -102,59 +106,17 @@ type TierFilter = 'all' | number
  *  currently-employed guards along with them. */
 type RosterFilter = 'all' | 'exited' | 'active'
 
-/** One shared chip shape for every facet control (tier / roster / chase) so the
- *  filter row reads as one system. h-8 (not h-7) keeps the hit area comfortable
- *  without breaking the row's rhythm; the toggle variants supply the focus ring
- *  and disabled treatment. */
-const CHIP = cn(
-  'h-8 rounded-full border-transparent bg-gray-100 px-2.5 text-xs font-semibold text-gray-500 ' +
-  'hover:bg-gray-200 hover:text-gray-700 data-[state=on]:border-transparent',
-  TAP_MD,
-)
-
-/** Selected-state colour per tier, mirroring that tier's badge in the table so
- *  the chip and the row badge read as the same object.
- *
- *  Written out LITERALLY rather than derived from MILESTONE_TIERS[].badge:
- *  Tailwind resolves classes by scanning source text, so a composed string like
- *  `data-[state=on]:${t.badge}` never appears in the source and the utilities
- *  are simply never generated — the chips would silently render unstyled. The
- *  drift risk that buys is covered by a test asserting this map matches
- *  MILESTONE_TIERS exactly. */
-const TIER_ON: Record<number, string> = {
-  30: 'data-[state=on]:bg-indigo-100 data-[state=on]:text-indigo-800',
-  25: 'data-[state=on]:bg-violet-100 data-[state=on]:text-violet-800',
-  20: 'data-[state=on]:bg-rose-100 data-[state=on]:text-rose-800',
-  15: 'data-[state=on]:bg-orange-100 data-[state=on]:text-orange-800',
-  10: 'data-[state=on]:bg-amber-100 data-[state=on]:text-amber-800',
-  5: 'data-[state=on]:bg-emerald-100 data-[state=on]:text-emerald-700',
-  1: 'data-[state=on]:bg-sky-100 data-[state=on]:text-sky-700',
-}
-export const TIER_ON_FOR_TEST = TIER_ON
-
-const ROSTER_META: { key: RosterFilter; label: string; onClass: string; title: string; icon: ReactNode }[] = [
-  {
-    key: 'all', label: 'All', title: 'Every milestone, on-roster or not',
-    onClass: 'data-[state=on]:bg-gray-900 data-[state=on]:text-white',
-    icon: <Users className="size-3" aria-hidden />,
-  },
-  {
-    key: 'active', label: 'On roster', title: 'Only guards still on the roster',
-    onClass: 'data-[state=on]:bg-emerald-600 data-[state=on]:text-white',
-    icon: <UserCheck className="size-3" aria-hidden />,
-  },
-  {
-    key: 'exited', label: 'Exited', title: 'Only guards who had already left when the milestone landed',
-    onClass: 'data-[state=on]:bg-gray-600 data-[state=on]:text-white',
-    icon: <UserMinus className="size-3" aria-hidden />,
-  },
+const ROSTER_META: { key: RosterFilter; label: string; title: string; icon: ReactNode }[] = [
+  { key: 'all', label: 'All', title: 'Every milestone, on-roster or not', icon: <Users className="size-3" aria-hidden="true" /> },
+  { key: 'active', label: 'On roster', title: 'Only guards still on the roster', icon: <UserCheck className="size-3" aria-hidden="true" /> },
+  { key: 'exited', label: 'Exited', title: 'Only guards who had already left when the milestone landed', icon: <UserMinus className="size-3" aria-hidden="true" /> },
 ]
 
-const TAB_META: { key: Tab; label: string; activeClass: string }[] = [
-  { key: 'pending', label: 'Pending', activeClass: 'bg-gray-900 text-white' },
-  { key: 'prepared', label: 'Prepared', activeClass: 'bg-amber-600 text-white' },
-  { key: 'awarded', label: 'Awarded', activeClass: 'bg-emerald-600 text-white' },
-  { key: 'skipped', label: 'Skipped', activeClass: 'bg-gray-500 text-white' },
+const TAB_META: { key: Tab; label: string }[] = [
+  { key: 'pending', label: 'Pending' },
+  { key: 'prepared', label: 'Prepared' },
+  { key: 'awarded', label: 'Awarded' },
+  { key: 'skipped', label: 'Skipped' },
 ]
 
 const EMPTY_MESSAGE: Record<Tab, string> = {
@@ -164,103 +126,30 @@ const EMPTY_MESSAGE: Record<Tab, string> = {
   skipped: 'Nothing skipped for this filter.',
 }
 
-function RowActions({
-  tab, disabled, onPrepare, onSkip, onAward, onRevert,
+/** A filter / tab control: navy when chosen, outline otherwise (one look for every facet and the status tabs). */
+function ToggleButton({
+  on, onClick, children, ...rest
 }: {
-  tab: Tab
-  disabled: boolean
-  onPrepare: () => void
-  onSkip: () => void
-  onAward: () => void
-  onRevert: () => void
+  on: boolean
+  onClick: () => void
+  children: ReactNode
+  title?: string
+  'aria-label'?: string
 }) {
-  if (tab === 'pending') {
-    return (
-      <div className="flex gap-1.5">
-        <button type="button" disabled={disabled} onClick={onPrepare}
-          className={cn('rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50', TAP_MD)}>
-          Prepare
-        </button>
-        <button type="button" disabled={disabled} onClick={onSkip}
-          className={cn('rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50', TAP_MD)}>
-          Skip
-        </button>
-      </div>
-    )
-  }
-  if (tab === 'prepared') {
-    return (
-      <div className="flex gap-1.5">
-        <button type="button" disabled={disabled} onClick={onAward}
-          className={cn('rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50', TAP_MD)}>
-          Award
-        </button>
-        <button type="button" disabled={disabled} onClick={onSkip}
-          className={cn('rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50', TAP_MD)}>
-          Skip
-        </button>
-        <button type="button" disabled={disabled} onClick={onRevert}
-          className={cn('rounded-md border px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50', TAP_MD)}>
-          Revert
-        </button>
-      </div>
-    )
-  }
-  // awarded or skipped — the only reachable transition from here is one step back.
   return (
-    <button type="button" disabled={disabled} onClick={onRevert}
-      className={cn('rounded-md border px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50', TAP_MD)}>
-      Revert
-    </button>
+    <Button type="button" size="sm" variant={on ? 'default' : 'outline'} aria-pressed={on} onClick={onClick} className={TAP_MD} {...rest}>
+      {children}
+    </Button>
   )
 }
 
-/** Bulk Revert is the one bulk action that UNDOES issued work — on the Awarded
- *  tab it withdraws certificates HR may already have printed. It gets the
- *  destructive treatment plus a confirm step (the repo's precedent for bulk
- *  destructive actions — see components/admin/queue-page/BulkActionBar), rather
- *  than firing on a single click like the forward transitions do. */
-function BulkRevertButton({
-  count, tab, disabled, onConfirm,
-}: {
-  count: number
-  tab: Tab
-  disabled: boolean
-  onConfirm: () => void
-}) {
-  const target = tab === 'awarded' ? 'awarded' : tab === 'skipped' ? 'skipped' : 'prepared'
-  const outcome =
-    tab === 'awarded'
-      ? 'They go back to Prepared — the award stamp and any printed certificate are withdrawn.'
-      : tab === 'skipped'
-        ? 'They go back to Prepared, or to Pending if they were skipped without being prepared first.'
-        : 'They go back to Pending and their preparation stamp is removed.'
-  return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
-        <Button type="button" size="sm" variant="destructive" disabled={disabled} className={TAP_MD}>
-          <Undo2 aria-hidden /> Revert ({count})
-        </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent size="sm">
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Revert {count} {target} milestone{count === 1 ? '' : 's'}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {outcome} Each one steps back exactly one state — nothing is deleted beyond
-            the stamp being undone, and you can re-apply the action afterwards.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel className={TAP_MD}>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm} className={TAP_MD}>
-            Revert {count}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
+/** What a revert undoes, per tab: shown in the confirm box. On the Awarded tab it withdraws certificates HR may already have printed. */
+function revertOutcome(tab: Tab): string {
+  return tab === 'awarded'
+    ? 'They go back to Prepared — the award stamp and any printed certificate are withdrawn.'
+    : tab === 'skipped'
+      ? 'They go back to Prepared, or to Pending if they were skipped without being prepared first.'
+      : 'They go back to Pending and their preparation stamp is removed.'
 }
 
 function toKeys(targets: MilestoneAwardRow[]): MilestoneKey[] {
@@ -279,9 +168,10 @@ export function AwardsWorklistClient({
   rows: MilestoneAwardRow[]
 }) {
   const safeRefresh = useSafeRefresh()
+  const defaultMonth = today.slice(0, 7)
   const [tab, setTab] = useState<Tab>('pending')
   const [tier, setTier] = useState<TierFilter>('all')
-  const [month, setMonth] = useState<string>(today.slice(0, 7))
+  const [month, setMonth] = useState<string>(defaultMonth)
   const [search, setSearch] = useState('')
   const [overdueOnly, setOverdueOnly] = useState(false)
   const [roster, setRoster] = useState<RosterFilter>('all')
@@ -292,6 +182,8 @@ export function AwardsWorklistClient({
   const [doneKeys, setDoneKeys] = useState<Set<string>>(new Set())
   const [note, setNote] = useState('')
   const [actionError, setActionError] = useState<string | null>(null)
+  // The rows a revert confirm is open for: one row (its menu) or the whole selection (the bulk bar). Nothing is withdrawn until it is confirmed.
+  const [revertTarget, setRevertTarget] = useState<{ rows: MilestoneAwardRow[]; bulk: boolean } | null>(null)
   const [isPending, startTransition] = useTransition()
 
   const monthsNewestFirst = useMemo(() => [...months].reverse(), [months])
@@ -300,9 +192,6 @@ export function AwardsWorklistClient({
   // awarded/skipped so a bulk action can be undone in bulk — an 800-row sweep
   // that could only be reversed one click at a time is not really reversible.
   const isSelectableTab = true
-  // Reverting is defined for any row that HAS a DB award row (i.e. anything
-  // already actioned); a pending row has nothing to step back to.
-  const canBulkRevert = tab !== 'pending'
 
   // Facet filters (tier + month + search) — shared by all four status tabs so tab
   // counts reflect "how many for THIS filter", not the whole set.
@@ -513,6 +402,14 @@ export function AwardsWorklistClient({
     }), clearSelection)
   }
 
+  function confirmRevert() {
+    const target = revertTarget
+    setRevertTarget(null)
+    if (!target) return
+    if (target.bulk) handleBulkRevert(target.rows)
+    else if (target.rows[0]?.awardId) handleRevert(target.rows[0].awardId)
+  }
+
   const exportHref = useMemo(() => {
     const sp = new URLSearchParams()
     sp.set('type', 'awards')
@@ -525,127 +422,296 @@ export function AwardsWorklistClient({
     return `/dashboard/admin/human-resources/experience/export?${sp.toString()}`
   }, [tab, month, tier, search, searchNorm, overdueOnly, roster])
 
+  const filtersSet = tier !== 'all' || month !== defaultMonth || searchNorm !== '' || overdueOnly || roster !== 'all'
+  function clearFilters() {
+    setTier('all')
+    setMonth(defaultMonth)
+    setSearch('')
+    setOverdueOnly(false)
+    setRoster('all')
+  }
+
+  const whoIs = (r: MilestoneAwardRow) => `${r.name} — ${tierLabel(r.milestoneYears)} milestone on ${r.anniversaryDate}`
+
+  // ---- table pieces ----
+
+  const rowCheckbox = (r: MilestoneAwardRow) => {
+    const done = doneKeys.has(rowKey(r))
+    return (
+      <label className={cn(TAP_ICON_MD, 'flex items-center justify-center')}>
+        {/* tap-ok: native checkbox — the wrapping <label> above is the 44px square and forwards the tap */}
+        <input type="checkbox" checked={selected.has(rowKey(r))} onChange={() => toggleRow(r)} disabled={done}
+          title={done ? 'Already done' : undefined}
+          aria-label={`Select ${whoIs(r)}`}
+          className="size-4 rounded border-input" />
+      </label>
+    )
+  }
+
+  const selectAllBox = (
+    <label className={cn(TAP_ICON_MD, 'flex items-center justify-center')}>
+      {/* tap-ok: native checkbox — the wrapping <label> above is the 44px square and forwards the tap */}
+      <input type="checkbox"
+        aria-label={`Select all ${selectableRows.length} ${tab} awards in this filter`}
+        title={`Select all ${selectableRows.length} ${tab} awards in this filter`}
+        disabled={selectableRows.length === 0}
+        checked={allFilteredSelected}
+        ref={el => { if (el) el.indeterminate = someFilteredSelected }}
+        onChange={toggleSelectAll}
+        className="size-4 rounded border-input" />
+    </label>
+  )
+
+  const nameLink = (r: MilestoneAwardRow) => (
+    <Link href={profileHref(r.id)} className={cn(TAP_MD, 'inline-flex min-w-0 items-center break-words font-medium text-link hover:underline md:inline')}>
+      {r.name}
+    </Link>
+  )
+
+  const exitedChip = (r: MilestoneAwardRow) => r.exited && (
+    <span title={`Exited ${formatDatePHT(r.exited.date)} — ${exitReasonLabel(r.exited.reason)}`}>
+      <StatusChip tone="neutral">Exited <PhtDate ymd={r.exited.date} /></StatusChip>
+    </span>
+  )
+
+  const overdueChip = (r: MilestoneAwardRow) => {
+    if (tab !== 'pending' || !isOverdueMilestone(r, today)) return null
+    const days = daysLateMilestone(r.anniversaryDate, today)
+    return <StatusChip tone="danger">{`Overdue ${days} ${days === 1 ? 'day' : 'days'}`}</StatusChip>
+  }
+
+  /** The row's one main action. Pending: Prepare. Prepared: Mark awarded. Awarded: the certificate (tiers that print one). Skipped: none. */
+  function mainAction(r: MilestoneAwardRow): ReactNode {
+    const done = doneKeys.has(rowKey(r))
+    const disabled = isPending || done
+    if (tab === 'pending') {
+      return (
+        <Button type="button" variant="outline" disabled={disabled} onClick={() => handlePrepare([r], false)}
+          aria-label={`Prepare ${r.name}`} className={TAP_MD}>
+          Prepare
+        </Button>
+      )
+    }
+    if (tab === 'prepared') {
+      return (
+        <Button type="button" variant="outline" disabled={disabled} onClick={() => handleAward([r], false)}
+          aria-label={`Mark awarded ${r.name}`} className={TAP_MD}>
+          Mark awarded
+        </Button>
+      )
+    }
+    if (tab === 'awarded' && r.awardId && tierAllowsCertificate(r.milestoneYears)) {
+      return (
+        <Button asChild variant="outline" className={TAP_MD}>
+          <a href={certificateHref(r.awardId)} target="_blank" rel="noopener noreferrer"
+            aria-label={`Print milestone certificate for ${r.name} — opens a PDF in a new tab`}>
+            <Award aria-hidden="true" /> Print certificate
+          </a>
+        </Button>
+      )
+    }
+    return null
+  }
+
+  function rowMenu(r: MilestoneAwardRow): ReactNode {
+    const done = doneKeys.has(rowKey(r))
+    const items: RowMenuItem[] = []
+    if (tab === 'pending' || tab === 'prepared') items.push({ key: 'skip', label: 'Skip', onSelect: () => handleSkip([r], false) })
+    // Reverting is defined for any row that HAS a DB award row (anything already actioned); a pending row has nothing to step back to.
+    if (tab !== 'pending' && r.awardId) items.push({ key: 'revert', label: 'Revert', onSelect: () => setRevertTarget({ rows: [r], bulk: false }) })
+    return <RowMenu who={r.name} items={items} disabled={isPending || done} />
+  }
+
+  const stampCol = (id: 'prepared' | 'awarded' | 'skipped', label: string): RTColumn<MilestoneAwardRow> => ({
+    id, label, render: r => <AwardStamp t={r[id]} />,
+  })
+
+  const columns: RTColumn<MilestoneAwardRow>[] = [
+    ...(isSelectableTab ? [{
+      id: 'select',
+      label: selectAllBox,
+      cardLabel: '',
+      thClassName: 'w-10',
+      render: (r: MilestoneAwardRow) => rowCheckbox(r),
+    } satisfies RTColumn<MilestoneAwardRow>] : []),
+    {
+      id: 'name',
+      label: 'Name',
+      card: 'name',
+      thClassName: 'min-w-44',
+      render: r => (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          {nameLink(r)}
+          {exitedChip(r)}
+        </span>
+      ),
+      // The tick sits inside the card's name, so the phone card keeps its select control.
+      cardRender: r => (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          {isSelectableTab && rowCheckbox(r)}
+          {nameLink(r)}
+          {exitedChip(r)}
+        </span>
+      ),
+    },
+    { id: 'code', label: 'Code', card: 'code', render: r => r.code ?? '—', cardRender: r => r.code },
+    { id: 'detachment', label: 'Detachment', render: r => <span className="break-words">{r.detachment}</span> },
+    {
+      id: 'milestone',
+      label: 'Milestone',
+      card: 'chip',
+      render: r => <StatusChip tone="neutral">{tierLabel(r.milestoneYears)}</StatusChip>,
+    },
+    {
+      id: 'anniversary',
+      label: 'Anniversary date',
+      card: 'fact',
+      render: r => (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <PhtDate ymd={r.anniversaryDate} className="tabular-nums" />
+          {overdueChip(r)}
+        </span>
+      ),
+      cardRender: r => <>Anniversary <PhtDate ymd={r.anniversaryDate} /></>,
+    },
+    // The overdue chip on the phone card's face (the table shows it beside the date).
+    { id: 'overdue', label: 'Overdue', card: 'chip', tableHidden: true, render: r => overdueChip(r) },
+    ...(tab === 'prepared' ? [stampCol('prepared', 'Prepared')] : []),
+    ...(tab === 'awarded' ? [stampCol('prepared', 'Prepared'), stampCol('awarded', 'Awarded')] : []),
+    ...(tab === 'skipped' ? [stampCol('skipped', 'Skipped')] : []),
+    {
+      id: 'actions',
+      label: 'Action',
+      align: 'right',
+      card: 'mainAction',
+      pinEnd: '17rem',
+      thClassName: 'px-2',
+      tdClassName: 'px-2',
+      render: r => (
+        <div className="flex items-center justify-end gap-2" title={doneKeys.has(rowKey(r)) ? 'Already done' : undefined}>
+          {mainAction(r)}
+          {rowMenu(r)}
+        </div>
+      ),
+      cardRender: r => mainAction(r),
+    },
+    { id: 'menu', label: 'Action menu', card: 'menu', tableHidden: true, render: r => rowMenu(r) },
+  ]
+
+  const emptyState = filtersSet ? (
+    <EmptyState kind="no-match" message="No milestones match these filters." onClearFilters={clearFilters} />
+  ) : (
+    <EmptyState kind="nothing-yet" message={EMPTY_MESSAGE[tab]} />
+  )
+
+  // ---- bulk bar ----
+
+  const bulkCount = selected.size
+  const bulkMenuItems: RowMenuItem[] = [
+    ...(tab === 'pending' || tab === 'prepared'
+      ? [{ key: 'skip', label: `Skip (${bulkCount})`, onSelect: () => handleSkip(selectedRows, true) }]
+      : []),
+    ...(tab === 'prepared'
+      ? [{ key: 'revert', label: `Revert (${bulkCount})`, onSelect: () => setRevertTarget({ rows: selectedRows, bulk: true }) }]
+      : []),
+  ]
+
+  const revertRows = revertTarget?.rows.length ?? 0
+  const revertWord = tab === 'awarded' ? 'awarded' : tab === 'skipped' ? 'skipped' : 'prepared'
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="Award status" className="flex rounded-md border overflow-hidden">
-          {TAB_META.map((t, i) => (
-            <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setTab(t.key)}
-              className={cn(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium',
-                i > 0 && 'border-l',
-                tab === t.key ? t.activeClass : 'bg-white text-gray-700 hover:bg-gray-50',
-                TAP_MD,
-              )}>
+        <div role="group" aria-label="Award status" className="flex flex-wrap gap-2">
+          {TAB_META.map(t => (
+            <ToggleButton key={t.key} on={tab === t.key} onClick={() => setTab(t.key)}>
               <span>{t.label} ({counts[t.key]})</span>
               {t.key === 'pending' && overduePendingCount > 0 && (
-                <span
-                  title={`${overduePendingCount} pending milestone${overduePendingCount === 1 ? '' : 's'} past their anniversary date`}
-                  className={cn(
-                    'inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-bold',
-                    tab === t.key ? 'bg-white/25 text-white' : 'bg-red-100 text-red-700',
-                  )}>
-                  {overduePendingCount} overdue
+                <span title={`${overduePendingCount} pending milestone${overduePendingCount === 1 ? '' : 's'} past their anniversary date`}>
+                  <StatusChip tone="danger">{overduePendingCount} overdue</StatusChip>
                 </span>
               )}
-            </button>
+            </ToggleButton>
           ))}
         </div>
 
-        <a href={exportHref} download
-          className={cn('inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50', TAP_MD)}>
-          <Download className="size-3.5" aria-hidden /> Export
+        <a href={exportHref} download className={cn(buttonVariants({ variant: 'outline' }), TAP_MD)}>
+          <Download aria-hidden="true" /> Export
         </a>
       </div>
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-white p-3">
-        <div className="space-y-1">
-          <span id="awards-tier-label" className="text-xs font-medium text-gray-500">Tier</span>
-          {/* ToggleGroup (not hand-rolled aria-pressed buttons) so the chips are
-              one roving-tabindex group: Tab reaches the set once, arrow keys move
-              within it, and focus rings come from the shared toggle variants
-              rather than being absent. The per-tier colours are kept on the
-              selected state — they mirror the badge in the table row, so a
-              neutral shadcn accent would throw that mapping away. */}
-          <ToggleGroup
-            type="single" value={String(tier)} onValueChange={v => { if (v) setTier(v === 'all' ? 'all' : Number(v)) }}
-            aria-labelledby="awards-tier-label" variant="outline" size="sm"
-            className="flex flex-wrap gap-1.5">
-            <ToggleGroupItem value="all" aria-label="All tiers"
-              className={cn(CHIP, 'data-[state=on]:bg-gray-900 data-[state=on]:text-white')}>
-              All
-            </ToggleGroupItem>
-            {MILESTONE_TIERS.map(t => (
-              <ToggleGroupItem key={t.years} value={String(t.years)} aria-label={`${t.label} milestones`}
-                className={cn(CHIP, TIER_ON[t.years] ?? '')}>
-                {t.label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
+      <Panel>
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="space-y-1">
+            <span id="awards-tier-label" className="text-xs font-medium text-muted-foreground">Tier</span>
+            <div role="group" aria-labelledby="awards-tier-label" className="flex flex-wrap gap-2">
+              <ToggleButton on={tier === 'all'} onClick={() => setTier('all')} aria-label="All tiers">All</ToggleButton>
+              {MILESTONE_TIERS.map(t => (
+                <ToggleButton key={t.years} on={tier === t.years} onClick={() => setTier(t.years)} aria-label={`${t.label} milestones`}>
+                  {t.label}
+                </ToggleButton>
+              ))}
+            </div>
+          </div>
 
-        <div className="space-y-1">
-          <label htmlFor="awards-month" className="text-xs font-medium text-gray-500">Month</label>
-          <select id="awards-month" value={month} onChange={e => setMonth(e.target.value)}
-            className={cn('rounded-md border px-2 py-1.5 text-base md:text-sm', TAP_SELECT_MD)}>
-            <option value="all">All months</option>
-            {monthsNewestFirst.map(m => (
-              <option key={m} value={m}>{monthTick(m)}</option>
-            ))}
-          </select>
-        </div>
+          <div className="space-y-1">
+            <label htmlFor="awards-month" className="text-xs font-medium text-muted-foreground">Month</label>
+            <select id="awards-month" value={month} onChange={e => setMonth(e.target.value)}
+              className={cn('block rounded-md border border-input bg-background px-2 text-base md:text-sm', TAP_SELECT_MD)}>
+              <option value="all">All months</option>
+              {monthsNewestFirst.map(m => (
+                <option key={m} value={m}>{monthTick(m)}</option>
+              ))}
+            </select>
+          </div>
 
-        <div className="min-w-[200px] flex-1 space-y-1">
-          <label htmlFor="awards-search" className="text-xs font-medium text-gray-500">Search</label>
-          <input id="awards-search" type="text" value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="Name, code, or detachment"
-            className={cn('w-full rounded-md border px-2 py-1.5 text-base md:text-sm', TAP_MD)} />
-        </div>
+          <div className="min-w-[200px] flex-1 space-y-1">
+            <label htmlFor="awards-search" className="text-xs font-medium text-muted-foreground">Search</label>
+            <Input id="awards-search" type="text" value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="Name, code, or detachment" className={TAP_MD} />
+          </div>
 
-        <div className="space-y-1">
-          <span id="awards-roster-label" className="text-xs font-medium text-gray-500">Roster</span>
-          <ToggleGroup
-            type="single" value={roster} onValueChange={v => { if (v) setRoster(v as RosterFilter) }}
-            aria-labelledby="awards-roster-label" variant="outline" size="sm"
-            className="flex flex-wrap gap-1.5">
-            {ROSTER_META.map(r => (
-              <ToggleGroupItem key={r.key} value={r.key} title={r.title} aria-label={r.title}
-                className={cn(CHIP, r.onClass)}>
-                {r.icon}
-                {r.label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
+          <div className="space-y-1">
+            <span id="awards-roster-label" className="text-xs font-medium text-muted-foreground">Roster</span>
+            <div role="group" aria-labelledby="awards-roster-label" className="flex flex-wrap gap-2">
+              {ROSTER_META.map(r => (
+                <ToggleButton key={r.key} on={roster === r.key} onClick={() => setRoster(r.key)} title={r.title} aria-label={r.title}>
+                  {r.icon}
+                  {r.label}
+                </ToggleButton>
+              ))}
+            </div>
+          </div>
 
-        <div className="space-y-1">
-          <span className="text-xs font-medium text-gray-500">Chase</span>
-          <div>
-            <Toggle
-              pressed={overdueOnly} variant="outline" size="sm"
-              onPressedChange={next => {
-                // "Overdue" is only defined for PENDING rows, so switching it on
-                // from any other tab would silently empty the list. Carry the
-                // user to Pending instead of leaving them on a dead end.
-                if (next && tab !== 'pending') setTab('pending')
-                setOverdueOnly(next)
-              }}
-              title="Show only pending milestones whose anniversary has already passed"
-              aria-label="Show only pending milestones whose anniversary has already passed"
-              className={cn(CHIP, 'data-[state=on]:bg-red-600 data-[state=on]:text-white')}>
-              <AlertTriangle className="size-3" aria-hidden />
-              Overdue only
-            </Toggle>
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-muted-foreground">Chase</span>
+            <div>
+              <ToggleButton
+                on={overdueOnly}
+                onClick={() => {
+                  const next = !overdueOnly
+                  // "Overdue" is only defined for PENDING rows, so switching it on
+                  // from any other tab would silently empty the list. Carry the
+                  // user to Pending instead of leaving them on a dead end.
+                  if (next && tab !== 'pending') setTab('pending')
+                  setOverdueOnly(next)
+                }}
+                title="Show only pending milestones whose anniversary has already passed"
+                aria-label="Show only pending milestones whose anniversary has already passed">
+                <TriangleAlert aria-hidden="true" />
+                Overdue only
+              </ToggleButton>
+            </div>
           </div>
         </div>
-      </div>
+      </Panel>
 
-      <div className="rounded-lg border bg-white p-4">
+      <div className="space-y-3">
         {isSelectableTab && selected.size > 0 && (
-          <div className="mb-3 flex flex-wrap items-center gap-2.5 rounded-xl border border-gray-300 bg-white/95 px-4 py-2.5 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-4 py-2.5">
             {/* Live region so the running selection count is announced as rows
                 are ticked — matches the shared BulkActionBar's treatment. */}
-            <span className="text-sm font-semibold text-gray-900" role="status" aria-live="polite" aria-atomic="true">
+            <span className="text-sm font-semibold text-foreground" role="status" aria-live="polite" aria-atomic="true">
               {selected.size} selected
             </span>
             {/* A note only accompanies a FORWARD transition; revert clears the
@@ -654,170 +720,70 @@ export function AwardsWorklistClient({
             {tab !== 'awarded' && tab !== 'skipped' && (
               <>
                 <label htmlFor="awards-batch-note" className="sr-only">Optional note for this batch</label>
-                <input id="awards-batch-note" type="text" value={note}
+                <Input id="awards-batch-note" type="text" value={note}
                   onChange={e => setNote(e.target.value.slice(0, MAX_NOTE_LEN))}
                   placeholder="Optional note for this batch" maxLength={MAX_NOTE_LEN}
-                  className={cn('min-w-[180px] flex-1 rounded-md border px-2 py-1.5 text-base md:text-sm', TAP_MD)} />
+                  className={cn('min-w-[180px] flex-1', TAP_MD)} />
               </>
             )}
             {tab === 'pending' && (
-              <Button type="button" size="sm" variant="success" disabled={isPending}
-                onClick={() => handlePrepare(selectedRows, true)} className={TAP_MD}>
-                <ClipboardCheck aria-hidden /> Mark prepared ({selected.size})
+              <Button type="button" size="sm" disabled={isPending} onClick={() => handlePrepare(selectedRows, true)} className={TAP_MD}>
+                <ClipboardCheck aria-hidden="true" /> Mark prepared ({selected.size})
               </Button>
             )}
             {tab === 'prepared' && (
-              <Button type="button" size="sm" disabled={isPending}
-                onClick={() => handleAward(selectedRows, true)}
-                className={cn('bg-amber-600 text-white hover:bg-amber-700 focus-visible:ring-amber-600/30', TAP_MD)}>
-                <Award aria-hidden /> Mark awarded ({selected.size})
+              <Button type="button" size="sm" disabled={isPending} onClick={() => handleAward(selectedRows, true)} className={TAP_MD}>
+                <Award aria-hidden="true" /> Mark awarded ({selected.size})
               </Button>
             )}
-            {tab !== 'awarded' && tab !== 'skipped' && (
+            {(tab === 'awarded' || tab === 'skipped') && (
               <Button type="button" size="sm" variant="outline" disabled={isPending}
-                onClick={() => handleSkip(selectedRows, true)} className={TAP_MD}>
-                Skip ({selected.size})
+                onClick={() => setRevertTarget({ rows: selectedRows, bulk: true })} className={TAP_MD}>
+                <Undo2 aria-hidden="true" /> Revert ({selected.size})
               </Button>
             )}
-            {canBulkRevert && (
-              <BulkRevertButton count={selected.size} tab={tab} disabled={isPending}
-                onConfirm={() => handleBulkRevert(selectedRows)} />
-            )}
+            <RowMenu who={`${selected.size} selected`} items={bulkMenuItems} disabled={isPending} />
             <Button type="button" size="sm" variant="ghost" disabled={isPending} onClick={clearSelection} className={TAP_MD}>
               Clear
             </Button>
           </div>
         )}
 
-        {/* role="alert" so a failed bulk action is announced, not just painted. */}
+        {/* role="alert" (the Alert's own) so a failed action is announced, not just painted. */}
         {actionError && (
-          <p role="alert" className="mb-2 flex items-center gap-1.5 text-sm text-red-600">
-            <AlertTriangle className="size-4 shrink-0" aria-hidden />
-            {actionError}
-          </p>
+          <Alert variant="destructive">
+            <TriangleAlert aria-hidden="true" />
+            <AlertDescription className="break-words text-danger-fg">{actionError}</AlertDescription>
+          </Alert>
         )}
 
-        {pageRows.length === 0 ? (
-          <p className="py-8 text-center text-sm text-gray-400">{EMPTY_MESSAGE[tab]}</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full whitespace-nowrap text-sm">
-              <thead>
-                <tr className="border-b text-left text-xs font-medium text-gray-500">
-                  {isSelectableTab && (
-                    <th className="w-8 py-2 pr-2">
-                      <label className={cn(TAP_ICON_MD, 'flex items-center justify-center')}>
-                        {/* tap-ok: native checkbox — the wrapping <label> above is the 44px square and forwards the tap */}
-                        <input type="checkbox"
-                          aria-label={`Select all ${selectableRows.length} ${tab} awards in this filter`}
-                          title={`Select all ${selectableRows.length} ${tab} awards in this filter`}
-                          disabled={selectableRows.length === 0}
-                          checked={allFilteredSelected}
-                          ref={el => { if (el) el.indeterminate = someFilteredSelected }}
-                          onChange={toggleSelectAll}
-                          className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
-                      </label>
-                    </th>
-                  )}
-                  <th className="py-2 pr-3">Name</th>
-                  <th className="py-2 pr-3">Code</th>
-                  <th className="py-2 pr-3">Detachment</th>
-                  <th className="py-2 pr-3">Milestone</th>
-                  <th className="py-2 pr-3">Anniversary date</th>
-                  {tab === 'prepared' && <th className="py-2 pr-3">Prepared</th>}
-                  {tab === 'awarded' && (
-                    <>
-                      <th className="py-2 pr-3">Prepared</th>
-                      <th className="py-2 pr-3">Awarded</th>
-                    </>
-                  )}
-                  {tab === 'skipped' && <th className="py-2 pr-3">Skipped</th>}
-                  <th className="py-2 pr-3">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pageRows.map(r => {
-                  const k = rowKey(r)
-                  const done = doneKeys.has(k)
-                  return (
-                    <tr key={k} className="border-b last:border-0">
-                      {isSelectableTab && (
-                        <td className="py-2 pr-2 align-top">
-                          <label className={cn(TAP_ICON_MD, 'flex items-center justify-center')}>
-                            {/* tap-ok: native checkbox — the wrapping <label> above is the 44px square and forwards the tap */}
-                            <input type="checkbox" checked={selected.has(k)} onChange={() => toggleRow(r)} disabled={done}
-                              title={done ? 'Already done' : undefined}
-                              aria-label={`Select ${r.name} — ${tierLabel(r.milestoneYears)} milestone on ${r.anniversaryDate}`}
-                              className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
-                          </label>
-                        </td>
-                      )}
-                      <td className="py-2 pr-3">
-                        <div className="flex items-center gap-1.5">
-                          <Link href={profileHref(r.id)} className={cn('text-blue-600 hover:underline inline-flex items-center', TAP_MD)}>{r.name}</Link>
-                          {r.exited && (
-                            <span
-                              title={`Exited ${r.exited.date} — ${exitReasonLabel(r.exited.reason)}`}
-                              className="inline-flex h-5 shrink-0 items-center rounded-full bg-gray-100 px-1.5 text-[10px] font-medium text-gray-500">
-                              Exited {r.exited.date}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-2 pr-3 text-gray-600">{r.code ?? '—'}</td>
-                      <td className="py-2 pr-3 text-gray-600">{r.detachment}</td>
-                      <td className="py-2 pr-3">
-                        <span className={cn('inline-flex h-6 items-center rounded-full px-2 text-xs font-semibold', tierBadge(r.milestoneYears))}>
-                          {tierLabel(r.milestoneYears)}
-                        </span>
-                      </td>
-                      <td className="py-2 pr-3 tabular-nums text-gray-600">
-                        <div className="flex items-center gap-1.5">
-                          <span>{r.anniversaryDate}</span>
-                          {tab === 'pending' && isOverdueMilestone(r, today) && (
-                            <span className="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-700 whitespace-nowrap">
-                              Overdue · {daysLateMilestone(r.anniversaryDate, today)}d
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      {tab === 'prepared' && <td className="py-2 pr-3"><AwardStamp t={r.prepared} /></td>}
-                      {tab === 'awarded' && (
-                        <>
-                          <td className="py-2 pr-3"><AwardStamp t={r.prepared} /></td>
-                          <td className="py-2 pr-3"><AwardStamp t={r.awarded} /></td>
-                        </>
-                      )}
-                      {tab === 'skipped' && <td className="py-2 pr-3"><AwardStamp t={r.skipped} /></td>}
-                      <td className="py-2 pr-3">
-                        <div className="flex items-center gap-1.5" title={done ? 'Already done' : undefined}>
-                          {tab === 'awarded' && r.awardId && tierAllowsCertificate(r.milestoneYears) && (
-                            <AwardCertificateLink awardId={r.awardId} subjectName={r.name} />
-                          )}
-                          <RowActions tab={tab} disabled={isPending || done}
-                            onPrepare={() => handlePrepare([r], false)}
-                            onSkip={() => handleSkip([r], false)}
-                            onAward={() => handleAward([r], false)}
-                            onRevert={() => { if (r.awardId) handleRevert(r.awardId) }}
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <ConfirmActionDialog
+          open={revertTarget !== null}
+          onOpenChange={o => { if (!o) setRevertTarget(null) }}
+          title={`Revert ${revertTarget?.bulk ? `${revertRows} ` : 'this '}${revertWord} milestone${revertTarget?.bulk && revertRows !== 1 ? 's' : ''}?`}
+          description={`${revertOutcome(tab)} ${revertTarget?.bulk ? 'Each one steps back' : 'It steps back'} exactly one state — nothing is deleted beyond the stamp being undone, and you can re-apply the action afterwards.`}
+          confirmLabel={revertTarget?.bulk ? `Revert ${revertRows}` : 'Revert'}
+          confirmVariant="destructive"
+          onConfirm={confirmRevert}
+        />
 
-        <div className="flex items-center justify-between px-1 pt-3 text-sm text-gray-600">
+        <ResponsiveTable
+          columns={columns}
+          rows={pageRows}
+          rowKey={rowKey}
+          cardVariant="list"
+          rowPadClass="py-3"
+          tableMinWidth="1100px"
+          cardsHeader={isSelectableTab && selectableRows.length > 0 ? <div className="px-1">{selectAllBox}</div> : undefined}
+          emptyState={emptyState}
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm text-muted-foreground">
           <span>{sortedRows.length} total</span>
           <span className="flex items-center gap-2">
-            <button disabled={page <= 1} onClick={() => setPage(p => p - 1)}
-              className={cn('rounded border px-2 py-1 disabled:opacity-40', TAP_MD)}>Prev</button>
+            <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(p => p - 1)} className={TAP_MD}>Prev</Button>
             <span>Page {page} / {totalPages}</span>
-            <button disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}
-              className={cn('rounded border px-2 py-1 disabled:opacity-40', TAP_MD)}>Next</button>
+            <Button type="button" size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)} className={TAP_MD}>Next</Button>
           </span>
         </div>
       </div>

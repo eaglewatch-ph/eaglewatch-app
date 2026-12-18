@@ -199,15 +199,24 @@ describe('EmployeePicker recents offline and when the online check fails (#310)'
   })
 
   it('online but the lookup rejects: the chips come from the saved roster, still filtered', async () => {
-    vi.mocked(searchEmployees).mockRejectedValue(new Error('Failed to fetch'))
+    vi.mocked(searchEmployees).mockRejectedValue(new TypeError('Failed to fetch')) // what a dropped request throws
     render(<form><EmployeePicker name="guard" placeholder="Search employee" recentKey="movement-test" searchOpts={{ employeeTypes: ['guard'] }} /></form>)
     await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
     expect(screen.getByText('Gina Guard')).toBeTruthy()
     expect(screen.queryByText('Olive Office')).toBeNull()
   })
 
+  // Catches: a user who lost supervisor access (the lookup throws Forbidden) still getting selectable chips from the phone's former saved roster.
+  it('online but the lookup is refused (Forbidden): no chips, the saved roster is not consulted', async () => {
+    vi.mocked(searchEmployees).mockRejectedValue(new Error('Forbidden'))
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" recentKey="movement-test" searchOpts={{ employeeTypes: ['guard'] }} /></form>)
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    expect(screen.queryByText('Gina Guard')).toBeNull()
+    expect(searchEmployeesOffline).not.toHaveBeenCalled()
+  })
+
   it('online lookup AND saved roster both fail: no chip, no crash', async () => {
-    vi.mocked(searchEmployees).mockRejectedValue(new Error('Failed to fetch'))
+    vi.mocked(searchEmployees).mockRejectedValue(new TypeError('Failed to fetch')) // what a dropped request throws
     vi.mocked(searchEmployeesOffline).mockRejectedValue(new Error('no cache'))
     render(<form><EmployeePicker name="guard" placeholder="Search employee" recentKey="movement-test" /></form>)
     await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })

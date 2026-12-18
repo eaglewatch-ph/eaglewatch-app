@@ -13,6 +13,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
 import { getRecentGuards, pushRecentGuard, type RecentGuard } from '@/lib/recent-guards'
 import { searchEmployeesOffline } from '@/lib/offline/offline-search'
+import { isNetworkError } from '@/lib/offline/queue-handlers'
 import { useOnlineStatus, isOnline } from '@/lib/offline/use-online-status'
 import { getTrainingWarningsForGuards } from '@/app/dashboard/admin/deployment/guard-movement/actions'
 import { liveTrainingWarningTooltip } from '@/lib/movements/training-warning'
@@ -157,7 +158,7 @@ export default function EmployeePicker({
   // #3013: a saved recent was picked under whatever filters applied THEN (an office employee picked before a supervisor-only roster filter existed,
   // a guard whose status changed since). Offer a chip only for a recent the picker's current searchOpts (employeeTypes, statusIn, detachmentId, the
   // supervisor's detachment scope) still return, looked up by id through the same search. Until that answers no chip is offered. Offline, or when the
-  // online lookup fails, the same check runs against the saved roster (#310), under the same filters. searchOpts is keyed by value: callers pass inline literals.
+  // online lookup fails on the network, the same check runs against the saved roster (#310), under the same filters. searchOpts is keyed by value: callers pass inline literals.
   const optsKey = JSON.stringify(searchOpts ?? {})
   // The chips carry the rows the server returned (current status / detachment), in recents order, not the localStorage copies: clicking one hands
   // those fresh rows to pick() / onChange. No lookup while a guard is selected or in free-text mode (no chip can show), and a mount-time lookup
@@ -176,7 +177,11 @@ export default function EmployeePicker({
         const saved = () => searchEmployeesOffline('', { ...searchOpts, ids, limit: ids.length })
         return online
           ? lookupRecents(recentKey + '|' + optsKey + '|' + ids.join(','), () =>
-              searchEmployees('', { ...searchOpts, ids, limit: ids.length })).catch(saved)
+              searchEmployees('', { ...searchOpts, ids, limit: ids.length })).catch((e) => {
+              // Only a dropped request falls back to the saved roster; a refusal (lost access) or a signed-out rejection offers no chip.
+              if (isNetworkError(e)) return saved()
+              throw e
+            })
           : saved()
       })
       .then((rows) => {

@@ -8,9 +8,11 @@
 -- WHY.
 --   Delete (4): deleting a document record whose renewal marker (pending_renewal_id) names a pending or approved submission left that
 --   submission pending with no marker: the import never confirms it, the guard keeps being nudged, Renewals lists it with the record gone.
---   The delete branch now locks the record first, then classifies: a marker whose submission is pending or approved refuses the delete
---   (P0001, MESSAGE = the sentence the screen shows, DETAIL = doc201_pending_renewal for the new app); a STALE marker (the submission is
---   rejected / withdrawn / confirmed_by_import) does not block it; a missing record keeps the already-gone answer (row null, events 0).
+--   The delete branch now locks the record first, then classifies: a marker whose submission is pending, or approved with a live claim,
+--   refuses the delete (P0001, MESSAGE = the sentence the screen shows, DETAIL = doc201_pending_renewal for the new app); a STALE marker
+--   (the submission is rejected / withdrawn / confirmed_by_import, or approved with no claim: a completed approval's late-stamp leftover,
+--   which approve and reject both answer already-decided, so nobody could clear it) does not block it; a missing record keeps the
+--   already-gone answer (row null, events 0).
 --   Index (2): the old predicate (status = 'pending') admitted a second submission for the same (employee, type) while the first was
 --   mid-approval (approved, claim_id set, scan copy running); the first's apply then wiped the second's marker, or its revert after an unsuccessful copy
 --   to pending collided with the second. The widened predicate keeps that slot taken for as long as a claim is live.
@@ -21,7 +23,8 @@
 --   pending row answers the distinct status rev_changed, a decided row keeps already_decided).
 --
 -- LOCK ORDER. Nothing new: the delete branch takes the record row (FOR UPDATE, the first lock its DELETE already took), then reads the
--- submission plainly (record -> submission, the canonical order of doc201_marker_release_row); the checked claim keeps employee KEY SHARE,
+-- submission FOR SHARE (record -> submission, the canonical order of doc201_marker_release_row and the stamp), so a reopen that is still
+-- uncommitted makes the delete wait and then see the row live, never classify it stale from a status that is about to change; the checked claim keeps employee KEY SHARE,
 -- submission, tombstone read, claim, check row. The rev trigger takes no lock. The index swap holds ACCESS EXCLUSIVE on the table until
 -- commit (lock_timeout 5s; the table is small).
 --
@@ -40,6 +43,8 @@
 --     group by employee_id, document_type_id having count(*) > 1) x;            -- must be 0 (the guard below also refuses on its own)
 --   select count(*) from public.employee_document_records r join public.doc201_renewal_submissions s on s.id = r.pending_renewal_id
 --     where s.status not in ('pending', 'approved');                             -- stale markers (informational: they do not block a delete)
+--   select count(*) from public.employee_document_records r join public.doc201_renewal_submissions s on s.id = r.pending_renewal_id
+--     where s.status = 'approved' and s.claim_id is null;                        -- approved-without-claim markers (informational: stale, they do not block a delete)
 --   select indexdef from pg_indexes where indexname = 'uq_drs_pending';        -- must read WHERE (status = 'pending'::text) before the swap
 --
 -- EXPECTED EFFECT (read-only postcheck): pg_indexes.indexdef of uq_drs_pending carries the OR predicate; information_schema.columns shows
@@ -149,6 +154,7 @@ DECLARE
   -- doc201-marker-leftovers: begin
   v_del_marker uuid;
   v_del_status text;
+  v_del_claim uuid;
   -- doc201-marker-leftovers: end
   v_b_emp   uuid;
   v_b_typ   uuid;
@@ -321,8 +327,9 @@ BEGIN
     -- doc201-marker-leftovers: begin
     -- Lock first, then classify. A stamp that won the row lock first is seen as marked; a delete that wins first commits and the stamp then
     -- creates its own stub (which carries the marker). Lock order: the record row only, the same first lock the DELETE below took. A missing
-    -- row keeps the already-gone answer. The submission is read plainly (record -> submission, as in doc201_marker_release_row); a marker whose
-    -- submission is rejected / withdrawn / confirmed_by_import (or gone) is stale and does not block the delete.
+    -- row keeps the already-gone answer. The submission is read FOR SHARE (record -> submission, as in doc201_marker_release_row and the stamp), so a reopen that has
+    -- not committed yet makes this wait and then see the row pending. Live = pending, or approved with a claim; a marker whose submission is
+    -- rejected / withdrawn / confirmed_by_import, approved with no claim, or gone, is stale and does not block the delete.
     SELECT r.pending_renewal_id INTO v_del_marker
       FROM public.employee_document_records r
      WHERE r.id = (p->>'id')::uuid
@@ -331,8 +338,10 @@ BEGIN
       RETURN jsonb_build_object('row', NULL, 'events', 0);
     END IF;
     IF v_del_marker IS NOT NULL THEN
-      SELECT s.status INTO v_del_status FROM public.doc201_renewal_submissions s WHERE s.id = v_del_marker;
-      IF v_del_status IN ('pending', 'approved') THEN
+      SELECT s.status, s.claim_id INTO v_del_status, v_del_claim
+        FROM public.doc201_renewal_submissions s WHERE s.id = v_del_marker
+         FOR SHARE;
+      IF v_del_status = 'pending' OR (v_del_status = 'approved' AND v_del_claim IS NOT NULL) THEN
         RAISE EXCEPTION 'A renewal for this document is awaiting review — approve or reject it before deleting the document.'
           USING ERRCODE = 'P0001', DETAIL = 'doc201_pending_renewal';
       END IF;

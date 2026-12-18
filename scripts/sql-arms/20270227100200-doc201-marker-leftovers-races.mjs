@@ -22,6 +22,9 @@
 //   iii-b  the delete waits behind a REJECT CLEANUP that clears the marker of a NON-stub record: after the commit it deletes and reports the row (no false success).
 //   iii-c  a STALE marker (submission rejected, cleanup never ran), the record held: the delete waits, then goes through.
 //          CONTROL: a gate that refuses ANY marker makes such a record undeletable.
+//   vi     a STALE marker (submission rejected) vs an uncommitted REOPEN (rejected -> pending): the delete waits on the submission row (read FOR SHARE),
+//          then sees it pending and is refused; record and marker stay.  CONTROL: a plain read classifies it stale and deletes the record under the reopened
+//          submission (the delete never waits: 'race did not happen').
 //   iv     an approval's CLAIM (uncommitted) vs a second submission's INSERT for the same record: the insert waits, then gets 23505 from the widened
 //          uq_drs_pending; the first approval's failed-copy revert then succeeds.  CONTROL: the old index admits the second submission and the revert collides (23505).
 //   v      a stale approver (loaded rev 1) vs a reject + clear + reopen + stamp (uncommitted, rev 3): the claim waits, then answers rev_changed; the submission
@@ -42,8 +45,9 @@ const mutate = (sql, from, to, what) => {
   if (typeof from === 'string' ? !sql.includes(from) : !from.test(sql)) throw new Error(`control: ${what} not found in the migration`)
   return sql.replace(from, () => to)
 }
-const GATE = "IF v_del_status IN ('pending', 'approved') THEN"
+const GATE = "IF v_del_status = 'pending' OR (v_del_status = 'approved' AND v_del_claim IS NOT NULL) THEN"
 const GATE_OFF = mutate(MIG, GATE, "IF v_del_status IN ('off_pending', 'off_approved') THEN", 'the delete gate')
+const NO_SHARE_LOCK = mutate(MIG, /WHERE s\.id = v_del_marker\n\s+FOR SHARE;/, 'WHERE s.id = v_del_marker;', 'the delete branch submission lock')
 const GATE_ANY_MARKER = mutate(MIG, GATE, 'IF v_del_marker IS NOT NULL THEN', 'the delete gate')
 const OLD_INDEX = mutate(MIG, /\n  WHERE status = 'pending' OR \(status = 'approved' AND claim_id IS NOT NULL\);/, "\n  WHERE status = 'pending';", 'the widened index predicate')
 const NO_REV = mutate(MIG, '\n     AND (v_expected IS NULL OR s.rev = v_expected)', '', 'the claim rev predicate')
@@ -240,6 +244,33 @@ DO $t$ BEGIN
   ELSE RAISE EXCEPTION 'control did not bite: delete outcome [%] [%]', ${out('iiic')}, ${detail('iiic')}; END IF;
 END $t$;`,
       expectError: 'control bites: the marker-only gate refused a delete whose renewal was already rejected' },
+
+    // ---- vi: the delete's submission read vs an uncommitted reopen ----
+    { name: 'vi. RACE: a stale marker (rejected) and an uncommitted reopen: the Delete waits on the submission row, then sees it pending and is refused; record and marker stay',
+      check: `${conn}
+${seed(51, { status: 'rejected' })}
+SELECT dblink_exec('holder', 'BEGIN');
+SELECT fx.hold_try('vi_h', 'holder', fx.setst_q(51, 'pending'));
+SELECT fx.send_sql('vi', 'arm', fx.del_sql(51));
+SELECT fx.wait_blocked('vi', 'ml_arm');
+SELECT fx.hold_end('vi_h', 'holder');
+SELECT fx.finish_d('vi', 'arm');
+${waited('vi')}
+${assert(`${out('vi_h')} = 'ok'`, 'vi: the reopen must run')}
+${REFUSED('vi')}
+${assert(`fx.has_rec(51, '${TA}') AND fx.marker(51, '${TA}') = fx.sid(51)::text AND fx.status(51) = 'pending' AND fx.events(51) = 0`, 'vi: the record, its marker and the reopened submission must all stay; no event')}`,
+      expect: 'pass' },
+    { name: 'vi. RACE CONTROL: with a plain submission read the Delete never waits for the reopen and removes the record under a pending submission',
+      payload: `${f5.payload}\n${NO_SHARE_LOCK}`,
+      check: `${conn}
+${seed(52, { status: 'rejected' })}
+SELECT dblink_exec('holder', 'BEGIN');
+SELECT fx.hold_try('vi_h', 'holder', fx.setst_q(52, 'pending'));
+SELECT fx.send_sql('vi', 'arm', fx.del_sql(52));
+SELECT fx.wait_blocked('vi', 'ml_arm');
+SELECT fx.hold_end('vi_h', 'holder');
+SELECT fx.finish_d('vi', 'arm');`,
+      expectError: 'race did not happen' },
 
     // ---- iv: an approval's claim vs a second submission ----
     { name: 'iv. RACE: an approval\'s claim (uncommitted) vs a second submission\'s insert for the same record: the insert waits, then gets 23505; the first approval\'s failed-copy revert succeeds',

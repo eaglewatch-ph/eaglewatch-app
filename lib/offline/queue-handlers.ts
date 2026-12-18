@@ -25,9 +25,9 @@ export function serverRetryMs(sec: unknown): number | undefined {
   return typeof sec === 'number' && Number.isFinite(sec) && sec > 0 ? Math.min(sec * 1000, MAX_SERVER_RETRY_MS) : undefined
 }
 
-/** `{ rateLimited: true }` only for the server's real rate-limit refusal (lib/rate-limit/wrap.ts rateLimitError: error 'rate_limit_exceeded') that names a usable deadline; "could not verify", network and signed-out answers never set it. */
-export function rateLimitedFlag(res: { error?: string } | null | undefined, retryAfterMs: number | undefined): { rateLimited?: true } {
-  return res?.error === 'rate_limit_exceeded' && retryAfterMs !== undefined ? { rateLimited: true } : {}
+/** `{ rateLimited: true }` only for the server's real rate-limit refusal (lib/rate-limit/wrap.ts rateLimitError: error 'rate_limit_exceeded'; the SA sound-off keeps its readable text in `error` and carries the same value in `code`) that names a usable deadline; "could not verify", network and signed-out answers never set it. */
+export function rateLimitedFlag(res: { error?: string; code?: string } | null | undefined, retryAfterMs: number | undefined): { rateLimited?: true } {
+  return (res?.error === 'rate_limit_exceeded' || res?.code === 'rate_limit_exceeded') && retryAfterMs !== undefined ? { rateLimited: true } : {}
 }
 
 /**

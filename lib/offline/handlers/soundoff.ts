@@ -26,6 +26,7 @@ interface SoundoffResult {
   // instead of failing for good. A rate-limit result's readable text is `message` for guard-soundoff (its `error` is only a
   // code) and `error` itself for sa-soundoff (which has no `message`); failureText below covers both.
   retryAfter?: number
+  code?: string // sa-soundoff's rate-limit refusal: 'rate_limit_exceeded' (its `error` is the readable text)
   message?: string
   duplicate?: unknown
   open_session?: unknown

@@ -155,19 +155,19 @@ insert into t_r values ('b_del2', pg_temp.try($$ delete from public.gm_link_adju
 insert into t_r values ('b_sa_read', pg_temp.try($$ select count(*)::text from public.gm_untrusted_movements $$));
 select pg_temp.as_user(2);
 insert into t_r values ('b_ed_read', pg_temp.try($$ select count(*)::text from public.gm_untrusted_movements $$));
-insert into t_r values ('b_clear_ed', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), 'note', current_setting('gm.v12'))));
+insert into t_r values ('b_clear_ed', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(12), 'note', current_setting('gm.v12'))));
 insert into t_r values ('b_adj_ed', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', 'f2f2f2f2-0000-4000-8000-000000000001'::uuid, pg_temp.m(14), 'note')));
 select pg_temp.as_user(1);
-insert into t_r values ('b_clear_blank', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), '   ', current_setting('gm.v12'))));
+insert into t_r values ('b_clear_blank', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(12), '   ', current_setting('gm.v12'))));
 insert into t_r values ('b_adj_blank', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', 'f2f2f2f2-0000-4000-8000-000000000001'::uuid, pg_temp.m(14), '')));
-insert into t_r values ('b_clear_ws', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), E' \t\n ', current_setting('gm.v12'))));
+insert into t_r values ('b_clear_ws', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(12), E' \t\n ', current_setting('gm.v12'))));
 insert into t_r values ('b_adj_ws', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', 'f2f2f2f2-0000-4000-8000-000000000001'::uuid, pg_temp.m(14), E'\n\t')));
-insert into t_r values ('b_clear_null', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, null)::text', pg_temp.m(12), 'note')));
-insert into t_r values ('b_clear_stale', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L::bigint)::text', pg_temp.m(12), 'note', (current_setting('gm.v12')::bigint - 1))));
-insert into t_r values ('b_clear_gone', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', gen_random_uuid(), 'note', current_setting('gm.v12'))));
+insert into t_r values ('b_clear_null', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, null, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(12), 'note')));
+insert into t_r values ('b_clear_stale', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L::bigint, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(12), 'note', (current_setting('gm.v12')::bigint - 1))));
+insert into t_r values ('b_clear_gone', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', gen_random_uuid(), 'note', current_setting('gm.v12'))));
 insert into t_r values ('open_after_stale', (select count(*)::text from public.gm_untrusted_movements where movement_id = pg_temp.m(12) and cleared_at is null));
-insert into t_r values ('b_clear', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), E'\t  checked on paper \n', current_setting('gm.v12'))));
-insert into t_r values ('b_clear_again', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(12), 'again', current_setting('gm.v12'))));
+insert into t_r values ('b_clear', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(12), E'\t  checked on paper \n', current_setting('gm.v12'))));
+insert into t_r values ('b_clear_again', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(12), 'again', current_setting('gm.v12'))));
 insert into t_r values ('b_adj', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', 'f2f2f2f2-0000-4000-8000-000000000001'::uuid, pg_temp.m(14), E'\nlink checked\t')));
 insert into t_r values ('b_adj_again', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', 'f2f2f2f2-0000-4000-8000-000000000001'::uuid, pg_temp.m(14), 'again')));
 insert into t_r values ('b_adj_nf', pg_temp.try(format('select public.gm_adjudicate_request_link(%L, %L, %L)::text', gen_random_uuid(), pg_temp.m(14), 'x')));
@@ -412,7 +412,7 @@ select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::
 
 -- catches (#244 R2-B1): the old 2-argument form left callable beside the version-checked one (a clear with no version check)
 select is((select to_regprocedure('public.gm_clear_untrusted_movement(uuid, text)') is null), true, 'F7 the 2-argument gm_clear_untrusted_movement no longer exists');
-select is((select has_function_privilege('anon', 'public.gm_clear_untrusted_movement(uuid, text, bigint)', 'execute') or has_function_privilege('service_role', 'public.gm_clear_untrusted_movement(uuid, text, bigint)', 'execute')), false, 'F8 anon and service_role have no EXECUTE on the version-checked clear');
+select is((select has_function_privilege('anon', 'public.gm_clear_untrusted_movement(uuid, text, bigint, jsonb)', 'execute') or has_function_privilege('service_role', 'public.gm_clear_untrusted_movement(uuid, text, bigint, jsonb)', 'execute')), false, 'F8 anon and service_role have no EXECUTE on the version-checked clear');
 select is((select to_regprocedure('public.gm_clear_untrusted_movement(uuid, text, timestamptz)') is null), true, 'F8b the updated_at-versioned gm_clear_untrusted_movement no longer exists (#256: no clear compares updated_at any more)');
 -- F9 (#244 CI fix): the service role may read the hold list (the embed probe), never write it; anon still has nothing.
 select is(has_table_privilege('service_role', 'public.gm_untrusted_movements', 'select'), true, 'F9a service_role can SELECT gm_untrusted_movements');
@@ -444,24 +444,24 @@ update public.guard_movement_reports set notes = notes where id = pg_temp.m(35);
 update public.guard_movement_reports set rev = 99 where id = pg_temp.m(35);
 set local role authenticated;
 select pg_temp.as_user(1);
-insert into t_r values ('g_stale31', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(31), 'note', current_setting('gm.rev31'))));
-insert into t_r values ('g_stale32', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(32), 'note', current_setting('gm.rev32'))));
+insert into t_r values ('g_stale31', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(31), 'note', current_setting('gm.rev31'))));
+insert into t_r values ('g_stale32', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(32), 'note', current_setting('gm.rev32'))));
 reset role;
 insert into t_r values ('g_open_stale', (select count(*)::text from public.gm_untrusted_movements where movement_id in (pg_temp.m(31), pg_temp.m(32)) and cleared_at is null));
 insert into t_r values ('g_audit_stale', (select count(*)::text from public.audit_log where action = 'guard_movement.held_clear' and resource_id in (pg_temp.m(31)::text, pg_temp.m(32)::text)));
 select set_config('gm.rev31b', (select rev::text from public.guard_movement_reports where id = pg_temp.m(31)), true);
 set local role authenticated;
 select pg_temp.as_user(1);
-insert into t_r values ('g_fresh31', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(31), 'rechecked', current_setting('gm.rev31b'))));
-insert into t_r values ('g_clear33', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(33), 'checked on paper', current_setting('gm.rev33'))));
-insert into t_r values ('g_clear33_again', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(33), 'again', current_setting('gm.rev33'))));
+insert into t_r values ('g_fresh31', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, jsonb_build_object(''ip'', 5, ''user_agent'', repeat(''x'', 600)))::text', pg_temp.m(31), 'rechecked', current_setting('gm.rev31b'))));
+insert into t_r values ('g_clear33', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(33), 'checked on paper', current_setting('gm.rev33'))));
+insert into t_r values ('g_clear33_again', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(33), 'again', current_setting('gm.rev33'))));
 -- refused clears write no audit row: not a super admin, a blank note, a stale version, no version
 select pg_temp.as_user(2);
-insert into t_r values ('g_ref_ed', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(34), 'note', current_setting('gm.rev34'))));
+insert into t_r values ('g_ref_ed', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(34), 'note', current_setting('gm.rev34'))));
 select pg_temp.as_user(1);
-insert into t_r values ('g_ref_blank', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(34), '  ', current_setting('gm.rev34'))));
-insert into t_r values ('g_ref_stale', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L)::text', pg_temp.m(34), 'note', (current_setting('gm.rev34')::bigint + 1))));
-insert into t_r values ('g_ref_null', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, null)::text', pg_temp.m(34), 'note')));
+insert into t_r values ('g_ref_blank', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(34), '  ', current_setting('gm.rev34'))));
+insert into t_r values ('g_ref_stale', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, %L, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(34), 'note', (current_setting('gm.rev34')::bigint + 1))));
+insert into t_r values ('g_ref_null', pg_temp.try(format('select public.gm_clear_untrusted_movement(%L, %L, null, ''{"ip":"198.51.100.7","user_agent":"pgtap-agent"}''::jsonb)::text', pg_temp.m(34), 'note')));
 reset role;
 -- catches (#256): a clear released on the strength of a review the movement has since moved past (a review transition; a store merge / loan return write): both still said "cleared"
 select is((select v from t_r where k = 'g_stale31') || '|' || (select v from t_r where k = 'g_stale32'), '{"status": "changed"}|{"status": "changed"}', 'G1 a clear with the version reviewed is refused "changed" after a review transition (gm_apply_update) or a store write, neither of which stamps updated_at');
@@ -471,8 +471,11 @@ select is((select v from t_r where k = 'g_fresh31'), '{"status": "cleared"}', 'G
 -- catches (#252): a committed clear whose audit row is written by the app afterwards (best effort) can be lost for good; the row is written in the clear's own transaction, once
 select is((select v from t_r where k = 'g_clear33') || '|' || (select v from t_r where k = 'g_clear33_again'), '{"status": "cleared"}|{"status": "not_listed"}', 'G5 a fresh clear clears; clearing again is not_listed');
 select is((select count(*)::int from public.audit_log where action = 'guard_movement.held_clear' and resource_id = pg_temp.m(33)::text), 1, 'G6 the clear wrote exactly one audit row (the second, not_listed call wrote none)');
-select is((select a.actor_id::text || '|' || a.actor_role || '|' || a.resource_type || '|' || a.metadata::text from public.audit_log a where a.action = 'guard_movement.held_clear' and a.resource_id = pg_temp.m(33)::text),
-          pg_temp.uid(1)::text || '|super_admin|guard_movement_report|' || jsonb_build_object('movement_id', pg_temp.m(33))::text, 'G7 the row has the shape logAuditEvent wrote: the caller, role super_admin, resource guard_movement_report, metadata {movement_id}');
+select is((select a.actor_id::text || '|' || a.actor_role || '|' || a.resource_type || '|' || a.metadata::text || '|' || coalesce(a.ip, 'null') || '|' || coalesce(a.user_agent, 'null') from public.audit_log a where a.action = 'guard_movement.held_clear' and a.resource_id = pg_temp.m(33)::text),
+          pg_temp.uid(1)::text || '|super_admin|guard_movement_report|' || jsonb_build_object('movement_id', pg_temp.m(33), 'client_hints', jsonb_build_object('ip', '198.51.100.7', 'user_agent', 'pgtap-agent'))::text || '|null|null',
+          'G7 the row has the shape logAuditEvent wrote (the caller, role super_admin, resource guard_movement_report, metadata {movement_id}) plus the caller-reported request hints under metadata.client_hints, never in the trusted ip / user_agent columns');
+select is((select a.metadata -> 'client_hints' from public.audit_log a where a.action = 'guard_movement.held_clear' and a.resource_id = pg_temp.m(31)::text),
+          jsonb_build_object('user_agent', repeat('x', 512)), 'G7b a hint that is not a string is dropped and an over-long one is cut to 512 characters');
 select is((select count(*)::int from public.audit_log where action = 'guard_movement.held_clear' and resource_id = pg_temp.m(31)::text), 1, 'G8 the clear that followed the refused one wrote its single row');
 select is((select left(v, 5) from t_r where k = 'g_ref_ed') || '|' || (select left(v, 5) from t_r where k = 'g_ref_blank') || '|' || (select v from t_r where k = 'g_ref_stale') || '|' || (select left(v, 5) from t_r where k = 'g_ref_null'),
           '42501|22023|{"status": "changed"}|22023', 'G9 not a super admin, a blank note, a stale version and no version are all refused');

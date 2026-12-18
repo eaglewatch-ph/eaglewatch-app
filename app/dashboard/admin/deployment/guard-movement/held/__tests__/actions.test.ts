@@ -19,6 +19,7 @@ vi.mock('@/lib/rate-limit/wrap', () => ({
 }))
 vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: mocks.audit,
+  readClientHints: async () => ({ ip: '203.0.113.9', userAgent: 'test-agent' }),
   AUDIT_ACTIONS: { movement: { held_clear: 'guard_movement.held_clear' } },
 }))  // the clear RPC writes its own audit row (#252): the action must never audit app-side
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ rpc: mocks.rpc }) }))
@@ -41,7 +42,7 @@ describe('clearHeldMovement', () => {
   it('super admin: calls the RPC with the trimmed note, revalidates and returns ok, and does not audit app-side (the RPC writes the row, #252)', async () => {
     asSuper()
     const r = await clearHeldMovement(ID, '  checked the paper record  ', V)
-    expect(mocks.rpc).toHaveBeenCalledWith('gm_clear_untrusted_movement', { p_id: ID, p_note: 'checked the paper record', p_expected_rev: V })
+    expect(mocks.rpc).toHaveBeenCalledWith('gm_clear_untrusted_movement', { p_id: ID, p_note: 'checked the paper record', p_expected_rev: V, p_audit: { ip: '203.0.113.9', user_agent: 'test-agent' } })
     expect(r).toEqual({ ok: true, data: { status: 'cleared' } })
     expect(mocks.audit).not.toHaveBeenCalled()
     expect(mocks.revalidate).toHaveBeenCalledWith('/dashboard/admin/deployment/guard-movement/held')
@@ -93,7 +94,7 @@ describe('clearHeldMovement', () => {
     asSuper()
     mocks.rpc.mockResolvedValue({ data: { status: 'changed' }, error: null })
     expect(await clearHeldMovement(ID, 'a note', V)).toEqual({ error: HELD_MOVEMENT_CHANGED_MESSAGE, uncertain: true })
-    expect(mocks.rpc).toHaveBeenCalledWith('gm_clear_untrusted_movement', { p_id: ID, p_note: 'a note', p_expected_rev: V })
+    expect(mocks.rpc).toHaveBeenCalledWith('gm_clear_untrusted_movement', { p_id: ID, p_note: 'a note', p_expected_rev: V, p_audit: { ip: '203.0.113.9', user_agent: 'test-agent' } })
     expect(mocks.audit).not.toHaveBeenCalled()
     expect(mocks.revalidate).not.toHaveBeenCalled()
   })

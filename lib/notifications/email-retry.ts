@@ -72,7 +72,7 @@ export async function recipientsAlreadyQueued(base: string, recipients: { id: st
 }
 
 /** Park a failed fan-out send for the email-retry cron. Call it with the exact args the fan-out loop used and the result sendEmail returned.
- *  Queues only a real failure of a labelled send: a `suppressed` result (throttle, master pause, missing key outside production) is a deliberate
+ *  Queues only a real failure of a labelled send: a `suppressed` result (throttle, master pause, daily reserve, feature flag off, missing key outside production) is a deliberate
  *  drop and is never retried; a send without a log source and kind has no row in the Email Activity Log to attribute the retry to; attachments
  *  are not stored; with the channel off (feature flag or provider key missing) there is nothing a retry could achieve and re-enabling it would
  *  flush a stale backlog. Never throws: queueing is best-effort and must not fail the notifier that called it (h14: constant message, ids only;

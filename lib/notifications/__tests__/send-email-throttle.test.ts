@@ -102,9 +102,11 @@ describe('sendEmail throttle', () => {
 describe('sendEmail delivery gate writes no email_send_log row', () => {
   beforeEach(() => { logMock.mockReset(); vi.stubGlobal('fetch', vi.fn()) })
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
-  it('flag off → explicit unsent result, no provider call, no log row', async () => {
+  // Owner ruling 2026-12-18: an email-off send is a DELIBERATE skip. Without `suppressed`, a cursor-advancing cron read it as a real failure on
+  // every run (its delivery assertion threw, the cursor never moved) and the whole backlog went out when the flag was switched on.
+  it('flag off → explicit unsent result marked suppressed (a deliberate skip), no provider call, no log row', async () => {
     vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'false'); vi.stubEnv('RESEND_API_KEY', 'k')
-    expect(await sendEmail(ARGS)).toEqual({ ok: false, error: 'Email notifications disabled by feature flag' })
+    expect(await sendEmail(ARGS)).toEqual({ ok: false, error: 'Email notifications disabled by feature flag', suppressed: 'email_disabled' })
     expect(fetch).not.toHaveBeenCalled()
     expect(logMock).not.toHaveBeenCalled()
   })

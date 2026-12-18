@@ -281,6 +281,11 @@ describe('one-store refusal (EWS01) from the guard-sound-off trigger', () => {
     const admin = { rpc: vi.fn(async () => ({ data: { status: 'own_record_locked' }, error: null })) }
     expect(await restoreGuardSoundoffLocked(admin, 'actor', 'r1')).toEqual({ kind: 'own-record-locked' })
   })
+  // Catches: the new pending-report Restore refusal (#187) falling through to "restore answered end_report_pending" (the generic failure) instead of its own outcome.
+  it('a Restore answered end_report_pending is { kind: report-pending }, never a generic error', async () => {
+    const admin = { rpc: vi.fn(async () => ({ data: { status: 'end_report_pending' }, error: null })) }
+    expect(await restoreGuardSoundoffLocked(admin, 'actor', 'r1')).toEqual({ kind: 'report-pending' })
+  })
   it('the trigger\'s isolation and mixed-statement refusals are one-store family with the retry sentence; an unrelated P0001 is not', async () => {
     for (const message of ['one_store_isolation', 'one_store_mixed_statement']) {
       const out = await editGuardSoundoffLocked(failing({ code: 'P0001', message }), editArgs)

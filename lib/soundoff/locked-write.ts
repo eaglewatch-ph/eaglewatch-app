@@ -349,6 +349,8 @@ export type RestoreOutcome =
   | { kind: 'one-store'; error: unknown }
   /** #170: restoring an End (or a Start that would pair with a later End) on the actor's OWN record; refused for every role. Fixed copy (OWN_RECORD_LOCKED_MESSAGE), never retried. */
   | { kind: 'own-record-locked' }
+  /** #187: the End at the first later live Start / End instant has a report waiting for review; restoring would re-anchor it. Fixed copy in the caller, never retried. */
+  | { kind: 'report-pending' }
   | { kind: 'error'; error: unknown }
 
 /** The fixed refusal copy for an End of Duty on the signed-in person's own record (every status of the own-record lock answers it). */
@@ -366,6 +368,7 @@ export async function restoreGuardSoundoffLocked(
   if (out.status === 'ok') return { kind: 'restored' }
   if (out.status === 'gone') return { kind: 'gone' }
   if (out.status === 'own_record_locked') return { kind: 'own-record-locked' }
+  if (out.status === 'end_report_pending') return { kind: 'report-pending' }
   // The row moved to another guard while the lock was awaited (R1-B7): a second call locks its NEW guard; the caller asks again as for a busy guard.
   if (out.status === 'conflict') return { kind: 'busy' }
   return { kind: 'error', error: { message: `restore answered ${out.status}` } }

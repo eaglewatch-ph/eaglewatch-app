@@ -597,6 +597,16 @@ describe('restore (sound-offs) — one-day-off index refusal', () => {
     expect(restoreGuardSoundoffLocked).toHaveBeenCalledTimes(1)
   })
 
+  // Catches: a Restore that the database refuses for a pending report on a later End showing the generic "could not restore" text, or carrying on with the rest of the batch (#187).
+  it('restoreGuardSoundoffs answers the pending-report sentence when a later End has a report waiting, and stops there', async () => {
+    superAdmin()
+    ownerStub = { a: 'x', b: 'x' }
+    restoreGuardSoundoffLocked.mockResolvedValue({ kind: 'report-pending' })
+    const res = await restoreGuardSoundoffs(['a', 'b'])
+    expect(res).toEqual({ ok: false, error: 'a later End of Duty of this guard has a report waiting for review. Decide that report first, then restore.' })
+    expect(restoreGuardSoundoffLocked).toHaveBeenCalledTimes(1)
+  })
+
   it('restoreSoundoffs (SA) does the same', async () => {
     superAdmin()
     updateErrors = [dayOffViolation('sa_soundoffs')]

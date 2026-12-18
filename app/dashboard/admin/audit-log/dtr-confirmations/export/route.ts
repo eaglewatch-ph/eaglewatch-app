@@ -62,7 +62,7 @@ export async function GET(req: NextRequest) {
       .from('dtr_confirmation_audit')
       .select(`
         id, work_date, action, audited_at, actor_id, detachment_id,
-        entry:dtr_entries!dtr_entry_id(guard_id, employees!guard_id(full_name, guard_code))
+        guard:employees!guard_id(full_name, guard_code)
       `)
       .gte('audited_at', phtDayBoundsUtc(from).gteUtc)
       .lte('audited_at', phtDayBoundsUtc(to).lteUtc)
@@ -80,7 +80,7 @@ export async function GET(req: NextRequest) {
     audited_at: string
     actor_id: string | null
     detachment_id: string | null
-    entry: { employees?: { full_name?: string; guard_code?: string } | null } | null
+    guard: { full_name?: string; guard_code?: string } | null
   }
   const { rows: readRows, truncated } = read
   const pageRows = readRows as RawRow[]
@@ -113,7 +113,7 @@ export async function GET(req: NextRequest) {
 
   const rows: ExportRow[] = pageRows.map((r) => {
     const act   = r.actor_id ? actorById.get(r.actor_id) : null
-    const guard = r.entry?.employees ?? null
+    const guard = r.guard ?? null
     return {
       when: formatPhtDateTime(new Date(r.audited_at), 'medium'),
       action:     r.action,

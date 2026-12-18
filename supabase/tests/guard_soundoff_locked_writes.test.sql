@@ -2143,52 +2143,6 @@ select set_config('request.headers', '', true);
 select ok(not pg_temp.live(7013) and not pg_temp.live(7113) and pg_temp.live(7213), 'allow (R2-B1): the first stint is in Trash, the new Start is live');
 
 -- ====================================================================================================================================
--- #204 (20270305100000): the confirmation history of a guard-day survives a rebuild of its cell. rederive_dtr_cell (a sound-off trash, restore, retime or hours edit) DELETEs the soundoff-derived cell and replays it,
--- which INSERTs a NEW row; the audit rows used to go with the old one (ON DELETE CASCADE). Guards 300-304 (each a day-off on 2026-07-20, built by the sound-off trigger, then confirmed / unconfirmed with a plain UPDATE).
--- ====================================================================================================================================
-insert into public.employees (id, employee_type, full_name, guard_code, store_id)
-  select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n, '27700000-0000-4000-8000-0000000a0002' from generate_series(300, 304) n;
-insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at)
-  select pg_temp.so(7300 + n), pg_temp.g(n), pg_temp.u(3), pg_temp.d(2), null, 'day_off', '2026-07-20 09:00+08' from generate_series(300, 304) n;
--- guard 300: confirmed, then unconfirmed (two audit rows); guard 301: still CONFIRMED; guard 302: confirmed, then its cell is deleted for good; guard 303: confirmed (employee delete arm); 304 untouched control
-update public.dtr_entries set confirmed_by = pg_temp.u(1), confirmed_at = now() where guard_id in (pg_temp.g(300), pg_temp.g(301), pg_temp.g(302), pg_temp.g(303)) and work_date = '2026-07-20';
-update public.dtr_entries set confirmed_by = null, confirmed_at = null where guard_id = pg_temp.g(300) and work_date = '2026-07-20';
-select set_config('t.cell300', (select id::text from public.dtr_entries where guard_id = pg_temp.g(300) and work_date = '2026-07-20'), true);
-select set_config('t.cell301', (select id::text from public.dtr_entries where guard_id = pg_temp.g(301) and work_date = '2026-07-20'), true);
-select ok((select count(*) = 5 from public.dtr_entries where guard_id in (select pg_temp.g(n) from generate_series(300, 304) n) and work_date = '2026-07-20' and source = 'soundoff')
-          and (select count(*) = 2 from public.dtr_confirmation_audit where dtr_entry_id = current_setting('t.cell300')::uuid)
-          and (select count(*) = 1 from public.dtr_confirmation_audit where dtr_entry_id = current_setting('t.cell301')::uuid and action = 'confirmed'),
-  'fixture (#204): five sound-off cells; guard 300 holds confirmed + unconfirmed history, guard 301 one confirmed row');
-select public.rederive_dtr_cell(pg_temp.g(300), '2026-07-20'), public.rederive_dtr_cell(pg_temp.g(301), '2026-07-20');
--- FAILS IF the rebuild did not really replace the cell (a vacuous test): the new row must carry a new id
-select ok((select id <> current_setting('t.cell300')::uuid from public.dtr_entries where guard_id = pg_temp.g(300) and work_date = '2026-07-20')
-          and (select id <> current_setting('t.cell301')::uuid from public.dtr_entries where guard_id = pg_temp.g(301) and work_date = '2026-07-20'),
-  'fixture (#204): the rebuild gave both cells a new id');
--- FAILS IF a sound-off trash / restore / edit that rebuilds a cell wipes who confirmed and unconfirmed that guard-day (the audit rows used to be deleted with the old cell)
-select ok((select count(*) = 2 and count(*) filter (where action = 'confirmed') = 1 and count(*) filter (where action = 'unconfirmed') = 1 from public.dtr_confirmation_audit a
-            where a.guard_id = pg_temp.g(300) and a.work_date = '2026-07-20')
-          and (select bool_and(a.dtr_entry_id = d.id) from public.dtr_confirmation_audit a join public.dtr_entries d on d.guard_id = a.guard_id and d.work_date = a.work_date where a.guard_id = pg_temp.g(300)),
-  'rebuild keeps history (#204): a confirmed-then-unconfirmed guard-day still has both audit rows after the cell was rebuilt, and they point at the NEW cell');
--- FAILS IF rebuilding a CONFIRMED cell leaves the surviving history ending on 'confirmed' while the new cell is unconfirmed
-select ok((select confirmed_at is null and confirmed_by is null from public.dtr_entries where guard_id = pg_temp.g(301) and work_date = '2026-07-20')
-          and (select count(*) filter (where action = 'confirmed') = 1 and count(*) filter (where action = 'unconfirmed') = 1 from public.dtr_confirmation_audit where guard_id = pg_temp.g(301) and work_date = '2026-07-20')
-          and (select a.dtr_entry_id = d.id and a.detachment_id = d.detachment_id and a.recorded_detachment_id = d.detachment_id from public.dtr_confirmation_audit a
-                 join public.dtr_entries d on d.guard_id = a.guard_id and d.work_date = a.work_date where a.guard_id = pg_temp.g(301) and a.action = 'unconfirmed'),
-  'rebuild of a confirmed cell (#204): the new cell is unconfirmed and the history gained an unconfirmed row at the removed cell''s site, linked to the new cell');
--- FAILS IF a cell deleted for good drops its history (rows must survive with no cell, still naming the guard and the day)
-delete from public.dtr_entries where guard_id = pg_temp.g(302) and work_date = '2026-07-20';
-select ok((select count(*) = 2 and count(*) filter (where action = 'confirmed') = 1 and count(*) filter (where action = 'unconfirmed') = 1 and bool_and(dtr_entry_id is null)
-             from public.dtr_confirmation_audit where guard_id = pg_temp.g(302) and work_date = '2026-07-20'),
-  'deleted cell keeps history (#204): the confirmed row and the closing unconfirmed row survive with dtr_entry_id NULL and the guard set');
--- FAILS IF deleting an employee is blocked by the cell-delete trigger writing an audit row for a guard that is going away (the old CASCADE removed the history silently)
-select lives_ok($q$ delete from public.employees where id = pg_temp.g(303) $q$, 'employee delete (#204): an employee with a confirmed cell can still be deleted');
-select ok(not exists (select 1 from public.dtr_confirmation_audit where guard_id = pg_temp.g(303)) and not exists (select 1 from public.dtr_entries where guard_id = pg_temp.g(303)),
-  'employee delete (#204): the guard''s cells and their history are gone with the employee');
--- the control: an unconfirmed, never-confirmed cell that is rebuilt writes no history at all
-select public.rederive_dtr_cell(pg_temp.g(304), '2026-07-20');
-select ok(not exists (select 1 from public.dtr_confirmation_audit where guard_id = pg_temp.g(304)), 'control (#204): rebuilding a never-confirmed cell writes no audit row');
-
--- ====================================================================================================================================
 -- #187 (20270305100100): restoring a trashed Start / End re-anchors the End at the first later live Start / End instant, so it meets trash's pending-report rule. Guards 555-557, post d(30), the independent
 -- super admin u(8) restores; staff u(1) trashes. Dates are fixed (S and L fall on different PHT dates: L's report carries L's own work date).
 -- ====================================================================================================================================
@@ -2217,6 +2171,52 @@ select ok(pg_temp.live_so(8160), 'allow (#187): S is live again');
 -- FAILS IF the check looks past the first later instant: S2 (a Start) is the first live instant after S, so L's pending report is not re-anchored by S
 select is((public.restore_guard_soundoff_locked(pg_temp.u(8), pg_temp.so(8170), null, null))->>'status', 'ok', 'allow (#187): restoring a Start whose first later live instant is another Start is not blocked by a pending report on a later End');
 select ok(pg_temp.live_so(8170), 'allow (#187): that Start is live again');
+
+-- ====================================================================================================================================
+-- #204 (20270305100000): the confirmation history of a guard-day survives a rebuild of its cell. rederive_dtr_cell (a sound-off trash, restore, retime or hours edit) DELETEs the soundoff-derived cell and replays it,
+-- which INSERTs a NEW row; the audit rows used to go with the old one (ON DELETE CASCADE). Guards 800-804 (each a day-off on 2026-07-20, built by the sound-off trigger, then confirmed / unconfirmed with a plain UPDATE).
+-- ====================================================================================================================================
+insert into public.employees (id, employee_type, full_name, guard_code, store_id)
+  select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n, '27700000-0000-4000-8000-0000000a0002' from generate_series(800, 804) n;
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at)
+  select pg_temp.so(7800 + n), pg_temp.g(n), pg_temp.u(3), pg_temp.d(2), null, 'day_off', '2026-07-20 09:00+08' from generate_series(800, 804) n;
+-- guard 800: confirmed, then unconfirmed (two audit rows); guard 801: still CONFIRMED; guard 802: confirmed, then its cell is deleted for good; guard 803: confirmed (employee delete arm); 304 untouched control
+update public.dtr_entries set confirmed_by = pg_temp.u(1), confirmed_at = now() where guard_id in (pg_temp.g(800), pg_temp.g(801), pg_temp.g(802), pg_temp.g(803)) and work_date = '2026-07-20';
+update public.dtr_entries set confirmed_by = null, confirmed_at = null where guard_id = pg_temp.g(800) and work_date = '2026-07-20';
+select set_config('t.cell800', (select id::text from public.dtr_entries where guard_id = pg_temp.g(800) and work_date = '2026-07-20'), true);
+select set_config('t.cell801', (select id::text from public.dtr_entries where guard_id = pg_temp.g(801) and work_date = '2026-07-20'), true);
+select ok((select count(*) = 5 from public.dtr_entries where guard_id in (select pg_temp.g(n) from generate_series(800, 804) n) and work_date = '2026-07-20' and source = 'soundoff')
+          and (select count(*) = 2 from public.dtr_confirmation_audit where dtr_entry_id = current_setting('t.cell800')::uuid)
+          and (select count(*) = 1 from public.dtr_confirmation_audit where dtr_entry_id = current_setting('t.cell801')::uuid and action = 'confirmed'),
+  'fixture (#204): five sound-off cells; guard 800 holds confirmed + unconfirmed history, guard 801 one confirmed row');
+select public.rederive_dtr_cell(pg_temp.g(800), '2026-07-20'), public.rederive_dtr_cell(pg_temp.g(801), '2026-07-20');
+-- FAILS IF the rebuild did not really replace the cell (a vacuous test): the new row must carry a new id
+select ok((select id <> current_setting('t.cell800')::uuid from public.dtr_entries where guard_id = pg_temp.g(800) and work_date = '2026-07-20')
+          and (select id <> current_setting('t.cell801')::uuid from public.dtr_entries where guard_id = pg_temp.g(801) and work_date = '2026-07-20'),
+  'fixture (#204): the rebuild gave both cells a new id');
+-- FAILS IF a sound-off trash / restore / edit that rebuilds a cell wipes who confirmed and unconfirmed that guard-day (the audit rows used to be deleted with the old cell)
+select ok((select count(*) = 2 and count(*) filter (where a.action = 'confirmed') = 1 and count(*) filter (where a.action = 'unconfirmed') = 1
+             from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.g(800) and d.work_date = '2026-07-20'),
+  'rebuild keeps history (#204): a confirmed-then-unconfirmed guard-day still has both audit rows after the cell was rebuilt, and they point at the NEW cell');
+-- FAILS IF rebuilding a CONFIRMED cell leaves the surviving history ending on 'confirmed' while the new cell is unconfirmed
+select ok((select confirmed_at is null and confirmed_by is null from public.dtr_entries where guard_id = pg_temp.g(801) and work_date = '2026-07-20')
+          and (select count(*) filter (where a.action = 'confirmed') = 1 and count(*) filter (where a.action = 'unconfirmed') = 1
+                 from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.g(801) and d.work_date = '2026-07-20')
+          and (select a.detachment_id = d.detachment_id and a.recorded_detachment_id = d.detachment_id
+                 from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.g(801) and a.action = 'unconfirmed'),
+  'rebuild of a confirmed cell (#204): the new cell is unconfirmed and the history gained an unconfirmed row at the removed cell''s site, linked to the new cell');
+-- FAILS IF a cell deleted for good drops its history (rows must survive with no cell, still naming the guard and the day)
+delete from public.dtr_entries where guard_id = pg_temp.g(802) and work_date = '2026-07-20';
+select ok((select count(*) = 2 and count(*) filter (where action = 'confirmed') = 1 and count(*) filter (where action = 'unconfirmed') = 1 and bool_and(dtr_entry_id is null)
+             from public.dtr_confirmation_audit where guard_id = pg_temp.g(802) and work_date = '2026-07-20'),
+  'deleted cell keeps history (#204): the confirmed row and the closing unconfirmed row survive with dtr_entry_id NULL and the guard set');
+-- FAILS IF deleting an employee is blocked by the cell-delete trigger writing an audit row for a guard that is going away (the old CASCADE removed the history silently)
+select lives_ok($q$ delete from public.employees where id = pg_temp.g(803) $q$, 'employee delete (#204): an employee with a confirmed cell can still be deleted');
+select ok(not exists (select 1 from public.dtr_confirmation_audit where guard_id = pg_temp.g(803)) and not exists (select 1 from public.dtr_entries where guard_id = pg_temp.g(803)),
+  'employee delete (#204): the guard''s cells and their history are gone with the employee');
+-- the control: an unconfirmed, never-confirmed cell that is rebuilt writes no history at all
+select public.rederive_dtr_cell(pg_temp.g(804), '2026-07-20');
+select ok(not exists (select 1 from public.dtr_confirmation_audit where guard_id = pg_temp.g(804)), 'control (#204): rebuilding a never-confirmed cell writes no audit row');
 
 select * from finish();
 rollback;

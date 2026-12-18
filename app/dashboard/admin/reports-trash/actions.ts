@@ -218,6 +218,8 @@ async function setDeleted(kind: Kind, ids: string[], restore: boolean): Promise<
       if (out.kind === 'busy') return { ok: false, error: `${stoppedText()}${LOCKED_WRITE_BUSY}` }
       // #170: an End (or the Start of one) on the actor's own record stays where it is, for every role; nothing is retried.
       if (out.kind === 'own-record-locked') return { ok: false, error: `${stoppedText()}${OWN_RECORD_LOCKED_MESSAGE}` }
+      // #187: a later End of this guard has a report waiting for review; bringing this one back would re-anchor it. Fixed copy, nothing is retried.
+      if (out.kind === 'report-pending') return { ok: false, error: `${stoppedText()}a later End of Duty of this guard has a report waiting for review. Decide that report first, then restore.` }
       if (out.kind === 'one-store') {
         // #2573: the database's one-store refusal; EWS01 = a clash (fixed sentence), the other two tokens = an unsafe-to-judge save (retry text)
         const clash = (out.error as { code?: string } | null)?.code === 'EWS01'

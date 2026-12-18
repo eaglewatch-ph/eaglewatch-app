@@ -7,7 +7,8 @@
 -- NOW: in the same branch, right after the #216 ledger repoint (so only when the #241 proof held: the transfer really moved the guard from the home store to its store), one statement takes the cancelled transfer's row T out of the chain:
 -- the row P that T superseded (same guard, superseded, applied store = the home store, applied status = T's prior status, i.e. P ends exactly where T began) is now superseded_by the loan's row L, and T.superseded_by is cleared.
 -- Then the loan's return to the home store re-activates P by rule 2, as if the transfer had never been there. "At most one row superseded_by L" still holds (the day-off release functions join pr.superseded_by = l.id and expect one predecessor).
--- No P (the transfer was the guard's first noted change, P was pruned after 90 days, or P ends in another state: an unnoted rule-4 change came between) changes nothing and raises nothing: the chain is left as it was.
+-- No P (the transfer was the guard's first noted change, P was pruned after 90 days, P ends in another state: an unnoted rule-4 change came between, or P's own operation was undone since: its movement is gone, its request is no longer approved
+-- and linked to that movement) changes nothing and raises nothing: the chain is left as it was.
 -- One anchored replacement of the live gm_revert_request_bound body (pg_get_functiondef: every SET, SECURITY mode and ACL carried), not a restatement: nothing else moves. No grant changes.
 SET LOCAL lock_timeout = '5s';
 
@@ -23,7 +24,9 @@ DECLARE
           -- #229: the repoint above makes the cancelled transfer's row T (prior home, applied its store) disappear from the guard's real history, but the row P that T superseded still names T, so the loan's return to the home store
           -- (posting guard rule 2: spend the live row, re-activate the row whose superseded_by = it) re-activated nothing. Link P to the loan's row L instead and clear T's pointer, in ONE statement (a data-modifying CTE), so the chain
           -- is never half moved. Only this guard's live row L of this loan (already repointed to the home store), T proven by this request / movement / home -> store and superseded_by = L, and P superseded by T that ends in the home
-          -- store with the status T began from. No such P: nothing changes, no raise.
+          -- store with the status T began from AND whose own operation is still in force (the same test gm_revert_request_bound applies to a movement: applied, not cancelled / withdrawn; for a request row also the request is approved and
+          -- still linked to that very movement). An undone P (movement deleted, request pending or re-approved with a new movement) keeps its stale superseded row, and relinking it would let the loan's return re-activate stale proof for
+          -- licence_grant_reversal_core (it proves by request id alone). No such P: nothing changes, no raise.
           WITH lr AS (
             SELECT l.id FROM public.licence_applied_ops l
              WHERE l.employee_id = v_req.subject_guard_id AND l.superseded_at IS NULL AND l.movement_id = v_loan AND l.prior_detachment_id = v_rdet
@@ -35,6 +38,10 @@ DECLARE
             SELECT p.id, tr.id AS tid, tr.lid FROM public.licence_applied_ops p JOIN tr ON p.superseded_by = tr.id
              WHERE p.employee_id = v_req.subject_guard_id AND p.superseded_at IS NOT NULL AND p.applied_detachment_id = v_rdet
                AND p.applied_status IS NOT DISTINCT FROM tr.prior_status
+               AND (p.request_id IS NULL OR EXISTS (SELECT 1 FROM public.guard_requests pq
+                     WHERE pq.id = p.request_id AND pq.status = 'approved' AND pq.materialized_movement_id = p.movement_id))
+               AND (p.movement_id IS NULL OR EXISTS (SELECT 1 FROM public.guard_movement_reports pm
+                     WHERE pm.id = p.movement_id AND pm.applied_to_status IS TRUE AND coalesce(pm.review_status, '') NOT IN ('cancelled', 'withdrawn')))
           ), up_p AS (
             UPDATE public.licence_applied_ops p SET superseded_by = pr.lid FROM pr WHERE p.id = pr.id RETURNING pr.tid
           )

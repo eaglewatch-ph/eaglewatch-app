@@ -34,7 +34,7 @@ create function pg_temp.core_ct(p jsonb) returns jsonb language sql security def
 create function pg_temp.core_cr(p jsonb) returns jsonb language sql security definer as $shim$ select public.gm_commit_revert_checked(p) $shim$;
 create function pg_temp.core_au(a uuid, b text, c jsonb) returns integer language sql security definer as $shim$ select public.gm_apply_update(a, b, c) $shim$;
 create extension if not exists pgtap with schema extensions;
-select plan(693);
+select plan(694);
 
 insert into auth.users (id, email, aud, role) values
   ('a8a8a8a8-0000-4000-8000-0000000000a1', 'pgtap-lgr-editor@pgtap.invalid',     'authenticated', 'authenticated'),
@@ -2567,15 +2567,17 @@ select pg_temp.mkg(5957); select pg_temp.mktr(5957, 5957, 1, 2); select pg_temp.
 select pg_temp.mkg(5958); select pg_temp.mktr(5958, 5958, 1, 2); select pg_temp.mkxe(5958, 'on_duty_borrowed', 0, 3, 'borrowed'); select pg_temp.setst(5958, 'borrowed', 3);
 select pg_temp.mkg(5959, 2); select pg_temp.mktr(5959, 5959, 1, 2); select pg_temp.mkxe(5959, 'on_duty_borrowed', 0, 3, 'borrowed'); select pg_temp.setst(5959, 'borrowed', 3);
 select pg_temp.mkg(5960, 2); select pg_temp.setst(5960, 'on_sick_leave'); select pg_temp.mktr(5960, 5960, 1, 2); select pg_temp.mkxe(5960, 'on_duty_borrowed', 0, 3, 'borrowed'); select pg_temp.setst(5960, 'borrowed', 3);
-update public.guard_movement_reports set prior_status = 'on_duty', prior_detachment_id = pg_temp.dt(2) where guard_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959), pg_temp.g(5960)) and movement_type = 'on_duty_borrowed';
-update public.licence_applied_ops set superseded_at = now() where employee_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959), pg_temp.g(5960)) and superseded_at is null;
+-- #275: 5961 = the guard sat at store 5 (not the request's home store 1; materialize has no drift check) when the transfer 1 -> 2 applied, so the transfer's ledger row says prior 5, applied 2
+select pg_temp.mkg(5961, 5); select pg_temp.mktr(5961, 5961, 1, 2); select pg_temp.mkxe(5961, 'on_duty_borrowed', 0, 3, 'borrowed'); select pg_temp.setst(5961, 'borrowed', 3);
+update public.guard_movement_reports set prior_status = 'on_duty', prior_detachment_id = pg_temp.dt(2) where guard_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959), pg_temp.g(5960), pg_temp.g(5961)) and movement_type = 'on_duty_borrowed';
+update public.licence_applied_ops set superseded_at = now() where employee_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959), pg_temp.g(5960), pg_temp.g(5961)) and superseded_at is null;
 -- the unnoted setst above moved the transfer's row on to C; the real writer leaves it as the transfer posted it (home -> B) when the loan supersedes it
-update public.licence_applied_ops set applied_status = 'on_duty', applied_detachment_id = pg_temp.dt(2) where employee_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5960)) and request_id is not null;
+update public.licence_applied_ops set applied_status = 'on_duty', applied_detachment_id = pg_temp.dt(2) where employee_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5960), pg_temp.g(5961)) and request_id is not null;
 insert into public.licence_applied_ops (employee_id, movement_id, prior_status, prior_detachment_id, applied_status, applied_detachment_id, applied_txid)
-  select m.guard_id, m.id, 'on_duty', pg_temp.dt(2), 'borrowed', pg_temp.dt(3), txid_current() - 1 from public.guard_movement_reports m where m.guard_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959), pg_temp.g(5960)) and m.movement_type = 'on_duty_borrowed';
+  select m.guard_id, m.id, 'on_duty', pg_temp.dt(2), 'borrowed', pg_temp.dt(3), txid_current() - 1 from public.guard_movement_reports m where m.guard_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959), pg_temp.g(5960), pg_temp.g(5961)) and m.movement_type = 'on_duty_borrowed';
 update public.licence_applied_ops t set superseded_by = l.id from public.licence_applied_ops l
- where t.employee_id = l.employee_id and l.superseded_at is null and t.superseded_at is not null and t.superseded_by is null and t.employee_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959), pg_temp.g(5960));
-select pg_temp.expire(5957); select pg_temp.expire(5959); select pg_temp.expire(5960);
+ where t.employee_id = l.employee_id and l.superseded_at is null and t.superseded_at is not null and t.superseded_by is null and t.employee_id in (pg_temp.g(5957), pg_temp.g(5958), pg_temp.g(5959), pg_temp.g(5960), pg_temp.g(5961));
+select pg_temp.expire(5957); select pg_temp.expire(5959); select pg_temp.expire(5960); select pg_temp.expire(5961);
 -- M7a (BUG, R1-B1): transfer A->B, a standalone Assignment Order to B (a later placement that owns B), the loan B->C, undo. Failure caught: the undo repointed that loan's return store to the home store A although the later
 -- Assignment Order made B the guard's store, so the loan's return put the guard back at A over B (the loan must keep returning to B).
 -- M7n (BUG, R1-B5): the loan has no destination and the guard row has no store: two NULLs were read as 'the guard is at the loan's store', so the undo kept a loan it could not match and repointed it. Failure caught: that match; the undo goes home to A as before.
@@ -2679,6 +2681,16 @@ reset role;
 insert into t_x values ('m7lst', (select right(t.prior_detachment_id::text, 1) || right(t.applied_detachment_id::text, 1) from public.licence_applied_ops t where t.employee_id = pg_temp.g(5960) and t.request_id is not null));
 insert into t_x values ('m7lsm', (select right(m.prior_detachment_id::text, 1) from public.guard_movement_reports m where m.guard_id = pg_temp.g(5960) and m.movement_type = 'on_duty_borrowed')),
   ('m7lsp', (select right(l.prior_detachment_id::text, 1) from public.licence_applied_ops l where l.employee_id = pg_temp.g(5960) and l.superseded_at is null));
+-- #275: the drifted guard's transfer (ledger prior 5, applied 2) undone, then the loan returned in enforce with the licence expired
+select pg_temp.as_user('a8a8a8a8-0000-4000-8000-0000000000a1'); set local role authenticated;
+insert into t_x values ('m7ld', pg_temp.out(5961, 5961, 'cancelled'));
+reset role;
+insert into t_x values ('m7ldt', (select right(t.prior_detachment_id::text, 1) || right(t.applied_detachment_id::text, 1) from public.licence_applied_ops t where t.employee_id = pg_temp.g(5961) and t.request_id is not null));
+insert into t_x values ('m7ldm', (select right(m.prior_detachment_id::text, 1) from public.guard_movement_reports m where m.guard_id = pg_temp.g(5961) and m.movement_type = 'on_duty_borrowed')),
+  ('m7ldp', (select right(l.prior_detachment_id::text, 1) from public.licence_applied_ops l where l.employee_id = pg_temp.g(5961) and l.superseded_at is null));
+select pg_temp.as_user('a8a8a8a8-0000-4000-8000-0000000000a1'); set local role authenticated;
+insert into t_x values ('m7ldr', pg_temp.retb(5961));
+reset role;
 update public.licence_posting_settings set mode = 'report' where id;
 select is((select v from t_x where k = 'u1a') || ':' || (pg_temp.mvof(5001) is null)::text || ':' || (select status from public.guard_requests where id = pg_temp.q(5002)) || ':' || (pg_temp.mvof(5002) is not null)::text,
   'restored:on_vacation_leave@1:cancelled:true:approved:true', '#3116 U1 BUG (cancel): undoing V1 while V2 still covers today keeps the vacation; V1''s movement is deleted, V2 and its movement are untouched');
@@ -2742,7 +2754,9 @@ select is((select v from t_x where k = 'm7lo'), '2', '#216 M7L deny: the ledger 
 select is((select v from t_x where k = 'm7lq') || '|' || (select v from t_x where k = 'm7lqp') || '|' || (select v from t_x where k = 'm7lqr'), 'restored:borrowed@3:cancelled|2|returned::on_duty@2', '#216 / #241 M7L deny: a transfer that posted nothing (no ledger row of its own: the guard already sat at B) proves nothing about A: the loan''s ledger row stays at B, and (#241) so does the loan''s return store, so the expired-licence return lands the guard back at B (provable), not at A');
 select is((select v from t_x where k = 'm7ls') || '|' || (select v from t_x where k = 'm7lst') || '|' || (select v from t_x where k = 'm7lsm') || '|' || (select v from t_x where k = 'm7lsp'), 'restored:borrowed@3:cancelled|22|2|2', '#241 M7L deny (status-only transfer, R1-S1): the transfer wrote a ledger row of its own but with prior store = applied store = B (it never moved the guard from A), so the undo succeeds and neither the kept loan''s return store nor its ledger row moves to A');
 select is((select v from t_x where k = 'm7lqm'), '2', '#241 M7L deny (no-op transfer): the transfer never moved the guard (it already sat at B, so its own snapshot shows prior store = its store), so the guard never was at A: the undo succeeds and the kept loan still returns to B, not to the request''s home store A');
-select is((select v from t_x where k = 'sk7') || '|' || (select v from t_x where k = 'sk8') || '|' || (select v from t_x where k = 'sk9') || '|' || (select v from t_x where k = 'sk0'), 'true|false|true|false',
+select is((select v from t_x where k = 'm7ld') || '|' || (select v from t_x where k = 'm7ldt') || '|' || (select v from t_x where k = 'm7ldm') || '|' || (select v from t_x where k = 'm7ldp') || '|' || (select v from t_x where k = 'm7ldr'), 'restored:borrowed@3:cancelled|52|1|1|returned::on_duty@1',
+  '#275 M7L BUG (a real move from another store): the guard sat at store 5, not the home store A, when the transfer A->B applied (its ledger row: prior 5, applied B); undone while the guard stays on its loan, the loan''s return store and its ledger row move to home A, so the loan returns the guard to A (provable in enforce), not to B, the store of the cancelled transfer');
+select is((select v from t_x where k = 'sk7') || '|'|| (select v from t_x where k = 'sk8') || '|' || (select v from t_x where k = 'sk9') || '|' || (select v from t_x where k = 'sk0'), 'true|false|true|false',
   '#3291 / #3358 store helper (as the editor the app probe reads it): a later Assignment Order keeps the store, and so does the one unreturned loan of the transfer''s store (its return store is repointed by the undo); a returned loan and no later entry do not');
 select is((select v from t_x where k = 'm10'), 'restored:on_sick_leave@1:cancelled', '#3291 M10 BUG: a transfer undone after a later sick-leave entry keeps the sick leave and the guard goes to home A');
 select is((select v from t_x where k = 'm11'), 'restored:on_sick_leave@3:cancelled', '#3291 M11 BUG: a transfer undone after a later Assignment Order to C and a sick-leave entry keeps both: sick leave at C');

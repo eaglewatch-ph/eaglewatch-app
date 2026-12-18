@@ -6,7 +6,7 @@ import { ChartSkeleton } from '@/components/ui/ChartSkeleton'
 import { clipTrendOutliers, dropClippedMonths, monthTick, type ClippedTrend } from '@/lib/experience/trend-clip'
 import { EXIT_TRACKING_START_MONTH } from '@/lib/experience/constants'
 import { fmtYears } from '@/lib/experience/format'
-import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 // `TAP_LG` — this page's layout switches at `lg` (the chart grid goes
 // `grid-cols-1 → lg:grid-cols-2`), matching ExperienceCharts.tsx's own choice
 // for the same page. See lib/ui/tap-target.ts.
@@ -45,20 +45,16 @@ export function ExperienceTrendChart({
     <div>
       {clip.clipped.length > 0 && (
         <div className="mb-1 flex justify-end">
-          <button
+          <Button
             type="button"
+            size="sm"
+            variant={hideOutliers ? 'default' : 'outline'}
             aria-pressed={hideOutliers}
             onClick={() => setHideOutliers(v => !v)}
-            className={cn(
-              'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition',
-              hideOutliers
-                ? 'border-gray-900 bg-gray-900 text-white'
-                : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50',
-              TAP_LG,
-            )}
+            className={TAP_LG}
           >
             Hide outlier months
-          </button>
+          </Button>
         </div>
       )}
       <div style={{ height }} className="w-full">
@@ -67,7 +63,7 @@ export function ExperienceTrendChart({
       {(clip.clipped.length > 0 || showsUndated) && (
         <div className="mt-1.5 space-y-0.5">
           {hiding ? (
-            <p className="text-[11px] leading-snug text-gray-500">
+            <p className="text-xs leading-snug text-muted-foreground">
               {clip.clipped.length} outlier month{clip.clipped.length === 1 ? '' : 's'} hidden —{' '}
               {clip.clipped.map(c =>
                 `${monthTick(c.month)} ${c.field === 'lost' ? 'lost' : 'gained'} ${c.field === 'lost' ? '−' : '+'}${fmtYears(Math.abs(c.actual))} yrs`,
@@ -82,7 +78,7 @@ export function ExperienceTrendChart({
                 ? ` (net that month: ${netActual >= 0 ? '+' : '−'}${fmtYears(Math.abs(netActual))} yrs)`
                 : ''
               return (
-                <p key={`${c.month}:${c.field}`} className="text-[11px] leading-snug text-gray-500">
+                <p key={`${c.month}:${c.field}`} className="text-xs leading-snug text-muted-foreground">
                   {monthTick(c.month)} {c.field === 'lost' ? 'lost' : 'gained'} is off-scale at{' '}
                   {c.field === 'lost' ? '−' : '+'}{fmtYears(Math.abs(c.actual))} yrs{netNote} — bar clipped
                   (faded) so other months stay readable; hover for exact values.
@@ -91,7 +87,7 @@ export function ExperienceTrendChart({
             })
           )}
           {showsUndated && (
-            <p className="text-[11px] leading-snug text-gray-500">
+            <p className="text-xs leading-snug text-muted-foreground">
               Exit history was encoded {monthTick(EXIT_TRACKING_START_MONTH)}.{' '}
               {undatedExitCount.toLocaleString()} of those exits have no recoverable date and are
               excluded here — their hires still count, so the net line reads slightly optimistic.

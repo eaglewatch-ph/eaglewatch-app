@@ -9,6 +9,8 @@ import { isAdminRole } from '@/lib/roles'
 import { SEVEN_DAY_NOTICE_EVENTS } from './notice-copy'
 import { buildSevenDayNoticeEmail } from '@/lib/notifications/templates'
 import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
+import { MAX_EMAIL_ATTEMPTS, emailRetryDueFilter } from '@/lib/notifications/email-retry-policy'
+import { recordEmailFailure } from '@/lib/notifications/record-email-failure'
 
 const MAX_DELIVER_CALLS = 5
 const DELIVER_LIMIT = 200
@@ -16,7 +18,7 @@ const EMAIL_BATCH = 50
 
 type DeliverResult = { busy?: boolean; events?: number; notices?: number; skipped_backlog?: number; skipped_disabled?: number; gave_up?: number; gave_up_events?: number[]; errors?: string[] }
 type Person = { email: string | null; status: string | null }
-type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown> | null }
+type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown> | null; email_attempts?: number | null }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function deliverSevenDayNotices(sb: any): Promise<{ events: number; notices: number; skipped_backlog: number; skipped_disabled: number; gave_up: number; gave_up_events: number[]; errors: string[]; calls: number; busy: boolean }> {
@@ -90,12 +92,12 @@ async function stillEntitled(sb: any, n: Row): Promise<boolean> {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; failed: number; skipped: number; total: number }> {
+export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; failed: number; skipped: number; gave_up: number; total: number }> {
   // email off for the whole environment (the flag, or no key outside production): stamp everything so the backlog never grows. A missing key IN production is not silence:
   // sendEmail reports it as a failure, the rows stay unstamped and go out once the key is back.
   if (process.env.EMAIL_NOTIFICATIONS_ENABLED !== 'true' || (!process.env.RESEND_API_KEY && process.env.NODE_ENV !== 'production')) {
     const n = await stampUnsentExcept(sb, [])
-    return { sent: 0, failed: 0, skipped: n, total: n }
+    return { sent: 0, failed: 0, skipped: n, gave_up: 0, total: n }
   }
   // kinds whose email channel is off (the default for these kinds): stamp ALL their unsent rows (not only the first batch), never send. The STRICT registry read throws when the
   // settings cannot be read, so the rows stay for the next run instead of being taken for an administrator's opt-out.
@@ -106,18 +108,24 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
   let skipped = await stampUnsentExcept(sb, [...emailable])
   let sent = 0
   let failed = 0
+  let gaveUp = 0
 
+  // a row whose send failed is parked (email_attempts / email_retry_at, see email-retry-policy.ts): rows at the attempt limit or not yet due are not read, and fresh rows come before retried ones,
+  // so failing rows can no longer fill the batch and block every newer notice
   const { data, error } = await sb
     .from('notifications')
-    .select('id, recipient_id, kind, payload')
+    .select('id, recipient_id, kind, payload, email_attempts')
     .like('kind', 'seven_day.%')
     .is('email_sent_at', null)
+    .lt('email_attempts', MAX_EMAIL_ATTEMPTS)
+    .or(emailRetryDueFilter(new Date()))
+    .order('email_attempts', { ascending: true })
     .order('created_at', { ascending: true })
     .order('id', { ascending: true })
     .limit(EMAIL_BATCH)
   if (error) throw new Error('reading unsent seven-day notices failed')
   const toSend = ((data ?? []) as Row[]).filter((r) => emailable.has(r.kind))
-  if (toSend.length === 0) return { sent, failed, skipped, total: skipped }
+  if (toSend.length === 0) return { sent, failed, skipped, gave_up: gaveUp, total: skipped }
 
   const ids = [...new Set(toSend.map((r) => r.recipient_id))]
   const personById = new Map<string, Person>()
@@ -140,6 +148,7 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
     } catch {
       failed++
       console.error('[cron/seven-day-deliver] recipient access check errored', { notificationId: n.id })
+      if ((await recordEmailFailure(sb, n)).gaveUp) gaveUp++
       continue
     }
     if (!entitled) {
@@ -169,8 +178,9 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
     else {
       failed++
       console.error('[cron/seven-day-deliver] email send failed', { notificationId: n.id })
+      if ((await recordEmailFailure(sb, n)).gaveUp) gaveUp++
     }
     if (outcome.stamp) await stamp(sb, [n.id])
   }
-  return { sent, failed, skipped, total: skipped + sent + failed }
+  return { sent, failed, skipped, gave_up: gaveUp, total: skipped + sent + failed }
 }

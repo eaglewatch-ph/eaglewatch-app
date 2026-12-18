@@ -17,7 +17,7 @@
 --   ACL                   a session role (or a JWT-bearing caller) running reconcile.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(128);
+select plan(139);
 
 create function pg_temp.t0() returns date language sql stable as $$ select (now() at time zone 'Asia/Manila')::date $$;
 create function pg_temp.u() returns uuid language sql immutable as $$ select '27300000-0000-4000-8000-0000000a0001'::uuid $$;
@@ -212,7 +212,49 @@ select is(pg_temp.live(8, 7), 1::bigint, 'merge: the live link is kept');
 select is((select detachment_id from public.seven_day_duties where id = pg_temp.duty(8, 7)), pg_temp.d(1), 'merge: the day is at the kept site');
 select is(pg_temp.nev(8, 7, 'site_merged'), 1::bigint, 'merge: a site_merged event is written');
 select is(pg_temp.nev(8, 6, 'site_merged'), 0::bigint, 'merge: a gone store with no merge record is NOT treated as a merge');
-select is(pg_temp.nev(8, 6, 'evidence_changed'), 1::bigint, 'merge: ... it is an evidence change on the pending day (the approved case would be site_changed)');
+select is(pg_temp.nev(8, 6, 'site_changed'), 1::bigint, 'merge: ... it is a site change on the pending day (its source is at another store now: the new site must be told, see PENDING SITE below)');
+
+-- ===== PENDING DAY MOVES SITE (#267) ================================================================================================
+-- guard 57: day 7 still pending_sa at A, its source moves to B (SA 2 of A, SA 3 of B). guard 58: a pending day at A whose stored streak facts differ from the source (same site).
+-- FAILS IF a pending day that moves site is only an evidence_changed (delivery never sends it: the new site's SAs hear nothing), or if the move restarts the day's wait / counts the same-site fix as a site change.
+insert into auth.users (id, email, aud, role) values
+  ('27300000-0000-4000-8000-0000000a0002', 'pgtap-sdr-sa-a@pgtap.invalid', 'authenticated', 'authenticated'),
+  ('27300000-0000-4000-8000-0000000a0003', 'pgtap-sdr-sa-b@pgtap.invalid', 'authenticated', 'authenticated');
+update public.profiles set roles = array['sa', 'supervisor'], status = 'active' where id in ('27300000-0000-4000-8000-0000000a0002', '27300000-0000-4000-8000-0000000a0003');
+set local session_replication_role = replica;
+insert into public.employees (id, employee_type, status, user_id, linked_user_ids) values
+  ('27300000-0000-4000-8000-0000000b0902', 'sa', 'on_duty', '27300000-0000-4000-8000-0000000a0002', '{}'),
+  ('27300000-0000-4000-8000-0000000b0903', 'sa', 'on_duty', '27300000-0000-4000-8000-0000000a0003', '{}');
+set local session_replication_role = origin;
+insert into public.detachment_supervisors (detachment_id, employee_id, position) values
+  (pg_temp.d(1), '27300000-0000-4000-8000-0000000b0902', 'Security Assistant'), (pg_temp.d(2), '27300000-0000-4000-8000-0000000b0903', 'Security Assistant');
+select pg_temp.days(57, 1, 12, 6);
+select pg_temp.days(58, 1, 12, 6);
+select pg_temp.run();
+update public.seven_day_duties set pending_since = now() - interval '5 hours' where id = pg_temp.duty(57, 6);
+insert into kv select 'ps57', pending_since::text from public.seven_day_duties where id = pg_temp.duty(57, 6);
+update public.seven_day_duties set streak_start = streak_start - 1, day_number = day_number + 1 where id = pg_temp.duty(58, 6);
+update public.seven_day_control set delivered_through_event_id = (select max(id) from public.seven_day_events);
+select pg_temp.undo(57, 6);
+select pg_temp.days(57, 2, 6, 6);   -- the same date, now at site B
+select pg_temp.run();
+select is((select site_changed from last_run), 1, 'pending site: the pending day that moved to B counts as ONE site change');
+select is((select evidence_changed from last_run), 1, 'pending site: the same-site streak fix counts as one evidence change, not a site change');
+select ok((select d.status = 'pending_sa' and d.version = 2 and d.detachment_id = pg_temp.d(2) and d.pending_since::text = (select v from kv where k = 'ps57') and d.current_submission_id is null
+             from public.seven_day_duties d where d.id = pg_temp.duty(57, 6)),
+  'pending site: the day is at B, still pending_sa with its ORIGINAL pending_since (a site move does not restart the wait), version bumped once');
+select ok((select e.from_status = 'pending_sa' and e.to_status = 'pending_sa' and e.detachment_id = pg_temp.d(2) from public.seven_day_events e where e.duty_id = pg_temp.duty(57, 6) and e.event = 'site_changed'),
+  'pending site: ONE site_changed event, pending_sa to pending_sa, at the new site');
+select is(pg_temp.nev(57, 6, 'site_changed'), 1::bigint, 'pending site: exactly one site_changed event for the day');
+select is(pg_temp.nev(57, 6, 'evidence_changed'), 0::bigint, 'pending site: and no evidence_changed event beside it');
+select is(pg_temp.st(58, 6), 'pending_sa:2', 'same-site fix: the stored streak facts are corrected (version bumped)');
+select is(pg_temp.nev(58, 6, 'evidence_changed') || '/' || pg_temp.nev(58, 6, 'site_changed'), '1/0', 'same-site fix (deny): a pending day whose streak facts changed at the SAME site stays evidence_changed only');
+create temp table sd_deliver as select public.seven_day_deliver(200) as j;
+select is((select count(*) from public.notifications where kind = 'seven_day.site_changed' and recipient_id = '27300000-0000-4000-8000-0000000a0003'), 1::bigint,
+  'pending site: the SA of the NEW site gets a seven_day.site_changed notice from delivery');
+select is((select count(*) from public.notifications where kind like 'seven_day.%' and recipient_id = '27300000-0000-4000-8000-0000000a0002'), 0::bigint,
+  'pending site (deny): the SA of the old site only is told nothing, and neither is anyone for the same-site fix (evidence_changed is not delivered)');
+select is((select count(*) from public.notifications where kind = 'seven_day.site_changed'), 1::bigint, 'pending site: exactly one site_changed notice went out in total');
 
 -- ===== ADVANCE REQUESTS ==============================================================================================================
 insert into kv select 'r_late', pg_temp.adv(12, 1, 5, 'approved')::text;

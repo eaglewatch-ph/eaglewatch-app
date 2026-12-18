@@ -25,6 +25,8 @@ import { logEmailSend } from '@/lib/notifications/email-log'
 import { emailableKindsForRows } from '@/lib/notifications/emailable-kinds'
 import { buildEmailContent, type EmailTemplateRequest } from '@/lib/notifications/templates'
 import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
+import { MAX_EMAIL_ATTEMPTS, emailRetryDueFilter } from '@/lib/notifications/email-retry-policy'
+import { recordEmailFailure } from '@/lib/notifications/record-email-failure'
 import type { NotificationKind, GuardRequestRow } from '@/lib/guard-requests/types'
 
 export const runtime = 'nodejs'
@@ -41,6 +43,7 @@ type PendingRow = {
   related_request_id: string | null
   payload: Record<string, unknown> | null
   created_at: string
+  email_attempts: number | null
   guard_requests:
     | (Pick<GuardRequestRow, 'id' | 'request_type' | 'start_date' | 'end_date' | 'status'> & {
         employees: { full_name: string | null } | null
@@ -53,14 +56,20 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
   const { data: pendingData, error: selectError } = await sbAny
     .from('notifications')
     .select(
-      'id, recipient_id, kind, related_request_id, payload, created_at,' +
+      'id, recipient_id, kind, related_request_id, payload, created_at, email_attempts,' +
         ' guard_requests!related_request_id(id, request_type, start_date, end_date, status,' +
         ' employees!subject_guard_id(full_name),' +
         ' detachments!detachment_id(name))',
     )
     .is('email_sent_at', null)
     .in('kind', ['request_materialized', 'request_auto_returned'])
+    // a row whose send failed is parked (email_attempts / email_retry_at, email-retry-policy.ts): rows at the attempt limit or not yet due are not read, and fresh rows
+    // come before retried ones, so failing rows can no longer fill the batch and block every newer email
+    .lt('email_attempts', MAX_EMAIL_ATTEMPTS)
+    .or(emailRetryDueFilter(new Date()))
+    .order('email_attempts', { ascending: true })
     .order('created_at', { ascending: true })
+    .order('id', { ascending: true })
     .limit(BATCH_LIMIT)
 
   // Mid-body error-return converted to a throw (recorded as a failed run) —
@@ -101,6 +110,7 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
   let sent = 0
   let failed = 0
   let skipped = 0
+  let gaveUp = 0
 
   // Per-kind registry check: suppress kinds whose email channel is disabled.
   // Matches the global-off bulk-stamp path so suppressed rows don't retry forever.
@@ -193,12 +203,13 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
     else if (outcome.bucket === 'skipped') skipped++
     else {
       failed++
-      // Don't stamp on failure — let the next run retry. (If Resend is having
-      // a bad day we'll catch up automatically.)
+      // Don't stamp on failure — retry later (30 min, 2 h, 6 h, 12 h; the 5th
+      // failure gives up). (If Resend is having a bad day we'll catch up.)
       console.error(
         '[cron/process-notification-emails] send failed',
         { notificationId: n.id, error: result.ok ? undefined : result.error },
       )
+      if ((await recordEmailFailure(sbAny, n)).gaveUp) gaveUp++
     }
     if (outcome.stamp) {
       await sbAny
@@ -208,18 +219,21 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
     }
   }
 
-  // Per-email failures don't throw (the run succeeded; failed sends retry next
-  // run) — but they DO mark the run degraded so the fleet page shows amber
+  // Per-email failures don't throw (the run succeeded; failed sends retry later) — but they DO mark the run degraded so the fleet page shows amber
   // with a drill-through to the failed sends (reserved keys, withCronHealth).
   return {
     sent,
     failed,
     skipped,
+    gave_up: gaveUp,
     total: pending.length,
-    ...(failed > 0
+    ...(failed > 0 || gaveUp > 0
       ? {
           degraded: true,
-          degraded_detail: `${failed} of ${sent + failed} email send${sent + failed === 1 ? '' : 's'} failed — retrying next run`,
+          degraded_detail: [
+            failed > 0 ? `${failed} of ${sent + failed} email send${sent + failed === 1 ? '' : 's'} failed — retrying later` : '',
+            gaveUp > 0 ? `${gaveUp} email${gaveUp === 1 ? '' : 's'} given up after ${MAX_EMAIL_ATTEMPTS} failed sends and not retried` : '',
+          ].filter(Boolean).join('; '),
         }
       : {}),
   }

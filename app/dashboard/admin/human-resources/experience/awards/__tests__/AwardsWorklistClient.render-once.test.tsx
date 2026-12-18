@@ -515,6 +515,36 @@ describe('AwardsWorklistClient revert confirm — rows that change while it is o
     await waitFor(() => expect(bulkRevert).toHaveBeenCalledTimes(1))
     expect(bulkRevert).toHaveBeenCalledWith(['award-0001', 'award-0002'])
   })
+
+  // A revert to Pending deletes the award row; preparing the same milestone again makes a new award (new id) under the same row key and
+  // status. The confirmation was for the old award, so it must not withdraw the replacement.
+  const replacedNow = (rows: MilestoneAwardRow[]) => rows.map((r, i) => (i === 0 ? { ...r, awardId: 'award-replacement' } : r))
+
+  it('single row: an award replaced under the open confirm (same key and status, new id) is not reverted', async () => {
+    const view = renderClient('prepared', 3)
+    await openTab('prepared', 3)
+    await pickMenuItem(rowMenuTrigger('Guard 0000'), 'Revert')
+    await dialog()
+    rerenderWith(view, replacedNow(makeRows(3, 'prepared')))
+    fireEvent.click(await dialogBtn('Revert'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(revert).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('bulk: an award replaced under the open confirm is dropped; the untouched rows are sent', async () => {
+    bulkRevert.mockResolvedValue({ ok: true, reverted: 2, toPrepared: 0, toPending: 2, unchanged: 0 })
+    const view = renderClient('prepared', 3)
+    await openTab('prepared', 3)
+    fireEvent.click(screen.getByLabelText('Select all 3 prepared awards in this filter'))
+    await screen.findByText('3 selected')
+    await pickMenuItem(bulkMenuTrigger(3), 'Revert (3)')
+    await dialog()
+    rerenderWith(view, replacedNow(makeRows(3, 'prepared')))
+    fireEvent.click(await dialogBtn('Revert 3'))
+    await waitFor(() => expect(bulkRevert).toHaveBeenCalledTimes(1))
+    expect(bulkRevert).toHaveBeenCalledWith(['award-0001', 'award-0002'])
+  })
 })
 
 describe('AwardsWorklistClient phone cards', () => {

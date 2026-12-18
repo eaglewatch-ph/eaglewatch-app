@@ -434,10 +434,11 @@ export function AwardsWorklistClient({
     if (!target) return
     // Rows can change under the open box (a refresh lands): act only on those still in the current rows with the status the box was opened for
     // and not already done. The server plans from the current status, so a row that moved on would be withdrawn from the wrong state.
+    // The award id must be the one the box was opened for: a reverted-then-prepared-again award has a new id under the same key and status.
     const current = new Map(rows.map(r => [rowKey(r), r]))
     const targets = target.rows.flatMap(r => {
       const now = current.get(rowKey(r))
-      return now && now.status === target.status && !doneKeys.has(rowKey(now)) ? [now] : []
+      return now && now.awardId === r.awardId && now.status === target.status && !doneKeys.has(rowKey(now)) ? [now] : []
     })
     if (targets.length === 0) return
     if (target.bulk) handleBulkRevert(targets)

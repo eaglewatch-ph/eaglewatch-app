@@ -24,7 +24,8 @@ export function makeFormDataRedirectHandler(call: CallAction): QueueHandler {
     try {
       const res = await call(fd)
       // Did not throw → it's an error object (success would have redirect()ed).
-      // A rate-limit result's `error` is the raw code 'rate_limit_exceeded'; its `message` is the readable text (#2201), as in soundoff.ts.
+      // A rate-limit result carries the readable text either in `message` (with `error` = the raw code 'rate_limit_exceeded', #2201) or in
+      // `error` (with the raw code in `code`, #304); rateLimitedFlag reads either. Any other result with retryAfter is a "could not verify" retry.
       const error = (res && ('message' in res && res.message || 'error' in res && res.error)) || 'Submission failed.'
       const transient = !!(res && 'retryAfter' in res && res.retryAfter != null) // rate-limit refills
       if (!transient) return { ok: false, transient: false, error }

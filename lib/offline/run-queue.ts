@@ -506,7 +506,7 @@ type Replay = { kind: 'result'; result: ReplayResult } | { kind: 'threw'; error:
  */
 async function applyReplay(a: Attempt, replay: Replay, now: () => number, deps: RunQueueDeps): Promise<void> {
   const { item } = a
-  const bump = (error: string, retryAfterMs?: number) => finish(a, { kind: 'bump', error, at: now(), retryAfterMs })
+  const bump = (error: string, retryAfterMs?: number, at: number = now()) => finish(a, { kind: 'bump', error, at, retryAfterMs })
   if (replay.kind === 'threw') {
     // The photo this item saves was retired by the storage cleanup (EW410): the same item never succeeds, so keep it visible as
     // failed with the fixed text (never dropped silently). EW411 is a transient server-side condition: retry with the fixed retry text.
@@ -529,10 +529,12 @@ async function applyReplay(a: Attempt, replay: Replay, now: () => number, deps: 
     for (const prefix of targets.prefixes) clearDraftsByPrefix(prefix)
     if (result.note && ownerSignedIn(item) && !notedAnnounced.has(item.id)) { notedAnnounced.add(item.id); deps.onNote?.(item, result.note) }
   } else if (result.transient) {
-    const { answer } = await bump(result.error, result.retryAfterMs)
+    // One refusal time for the row's stamp and the form's hold: a tab suspended during the write must not restart the hold's countdown at resume.
+    const at = now()
+    const { answer } = await bump(result.error, result.retryAfterMs, at)
     // Only an answer this tab still owns installs the hold ('lost' = a late answer for a row another tab took over); 'failed' (the write
     // did not stick) keeps it, as the in-memory fallback (h11).
-    if (answer !== 'lost' && result.rateLimited && result.retryAfterMs !== undefined) rateLimitHold.set(holdKey(item.userId, item.formId), { at: now(), ms: result.retryAfterMs })
+    if (answer !== 'lost' && result.rateLimited && result.retryAfterMs !== undefined) rateLimitHold.set(holdKey(item.userId, item.formId), { at, ms: result.retryAfterMs })
   } else {
     await finish(a, { kind: 'fail', error: result.error })
   }

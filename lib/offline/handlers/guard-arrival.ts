@@ -24,7 +24,7 @@ type RecordArrival = (input: {
   soundedOffAt: string
   photoUrl: string | null
   clientSubmissionId: string
-}) => Promise<{ ok?: true; data?: { id: string; alreadyRecorded?: AlreadyRecordedArrival } } | { error: string; retryAfter?: number }>
+}) => Promise<{ ok?: true; data?: { id: string; alreadyRecorded?: AlreadyRecordedArrival } } | { error: string; code?: string; retryAfter?: number }>
 
 export function makeGuardArrivalHandler(record: RecordArrival): QueueHandler {
   return async (item: QueueItem, uploadedUrls: Record<string, string[]>): Promise<ReplayResult> => {
@@ -47,7 +47,8 @@ export function makeGuardArrivalHandler(record: RecordArrival): QueueHandler {
         }
         return { ok: true }
       }
-      // `retryAfter` marks "could not verify" (a failed read, #2096): keep it queued, like the form-data replay handler does.
+      // `retryAfter` marks a retryable refusal: "could not verify" (a failed read, #2096) or a rate limit (`code: 'rate_limit_exceeded'`, #304,
+      // which also holds the rest of this form's backlog). Keep it queued, like the form-data replay handler does.
       const failure = res as { error?: string; code?: string; retryAfter?: number }
       const error = failure.error ?? 'Failed to record arrival.'
       if (failure.retryAfter == null) return { ok: false, transient: false, error }

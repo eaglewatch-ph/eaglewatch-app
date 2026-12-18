@@ -34,7 +34,8 @@ import { arrivalRecordedBy, type AlreadyRecordedArrival } from '@/lib/deployment
 // record; callers word it with alreadyRecordedMessage().
 type ActionResult =
   | { ok: true; data: { id: string; alreadyRecorded?: AlreadyRecordedArrival } }
-  // retryAfter marks a "could not verify" result (a failed read): the offline replay keeps the item queued instead of failing it for good.
+  // retryAfter marks a retryable refusal, a "could not verify" result (a failed read) or a rate limit (`code: 'rate_limit_exceeded'`):
+  // the offline replay keeps the item queued instead of failing it for good.
   | { ok?: false; error: string; code?: string; retryAfter?: number }
 
 // Revalidation: any revalidatePath in an action makes its response carry a full

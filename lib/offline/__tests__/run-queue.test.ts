@@ -945,6 +945,23 @@ describe('run-queue: retry on schedule (R3-F1, R4, R5, #1874)', () => {
       expect(sentIds(log)).toEqual(['a', 'b']) // b is not held by a stale answer
     })
 
+    // Catches: a tab suspended while the refusal is being saved restarting the form-wide hold from the resume time, so every row of that
+    // form waits past the server's deadline (up to another hour).
+    it('the hold counts from the refusal, not from when the save finished', async () => {
+      const log: string[] = []
+      let answered = false
+      let stamped = false
+      registerQueueHandler('f1', async (i) => { log.push(i.id); if (i.id === 'a' && !answered) { answered = true; return limited } return { ok: true as const } })
+      await enqueue(item({ id: 'a', clientSubmissionId: 'csa' }))
+      await enqueue(item({ id: 'b', clientSubmissionId: 'csb' }))
+      const SUSPENDED = 20 * 60_000
+      // The refusal is stamped at `base`; every later read sees the clock after a 20-minute suspension.
+      await runQueueOnce({ upload: okUpload, now: () => { if (!answered) return base; if (!stamped) { stamped = true; return base } return base + SUSPENDED } })
+      expect(sentIds(log)).toEqual(['a'])
+      await runQueueOnce({ upload: okUpload, now: () => base + THIRTY_MIN })
+      expect(sentIds(log)).toContain('b') // the server's deadline has passed: b goes
+    })
+
     it('a different form is not held', async () => {
       const log: string[] = []
       registerQueueHandler('f1', async (i) => { log.push(i.id); return limited })

@@ -405,7 +405,10 @@ async function reloadReview(admin: ReturnType<typeof createAdminClient>, importI
   if (imp.status !== 'preview') return { kind: 'gone', status: imp.status }
   const saved = savedOf(readPayload(imp.parsed_payload))
   const live = liveAsOfFrom(newest.row, newestManualEdit(existing))
-  const plan = await withDetachmentNames(admin, planFor(imp, existing, undefined, true))
+  const rebuilt = planFor(imp, existing, undefined, true)
+  // Same repeat flag the first preview showed: a revise or a refused Confirm must not make it vanish.
+  markPreviousDrops(rebuilt.columnBlanking, newest.row?.columns_present?.absent ?? [], newest.row?.source_quarter ?? null)
+  const plan = await withDetachmentNames(admin, rebuilt)
   const olderFile = saved ? compareWithLive(saved, live.imported, live.manualEdit) : null
   if (olderFile) plan.olderFile = olderFile
   return { kind: 'ok', plan: toClientPlan(plan), payloadRev: imp.payload_rev }

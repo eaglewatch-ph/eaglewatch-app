@@ -172,3 +172,4 @@ full record.
 - 2026-12-18 · #268 · Roster import: keep the import scripts under fixed names · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 1227 runs (400 high)
 - 2026-12-18 · #297 · Notices & exports: export fails loudly, fewer Settings reads, import repeat warning, email-off skip · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 1223 runs (399 high)
 - 2026-12-18 · #298 · Replay from zero: resignation-undo tests no longer age out (date fixtures from the run day) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1216 runs (397 high)
+- 2026-12-18 · #295 · Employee form test: wait for the tab to open, so a busy CI machine no longer fails it (#289) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1217 runs (398 high)

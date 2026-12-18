@@ -27,7 +27,7 @@ type HoldRow = { movement_id: string; reason: string | null; listed_at: string }
 type MovementRow = {
   id: string
   detachment_id: string | null
-  updated_at: string | null
+  rev: number | null
   movement_type: string | null
   effective_date: string | null
   guard: { full_name: string | null; guard_code: string | null } | null
@@ -48,7 +48,7 @@ async function loadHeld(det: string | null): Promise<HeldRow[]> {
     (chunk) =>
       sb
         .from('guard_movement_reports')
-        .select('id, detachment_id, updated_at, movement_type, effective_date, guard:employees!guard_id(full_name, guard_code), detachment:detachments!detachment_id(name)')
+        .select('id, detachment_id, rev, movement_type, effective_date, guard:employees!guard_id(full_name, guard_code), detachment:detachments!detachment_id(name)')
         .in('id', chunk),
   )
   const byId = new Map(movements.map((m) => [m.id, m]))
@@ -61,7 +61,7 @@ async function loadHeld(det: string | null): Promise<HeldRow[]> {
       guardName,
       storeName: m?.detachment?.name ?? 'No store',
       effectiveDate: m?.effective_date ?? '',
-      updatedAt: m?.updated_at ?? '',
+      rev: typeof m?.rev === 'number' ? m.rev : null,
       listedAt: h.listed_at,
       reason: h.reason ?? '',
     }

@@ -18,7 +18,7 @@ import HeldMovementsList, { type HeldRow } from '@/app/dashboard/admin/deploymen
 
 const ROW: HeldRow = {
   movementId: 'm1', typeLabel: 'New guard', guardName: 'Juan Dela Cruz (G-1)', storeName: 'Store A',
-  effectiveDate: '2026-12-11', updatedAt: '2026-12-11T01:00:00Z', listedAt: '2026-12-12T00:00:00Z', reason: 'cutover_shape_new_guard',
+  effectiveDate: '2026-12-11', rev: 3, listedAt: '2026-12-12T00:00:00Z', reason: 'cutover_shape_new_guard',
 }
 
 async function openAndConfirm() {

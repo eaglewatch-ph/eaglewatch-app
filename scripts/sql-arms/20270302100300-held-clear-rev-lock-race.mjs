@@ -1,21 +1,21 @@
-// scripts/sql-arms/20270226100000-held-clear-version-lock-race.mjs
+// scripts/sql-arms/20270302100300-held-clear-rev-lock-race.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
-// 20270226100000 (#244, R2-B1 / R3-S1): the CROSS-SESSION proof that gm_clear_untrusted_movement compares the movement's version UNDER A ROW LOCK. The functional proof (allow / deny, NULL version,
-// a stale version, the 2-argument form gone) is supabase/tests/gm_edit_family.test.sql B23-B25 and F7-F8; those pass an already-stale timestamp, so they would still pass if the FOR UPDATE were dropped.
-// This spec holds what one session cannot show: a clear that starts while another session's edit of the movement (which stamps updated_at) is still uncommitted.
+// 20270302100300 (#244 R2-B1 / R3-S1, #256, #252): the CROSS-SESSION proof that gm_clear_untrusted_movement (the final bigint form, audited in its own transaction) compares the movement's version (rev) UNDER A ROW LOCK.
+// The functional proof (allow / deny, NULL version, a stale version, the audit row) is supabase/tests/gm_edit_family.test.sql B23-B25, F7-F8 and G1-G12; those finish the movement write before the clear starts, so they
+// would still pass if the FOR UPDATE were dropped. This spec holds what one session cannot show: a clear that starts while another session's edit of the movement (the real rev trigger moves rev) is still uncommitted.
 //
-// WORLD: a minimal stand-in (guard_movement_reports with updated_at, gm_untrusted_movements, a no-op _gm_require, auth.uid() from the claims GUC) carrying THIS migration's function, cut out by
-// markers (a missing marker throws). The arm runs SET ROLE authenticated with claims; the function is SECURITY DEFINER (owner), so RLS is not modelled.
+// WORLD: a minimal stand-in (guard_movement_reports with rev, gm_untrusted_movements, audit_log, profiles, auth.users, a no-op _gm_require, auth.uid() from the claims GUC) carrying THIS migration's function and its rev
+// trigger, cut out by markers (a missing marker throws). The arm runs SET ROLE authenticated with claims; the function is SECURITY DEFINER (owner), so RLS is not modelled.
 // HARNESS: the dblink holder / arm pattern of 20270124120000-request-delete-live-guard-race.mjs. Nothing is timed by sleeping: every wait is "until blocked" or "until finished", bounded.
 //
-//   a   holder = an edit of the held movement (updated_at re-stamped), uncommitted; arm = the clear with the version the super admin reviewed (before the edit): BLOCKS on the movement, and after
-//       the holder commits it answers {"status":"changed"} and the hold is still open. CONTROL (the FOR UPDATE removed): the clear returns 'cleared' at once on the pre-edit version and the hold is
-//       released while the edit lands.
-//   b   (allow) nothing pending: the clear with the current version clears the hold.
+//   a   holder = an edit of the held movement (the rev trigger moves rev), uncommitted; arm = the clear with the version the super admin reviewed (before the edit): BLOCKS on the movement, and after
+//       the holder commits it answers {"status":"changed"} and the hold is still open and NO audit row was written. CONTROL (the FOR UPDATE removed): the clear returns 'cleared' at
+//       once on the pre-edit version and the hold is released while the edit lands.
+//   b   (allow) nothing pending: the clear with the current version clears the hold and writes exactly one guard_movement.held_clear audit row.
 import fs from 'node:fs'
 
-const MIG = fs.readFileSync('supabase/migrations/20270226100000_held_clear_version_check.sql', 'utf8')
+const MIG = fs.readFileSync('supabase/migrations/20270302100300_guard_movement_rev.sql', 'utf8')
 
 function cut(sql, re, what) {
   const hits = sql.match(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`))
@@ -28,17 +28,19 @@ function mutate(sql, re, to, what) {
   return sql.replace(re, () => to)
 }
 
-const CLEAR_FN = cut(MIG, /CREATE OR REPLACE FUNCTION public\.gm_clear_untrusted_movement\(p_id uuid, p_note text, p_expected_updated_at timestamptz\)[\s\S]*?\n\$fn\$;/, 'gm_clear_untrusted_movement')
-const GRANT = 'GRANT EXECUTE ON FUNCTION public.gm_clear_untrusted_movement(uuid, text, timestamptz) TO authenticated;'
+const CLEAR_FN = cut(MIG, /CREATE OR REPLACE FUNCTION public\.gm_clear_untrusted_movement\(p_id uuid, p_note text, p_expected_rev bigint, p_audit jsonb\)[\s\S]*?\n\$fn\$;/, 'gm_clear_untrusted_movement')
+const GRANT = 'GRANT EXECUTE ON FUNCTION public.gm_clear_untrusted_movement(uuid, text, bigint, jsonb) TO authenticated;'
 cut(MIG, new RegExp(GRANT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'the grant')
-const PAYLOAD = `${CLEAR_FN}\n${GRANT}`
+const BUMP_FN = cut(MIG, /CREATE OR REPLACE FUNCTION public\.guard_movement_reports_bump_rev\(\)[\s\S]*?\n\$fn\$;/, 'guard_movement_reports_bump_rev')
+const REV_TRIGGER = cut(MIG, /CREATE OR REPLACE TRIGGER trg_zz_guard_movement_reports_rev\n[^;]*;/, 'the rev trigger')
+const PAYLOAD = `${BUMP_FN}\n${REV_TRIGGER}\n${CLEAR_FN}\n${GRANT}`
 // control = the same function with the row lock removed: a plain read of the version
-const NO_LOCK = `${mutate(CLEAR_FN, /WHERE r\.id = p_id FOR UPDATE;/, 'WHERE r.id = p_id;', 'clear without FOR UPDATE')}\n${GRANT}`
+const NO_LOCK = `${BUMP_FN}\n${REV_TRIGGER}\n${mutate(CLEAR_FN, /WHERE r\.id = p_id FOR UPDATE;/, 'WHERE r.id = p_id;', 'clear without FOR UPDATE')}\n${GRANT}`
 
 const M = 'c2c2c2c2-0000-4000-8000-000000000001'
 const U = 'a2a2a2a2-0000-4000-8000-000000000001'
-const V0 = '2026-12-11 01:00:00+00' // the version the super admin reviewed
-const V1 = '2026-12-11 02:00:00+00' // the version after the edit
+const V0 = 1 // the version (rev) the super admin reviewed
+const V1 = 2 // the version after the edit
 const CONN = (label) => `dbname=arm user=postgres password=throwaway application_name=rl_${label} options=-cstatement_timeout=40000`
 
 const fixture = `
@@ -46,8 +48,11 @@ CREATE EXTENSION dblink;
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $f$ SELECT nullif(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub', '')::uuid $f$;
 GRANT USAGE ON SCHEMA auth TO authenticated;
+CREATE TABLE auth.users (id uuid PRIMARY KEY, email text);
 CREATE FUNCTION public._gm_require(p_role text, p_a uuid DEFAULT NULL, p_b uuid DEFAULT NULL) RETURNS void LANGUAGE sql AS $f$ SELECT $f$;
-CREATE TABLE public.guard_movement_reports (id uuid PRIMARY KEY, updated_at timestamptz NOT NULL, notes text);
+CREATE TABLE public.profiles (id uuid PRIMARY KEY, email text);
+CREATE TABLE public.audit_log (id bigserial PRIMARY KEY, created_at timestamptz NOT NULL, actor_id uuid, actor_email text, actor_role text, action text NOT NULL, resource_type text, resource_id text, ip text, user_agent text, metadata jsonb);
+CREATE TABLE public.guard_movement_reports (id uuid PRIMARY KEY, rev bigint NOT NULL DEFAULT 1, notes text);
 CREATE TABLE public.gm_untrusted_movements (movement_id uuid PRIMARY KEY REFERENCES public.guard_movement_reports(id), reason text NOT NULL, cleared_at timestamptz, cleared_by uuid, clear_note text);
 
 CREATE SCHEMA fx;
@@ -93,12 +98,14 @@ BEGIN
 END $f$;
 -- readers (the committed state)
 CREATE FUNCTION fx.hold_open() RETURNS boolean LANGUAGE sql AS $f$ SELECT cleared_at IS NULL FROM public.gm_untrusted_movements WHERE movement_id = '${M}' $f$;
-CREATE FUNCTION fx.edit_stamp() RETURNS timestamptz LANGUAGE sql AS $f$ SELECT updated_at FROM public.guard_movement_reports WHERE id = '${M}' $f$;
+CREATE FUNCTION fx.edit_stamp() RETURNS bigint LANGUAGE sql AS $f$ SELECT rev FROM public.guard_movement_reports WHERE id = '${M}' $f$;
+CREATE FUNCTION fx.audit_rows() RETURNS bigint LANGUAGE sql AS $f$ SELECT count(*) FROM public.audit_log WHERE action = 'guard_movement.held_clear' AND resource_id = '${M}' $f$;
 `
 
 // the world every arm starts from: a held movement at the version the super admin reviewed
 const world = `
-INSERT INTO public.guard_movement_reports (id, updated_at) VALUES ('${M}', '${V0}');
+INSERT INTO public.profiles (id, email) VALUES ('${U}', 'Super.Admin@example.test');
+INSERT INTO public.guard_movement_reports (id) VALUES ('${M}');
 INSERT INTO public.gm_untrusted_movements (movement_id, reason) VALUES ('${M}', 'pgtap');`
 
 const assert = (cond, msg) => `DO $t$ BEGIN IF (${cond}) IS NOT TRUE THEN RAISE EXCEPTION '${msg}'; END IF; END $t$;`
@@ -112,8 +119,8 @@ END $t$;`
 const got = (...steps) => steps.map((s) => `coalesce(${out(s)}, 'null') || ' ' || coalesce(${detail(s)}, 'null')`).join(` || ' | ' || `)
 
 const asSuperAdmin = (label) => `SELECT fx.exec('${label}', 'SET ROLE authenticated'); SELECT fx.exec('${label}', $q$SET request.jwt.claims = '{"sub":"${U}","role":"authenticated"}'$q$);`
-const EDIT = `UPDATE public.guard_movement_reports SET updated_at = '${V1}', notes = 'edited' WHERE id = '${M}'`
-const clearAt = (v) => `SELECT public.gm_clear_untrusted_movement('${M}', 'reviewed on paper', '${v}')::text`
+const EDIT = `UPDATE public.guard_movement_reports SET notes = 'edited' WHERE id = '${M}'`   // the rev trigger moves rev
+const clearAt = (v) => `SELECT public.gm_clear_untrusted_movement('${M}', 'reviewed on paper', ${v}, '{"ip":"198.51.100.7","user_agent":"arm-agent"}'::jsonb)::text`
 
 // holder = the edit, uncommitted; arm = the clear with the pre-edit version (blocks on the movement; judged after the holder commits)
 const scheduleBlocked = `
@@ -139,20 +146,20 @@ export default {
   fixture,
   payload: PAYLOAD,
   arms: [
-    { name: 'SMOKE: the payload loads: the version-checked clear exists',
+    { name: 'SMOKE: the payload loads: the final version-checked clear exists',
       setup: world,
-      check: assert(`to_regprocedure('public.gm_clear_untrusted_movement(uuid, text, timestamptz)') IS NOT NULL`, 'smoke: the function must exist'),
+      check: assert(`to_regprocedure('public.gm_clear_untrusted_movement(uuid, text, bigint, jsonb)') IS NOT NULL`, 'smoke: the function must exist'),
       expect: 'pass' },
 
     { name: 'a. HOLDER = an edit of the held movement (uncommitted): the clear with the reviewed version blocks, then answers changed; the hold stays open',
       setup: world,
       check: `${scheduleBlocked}
-${assert(`${out('a_clear')} = 'ok' AND ${detail('a_clear')} = '{"status": "changed"}' AND fx.hold_open() AND fx.edit_stamp() = '${V1}'`, 'race a: the clear must wait for the edit and then answer changed, leaving the hold open')}`,
+${assert(`${out('a_clear')} = 'ok' AND ${detail('a_clear')} = '{"status": "changed"}' AND fx.hold_open() AND fx.edit_stamp() = ${V1} AND fx.audit_rows() = 0`, 'race a: the clear must wait for the edit and then answer changed, leaving the hold open with no audit row')}`,
       expect: 'pass' },
     { name: 'a. CONTROL (the FOR UPDATE removed): the clear answers cleared on the pre-edit version and the hold is released while the edit lands',
       payload: NO_LOCK, setup: world,
       check: `${scheduleStale}
-${verdict(`${out('a_clear')} = 'ok' AND ${detail('a_clear')} = '{"status": "cleared"}' AND NOT fx.hold_open() AND fx.edit_stamp() = '${V1}'`, 'race a: the hold was released on a version that had been edited', got('a_clear'))}`,
+${verdict(`${out('a_clear')} = 'ok' AND ${detail('a_clear')} = '{"status": "cleared"}' AND NOT fx.hold_open() AND fx.edit_stamp() = ${V1}`, 'race a: the hold was released on a version that had been edited', got('a_clear'))}`,
       expectError: 'race a: the hold was released on a version that had been edited' },
 
     { name: 'b. ALLOW: nothing pending: the clear with the current version clears the hold',
@@ -162,7 +169,7 @@ SELECT fx.conn('arm');
 ${asSuperAdmin('arm')}
 SELECT fx.send('arm', 'b_clear', $q$${clearAt(V0)}$q$);
 SELECT fx.finish('arm', 'b_clear');
-${assert(`${out('b_clear')} = 'ok' AND ${detail('b_clear')} = '{"status": "cleared"}' AND NOT fx.hold_open()`, 'race b: a clear at the current version must clear the hold')}`,
+${assert(`${out('b_clear')} = 'ok' AND ${detail('b_clear')} = '{"status": "cleared"}' AND NOT fx.hold_open() AND fx.audit_rows() = 1`, 'race b: a clear at the current version must clear the hold and write its one audit row')}`,
       expect: 'pass' },
   ],
 }

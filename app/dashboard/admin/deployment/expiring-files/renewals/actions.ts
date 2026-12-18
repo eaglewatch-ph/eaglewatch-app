@@ -272,6 +272,9 @@ async function takeOverStaleClaim(
   // The same stale claim still owns the row: the swap did not commit (a timeout), so this is retryable, not "already decided".
   if (fresh.status === 'approved' && fresh.claim_id === staleClaimId) return { error: TAKEOVER_RETRY_ERROR }
   if (fresh.status !== 'pending') return { error: ALREADY_DECIDED_ERROR }
+  // Bound to the revision this take-over's own swap produced: the stale row's rev + 1 (the rev trigger adds exactly one per UPDATE, and the swap is one
+  // UPDATE). A pending row at any other revision was rejected / reopened / edited in the gap, so the reviewer never saw it: refresh, never claim it.
+  if (Number(fresh.rev) !== Number(stale.rev) + 1) return { error: RENEWAL_CHANGED_SINCE_OPENED }
   return { sub: fresh }
 }
 
@@ -373,8 +376,9 @@ async function approveCore(
 
   let sub = await loadSubmission(admin as any, input.submissionId)
   if (!sub) return { error: 'Submission not found.' }
-  // The revision the reviewer OPENED, compared BEFORE any take-over (which bumps rev) and before every exit; the claims below then bind to the
-  // revision loaded here, so a change after this point is refused by the claim itself. A present value that is not a positive integer fails closed.
+  // The revision the reviewer OPENED, compared BEFORE any take-over (which bumps rev) and before every exit; the take-over then accepts only the
+  // revision its own swap produced, and the claims and both already-current closers below bind to the revision loaded here (sub.rev), so a change
+  // after this point is refused by the database write itself. A present value that is not a positive integer fails closed.
   if (input.expectedRev !== undefined && (!Number.isSafeInteger(input.expectedRev) || input.expectedRev < 1 || input.expectedRev !== Number(sub.rev))) {
     return { error: RENEWAL_CHANGED_SINCE_OPENED }
   }
@@ -588,7 +592,8 @@ async function approveCore(
       // An address document: the close and its check row are ONE transaction (the existing closer is called unchanged inside it).
       const t = await callCheckedTransition(admin, 'doc201_close_already_current_checked', {
         p_submission_id: sub.id, p_actor: user.id, p_attempt: crypto.randomUUID(),
-        p_effective_expiry: effectiveExpiry, p_current_expiry: currentExpiry, p_check: checkJson,
+        // expected_rev binds the close to the revision loaded above, as the claim below: a reject + reopen after the check cannot be confirmed.
+        p_effective_expiry: effectiveExpiry, p_current_expiry: currentExpiry, p_check: { ...checkJson, expected_rev: sub.rev },
       })
       // The closer's own other statuses (no_longer_holds, changed, not_found, invalid) keep today's wording.
       const fail = checkedFailure(t, { other: 'Could not close the renewal. Please retry.' })
@@ -601,6 +606,7 @@ async function approveCore(
           p_actor: user.id,
           p_effective_expiry: effectiveExpiry,
           p_current_expiry: currentExpiry,
+          p_expected_rev: sub.rev, // bound to the revision loaded above (a reject + reopen after the check is rev_changed, never confirmed)
         })
       } catch {
         return { error: 'Could not close the renewal. Please retry.' }
@@ -608,6 +614,7 @@ async function approveCore(
       if (closed.error) return { error: 'Could not close the renewal. Please retry.' }
       const closeStatus = (closed.data as { status?: string } | null)?.status
       if (closeStatus === 'already_decided') return { error: ALREADY_DECIDED_ERROR }
+      if (closeStatus === 'rev_changed') return { error: RENEWAL_CHANGED_SINCE_OPENED }
       if (closeStatus !== 'ok') return { error: 'Could not close the renewal. Please retry.' }
     }
     const address = await finishAfterApproval() // closed as confirmed_by_import: decidable

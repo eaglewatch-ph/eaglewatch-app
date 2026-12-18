@@ -116,7 +116,7 @@ const RECORD_DATE_ABOVE = addDaysPHT(todayPHT(), 700)
 
 function setSub(typeKey: string) {
   mocks.sub.current = {
-    id: '5ab00000-0000-4000-8000-0000000000a1', status: 'pending', employee_id: 'emp-1', document_type_id: 'type-A', detachment_id: null,
+    id: '5ab00000-0000-4000-8000-0000000000a1', status: 'pending', rev: 4, employee_id: 'emp-1', document_type_id: 'type-A', detachment_id: null,
     submitted_by: 'u2', submitted_at: '2026-11-01T00:00:00Z', proposed_expiry: PROPOSED,
     issue_date: null, document_number: null, file_path: 'renewals/emp-1/x.pdf', file_name: 'x.pdf', file_size: 1, mime_type: 'application/pdf',
     document_types: { key: typeKey, label: 'Doc', reminder_days: [60, 30, 7] },
@@ -179,6 +179,8 @@ describe('LESC approval reads the licence, not the record', () => {
     expect(mocks.apply).toHaveBeenCalledTimes(1)
     // an address document closes through the checked wrapper (the close and its check row are one transaction)
     expect(mocks.apply.mock.calls[0][0]).toBe('doc201_close_already_current_checked')
+    // R3-B4: the checked close is bound to the revision loaded, as the checked claim is (a reject + reopen after the check cannot be confirmed)
+    expect((mocks.apply.mock.calls[0][1] as any).p_check.expected_rev).toBe(4)
     expect(mocks.subUpdates).toEqual([])
     expect(mocks.copy).not.toHaveBeenCalled()
   })

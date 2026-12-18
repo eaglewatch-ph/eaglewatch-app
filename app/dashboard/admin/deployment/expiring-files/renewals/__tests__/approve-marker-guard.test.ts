@@ -88,7 +88,7 @@ vi.mock('@/lib/supabase/admin', () => ({
                 if (mocks.reloadAfterHit.current !== undefined) mocks.sub.current = mocks.reloadAfterHit.current
                 return { data: null, error: mocks.takeoverErr.current }
               }
-              if (mocks.takeover.current) mocks.sub.current = mocks.reloadAfterHit.current !== undefined ? mocks.reloadAfterHit.current : { ...mocks.sub.current, status: 'pending', claim_id: null }
+              if (mocks.takeover.current) mocks.sub.current = mocks.reloadAfterHit.current !== undefined ? mocks.reloadAfterHit.current : { ...mocks.sub.current, status: 'pending', claim_id: null, rev: Number(mocks.sub.current.rev) + 1 } // the rev trigger: one bump per UPDATE
               else if (mocks.consumedOnMiss.current) mocks.sub.current = { ...mocks.sub.current, claim_id: null }
               return { data: mocks.takeover.current, error: null }
             }
@@ -274,6 +274,18 @@ describe('approve marker guard', () => {
       // the swap is bound to the stale claim and its age, so it can never undo a newer attempt's claim
       expect(mocks.filters).toEqual(expect.arrayContaining([['eq', 'status', 'approved'], ['eq', 'claim_id', 'claim-old'], ['lt', 'decided_at', expect.any(String)]]))
       expect(mocks.apply).toHaveBeenCalledTimes(1)
+    })
+
+    // R3-B3: the stuck row (rev 4) was taken over (rev 5) and, before the reload, rejected and reopened elsewhere (now pending at rev 6).
+    // Failure caught: the reload accepted ANY pending row, so the approver claimed a revision nobody reviewed.
+    it('the reload after the take-over shows a pending row at a revision the swap did not produce: changed since opened, no claim, no apply', async () => {
+      mocks.sub.current = claimedRow(minutesAgo(10))
+      mocks.takeover.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      mocks.reloadAfterHit.current = { ...claimedRow(minutesAgo(10)), status: 'pending', claim_id: null, rev: 6 }
+      mocks.claim.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ error: 'This renewal changed since you opened it — refresh and try again.' })
+      expect(mocks.subUpdates).toHaveLength(1) // the take-over swap only
+      expect(mocks.apply).not.toHaveBeenCalled()
     })
 
     it('approve on a FRESH claimed row is refused: an apply may still be running, nothing is taken over', async () => {

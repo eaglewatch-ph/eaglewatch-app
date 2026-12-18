@@ -406,6 +406,8 @@ export type RenewalFilterValues = {
 }
 
 const DEFAULT_PENDING_PAGE_SIZE = 15
+/** Shown instead of approving a waiting row whose revision the page could not read (the approval would skip the changed-since-opened check). */
+const REVISION_UNREAD_TEXT = 'This renewal\'s version could not be read, so it was not approved. Refresh the page and try again.'
 
 export default function RenewalsQueueClient({
   pending, pendingTotal, pendingLoadFailed = false, pendingPage = 0, pendingPageSize = DEFAULT_PENDING_PAGE_SIZE, pendingSort = null, pendingSizeInUrl = false, decidedSizeInUrl = false,
@@ -684,6 +686,8 @@ export default function RenewalsQueueClient({
   }
 
   function onApprove(row: RenewalQueueRow, corrected?: string, correctedNum?: string, address?: AddressDecisionInput, addressCheck?: ApproverCheckInput) {
+    // Fail closed: a waiting row whose revision the page could not read is never approved without it (that would skip the changed-since-opened check).
+    if (row.rev == null) { setMessage(REVISION_UNREAD_TEXT); return }
     // A number is only SENT when it actually differs from what was submitted:
     // omitting the field is the action's "don't touch it" signal, while
     // sending a blank string means "clear it".
@@ -697,7 +701,7 @@ export default function RenewalsQueueClient({
           ...(numberChanged ? { correctedNumber: correctedNum } : {}),
           ...(address ? { address } : {}),
           ...(addressCheck ? { addressCheck } : {}),
-          ...(row.rev != null ? { expectedRev: row.rev } : {}),
+          expectedRev: row.rev,
         })
         // The server answered. approveRenewal revalidates on every ok path (approved and already-current), so that is the one repaint owner: an ok
         // needs no client refresh (which also covers a refresh an earlier rejection left owed). A returned error revalidates nothing, and the
@@ -820,9 +824,11 @@ export default function RenewalsQueueClient({
 
   function onBulkApprove() {
     const ids = selectedIds
+    // As onApprove: one selected row without a readable revision stops the whole batch (nothing is sent).
+    if (ids.some((id) => pending.find((r) => r.id === id)?.rev == null)) { setMessage(REVISION_UNREAD_TEXT); return }
     startTransition(async () => {
       try {
-        const res = await bulkApproveRenewals({ submissionIds: ids, ...(ids.some((id) => pending.find((r) => r.id === id)?.rev != null) ? { expectedRevs: ids.map((id) => ({ id, rev: pending.find((r) => r.id === id)?.rev ?? null })) } : {}),...(bulkNeedsCheck && bulkTicked ? { addressCheckedFor: ids.map((id) => ({ id, stamp: pending.find((r) => r.id === id)?.addressStamp ?? null })) } : {}) })
+        const res = await bulkApproveRenewals({ submissionIds: ids, expectedRevs: ids.map((id) => ({ id, rev: pending.find((r) => r.id === id)?.rev ?? null })), ...(bulkNeedsCheck && bulkTicked ? { addressCheckedFor: ids.map((id) => ({ id, stamp: pending.find((r) => r.id === id)?.addressStamp ?? null })) } : {}) })
         const owed = noteServerReached()
         if ('error' in res) { setMessage(errMessage(res)); if (owed) await safeRefresh(); return }
         clearSelection()

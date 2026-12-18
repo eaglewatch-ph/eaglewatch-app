@@ -178,7 +178,7 @@ export function approverCheckPayload(plan: ParsedApproverCheck, viaBulk: boolean
 export type CheckedTransition =
   | { kind: 'ok' }
   | { kind: 'already_decided' }
-  | { kind: 'rev_changed' }       // claim only: the row is still pending but its revision is no longer the one the approver loaded
+  | { kind: 'rev_changed' }       // claim and checked close: the row is still pending but its revision is no longer the one the approver loaded
   | { kind: 'already_applied' }   // claim only: a pending submission whose apply already committed (only the recovery may approve it)
   | { kind: 'no_event' }
   | { kind: 'cancelled' }

@@ -59,7 +59,7 @@ const pendingRow = {
   issueDate: null, documentNumber: 'N-1', filePath: 'emp-1/nbi/scan.pdf', fileName: 'nbi-scan.pdf', mimeType: 'application/pdf',
   submittedAt: '2026-11-01T01:00:00Z', submittedByName: 'Sup', status: 'pending', rejectedReason: null, decidedAt: null, decidedByName: null,
   selfSubmitted: false, dateWarning: null, lapsedBeforeReview: false, hardCopyPromisedBy: null, hardCopyPromiseKind: null,
-  hardCopyCollectedOn: null, hardCopyPromiserRole: null, address: null,
+  hardCopyCollectedOn: null, hardCopyPromiserRole: null, address: null, rev: 1,
 }
 const nbiRow = { ...pendingRow, docLabel: 'NBI Clearance', docKey: 'nbi_clearance' }
 const differentRow = { ...nbiRow, address: { check: 'different', decision: null, waiting: false, changedSinceUpload: false } }
@@ -124,7 +124,7 @@ describe('renewals queue scan preview (shared ScanPreviewDialog)', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'View' })[0])
     await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
-    await waitFor(() => expect(h.approve).toHaveBeenCalledWith({ submissionId: 's1' }))
+    await waitFor(() => expect(h.approve).toHaveBeenCalledWith({ submissionId: 's1', expectedRev: 1 }))
     expect(screen.queryByTitle('nbi-scan.pdf')).toBeNull()
   })
 })
@@ -531,7 +531,7 @@ describe('approver address check: bulk', () => {
     fireEvent.click(screen.getByLabelText(ADDRESS_BULK_CHECK_LABEL))
     expect(approveSelected().disabled).toBe(false)
     fireEvent.click(approveSelected())
-    await waitFor(() => expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s1'], addressCheckedFor: [{ id: 's1', stamp: 'stamp-s1' }] }))
+    await waitFor(() => expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s1'], expectedRevs: [{ id: 's1', rev: 1 }], addressCheckedFor: [{ id: 's1', stamp: 'stamp-s1' }] }))
   })
 
   // Catches: a refresh between the tick and Approve that brings a new stamp for a selected row (HR edited the address meanwhile) and still
@@ -551,14 +551,14 @@ describe('approver address check: bulk', () => {
     expect(h.bulk).not.toHaveBeenCalled()
     fireEvent.click(screen.getByLabelText(ADDRESS_BULK_CHECK_LABEL)) // ticking again confirms what is on screen now
     fireEvent.click(approveSelected())
-    await waitFor(() => expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s1'], addressCheckedFor: [{ id: 's1', stamp: 'stamp-s1-edited' }] }))
+    await waitFor(() => expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s1'], expectedRevs: [{ id: 's1', rev: 1 }], addressCheckedFor: [{ id: 's1', stamp: 'stamp-s1-edited' }] }))
   })
 
   it('a selection with no address document sends no confirmation', async () => {
     mountRows([rowA, rowC])
     pick('Select Charlie Guard Medical Certificate')
     fireEvent.click(approveSelected())
-    await waitFor(() => expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s3'] }))
+    await waitFor(() => expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s3'], expectedRevs: [{ id: 's3', rev: 1 }] }))
   })
 
   it('select A, tick, Clear, select A again: the box is unticked', () => {
@@ -588,7 +588,7 @@ describe('approver address check: bulk', () => {
     expect(approveSelected().disabled).toBe(true)
     fireEvent.click(screen.getByLabelText(ADDRESS_BULK_CHECK_LABEL))
     fireEvent.click(approveSelected())
-    await waitFor(() => expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s1', 's2'], addressCheckedFor: [{ id: 's1', stamp: 'stamp-s1' }, { id: 's2', stamp: 'stamp-s2' }] }))
+    await waitFor(() => expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s1', 's2'], expectedRevs: [{ id: 's1', rev: 1 }, { id: 's2', rev: 1 }], addressCheckedFor: [{ id: 's1', stamp: 'stamp-s1' }, { id: 's2', stamp: 'stamp-s2' }] }))
   })
 })
 

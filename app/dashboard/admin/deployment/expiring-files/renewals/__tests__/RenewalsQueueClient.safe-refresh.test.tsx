@@ -29,7 +29,7 @@ const base = {
   issueDate: null, documentNumber: 'N-1', filePath: 'emp-1/nbi/scan.pdf', fileName: 'nbi-scan.pdf', mimeType: 'application/pdf',
   submittedAt: '2026-11-01T01:00:00Z', submittedByName: 'Sup', status: 'pending', rejectedReason: null, decidedAt: null, decidedByName: null,
   selfSubmitted: false, dateWarning: null, lapsedBeforeReview: false, hardCopyPromisedBy: null, hardCopyPromiseKind: null,
-  hardCopyCollectedOn: null, hardCopyPromiserRole: null,
+  hardCopyCollectedOn: null, hardCopyPromiserRole: null, rev: 1,
 }
 const rejectedRow = { ...base, id: 's2', status: 'rejected', rejectedReason: 'blurry', decidedAt: '2026-11-02T01:00:00Z', decidedByName: 'Admin' }
 const mount = () => render(

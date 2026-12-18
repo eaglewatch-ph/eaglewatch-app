@@ -23,7 +23,7 @@ const row = {
   issueDate: null, documentNumber: 'N-1', filePath: 'emp-1/nbi/scan.pdf', fileName: 'nbi-scan.pdf', mimeType: 'application/pdf',
   submittedAt: '2026-11-01T01:00:00Z', submittedByName: 'Sup', status: 'pending', rejectedReason: null, decidedAt: null, decidedByName: null,
   selfSubmitted: false, dateWarning: null, lapsedBeforeReview: false, hardCopyPromisedBy: null, hardCopyPromiseKind: null,
-  hardCopyCollectedOn: null, hardCopyPromiserRole: null,
+  hardCopyCollectedOn: null, hardCopyPromiserRole: null, rev: 1,
 }
 const NO_FILTERS = { docTypes: '', docActive: false, detachmentId: '', detachmentLabel: '' }
 const tree = (docFilters: Partial<typeof NO_FILTERS> & { legacyDocLabel?: string } = {}) => (
@@ -279,7 +279,7 @@ describe('renewals filters', () => {
     expect(screen.queryByRole('button', { name: 'Approve selected' })).toBeNull()
     fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select Other Guard NBI Clearance' })[0])
     fireEvent.click(screen.getByRole('button', { name: 'Approve selected' }))
-    expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s2'] })
+    expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s2'], expectedRevs: [{ id: 's2', rev: 1 }] })
   })
 
   // Catches: dropping the `if (push)` guard in changePerPage, which would send a shared ?ppage= / ?rpage= link to page one for anyone with a remembered size.

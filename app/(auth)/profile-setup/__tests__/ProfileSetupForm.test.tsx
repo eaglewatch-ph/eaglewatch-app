@@ -9,7 +9,7 @@ const initial = { guard_code_input: '', first_name: '', middle_name: '', last_na
 const view = (over: Partial<typeof initial> = {}, editing = false) =>
   render(<ProfileSetupForm userId="u1" renderedStamp="" email="pat+synthetic@example.invalid" initial={{ ...initial, ...over }} editing={editing} />)
 const code = () => document.querySelector('input[name="guard_code_input"]') as HTMLInputElement
-const box = () => screen.getByLabelText(/head-office staff/i) as HTMLInputElement
+const box = () => screen.getByLabelText(/I work at the head office/i) as HTMLInputElement
 const posted = () => new FormData(document.querySelector('form') as HTMLFormElement)
 
 afterEach(cleanup)
@@ -30,6 +30,17 @@ describe('ProfileSetupForm head-office staff checkbox', () => {
     expect(code().required).toBe(true)
     expect(posted().has('guard_code_input')).toBe(true)
     expect(posted().has('office_staff')).toBe(false)
+  })
+
+  // Catches: guards ticking the office box to skip the required code with no warning that it leaves their account unlinked.
+  it('shows the guard-code help by default and a guard warning only while the office box is ticked', () => {
+    view()
+    expect(screen.getByText(/Every security guard has a guard code/i)).toBeTruthy()
+    expect(screen.queryByText(/Security guards: untick this/i)).toBeNull()
+    fireEvent.click(box())
+    expect(screen.getByText(/Security guards: untick this/i)).toBeTruthy()
+    fireEvent.click(box())
+    expect(screen.queryByText(/Security guards: untick this/i)).toBeNull()
   })
 
   // Catches: edit mode losing the saved choice, so a second save silently turns an office sign-up back into a guard one with a blank code.

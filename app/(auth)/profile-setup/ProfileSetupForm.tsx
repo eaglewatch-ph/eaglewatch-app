@@ -4,6 +4,7 @@ import { useActionState, useState } from 'react'
 import Link from 'next/link'
 import { submitProfileSetup } from './actions'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 
 const inputCls =
   `w-full text-sm border border-gray-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_ALWAYS}`
@@ -77,6 +78,9 @@ export default function ProfileSetupForm({ userId, renderedStamp, email, initial
               placeholder="e.g. 12345"
               className={inputCls}
             />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Every security guard has a guard code. Don&apos;t know yours? Ask your supervisor or HR before you continue.
+            </p>
           </div>
           <label className={`flex items-start gap-2 text-sm text-foreground ${TAP_ALWAYS}`}>
             {/* tap-ok: the wrapping <label> above carries TAP_ALWAYS and is the real target; a native checkbox is a replaced element and takes no slop */}
@@ -88,8 +92,18 @@ export default function ProfileSetupForm({ userId, renderedStamp, email, initial
               onChange={(e) => setOfficeStaff(e.target.checked)}
               className="mt-0.5 h-4 w-4 rounded border-border text-link focus:ring-blue-500"
             />
-            <span>I&apos;m head-office staff — I don&apos;t have a guard code</span>
+            <span>I work at the head office — I am not a security guard</span>
           </label>
+          <p className="-mt-2 text-xs text-muted-foreground">
+            For office employees only (accounting, HR, admin). Guards: leave this unticked and enter your guard code.
+          </p>
+          {officeStaff && (
+            <Alert role="status" className="border-warning-border bg-warning-surface text-warning-fg-strong">
+              <AlertDescription className="text-warning-fg-strong">
+                Security guards: untick this and type your guard code. Without it your account can&apos;t be matched to your employee record and you won&apos;t be able to use the app.
+              </AlertDescription>
+            </Alert>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>

@@ -185,6 +185,15 @@ describe('OffenseForm — typed values survive a save that errors', () => {
   })
 })
 
+// Catches: the form has no action, so a submit before hydration would be a native GET that puts the remarks
+// and other fields in the URL (browser history, request logs).
+describe('OffenseForm — no native GET fallback', () => {
+  it('the form is a POST form', () => {
+    const { container } = render(<OffenseForm employeeId="emp-1" />)
+    expect((container.querySelector('form') as HTMLFormElement).method).toBe('post')
+  })
+})
+
 describe('OffenseForm — safe refresh when the server is unreachable', () => {
   it('a rejected save with the server down: no refresh, the connection toast shows, the failure text stays and Save is usable', async () => {
     ping.setReachable(false)

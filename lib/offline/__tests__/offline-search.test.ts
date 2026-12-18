@@ -151,6 +151,45 @@ describe('searchEmployeesOffline', () => {
   it('respects limit', async () => {
     expect((await searchEmployeesOffline('G-', { limit: 1 })).length).toBe(1)
   })
+
+  // #310. Catches: the "Recently filed for" chips vanishing offline (an empty query returned nothing), or showing a recent that the
+  // picker's own filters (type, status, detachment, the office-staff exclusion) would refuse.
+  describe('id lookup (empty query + ids)', () => {
+    const ids = ['e4', 'e1', 'e3', 'e5', 'missing']
+
+    it('returns the saved rows whose id is asked for, in the order asked, with no query-length rule', async () => {
+      expect((await searchEmployeesOffline('', { ids })).map((x) => x.id)).toEqual(['e4', 'e1', 'e3', 'e5'])
+    })
+
+    it('honours the same filters as the name search (deny) and keeps the rest (allow)', async () => {
+      expect((await searchEmployeesOffline('', { ids, employeeTypes: ['guard'] })).map((x) => x.id)).toEqual(['e4', 'e1', 'e5'])
+      expect((await searchEmployeesOffline('', { ids, statusIn: ['on_duty'] })).map((x) => x.id)).toEqual(['e4', 'e1', 'e3'])
+      expect((await searchEmployeesOffline('', { ids, detachmentId: 'd1' })).map((x) => x.id)).toEqual(['e1'])
+    })
+
+    it('drops inactive employees by default and office staff always, as the server lookup does', async () => {
+      await idbBulkPut('employees', [
+        emp({ id: 'e6', full_name: 'Gone, Gary', status: 'resigned' }),
+        emp({ id: 'e7', full_name: 'Desk, Olive', status: 'office_staff' }),
+      ])
+      expect((await searchEmployeesOffline('', { ids: ['e6', 'e7', 'e1'] })).map((x) => x.id)).toEqual(['e1'])
+      expect((await searchEmployeesOffline('', { ids: ['e6', 'e7'], activeOnly: false })).map((x) => x.id)).toEqual(['e6'])
+    })
+
+    it('an empty query without ids, or with an empty id list, still returns nothing', async () => {
+      expect(await searchEmployeesOffline('', {})).toEqual([])
+      expect(await searchEmployeesOffline('', { ids: [] })).toEqual([])
+    })
+
+    it('a real query ignores ids (the name search is unchanged)', async () => {
+      expect((await searchEmployeesOffline('santos', { ids: ['e1'] })).map((x) => x.id)).toEqual(['e3'])
+    })
+
+    it("another account's saved roster is never offered", async () => {
+      session.current = { kind: 'user', id: 'B' }
+      expect(await searchEmployeesOffline('', { ids })).toEqual([])
+    })
+  })
 })
 
 describe('readAdmittedEmployees (A0 stamp)', () => {

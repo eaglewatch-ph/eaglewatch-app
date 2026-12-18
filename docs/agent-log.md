@@ -169,3 +169,4 @@ full record.
 - 2026-12-18 · #285 · Experience charts: readable text, standard colours, detail panels fold away (EWDS H4) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 1213 runs (396 high)
 - 2026-12-18 · #279 · Settings: allow Claude to close finished issues (guard still protects pause/rollback) · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1213 runs (396 high)
 - 2026-12-18 · #296 · McDo Settings: count earlier imports' likely-duplicate links in one read · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1227 runs (400 high)
+- 2026-12-18 · #268 · Roster import: keep the import scripts under fixed names · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 1227 runs (400 high)

@@ -19,7 +19,8 @@ export const GET = withCronHealth(sevenDayDeliver, async (sb) => {
     const ids = [...new Set(delivered.gave_up_events)].slice(0, 10).join(', ')
     problems.push(`${delivered.gave_up} group(s) given up after 5 attempts and skipped, NOT retried (first event ids ${ids || 'unknown'} in seven_day_events; the notices for them were never sent)`)
   }
-  if (emails.failed > 0) problems.push(`${emails.failed} email send(s) errored, retried later (30 min to 12 h apart)`)
+  // a given-up send is in `failed` too: only the ones still queued are "retried later"
+  if (emails.failed - emails.gave_up > 0) problems.push(`${emails.failed - emails.gave_up} email send(s) errored, retried later (30 min to 12 h apart)`)
   if (emails.gave_up > 0) problems.push(`${emails.gave_up} email(s) given up after 5 failed sends and NOT retried (see the Email Activity Log)`)
   return {
     events: delivered.events, notices: delivered.notices, skipped_backlog: delivered.skipped_backlog, skipped_disabled: delivered.skipped_disabled,

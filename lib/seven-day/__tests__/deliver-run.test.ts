@@ -53,18 +53,25 @@ function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string
     },
     update: (patch: Record<string, unknown>) => {
       let keep: string[] = []
+      let idIs: string | null = null
+      let attemptsIs: number | null = null
       const c: Record<string, unknown> = {}
       c.like = () => c
       c.is = () => c
       c.not = (_col: string, _op: string, list: string) => { keep = list.replace(/[()"]/g, '').split(',').filter(Boolean); return c }
-      c.select = () => { const hit = unsent().filter((r) => !keep.includes(r.kind)); hit.forEach((r) => stamped.add(r.id)); return Promise.resolve({ data: hit.map((r) => ({ id: r.id })), error: null }) }
-      c.in = (_c: string, ids: string[]) => { ids.forEach((i) => stamped.add(i)); return Promise.resolve({ error: null }) }
-      // a failed send writes its attempt count and retry time back by id
-      c.eq = (_c: string, id: string) => {
-        if (parkError) return Promise.resolve({ error: { code: 'XX000' } })
-        parked.set(id, { email_attempts: patch.email_attempts as number, email_retry_at: patch.email_retry_at as string | null })
-        return Promise.resolve({ error: null })
+      c.select = () => {
+        if (idIs !== null) {
+          // a failed send writes its attempt count and retry time back by id, only while the row is unsent and still at the count it was read with
+          if (parkError) return Promise.resolve({ data: null, error: { code: 'XX000' } })
+          const r = rows.find((x) => x.id === idIs)
+          if (!r || stamped.has(r.id) || (attemptsIs !== null && attemptsOf(r) !== attemptsIs)) return Promise.resolve({ data: [], error: null })
+          parked.set(idIs, { email_attempts: patch.email_attempts as number, email_retry_at: patch.email_retry_at as string | null })
+          return Promise.resolve({ data: [{ id: idIs }], error: null })
+        }
+        const hit = unsent().filter((r) => !keep.includes(r.kind)); hit.forEach((r) => stamped.add(r.id)); return Promise.resolve({ data: hit.map((r) => ({ id: r.id })), error: null })
       }
+      c.in = (_c: string, ids: string[]) => { ids.forEach((i) => stamped.add(i)); return Promise.resolve({ error: null }) }
+      c.eq = (col: string, v: string | number) => { if (col === 'id') idIs = v as string; else attemptsIs = v as number; return c }
       return c
     },
   }
@@ -137,16 +144,17 @@ describe('sweepSevenDayEmails', () => {
     expect(sendEmail).not.toHaveBeenCalled()
   })
 
-  // failure caught: a missing production email key stamping the pending notices as skipped, so they are never emailed once the key is restored
-  it('keeps the rows for a retry and counts a failure when the email key is missing in production', async () => {
+  // failure caught: a missing production email key stamping the pending notices as skipped (never emailed once the key is back), or charging each a failed attempt (an outage of 20 hours uses up all 5 and drops them for good)
+  it('keeps the rows, counts a failure and charges no attempt when the email key is missing in production', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     vi.stubEnv('RESEND_API_KEY', '')
     registry.emailKinds = new Set(['seven_day.submitted', 'seven_day.approved'])
     sendEmail.mockResolvedValue({ ok: false, error: 'Email provider not configured (RESEND_API_KEY missing)' })
-    const { sb, stamped } = fakeSb(rows, both)
+    const { sb, stamped, parked } = fakeSb(rows, both)
     const out = await sweepSevenDayEmails(sb)
     expect(stamped.size).toBe(0)
-    expect(out).toMatchObject({ sent: 0, failed: 3 })
+    expect(parked.size).toBe(0)
+    expect(out).toMatchObject({ sent: 0, failed: 3, gave_up: 0 })
   })
 
   // failure caught: with the environment's email off, notices piling up unstamped (the flag is later switched on and the whole history is sent)
@@ -222,7 +230,7 @@ describe('sweepSevenDayEmails: a failing send is parked, not retried first every
     expect(parked.get('n4')).toEqual({ email_attempts: 4, email_retry_at: at(720 * MIN) })
     expect(parked.get('n5')).toEqual({ email_attempts: 5, email_retry_at: null })
     expect(logEmailSend).toHaveBeenCalledTimes(1)
-    expect(logEmailSend).toHaveBeenCalledWith(expect.objectContaining({ kind: 'seven_day.submitted', status: 'failed', resourceId: 'n5' }))
+    expect(logEmailSend).toHaveBeenCalledWith(expect.objectContaining({ kind: 'seven_day.submitted', status: 'suppressed', reason: 'given_up', resourceId: 'n5' }))
   })
 
   // failure caught: a failed bookkeeping write being counted as a give-up (the run says an email was dropped that is in fact still queued)
@@ -232,6 +240,22 @@ describe('sweepSevenDayEmails: a failing send is parked, not retried first every
     const out = await sweepSevenDayEmails(sb)
     expect(out).toMatchObject({ failed: 1, gave_up: 0 })
     expect(logEmailSend).not.toHaveBeenCalled()
+  })
+
+  // failure caught (two overlapping sweeps): both read a row at 4 attempts and fail it; the second write must change nothing, so the give-up is logged and counted once
+  it('logs and counts a give-up once when another sweep has already recorded the same failed attempt', async () => {
+    const { sb, parked } = fakeSb([submitted('n5', { email_attempts: 4 })], both)
+    sendEmail.mockImplementation(async () => { parked.set('n5', { email_attempts: 5, email_retry_at: null }); return { ok: false, error: 'provider down' } })
+    const out = await sweepSevenDayEmails(sb)
+    expect(out).toMatchObject({ failed: 1, gave_up: 0 })
+    expect(logEmailSend).not.toHaveBeenCalled()
+  })
+
+  // failure caught: the give-up trace counted as a failed send (sendEmail already logged the failed attempt, so 5 failures read as 6 in the Email Activity Log)
+  it('writes the give-up trace as a suppressed row, never as a failed send', async () => {
+    sendEmail.mockResolvedValue({ ok: false, error: 'provider down' })
+    await sweepSevenDayEmails(fakeSb([submitted('n5', { email_attempts: 4 })], both).sb)
+    expect(logEmailSend.mock.calls[0][0]).toMatchObject({ status: 'suppressed', reason: 'given_up' })
   })
 })
 

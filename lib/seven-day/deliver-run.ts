@@ -94,7 +94,7 @@ async function stillEntitled(sb: any, n: Row): Promise<boolean> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; failed: number; skipped: number; gave_up: number; total: number }> {
   // email off for the whole environment (the flag, or no key outside production): stamp everything so the backlog never grows. A missing key IN production is not silence:
-  // sendEmail reports it as a failure, the rows stay unstamped and go out once the key is back.
+  // sendEmail reports it as a failure, the rows stay unstamped (and are NOT charged an attempt, see below) and go out once the key is back.
   if (process.env.EMAIL_NOTIFICATIONS_ENABLED !== 'true' || (!process.env.RESEND_API_KEY && process.env.NODE_ENV !== 'production')) {
     const n = await stampUnsentExcept(sb, [])
     return { sent: 0, failed: 0, skipped: n, gave_up: 0, total: n }
@@ -178,7 +178,9 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
     else {
       failed++
       console.error('[cron/seven-day-deliver] email send failed', { notificationId: n.id })
-      if ((await recordEmailFailure(sb, n)).gaveUp) gaveUp++
+      // no key in production = the whole channel is down (the sweep returned early outside production): it is counted (the run is degraded) but not charged to the row, or a long
+      // outage would use up the 5 attempts of every queued notice and drop them for good
+      if (process.env.RESEND_API_KEY && (await recordEmailFailure(sb, n)).gaveUp) gaveUp++
     }
     if (outcome.stamp) await stamp(sb, [n.id])
   }

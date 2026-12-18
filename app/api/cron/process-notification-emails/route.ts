@@ -33,6 +33,8 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const BATCH_LIMIT = 50
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type SbAny = any
 
 // Shape of the joined SELECT below. Permissive on guard/detachment joins —
 // they can all be null if the related row was deleted.
@@ -52,8 +54,53 @@ type PendingRow = {
     | null
 }
 
+const CRON_KINDS = ['request_materialized', 'request_auto_returned']
+
+// Stamp EVERY unsent row of the given kinds, whatever its retry state: a row parked for a retry must not outlive an email switch-off and go out when the switch is turned back on
+// (the seven-day sweep does the same). Returns how many rows it stamped.
+async function stampUnsent(sbAny: SbAny, kinds: string[]): Promise<number> {
+  const { data, error } = await sbAny
+    .from('notifications')
+    .update({ email_sent_at: new Date().toISOString() })
+    .is('email_sent_at', null)
+    .in('kind', kinds)
+    .select('id')
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as unknown[]).length
+}
+
 export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
-  const { data: pendingData, error: selectError } = await sbAny
+  // Email-disabled short-circuit: stamp everything so the backlog never grows
+  // in a non-emailing env. One UPDATE, not N. Still a successful run.
+  const emailEnabled =
+    process.env.EMAIL_NOTIFICATIONS_ENABLED === 'true' && !!process.env.RESEND_API_KEY
+  if (!emailEnabled) {
+    const stamped = await stampUnsent(sbAny, CRON_KINDS)
+    if (stamped > 0) {
+      console.log(
+        '[cron/process-notification-emails] email disabled — stamped',
+        stamped,
+        'rows without sending',
+      )
+    }
+    return {
+      sent: 0,
+      failed: 0,
+      skipped: stamped,
+      total: stamped,
+      reason: 'email_disabled',
+    }
+  }
+
+  // Per-kind registry check: suppress kinds whose email channel is disabled.
+  // Matches the global-off bulk-stamp path so suppressed rows don't retry forever.
+  const emailable = await emailableKindsForRows(CRON_KINDS)
+  const suppressedKinds = CRON_KINDS.filter((k) => !emailable.has(k))
+  const suppressedCount = suppressedKinds.length > 0 ? await stampUnsent(sbAny, suppressedKinds) : 0
+
+  const sendKinds = CRON_KINDS.filter((k) => emailable.has(k))
+  // both kinds off: nothing left to read (an empty IN list is not worth a query)
+  const { data: pendingData, error: selectError } = sendKinds.length === 0 ? { data: [], error: null } : await sbAny
     .from('notifications')
     .select(
       'id, recipient_id, kind, related_request_id, payload, created_at, email_attempts,' +
@@ -62,7 +109,7 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
         ' detachments!detachment_id(name))',
     )
     .is('email_sent_at', null)
-    .in('kind', ['request_materialized', 'request_auto_returned'])
+    .in('kind', sendKinds)
     // a row whose send failed is parked (email_attempts / email_retry_at, email-retry-policy.ts): rows at the attempt limit or not yet due are not read, and fresh rows
     // come before retried ones, so failing rows can no longer fill the batch and block every newer email
     .lt('email_attempts', MAX_EMAIL_ATTEMPTS)
@@ -76,54 +123,15 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
   // returning it would come back {ok:true,...} and record a success.
   if (selectError) throw new Error(selectError.message)
 
-  const pending: PendingRow[] = (pendingData ?? []) as PendingRow[]
-
-  // Email-disabled short-circuit: stamp everything so the backlog never grows
-  // in a non-emailing env. One UPDATE, not N. Still a successful run.
-  const emailEnabled =
-    process.env.EMAIL_NOTIFICATIONS_ENABLED === 'true' && !!process.env.RESEND_API_KEY
-  if (!emailEnabled) {
-    if (pending.length > 0) {
-      const ids = pending.map((p) => p.id)
-      await sbAny
-        .from('notifications')
-        .update({ email_sent_at: new Date().toISOString() })
-        .in('id', ids)
-      console.log(
-        '[cron/process-notification-emails] email disabled — stamped',
-        ids.length,
-        'rows without sending',
-      )
-    }
-    return {
-      sent: 0,
-      failed: 0,
-      skipped: pending.length,
-      total: pending.length,
-      reason: 'email_disabled',
-    }
-  }
+  const toSend: PendingRow[] = (pendingData ?? []) as PendingRow[]
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'
   const inboxUrl = appUrl + '/dashboard/notifications'
 
   let sent = 0
   let failed = 0
-  let skipped = 0
+  let skipped = suppressedCount
   let gaveUp = 0
-
-  // Per-kind registry check: suppress kinds whose email channel is disabled.
-  // Matches the global-off bulk-stamp path so suppressed rows don't retry forever.
-  const emailable = await emailableKindsForRows(pending.map((r) => r.kind))
-  const suppressed = pending.filter((r) => !emailable.has(r.kind))
-  if (suppressed.length) {
-    await sbAny
-      .from('notifications')
-      .update({ email_sent_at: new Date().toISOString() })
-      .in('id', suppressed.map((r: PendingRow) => r.id))
-    skipped += suppressed.length
-  }
-  const toSend = pending.filter((r) => emailable.has(r.kind))
 
   // profiles!recipient_id can't be embedded (recipient_id FKs auth.users, not
   // profiles; PostgREST can't traverse the auth schema), so fetch emails in a
@@ -221,17 +229,18 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
 
   // Per-email failures don't throw (the run succeeded; failed sends retry later) — but they DO mark the run degraded so the fleet page shows amber
   // with a drill-through to the failed sends (reserved keys, withCronHealth).
+  const retrying = failed - gaveUp
   return {
     sent,
     failed,
     skipped,
     gave_up: gaveUp,
-    total: pending.length,
+    total: toSend.length + suppressedCount,
     ...(failed > 0 || gaveUp > 0
       ? {
           degraded: true,
           degraded_detail: [
-            failed > 0 ? `${failed} of ${sent + failed} email send${sent + failed === 1 ? '' : 's'} failed — retrying later` : '',
+            retrying > 0 ? `${retrying} of ${sent + failed} email send${sent + failed === 1 ? '' : 's'} failed — retrying later` : '',
             gaveUp > 0 ? `${gaveUp} email${gaveUp === 1 ? '' : 's'} given up after ${MAX_EMAIL_ATTEMPTS} failed sends and not retried` : '',
           ].filter(Boolean).join('; '),
         }

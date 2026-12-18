@@ -70,6 +70,8 @@ const DRIVER = [
   '        calls["det_reads"] += 1',
   '        return dr[min(calls["det_reads"] - 1, len(dr) - 1)]',
   '    # the name preflight read: the rows carry the placeholder flag and the guard code, so the runner (not the stub) decides which employees count',
+  '    if path.startswith("roster_import_runs"):',
+  '        return case.get("runs", [])',
   '    return [{"id": e.get("id"), "full_name": e["full_name"], "is_placeholder": e.get("is_placeholder", False), "guard_code": e.get("guard_code"), "previous_guard_codes": e.get("previous_guard_codes", [])} for e in case.get("employees", [])]',
   'r.http_get_all = http_get_all',
   'r.DetachmentResolver = lambda dets: types.SimpleNamespace(matched_exact=0, matched_strip=0, matched_alias=0,',
@@ -84,7 +86,12 @@ const DRIVER = [
   'm.require_sheet = lambda arg: Path(arg)',
   'm.import_run.tracked_import_run = tracked',
   '# the runner measures the live-import window against the run day: pin it so the fixed synthetic sheet dates never go stale',
-  'm.import_run.today_pht = lambda: __import__("datetime").date.fromisoformat(case["today"])',
+  'today_calls = {"n": 0}',
+  'def today_pht():',
+  '    today_calls["n"] += 1',
+  '    later = case.get("today_later")',
+  '    return __import__("datetime").date.fromisoformat(later if later and today_calls["n"] > 1 else case["today"])',
+  'm.import_run.today_pht = today_pht',
   'm.import_run.touch_roster_import_run = touch',
   'm.run_stale_leave_sweep = lambda url, key, apply: calls["sweep"].append([url, key, apply])',
   'sys.argv = ["runner", "--sheet", case["sheet"], "--chunk", str(case["chunk"])] + (["--apply"] if case["apply"] else [])',
@@ -134,11 +141,12 @@ function run(
   detReads: Array<Array<{ id: string }>> = [],
   realDedupe = false,
   sheetDay = EXPORT_DAY,
+  extra: Record<string, unknown> = {},
 ): Out {
   const sheet = join('/nonexistent', `${sheetDay}-guards.xlsx`)
   const out = execFileSync(
     PYTHON,
-    ['-c', DRIVER, join(SCRIPTS, runner), SCRIPTS, JSON.stringify({ rows, db_reads: dbReads, apply, chunk, sheet, employees, app_reassigns: appReassigns, old_rpc: oldRpc, chunk_results: chunkResults, det_reads: detReads, real_dedupe: realDedupe, today: RUN_DAY })],
+    ['-c', DRIVER, join(SCRIPTS, runner), SCRIPTS, JSON.stringify({ rows, db_reads: dbReads, apply, chunk, sheet, employees, app_reassigns: appReassigns, old_rpc: oldRpc, chunk_results: chunkResults, det_reads: detReads, real_dedupe: realDedupe, today: RUN_DAY, ...extra })],
     { encoding: 'utf8' },
   )
   const parsed = JSON.parse(out.trim().split('\n').pop() as string)
@@ -471,6 +479,27 @@ describe('the chunked runner and the 2026-11-24 report generator refuse bad inpu
     })
   })
 
+  // R2-S1 of the fixed-names PR. bug caught: a sheet exactly 14 days old passed the first window check, the preflight crossed Manila midnight, and the
+  // database then refused it after the run was open (a failed run that blocks the next import). The window is checked again right before the run opens.
+  it('an apply is refused when the Manila day has moved on during the preflight, before the run opens', () => {
+    const r = run([A()], [[]], true, 1, [], [], false, 2, [], [], false, '2026-12-04', { today_later: '2026-12-19' })
+    expect(r.calls.run_days).toEqual([])
+    expect(r.calls.rpc).toEqual([])
+  })
+
+  // R2-F1. bug caught: an earlier round's sheet (inside the 14 days) passed the window check, the run opened, and the database refused the export day
+  // as older than the last imported sheet: a failed run that blocks the next import. Read-only run-table read, refused before the run opens.
+  it('an apply with a sheet older than the last imported one is refused before the run opens', () => {
+    const r = run([A()], [[]], true, 1, [], [], false, 2, [], [], false, '2026-12-08', { runs: [{ run_id: 3, run_day: '2026-12-16', covered_through: '2026-12-15' }] })
+    expect(r.calls.run_days).toEqual([])
+    expect(r.calls.rpc).toEqual([])
+  })
+
+  it('an apply with a sheet as new as the last imported one still opens the run', () => {
+    const r = run([A()], [[]], true, 1, [], [], false, 0, [], [], false, '2026-12-15', { runs: [{ run_id: 3, run_day: '2026-12-16', covered_through: '2026-12-15' }] })
+    expect(r.calls.run_days).toEqual(['2026-12-15'])
+  })
+
   // bug caught: a stale $RESEED_SHEET pointing at another round's export made the generator write the canonical
   // 2026-11-24 "APPLIED (LIVE)" report from that sheet's names plus this round's hard-coded figures
   it('the generator refuses a sheet that is not dated 2026-11-24, before reading it or writing a report', () => {
@@ -655,6 +684,27 @@ describe('the kept / licence lists are deduped by the guard, not by the code a c
     expect(lines[1]).toContain('sheet row 61')
     expect(lines[2]).toContain('unmatched, no code')
     expect(r.out).not.toContain('Delta')
+  })
+
+  // bug caught: two codeless sheet rows with one name where only the second is on a posting status: the entry was labelled with the FIRST row's
+  // number and HR looked at the wrong record. Every candidate row is printed, marked uncertain.
+  it('a licence entry whose name two codeless sheet rows share prints both candidate rows, not a guess', () => {
+    const lic = (name: string) => ({ guard_code: null, employee_id: null, name, employee_type: 'SG', state: 'active' })
+    const r = run(
+      [A(), row('', 'Delta, Four', [], 57), row('', 'Delta, Four', [], 61)],
+      [[]],
+      false,
+      1,
+      [emp('10000', 'Alpha, One'), { guard_code: '', full_name: 'Delta, Four' }],
+      [],
+      false,
+      0,
+      [{ licence: [lic('Delta, Four')] }],
+    )
+    const lines = r.out.split('\n').filter((l) => l.includes('licence expired / no date'))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('sheet rows 57/61?')
+    expect(lines[0]).not.toContain('Delta')
   })
 
   it('the printed report lists and counts a guard once in both lists when two chunks report it under its old and its new code', () => {

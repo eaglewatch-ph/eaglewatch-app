@@ -806,7 +806,7 @@ def tag_sheet_rows(records: list[dict], rows: list[dict], name_key: str = "sheet
 
 def licence_entry_labels(entries: list[dict], rows: list[dict]) -> list[str]:
     """How the licence block names each entry: its guard code, else `employee <id>`, else (a sheet row that matched no one) the sheet row that carries its name (compared without case), else `unmatched, no code`.
-    The sheet rows are read in order and each is used once, so two codeless entries with the same name get two different rows. Never prints the name itself."""
+    The RPC lists only the entries on a posting status, so when several codeless sheet rows carry the same name the entry cannot be tied to one of them: every candidate row is printed with a `?` (`sheet rows 57/61?`). Never prints the name itself."""
     pending: dict = {}
     for row in rows:
         if str(row.get("guard_code") or "").strip() in ("", "-", "—") and row.get("_sheet_row"):
@@ -819,7 +819,12 @@ def licence_entry_labels(entries: list[dict], rows: list[dict]) -> list[str]:
             labels.append(f"employee {p['employee_id']}")
         else:
             hits = pending.get(str(p.get("name") or "").strip().lower())
-            labels.append(f"sheet row {hits.pop(0)}" if hits else "unmatched, no code")
+            if not hits:
+                labels.append("unmatched, no code")
+            elif len(hits) == 1:
+                labels.append(f"sheet row {hits[0]}")
+            else:
+                labels.append("sheet rows " + "/".join(str(h) for h in hits) + "?")
     return labels
 
 

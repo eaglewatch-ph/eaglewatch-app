@@ -221,6 +221,22 @@ def recheck_batch(batch_rows: list[dict], chunk_no: int, url: str, key: str,
     return [r._row_to_json({**x, "detachment_id": None} if x.get("detachment_id") and str(x["detachment_id"]) not in live_stores else x) for x in kept]
 
 
+def older_than_last_import_problem(export_day: str, url: str, key: str) -> str | None:
+    """The database also refuses (after the run is open) an export day earlier than the latest end day, coalesce(covered_through, run_day), of a
+    finished-ok import run. One read-only read of the run table, the same way. An older database without the table or the column is skipped with
+    a note: the database stays the authority."""
+    try:
+        runs = r.http_get_all(url, key, "roster_import_runs?select=run_id,run_day,covered_through&ok=eq.true&finished_at=not.is.null&order=run_id")
+    except Exception as e:  # noqa: BLE001 - any read problem skips the check; the database still decides
+        print(f"NOTE: could not read the earlier import runs ({type(e).__name__}); the database will still refuse an older sheet")
+        return None
+    ends = [str(x.get("covered_through") or x.get("run_day")) for x in runs if x.get("covered_through") or x.get("run_day")]
+    last = max(ends, default=None)
+    if last is not None and str(export_day) < last:
+        return f"export day {export_day} is older than the last imported sheet (covered through {last}): this is not the latest round's sheet"
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     add_sheet_args(ap, report=False)
@@ -395,6 +411,14 @@ def main() -> int:
             print("!!! STATUS PROTECTION UNAVAILABLE - the database still runs the old import (no app_status_kept in the result): a status changed in the "
                   "app after the export day WOULD be overwritten. NOTHING WAS APPLIED: apply the import's migrations first, then run again.")
             return 1
+
+    # Right before the run opens (apply only): the day window again with a fresh Manila today (the checks above may have crossed midnight), and
+    # the "older than the last imported sheet" refusal the database raises only after the run is open.
+    if args.apply:
+        problem = live_import_day_problem(EXPORT_DAY, import_run.today_pht()) or older_than_last_import_problem(EXPORT_DAY, url, key)
+        if problem:
+            print(f"REFUSED: {problem}", file=sys.stderr)
+            return 2
 
     # Record the import run around the writes (Deployment Statistics, Rev 3 F2): opened before the
     # first chunk, closed after the stale-leave sweep (so its writes sit inside the run) even when a

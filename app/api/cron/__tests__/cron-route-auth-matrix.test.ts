@@ -71,6 +71,7 @@ const ROUTES: Record<string, RouteSpec> = {
   'discipline-stalled-nudge':        { family: 'wrapped', load: () => import('../discipline-stalled-nudge/route') },
   'discipline-notice-sweep':         { family: 'wrapped', load: () => import('../discipline-notice-sweep/route') },
   'dmc-signed-overdue':              { family: 'wrapped', load: () => import('../dmc-signed-overdue/route') },
+  'seven-day-deliver':               { family: 'wrapped', load: () => import('../seven-day-deliver/route') },
   'dmc-drift-sweep':                 { family: 'wrapped', load: () => import('../dmc-drift-sweep/route') },
   'dar-not-filed-digest':            { family: 'wrapped', load: () => import('../dar-not-filed-digest/route') },
   'detachment-auto-close':           { family: 'wrapped', load: () => import('../detachment-auto-close/route') },

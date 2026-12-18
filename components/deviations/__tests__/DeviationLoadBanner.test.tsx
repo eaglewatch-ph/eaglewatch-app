@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import DeviationLoadBanner, { emptyTextFor } from '@/components/deviations/DeviationLoadBanner'
-import type { DeviationLoadFailure } from '@/lib/deviations/load-error'
+import DeviationLoadBanner from '@/components/deviations/DeviationLoadBanner'
+import { emptyTextFor, type DeviationLoadFailure } from '@/lib/deviations/load-error'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 

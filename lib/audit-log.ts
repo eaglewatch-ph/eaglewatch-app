@@ -277,6 +277,7 @@ export const AUDIT_ACTIONS = {
     advance_submit:   'seven_day.advance_submit',
     advance_resubmit: 'seven_day.advance_resubmit',
     advance_decide:   'seven_day.advance_decide',
+    payroll_export:   'seven_day.payroll_export',
   },
   memorandum: {
     upload: 'memorandum.upload',

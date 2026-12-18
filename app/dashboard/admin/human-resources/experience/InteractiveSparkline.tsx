@@ -68,25 +68,25 @@ function ReconciliationStrip({ totals }: { totals: NetTotal[] }) {
     { label: `Carried out by ${d.leftCount.toLocaleString('en-US')} who left`, value: formatSignedYears(-shown.leftYears) },
   ]
   return (
-    <div className="rounded-md border border-gray-200 bg-gray-50 p-3">
-      <p className="mb-1.5 text-xs font-semibold text-gray-900">
+    <div className="rounded-md border border-border bg-muted p-3">
+      <p className="mb-1.5 text-xs font-semibold text-foreground">
         How {monthLabel(cur.month)} moved
       </p>
       <dl className="space-y-1">
         {rows.map(r => (
           <div key={r.label} className="flex items-baseline justify-between gap-3">
-            <dt className={`text-xs ${r.muted ? 'text-gray-500' : 'text-gray-700'}`}>{r.label}</dt>
-            <dd className="font-mono text-xs tabular-nums text-gray-900">{r.value}</dd>
+            <dt className={`text-xs ${r.muted ? 'text-muted-foreground' : 'text-foreground'}`}>{r.label}</dt>
+            <dd className="font-mono text-xs tabular-nums text-foreground">{r.value}</dd>
           </div>
         ))}
-        <div className="flex items-baseline justify-between gap-3 border-t border-gray-200 pt-1">
-          <dt className="text-xs font-medium text-gray-900">Total at end of {monthLabel(cur.month)}</dt>
-          <dd className="font-mono text-xs font-medium tabular-nums text-gray-900">
+        <div className="flex items-baseline justify-between gap-3 border-t border-border pt-1">
+          <dt className="text-xs font-medium text-foreground">Total at end of {monthLabel(cur.month)}</dt>
+          <dd className="font-mono text-xs font-medium tabular-nums text-foreground">
             {formatTotalYears(cur.totalYears as number)}
           </dd>
         </div>
       </dl>
-      <p className="mt-1.5 text-[11px] leading-relaxed text-gray-500">
+      <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
         The three middle rows are the whole of the movement — {formatSignedYears(shown.changeYears)} this
         month. “Joined”/“left” count month-end membership, so they read slightly differently from the
         Gained/Lost tiles, which count hire and exit dates.
@@ -324,7 +324,7 @@ export function InteractiveSparkline({
           onClick={handleClick}
           aria-label={`Expand ${label} chart`}
           className={cn(
-            'group block w-full cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
+            'group block w-full cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             TAP_LG,
           )}
         >
@@ -352,14 +352,14 @@ export function InteractiveSparkline({
                 shares its row with the Expand chip, and "12 mo · year to
                 date" clipped to "12 MO · YEA…" loses the very caveat it
                 exists to carry (this series restarts every January). */}
-            <span className="min-w-0 text-[10px] uppercase leading-tight tracking-wide text-gray-400">{caption}</span>
+            <span className="min-w-0 text-xs leading-tight text-muted-foreground">{caption}</span>
             {/* aria-hidden as a whole: the button's own aria-label already
                 says "Expand <metric> chart", and a screen reader announcing
                 "Expand" twice is worse than not announcing this at all. */}
             <span
               ref={expandRef}
               aria-hidden
-              className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-indigo-600 group-hover:bg-indigo-50"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-xs font-medium text-link group-hover:bg-muted"
             >
               <Maximize2 className="size-3" />
               Expand
@@ -369,15 +369,24 @@ export function InteractiveSparkline({
         {hoverPoint && (
           <div
             role="tooltip"
-            className="pointer-events-none absolute bottom-full z-20 mb-1 -translate-x-1/2 whitespace-nowrap rounded border border-gray-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-gray-700 shadow-sm"
-            style={{ left: `${Math.min(Math.max(hoverFrac * 100, 12), 88)}%` }}
+            // Centred in the middle of the tile, anchored by its near edge toward
+            // the ends so a 12 px bubble never runs off a phone screen.
+            className={cn(
+              'pointer-events-none absolute bottom-full z-20 mb-1 whitespace-nowrap rounded border border-border bg-white px-1.5 py-0.5 text-xs font-medium text-foreground shadow-sm',
+              hoverFrac >= 0.3 && hoverFrac <= 0.7 && '-translate-x-1/2',
+            )}
+            style={hoverFrac < 0.3
+              ? { left: `${Math.max(hoverFrac, 0) * 100}%` }
+              : hoverFrac > 0.7
+                ? { right: `${(1 - Math.min(hoverFrac, 1)) * 100}%` }
+                : { left: `${hoverFrac * 100}%` }}
           >
             {/* `actual` first: on a clipped trend month `value` is the axis cap
                 the line is drawn at, not the figure — see SparkPoint. */}
             {monthLabel(hoverPoint.month)}: {hoverPoint.value == null
               ? 'no data'
               : formatSparkValue(hoverPoint.actual ?? hoverPoint.value, kind)}
-            {touchArmed && <span className="text-gray-400"> · tap again to expand</span>}
+            {touchArmed && <span className="block text-muted-foreground">tap again to expand</span>}
           </div>
         )}
       </div>
@@ -414,7 +423,7 @@ export function InteractiveSparkline({
             <ReconciliationStrip totals={netTotals.totals} />
           )}
           {wantsTotals && netTotals.status === 'error' && (
-            <p className="text-xs text-gray-400">
+            <p className="text-xs text-muted-foreground">
               {kind === 'net'
                 ? 'Couldn’t load total experience for these months — the net-change figures above are still accurate.'
                 : 'Couldn’t load the month-by-month breakdown — the figures above are still accurate.'}
@@ -429,7 +438,7 @@ export function InteractiveSparkline({
               // would be indistinguishable out of context (WCAG 2.4.4).
               aria-label={`Download ${label} monthly figures as CSV`}
               className={cn(
-                'inline-flex items-center rounded text-xs font-medium text-indigo-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
+                'inline-flex items-center rounded text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 TAP_LG,
               )}
             >

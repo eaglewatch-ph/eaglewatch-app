@@ -39,6 +39,11 @@ export function formatSignedYears(n: number): string {
 export function formatSparkTick(v: number, kind: SparkKind): string {
   if (kind === 'years') return fmt(v, Math.abs(v) >= 100 ? 0 : 1)
   if (kind === 'count') return fmt(v, 0)
+  // Signed flow kinds keep their sign and lose the unit: at 12 px "−200.0 yrs"
+  // is wider than the 56px axis and the clipped part is the minus sign.
+  if (kind === 'net' || kind === 'gainedYears' || kind === 'lostYears') {
+    return formatSparkValue(v, kind).replace(/ yrs$/, '')
+  }
   return formatSparkValue(v, kind)
 }
 

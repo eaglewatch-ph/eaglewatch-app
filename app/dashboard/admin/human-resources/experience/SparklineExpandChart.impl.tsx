@@ -97,11 +97,11 @@ export function SparklineExpandChartImpl({
             matches what the numbers say. */}
         <ComposedChart data={data} stackOffset="sign" margin={{ left: 4, right: 12, top: 8, bottom: 4 }}>
           <CartesianGrid vertical={false} />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} interval="preserveStartEnd" />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={12} interval="preserveStartEnd" />
           <YAxis
             tickLine={false}
             axisLine={false}
-            fontSize={11}
+            fontSize={12}
             width={56}
             // Stock series (row 1) live far from zero — total experience
             // moves 4,799 -> 5,258 over the window — so recharts' default
@@ -139,13 +139,13 @@ export function SparklineExpandChartImpl({
                           value={formatSparkValue(p.readout ?? p.value, kind)} />
                       )}
                       {p.clipped && (
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="text-xs text-muted-foreground">
                           Drawn at the axis edge so the other months stay readable.
                         </span>
                       )}
                       {p.accrual != null && p.joined != null && p.left != null && p.change != null && (
                         <>
-                          <span className="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+                          <span className="mt-1 text-xs text-muted-foreground">
                             How the total moved
                           </span>
                           <TipRow label={`Accrual · ${p.counts?.stayed.toLocaleString('en-US')} stayed`}
@@ -174,7 +174,7 @@ export function SparklineExpandChartImpl({
               <Line type="monotone" dataKey="change" name="Change in total" stroke={CHANGE_COLOR}
                 strokeWidth={1.5} strokeDasharray="4 3" dot={false} activeDot={false} connectNulls={false} />
               <Legend verticalAlign="bottom" height={22} iconType="square" iconSize={8}
-                wrapperStyle={{ fontSize: 11 }} />
+                wrapperStyle={{ fontSize: 12 }} />
             </>
           )}
           <Line

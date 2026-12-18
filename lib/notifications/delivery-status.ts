@@ -131,8 +131,15 @@ export function computeBouncedWarnings(rows: DeliveryEventRow[], addresses: stri
  * The outer Map is keyed by `provider_message_id` as given; the inner Map's
  * keys are LOWERCASED addresses (per `rollupDeliveryEvents`) — callers must
  * lowercase before `.get()`.
+ *
+ * A failed lookup returns an EMPTY map (the page renders its empty state and is
+ * never blocked). The CSV export passes `{ strict: true }` and gets the error
+ * thrown instead: a blank Delivery column on every row would be a wrong download.
  */
-export async function getDeliveryForMessages(messageIds: string[]): Promise<Map<string, Map<string, AddressDeliveryStatus>>> {
+export async function getDeliveryForMessages(
+  messageIds: string[],
+  opts: { strict?: boolean } = {},
+): Promise<Map<string, Map<string, AddressDeliveryStatus>>> {
   const ids = [...new Set(messageIds.filter(Boolean))]
   const out = new Map<string, Map<string, AddressDeliveryStatus>>()
   if (ids.length === 0) return out
@@ -148,6 +155,7 @@ export async function getDeliveryForMessages(messageIds: string[]): Promise<Map<
     )
   } catch (e) {
     console.error('[delivery-status] lookup failed', { error: e })
+    if (opts.strict) throw e
     return out // surfaces render their empty state; never block the page
   }
   const byMessage = new Map<string, DeliveryEventRow[]>()

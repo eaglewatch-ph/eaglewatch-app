@@ -517,3 +517,41 @@ describe('parseImport / reviseImportPlan carry the file date', () => {
   })
 })
 
+describe('commitImport: a column missing two imports running is flagged as a repeat', () => {
+  // Catches: markPreviousDrops ran only in parseImport, so the commit's notice always said alsoMissingLastImport: false and the
+  // "also missing from the previous import" escalation (high priority, repeat sentence) never reached the admins.
+  it('quarter 2 committed without the column quarter 1 also lacked: the owed notice marks it as a repeat of quarter 1', async () => {
+    const absent = { absentFields: ['oc_email'], presenceBasis: 'header' }
+    stage([store({ id: 's1' })], [row({ rgm_name: 'Bob' })], absent, { source_quarter: 'Jun 2026' })
+    expect(await commit()).toMatchObject({ ok: true })
+    expect(importCalls()[0].args.p_notices.droppedColumns).toEqual([{ field: 'oc_email', blanked: 0, alsoMissingLastImport: false }])
+
+    db.importRows.push(db.imp!)
+    stage(db.stores, [row({ rgm_name: 'Cy' })], absent, { id: 'imp2', source_quarter: 'Sep 2026' })
+    expect(await commit({ importId: 'imp2' })).toMatchObject({ ok: true })
+    expect(importCalls()[1].args.p_notices.droppedColumns).toEqual([{ field: 'oc_email', blanked: 0, alsoMissingLastImport: true }])
+  })
+})
+
+describe('the re-shown preview keeps the repeat flag', () => {
+  // Catches: reloadReview rebuilt the plan without markPreviousDrops, so after a revise or a refused Confirm the preview lost its
+  // "also missing from the previous import" line while the commit notice still called the column a repeat.
+  it('quarter 2 lacks the column quarter 1 also lacked: the preview handed back by a successful revise, a revise conflict and a refused Confirm still marks it as a repeat of quarter 1', async () => {
+    const absent = { absentFields: ['oc_email'], presenceBasis: 'header' }
+    stage([store({ id: 's1' })], [row({ rgm_name: 'Bob' })], absent, { source_quarter: 'Jun 2026' })
+    expect(await commit()).toMatchObject({ ok: true })
+
+    db.importRows.push(db.imp!)
+    stage(db.stores, [row({ rgm_name: 'Cy' })], absent, { id: 'imp2', source_quarter: 'Sep 2026' })
+    const repeat = [{ field: 'oc_email', alsoMissingLastImport: true, previousQuarter: 'Jun 2026' }]
+    const saved = await reviseImportPlan({ importId: 'imp2', op: { type: 'edit', key: '1|alpha', row: row({ rgm_name: 'Eve' }) } as never, payloadRev: 0 }) as { ok: true; plan: { columnBlanking: unknown[] } }
+    expect(saved.ok).toBe(true)
+    expect(saved.plan.columnBlanking).toMatchObject(repeat)
+    const stale = await reviseImportPlan({ importId: 'imp2', op: { type: 'edit', key: '1|alpha', row: row({ rgm_name: 'Dee' }) } as never, payloadRev: 7 }) as { error: string; plan: { columnBlanking: unknown[] } }   // another tab's revision: the conflict hands back the current preview
+    expect(stale.error).toContain('changed in another tab')
+    expect(stale.plan.columnBlanking).toMatchObject(repeat)
+    const refused = await commit({ importId: 'imp2', payloadRev: 0, closeIds: ['s9'] }) as { error: string; plan: { columnBlanking: unknown[] } }   // closures differ from the plan: REVIEW_AGAIN
+    expect(refused).toMatchObject({ error: T.review })
+    expect(refused.plan.columnBlanking).toMatchObject(repeat)
+  })
+})

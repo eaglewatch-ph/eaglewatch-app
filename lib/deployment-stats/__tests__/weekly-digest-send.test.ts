@@ -424,6 +424,15 @@ describe('runWeeklyDigest: retry (Review Focus 2)', () => {
     expect(release).toBeTruthy()
   })
 
+  // Owner ruling 2026-12-18: an email-off send is a deliberate skip like a pause; counted as failed it degraded every weekly run while the flag was off.
+  it('a send skipped because the email flag is off is counted as paused, not failed', async () => {
+    const db = makeDb()
+    sendMock.mockResolvedValue({ ok: false, error: 'Email notifications disabled by feature flag', suppressed: 'email_disabled' })
+    const r = await run(db)
+    expect(r).toMatchObject({ sent: 0, paused: 2, failed: 0 })
+    expect(sendsRow(db, U1)).toMatchObject({ claim_token: null, sent_at: null })
+  })
+
   it('a daily-reserve hold is its own outcome: counted as held, not failed, and the run is not degraded', async () => {
     const db = makeDb()
     sendMock.mockResolvedValue({ ok: false, error: 'Email held: daily limit reserved for important email', suppressed: 'daily_reserve' })

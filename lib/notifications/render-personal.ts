@@ -7,6 +7,7 @@ import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { formatDatePHT, formatShortDatePHT } from '@/lib/datetime/pht'
 import { digestStoresFromPayload, dqDigestCopy } from '@/lib/store-shifts/dq-digest-copy'
 import { dmcHrefForPeriod, PERIOD_CODE_RE } from '@/lib/dmc/href'
+import { isSevenDayNoticeKind, sevenDayNoticeCopy, sevenDayNoticeHref } from '@/lib/seven-day/notice-copy'
 
 export type PersonalRenderJoins = {
   guardRequest?: { request_type: RequestType; start_date: string; end_date: string | null; subjectGuardName?: string | null } | null
@@ -165,6 +166,7 @@ export function renderPersonalNotif(
   joins: PersonalRenderJoins,
 ): { title: string; body: string } {
   const p = (payload ?? {}) as Record<string, any>
+  if (isSevenDayNoticeKind(kind)) return sevenDayNoticeCopy(kind, p)
   const req = joins.guardRequest ?? null
   const guardName = req?.subjectGuardName ?? 'a guard'
   const type = req ? TYPE_LABEL[req.request_type] : 'request'
@@ -495,6 +497,7 @@ export function personalNotifHref(
   isSupervisor = false,
 ): string | null {
   const p = (payload ?? {}) as Record<string, any>
+  if (isSevenDayNoticeKind(kind)) return sevenDayNoticeHref(kind, p)
   if (kind.startsWith('dar.')) {
     if (kind === 'dar.claim_clash_decided') {
       // the notice stores the blocked site and the date; the link is built here from ids (never a stored URL). Only a uuid / ISO date is trusted.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DOC201_CLINIC_KEYS } from './chase-routes'
-import { DOC201_GRID_KEYS, DOC201_MEDICAL_KEYS } from './expiry'
+import { DOC201_GRID_KEYS, DOC201_GRID_SHORT_LABELS, DOC201_MEDICAL_KEYS } from './expiry'
 import {
   DOC201_FILTER_VIEWS, DOC201_OVERVIEW_DOC_ORDER, doc201FilterViewOption, filterViewForSelection, filterViewSelection, parseDoc201FilterView,
   selectionFromStoredView,
@@ -8,10 +8,11 @@ import {
 import { sliceExpiredHistory, shapeExpiredHistory } from './expired-history'
 
 describe('DOC201_FILTER_VIEWS', () => {
-  it('lists the six chips in the agreed order', () => {
+  it('lists the seven chips in the agreed order', () => {
     expect(DOC201_FILTER_VIEWS.map((v) => [v.id, v.label])).toEqual([
       ['all', 'All docs'],
       ['lesc', 'License (LESC)'],
+      ['training', 'Training cert'],
       ['clearances', 'NBI, Police, Barangay'],
       ['clinic', 'Clinic docs'],
       ['neuro', 'Neuro'],
@@ -23,6 +24,7 @@ describe('DOC201_FILTER_VIEWS', () => {
     const keys = Object.fromEntries(DOC201_FILTER_VIEWS.map((v) => [v.id, v.keys]))
     expect(keys.all).toBeNull()
     expect(keys.lesc).toEqual(['lesc'])
+    expect(keys.training).toEqual(['training_sbr'])
     expect(keys.clearances).toEqual(['nbi_clearance', 'police_clearance', 'barangay_clearance'])
     expect(keys.clinic).toBe(DOC201_MEDICAL_KEYS)
     expect(keys.neuro).toEqual(['neuro_psych'])
@@ -31,8 +33,17 @@ describe('DOC201_FILTER_VIEWS', () => {
 
   it('names the counted documents in every narrowed tooltip and keeps -clinic as the clinic CSV suffix', () => {
     expect(doc201FilterViewOption('clearances').title).toContain('NBI')
+    expect(doc201FilterViewOption('training').title).toBe('Count only the license training certificate: ' + DOC201_GRID_SHORT_LABELS.training_sbr)
+    expect(doc201FilterViewOption('training').csvSuffix).toBe('-training')
     expect(doc201FilterViewOption('clinic').csvSuffix).toBe('-clinic')
     expect(doc201FilterViewOption('all').csvSuffix).toBe('')
+  })
+
+  // Catches: a tracked document counted only under "All docs", so the narrowed chips do not add up to it.
+  it('the narrowed chips together cover every Overview document exactly once', () => {
+    const narrowed = DOC201_FILTER_VIEWS.flatMap((v) => v.keys ?? [])
+    expect(new Set(narrowed)).toEqual(new Set(DOC201_OVERVIEW_DOC_ORDER))
+    expect(narrowed).toHaveLength(new Set(narrowed).size)
   })
 })
 
@@ -77,7 +88,7 @@ describe('Clinic docs = the clinic medical documents (APE + Chest PA)', () => {
 })
 
 describe('parseDoc201FilterView', () => {
-  it.each(['all', 'lesc', 'clearances', 'clinic', 'neuro', 'drug'] as const)('accepts %s', (v) => {
+  it.each(['all', 'lesc', 'training', 'clearances', 'clinic', 'neuro', 'drug'] as const)('accepts %s', (v) => {
     expect(parseDoc201FilterView(v)).toBe(v)
   })
   it.each([undefined, '', 'bogus', 'CLINIC', 'med'])('falls back to all for %s', (v) => {

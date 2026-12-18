@@ -62,12 +62,12 @@ describe('RankedSection document filter', () => {
     expect([...idx].sort((a, b) => a - b)).toEqual(idx)
   })
 
-  it('renders the six chips in order, All docs pressed', () => {
+  it('renders the seven chips in order, All docs pressed', () => {
     renderIt()
     const group = screen.getByRole('group', { name: 'Filter detachments by document' })
     const chips = within(group).getAllByRole('button')
     expect(chips.map((c) => c.textContent)).toEqual([
-      'All docs', 'License (LESC)', 'NBI, Police, Barangay', 'Clinic docs', 'Neuro', 'Drug test',
+      'All docs', 'License (LESC)', 'Training cert', 'NBI, Police, Barangay', 'Clinic docs', 'Neuro', 'Drug test',
     ])
     expect(chips[0]).toHaveAttribute('aria-pressed', 'true')
   })

@@ -50,11 +50,14 @@ insert into public.detachments (id, name, area, city, client_id, start_date, sta
 insert into public.employees (id, employee_type, status, detachment_id)
   select pg_temp.g(n), 'guard', 'on_duty', 'd7d7d7d7-0000-4000-8000-000000000001' from generate_series(1, 12) n;
 -- a movement of guard n; p_prior_status is the snapshot the undo restores
-create function pg_temp.mv(p_id uuid, n int, p_type text, p_review text, p_applied boolean, p_prior text, p_prior_det uuid default 'd7d7d7d7-0000-4000-8000-000000000001', p_det uuid default 'd7d7d7d7-0000-4000-8000-000000000001')
+-- p_eff: a resignation undo is only proven when the closed episode's end date (the run day) is within 45 days of the
+-- effective date, so the resignation fixtures pass the run day instead of a fixed date that ages out
+create function pg_temp.mv(p_id uuid, n int, p_type text, p_review text, p_applied boolean, p_prior text, p_prior_det uuid default 'd7d7d7d7-0000-4000-8000-000000000001', p_det uuid default 'd7d7d7d7-0000-4000-8000-000000000001',
+                           p_eff date default '2026-11-01')
 returns void language sql as $f$
   insert into public.guard_movement_reports (id, guard_id, detachment_id, movement_type, effective_date, review_status, submitted_by,
                                              applied_to_status, prior_status, prior_detachment_id)
-  values (p_id, pg_temp.g(n), p_det, p_type, '2026-11-01', p_review, 'b7b7b7b7-0000-4000-8000-0000000000a1',
+  values (p_id, pg_temp.g(n), p_det, p_type, p_eff, p_review, 'b7b7b7b7-0000-4000-8000-0000000000a1',
           p_applied, p_prior, p_prior_det)
 $f$;
 create temp table t_r(k text primary key, v text);
@@ -104,7 +107,7 @@ update public.profiles set roles = array['admin'], admin_classifications = array
 select is(public.bulk_undo_guard_movement('{}'::uuid[], '{}'::uuid[]), 0, 'an empty call returns 0');
 
 -- (a) an applied, acknowledged resignation with its closed episode: the guard goes back to prior_status, the movement is deleted, the closed episode reopens
-select pg_temp.mv(pg_temp.mid(1), 1, 'resigned', 'acknowledged', true, 'on_duty');
+select pg_temp.mv(pg_temp.mid(1), 1, 'resigned', 'acknowledged', true, 'on_duty', p_eff => (now() at time zone 'Asia/Manila')::date);
 update public.employees set status = 'resigned' where id = pg_temp.g(1);
 select is((select status from public.employees where id = pg_temp.g(1)), 'resigned', 'fixture: the guard is resigned');
 insert into t_r select 'epi1', id::text from public.employee_employment_episodes where employee_id = pg_temp.g(1) and exit_reason = 'resigned';
@@ -282,8 +285,8 @@ select results_eq($$ select status, detachment_id from public.employees where id
 insert into public.employees (id, employee_type, status, detachment_id) values
   (pg_temp.g(25), 'guard', 'on_duty', 'd7d7d7d7-0000-4000-8000-000000000001'),
   (pg_temp.g(26), 'guard', 'on_duty', 'd7d7d7d7-0000-4000-8000-000000000001');
-select pg_temp.mv(pg_temp.mid(25), 25, 'resigned', 'acknowledged', true, 'on_duty');
-select pg_temp.mv(pg_temp.mid(26), 26, 'resigned', 'acknowledged', true, 'on_duty');
+select pg_temp.mv(pg_temp.mid(25), 25, 'resigned', 'acknowledged', true, 'on_duty', p_eff => (now() at time zone 'Asia/Manila')::date);
+select pg_temp.mv(pg_temp.mid(26), 26, 'resigned', 'acknowledged', true, 'on_duty', p_eff => (now() at time zone 'Asia/Manila')::date);
 update public.employees set status = 'resigned' where id in (pg_temp.g(25), pg_temp.g(26));
 insert into t_r select 'epi25', id::text from public.employee_employment_episodes where employee_id = pg_temp.g(25) and exit_reason = 'resigned';
 insert into t_r select 'epi26', id::text from public.employee_employment_episodes where employee_id = pg_temp.g(26) and exit_reason = 'resigned';

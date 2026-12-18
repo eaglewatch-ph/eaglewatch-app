@@ -28,6 +28,10 @@
       "schedule": "*/15 * * * *"
     },
     {
+      "path": "/api/cron/seven-day-deliver",
+      "schedule": "*/15 * * * *"
+    },
+    {
       "path": "/api/cron/email-retry",
       "schedule": "*/15 * * * *"
     },

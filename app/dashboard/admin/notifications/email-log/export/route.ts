@@ -91,9 +91,16 @@ export async function GET(req: NextRequest) {
 
   // fetchKeysetRows has already dropped the probe row, so the delivery lookup (one round trip per 100 message ids) covers only exported rows.
   const { rows: exportRaw, truncated } = read
-  const deliveryByMessage = await getDeliveryForMessages(
-    exportRaw.map((r) => (r.provider_message_id as string | null) ?? '').filter(Boolean),
-  )
+  // strict: a failed lookup must not download as a CSV whose Delivery column is blank on every row (the page keeps its quiet empty-state fallback).
+  let deliveryByMessage
+  try {
+    deliveryByMessage = await getDeliveryForMessages(
+      exportRaw.map((r) => (r.provider_message_id as string | null) ?? '').filter(Boolean),
+      { strict: true },
+    )
+  } catch {
+    return new Response('Export failed: delivery status could not be read. Try again.', { status: 500 })
+  }
 
   const origin = req.nextUrl.origin
   const finalRows: ExportRow[] = exportRaw.map((r) => {

@@ -60,7 +60,7 @@ export type SendEmailArgs = {
 
 export type SendEmailResult =
   | { ok: true }
-  | { ok: false; error: string; suppressed?: 'throttled' | 'fanout_cap' | 'paused' | 'no_email_key' | 'daily_reserve' }
+  | { ok: false; error: string; suppressed?: 'throttled' | 'fanout_cap' | 'paused' | 'no_email_key' | 'daily_reserve' | 'email_disabled' }
 
 /** True when sendEmail could deliver right now: the feature flag is on, the
  *  provider key is set, and email is not globally paused. Callers that count
@@ -119,7 +119,10 @@ export async function sendEmail(args: SendEmailArgs): Promise<SendEmailResult> {
     if (process.env.NODE_ENV !== 'production') {
       console.log('[email stub] disabled (EMAIL_NOTIFICATIONS_ENABLED!=true)', { source: args.log?.source, kind: args.log?.kind })
     }
-    return { ok: false, error: 'Email notifications disabled by feature flag' }
+    // `suppressed`: a switched-off channel is a DELIBERATE skip (owner ruling 2026-12-18), like pause / throttle / daily reserve. Read as a plain
+    // failure it made every cursor-advancing cron throw on its delivery assertion each run, and the backlog went out when the flag was turned on.
+    // Only the flag is covered here: a lost RESEND_API_KEY in production (below) stays a plain failure so it is noticed.
+    return { ok: false, error: 'Email notifications disabled by feature flag', suppressed: 'email_disabled' }
   }
   if (!apiKey) return { ok: false, error: 'Email provider not configured (RESEND_API_KEY missing)' }
 

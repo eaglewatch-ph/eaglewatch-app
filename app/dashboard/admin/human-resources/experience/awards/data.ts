@@ -21,7 +21,7 @@ import { milestonesForMonth } from '@/lib/experience/selectors'
 import { milestoneAwardKey, TERMINAL_EXIT_REASONS } from '@/lib/experience/constants'
 import { exitedContextLookup, reconstructExitedMilestones, type TerminalEpisode } from '@/lib/experience/exited-milestones'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
-import { selectInChunks } from '@/lib/supabase/chunked-in'
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import type { AwardTransition, MilestoneAwardRow, MilestoneAwardStatus } from '@/lib/experience/types'
 
 type AwardRow = {
@@ -128,12 +128,14 @@ export async function loadAwardsWorklist(admin: SupabaseClient): Promise<AwardsW
     awards.flatMap(a => [a.prepared_by, a.awarded_by, a.skipped_by]).filter((v): v is string => v != null),
   )]
 
+  // selectAllInChunks throws on a failed read: a swallowed chunk would print its guards as "Unknown" and drop the
+  // "by" name on a stamp. The page catches the FetchAllRowsError and shows its "couldn't load" alert.
   const [nameRows, profRows] = await Promise.all([
-    selectInChunks<{ id: string; full_name: string; guard_code: string | null; detachment_id: string | null }>(
+    selectAllInChunks<{ id: string; full_name: string; guard_code: string | null; detachment_id: string | null }>(
       ids,
       chunk => admin.from('employees').select('id, full_name, guard_code, detachment_id').in('id', chunk),
     ),
-    selectInChunks<{ id: string; full_name: string | null }>(
+    selectAllInChunks<{ id: string; full_name: string | null }>(
       byIds,
       chunk => admin.from('profiles').select('id, full_name').in('id', chunk),
     ),

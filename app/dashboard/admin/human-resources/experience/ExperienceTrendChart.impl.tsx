@@ -18,7 +18,7 @@ export function ExperienceTrendChartImpl({
 }) {
   if (rows.length === 0) {
     return (
-      <div className="flex items-center justify-center text-sm text-gray-400" style={{ height }}>
+      <div className="flex items-center justify-center text-sm text-muted-foreground" style={{ height }}>
         No hires or exits recorded in the last 12 months
       </div>
     )
@@ -50,11 +50,11 @@ export function ExperienceTrendChartImpl({
       <ResponsiveContainer width="100%" height={height}>
         <ComposedChart accessibilityLayer data={data} margin={{ left: 4, right: 8, top: 8, bottom: 4 }}>
           <CartesianGrid vertical={false} />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={10} interval="preserveStartEnd" />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={12} interval="preserveStartEnd" />
           <YAxis
             tickLine={false}
             axisLine={false}
-            fontSize={10}
+            fontSize={12}
             width={40}
             domain={clip.cap != null ? [-clip.cap, clip.cap] : undefined}
             allowDataOverflow={clip.cap != null}

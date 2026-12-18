@@ -15,7 +15,7 @@ const BACKFILL_EXITS_HREF = '/dashboard/admin/human-resources/experience/backfil
  *  the Experience page itself is always HR-gated. */
 export function ExperienceExitTimingChart({ rows, height = 240, backfillLink = true }: { rows: ExitTimingPoint[]; height?: number; backfillLink?: boolean }) {
   if (rows.length === 0 || rows.every(r => r.medianTenureYears === null)) {
-    return <div className="flex items-center justify-center text-sm text-gray-400" style={{ height }}>No exits in the last 12 months</div>
+    return <div className="flex items-center justify-center text-sm text-muted-foreground" style={{ height }}>No exits in the last 12 months</div>
   }
   const data = rows.map(r => ({
     label: monthTick(r.month),
@@ -40,8 +40,8 @@ export function ExperienceExitTimingChart({ rows, height = 240, backfillLink = t
       <ResponsiveContainer width="100%" height={height}>
         <LineChart accessibilityLayer data={data} margin={{ left: 4, right: 8, top: 8, bottom: 4 }}>
           <CartesianGrid vertical={false} />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={10} interval="preserveStartEnd" />
-          <YAxis tickLine={false} axisLine={false} fontSize={10} width={40} />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={12} interval="preserveStartEnd" />
+          <YAxis tickLine={false} axisLine={false} fontSize={12} width={40} />
           <ChartTooltip
             content={
               <ChartTooltipContent
@@ -87,7 +87,7 @@ export function ExperienceExitTimingChart({ rows, height = 240, backfillLink = t
       </ResponsiveContainer>
     </ChartContainer>
     {(totalUnknown > 0 || totalBackouts > 0) && (
-      <p className="mt-1.5 text-[11px] leading-snug text-gray-500">
+      <p className="mt-1.5 text-xs leading-snug text-muted-foreground">
         {totalUnknown > 0 && (
           <>
             {totalUnknown} exit{totalUnknown === 1 ? '' : 's'} in this window have no recorded stint
@@ -96,7 +96,7 @@ export function ExperienceExitTimingChart({ rows, height = 240, backfillLink = t
               <>
                 {' '}
                 {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
-                <Link href={BACKFILL_EXITS_HREF} className="text-blue-600 hover:underline">
+                <Link href={BACKFILL_EXITS_HREF} className="text-link hover:underline">
                   Date them from the 201 file
                 </Link>{' '}
                 to bring them into it.

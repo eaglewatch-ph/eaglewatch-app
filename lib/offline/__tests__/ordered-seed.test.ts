@@ -412,8 +412,8 @@ describe('runOrderedSeed', () => {
       expect(Object.keys((await record('thing')) ?? {}).sort()).toEqual(['etag', 'key', 'value'])
     })
 
-    // R1-B4: sign-out clears the cursor; an answer issued before that must not beat a denial decided after it.
-    it('a pre-sign-out 200 (seq 8) never recreates a copy after the cleared cursor let a new denial commit at seq 1', async () => {
+    // R1-B4: with the cursor started over (a wiped database), an answer issued before the sign-out must not beat a denial decided after it.
+    it('a pre-sign-out 200 (seq 8) never recreates a copy after the restarted cursor let a new denial commit at seq 1', async () => {
       state.sessionId = 's1'
       await idbPut('meta', { key: 'seed:thing', value: { nextSeq: 8, appliedSeq: 0, revision: 0 } })
       vi.resetModules()
@@ -421,7 +421,7 @@ describe('runOrderedSeed', () => {
       const old200 = deferred<ReturnType<typeof ok>>()
       const x = tabX.runOrderedSeed<Payload>('thing', { fetch: () => old200.promise, fence: true })
       await tick()
-      await idbClear('meta') // clearOfflineUserData deletes every seed:* cursor
+      await idbClear('meta') // the cursor starts over (a wiped database; clearOfflineUserData advances it, never deletes it)
       state.sessionId = 's2' // signed back in as the same account: a new browser session
       expect(await runOrderedSeed<Payload>('thing', { fetch: async () => denied, onDenied, fence: true })).toBe('denied')
       old200.resolve(ok('A', 'before-sign-out', 'e1'))

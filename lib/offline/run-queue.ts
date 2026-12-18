@@ -146,8 +146,8 @@ let running = false
 /** Send attempts this tab made: row id -> attempts counted (like a 'bump' completion would) and when the last one ended. */
 const attemptMemory = new Map<string, { attempts: number; at: number; retryAfterMs?: number }>()
 /**
- * A rate-limit refusal holds the account's OTHER rows of the same form (#304): they would only be refused by the same bucket and
- * each denial spends it again. Key: userId + formId (one form = one action = one gate); value: when the refusal came and the server's
+ * A rate-limit refusal holds the account's OTHER rows of the same form (#304): they would only be refused again by the same bucket: a wasted request
+ * each, and every row's attempt count and backoff inflated for nothing. Key: userId + formId (one form = one action = one gate); value: when the refusal came and the server's
  * relative deadline. Memory only (after a reload one row re-learns it); ignored once the deadline has passed.
  */
 const rateLimitHold = new Map<string, { at: number; ms: number }>()
@@ -529,8 +529,10 @@ async function applyReplay(a: Attempt, replay: Replay, now: () => number, deps: 
     for (const prefix of targets.prefixes) clearDraftsByPrefix(prefix)
     if (result.note && ownerSignedIn(item) && !notedAnnounced.has(item.id)) { notedAnnounced.add(item.id); deps.onNote?.(item, result.note) }
   } else if (result.transient) {
-    if (result.rateLimited && result.retryAfterMs !== undefined) rateLimitHold.set(holdKey(item.userId, item.formId), { at: now(), ms: result.retryAfterMs })
-    await bump(result.error, result.retryAfterMs)
+    const { answer } = await bump(result.error, result.retryAfterMs)
+    // Only an answer this tab still owns installs the hold ('lost' = a late answer for a row another tab took over); 'failed' (the write
+    // did not stick) keeps it, as the in-memory fallback (h11).
+    if (answer !== 'lost' && result.rateLimited && result.retryAfterMs !== undefined) rateLimitHold.set(holdKey(item.userId, item.formId), { at: now(), ms: result.retryAfterMs })
   } else {
     await finish(a, { kind: 'fail', error: result.error })
   }

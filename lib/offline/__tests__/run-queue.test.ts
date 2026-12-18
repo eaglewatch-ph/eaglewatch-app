@@ -892,7 +892,7 @@ describe('run-queue: retry on schedule (R3-F1, R4, R5, #1874)', () => {
   })
 
   // #304. Catches: a big backlog of one form (e.g. 80 inspections) re-refusing itself every hour, because after one rate-limit refusal
-  // the runner kept sending the same account's other rows of that form into the same refusal, and each denial spent the bucket again.
+  // the runner kept sending the same account's other rows of that form into the same refusal: a wasted request each, and every row's attempt count and backoff inflated.
   describe('#304: one rate-limit refusal holds the same account\'s other rows of that form', () => {
     const THIRTY_MIN = 30 * 60_000
     const limited = { ok: false as const, error: 'rate limit', transient: true as const, retryAfterMs: THIRTY_MIN, rateLimited: true as const }
@@ -926,6 +926,23 @@ describe('run-queue: retry on schedule (R3-F1, R4, R5, #1874)', () => {
       await enqueue(item({ id: 'b', clientSubmissionId: 'csb' }))
       await runQueueOnce({ upload: okUpload, now: () => base })
       expect(sentIds(log)).toEqual(['a', 'b'])
+    })
+
+    // Catches: a delayed rate-limit answer (the row's lease was reclaimed and the row finished by another tab meanwhile) still
+    // starting a fresh form-wide hold, which stalls this tab's unrelated rows of that form for up to another hour.
+    it('an answer for a row that is no longer ours installs no hold', async () => {
+      const log: string[] = []
+      registerQueueHandler('f1', async (i) => {
+        log.push(i.id)
+        if (i.id !== 'a') return { ok: true as const }
+        const cur = await raw('a')
+        await idbPut('queue', { ...cur!, sendToken: 'another-tab' }) // another tab reclaimed the expired lease: this answer's completion is refused
+        return limited
+      })
+      await enqueue(item({ id: 'a', clientSubmissionId: 'csa' }))
+      await enqueue(item({ id: 'b', clientSubmissionId: 'csb' }))
+      await runQueueOnce({ upload: okUpload, now: () => base })
+      expect(sentIds(log)).toEqual(['a', 'b']) // b is not held by a stale answer
     })
 
     it('a different form is not held', async () => {

@@ -8,7 +8,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 
 export type EmailSendStatus = 'sent' | 'failed' | 'suppressed'
-export type EmailSendReason = 'paused' | 'no_address' | 'throttled' | 'fanout_cap' | 'daily_reserve'
+export type EmailSendReason = 'paused' | 'no_address' | 'throttled' | 'fanout_cap' | 'daily_reserve' | 'given_up'
 
 export type EmailLogContext = {
   source?: string

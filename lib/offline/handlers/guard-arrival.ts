@@ -48,7 +48,7 @@ export function makeGuardArrivalHandler(record: RecordArrival): QueueHandler {
         return { ok: true }
       }
       // `retryAfter` marks "could not verify" (a failed read, #2096): keep it queued, like the form-data replay handler does.
-      const failure = res as { error?: string; retryAfter?: number }
+      const failure = res as { error?: string; code?: string; retryAfter?: number }
       const error = failure.error ?? 'Failed to record arrival.'
       if (failure.retryAfter == null) return { ok: false, transient: false, error }
       const retryAfterMs = serverRetryMs(failure.retryAfter)

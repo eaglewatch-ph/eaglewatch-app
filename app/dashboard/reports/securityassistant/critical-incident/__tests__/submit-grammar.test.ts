@@ -21,7 +21,7 @@ vi.mock('@/lib/auth', () => ({
 }))
 vi.mock('@/lib/rate-limit/wrap', () => ({
   gate: vi.fn(async () => { order.push('rate'); return s.rate ?? { allowed: true } }),
-  rateLimitError: vi.fn(() => ({ message: 'slow down' })),
+  rateLimitError: vi.fn((r: { retryAfter: number }) => ({ error: 'rate_limit_exceeded', message: 'slow down', retryAfter: r.retryAfter })),
 }))
 // Mirrors the real recordFilingFromForm contract: absent fields => build never runs.
 vi.mock('@/lib/ai-grammar/record-filing', () => ({
@@ -94,10 +94,11 @@ describe('submitSACriticalIncident — gate + recorder wiring', () => {
     expect(order.slice(2)).toEqual(['rate', 'insert', 'record'])
   })
 
-  it('rate-limit denial message is unchanged and nothing is written or recorded', async () => {
-    s.rate = { allowed: false }
+  // Catches: a queued critical incident failing for good at the hourly cap (the refusal carried neither code nor deadline), so the rest of the backlog is not held.
+  it('rate-limit denial keeps the readable message and adds the code and deadline; nothing is written or recorded', async () => {
+    s.rate = { allowed: false, retryAfter: 1800 }
     const res = await submitSACriticalIncident({}, fd(minimalFields))
-    expect(res).toEqual({ error: 'slow down' })
+    expect(res).toEqual({ error: 'slow down', code: 'rate_limit_exceeded', retryAfter: 1800 })
     expect(dbCalls).toEqual([])
     expect(recorded).toHaveLength(0)
   })

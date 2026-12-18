@@ -35,7 +35,7 @@ import { arrivalRecordedBy, type AlreadyRecordedArrival } from '@/lib/deployment
 type ActionResult =
   | { ok: true; data: { id: string; alreadyRecorded?: AlreadyRecordedArrival } }
   // retryAfter marks a "could not verify" result (a failed read): the offline replay keeps the item queued instead of failing it for good.
-  | { ok?: false; error: string; retryAfter?: number }
+  | { ok?: false; error: string; code?: string; retryAfter?: number }
 
 // Revalidation: any revalidatePath in an action makes its response carry a full
 // render of the route the caller is standing on, and every UI caller already
@@ -76,7 +76,7 @@ function revalidateArrivalPages(input: { revalidate?: boolean }) {
 async function gateSoundoffWrite(
   name: 'soundoff_submit' | 'soundoff_bulk_confirm',
   signedOutThrows = false,
-): Promise<{ error: string } | null> {
+): Promise<{ error: string; code: string; retryAfter: number } | null> {
   const session = await createClient()
   const { data: { user } } = await session.auth.getUser()
   // The offline Arrival form asks for a signed-out THROW (see RecordSoundoffInput.signedOutThrows).
@@ -88,7 +88,11 @@ async function gateSoundoffWrite(
     userId: user.id,
     resourceType: 'deployment_soundoffs',
   })
-  if (!limit.allowed) return { error: rateLimitError(limit, name).message }
+  if (!limit.allowed) {
+    // code + retryAfter: the offline replay keeps a rate-limited arrival queued and holds the rest of its backlog (#304); the form shows only `error`.
+    const refused = rateLimitError(limit, name)
+    return { error: refused.message, code: refused.error, retryAfter: refused.retryAfter }
+  }
   return null
 }
 

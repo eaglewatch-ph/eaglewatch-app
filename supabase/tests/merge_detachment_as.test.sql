@@ -86,7 +86,7 @@ begin
   insert into public.employee_document_records (id, employee_id, document_type_id, filing_site_id) select pg_temp.u(701), pg_temp.u(201), t.id, old.id from public.document_types t limit 1;
   return old;
 end $$;
-alter table public.employee_document_records disable trigger edr_filing_site_exists;  -- the new guard would refuse the late filing first; this proves the after-check backstop
+alter table public.employee_document_records disable trigger zz_edr_filing_site_exists;  -- the new guard would refuse the late filing first; this proves the after-check backstop
 create trigger pgtap_late_filing after delete on public.detachments for each row when (old.id = '29250000-0000-4000-8000-000000000015') execute function pg_temp.late_filing();
 set local role service_role;
 select is(pg_temp.msg_of(format('select public.merge_detachment_as(%L, %L, %L, %L)', pg_temp.u(15), pg_temp.u(16), pg_temp.u(1), 'pgTAP as-merge site 15')),
@@ -97,7 +97,7 @@ select is((select count(*)::int from public.detachments where id = pg_temp.u(15)
 select is((select count(*)::int from public.employee_document_records where filing_site_id = pg_temp.u(15)), 0, 'the refused merge left no filing pointing at the old store');
 select is((select count(*)::int from public.detachment_merges where src_id = pg_temp.u(15)), 0, 'the refused merge left no merge record');
 drop trigger pgtap_late_filing on public.detachments;
-alter table public.employee_document_records enable trigger edr_filing_site_exists;
+alter table public.employee_document_records enable trigger zz_edr_filing_site_exists;
 
 -- catches (allow): the after-check refusing every merge of a guard moved between the two stores (the R1-B1 carve-out: a ledger row and a status change
 -- whose two stores are src and dst, status not 'borrowed', are left as written on purpose and still name the old id)
@@ -176,6 +176,31 @@ select is(pg_temp.msg_of(format('insert into public.employee_document_records (i
 select is(pg_temp.sqlstate_of(format('update public.employee_document_records set filing_site_id = %L where id = %L', pg_temp.u(998), pg_temp.u(703))), 'P0001', 'deny: moving a filing to a store that does not exist is refused');
 select is(pg_temp.sqlstate_of(format('update public.employee_document_records set filing_site_id = %L where id = %L', pg_temp.u(16), pg_temp.u(703))), 'no error', 'allow: re-saving a filing at the same existing store passes');
 select ok(not has_function_privilege('authenticated', 'public.edr_filing_site_exists()', 'EXECUTE') and not has_function_privilege('service_role', 'public.edr_filing_site_exists()', 'EXECUTE'), 'the trigger function is closed to session roles');
+
+-- The resignation letter's store is not typed by the caller: edr_resignation_filing derives filing_site_id from employees.detachment_id. A letter written
+-- for a guard whose store the merge just removed (the read of employees raced the merge) must be refused too. Simulated by pointing the guard at a store
+-- id that does not exist (replica mode skips the employees foreign key).
+set local session_replication_role = replica;
+insert into public.employees (id, employee_type, status, full_name, guard_code, detachment_id) values
+  (pg_temp.u(203), 'guard', 'on_duty', 'pgTAP as-merge guard 3', 'PGT-MGA-203', pg_temp.u(997)),
+  (pg_temp.u(204), 'guard', 'on_duty', 'pgTAP as-merge guard 4', 'PGT-MGA-204', pg_temp.u(16));
+set local session_replication_role = origin;
+-- catches (deny): the guard trigger firing BEFORE edr_resignation_filing (trigger names fire in alphabetical order) and so checking a NULL store, then
+-- the resignation trigger filling in the removed store unchecked
+select is(pg_temp.msg_of(format('insert into public.employee_document_records (id, employee_id, document_type_id, expiry_date) select %L, %L, t.id, %L from public.document_types t where t.key = %L', pg_temp.u(704), pg_temp.u(203), current_date + 30, 'resignation_letter')),
+  'That store no longer exists — it may have just been merged into another. Refresh the page and try again.', 'deny: a resignation letter whose derived store no longer exists is refused');
+-- catches (allow): the same letter for a guard at an existing store is written and filed at that store
+select is(pg_temp.msg_of(format('insert into public.employee_document_records (id, employee_id, document_type_id, expiry_date) select %L, %L, t.id, %L from public.document_types t where t.key = %L', pg_temp.u(705), pg_temp.u(204), current_date + 30, 'resignation_letter')),
+  'no error', 'allow: a resignation letter for a guard at an existing store is written');
+select is((select filing_site_id from public.employee_document_records where id = pg_temp.u(705)), pg_temp.u(16), 'the letter is filed at the guard''s store');
+-- catches (deny): the guard trigger firing only on `update of filing_site_id`, so a last-day correction (an update of expiry_date only) that re-derives
+-- the store from a guard whose store was removed writes a dangling filing_site_id unchecked
+set local session_replication_role = replica;
+update public.employees set detachment_id = pg_temp.u(997) where id = pg_temp.u(204);
+set local session_replication_role = origin;
+select is(pg_temp.msg_of(format('update public.employee_document_records set expiry_date = %L where id = %L', current_date + 31, pg_temp.u(705))),
+  'That store no longer exists — it may have just been merged into another. Refresh the page and try again.', 'deny: a last-day correction that re-derives a removed store is refused');
+select is((select filing_site_id from public.employee_document_records where id = pg_temp.u(705)), pg_temp.u(16), 'the refused correction left the letter filed at its old store');
 
 select * from finish();
 rollback;

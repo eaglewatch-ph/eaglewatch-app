@@ -26,12 +26,15 @@
 --
 -- 3. A concurrent write could still point a filing at the old store. employee_document_records.filing_site_id has no foreign key, and merge_detachment
 --    locks only the rows already at src (and src itself FOR UPDATE), so another session's INSERT or UPDATE naming src, uncommitted when the merge runs,
---    is neither held back nor visible to the after-check above: it could commit a dangling reference afterwards. The new trigger edr_filing_site_exists
+--    is neither held back nor visible to the after-check above: it could commit a dangling reference afterwards. The new trigger (function edr_filing_site_exists)
 --    gives the column the missing foreign-key behaviour: before a write that sets filing_site_id (a new row, or a changed value) it takes FOR KEY SHARE on
 --    that store's row, so it waits for the merge's FOR UPDATE on src, then finds the store gone and refuses in plain English (P0001). The merge's own
 --    UPDATE src -> dst passes: dst is already locked by the same transaction. Existing rows are not re-judged: the column is a snapshot kept on purpose
---    after a store is removed (20270108100300), so only a write that names a store is checked. The trigger name sorts after edr_resignation_filing, which
---    sets the column on a letter, so the value it sets is checked too. SECURITY DEFINER with a pinned search_path because a session role may not hold the
+--    after a store is removed (20270108100300), so only a write that names a store is checked. The column is not always typed by the caller:
+--    edr_resignation_filing derives it from employees.detachment_id on a letter's INSERT and on an UPDATE of document_type_id or expiry_date. So the
+--    trigger is named zz_edr_filing_site_exists (BEFORE triggers fire in name order; 'z' sorts after every other trigger on the table) and fires on every
+--    INSERT and UPDATE, not only `UPDATE OF filing_site_id` (a column list matches the statement's SET list, not a value another trigger sets); the
+--    function returns at once when the value is NULL or unchanged. SECURITY DEFINER with a pinned search_path because a session role may not hold the
 --    UPDATE right on detachments that a row lock needs; EXECUTE is revoked from everyone (a trigger function needs no grant). The after-check above stays
 --    as the backstop for any write that bypasses triggers.
 --
@@ -116,9 +119,9 @@ $fn$;
 
 revoke all on function public.edr_filing_site_exists() from public, anon, authenticated, service_role;
 
-drop trigger if exists edr_filing_site_exists on public.employee_document_records;
-create trigger edr_filing_site_exists
-  before insert or update of filing_site_id on public.employee_document_records
+drop trigger if exists zz_edr_filing_site_exists on public.employee_document_records;
+create trigger zz_edr_filing_site_exists
+  before insert or update on public.employee_document_records
   for each row execute function public.edr_filing_site_exists();
 
 do $post$
@@ -134,11 +137,14 @@ begin
   if not (select p.proconfig @> array['statement_timeout=45s'] from pg_proc p where p.oid = 'public.merge_detachment_as(uuid,uuid,uuid,text)'::regprocedure) then
     raise exception 'merge_detachment_as lost its statement_timeout';
   end if;
-  if not exists (select 1 from pg_trigger tg where tg.tgrelid = 'public.employee_document_records'::regclass and tg.tgname = 'edr_filing_site_exists' and tg.tgenabled = 'O' and not tg.tgisinternal)
+  if not exists (select 1 from pg_trigger tg where tg.tgrelid = 'public.employee_document_records'::regclass and tg.tgname = 'zz_edr_filing_site_exists' and tg.tgenabled = 'O' and not tg.tgisinternal
+                    and tg.tgattr = ''::int2vector and tg.tgtype = 23)  -- ROW | BEFORE | INSERT | UPDATE, no column list
+     or exists (select 1 from pg_trigger tg where tg.tgrelid = 'public.employee_document_records'::regclass and not tg.tgisinternal
+                  and tg.tgtype & 2 = 2 and tg.tgname > 'zz_edr_filing_site_exists')  -- no BEFORE trigger fires after the guard
      or not (select p.prosecdef and p.proconfig @> array['search_path=public, extensions, pg_temp'] from pg_proc p where p.oid = 'public.edr_filing_site_exists()'::regprocedure)
      or has_function_privilege('public', 'public.edr_filing_site_exists()', 'EXECUTE') or has_function_privilege('authenticated', 'public.edr_filing_site_exists()', 'EXECUTE')
      or has_function_privilege('anon', 'public.edr_filing_site_exists()', 'EXECUTE') then
-    raise exception 'edr_filing_site_exists is missing, disabled or not closed';
+    raise exception 'zz_edr_filing_site_exists is missing, disabled, not last, not on every write or not closed';
   end if;
 end
 $post$;

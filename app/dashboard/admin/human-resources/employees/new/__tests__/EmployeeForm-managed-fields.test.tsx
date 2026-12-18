@@ -512,8 +512,11 @@ describe('EmployeeForm field-bound save error', () => {
     fireEvent.submit(form)
 
     const input = document.getElementById('employee-guard-code') as HTMLInputElement
-    await waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'))
-    expect(document.getElementById('panel-personal')!.classList.contains('hidden')).toBe(false)
+    // aria-invalid paints in the render that receives the error; the tab opens in the effect after it (issue #289): wait for both.
+    await waitFor(() => {
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(document.getElementById('panel-personal')!.classList.contains('hidden')).toBe(false)
+    })
     const under = document.getElementById(input.getAttribute('aria-describedby')!)
     expect(under?.textContent).toBe(text)
   })

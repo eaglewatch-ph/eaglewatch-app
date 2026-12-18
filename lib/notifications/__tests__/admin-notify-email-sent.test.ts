@@ -246,7 +246,7 @@ describe('notifyAdmins retry queue (#2288)', () => {
   // R1-B1: enqueueEmailRetry resolves true for a deliberate skip, so a 'queue' notice with nothing stored used to report emailSent true and keep its slot.
   it("allFailed 'queue' with the email channel off: nothing is stored, so emailSent is false (the cadence slot is not kept for an email nobody holds)", async () => {
     vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'false')
-    h.sendEmail.mockResolvedValue({ ok: false, error: 'Email notifications disabled by feature flag' })
+    h.sendEmail.mockResolvedValue({ ok: false, error: 'Email notifications disabled by feature flag', suppressed: 'email_disabled' })
     expect((await notifyAdmins({ ...input, allFailed: 'queue' })).emailSent).toBe(false)
     expect(h.queued).toEqual([])
   })
@@ -299,6 +299,14 @@ describe('notifyAdmins emailFailed (#3196)', () => {
   it("registry path, 'caller-retries', every send failed ⇒ emailFailed true (nothing is queued)", async () => {
     failSend()
     expect((await notifyAdmins({ ...emailOnly, allFailed: 'caller-retries' })).emailFailed).toBe(true)
+  })
+  // Owner ruling 2026-12-18: flag off is a deliberate skip. As a plain failure it set emailFailed on every run, so a cursor-advancing cron's delivery assertion threw and its cursor never moved.
+  it.each(['queue', 'caller-retries'] as const)("registry path, email-only, the email flag off (suppressed 'email_disabled') with allFailed '%s' ⇒ no emailFailed and nothing queued", async (allFailed) => {
+    h.sendEmail.mockResolvedValue({ ok: false, error: 'Email notifications disabled by feature flag', suppressed: 'email_disabled' })
+    const res = await notifyAdmins({ ...emailOnly, allFailed })
+    expect(res).not.toHaveProperty('emailFailed')
+    expect(res.emailSent).toBe(false)
+    expect(h.queued).toEqual([])
   })
   it("registry path, 'queue', every send failed and the copy was queued ⇒ no emailFailed (the queue owns delivery)", async () => {
     failSend()

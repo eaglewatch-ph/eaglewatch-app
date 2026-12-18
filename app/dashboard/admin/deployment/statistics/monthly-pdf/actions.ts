@@ -91,7 +91,7 @@ export async function emailMonthlyPdfToMe(input: { month: string; dept: string |
   })
   if (!sent.ok) {
     console.error('[deployment-stats] email monthly pdf: send failed', { suppressed: sent.suppressed ?? null })
-    return fail(sent.suppressed === 'paused' ? TEXT.paused : TEXT.failed)
+    return fail(sent.suppressed === 'paused' || sent.suppressed === 'email_disabled' ? TEXT.paused : TEXT.failed)
   }
 
   void logAuditEvent({

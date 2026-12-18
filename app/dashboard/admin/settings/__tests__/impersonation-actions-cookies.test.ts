@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => {
   const jar = new Map<string, string>()
   const sets: { name: string; value: string }[] = []
-  return { filterCalls: [] as unknown[][], profileFilters: [] as unknown[][], profileSelects: [] as unknown[][], profileRows: [] as Array<Record<string, unknown>>, jar, sets, callerId: 'admin-1', callerStatus: 'active', adminTouched: 0, claims: { sub: 'admin-1', session_id: 'sess-1' } as Record<string, unknown> | null }
+  return { filterCalls: [] as unknown[][], profileFilters: [] as unknown[][], profileSelects: [] as unknown[][], profileRows: [] as Array<Record<string, unknown>>, empRows: [] as Array<Record<string, unknown>>, tables: [] as string[], empFilters: [] as unknown[][], lastTable: '', chunkedReads: 0, jar, sets, callerId: 'admin-1', callerStatus: 'active', adminTouched: 0, claims: { sub: 'admin-1', session_id: 'sess-1' } as Record<string, unknown> | null }
 })
 
 vi.mock('server-only', () => ({}))
@@ -42,15 +42,20 @@ vi.mock('@/lib/supabase/admin', () => {
     hasAdminClient: () => true,
     createAdminClient: () => (h.adminTouched++, {
       auth: { admin: { getUserById: async () => ({ data: { user: { id: 'target-1', email: 't@x.ph' } }, error: null }) } },
-      from: () => chain,
+      from: (t: string) => { h.lastTable = t; return chain },
     }),
   }
 })
-// The paged profile read and the chunked employee read are plain loaders; stand them in so the candidate list's shape is what is tested.
+// The paged profile and employee reads are plain loaders; stand them in so the candidate list's shape is what is tested.
 vi.mock('@/lib/dashboard/fetch-all-rows', () => ({
-  fetchAllRows: async (build: () => unknown) => { h.filterCalls.length = 0; build(); h.profileFilters = h.filterCalls.slice(); return h.profileRows },
+  fetchAllRows: async (build: () => unknown) => {
+    h.filterCalls.length = 0; build()
+    h.tables.push(h.lastTable)
+    if (h.lastTable === 'employees') { h.empFilters = h.filterCalls.slice(); return h.empRows }
+    h.profileFilters = h.filterCalls.slice(); return h.profileRows
+  },
 }))
-vi.mock('@/lib/supabase/chunked-in', () => ({ selectAllInChunks: async () => [] }))
+vi.mock('@/lib/supabase/chunked-in', () => ({ selectAllInChunks: async () => { h.chunkedReads++; return [] } }))
 vi.mock('@/lib/impersonation/jwt', () => ({ signSupabaseJwt: async () => ({ accessToken: 'a', expiresAt: 1 }) }))
 vi.mock('@/lib/audit-log', async (orig) => ({ ...(await orig<object>()), logAuditEvent: async () => undefined }))
 
@@ -61,7 +66,7 @@ const b64 = (n: number) => 'eyJhbGciOiJIUzI1NiJ9'.repeat(Math.ceil(n / 20)).slic
 beforeEach(() => {
   process.env.SUPABASE_JWT_SECRET = 's'
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://abcdefghij.supabase.co'
-  h.jar.clear(); h.sets.length = 0; h.profileSelects.length = 0; h.filterCalls.length = 0; h.profileFilters = []; h.profileRows = []; h.callerId = 'admin-1'; h.callerStatus = 'active'; h.adminTouched = 0; h.claims = { sub: 'admin-1', session_id: 'sess-1' }
+  h.jar.clear(); h.sets.length = 0; h.profileSelects.length = 0; h.filterCalls.length = 0; h.profileFilters = []; h.profileRows = []; h.empRows = []; h.tables = []; h.empFilters = []; h.chunkedReads = 0; h.callerId = 'admin-1'; h.callerStatus = 'active'; h.adminTouched = 0; h.claims = { sub: 'admin-1', session_id: 'sess-1' }
   h.jar.set('sb-abcdefghij-auth-token.0', b64(3180))
   h.jar.set('sb-abcdefghij-auth-token.1', b64(1185))
 })
@@ -161,5 +166,22 @@ describe('the candidate list keeps non-active accounts and says which they are',
     expect(h.profileFilters).toEqual([])
     expect(h.profileSelects.some((a) => /\bstatus\b/.test(String(a[0])))).toBe(true)
     expect(list.map((u) => [u.userId, u.status])).toEqual([['u1', 'active'], ['u2', 'inactive'], ['u3', 'pending'], ['u4', 'rejected']])
+  })
+})
+
+describe('the candidate list reads employees by page, not per profile id', () => {
+  // #287: one chunked .in() read per 50 profile ids meant ~100 simultaneous service-role reads for 5,000 accounts; employees is read in pages
+  // (user_id not null) and joined in memory, so a name still lands on its account.
+  it('pages employees with user_id not null and joins full names in memory, with no per-id chunked read', async () => {
+    h.profileRows = [
+      { id: 'u1', email: 'a@x.ph', roles: ['guard'], status: 'active' },
+      { id: 'u2', email: 'b@x.ph', roles: ['guard'], status: 'active' },
+    ]
+    h.empRows = [{ user_id: 'u1', full_name: 'Test Guard One', employee_type: 'guard' }]
+    const list = await loadImpersonatableUsers()
+    expect(h.chunkedReads).toBe(0)
+    expect(h.tables).toEqual(['profiles', 'employees'])
+    expect(h.empFilters).toContainEqual(['not', 'user_id', 'is', null])
+    expect(Object.fromEntries(list.map((u) => [u.userId, [u.fullName, u.employeeType]]))).toEqual({ u1: ['Test Guard One', 'guard'], u2: [null, null] })
   })
 })

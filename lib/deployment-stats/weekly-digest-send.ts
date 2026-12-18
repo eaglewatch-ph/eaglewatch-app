@@ -542,7 +542,7 @@ async function deliverScope(
     }
 
     await releaseClaim(sb, week, scope, id, claim.token)
-    if (sent.suppressed === 'paused') { counts.paused += 1; continue }
+    if (sent.suppressed === 'paused' || sent.suppressed === 'email_disabled') { counts.paused += 1; continue }
     if (sent.suppressed === 'daily_reserve') { counts.held += 1; continue }
     counts.failed += 1
     if (sent.error.includes('invalid_idempotent_request')) {

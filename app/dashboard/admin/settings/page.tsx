@@ -136,12 +136,13 @@ export default async function SettingsPage({
   const defaultTab: TabId | undefined = requested && SETTINGS_IN_PAGE_TAB_IDS.includes(requested) ? requested : undefined
 
   // The AI-grammar reads are independent — run them together.
-  const aiGrammar: AiGrammarSettingsData | undefined = isSuperAdmin
+  // testerCandidates is derived from impersonatableUsers inside SettingsForm: the same list is not serialized to the browser twice.
+  const aiGrammar: Omit<AiGrammarSettingsData, 'testerCandidates'> | undefined = isSuperAdmin
     ? await Promise.all([
         getSeededSwitchKeys(), getPilotTesters(), getGrammarModes(), getGrammarUsageThisMonth(), getBudgetState(), getUnknownBatchesSummary(), getGrammarMetricsThisMonth(), getGrammarSpendHistory(),
         poolEnabled() ? getKeyPoolView().catch(() => null) : Promise.resolve(null),
       ]).then(([seededKeys, pilotTesters, modes, usage, budget, unknownBatches, metrics, spendHistory, keyPool]) => ({
-        seededKeys, pilotTesters, testerCandidates: impersonatableUsers.map((u) => ({ userId: u.userId, email: u.email, fullName: u.fullName, roles: u.roles })), modes, usage, budget, unknownBatches, metrics, spendHistory, keyPool, poolMode: poolEnabled(), configured: grammarConfigured(), uirApiKeyEnv: apiKeyEnvFor('uir'), apiKeyAccounts: labelsWithSlotNames(apiKeyAccountLabels(), keyPool),
+        seededKeys, pilotTesters, modes, usage, budget, unknownBatches, metrics, spendHistory, keyPool, poolMode: poolEnabled(), configured: grammarConfigured(), uirApiKeyEnv: apiKeyEnvFor('uir'), apiKeyAccounts: labelsWithSlotNames(apiKeyAccountLabels(), keyPool),
       }))
     : undefined
 

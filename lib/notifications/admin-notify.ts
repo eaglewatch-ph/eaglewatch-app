@@ -98,7 +98,7 @@ export type AdminNotifyInput = {
  *  `emailFailed` (set only when true) = the email channel was in effect and its leg failed with nobody holding the email: the recipient / role lookup
  *  failed, OR at least one send was attempted, none was accepted, at least one failed for real (not suppressed or held) and the email-retry queue holds
  *  no copy (not queued: a failed or skipped insert, quota, or `allFailed: 'caller-retries'`). "Nobody to email" (0 recipients, everyone opted out or
- *  without an address, the fan-out cap), a suppressed or held send (throttle, pause, daily reserve: dropped on purpose) and a disabled kind are NOT
+ *  without an address, the fan-out cap), a suppressed or held send (throttle, pause, daily reserve, the email feature flag switched off: dropped on purpose) and a disabled kind are NOT
  *  failures. A cursor-advancing caller of an EMAIL-ONLY kind (no in-app row to check) reads it through adminNoticeDelivered (notice-delivered.ts). */
 export type AdminNotifyResult = { inAppExpected: boolean; inAppRowId: string | null; skipped?: 'disabled'; emailSent: boolean; emailFailed?: boolean };
 

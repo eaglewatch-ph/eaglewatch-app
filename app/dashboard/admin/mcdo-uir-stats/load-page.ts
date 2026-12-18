@@ -287,8 +287,9 @@ async function loadFinishedImports(admin: any): Promise<Row[]> {
  * The newest `EARLIER_IMPORTS_SHOWN` earlier imports that still have likely-duplicate links, with their counts. The links are checked BEFORE the
  * display limit applies: a batch with links is listed even when newer imports have none.
  *
- * ONE paged read of every live loose link (what `countLooseLinks` counts per import), grouped by import here: the cost no longer grows with the
- * import history. Links are normally undone or resolved, so the set is small; never an `.in('import_id', …)` over the history (URL-length cap).
+ * ONE paged read of every live loose link (what `countLooseLinks` counts per import), grouped by import here: the request count follows the
+ * number of live loose links (one more request per 1,000), no longer the number of earlier imports. Links are normally undone or resolved, so the
+ * set is small; never an `.in('import_id', …)` over the history (URL-length cap).
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function loadEarlierLooseImports(admin: any, earlier: Row[]): Promise<EarlierLooseImport[]> {

@@ -415,7 +415,8 @@ def main() -> int:
     # Right before the run opens (apply only): the day window again with a fresh Manila today (the checks above may have crossed midnight), and
     # the "older than the last imported sheet" refusal the database raises only after the run is open.
     if args.apply:
-        problem = live_import_day_problem(EXPORT_DAY, import_run.today_pht()) or older_than_last_import_problem(EXPORT_DAY, url, key)
+        # the run-table read first: it can take a while, so the Manila day is read after it, as close to the run opening as possible
+        problem = older_than_last_import_problem(EXPORT_DAY, url, key) or live_import_day_problem(EXPORT_DAY, import_run.today_pht())
         if problem:
             print(f"REFUSED: {problem}", file=sys.stderr)
             return 2

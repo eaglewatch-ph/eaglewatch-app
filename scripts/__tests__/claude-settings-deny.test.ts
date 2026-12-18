@@ -206,6 +206,14 @@ describe('deny rules block what they are meant to block', () => {
     'gh api -f state\\=closed repos/o/r/issues/1',
     // trailing ":*" rules keep working
     'gh pr merge 12 --squash',
+    // two repo selectors on one `gh issue` line: the guard hook checks the
+    // pause/rollback labels in the FIRST repo while gh acts on the LAST, so a
+    // close of a merge-holding issue could pass the label lookup (#279 R1-B1)
+    'gh issue close 5 -R other/repo -R o/r',
+    'gh issue -R other/repo close 5 -R o/r',
+    'gh issue close 5 -R other/repo --repo o/r',
+    'gh issue close 5 --repo other/repo -R o/r',
+    'gh issue close 5 --repo=other/repo --repo=o/r',
     'gh label create x',
     // pre-push bypass (public-copy prep): skipping the hook skips its publication guard (--no-verify, its unique long-option prefixes, git -C / git -c core.hooksPath). `-n` is --dry-run for push, not a bypass, so it is not denied
     'git push --no-verify',
@@ -285,6 +293,10 @@ describe('commands the pipeline relies on are not denied', () => {
     // pipeline-rollback issue (or when the lookup fails), so the glob is not needed.
     'gh issue close 1509 -R o/r --reason completed',
     'gh issue close 5',
+    // one repo selector stays allowed (the two-selector rules above must not catch these)
+    'gh issue close 778 --repo o/r --reason "not planned"',
+    'gh issue edit 1583 -R o/r --add-label in-progress',
+    'gh issue list -R o/r --state open --search "-label:in-progress Retry"',
   ]
 
   it.each(MUST_ALLOW)('does not deny: %s', (command) => {

@@ -62,6 +62,8 @@ export type DocumentRecord = {
   pending_renewal_id?: string | null
   /** Status of that submission (null = no marker, or unreadable): with the marker it decides whether Delete is offered (markerBlocksDelete). */
   pending_renewal_status?: string | null
+  /** That submission's claim_id (null = none; undefined = not read): an approved submission with no claim is a leftover, not a live approval. */
+  pending_renewal_claim_id?: string | null
   /**
    * The record's version token (uuid) as the loader read it. Every file-writing path sends it back as the compare-and-swap key
    * (`expectedGeneration`): a write made on a stale view is refused `stale`. Absent = the loader could not supply it (no check).
@@ -104,11 +106,11 @@ export async function listEmployeeDocuments(employeeId: string): Promise<Documen
   const supabase = await createClient()
   const { data, error } = await (supabase as any)
     .from('employee_document_records')
-    .select('id, employee_id, document_type_id, document_number, issue_date, expiry_date, file_path, file_name, file_size, mime_type, remarks, pending_renewal_id, generation, filing_id, doc201_renewal_submissions!pending_renewal_id(status)')
+    .select('id, employee_id, document_type_id, document_number, issue_date, expiry_date, file_path, file_name, file_size, mime_type, remarks, pending_renewal_id, generation, filing_id, doc201_renewal_submissions!pending_renewal_id(status, claim_id)')
     .eq('employee_id', employeeId)
   if (error) throw error
   // The embed carries the marker's submission status (h26: disambiguated by the marker column); flatten it so only plain strings cross the RSC boundary.
-  const rows = ((data ?? []) as any[]).map(({ doc201_renewal_submissions: sub, ...r }) => ({ ...r, pending_renewal_status: sub?.status ?? null })) as DocumentRecord[]
+  const rows = ((data ?? []) as any[]).map(({ doc201_renewal_submissions: sub, ...r }) => ({ ...r, pending_renewal_status: sub?.status ?? null, pending_renewal_claim_id: sub ? (sub.claim_id ?? null) : undefined })) as DocumentRecord[]
   return withLetterLiveness(supabase, rows)
 }
 

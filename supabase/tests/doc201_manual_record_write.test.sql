@@ -389,10 +389,10 @@ exception when others then
   get stacked diagnostics d = pg_exception_detail;
   return d;
 end $$;
-insert into public.doc201_renewal_submissions (id, employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by) values
-  ('d0c20400-0000-4000-8000-0000000c0001', pg_temp.eid(29), pg_temp.ta(), 'd0c20400-0000-4000-8000-000000000001', 'pending',  '2031-01-01', 'renewals/pgtap-dmrw-1', pg_temp.usr()),
-  ('d0c20400-0000-4000-8000-0000000c0002', pg_temp.eid(30), pg_temp.ta(), 'd0c20400-0000-4000-8000-000000000001', 'approved', '2031-01-01', 'renewals/pgtap-dmrw-2', pg_temp.usr()),
-  ('d0c20400-0000-4000-8000-0000000c0003', pg_temp.eid(19), pg_temp.ta(), 'd0c20400-0000-4000-8000-000000000001', 'rejected', '2031-01-01', 'renewals/pgtap-dmrw-3', pg_temp.usr());
+insert into public.doc201_renewal_submissions (id, employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by, claim_id) values
+  ('d0c20400-0000-4000-8000-0000000c0001', pg_temp.eid(29), pg_temp.ta(), 'd0c20400-0000-4000-8000-000000000001', 'pending',  '2031-01-01', 'renewals/pgtap-dmrw-1', pg_temp.usr(), null),
+  ('d0c20400-0000-4000-8000-0000000c0002', pg_temp.eid(30), pg_temp.ta(), 'd0c20400-0000-4000-8000-000000000001', 'approved', '2031-01-01', 'renewals/pgtap-dmrw-2', pg_temp.usr(), 'd0c20400-0000-4000-8000-0000000c00a2'),
+  ('d0c20400-0000-4000-8000-0000000c0003', pg_temp.eid(19), pg_temp.ta(), 'd0c20400-0000-4000-8000-000000000001', 'rejected', '2031-01-01', 'renewals/pgtap-dmrw-3', pg_temp.usr(), null);
 insert into public.employee_document_records (employee_id, document_type_id, expiry_date, pending_renewal_id) values
   (pg_temp.eid(29), pg_temp.ta(), '2026-03-03', 'd0c20400-0000-4000-8000-0000000c0001'),
   (pg_temp.eid(30), pg_temp.ta(), '2026-03-03', 'd0c20400-0000-4000-8000-0000000c0002'),
@@ -407,7 +407,7 @@ select ok(pg_temp.rid(29, pg_temp.ta()) is not null and pg_temp.exp(29, pg_temp.
           '8c. ... the record, its marker and the (empty) event history are untouched');
 select throws_ok(format($f$ select public.doc201_manual_record_write(%L::jsonb) $f$, pg_temp.del(pg_temp.rid(30, pg_temp.ta()))),
                  'P0001', 'A renewal for this document is awaiting review — approve or reject it before deleting the document.',
-                 '8d. deny: an APPROVED (mid-copy) submission''s marker refuses the delete too');
+                 '8d. deny: an APPROVED submission holding a live claim (mid-copy) refuses the delete too');
 select ok(pg_temp.rid(30, pg_temp.ta()) is not null and pg_temp.evn(30, pg_temp.ta()) = 0, '8e. ... the record is still there, no event');
 select lives_ok(format($f$ select pg_temp.run('d8', %L::jsonb) $f$, pg_temp.del(pg_temp.rid(19, pg_temp.ta()))),
                 '8f. allow: a record whose marker is STALE (the submission was rejected) deletes');

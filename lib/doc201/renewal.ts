@@ -61,9 +61,12 @@ export const RENEWAL_DELETE_BLOCKED = 'A renewal for this document is awaiting r
 /** Submission statuses whose marker is STALE: the record may be deleted. Any other status, and a marker whose status could not be read, blocks (the server stays the authority). */
 const STALE_MARKER_STATUSES: readonly string[] = ['rejected', 'withdrawn', 'confirmed_by_import']
 
-/** Should the Delete action be hidden for a record carrying this marker? `status` = the marked submission's status (null/undefined = unknown). */
-export function markerBlocksDelete(markerId: string | null | undefined, status: string | null | undefined): boolean {
+/** Should the Delete action be hidden for a record carrying this marker? `status` = the marked submission's status (null/undefined = unknown).
+ *  `claimId` = that submission's claim_id: an approved submission with NO claim (null) is a completed approval's leftover, so it is stale like the
+ *  rejected ones (the database's delete gate says the same); undefined = not read = unknown = blocked. */
+export function markerBlocksDelete(markerId: string | null | undefined, status: string | null | undefined, claimId?: string | null): boolean {
   if (!markerId) return false
+  if (status === 'approved' && claimId === null) return false
   return !(typeof status === 'string' && STALE_MARKER_STATUSES.includes(status))
 }
 

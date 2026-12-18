@@ -193,7 +193,7 @@ export default async function Page({
   // The view does not carry the version token: read the page's records' generations in the same request (the edit dialog's CAS key).
   const generations = await loadRecordGenerations(supabase, ((data ?? []) as any[]).map((r) => r.id as string))
   // Marked records only: the marker's submission status decides whether Delete is offered (a pending / approved renewal blocks it). An unreadable read leaves the status unknown = blocked.
-  let markerStatuses = new Map<string, string>()
+  let markerStatuses = new Map<string, { status: string; claimId: string | null }>()
   try {
     markerStatuses = await loadMarkerStatuses(supabase, ((data ?? []) as any[]).filter((r) => r.pending_renewal_id).map((r) => r.id as string))
   } catch { console.error('[doc201] marker status read failed') }
@@ -217,7 +217,7 @@ export default async function Page({
       remarks: r.remarks ?? null,
       generation: generations.get(r.id) ?? null,
       pendingRenewalId: r.pending_renewal_id ?? null,
-      deleteBlockedByRenewal: markerBlocksDelete(r.pending_renewal_id ?? null, markerStatuses.get(r.id) ?? null),
+      deleteBlockedByRenewal: markerBlocksDelete(r.pending_renewal_id ?? null, markerStatuses.get(r.id)?.status ?? null, markerStatuses.get(r.id)?.claimId),
       // The employee's licence expiry on file (the view's last column): the record dialog's "on file" claim and baseline.
       licenseExpiryDate: (r.license_expiry_date as string | null | undefined) ?? null,
     }))

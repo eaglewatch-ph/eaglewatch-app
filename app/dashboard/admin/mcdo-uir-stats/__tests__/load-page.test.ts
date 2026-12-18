@@ -310,9 +310,14 @@ describe('McDo UIR Stats tab loaders', () => {
       mcdo_form_imports: Array.from({ length: 12 }, (_, k) => imp(12 - k)),
       mcdo_form_import_rows: link('i1', 2),
     }
+    state.calls = []
     const data = await loadSettingsPage({ canEdit: true })
     expect(data.latestImport?.id).toBe('i12')
     expect(data.earlierLooseImports.map((e) => [e.id, e.looseLinks])).toEqual([['i1', 2]])
+    // Catches (#199): one head count per earlier import on every Settings load, growing with the import history. The links are read once.
+    const rowReads = state.calls.filter((c) => c.table === 'mcdo_form_import_rows')
+    expect(rowReads.filter((c) => c.head && c.filters.some((f) => f.startsWith('eq:import_id=') && f !== 'eq:import_id=i12'))).toEqual([])
+    expect(rowReads.filter((c) => c.filters.includes('eq:link_kind=duplicate_loose') && !c.filters.some((f) => f.startsWith('eq:import_id=')))).toHaveLength(1)
   })
 
   it('Settings: loads no lists and no alerts', async () => {

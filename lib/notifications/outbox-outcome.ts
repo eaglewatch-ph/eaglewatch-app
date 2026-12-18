@@ -1,6 +1,6 @@
 // lib/notifications/outbox-outcome.ts
 // Pure: how the email-outbox cron treats one SendEmailResult. Suppressed
-// results (throttle, fan-out cap, daily reserve, master pause) are DELIBERATE drops —
+// results (throttle, fan-out cap, daily reserve, master pause, email feature flag off) are DELIBERATE drops —
 // stamping them prevents a permanent head-of-line retry loop (spec PR4 §4.2)
 // and keeps a pause day from accumulating a re-enable flood; real failures
 // retry.

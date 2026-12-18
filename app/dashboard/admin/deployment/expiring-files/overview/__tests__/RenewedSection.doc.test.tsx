@@ -25,7 +25,7 @@ const row = (id: string) => ({
   id, employeeId: 'e1', guardName: 'Synthetic Guard', guardCode: 'G-1', detachmentName: 'Det A', docKey: 'lesc' as const,
   oldExpiry: '2026-01-01', newExpiry: '2028-01-01', renewedOn: '2026-11-02', source: 'hand' as const, scan: 'none' as const,
 })
-const CHIPS = ['All docs', 'License (LESC)', 'NBI, Police, Barangay', 'Clinic docs', 'Neuro', 'Drug test']
+const CHIPS = ['All docs', 'License (LESC)', 'Training cert', 'NBI, Police, Barangay', 'Clinic docs', 'Neuro', 'Drug test']
 
 beforeEach(() => {
   h.load.mockReset(); h.load.mockResolvedValue({ ok: true, rows: [], total: 0 }); h.exportRows.mockClear()
@@ -33,7 +33,7 @@ beforeEach(() => {
 })
 
 describe('RenewedSection document chips', () => {
-  it('renders the same six document chips as the other cards, All docs lit by default', () => {
+  it('renders the same seven document chips as the other cards, All docs lit by default', () => {
     render(<RenewedSection rows={[row('a')]} total={1} windowDays={14} page={1} />)
     const group = screen.getByRole('group', { name: 'Filter renewals by document' })
     expect([...group.querySelectorAll('button')].map((b) => b.textContent)).toEqual(CHIPS)

@@ -129,7 +129,7 @@ export async function sendMyDigestNow(): Promise<SendMyDigestNowResult> {
       }
       if (!result.ok) {
         console.error('[deployment-stats] send digest now: send failed', { suppressed: result.suppressed ?? null })
-        if (result.suppressed === 'paused') paused = true
+        if (result.suppressed === 'paused' || result.suppressed === 'email_disabled') paused = true
         if (result.suppressed === 'daily_reserve') held = true
         continue
       }

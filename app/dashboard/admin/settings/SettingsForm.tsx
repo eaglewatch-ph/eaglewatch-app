@@ -1,6 +1,6 @@
 'use client'
 
-import { useActionState, useState, useEffect } from 'react'
+import { useActionState, useState, useEffect, useMemo } from 'react'
 import { saveSettings } from './actions'
 import SuperAdminTab from './SuperAdminTab'
 import type { ImpersonatableUser } from './impersonation-actions'
@@ -32,7 +32,7 @@ import { DIRECTORY_TRAINING_OFFICER } from '@/lib/doc201/training-officer'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 
 interface SettingsFormProps {
-  aiGrammar?: AiGrammarSettingsData
+  aiGrammar?: Omit<AiGrammarSettingsData, 'testerCandidates'>
   defaultValues: Record<string, string>
   // Pre-resolved label for the currently-selected approver. The picker
   // does its own server-side search on every keystroke, so we don't
@@ -105,6 +105,14 @@ export default function SettingsForm({
   promotionOrderEditedAt, promotionOrderEditedBy, allowanceTiersEditedAt, allowanceTiersEditedBy,
   signatures, emailPaused, emailPauseUntil,
 }: SettingsFormProps) {
+  // The pilot-tester picker offers the same staff accounts as the view-as picker; derived here so the list crosses to the browser once.
+  const aiGrammarData = useMemo<AiGrammarSettingsData | undefined>(
+    () => aiGrammar && {
+      ...aiGrammar,
+      testerCandidates: impersonatableUsers.map((u) => ({ userId: u.userId, email: u.email, fullName: u.fullName, roles: u.roles })),
+    },
+    [aiGrammar, impersonatableUsers],
+  )
   const tabs = SETTINGS_IN_PAGE_TABS.filter((t) => !t.superAdminOnly || isSuperAdmin)
   const initial: TabId = (defaultTab && tabs.some((t) => t.id === defaultTab))
     ? defaultTab
@@ -616,7 +624,7 @@ export default function SettingsForm({
 
       {tab === 'access-control' && <AccessControlPanel />}
 
-      {tab === 'ai-grammar' && aiGrammar && <AiGrammarTab data={aiGrammar} />}
+      {tab === 'ai-grammar' && aiGrammarData && <AiGrammarTab data={aiGrammarData} />}
 
       {tab === 'super-admin' && (
         <SuperAdminTab users={impersonatableUsers} configured={impersonationConfigured} />

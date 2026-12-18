@@ -185,7 +185,7 @@ function builder(table: string) {
       if (filters.some(([m, c, v]) => m === 'eq' && c === 'status' && v === 'committed')) {
         if (db.failNewestRead) return fail()
         const n = newestCommitted()
-        return out(n ? { id: n.id, committed_at: n.committed_at ?? null, file_saved_at: n.parsed_payload?.fileSavedAt ?? null, file_date_basis: n.parsed_payload?.fileDateBasis ?? null } : null)
+        return out(n ? { id: n.id, committed_at: n.committed_at ?? null, file_saved_at: n.parsed_payload?.fileSavedAt ?? null, file_date_basis: n.parsed_payload?.fileDateBasis ?? null, source_quarter: n.source_quarter ?? null, columns_present: n.columns_present ?? null } : null)
       }
       if (eqOf('id') !== undefined) {
         if ((cols === 'status, commit_attempt' || cols === 'status, revert_attempt') && db.failReread) return fail()

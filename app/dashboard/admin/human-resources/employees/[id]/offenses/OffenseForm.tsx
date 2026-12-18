@@ -71,7 +71,14 @@ export default function OffenseForm({ employeeId, existing }: Props) {
 
   return (
     <form
-      action={handleSubmit}
+      // onSubmit (not action={...}) so a save that errors keeps the user's typed values:
+      // React resets an action-form's fields on submit BEFORE the async action resolves.
+      // method="post": a submit before hydration is a native POST, never a GET that puts the remarks etc. in the URL.
+      method="post"
+      onSubmit={(e) => {
+        e.preventDefault()
+        handleSubmit(new FormData(e.currentTarget))
+      }}
       className="rounded border border-border bg-card p-4 space-y-3"
     >
       <h3 className="text-sm font-medium text-foreground">

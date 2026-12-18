@@ -105,6 +105,7 @@ export async function selectInChunksStrict<T>(
  *
  * @param ids     the full id list (any length; deduped by the caller)
  * @param opts.chunkSize  ids per request (default `IN_CHUNK_SIZE`)
+ * @param opts.concurrency chunks in flight at once (default 6)
  * @param opts.tiebreak   unique sort key for stable offset paging; forwarded
  *                        to `fetchAllRows`, which defaults it to `'id'`.
  *                        Relations with no `id` column MUST pass their PK.
@@ -113,14 +114,41 @@ export async function selectAllInChunks<T>(
   ids: string[],
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   buildChunkQuery: (chunk: string[]) => any,
-  opts: { chunkSize?: number; pageSize?: number } & FetchAllRowsOptions = {},
+  opts: { chunkSize?: number; pageSize?: number; concurrency?: number } & FetchAllRowsOptions = {},
 ): Promise<T[]> {
   if (ids.length === 0) return []
-  const { chunkSize = IN_CHUNK_SIZE, pageSize = 1000, ...fetchOpts } = opts
-  const batches = await Promise.all(
-    chunkIds(ids, chunkSize).map((chunk) =>
-      fetchAllRows<T>(() => buildChunkQuery(chunk), pageSize, fetchOpts),
-    ),
+  const { chunkSize = IN_CHUNK_SIZE, pageSize = 1000, concurrency = CHUNK_CONCURRENCY, ...fetchOpts } = opts
+  const chunks = chunkIds(ids, chunkSize)
+  const batches = await runWindowed(chunks, concurrency, (chunk) =>
+    fetchAllRows<T>(() => buildChunkQuery(chunk), pageSize, fetchOpts),
   )
   return batches.flat()
+}
+
+/** Chunks in flight at once inside `selectAllInChunks` — matches CHUNK_WINDOW in
+ *  lib/employees/pii-lookup.ts and fetchPool in lib/slot-linking/load.ts. An unbounded
+ *  Promise.all fired ~100 service-role reads at once for 5,000 ids. */
+const CHUNK_CONCURRENCY = 6
+
+/** Map `items` through `fn` with at most `limit` calls in flight. Results keep
+ *  input order; the first rejection rejects the whole run and no further item starts. */
+async function runWindowed<I, O>(items: I[], limit: number, fn: (item: I) => Promise<O>): Promise<O[]> {
+  const out = new Array<O>(items.length)
+  let next = 0
+  let failed = false
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++
+      try {
+        out[i] = await fn(items[i])
+      } catch (e) {
+        failed = true
+        throw e
+      }
+    }
+  }
+  // NaN / non-finite / < 1 would start zero workers and return [] silently: use the default window.
+  const window = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : CHUNK_CONCURRENCY
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(window, items.length)) }, worker))
+  return out
 }

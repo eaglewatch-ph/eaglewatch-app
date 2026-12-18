@@ -12,7 +12,7 @@ import { createLoader } from '@/lib/mcdo-form/load'
 import { countFranchise } from '@/lib/mcdo-form/franchise-load'
 import { getRequestNow } from '@/lib/datetime/request-now'
 import { readImportSummary } from '@/lib/mcdo-form/import/chunks'
-import { countLooseLinks, readLoosePreview } from '@/lib/mcdo-form/import/loose'
+import { readLoosePreview } from '@/lib/mcdo-form/import/loose'
 import { loadMcdoProgress } from '@/lib/mcdo-form/progress'
 import { normalizeText, QUESTION_TITLES, resolveQuestions } from '@/lib/mcdo-form/definition'
 import { MCDO_COLOURS, type FormDefinition, type McdoColour } from '@/lib/mcdo-form/types'
@@ -266,11 +266,8 @@ export async function loadOverviewPage(args: { canEdit: boolean; list?: string; 
 }
 
 /** How many earlier imports with undoable likely-duplicate links are listed (newest first). Imports are weekly, so 10 reaches back about ten weeks
- *  when each has links; older ones are rarely worth undoing. Links are checked in batches of LINK_CHECK_BATCH, stopping once this many are found. */
+ *  when each has links; older ones are rarely worth undoing. */
 const EARLIER_IMPORTS_SHOWN = 10
-
-/** Earlier imports are head-counted this many at a time, newest first, until enough with links are found. */
-const LINK_CHECK_BATCH = EARLIER_IMPORTS_SHOWN
 
 /** Every finished or confirmed import, newest first (weekly, so a short list; paged past the 1,000-row cap). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -289,18 +286,31 @@ async function loadFinishedImports(admin: any): Promise<Row[]> {
 /**
  * The newest `EARLIER_IMPORTS_SHOWN` earlier imports that still have likely-duplicate links, with their counts. The links are checked BEFORE the
  * display limit applies: a batch with links is listed even when newer imports have none.
+ *
+ * ONE paged read of every live loose link (what `countLooseLinks` counts per import), grouped by import here: the request count follows the
+ * number of live loose links (one more request per 1,000), no longer the number of earlier imports. Links are normally undone or resolved, so the
+ * set is small; never an `.in('import_id', …)` over the history (URL-length cap).
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function loadEarlierLooseImports(admin: any, earlier: Row[]): Promise<EarlierLooseImport[]> {
+  if (earlier.length === 0) return []
+  let links: Array<{ import_id: string }>
+  try {
+    links = await fetchAllRows<{ import_id: string }>(
+      () => admin.from('mcdo_form_import_rows').select('id, import_id').eq('link_kind', 'duplicate_loose').not('linked_uir_id', 'is', null),
+      1000,
+      { tiebreak: 'id' },
+    )
+  } catch (e) {
+    return fail('loose links', e as { code?: string })
+  }
+  const perImport = new Map<string, number>()
+  for (const l of links) perImport.set(String(l.import_id), (perImport.get(String(l.import_id)) ?? 0) + 1)
   const found: EarlierLooseImport[] = []
-  for (let i = 0; i < earlier.length && found.length < EARLIER_IMPORTS_SHOWN; i += LINK_CHECK_BATCH) {
-    const batch = earlier.slice(i, i + LINK_CHECK_BATCH)
-    const counts = await Promise.all(batch.map((r) => countLooseLinks(admin, String(r.id))))
-    batch.forEach((r, k) => {
-      if (counts[k] > 0 && found.length < EARLIER_IMPORTS_SHOWN) {
-        found.push({ id: String(r.id), filename: String(r.filename ?? ''), finishedAt: str(r.finished_at), looseLinks: counts[k] })
-      }
-    })
+  for (const r of earlier) {
+    const looseLinks = perImport.get(String(r.id)) ?? 0
+    if (looseLinks > 0) found.push({ id: String(r.id), filename: String(r.filename ?? ''), finishedAt: str(r.finished_at), looseLinks })
+    if (found.length >= EARLIER_IMPORTS_SHOWN) break
   }
   return found
 }

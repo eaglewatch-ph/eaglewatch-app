@@ -191,7 +191,7 @@ describe('notifySupervisors: a recipient who already has a queued copy of a keye
 describe("notifySupervisors allFailed 'queue' with the email channel off", () => {
   it('nothing is stored, so emailSent is false', async () => {
     vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'false')
-    h.sendEmail.mockResolvedValue({ ok: false, error: 'Email notifications disabled by feature flag' })
+    h.sendEmail.mockResolvedValue({ ok: false, error: 'Email notifications disabled by feature flag', suppressed: 'email_disabled' })
     expect((await notifySupervisors({ ...input, allFailed: 'queue' })).emailSent).toBe(false)
     expect(h.inserts.filter((i) => i.table === 'email_retry_queue')).toEqual([])
     vi.unstubAllEnvs()
@@ -295,6 +295,14 @@ describe('notifySupervisors emailFailed (#3196)', () => {
   })
   afterEach(() => { vi.unstubAllEnvs() })
 
+  // Owner ruling 2026-12-18: flag off is a deliberate skip, not a failed send (see the notifyAdmins twin).
+  it.each(['queue', 'caller-retries'] as const)("the email flag off (suppressed 'email_disabled') with allFailed '%s' ⇒ no emailFailed and nothing queued", async (allFailed) => {
+    h.sendEmail.mockResolvedValue({ ok: false, error: 'Email notifications disabled by feature flag', suppressed: 'email_disabled' })
+    const res = await notifySupervisors({ ...emailOnly, allFailed })
+    expect(res).not.toHaveProperty('emailFailed')
+    expect(res.emailSent).toBe(false)
+    expect(h.inserts.filter((i) => i.table === 'email_retry_queue')).toEqual([])
+  })
   it('every send failed and the queue insert failed ⇒ emailFailed true, emailSent false', async () => {
     failSend()
     h.queueInsertError = { code: 'XX000' }

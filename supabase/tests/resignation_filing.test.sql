@@ -164,10 +164,11 @@ select is(pg_temp.open_tags(4), 0::bigint, 'T5f. an unchanged re-save of a PAST 
 select pg_temp.w_upd(4, pg_temp.today() + 40, pg_temp.uid(1));
 select is(pg_temp.open_tags(4), 1::bigint, 'T5g. a genuine new last day on the old row is a new filing with a tag');
 select is((pg_temp.rec(4)).filing_epoch, 2, 'T5h. ... in the current epoch');
--- exit -> undo through the real function -> the same future day re-saved
+-- exit -> undo through the real function -> the same future day re-saved (the exit is dated the run day: the undo only
+-- proves an episode ended within 45 days of the effective date, so a fixed date would age out)
 select pg_temp.w_ins(5, pg_temp.today() + 25, pg_temp.uid(1));
 insert into public.guard_movement_reports (id, guard_id, detachment_id, movement_type, effective_date, review_status, submitted_by, applied_to_status, prior_status, prior_detachment_id)
-values ('e5a00000-0000-4000-8000-0000000000f1', pg_temp.eid(5), 'e5a00000-0000-4000-8000-000000000001', 'resigned', '2026-11-01', 'acknowledged', pg_temp.uid(1), true, 'on_duty', 'e5a00000-0000-4000-8000-000000000001');
+values ('e5a00000-0000-4000-8000-0000000000f1', pg_temp.eid(5), 'e5a00000-0000-4000-8000-000000000001', 'resigned', pg_temp.today(), 'acknowledged', pg_temp.uid(1), true, 'on_duty', 'e5a00000-0000-4000-8000-000000000001');
 update public.employees set status = 'resigned' where id = pg_temp.eid(5);
 create temp table t5epi as select id from public.employee_employment_episodes where employee_id = pg_temp.eid(5) and exit_reason = 'resigned';
 select pg_temp.as_user(1);

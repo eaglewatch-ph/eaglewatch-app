@@ -14,7 +14,6 @@ import { hasSuperAdminRole } from '@/lib/roles'
 import { activeRoles } from '@/lib/auth'
 import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
-import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { isStaging } from '@/lib/staging/flag'
 
 /** Deletes the backup in every shape it can be stored: the single cookie and
@@ -344,14 +343,15 @@ export async function loadImpersonatableUsers(): Promise<ImpersonatableUser[]> {
   let profiles: ProfileRow[]
   let empRows: EmpRow[]
   try {
-    // Paged (profiles is far past PostgREST's 1,000-row cap) and the employee read chunked, so every account is findable.
+    // Both reads are paged (profiles is far past PostgREST's 1,000-row cap). Employees is read whole (user_id not null) and joined in memory,
+    // not by a per-id chunked .in(), which fired ~100 simultaneous service-role reads for a few thousand accounts. `id` is the unique tiebreak.
     profiles = (await fetchAllRows<ProfileRow>(() => adminAny
       .from('profiles')
       .select('id, email, roles, status'))).filter((p) => p.email)
-    empRows = await selectAllInChunks<EmpRow>(profiles.map((p) => p.id), (chunk) => adminAny
+    empRows = await fetchAllRows<EmpRow>(() => adminAny
       .from('employees')
       .select('user_id, full_name, employee_type')
-      .in('user_id', chunk))
+      .not('user_id', 'is', null), 1000, { tiebreak: 'id' })
   } catch (e) {
     console.error('[impersonation] candidate list read failed', e)
     return []

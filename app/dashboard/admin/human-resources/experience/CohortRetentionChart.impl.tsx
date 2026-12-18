@@ -7,7 +7,7 @@ import type { CohortChartRow } from '@/lib/experience/cohorts'
 
 export function CohortRetentionChart({ rows, height = 240 }: { rows: CohortChartRow[]; height?: number }) {
   if (rows.length === 0) {
-    return <div className="flex items-center justify-center text-sm text-gray-400" style={{ height }}>No hire-date data.</div>
+    return <div className="flex items-center justify-center text-sm text-muted-foreground" style={{ height }}>No hire-date data.</div>
   }
   // chart-3 (dark blue-teal, informational) — matches the Experience
   // Distribution panel's convention: a neutral headcount-shaped metric, not a
@@ -18,12 +18,12 @@ export function CohortRetentionChart({ rows, height = 240 }: { rows: CohortChart
     <ChartContainer config={config} style={{ height }} className="w-full">
       <BarChart accessibilityLayer data={rows} margin={{ left: 4, right: 8, top: 8, bottom: 4 }}>
         <CartesianGrid vertical={false} />
-        <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} interval="preserveStartEnd" />
+        <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={12} interval="preserveStartEnd" />
         <YAxis
           tickLine={false}
           axisLine={false}
           width={36}
-          fontSize={11}
+          fontSize={12}
           domain={[0, 100]}
           tickFormatter={(v: number) => `${v}%`}
         />

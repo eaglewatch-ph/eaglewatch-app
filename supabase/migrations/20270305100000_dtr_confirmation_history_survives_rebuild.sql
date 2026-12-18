@@ -19,7 +19,7 @@
 --      readable by the admin tier only. That fails closed on purpose.
 --   The close row of section 4 is stamped audited_at = clock_timestamp() (R1-B4), not the column default now() (the transaction start): a confirm committed while the rebuild waited for its lock sorts BEFORE the close.
 --
--- ORDER. Schema first: the audit page labels the guard from the new guard_id column, so this file is applied on the owner's go BEFORE the merge. Old app + new database is safe. The DDL takes brief locks
+-- ORDER. Schema first: the audit page labels the guard from the new guard_id column, and lib/dmc/placeholder-history-inventory.json names dtr_confirmation_audit.guard_id (dmc_claim_free_text_placeholder refuses a p_history pair with no FK into employees), so this file is applied on the owner's go BEFORE the merge. Old app + new database is safe. The DDL takes brief locks
 --   (lock_timeout 5 s: a busy moment refuses and changes nothing; re-run). No cell or confirmation data changes; only guard_id is added to existing audit rows.
 --
 -- ROLLBACK (one transaction): drop the three triggers and their functions (trg_dtr_confirmation_history_relink / _close on dtr_entries, trg_dtr_confirmation_audit_fill_guard on the audit table);

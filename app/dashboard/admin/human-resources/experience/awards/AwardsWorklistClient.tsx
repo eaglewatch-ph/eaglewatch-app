@@ -13,6 +13,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
 import { Panel } from '@/components/ui/panel'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { StatusChip } from '@/components/ui/status-chip'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
@@ -143,13 +144,37 @@ function ToggleButton({
   )
 }
 
-/** What a revert undoes, per tab: shown in the confirm box. On the Awarded tab it withdraws certificates HR may already have printed. */
-function revertOutcome(tab: Tab): string {
+/** A filter chip in a one-Tab-stop group (arrow keys move within it): navy when chosen, outline otherwise, like ToggleButton. */
+function ChipItem({
+  value, children, ...rest
+}: {
+  value: string
+  children: ReactNode
+  title?: string
+  'aria-label'?: string
+}) {
+  return (
+    <ToggleGroupItem
+      value={value}
+      className={cn(
+        'h-8 gap-1.5 bg-background px-3 hover:bg-accent hover:text-accent-foreground',
+        'data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90 data-[state=on]:hover:text-primary-foreground',
+        TAP_MD,
+      )}
+      {...rest}>
+      {children}
+    </ToggleGroupItem>
+  )
+}
+
+/** What a revert undoes, per tab: shown in the confirm box (`bulk`: several rows, else one). On the Awarded tab it withdraws certificates HR may already have printed. */
+function revertOutcome(tab: Tab, bulk: boolean): string {
+  const [they, their, were] = bulk ? ['They go', 'their', 'they were'] : ['It goes', 'its', 'it was']
   return tab === 'awarded'
-    ? 'They go back to Prepared — the award stamp and any printed certificate are withdrawn.'
+    ? `${they} back to Prepared — the award stamp and any printed certificate are withdrawn.`
     : tab === 'skipped'
-      ? 'They go back to Prepared, or to Pending if they were skipped without being prepared first.'
-      : 'They go back to Pending and their preparation stamp is removed.'
+      ? `${they} back to Prepared, or to Pending if ${were} skipped without being prepared first.`
+      : `${they} back to Pending and ${their} preparation stamp is removed.`
 }
 
 function toKeys(targets: MilestoneAwardRow[]): MilestoneKey[] {
@@ -183,7 +208,8 @@ export function AwardsWorklistClient({
   const [note, setNote] = useState('')
   const [actionError, setActionError] = useState<string | null>(null)
   // The rows a revert confirm is open for: one row (its menu) or the whole selection (the bulk bar). Nothing is withdrawn until it is confirmed.
-  const [revertTarget, setRevertTarget] = useState<{ rows: MilestoneAwardRow[]; bulk: boolean } | null>(null)
+  // `status` is the status they had when it opened: a row that changed meanwhile is not reverted (see confirmRevert).
+  const [revertTarget, setRevertTarget] = useState<{ rows: MilestoneAwardRow[]; bulk: boolean; status: Tab } | null>(null)
   const [isPending, startTransition] = useTransition()
 
   const monthsNewestFirst = useMemo(() => [...months].reverse(), [months])
@@ -406,8 +432,16 @@ export function AwardsWorklistClient({
     const target = revertTarget
     setRevertTarget(null)
     if (!target) return
-    if (target.bulk) handleBulkRevert(target.rows)
-    else if (target.rows[0]?.awardId) handleRevert(target.rows[0].awardId)
+    // Rows can change under the open box (a refresh lands): act only on those still in the current rows with the status the box was opened for
+    // and not already done. The server plans from the current status, so a row that moved on would be withdrawn from the wrong state.
+    const current = new Map(rows.map(r => [rowKey(r), r]))
+    const targets = target.rows.flatMap(r => {
+      const now = current.get(rowKey(r))
+      return now && now.status === target.status && !doneKeys.has(rowKey(now)) ? [now] : []
+    })
+    if (targets.length === 0) return
+    if (target.bulk) handleBulkRevert(targets)
+    else if (targets[0].awardId) handleRevert(targets[0].awardId)
   }
 
   const exportHref = useMemo(() => {
@@ -518,7 +552,7 @@ export function AwardsWorklistClient({
     const items: RowMenuItem[] = []
     if (tab === 'pending' || tab === 'prepared') items.push({ key: 'skip', label: 'Skip', onSelect: () => handleSkip([r], false) })
     // Reverting is defined for any row that HAS a DB award row (anything already actioned); a pending row has nothing to step back to.
-    if (tab !== 'pending' && r.awardId) items.push({ key: 'revert', label: 'Revert', onSelect: () => setRevertTarget({ rows: [r], bulk: false }) })
+    if (tab !== 'pending' && r.awardId) items.push({ key: 'revert', label: 'Revert', onSelect: () => setRevertTarget({ rows: [r], bulk: false, status: r.status }) })
     return <RowMenu who={r.name} items={items} disabled={isPending || done} />
   }
 
@@ -612,7 +646,7 @@ export function AwardsWorklistClient({
       ? [{ key: 'skip', label: `Skip (${bulkCount})`, onSelect: () => handleSkip(selectedRows, true) }]
       : []),
     ...(tab === 'prepared'
-      ? [{ key: 'revert', label: `Revert (${bulkCount})`, onSelect: () => setRevertTarget({ rows: selectedRows, bulk: true }) }]
+      ? [{ key: 'revert', label: `Revert (${bulkCount})`, onSelect: () => setRevertTarget({ rows: selectedRows, bulk: true, status: tab }) }]
       : []),
   ]
 
@@ -644,14 +678,17 @@ export function AwardsWorklistClient({
         <div className="flex flex-wrap items-end gap-4">
           <div className="space-y-1">
             <span id="awards-tier-label" className="text-xs font-medium text-muted-foreground">Tier</span>
-            <div role="group" aria-labelledby="awards-tier-label" className="flex flex-wrap gap-2">
-              <ToggleButton on={tier === 'all'} onClick={() => setTier('all')} aria-label="All tiers">All</ToggleButton>
+            {/* ToggleGroup: one Tab stop for the set, arrow keys move within it. */}
+            <ToggleGroup
+              type="single" value={String(tier)} onValueChange={v => { if (v) setTier(v === 'all' ? 'all' : Number(v)) }}
+              aria-labelledby="awards-tier-label" variant="outline" size="sm" spacing={2} className="flex-wrap">
+              <ChipItem value="all" aria-label="All tiers">All</ChipItem>
               {MILESTONE_TIERS.map(t => (
-                <ToggleButton key={t.years} on={tier === t.years} onClick={() => setTier(t.years)} aria-label={`${t.label} milestones`}>
+                <ChipItem key={t.years} value={String(t.years)} aria-label={`${t.label} milestones`}>
                   {t.label}
-                </ToggleButton>
+                </ChipItem>
               ))}
-            </div>
+            </ToggleGroup>
           </div>
 
           <div className="space-y-1">
@@ -673,14 +710,16 @@ export function AwardsWorklistClient({
 
           <div className="space-y-1">
             <span id="awards-roster-label" className="text-xs font-medium text-muted-foreground">Roster</span>
-            <div role="group" aria-labelledby="awards-roster-label" className="flex flex-wrap gap-2">
+            <ToggleGroup
+              type="single" value={roster} onValueChange={v => { if (v) setRoster(v as RosterFilter) }}
+              aria-labelledby="awards-roster-label" variant="outline" size="sm" spacing={2} className="flex-wrap">
               {ROSTER_META.map(r => (
-                <ToggleButton key={r.key} on={roster === r.key} onClick={() => setRoster(r.key)} title={r.title} aria-label={r.title}>
+                <ChipItem key={r.key} value={r.key} title={r.title} aria-label={r.title}>
                   {r.icon}
                   {r.label}
-                </ToggleButton>
+                </ChipItem>
               ))}
-            </div>
+            </ToggleGroup>
           </div>
 
           <div className="space-y-1">
@@ -738,7 +777,7 @@ export function AwardsWorklistClient({
             )}
             {(tab === 'awarded' || tab === 'skipped') && (
               <Button type="button" size="sm" variant="outline" disabled={isPending}
-                onClick={() => setRevertTarget({ rows: selectedRows, bulk: true })} className={TAP_MD}>
+                onClick={() => setRevertTarget({ rows: selectedRows, bulk: true, status: tab })} className={TAP_MD}>
                 <Undo2 aria-hidden="true" /> Revert ({selected.size})
               </Button>
             )}
@@ -761,7 +800,7 @@ export function AwardsWorklistClient({
           open={revertTarget !== null}
           onOpenChange={o => { if (!o) setRevertTarget(null) }}
           title={`Revert ${revertTarget?.bulk ? `${revertRows} ` : 'this '}${revertWord} milestone${revertTarget?.bulk && revertRows !== 1 ? 's' : ''}?`}
-          description={`${revertOutcome(tab)} ${revertTarget?.bulk ? 'Each one steps back' : 'It steps back'} exactly one state — nothing is deleted beyond the stamp being undone, and you can re-apply the action afterwards.`}
+          description={`${revertOutcome(tab, revertTarget?.bulk ?? false)} ${revertTarget?.bulk ? 'Each one steps back' : 'It steps back'} exactly one state — nothing is deleted beyond the stamp being undone, and you can re-apply the action afterwards.`}
           confirmLabel={revertTarget?.bulk ? `Revert ${revertRows}` : 'Revert'}
           confirmVariant="destructive"
           onConfirm={confirmRevert}
@@ -774,7 +813,12 @@ export function AwardsWorklistClient({
           cardVariant="list"
           rowPadClass="py-3"
           tableMinWidth="1100px"
-          cardsHeader={isSelectableTab && selectableRows.length > 0 ? <div className="px-1">{selectAllBox}</div> : undefined}
+          cardsHeader={isSelectableTab && selectableRows.length > 0 ? (
+            <div className="flex items-center gap-1 px-1 text-sm">
+              {selectAllBox}
+              <span>Select all {selectableRows.length} in this filter</span>
+            </div>
+          ) : undefined}
           emptyState={emptyState}
         />
 

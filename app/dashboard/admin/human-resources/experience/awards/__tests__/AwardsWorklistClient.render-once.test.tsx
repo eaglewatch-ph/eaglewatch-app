@@ -13,7 +13,8 @@ import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 // AwardsWorklistClient (success, returned failure — an earlier chunk or part of a failed call may
 // already have landed — or a rejected call), never once per chunk. A rejection keeps the
 // "(N of M already completed)" progress that runBatched tracks.
-const { prepared, awarded, skipped, bulkRevert, revert, refresh, breadcrumb } = vi.hoisted(() => ({
+const { prepared, awarded, skipped, bulkRevert, revert, refresh, breadcrumb, pinnedView } = vi.hoisted(() => ({
+  pinnedView: { current: 'table' as 'table' | 'cards' },
   prepared: vi.fn(),
   awarded: vi.fn(),
   skipped: vi.fn(),
@@ -34,11 +35,11 @@ vi.mock('../actions', () => ({
   revertMilestoneAward: revert,
 }))
 // jsdom has no CSS, so ResponsiveTable would render a phone card AND a table row for every row (the same buttons and ticks twice). Pin it to
-// the table view: the cards read the same row renderers.
+// the table view (the phone-cards test flips `pinnedView`): the cards read the same row renderers.
 vi.mock('@/components/cards/responsive-table', async () => {
   const actual = await vi.importActual<typeof import('@/components/cards/responsive-table')>('@/components/cards/responsive-table')
   const Actual = actual.default
-  return { ...actual, default: (props: ComponentProps<typeof Actual>) => <Actual {...props} view="table" /> }
+  return { ...actual, default: (props: ComponentProps<typeof Actual>) => <Actual {...props} view={pinnedView.current} /> }
 })
 
 import { AwardsWorklistClient } from '../AwardsWorklistClient'
@@ -66,10 +67,14 @@ function makeRows(n: number, status: MilestoneAwardStatus): MilestoneAwardRow[] 
   }))
 }
 
-function renderClient(status: MilestoneAwardStatus, n = TOTAL) {
+const MONTHS = (() => {
   const months = Array.from({ length: 12 }, (_, i) => `2025-${String(i + 11 > 12 ? i - 1 : i + 11).padStart(2, '0')}`)
   months[11] = '2026-10'
-  render(<RefreshGate><AwardsWorklistClient today={TODAY} months={months} rows={makeRows(n, status)} /></RefreshGate>)
+  return months
+})()
+
+function renderClient(status: MilestoneAwardStatus, n = TOTAL) {
+  return render(<RefreshGate><AwardsWorklistClient today={TODAY} months={MONTHS} rows={makeRows(n, status)} /></RefreshGate>)
 }
 
 async function openTab(status: MilestoneAwardStatus, n = TOTAL) {
@@ -110,7 +115,7 @@ const DONE = ` (${AWARDS_MAX_BATCH} of ${TOTAL} already completed)`
 
 let ping: ReturnType<typeof stubPing>
 beforeEach(() => { vi.resetAllMocks(); ping = stubPing() })
-afterEach(() => { resetSafeRefresh(); vi.unstubAllGlobals() })
+afterEach(() => { resetSafeRefresh(); vi.unstubAllGlobals(); pinnedView.current = 'table' })
 
 type BulkCfg = {
   name: string
@@ -474,5 +479,60 @@ describe('AwardsWorklistClient handleRevert — one render per click', () => {
     expect(breadcrumb).toHaveBeenCalledWith('action.rejected', 'awards:revert')
     await waitFor(() => expect(trigger()).toBeEnabled())
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('AwardsWorklistClient revert confirm — rows that change while it is open', () => {
+  // The confirm holds the rows it was opened for. A refresh (the `online` retry, the layout settler) can land under the open box: a row that
+  // became Awarded must not be sent to a revert the user confirmed for Prepared rows (the server plans from the current status and would
+  // withdraw an issued award and its certificate).
+  const awardedNow = (rows: MilestoneAwardRow[]) => rows.map((r, i) => (i === 0 ? { ...r, status: 'awarded' as const } : r))
+  const rerenderWith = (view: ReturnType<typeof renderClient>, rows: MilestoneAwardRow[]) =>
+    view.rerender(<RefreshGate><AwardsWorklistClient today={TODAY} months={MONTHS} rows={rows} /></RefreshGate>)
+
+  it('single row: a row that became Awarded under the open Prepared confirm is not reverted, and the box closes', async () => {
+    const view = renderClient('prepared', 3)
+    await openTab('prepared', 3)
+    await pickMenuItem(rowMenuTrigger('Guard 0000'), 'Revert')
+    await dialog()
+    rerenderWith(view, awardedNow(makeRows(3, 'prepared')))
+    fireEvent.click(await dialogBtn('Revert'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(revert).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('bulk: only the rows still Prepared are sent; the one that became Awarded is dropped', async () => {
+    bulkRevert.mockResolvedValue({ ok: true, reverted: 2, toPrepared: 0, toPending: 2, unchanged: 0 })
+    const view = renderClient('prepared', 3)
+    await openTab('prepared', 3)
+    fireEvent.click(screen.getByLabelText('Select all 3 prepared awards in this filter'))
+    await screen.findByText('3 selected')
+    await pickMenuItem(bulkMenuTrigger(3), 'Revert (3)')
+    await dialog()
+    rerenderWith(view, awardedNow(makeRows(3, 'prepared')))
+    fireEvent.click(await dialogBtn('Revert 3'))
+    await waitFor(() => expect(bulkRevert).toHaveBeenCalledTimes(1))
+    expect(bulkRevert).toHaveBeenCalledWith(['award-0001', 'award-0002'])
+  })
+})
+
+describe('AwardsWorklistClient phone cards', () => {
+  // Catches: the phone card losing its tick, its labelled select-all, or its Revert menu (each is wired separately from the table's, so the
+  // table-pinned tests above stay green while a phone user can no longer select or revert).
+  it('a card ticks to "1 selected", the labelled select-all takes the whole filter, and the card menu opens and cancels a revert', async () => {
+    pinnedView.current = 'cards'
+    renderClient('prepared', 3)
+    await openTab('prepared', 3)
+    await screen.findByText('Select all 3 in this filter')
+    fireEvent.click(screen.getByLabelText(/^Select Guard 0000 /))
+    await screen.findByText('1 selected')
+    fireEvent.click(screen.getByLabelText('Select all 3 prepared awards in this filter'))
+    await screen.findByText('3 selected')
+    await pickMenuItem(rowMenuTrigger('Guard 0001'), 'Revert')
+    expect(within(await dialog()).getByText(/It goes back to Pending and its preparation stamp is removed/)).toBeTruthy()
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(revert).not.toHaveBeenCalled()
   })
 })

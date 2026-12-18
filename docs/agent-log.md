@@ -175,3 +175,4 @@ full record.
 - 2026-12-18 · #295 · Employee form test: wait for the tab to open, so a busy CI machine no longer fails it (#289) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 1217 runs (398 high)
 - 2026-12-18 · #276 · Loans: undoing a transfer during a loan keeps the guard's earlier licence record usable (#229) · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1212 runs (395 high)
 - 2026-12-18 · #264 · 7th-Day Duty: notices, guard history and payroll list · risk high · rounds 6 · arbiter 6 (fix-verify 1, opus 5) · substitute 2 · awaiting-owner-merge · Codex 7d: 1211 runs (395 high)
+- 2026-12-18 · #272 · Store merge: a long merge gets time to finish and says so if it can't; no record left pointing at the removed store · risk high · rounds 3 · arbiter 3 (opus 2) · awaiting-owner-merge · Codex 7d: 1193 runs (392 high)

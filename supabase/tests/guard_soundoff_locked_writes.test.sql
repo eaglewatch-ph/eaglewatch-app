@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(558);
+select plan(560);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -2162,6 +2162,9 @@ select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8151), 'admin', '[]'::jsonb, '{
 -- FAILS IF a super admin's Restore brings S back under L while L's report is still pending: L would hang on S's date but its pending report keeps L's own work date and prescribed hours
 select is((public.restore_guard_soundoff_locked(pg_temp.u(8), pg_temp.so(8150), null, null))->>'status', 'end_report_pending', 'deny (#187): restoring the Start whose first later live instant is an End with a PENDING report is refused');
 select ok(not pg_temp.live_so(8150) and not pg_temp.live_so(8151), 'deny (#187): S and X stay in Trash after the refusal');
+-- FAILS IF Restore refuses an orphan End that cannot move L (no live Start before X): L keeps its own work date with or without X, so the trashed End could never come back while L's report is pending (R1-B3)
+select is((public.restore_guard_soundoff_locked(pg_temp.u(8), pg_temp.so(8151), null, null))->>'status', 'ok', 'allow (#187): restoring the orphan End X (S still in Trash) is not blocked by the pending report on L');
+select ok(pg_temp.live_so(8151), 'allow (#187): X is live again');
 select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8160), 'admin', '[]'::jsonb, '{}'), 'ok', 'fixture (#187): the same sequence on guard 556, step 1');
 select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8161), 'admin', '[]'::jsonb, '{}'), 'ok', 'fixture (#187): the same sequence on guard 556, step 2');
 update public.duty_extensions set review_status = 'approved' where soundoff_id = pg_temp.so(8162);

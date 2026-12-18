@@ -557,7 +557,8 @@ export function AwardsWorklistClient({
   }
 
   const stampCol = (id: 'prepared' | 'awarded' | 'skipped', label: string): RTColumn<MilestoneAwardRow> => ({
-    id, label, render: r => <AwardStamp t={r[id]} />,
+    // min-w: a stamp ("who · date" plus a note) needs room to wrap by words, not one word per line.
+    id, label, thClassName: 'min-w-48', render: r => <AwardStamp t={r[id]} />,
   })
 
   const columns: RTColumn<MilestoneAwardRow>[] = [
@@ -618,7 +619,8 @@ export function AwardsWorklistClient({
       label: 'Action',
       align: 'right',
       card: 'mainAction',
-      pinEnd: '17rem',
+      // Sized to what each tab's row holds: Print certificate + menu, Mark awarded + menu, Prepare + menu, menu only.
+      pinEnd: tab === 'awarded' ? '17rem' : tab === 'prepared' ? '16rem' : tab === 'pending' ? '14rem' : '8rem',
       thClassName: 'px-2',
       tdClassName: 'px-2',
       render: r => (
@@ -812,7 +814,8 @@ export function AwardsWorklistClient({
           rowKey={rowKey}
           cardVariant="list"
           rowPadClass="py-3"
-          tableMinWidth="1100px"
+          // Each stamp column adds its own room, so the pinned Action column never sits over a squeezed stamp.
+          tableMinWidth={`${1000 + 200 * (tab === 'awarded' ? 2 : tab === 'pending' ? 0 : 1)}px`}
           cardsHeader={isSelectableTab && selectableRows.length > 0 ? (
             <div className="flex items-center gap-1 px-1 text-sm">
               {selectAllBox}

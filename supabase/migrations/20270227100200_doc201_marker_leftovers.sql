@@ -739,7 +739,7 @@ SECURITY DEFINER
 SET search_path = public
 SET lock_timeout = '10s'
 SET statement_timeout = '30s'
-AS $
+AS $$
 DECLARE
   v_s     record;
   v_rec   record;
@@ -867,7 +867,7 @@ BEGIN
   v_carry := public.doc201_carry_on_close(p_submission_id, p_effective_expiry, p_current_expiry);
   RETURN jsonb_build_object('status', 'ok', 'outcome', 'already_current', 'carry', v_carry);
 END;
-$;;
+$$;
 
 COMMENT ON FUNCTION public.doc201_close_submission_already_current(uuid, uuid, date, date, bigint) IS
   'The approval''s already_current branch as ONE transaction: marker lock K, employee FOR KEY SHARE, the record, then (#2619) the checks - a submission that is not pending is {status: already_decided}, a marker that is no longer this submission''s is {status: no_longer_holds}, a current expiry (the record''s; employees.license_expiry_date for security_license) that is not p_current_expiry is {status: changed}; the last two write and carry nothing. Then the claim (pending -> confirmed_by_import, decided_by = p_actor), the marker release (a bare five-column stub is deleted, any other record just loses its marker) and the carry of the submission''s hard-copy commitments to the record''s CURRENT generation, flagged version_check = mismatch when p_current_expiry differs from p_effective_expiry (the HR-corrected expiry, else the proposed one). With the optional p_expected_rev (the revision the approver loaded) a pending submission at any other revision answers {status: rev_changed} and nothing is written or carried; NULL = no fence. Returns {status ok|already_decided|rev_changed|no_longer_holds|changed|not_found|invalid, outcome, carry}. Service role only.';
@@ -886,7 +886,7 @@ SECURITY INVOKER
 SET search_path = public, pg_temp
 SET lock_timeout = '10s'
 SET statement_timeout = '30s'
-AS $
+AS $$
 DECLARE
   v_norm jsonb;
   v_res  jsonb;
@@ -943,7 +943,7 @@ BEGIN
   END IF;
   RETURN v_res;
 END;
-$;;
+$$;
 
 COMMENT ON FUNCTION public.doc201_close_already_current_checked(uuid, uuid, uuid, date, date, jsonb) IS
   'doc201_close_submission_already_current (its body is carried; the optional expected_rev of p_check is handed to it, and a pending row at another revision answers {status: rev_changed} with nothing written) AND the approver''s check in ONE transaction. Returns the closer''s own result ({status ok | already_decided | no_longer_holds | changed | not_found | invalid, outcome, carry}); after ok a PUBLISHED check row and its one audit row are recorded; ok + replay + outcome when the closer answered already_decided and the owned row matches this attempt, actor, check (the expected address included, through the stored fingerprint) and the two expiry dates stored on the row (a changed date is already_decided). Raises doc201_address_changed / doc201_address_check_refused, rolling the close back. Takes NO lock before the closer; after it the store locks the employee row FOR SHARE (after the closer''s submission lock) before its address read. SECURITY INVOKER, service role only.';

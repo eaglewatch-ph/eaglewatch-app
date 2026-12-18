@@ -32,7 +32,11 @@
 import fs from 'node:fs'
 import f5 from './20270117100000-doc201-renewal-address-approval.mjs'
 
-const MIG = fs.readFileSync('supabase/migrations/20270227100200_doc201_marker_leftovers.sql', 'utf8')
+// Section 3b (the Renewals VIEW gaining rev) joins employees / detachments / document_types, which this fixture does not model; it takes no part in any
+// race here (the view's rev column is proved by the pgTAP file doc201_renewal_marker_protocol.test.sql, C8), so it is cut from the payload.
+const MIG_FULL = fs.readFileSync('supabase/migrations/20270227100200_doc201_marker_leftovers.sql', 'utf8')
+const MIG = MIG_FULL.replace(/\n-- 3b\. [\s\S]*?(?=\n-- 4\. )/, '')
+if (MIG === MIG_FULL) throw new Error('section 3b not found in the migration')
 const STAMP_SRC = fs.readFileSync('supabase/migrations/20270121100300_doc201_stamp_renewal_marker.sql', 'utf8')
 const fnIn = (text, name) => {
   const a = text.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`)

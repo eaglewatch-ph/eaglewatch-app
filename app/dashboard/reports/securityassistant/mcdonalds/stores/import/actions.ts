@@ -359,11 +359,11 @@ async function readImportRow(admin: ReturnType<typeof createAdminClient>, id: st
 
 // The newest committed import in B1's order (committed_at DESC NULLS LAST, id DESC): its id is what the function compares, its file date feeds the
 // older-file rule. ONE query for both, so the two can never come from different moments (REV 2).
-type NewestImport = { id: string; committed_at: string | null; file_saved_at: string | null; file_date_basis: FileDateBasis | null }
+type NewestImport = { id: string; committed_at: string | null; file_saved_at: string | null; file_date_basis: FileDateBasis | null; source_quarter: string | null; columns_present: { absent?: string[] } | null }
 async function loadNewestCommitted(admin: ReturnType<typeof createAdminClient>): Promise<{ row: NewestImport | null } | { failed: true }> {
   try {
     const { data, error } = await (admin as any).from('mcdo_store_imports')
-      .select('id, committed_at, file_saved_at:parsed_payload->>fileSavedAt, file_date_basis:parsed_payload->>fileDateBasis')
+      .select('id, committed_at, file_saved_at:parsed_payload->>fileSavedAt, file_date_basis:parsed_payload->>fileDateBasis, source_quarter, columns_present')
       .eq('status', 'committed')
       .order('committed_at', { ascending: false, nullsFirst: false }).order('id', { ascending: false })
       .limit(1).maybeSingle()
@@ -504,6 +504,8 @@ export const commitImport = withRateLimit(null, async (
     if (input.payloadRev !== imp.payload_rev) return reviewAgain()
 
     const plan = planFor(imp, existing, input.applyBlanks, false)
+    // The repeat flag is stamped at the preview AND here: this plan is rebuilt from the saved file, and the notice below is built from it, so without this a column missing two imports running never escalates.
+    markPreviousDrops(plan.columnBlanking, newest.row?.columns_present?.absent ?? [], newest.row?.source_quarter ?? null)
     // Closures are bound to what the operator approved: a store nobody saw closing is never closed.
     if (!sameIds(plan.closed.map((c) => c.id), input.closeIds)) return reviewAgain()
     // A File decision is bound to the field changes the operator saw on that row: a hand edit made to another field since then is never overwritten unseen.

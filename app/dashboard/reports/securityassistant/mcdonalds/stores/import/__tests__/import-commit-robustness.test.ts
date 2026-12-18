@@ -517,3 +517,18 @@ describe('parseImport / reviseImportPlan carry the file date', () => {
   })
 })
 
+describe('commitImport: a column missing two imports running is flagged as a repeat', () => {
+  // Catches: markPreviousDrops ran only in parseImport, so the commit's notice always said alsoMissingLastImport: false and the
+  // "also missing from the previous import" escalation (high priority, repeat sentence) never reached the admins.
+  it('quarter 2 committed without the column quarter 1 also lacked: the owed notice marks it as a repeat of quarter 1', async () => {
+    const absent = { absentFields: ['oc_email'], presenceBasis: 'header' }
+    stage([store({ id: 's1' })], [row({ rgm_name: 'Bob' })], absent, { source_quarter: 'Jun 2026' })
+    expect(await commit()).toMatchObject({ ok: true })
+    expect(importCalls()[0].args.p_notices.droppedColumns).toEqual([{ field: 'oc_email', blanked: 0, alsoMissingLastImport: false }])
+
+    db.importRows.push(db.imp!)
+    stage(db.stores, [row({ rgm_name: 'Cy' })], absent, { id: 'imp2', source_quarter: 'Sep 2026' })
+    expect(await commit({ importId: 'imp2' })).toMatchObject({ ok: true })
+    expect(importCalls()[1].args.p_notices.droppedColumns).toEqual([{ field: 'oc_email', blanked: 0, alsoMissingLastImport: true }])
+  })
+})

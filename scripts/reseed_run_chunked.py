@@ -62,6 +62,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import sys
+import urllib.error
 from collections import defaultdict
 from pathlib import Path
 
@@ -221,15 +222,32 @@ def recheck_batch(batch_rows: list[dict], chunk_no: int, url: str, key: str,
     return [r._row_to_json({**x, "detachment_id": None} if x.get("detachment_id") and str(x["detachment_id"]) not in live_stores else x) for x in kept]
 
 
+def _runs_table_missing(e: Exception) -> bool:
+    """Is a failed run-table read 'this database has no such table or column'? Only a PostgREST answer that says so is: PGRST205 (table not in
+    the schema cache, 404), PGRST204 (column not in the schema cache), Postgres 42P01 (undefined_table) or 42703 (undefined_column). The body is
+    read once, only to classify; it is never printed. Any other error (a timeout, a dropped connection, a 5xx, the short read of http_get_all) is not."""
+    if not isinstance(e, urllib.error.HTTPError):
+        return False
+    try:
+        body = e.read().decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - an unreadable body cannot prove the table is missing
+        return False
+    return any(code in body for code in ("PGRST205", "PGRST204", "42P01", "42703"))
+
+
 def older_than_last_import_problem(export_day: str, url: str, key: str) -> str | None:
     """The database also refuses (after the run is open) an export day earlier than the latest end day, coalesce(covered_through, run_day), of a
-    finished-ok import run. One read-only read of the run table, the same way. An older database without the table or the column is skipped with
-    a note: the database stays the authority."""
+    finished-ok import run. One read-only read of the run table, the same way. An older database without the table or the column (a recognised
+    'does not exist' answer) is skipped with a note: the database stays the authority. Any other read error returns a refusal, so the caller stops
+    before the run opens: an older sheet must not slip through on a transient error and leave a not-ok run that blocks the next import."""
     try:
         runs = r.http_get_all(url, key, "roster_import_runs?select=run_id,run_day,covered_through&ok=eq.true&finished_at=not.is.null&order=run_id")
-    except Exception as e:  # noqa: BLE001 - any read problem skips the check; the database still decides
-        print(f"NOTE: could not read the earlier import runs ({type(e).__name__}); the database will still refuse an older sheet")
-        return None
+    except Exception as e:  # noqa: BLE001 - classified below; only the exception type is ever printed
+        if _runs_table_missing(e):
+            print(f"NOTE: could not read the earlier import runs ({type(e).__name__}); the database will still refuse an older sheet")
+            return None
+        return (f"could not read the earlier import runs ({type(e).__name__}), so the sheet could not be checked against the last import; "
+                "nothing was imported, try again")
     ends = [str(x.get("covered_through") or x.get("run_day")) for x in runs if x.get("covered_through") or x.get("run_day")]
     last = max(ends, default=None)
     if last is not None and str(export_day) < last:

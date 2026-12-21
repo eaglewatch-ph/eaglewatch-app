@@ -174,6 +174,15 @@ describe('sweepSevenDayEmails: access is rechecked before each send', () => {
     expect(stamped.has('s1')).toBe(true)
   })
 
+  // failure caught: a notice that groups several decided days released when dated coverage still covers the first and last day but not a day in between
+  it('sends no decision email when a day between the first and the last work date is not readable', async () => {
+    const span: Row[] = [{ id: 's2', recipient_id: U1, kind: 'seven_day.approved', payload: { event_id: 4, detachment_id: DET, first_work_date: '2027-03-05', last_work_date: '2027-03-07', day_count: 3 } }]
+    const { sb, stamped } = fakeSb(span, both, (fn, a) => !(fn === 'seven_day_user_can_read' && a.p_work_date === '2027-03-06'))
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(stamped.has('s2')).toBe(true)
+  })
+
   // failure caught: the same revoke reaching a retry (the row is still unstamped after an errored send) because only the first attempt was checked
   it('rechecks on the retry of an errored send, and stops sending once access is revoked', async () => {
     let revoked = false

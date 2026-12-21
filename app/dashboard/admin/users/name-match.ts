@@ -1,5 +1,7 @@
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { EMPLOYEE_TRAINING_ONLY_STATUSES, PERMANENT_OUT_STATUS_IN_LIST } from '@/lib/employee-statuses'
+import { isSystemActor } from '@/lib/system-actor'
+import { isAdminAccount } from '@/lib/account-links/user-buckets'
 import type { MatchEmployeeRow } from './match-lookup'
 
 // A Pending-profile row has no typed name, only the Google one (profiles.full_name). This suggests the employee it most likely is, by NAME.
@@ -140,6 +142,29 @@ export async function findNameCandidates(
     seen.add(r.id)
     return true
   })
+}
+
+type OfficeNameProfile = {
+  id: string
+  roles: readonly string[] | null | undefined
+  profile_form_submitted_at?: string | null
+  office_staff_claim?: boolean
+  guard_code_input?: string | null
+  first_name?: string | null
+  last_name?: string | null
+}
+
+/** The Unlinked rows that ticked "I work at the head office" (no guard code), with the name they TYPED: the same bucket test as the page's Unlinked
+ *  rows (form submitted, not an admin account, not the system actor, no employee holds the login). If they ticked it by mistake, a name match is the
+ *  admin's only hint. Rows with a guard code are looked up by that code instead, never here. */
+export function unlinkedOfficeNameInputs(
+  profiles: readonly OfficeNameProfile[],
+  loginIds: ReadonlySet<string>,
+): Array<{ id: string; name: string }> {
+  return profiles
+    .filter((p) => !isSystemActor(p.id) && !isAdminAccount(p.roles) && !!p.profile_form_submitted_at && !!p.office_staff_claim && !p.guard_code_input?.trim() && !loginIds.has(p.id))
+    .map((p) => ({ id: p.id, name: [p.first_name, p.last_name].map((x) => (x ?? '').trim()).filter(Boolean).join(' ') }))
+    .filter((p) => p.name.includes(' '))
 }
 
 /** profile id -> its one name match, for the Pending rows that have a Google name. `unavailable` = the read failed (not "no match"). Never throws. */

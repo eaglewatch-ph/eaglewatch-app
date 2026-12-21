@@ -14,7 +14,7 @@ import { groupMultiLoginEmployees, type EmployeeLinks } from '@/lib/account-link
 import { splitAdminAccounts, isAdminAccount } from '@/lib/account-links/user-buckets'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { findEmployeesByClaimedCodes } from './match-lookup'
-import { lookupPendingNameMatches } from './name-match'
+import { lookupPendingNameMatches, unlinkedOfficeNameInputs } from './name-match'
 import { isSystemActor } from '@/lib/system-actor'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { getRequestNow } from '@/lib/datetime/request-now'
@@ -86,7 +86,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     ),
   ])
 
-  // Pending-profile rows have no typed name, only the Google one: look for the one employee it names. Started here, beside the pii read below, so it
+  // Pending-profile rows have no typed name, only the Google one: look for the one employee it names (and for the typed name of each Unlinked office-staff row). Started here, beside the pii read below, so it
   // does not wait behind it. The Pending bucket's own test, from the profile row alone: pending, not an admin, never submitted, no employee holds the login.
   const loginIds = new Set<string>()
   for (const e of empData) {
@@ -97,7 +97,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     const pendingNames = allProfiles
       .filter((p) => !isSystemActor(p.id) && p.status === 'pending' && !isAdminAccount(p.roles) && !p.profile_form_submitted_at && !loginIds.has(p.id) && p.full_name?.trim())
       .map((p) => ({ id: p.id, name: p.full_name }))
-    const { matches, unavailable } = await lookupPendingNameMatches(supabase, pendingNames)
+    // Unlinked office-staff sign-ups (no guard code) get the same lookup on the name they typed, in the same query batch: a hint only.
+    const { matches, unavailable } = await lookupPendingNameMatches(supabase, [...pendingNames, ...unlinkedOfficeNameInputs(allProfiles, loginIds)])
     const byProfile: Record<string, LinkMatch> = {}
     if (matches.size === 0) return { byProfile, unavailable }
     try {
@@ -350,6 +351,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
               claimedGroup
               matchByGuardCode={matchByGuardCodeObj}
               matchesUnavailable={matchesUnavailable}
+              matchByName={matchByName}
+              nameMatchesUnavailable={nameMatchesUnavailable}
               now={now}
               bulkAction="delete"
               canPromote

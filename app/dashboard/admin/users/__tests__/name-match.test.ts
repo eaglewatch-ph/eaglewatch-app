@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findUniqueNameMatch, lastNameGuesses, lastNameTerm, lookupPendingNameMatches, normalizeName } from '../name-match'
+import { findUniqueNameMatch, lastNameGuesses, lastNameTerm, lookupPendingNameMatches, normalizeName, unlinkedOfficeNameInputs } from '../name-match'
 
 const emp = (id: string, first_name: string, last_name: string) => ({ id, first_name, last_name })
 
@@ -188,5 +188,22 @@ describe('lookupPendingNameMatches', () => {
     expect((await lookupPendingNameMatches(none.client, [{ id: 'p1', name: null }, { id: 'p2', name: 'Madonna' }])).unavailable).toBe(false)
     expect(none.calls).toHaveLength(0)
     err.mockRestore()
+  })
+})
+
+describe('unlinkedOfficeNameInputs', () => {
+  const base = { roles: ['guard'], profile_form_submitted_at: '2026-01-02T00:00:00Z', office_staff_claim: true, first_name: ' Juan ', last_name: 'Dela Cruz' }
+  // Catches: an Unlinked office-staff sign-up that ticked the box by mistake getting no name lookup (the admin gets no hint), or a guard-code row,
+  // an admin, a linked login or a never-submitted Pending row being swept into the office lookup.
+  it('keeps only unlinked office-staff rows, with the typed name', () => {
+    const out = unlinkedOfficeNameInputs([
+      { id: 'office', ...base },
+      { id: 'coded', ...base, office_staff_claim: false, guard_code_input: '19523' },
+      { id: 'admin', ...base, roles: ['admin'] },
+      { id: 'linked', ...base },
+      { id: 'unsubmitted', ...base, profile_form_submitted_at: null },
+      { id: 'one-word', ...base, last_name: '' },
+    ], new Set(['linked']))
+    expect(out).toEqual([{ id: 'office', name: 'Juan Dela Cruz' }])
   })
 })

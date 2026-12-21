@@ -13,6 +13,7 @@ import { useSafeRefresh } from '@/lib/ui/safe-refresh'
 import UserActions from './UserActions'
 import { StatusChip } from '@/components/ui/status-chip'
 import InlineLinkMatch, { type LinkMatch } from './InlineLinkMatch'
+import { employeeProfileHref } from './LinkAccountConfirmDialog'
 import CopyButton from './CopyButton'
 import BulkActionBar from './BulkActionBar'
 import { TAP_MD, TAP_SELECT_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
@@ -371,16 +372,42 @@ export function ClassificationChips({ roles, classifications }: { roles: readonl
 }
 
 // The match lookup failed: say so (a failed read is not "no employee with this code") and re-read through the safe-refresh helper.
-function MatchesUnavailable() {
+function MatchesUnavailable({ label = 'Matches unavailable' }: { label?: string }) {
   const safeRefresh = useSafeRefresh()
   return (
     <span className="text-amber-700">
-      Matches unavailable
+      {label}
       <button type="button" onClick={() => { void safeRefresh() }} className={cn(TAP_MD, 'ml-2 text-xs font-medium text-blue-700 underline hover:text-blue-900')}>
         Retry
       </button>
     </span>
   )
+}
+
+// An Unlinked office-staff row (no guard code): the typed name is looked up like a Pending row's. One match = a HINT in case the box was ticked by mistake:
+// no Link button, nothing granted. No match = the plain office text; a failed lookup says so (a failed read is not "no match").
+function OfficeStaffCell({ row, nameMatch, nameMatchesUnavailable, canOpenEmployees }: { row: Row; nameMatch?: LinkMatch; nameMatchesUnavailable: boolean; canOpenEmployees: boolean }) {
+  if (nameMatch) {
+    return (
+      <span className="flex flex-col items-start" title="They ticked 'I work at the head office', but the name they typed fits this employee. Check before doing anything: nothing is linked or granted from here.">
+        <span className="text-amber-700">Office staff? Name matches {nameMatch.guard_code ? <>guard <span className="font-mono">{nameMatch.guard_code}</span></> : 'an employee'}</span>
+        {canOpenEmployees ? (
+          <Link href={employeeProfileHref(nameMatch.id)} className={cn(TAP_MD, 'inline-flex items-center font-medium text-gray-700 hover:underline')}>{nameMatch.full_name}</Link>
+        ) : (
+          <span className="font-medium text-gray-700">{nameMatch.full_name}</span>
+        )}
+      </span>
+    )
+  }
+  if (nameMatchesUnavailable && row.displayFirst && row.displayLast) {
+    return (
+      <span className="flex flex-col items-start">
+        <span className="text-muted-foreground">Office staff — no guard code</span>
+        <MatchesUnavailable label="Name check unavailable" />
+      </span>
+    )
+  }
+  return <span className="text-muted-foreground">Office staff — no guard code</span>
 }
 
 export default function UsersSection({
@@ -608,6 +635,11 @@ export default function UsersSection({
           const name = matchFor(r)?.detachment_name
           return name ? `${name} (possible match)` : ''
         } },
+        // The Unlinked office-staff hint (name match only, never a link) rides in its own column: Unlinked has no by-name column on screen.
+        ...(claimedGroup ? [{ header: 'Office staff name match', accessor: (r: Row) => {
+          const m = !r.linked && r.profile.office_staff_claim && !r.displayGuardCode ? nameMatchFor(r) : undefined
+          return m ? `Office staff? Name matches ${m.guard_code ? `guard ${m.guard_code}` : 'an employee'}: ${m.full_name}` : ''
+        } }] : []),
         ...(showNameMatchCol ? [{ header: 'Possible match (by name)', accessor: (r: Row) => nameMatchFor(r)?.full_name ?? '' }] : []),
         { header: 'Roles', accessor: (r) => (r.profile.roles ?? []).map(getRoleLabel).join('; ') },
         { header: 'Last active', accessor: (r) => (r.lastActivity ? formatJoined(r.lastActivity) : 'Never') },
@@ -916,7 +948,7 @@ export default function UsersSection({
                         ) : matchesUnavailable && r.displayGuardCode?.trim() ? (
                           <MatchesUnavailable />
                         ) : r.profile.office_staff_claim ? (
-                          <span className="text-muted-foreground">Office staff — no guard code</span>
+                          <OfficeStaffCell row={r} nameMatch={nameMatchFor(r)} nameMatchesUnavailable={nameMatchesUnavailable} canOpenEmployees={canOpenEmployees} />
                         ) : (
                           <span className="text-gray-400">No employee with this code</span>
                         )}
@@ -1139,7 +1171,7 @@ function UserCard({
           ) : matchesUnavailable ? (
             <MatchesUnavailable />
           ) : row.profile.office_staff_claim ? (
-            <span className="text-muted-foreground">Office staff — no guard code</span>
+            <OfficeStaffCell row={row} nameMatch={nameMatch} nameMatchesUnavailable={nameMatchesUnavailable} canOpenEmployees={canOpenEmployees} />
           ) : (
             <span className="text-gray-400">No employee with this code</span>
           )}

@@ -183,3 +183,4 @@ full record.
 - 2026-12-18 · #294 · Held movements: a clear always leaves its audit entry, and a changed movement is not cleared as if unchanged · risk high · rounds 1 · arbiter 1 · merged · Codex 7d: 1218 runs (403 high)
 - 2026-12-18 · #319 · Sign-up: steer guards away from the head-office box · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 1220 runs (404 high)
 - 2026-12-18 · #307 · Loyalty awards: one main action per row, revert always asks in a red box, list wraps and fits phones (EWDS H5) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 1223 runs (405 high)
+- 2026-12-21 · #306 · Licence renewals: no delete while a renewal awaits review, one renewal at a time, undo only acts on its own version · risk high · rounds 4 · arbiter 4 (opus 3) · blocked · Codex 7d: 749 runs (267 high)

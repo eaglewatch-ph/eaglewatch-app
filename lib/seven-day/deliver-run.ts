@@ -75,7 +75,13 @@ async function stillEntitled(sb: any, n: Row): Promise<boolean> {
   } else if (APPROVER_KINDS.has(n.kind)) {
     res = await sb.rpc('seven_day_user_is_approver', { p_user: n.recipient_id })
   } else if (READER_KINDS.has(n.kind)) {
-    res = await sb.rpc('seven_day_user_can_read', { p_user: n.recipient_id, p_detachment_id: det, p_work_date: typeof p.first_work_date === 'string' ? p.first_work_date : null })
+    // the email names the whole span, so the first AND the last work date must each be readable (dated coverage can cover only some of the days)
+    const dates = [...new Set([p.first_work_date, p.last_work_date].filter((d): d is string => typeof d === 'string'))]
+    res = { data: true, error: null }
+    for (const d of dates.length > 0 ? dates : [null]) {
+      res = await sb.rpc('seven_day_user_can_read', { p_user: n.recipient_id, p_detachment_id: det, p_work_date: d })
+      if (res.error || res.data !== true) break
+    }
   } else if (n.kind === 'seven_day.repeat') {
     // the discipline audience of seven_day_deliver_group: the `discipline` admin classification, or the `discipline` manager classification AND an admin-tier role (isAdminRole = has_admin_tier_role)
     const { data: prof, error: profErr } = await sb.from('profiles').select('status, roles, admin_classifications, manager_classifications').eq('id', n.recipient_id).maybeSingle()

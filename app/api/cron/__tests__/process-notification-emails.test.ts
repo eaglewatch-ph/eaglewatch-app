@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The outbox email cron (#265): how a failing send is recorded and which rows a run reads. The notifications table is an in-memory fake that honours the filters and the order the route sends.
 
 type Row = { id: string; recipient_id: string; kind: string; email_attempts: number; email_retry_at: string | null; stamped?: boolean }
-const h = vi.hoisted(() => ({ sendEmail: vi.fn(), logEmailSend: vi.fn(), rows: [] as unknown[], reads: [] as string[][], kindsOff: [] as string[], registryDown: false }))
+const h = vi.hoisted(() => ({ sendEmail: vi.fn(), logEmailSend: vi.fn(), rows: [] as unknown[], reads: [] as string[][], claims: [] as { id: string; from: string | null; to: string | null }[], afterRead: null as (() => void) | null, kindsOff: [] as string[], registryDown: false }))
 const rows = () => h.rows as Row[]
 
 vi.mock('server-only', () => ({}))
@@ -27,7 +27,7 @@ const request = { id: 'q-1', request_type: 'leave', start_date: '2027-03-01', en
 function fakeSb() {
   return {
     from: (table: string) => {
-      if (table === 'profiles') return { select: () => ({ in: () => Promise.resolve({ data: [{ id: 'u-1', email: 'a@pgtap.invalid' }], error: null }) }) }
+      if (table === 'profiles') return { select: () => ({ in: () => { h.afterRead?.(); return Promise.resolve({ data: [{ id: 'u-1', email: 'a@pgtap.invalid' }], error: null }) } }) }
       let below = Infinity
       let dueAt: string | null = null
       const orders: string[] = []
@@ -36,11 +36,16 @@ function fakeSb() {
       let kinds: string[] | null = null
       let idIs: string | null = null
       let attemptsIs: number | null = null
-      const writeHits = () => rows().filter((r) => !r.stamped && (idIs === null || r.id === idIs) && (kinds === null || kinds.includes(r.kind)) && (attemptsIs === null || r.email_attempts === attemptsIs))
+      let retryIs: string | null = null
+      let orSeen = false
+      // a write that carries a due filter (the claim) only touches rows that are still due; a write that matches email_retry_at (the release) only rows still holding that value
+      const isDue = (r: Row) => r.email_retry_at === null || (dueAt !== null && r.email_retry_at <= dueAt)
+      const writeHits = () => rows().filter((r) => !r.stamped && (idIs === null || r.id === idIs) && (kinds === null || kinds.includes(r.kind)) && (attemptsIs === null || r.email_attempts === attemptsIs) && (retryIs === null || r.email_retry_at === retryIs) && (!orSeen || isDue(r)))
       const applyWrite = () => {
         const hit = writeHits()
         for (const r of hit) {
           if (patch && 'email_attempts' in patch) { r.email_attempts = patch.email_attempts as number; r.email_retry_at = patch.email_retry_at as string | null }
+          else if (patch && 'email_retry_at' in patch) { h.claims.push({ id: r.id, from: r.email_retry_at, to: patch.email_retry_at as string | null }); r.email_retry_at = patch.email_retry_at as string | null }
           if (patch && 'email_sent_at' in patch) r.stamped = true
         }
         return hit
@@ -52,9 +57,9 @@ function fakeSb() {
       q.in = (c: string, v: string[]) => { if (c === 'kind') kinds = v; return q }
       q.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => { applyWrite(); return Promise.resolve({ error: null }).then(res, rej) }
       q.lt = (_c: string, v: number) => { below = v; return q }
-      q.or = (f: string) => { dueAt = /email_retry_at\.lte\.([^,]+)/.exec(f)?.[1] ?? null; return q }
+      q.or = (f: string) => { dueAt = /email_retry_at\.lte\.([^,]+)/.exec(f)?.[1] ?? null; orSeen = true; return q }
       q.order = (c: string) => { orders.push(c); return q }
-      q.eq = (c: string, v: string | number) => { if (c === 'id') idIs = v as string; else attemptsIs = v as number; return q }
+      q.eq = (c: string, v: string | number) => { if (c === 'id') idIs = v as string; else if (c === 'email_retry_at') retryIs = v as string; else attemptsIs = v as number; return q }
       q.limit = (n: number) => {
         const key = (r: Row, c: string) => (c === 'email_attempts' ? String(r.email_attempts).padStart(8, '0') : c === 'created_at' ? String(rows().indexOf(r)).padStart(8, '0') : r.id)
         const hit = rows()
@@ -80,6 +85,8 @@ const run = async () => (GET as unknown as () => Promise<Record<string, unknown>
 beforeEach(() => {
   h.rows = []
   h.reads = []
+  h.claims = []
+  h.afterRead = null
   h.kindsOff = []
   h.registryDown = false
   vi.clearAllMocks()
@@ -155,6 +162,65 @@ describe('process-notification-emails cron: a failing send is parked', () => {
     await run()
     expect(h.logEmailSend).toHaveBeenCalledTimes(1)
     expect(h.logEmailSend.mock.calls[0][0]).toMatchObject({ status: 'suppressed', reason: 'given_up' })
+  })
+})
+
+describe('process-notification-emails cron: a row is claimed before its email is sent', () => {
+  // Catches: two overlapping runs that read the same due row both calling the provider (a row at 4 attempts reached it a 5th and 6th time)
+  it('lets only the run whose claim wins send a row both runs read', async () => {
+    h.rows = [row('n1')]
+    const [a, b] = await Promise.all([run(), run()])
+    expect(h.reads).toEqual([['n1'], ['n1']])
+    expect(h.sendEmail).toHaveBeenCalledTimes(1)
+    // the loser sent nothing and is not a failure; its totals still add up (the row is in its total, counted as skipped)
+    const lost = [a, b].find((o) => o.skipped === 1)!
+    expect(lost).toMatchObject({ sent: 0, failed: 0, total: 1 })
+    expect([a, b].reduce((n, o) => n + (o.sent as number), 0)).toBe(1)
+  })
+
+  // Catches: a lost claim still sending, or charging an attempt to a row the other run owns
+  it('sends nothing and charges no attempt when the claim matches no row', async () => {
+    h.rows = [row('n1', { email_attempts: 4 })]
+    h.sendEmail.mockResolvedValue({ ok: false, error: 'provider down' })
+    // the other run claims the row between this run's read and its claim
+    h.afterRead = () => { rows()[0].email_retry_at = at(10 * MIN) }
+    const out = await run()
+    expect(h.reads).toEqual([['n1']])
+    expect(h.sendEmail).not.toHaveBeenCalled()
+    expect(rows()[0]).toMatchObject({ email_attempts: 4, email_retry_at: at(10 * MIN) })
+    expect(out).toMatchObject({ sent: 0, failed: 0, skipped: 1, total: 1 })
+    expect(h.logEmailSend).not.toHaveBeenCalled()
+  })
+
+  // Catches: the claim's lease left on a row that was neither sent nor charged (a missing key): the row would wait the lease out although the outage may end any minute
+  it('releases the claim on a send that neither stamps nor charges an attempt', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('RESEND_API_KEY', '')
+    h.sendEmail.mockResolvedValue({ ok: false, error: 'not configured' })
+    h.rows = [row('n1', { email_attempts: 2, email_retry_at: at(-1 * MIN) })]
+    await run()
+    expect(h.claims).toEqual([{ id: 'n1', from: at(-1 * MIN), to: at(10 * MIN) }, { id: 'n1', from: at(10 * MIN), to: null }])
+    expect(rows()[0]).toMatchObject({ email_attempts: 2, email_retry_at: null })
+    expect(rows()[0].stamped).toBeUndefined()
+  })
+
+  // Catches: a failed send keeping the claim's lease instead of the backoff time (the row would be retried after 10 minutes, not 30)
+  it('overwrites the lease with the backoff time when the send is unsuccessful', async () => {
+    h.sendEmail.mockResolvedValue({ ok: false, error: 'provider down' })
+    h.rows = [row('n1')]
+    await run()
+    expect(rows()[0]).toMatchObject({ email_attempts: 1, email_retry_at: at(30 * MIN) })
+  })
+
+  // Catches: a run that died mid-send (claim never released) leaving the row unsendable for ever
+  it('makes a row whose claim was abandoned due again after the lease, with no attempt charged', async () => {
+    h.rows = [row('n1', { email_attempts: 3, email_retry_at: at(10 * MIN) })]
+    await run()
+    expect(h.sendEmail).not.toHaveBeenCalled()
+    vi.setSystemTime(at(10 * MIN))
+    await run()
+    expect(h.sendEmail).toHaveBeenCalledTimes(1)
+    expect(rows()[0].stamped).toBe(true)
   })
 })
 

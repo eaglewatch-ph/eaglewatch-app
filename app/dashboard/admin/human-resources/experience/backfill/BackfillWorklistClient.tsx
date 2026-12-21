@@ -375,13 +375,14 @@ export function BackfillWorklistClient({
             </ToggleButton>
           ))}
         </div>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+        {/* Phones: the search row takes its own full line (search fills it, Export beside it); from sm it sits right of the tabs. */}
+        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-1 sm:justify-end">
           <Input
             type="search"
             value={q}
             onChange={e => { setQ(e.target.value); setPage(1) }}
             placeholder="Search name, code or detachment"
-            className={cn('w-full max-w-64', TAP_MD)}
+            className={cn('min-w-0 flex-1 sm:max-w-64', TAP_MD)}
             aria-label="Search"
           />
           <Button asChild variant="outline" className={TAP_MD}>
@@ -431,7 +432,8 @@ export function BackfillWorklistClient({
               onSubmit={e => { e.preventDefault(); if (!pending) saveDates(dlg) }}
             >
               <DialogHeader>
-                <DialogTitle>Enter dates for {dlg.name}</DialogTitle>
+                {/* pr-8: keeps a long name clear of the dialog's close button (absolute, top right). */}
+                <DialogTitle className="pr-8">Enter dates for {dlg.name}</DialogTitle>
                 <DialogDescription>
                   {dlgIsExit ? (
                     <>Enter when they started, from the 201 file. They left on <PhtDate ymd={dlg.exitDate ?? ''} />, so the start can be no later than that.</>

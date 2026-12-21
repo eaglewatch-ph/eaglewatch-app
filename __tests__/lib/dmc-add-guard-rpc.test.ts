@@ -358,14 +358,14 @@ describe('removeAddedGuard — what the delete and any exception report (R6, R7)
 })
 
 describe('placeholder-history inventory (literal pin — NOT derived from the module)', () => {
-  it('checks exactly these 44 pairs', () => {
+  it('checks exactly these 45 pairs', () => {
     const LITERAL = [
       'arrival_discipline_escalations.guard_id', 'augmentation_reports.augmenting_guard_id', 'augmentation_reports.covered_guard_id',
       'awol_cases.employee_id', 'back_to_duty_requests.guard_id', 'beyond_12_hours.guard_id', 'beyond_12_hours.recalled_guard_id',
       'biometric_scan_events.guard_id',
       'biometric_unmapped_scans.resolved_to_employee_id', 'biometric_violations.guard_id', 'branch_guard_slots.employee_id',
       'dar_entries.guard_id', 'dar_relief_coverage.relief_guard_id', 'deployment_soundoffs.guard_id', 'deviation_actions.guard_id',
-      'disciplinary_records.employee_id', 'dmc_added_guards.guard_id', 'dmc_line_items.guard_id', 'dtr_conflict_resolutions.guard_id',
+      'disciplinary_records.employee_id', 'dmc_added_guards.guard_id', 'dmc_line_items.guard_id', 'dtr_confirmation_audit.guard_id', 'dtr_conflict_resolutions.guard_id',
       'dtr_entries.guard_id',
       'dtr_source_conflicts.guard_id', 'duty_extensions.guard_id', 'employee_memorandums.employee_id', 'employee_offenses.employee_id',
       'guard_fatigue_alerts.guard_id', 'guard_movement_reports.guard_id', 'guard_request_coguard_votes.coguard_id',
@@ -377,7 +377,7 @@ describe('placeholder-history inventory (literal pin — NOT derived from the mo
       'temp_out_guards.employee_id', 'undertime_reports.guard_id',
     ]
     expect([...GUARD_HISTORY_PAIRS].sort()).toEqual(LITERAL)
-    expect(GUARD_HISTORY_CHECKS).toHaveLength(44)
+    expect(GUARD_HISTORY_CHECKS).toHaveLength(45)
   })
 })
 

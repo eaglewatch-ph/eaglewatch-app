@@ -19,7 +19,7 @@
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(57);
+select plan(58);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -212,6 +212,8 @@ select is(pg_temp.rec('seven_day.approved', pg_temp.first_after('scope')), array
 select is((select payload ->> 'duty_id' from public.notifications where kind = 'seven_day.approved' and recipient_id = pg_temp.u(3)), pg_temp.dut(14)::text, 'scope: the site A submitter is linked to the site A day only');
 select is((select (payload ->> 'detachment_name') || '/' || (payload ->> 'day_count') || '/' || (payload ->> 'first_work_date') from public.notifications where kind = 'seven_day.approved' and recipient_id = pg_temp.u(8)),
           'pgTAP SDD B/1/2027-02-02', 'scope: the site B submitter reads site B, one day and its own date, nothing of site A');
+select is((select payload -> 'work_dates' from public.notifications where kind = 'seven_day.approved' and recipient_id = pg_temp.u(8)), '["2027-02-02"]'::jsonb,
+          'scope: the notice lists the exact decided work dates, for the email recheck');
 
 -- one decide call over two sites for ONE reader who can read both: a notice per site, never one notice naming the first site over days of two (the email recheck is per site)
 insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set) values

@@ -78,11 +78,12 @@ async function stillEntitled(sb: any, n: Row): Promise<boolean> {
   } else if (APPROVER_KINDS.has(n.kind)) {
     res = await sb.rpc('seven_day_user_is_approver', { p_user: n.recipient_id })
   } else if (READER_KINDS.has(n.kind)) {
-    // the email counts every decided day between the first and the last work date (the payload keeps only those two), so each calendar day of the span must be readable:
-    // dated coverage can cover the ends and not a day in between. A missing end falls back to the one that exists.
+    // the notice lists the exact decided work dates (days of one notice need not be consecutive): each of them must be readable, dated coverage can cover some and not others.
+    // A notice queued before the list existed has only its first and last date: every calendar day between them is checked (the stricter reading); a missing end falls back to the one that exists.
+    const listed = Array.isArray(p.work_dates) ? p.work_dates.filter((d): d is string => typeof d === 'string') : []
     const ends = [p.first_work_date, p.last_work_date].filter((d): d is string => typeof d === 'string')
     const span = ends.length === 2 ? eachDayPHT(ends[0], ends[1]) : []
-    const dates = span.length > 0 ? span : [...new Set(ends)]
+    const dates = listed.length > 0 ? [...new Set(listed)] : span.length > 0 ? span : [...new Set(ends)]
     res = { data: true, error: null }
     for (const d of dates.length > 0 ? dates : [null]) {
       res = await sb.rpc('seven_day_user_can_read', { p_user: n.recipient_id, p_detachment_id: det, p_work_date: d })

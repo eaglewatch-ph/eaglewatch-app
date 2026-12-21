@@ -842,8 +842,8 @@ select is(pg_temp.wn('approved'),       '42501', 'active: admin approving a duty
 -- the closure comes after the existing gates: a caller who could not act anyway still gets the same code, a missing row is still P0002
 select pg_temp.act(9);
 select is(pg_temp.sd(1, 61, '2026-04-08', 'reason'), '42501', 'active: a plain guard is refused as before');
-select pg_temp.act(2);
-select is(pg_temp.rdah('seven_day:' || pg_temp.e(61) || ':2026-04-20', pg_temp.d(1), '2026-04-20', pg_temp.e(61), 'mcdonalds', 'approved', 'because'), 'P0002', 'active: a seven_day row that does not exist is still P0002 (identity before the closure)');
+select pg_temp.act(6);
+select is(pg_temp.rdah('seven_day:' || pg_temp.e(61) || ':2026-04-20', pg_temp.d(1), '2026-04-20', pg_temp.e(61), 'mcdonalds', 'approved', 'because'), 'P0002', 'active: a seven_day row that does not exist is still P0002 for an admin (identity before the closure)');
 reset role;
 
 -- the refusals wrote nothing; only the two pre-activation rows and the allowed ones exist

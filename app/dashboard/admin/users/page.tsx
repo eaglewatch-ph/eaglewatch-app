@@ -13,8 +13,8 @@ import MultipleLoginsSection from './MultipleLoginsSection'
 import { groupMultiLoginEmployees, type EmployeeLinks } from '@/lib/account-links/multi-login'
 import { splitAdminAccounts, isAdminAccount } from '@/lib/account-links/user-buckets'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
-import { findEmployeesByClaimedCodes } from './match-lookup'
-import { lookupPendingNameMatches } from './name-match'
+import { findEmployeesByClaimedCodes, type MatchEmployeeRow } from './match-lookup'
+import { lookupPendingNameMatches, unlinkedOfficeNameInputs } from './name-match'
 import { isSystemActor } from '@/lib/system-actor'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { getRequestNow } from '@/lib/datetime/request-now'
@@ -86,7 +86,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     ),
   ])
 
-  // Pending-profile rows have no typed name, only the Google one: look for the one employee it names. Started here, beside the pii read below, so it
+  // Pending-profile rows have no typed name, only the Google one: look for the one employee it names (and for the typed name of each Unlinked office-staff row). Started here, beside the pii read below, so it
   // does not wait behind it. The Pending bucket's own test, from the profile row alone: pending, not an admin, never submitted, no employee holds the login.
   const loginIds = new Set<string>()
   for (const e of empData) {
@@ -97,28 +97,28 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     const pendingNames = allProfiles
       .filter((p) => !isSystemActor(p.id) && p.status === 'pending' && !isAdminAccount(p.roles) && !p.profile_form_submitted_at && !loginIds.has(p.id) && p.full_name?.trim())
       .map((p) => ({ id: p.id, name: p.full_name }))
-    const { matches, unavailable } = await lookupPendingNameMatches(supabase, pendingNames)
+    // Unlinked office-staff sign-ups (no guard code) get the same lookup on the name they typed, in the same query batch: a hint only.
+    const officeNames = unlinkedOfficeNameInputs(allProfiles, loginIds)
+    const officeIds = new Set(officeNames.map((o) => o.id))
+    const { matches, unavailable } = await lookupPendingNameMatches(supabase, [...pendingNames, ...officeNames])
     const byProfile: Record<string, LinkMatch> = {}
-    if (matches.size === 0) return { byProfile, unavailable }
+    const toLinkMatch = (m: MatchEmployeeRow, contact: string | null): LinkMatch => {
+      const det = Array.isArray(m.detachments) ? m.detachments[0] : m.detachments
+      return { id: m.id, full_name: m.full_name ?? '(unnamed)', status: m.status, detachment_name: det?.name ?? null, guard_code: m.guard_code, contact_number: contact, linked_login_count: 0 }
+    }
+    // Office-staff hints show id, name and guard code only: no contact read, so a failed one cannot hide them.
+    for (const [profileId, m] of matches) if (officeIds.has(profileId)) byProfile[profileId] = toLinkMatch(m, null)
+    const pendingMatches = [...matches].filter(([profileId]) => !officeIds.has(profileId))
+    if (pendingMatches.length === 0) return { byProfile, unavailable, contactReadFailed: false }
     try {
-      // contact_number is closed to `authenticated` (same admin-gated read as the linked employees below); the panel compares it.
-      const pii = await loadEmployeePii([...matches.values()].map((m) => m.id), ['contact_number'], "requireAdmin() in dashboard/admin/layout.tsx")
-      for (const [profileId, m] of matches) {
-        const det = Array.isArray(m.detachments) ? m.detachments[0] : m.detachments
-        byProfile[profileId] = {
-          id: m.id,
-          full_name: m.full_name ?? '(unnamed)',
-          status: m.status,
-          detachment_name: det?.name ?? null,
-          guard_code: m.guard_code,
-          contact_number: pii.get(m.id)?.contact_number ?? null,
-          linked_login_count: 0,
-        }
-      }
-      return { byProfile, unavailable }
+      // contact_number is closed to `authenticated` (same admin-gated read as the linked employees below); the Pending panel compares it.
+      const pii = await loadEmployeePii(pendingMatches.map(([, m]) => m.id), ['contact_number'], "requireAdmin() in dashboard/admin/layout.tsx")
+      for (const [profileId, m] of pendingMatches) byProfile[profileId] = toLinkMatch(m, pii.get(m.id)?.contact_number ?? null)
+      return { byProfile, unavailable, contactReadFailed: false }
     } catch (e) {
       console.error('[admin-users] name match contact read failed', { error: e })
-      return { byProfile: {} as Record<string, LinkMatch>, unavailable: true }
+      // Only the Pending rows lose their contact-compared match: the Unlinked office-staff hints keep the lookup's own flag.
+      return { byProfile, unavailable, contactReadFailed: true }
     }
   })()
 
@@ -246,7 +246,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
       }
     }
   }
-  const { byProfile: matchByName, unavailable: nameMatchesUnavailable } = await nameWork
+  const { byProfile: matchByName, unavailable: nameMatchesUnavailable, contactReadFailed } = await nameWork
   const matchByGuardCodeObj: Record<string, LinkMatch> = {}
   for (const [k, v] of matchByGuardCode) matchByGuardCodeObj[k] = v
 
@@ -350,6 +350,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
               claimedGroup
               matchByGuardCode={matchByGuardCodeObj}
               matchesUnavailable={matchesUnavailable}
+              matchByName={matchByName}
+              nameMatchesUnavailable={nameMatchesUnavailable}
               now={now}
               bulkAction="delete"
               canPromote
@@ -357,7 +359,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
               notice={loginGone ? 'That login is no longer waiting to be linked.' : null}
             />
             <div className="h-8" />
-            <UsersSection anchorId="pending-profile" title="Pending profile" rows={pendingRows} empty="No pending signups." matchByName={matchByName} nameMatchesUnavailable={nameMatchesUnavailable} nextStep={PENDING_PROFILE_NEXT_STEP + (ctx.isSuperAdmin ? PENDING_PROFILE_NEXT_STEP_SUPER : '')} isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} stalePendingAfterDays={14} now={now} bulkAction="delete" canPromote focusProfileId={loginShown} />
+            <UsersSection anchorId="pending-profile" title="Pending profile" rows={pendingRows} empty="No pending signups." matchByName={matchByName} nameMatchesUnavailable={nameMatchesUnavailable || contactReadFailed} nextStep={PENDING_PROFILE_NEXT_STEP + (ctx.isSuperAdmin ? PENDING_PROFILE_NEXT_STEP_SUPER : '')} isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} stalePendingAfterDays={14} now={now} bulkAction="delete" canPromote focusProfileId={loginShown} />
           </>
         }
         activeLabel="Active accounts"

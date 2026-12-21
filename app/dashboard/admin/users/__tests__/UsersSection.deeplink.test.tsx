@@ -318,3 +318,38 @@ describe('Pending profile: Guard name sort', () => {
   })
 })
 
+
+describe('Unlinked office-staff name hint', () => {
+  const officeRow = (): Row => ({
+    ...mkRow(1),
+    profile: { ...mkRow(1).profile, office_staff_claim: true, profile_form_submitted_at: '2026-01-02T00:00:00Z' } as unknown as Profile,
+    displayGuardCode: null,
+  })
+  const unlinked = (props: Partial<React.ComponentProps<typeof UsersSection>>) => render(
+    <UsersSection title="Unlinked accounts" anchorId="unlinked-accounts" rows={[officeRow()]} empty="none" isSuperAdmin claimedGroup now={Date.parse('2026-02-01T00:00:00Z')} {...props} />,
+  )
+  const match = { id: 'e1', full_name: 'Dela Cruz, Juan', guard_code: '19523', status: 'active', detachment_name: null }
+
+  // Failure caught: a guard who ticked "head office" by mistake shows only "Office staff — no guard code" although the typed name is one roster employee.
+  // Also: the hint must never offer Link (nothing may be linked or granted from a name guess).
+  it('shows the name-match hint with no Link button', () => {
+    unlinked({ matchByName: { u1: match } })
+    expect(document.body.textContent).toContain('Office staff? Name matches guard 19523')
+    expect(document.body.textContent).toContain('Dela Cruz, Juan')
+    expect(screen.queryByRole('button', { name: /^Link$/ })).toBeNull()
+    expect(document.body.textContent).not.toContain('match:')
+  })
+
+  // Failure caught: the hint replacing the office text when the name matched nobody.
+  it('keeps the plain office text without a match', () => {
+    unlinked({ matchByName: {} })
+    expect(document.body.textContent).toContain('Office staff — no guard code')
+    expect(document.body.textContent).not.toContain('Name matches')
+  })
+
+  // Failure caught: a failed name read looking like "no match".
+  it('says the name check is unavailable when the lookup failed', () => {
+    unlinked({ matchByName: {}, nameMatchesUnavailable: true, rows: [{ ...officeRow(), displayFirst: 'Juan', displayLast: 'Dela Cruz' }] })
+    expect(document.body.textContent).toContain('Name check unavailable')
+  })
+})

@@ -135,7 +135,7 @@ async function uploadPhoto(supabase: Awaited<ReturnType<typeof createClient>>, u
 export async function submitSAInspectionSP(
   _prevState: { error?: string },
   formData: FormData
-): Promise<{ error?: string; retryAfter?: number }> {
+): Promise<{ error?: string; code?: string; retryAfter?: number }> {
   const supabase = await createClient()
   // Local JWT verification (requireUser) instead of a supabase.auth.getUser()
   // network round-trip — same rationale as the McDonald's SP twin.
@@ -179,7 +179,7 @@ export async function submitSAInspectionSP(
   if (!limit.allowed) {
     // retryAfter: the offline replay waits for the refill instead of failing the queued item for good.
     const refused = rateLimitError(limit, 'inspection_submit')
-    return { error: refused.message, retryAfter: refused.retryAfter }
+    return { error: refused.message, code: refused.error, retryAfter: refused.retryAfter }
   }
 
   // Eligibility (employee link or super-admin, then the reports-sa section

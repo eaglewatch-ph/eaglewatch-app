@@ -63,11 +63,11 @@ describe('makeFormDataRedirectHandler', () => {
     expect(await h(item(), {})).toEqual({ ok: false, transient: false, error: 'bad' })
   })
 
-  // #2201: rateLimitError() returns { error: 'rate_limit_exceeded', message: <readable>, retryAfter }; the hub showed the raw code.
-  it('a rate-limit result shows its readable message, not the raw rate_limit_exceeded code, and stays transient (#2201)', async () => {
-    const call = vi.fn(async () => ({ error: 'rate_limit_exceeded', message: 'Too many submissions. Try again in 5 minutes.', retryAfter: 300 }))
+  // The real refusal of the inspection / other-activity / Beyond 12 / critical-incident / augmentation actions: the readable text in `error`, the machine code in `code` (#304); the hub shows the readable text (#2201).
+  it('a rate-limit refusal as the actions return it shows its readable text, stays transient and holds the backlog (#2201, #304)', async () => {
+    const call = vi.fn(async () => ({ error: 'Too many submissions. Try again in 5 minutes.', code: 'rate_limit_exceeded', retryAfter: 300 }))
     const h = makeFormDataRedirectHandler(call)
-    expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: 'Too many submissions. Try again in 5 minutes.', retryAfterMs: 300_000 })
+    expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: 'Too many submissions. Try again in 5 minutes.', retryAfterMs: 300_000, rateLimited: true })
   })
 
   it('maps a returned { retryAfter } to a transient failure', async () => {

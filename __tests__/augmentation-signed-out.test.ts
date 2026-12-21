@@ -4,14 +4,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // nobody (a session revoked inside the JWT's lifetime), which the offline replay filed as a permanent failure. It now throws
 // the signed-out Error like the other offline-form actions. Its role/section gates run first and are untouched.
 
-const access = vi.hoisted(() => ({ value: { detachmentIds: ['d1'] } as { detachmentIds: string[]; readFailed?: boolean }, user: null as { id: string } | null, profileReadFailed: false, sectionThrows: false }))
+const access = vi.hoisted(() => ({ value: { detachmentIds: ['d1'] } as { detachmentIds: string[]; readFailed?: boolean }, user: null as { id: string } | null, profileReadFailed: false, sectionThrows: false, limited: false }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({ auth: { getUser: async () => ({ data: { user: access.user } }) } }),
 }))
-vi.mock('@/lib/rate-limit/wrap', () => ({ gate: async () => ({ allowed: true }), rateLimitError: () => ({ message: 'limited' }) }))
+vi.mock('@/lib/rate-limit/wrap', () => ({
+  gate: async () => (access.limited ? { allowed: false, retryAfter: 1800 } : { allowed: true }),
+  rateLimitError: (r: { retryAfter: number }) => ({ error: 'rate_limit_exceeded', message: 'limited', retryAfter: r.retryAfter }),
+}))
 vi.mock('@/lib/auth', () => ({
   requireSupervisorOrAdmin: async () => access.value,
   getMyProfileRead: async () => ({ profile: access.profileReadFailed || !access.user ? null : { roles: ['supervisor'], status: 'active' }, readFailed: access.profileReadFailed }),
@@ -23,7 +26,7 @@ vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: async () => { i
 import { submitAugmentationReport } from '@/app/dashboard/supervisors-portal/daily-reports/actions'
 import { SIGNED_OUT_DIGEST } from '@/lib/auth/signed-out'
 
-beforeEach(() => { access.value = { detachmentIds: ['d1'] }; access.user = null; access.profileReadFailed = false; access.sectionThrows = false })
+beforeEach(() => { access.value = { detachmentIds: ['d1'] }; access.user = null; access.profileReadFailed = false; access.sectionThrows = false; access.limited = false })
 
 describe('submitAugmentationReport — no signed-in user', () => {
   // #2196 R2-B1: with no verified user the profile read answers { profile: null, readFailed: false }; that is signed-out (retryable), not a Forbidden the replay files as permanent.
@@ -65,5 +68,15 @@ describe('submitAugmentationReport — role and section gate read failures are r
     access.user = { id: 'u1' }; access.sectionThrows = true
     vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(await submitAugmentationReport(fd())).toMatchObject({ ok: false, retryAfter: 30 })
+  })
+})
+
+// Catches: a queued augmentation report failing for good at the hourly cap (the refusal carried only the text), so the rest of the backlog is not held.
+describe('submitAugmentationReport — rate limit', () => {
+  it('keeps the readable text in error and adds the code and deadline the offline replay reads', async () => {
+    access.user = { id: 'u1' }
+    access.limited = true
+    const f = new FormData(); f.set('detachmentId', 'd1')
+    expect(await submitAugmentationReport(f)).toEqual({ ok: false, error: 'limited', code: 'rate_limit_exceeded', retryAfter: 1800 })
   })
 })

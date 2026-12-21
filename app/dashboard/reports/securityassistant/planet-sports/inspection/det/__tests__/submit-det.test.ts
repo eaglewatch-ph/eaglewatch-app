@@ -21,7 +21,7 @@ vi.mock('@/lib/auth', () => ({
 }))
 vi.mock('@/lib/rate-limit/wrap', () => ({
   gate: vi.fn(async () => { calls.push('rate'); return s.gateRefusal ?? { allowed: true } }),
-  rateLimitError: vi.fn((r: { retryAfter: number }) => ({ message: 'slow down', retryAfter: r.retryAfter })),
+  rateLimitError: vi.fn((r: { retryAfter: number }) => ({ error: 'rate_limit_exceeded', message: 'slow down', retryAfter: r.retryAfter })),
 }))
 vi.mock('@/lib/supabase/idempotency', async (orig) => await orig())   // the real pure matchers: the 23505 tests below decide on the error's constraint name
 vi.mock('@/lib/supabase/server', () => ({
@@ -312,7 +312,7 @@ describe('submit: rate-limit refusal and the DMC lookup order (#2480)', () => {
   // Catches: a queued det inspection failed permanently at the hourly limit (the refusal had no retryAfter).
   it('a refused gate returns the message WITH retryAfter and inserts nothing', async () => {
     s.gateRefusal = { allowed: false, retryAfter: 1800 }
-    expect(await submitSAInspectionDet({}, fd({ client_submission_id: 'c1' }))).toEqual({ error: 'slow down', retryAfter: 1800 })
+    expect(await submitSAInspectionDet({}, fd({ client_submission_id: 'c1' }))).toEqual({ error: 'slow down', code: 'rate_limit_exceeded', retryAfter: 1800 })
     expect(calls).not.toContain('insert')
   })
   // Catches: every retry during a DMC outage spending a token of the 75/hr bucket before failing on the lookup.

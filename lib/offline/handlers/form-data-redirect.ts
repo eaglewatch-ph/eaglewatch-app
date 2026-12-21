@@ -7,13 +7,13 @@
 
 import type { QueueItem } from '../queue'
 import type { ReplayResult, QueueHandler } from '../queue-handlers'
-import { isNextRedirect, isNetworkError, serverRetryMs, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
+import { isNextRedirect, isNetworkError, serverRetryMs, rateLimitedFlag, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { injectPhotoUrls } from './inject-photos'
 
 /** Returns void/undefined on success (after calling redirect()); an object with
  *  `error` (and optionally `retryAfter` for a rate-limit) on a handled failure. */
-type CallAction = (fd: FormData) => Promise<{ error?: string; message?: string; retryAfter?: number } | void>
+type CallAction = (fd: FormData) => Promise<{ error?: string; code?: string; message?: string; retryAfter?: number } | void>
 
 export function makeFormDataRedirectHandler(call: CallAction): QueueHandler {
   return async (item: QueueItem, uploadedUrls: Record<string, string[]>): Promise<ReplayResult> => {
@@ -24,12 +24,13 @@ export function makeFormDataRedirectHandler(call: CallAction): QueueHandler {
     try {
       const res = await call(fd)
       // Did not throw → it's an error object (success would have redirect()ed).
-      // A rate-limit result's `error` is the raw code 'rate_limit_exceeded'; its `message` is the readable text (#2201), as in soundoff.ts.
+      // A rate-limit result carries the readable text either in `message` (with `error` = the raw code 'rate_limit_exceeded', #2201) or in
+      // `error` (with the raw code in `code`, #304); rateLimitedFlag reads either. Any other result with retryAfter is a "could not verify" retry.
       const error = (res && ('message' in res && res.message || 'error' in res && res.error)) || 'Submission failed.'
       const transient = !!(res && 'retryAfter' in res && res.retryAfter != null) // rate-limit refills
       if (!transient) return { ok: false, transient: false, error }
       const retryAfterMs = serverRetryMs(res && res.retryAfter) // the server's own deadline; the key only when there is one
-      return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }) }
+      return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }), ...rateLimitedFlag(res || null, retryAfterMs) }
     } catch (e) {
       // The action found no signed-in user and saved nothing (#2034, #2053): keep the item queued, retry after sign-in.
       if (isSignedOutRejection(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR }

@@ -63,6 +63,19 @@ const DRIVER = [
   'r.http_get = http_get',
   'r.call_rpc = call_rpc',
   'r.load_env = lambda: {"NEXT_PUBLIC_SUPABASE_URL": "http://stub", "SUPABASE_SERVICE_ROLE_KEY": "stub"}',
+  'import urllib.error',
+  'def _http_error(code, body):',
+  '    return urllib.error.HTTPError("http://stub", code, "x", {}, io.BytesIO(body.encode()))',
+  '# what the run-table read can raise: transient problems, the short read of http_get_all, and PostgREST / Postgres "no such table or column" answers',
+  'runs_errors = {',
+  '    "urlerror": lambda: urllib.error.URLError("connection refused"),',
+  '    "timeout": lambda: TimeoutError("timed out"),',
+  '    "short_read": lambda: RuntimeError("short read: got 1000 of 1500 rows"),',
+  '    "http_503": lambda: _http_error(503, "{\\"message\\":\\"upstream unavailable\\"}"),',
+  '    "http_503_codelike": lambda: _http_error(503, "upstream error, request 427031 did not complete"),',
+  '    "missing_table": lambda: _http_error(404, "{\\"code\\":\\"PGRST205\\",\\"message\\":\\"Could not find the table in the schema cache\\"}"),',
+  '    "missing_column": lambda: _http_error(400, "{\\"code\\":\\"42703\\",\\"message\\":\\"column roster_import_runs.covered_through does not exist\\"}"),',
+  '}',
   'def http_get_all(url, key, path, **kw):',
   '    if path.startswith("detachments"):',
   '        # the stores read: the first is the pre-run one, each later one is a per-chunk re-read (the last list repeats)',
@@ -71,6 +84,8 @@ const DRIVER = [
   '        return dr[min(calls["det_reads"] - 1, len(dr) - 1)]',
   '    # the name preflight read: the rows carry the placeholder flag and the guard code, so the runner (not the stub) decides which employees count',
   '    if path.startswith("roster_import_runs"):',
+  '        if case.get("runs_error"):',
+  '            raise runs_errors[case["runs_error"]]()',
   '        return case.get("runs", [])',
   '    return [{"id": e.get("id"), "full_name": e["full_name"], "is_placeholder": e.get("is_placeholder", False), "guard_code": e.get("guard_code"), "previous_guard_codes": e.get("previous_guard_codes", [])} for e in case.get("employees", [])]',
   'r.http_get_all = http_get_all',
@@ -498,6 +513,22 @@ describe('the chunked runner and the 2026-11-24 report generator refuse bad inpu
   it('an apply with a sheet as new as the last imported one still opens the run', () => {
     const r = run([A()], [[]], true, 1, [], [], false, 0, [], [], false, '2026-12-15', { runs: [{ run_id: 3, run_day: '2026-12-16', covered_through: '2026-12-15' }] })
     expect(r.calls.run_days).toEqual(['2026-12-15'])
+  })
+
+  // #299 R1-B1: http_503_codelike is a gateway page whose request id merely contains the digits 42703; only a 4xx with that exact JSON `code` may skip the check.
+  // #299. bug caught: any error on the run-table read (a timeout, a dropped connection, a 5xx, the short read of http_get_all) skipped the "older than
+  // the last imported sheet" check, so an older sheet opened the run and the database refused it afterwards: a not-ok run that blocks the next import.
+  it.each(['urlerror', 'timeout', 'short_read', 'http_503', 'http_503_codelike'])('an apply whose earlier-runs read did not succeed (%s) is refused before the run opens', (runsError) => {
+    const r = run([A()], [[]], true, 1, [], [], false, 2, [], [], false, '2026-12-15', { runs_error: runsError })
+    expect(r.calls.run_days).toEqual([])
+    expect(r.calls.rpc).toEqual([])
+  })
+
+  // #299 regression guard. bug caught: treating a database without the run table (or its covered_through column) as a refusal would block every import there.
+  it.each(['missing_table', 'missing_column'])('an apply against a database without the run table or column (%s) skips the check with a note and opens the run', (runsError) => {
+    const r = run([A()], [[]], true, 1, [], [], false, 0, [], [], false, '2026-12-08', { runs_error: runsError })
+    expect(r.out).toContain('NOTE: could not read the earlier import runs')
+    expect(r.calls.run_days).toEqual(['2026-12-08'])
   })
 
   // bug caught: a stale $RESEED_SHEET pointing at another round's export made the generator write the canonical

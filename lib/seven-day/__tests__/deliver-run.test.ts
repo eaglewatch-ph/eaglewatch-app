@@ -16,31 +16,62 @@ vi.mock('@/lib/notifications/templates', () => ({ buildSevenDayNoticeEmail: (n: 
 
 import { deliverSevenDayNotices, sweepSevenDayEmails } from '../deliver-run'
 
-type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown> }
+type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown>; email_attempts?: number; email_retry_at?: string | null }
 type Person = { email: string | null; status: string; roles?: string[]; admin_classifications?: string[]; manager_classifications?: string[] }
 const U1 = '11111111-1111-4111-8111-111111111111'
 const U2 = '22222222-2222-4222-8222-222222222222'
 
 // a notifications table that remembers which rows are stamped: the bulk stamp (like + is + not-in) and the stamp by id both mark rows, the batch read returns the unsent ones
+// that match the filters the sweep sends (attempts below the limit, retry time due) in the order it asks for; `parked` holds what a failed send wrote back on its row, `reads` the ids each batch read returned
 // `fresh` is what a single-row profile read returns at send time (default: the same people); 'error' makes that read error
-function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string, args: Record<string, unknown>) => unknown = () => true, fresh: Record<string, Person> | 'error' = people) {
+function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string, args: Record<string, unknown>) => unknown = () => true, fresh: Record<string, Person> | 'error' = people, parkError = false) {
   const stamped = new Set<string>()
+  const parked = new Map<string, { email_attempts: number; email_retry_at: string | null }>()
+  const reads: string[][] = []
   const unsent = () => rows.filter((r) => !stamped.has(r.id))
+  const attemptsOf = (r: Row) => parked.get(r.id)?.email_attempts ?? r.email_attempts ?? 0
+  const retryOf = (r: Row) => (parked.has(r.id) ? parked.get(r.id)!.email_retry_at : r.email_retry_at ?? null)
   const notifications = {
     select: () => {
+      let attemptsBelow = Infinity
+      let dueAt: string | null = null
+      const orders: string[] = []
       const c: Record<string, unknown> = {}
-      for (const m of ['like', 'is', 'order']) c[m] = () => c
-      c.limit = (n: number) => Promise.resolve({ data: unsent().slice(0, n), error: null })
+      for (const m of ['like', 'is']) c[m] = () => c
+      c.lt = (col: string, v: number) => { if (col === 'email_attempts') attemptsBelow = v; return c }
+      c.or = (f: string) => { dueAt = /email_retry_at\.lte\.([^,]+)/.exec(f)?.[1] ?? null; return c }
+      c.order = (col: string) => { orders.push(col); return c }
+      c.limit = (n: number) => {
+        let hit = unsent().filter((r) => attemptsOf(r) < attemptsBelow && (retryOf(r) === null || (dueAt !== null && retryOf(r)! <= dueAt)))
+        const key = (r: Row, col: string) => (col === 'email_attempts' ? String(attemptsOf(r)).padStart(8, '0') : col === 'created_at' ? String(rows.indexOf(r)).padStart(8, '0') : r.id)
+        hit = [...hit].sort((a, b) => { for (const col of orders) { const x = key(a, col); const y = key(b, col); if (x < y) return -1; if (x > y) return 1 } return 0 })
+        hit = hit.slice(0, n)
+        reads.push(hit.map((r) => r.id))
+        return Promise.resolve({ data: hit.map((r) => ({ ...r, email_attempts: attemptsOf(r) })), error: null })
+      }
       return c
     },
-    update: () => {
+    update: (patch: Record<string, unknown>) => {
       let keep: string[] = []
+      let idIs: string | null = null
+      let attemptsIs: number | null = null
       const c: Record<string, unknown> = {}
       c.like = () => c
       c.is = () => c
       c.not = (_col: string, _op: string, list: string) => { keep = list.replace(/[()"]/g, '').split(',').filter(Boolean); return c }
-      c.select = () => { const hit = unsent().filter((r) => !keep.includes(r.kind)); hit.forEach((r) => stamped.add(r.id)); return Promise.resolve({ data: hit.map((r) => ({ id: r.id })), error: null }) }
+      c.select = () => {
+        if (idIs !== null) {
+          // a failed send writes its attempt count and retry time back by id, only while the row is unsent and still at the count it was read with
+          if (parkError) return Promise.resolve({ data: null, error: { code: 'XX000' } })
+          const r = rows.find((x) => x.id === idIs)
+          if (!r || stamped.has(r.id) || (attemptsIs !== null && attemptsOf(r) !== attemptsIs)) return Promise.resolve({ data: [], error: null })
+          parked.set(idIs, { email_attempts: patch.email_attempts as number, email_retry_at: patch.email_retry_at as string | null })
+          return Promise.resolve({ data: [{ id: idIs }], error: null })
+        }
+        const hit = unsent().filter((r) => !keep.includes(r.kind)); hit.forEach((r) => stamped.add(r.id)); return Promise.resolve({ data: hit.map((r) => ({ id: r.id })), error: null })
+      }
       c.in = (_c: string, ids: string[]) => { ids.forEach((i) => stamped.add(i)); return Promise.resolve({ error: null }) }
+      c.eq = (col: string, v: string | number) => { if (col === 'id') idIs = v as string; else attemptsIs = v as number; return c }
       return c
     },
   }
@@ -51,7 +82,7 @@ function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string
     }),
   }
   const sb = { from: (t: string) => (t === 'notifications' ? notifications : profiles), rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => { const v = access(fn, args); return v instanceof Error ? { data: null, error: v } : { data: v, error: null } }) }
-  return { sb, stamped }
+  return { sb, stamped, parked, reads }
 }
 
 const rows: Row[] = [
@@ -113,16 +144,17 @@ describe('sweepSevenDayEmails', () => {
     expect(sendEmail).not.toHaveBeenCalled()
   })
 
-  // failure caught: a missing production email key stamping the pending notices as skipped, so they are never emailed once the key is restored
-  it('keeps the rows for a retry and counts a failure when the email key is missing in production', async () => {
+  // failure caught: a missing production email key stamping the pending notices as skipped (never emailed once the key is back), or charging each a failed attempt (an outage of 20 hours uses up all 5 and drops them for good)
+  it('keeps the rows, counts a failure and charges no attempt when the email key is missing in production', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     vi.stubEnv('RESEND_API_KEY', '')
     registry.emailKinds = new Set(['seven_day.submitted', 'seven_day.approved'])
     sendEmail.mockResolvedValue({ ok: false, error: 'Email provider not configured (RESEND_API_KEY missing)' })
-    const { sb, stamped } = fakeSb(rows, both)
+    const { sb, stamped, parked } = fakeSb(rows, both)
     const out = await sweepSevenDayEmails(sb)
     expect(stamped.size).toBe(0)
-    expect(out).toMatchObject({ sent: 0, failed: 3 })
+    expect(parked.size).toBe(0)
+    expect(out).toMatchObject({ sent: 0, failed: 3, gave_up: 0 })
   })
 
   // failure caught: with the environment's email off, notices piling up unstamped (the flag is later switched on and the whole history is sent)
@@ -142,6 +174,88 @@ describe('sweepSevenDayEmails', () => {
     expect(sendEmail).toHaveBeenCalledTimes(1)
     expect([...stamped].sort()).toEqual(['n1', 'n2', 'n3'])
     expect(out).toMatchObject({ sent: 1, skipped: 2 })
+  })
+})
+
+describe('sweepSevenDayEmails: a failing send is parked, not retried first every run', () => {
+  const NOW = new Date('2027-03-02T01:00:00.000Z')
+  const at = (ms: number) => new Date(NOW.getTime() + ms).toISOString()
+  const MIN = 60_000
+  const submitted = (id: string, extra: Partial<Row> = {}): Row => ({ id, recipient_id: U1, kind: 'seven_day.submitted', payload: { event_id: id }, ...extra })
+  beforeEach(() => {
+    registry.emailKinds = new Set(['seven_day.submitted'])
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  // failure caught: a hard failure leaving the row exactly as it was, so it is read again first at the next run (50 of them fill the batch for ever and no newer email is sent)
+  it('gives a failing row attempts + 1 and a retry time instead of re-reading it first next run', async () => {
+    sendEmail.mockResolvedValue({ ok: false, error: 'provider down' })
+    const { sb, stamped, parked } = fakeSb([submitted('n1')], both)
+    const out = await sweepSevenDayEmails(sb)
+    expect(out).toMatchObject({ sent: 0, failed: 1, gave_up: 0 })
+    expect(stamped.size).toBe(0)
+    expect(parked.get('n1')).toEqual({ email_attempts: 1, email_retry_at: at(30 * MIN) })
+    // the next run, 10 minutes later, does not touch it; after the wait it is tried again
+    vi.setSystemTime(at(10 * MIN))
+    sendEmail.mockClear()
+    await sweepSevenDayEmails(sb)
+    expect(sendEmail).not.toHaveBeenCalled()
+    vi.setSystemTime(at(31 * MIN))
+    await sweepSevenDayEmails(sb)
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  // failure caught: a select that still reads rows at the attempt limit or not yet due (they fill the 50 and block every newer row), or does not put fresh rows ahead of retried ones
+  it('reads only due rows below 5 attempts, fresh rows before retried ones, and sends newer mail past 50 parked rows', async () => {
+    const waiting = Array.from({ length: 50 }, (_, i) => submitted(`w${i}`, { email_attempts: 1, email_retry_at: at(20 * MIN) }))
+    const exhausted = submitted('x1', { email_attempts: 5, email_retry_at: null })
+    const dueRetry = submitted('r1', { email_attempts: 2, email_retry_at: at(-1 * MIN) })
+    const fresh = [submitted('f1'), submitted('f2'), submitted('f3')]
+    // created order: the retried row is the oldest, the 50 parked ones next, the fresh ones last
+    const { sb, reads } = fakeSb([dueRetry, exhausted, ...waiting, ...fresh], both)
+    const out = await sweepSevenDayEmails(sb)
+    expect(reads[0]).toEqual(['f1', 'f2', 'f3', 'r1'])
+    expect(out).toMatchObject({ sent: 4, failed: 0 })
+    expect(sendEmail).toHaveBeenCalledTimes(4)
+  })
+
+  // failure caught: the 5th failure being retried again (an endless loop of failing sends) or happening silently (nobody can see an email that never goes out)
+  it('logs the 5th failure once as given up, counts it, and a 4th failure is not logged', async () => {
+    sendEmail.mockResolvedValue({ ok: false, error: 'provider down' })
+    const { sb, parked } = fakeSb([submitted('n4', { email_attempts: 3 }), submitted('n5', { email_attempts: 4, recipient_id: U2 })], both)
+    const out = await sweepSevenDayEmails(sb)
+    expect(out).toMatchObject({ failed: 2, gave_up: 1 })
+    expect(parked.get('n4')).toEqual({ email_attempts: 4, email_retry_at: at(720 * MIN) })
+    expect(parked.get('n5')).toEqual({ email_attempts: 5, email_retry_at: null })
+    expect(logEmailSend).toHaveBeenCalledTimes(1)
+    expect(logEmailSend).toHaveBeenCalledWith(expect.objectContaining({ kind: 'seven_day.submitted', status: 'suppressed', reason: 'given_up', resourceId: 'n5' }))
+  })
+
+  // failure caught: a failed bookkeeping write being counted as a give-up (the run says an email was dropped that is in fact still queued)
+  it('does not count a give-up whose attempt record could not be written', async () => {
+    sendEmail.mockResolvedValue({ ok: false, error: 'provider down' })
+    const { sb } = fakeSb([submitted('n5', { email_attempts: 4 })], both, undefined, both, true)
+    const out = await sweepSevenDayEmails(sb)
+    expect(out).toMatchObject({ failed: 1, gave_up: 0 })
+    expect(logEmailSend).not.toHaveBeenCalled()
+  })
+
+  // failure caught (two overlapping sweeps): both read a row at 4 attempts and fail it; the second write must change nothing, so the give-up is logged and counted once
+  it('logs and counts a give-up once when another sweep has already recorded the same failed attempt', async () => {
+    const { sb, parked } = fakeSb([submitted('n5', { email_attempts: 4 })], both)
+    sendEmail.mockImplementation(async () => { parked.set('n5', { email_attempts: 5, email_retry_at: null }); return { ok: false, error: 'provider down' } })
+    const out = await sweepSevenDayEmails(sb)
+    expect(out).toMatchObject({ failed: 1, gave_up: 0 })
+    expect(logEmailSend).not.toHaveBeenCalled()
+  })
+
+  // failure caught: the give-up trace counted as a failed send (sendEmail already logged the failed attempt, so 5 failures read as 6 in the Email Activity Log)
+  it('writes the give-up trace as a suppressed row, never as a failed send', async () => {
+    sendEmail.mockResolvedValue({ ok: false, error: 'provider down' })
+    await sweepSevenDayEmails(fakeSb([submitted('n5', { email_attempts: 4 })], both).sb)
+    expect(logEmailSend.mock.calls[0][0]).toMatchObject({ status: 'suppressed', reason: 'given_up' })
   })
 })
 
@@ -191,7 +305,11 @@ describe('sweepSevenDayEmails: access is rechecked before each send', () => {
     expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, failed: 1 })
     expect(stamped.size).toBe(0)
     revoked = true
+    // the failed send is parked for 30 minutes (email-retry-policy), so the retry is the first run after that
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 31 * 60_000)
     expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1 })
+    vi.useRealTimers()
     expect(sendEmail).toHaveBeenCalledTimes(1)
     expect(stamped.has('a1')).toBe(true)
   })
@@ -223,10 +341,12 @@ describe('sweepSevenDayEmails: access is rechecked before each send', () => {
 
   // failure caught: an access check that errors being taken for "revoked" (the notice is lost) or for "allowed" (a possible leak)
   it('keeps the row unsent and unstamped when the access check itself errors', async () => {
-    const { sb, stamped } = fakeSb(queued.slice(0, 1), both, () => new Error('rpc down'))
+    const { sb, stamped, parked } = fakeSb(queued.slice(0, 1), both, () => new Error('rpc down'))
     expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, failed: 1 })
     expect(sendEmail).not.toHaveBeenCalled()
     expect(stamped.size).toBe(0)
+    // and it counts as a failed attempt (a check that errors for good must not stay first in line either)
+    expect(parked.get('a1')?.email_attempts).toBe(1)
   })
 })
 

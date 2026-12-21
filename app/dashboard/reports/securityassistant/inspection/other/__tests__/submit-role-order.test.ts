@@ -23,7 +23,7 @@ vi.mock('@/lib/admin-rbac/require', () => ({
 }))
 vi.mock('@/lib/rate-limit/wrap', () => ({
   gate: vi.fn(async () => { calls.push('rate'); return s.gateRefusal ?? { allowed: true } }),
-  rateLimitError: vi.fn((r: { retryAfter: number }) => ({ message: 'slow down', retryAfter: r.retryAfter })),
+  rateLimitError: vi.fn((r: { retryAfter: number }) => ({ error: 'rate_limit_exceeded', message: 'slow down', retryAfter: r.retryAfter })),
 }))
 vi.mock('@/lib/supabase/idempotency', () => ({ isDuplicateClientSubmission: vi.fn(() => false) }))
 vi.mock('@/lib/supabase/server', () => ({
@@ -134,7 +134,7 @@ describe('submitSAOtherActivity: employee-link read failure', () => {
 describe('submitSAOtherActivity: rate-limit refusal', () => {
   it('a refused gate returns the message WITH retryAfter and inserts nothing', async () => {
     s.gateRefusal = { allowed: false, retryAfter: 1800 }
-    expect(await submitSAOtherActivity({}, fd())).toEqual({ error: 'slow down', retryAfter: 1800 })
+    expect(await submitSAOtherActivity({}, fd())).toEqual({ error: 'slow down', code: 'rate_limit_exceeded', retryAfter: 1800 })
     expect(calls).not.toContain('insert')
   })
 })

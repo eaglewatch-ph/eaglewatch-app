@@ -4,7 +4,7 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _resetOfflineDBForTests, idbClear, idbGet, idbGetAll, idbPut, openOfflineDB } from '@/lib/offline/idb'
-import { registerOfflineResource } from '@/lib/offline/ordered-seed'
+import { registerOfflineResource, runOrderedSeed } from '@/lib/offline/ordered-seed'
 import { SHELL_CACHE_NAME } from '@/lib/offline/cold-open-forms'
 import type { LocalSession } from '@/lib/offline/local-session'
 
@@ -59,7 +59,7 @@ describe('clearOfflineUserData', () => {
   it('identity, shells, resource records and the roster are gone; queue items, drafts and shared detachments untouched', async () => {
     await seedEverything()
     await clearOfflineUserData()
-    expect(await metaKeys()).toEqual(['detachmentsSyncedAt'])
+    expect(await metaKeys()).toEqual(['detachmentsSyncedAt', 'seed:identity', 'seed:thing', 'seed:unregistered']) // the cursors stay, moved forward (next test)
     expect(await idbGetAll('employees')).toEqual([])
     expect(cacheDelete).toHaveBeenCalledWith(SHELL_CACHE_NAME)
     expect(SHELL_CACHE_NAME).toBe('offline-form-shells-v2')
@@ -68,10 +68,33 @@ describe('clearOfflineUserData', () => {
     expect(window.localStorage.getItem('ew:draft:v1:uir:A')).toBe('{"x":1}')
   })
 
-  it('every seed:* key goes, registered or not', async () => {
+  // #309. The cursor holds no user data: it is the refresh counter. Deleting it reset appliedSeq to 0, so a request started before the clear could commit after it.
+  it('every seed:* cursor, registered or not, is moved past every seq issued so far (not deleted)', async () => {
     await seedEverything()
     await clearOfflineUserData()
-    expect((await metaKeys()).filter((k) => k.startsWith('seed:'))).toEqual([])
+    const cursors = await idbGetAll<{ key: string; value: { nextSeq: number; appliedSeq: number; revision: number } }>('meta')
+    expect(cursors.filter((r) => r.key.startsWith('seed:'))).toEqual([
+      { key: 'seed:identity', value: { nextSeq: 4, appliedSeq: 3, revision: 2 } },
+      { key: 'seed:thing', value: { nextSeq: 3, appliedSeq: 2, revision: 1 } },
+      { key: 'seed:unregistered', value: { nextSeq: 3, appliedSeq: 2, revision: 1 } },
+    ])
+  })
+
+  // #309. Catches: sign-out, then an answer to a refresh started BEFORE it (seq 7) committing the old identity afterwards, and
+  // the new account's own refreshes (seq 1, 2, ...) being refused as stale until they pass 7.
+  it('an answer to a refresh started before the clear is refused; one started after it is applied', async () => {
+    registerOfflineResource('thing')
+    await idbPut('meta', { key: 'seed:thing', value: { nextSeq: 7, appliedSeq: 6, revision: 0 } })
+    let release!: (v: { status: 200; payload: { userId: string; label: string }; etag: string }) => void
+    const before = runOrderedSeed<{ userId: string; label: string }>('thing', { fetch: () => new Promise((r) => { release = r }) }) // takes seq 7
+    await vi.waitFor(async () => expect((await idbGet<{ value: { nextSeq: number } }>('meta', 'seed:thing'))?.value.nextSeq).toBe(8))
+    await clearOfflineUserData()
+    release({ status: 200, payload: { userId: 'A', label: 'old identity' }, etag: 'e1' })
+    expect(await before).not.toBe('applied')
+    expect(await idbGet('meta', 'thing')).toBeUndefined()
+    const after = await runOrderedSeed<{ userId: string; label: string }>('thing', { fetch: async () => ({ status: 200 as const, payload: { userId: 'A', label: 'fresh' }, etag: 'e2' }) })
+    expect(after).toBe('applied')
+    expect((await idbGet<{ value: { label: string } }>('meta', 'thing'))?.value.label).toBe('fresh')
   })
 
   it('resolves when every IndexedDB delete rejects and the cache delete throws (AT13)', async () => {
@@ -133,7 +156,7 @@ describe('beforeSignOut', () => {
     expect(heard).toEqual([{ kind: 'signing-out', userId: 'A', attemptId }])
     expect(order[0]).toBe('cache(latched=true,notice=1)')
     expect(filing.reset).toHaveBeenCalledTimes(1)
-    expect(await metaKeys()).toEqual(['detachmentsSyncedAt'])
+    expect(await metaKeys()).toEqual(['detachmentsSyncedAt', 'seed:identity', 'seed:thing', 'seed:unregistered'])
   })
 
   it('with no readable user it still clears, but sends no notice and latches nobody', async () => {
@@ -145,7 +168,7 @@ describe('beforeSignOut', () => {
     off()
     expect(heard).toEqual([])
     expect(isSignedOutLatched({ kind: 'user', id: 'A' })).toBe(false)
-    expect(await metaKeys()).toEqual(['detachmentsSyncedAt'])
+    expect(await metaKeys()).toEqual(['detachmentsSyncedAt', 'seed:identity', 'seed:thing', 'seed:unregistered'])
     expect((await idbGet('meta', 'identity'))).toBeUndefined()
   })
 

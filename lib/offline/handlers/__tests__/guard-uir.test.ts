@@ -58,7 +58,7 @@ describe('makeGuardUirHandler', () => {
   it('a rate-limit result shows its readable message, not the raw rate_limit_exceeded code, and stays transient (#2201)', async () => {
     const submit = vi.fn(async () => ({ error: 'rate_limit_exceeded', message: 'You have filed too many reports. Try again in 20 minutes.', retryAfter: 1200 }))
     const handler = makeGuardUirHandler(submit as never)
-    expect(await handler(item(), {})).toEqual({ ok: false, transient: true, error: 'You have filed too many reports. Try again in 20 minutes.', retryAfterMs: 1_200_000 })
+    expect(await handler(item(), {})).toEqual({ ok: false, transient: true, error: 'You have filed too many reports. Try again in 20 minutes.', retryAfterMs: 1_200_000, rateLimited: true })
   })
 
   it('returned validation error (no retryAfter) → permanent', async () => {

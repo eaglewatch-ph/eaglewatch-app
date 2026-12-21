@@ -13,12 +13,13 @@
 --   REPEAT      the discipline audience (admin or manager classification `discipline`) missing, or a non-discipline admin included.
 --   DATED COVER an SA who lost the permanent site but holds valid dated coverage for the work date getting no decision notice (the read policy admits it, the helper did not);
 --               coverage that is revoked, or does not reach the work date, admitting a login the policy refuses.
+--   SAFEUPDATE  an UPDATE with no WHERE in the run: PostgREST sessions load `safeupdate`, so every cron run rolled back or returned HTTP 400 and nothing was ever delivered.
 --   GRANTS      the delivery routine or the helpers callable by anon / authenticated, or the private group routine by anyone.
 -- Users: 1 SA of A · 3 SA of A (assigned AFTER the event) · 4 approver · 5 admin who submits (primary on e5) · 10 admin, second login of e5 · 6 SA of A (moved to B before delivery) ·
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(57);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -338,6 +339,15 @@ select ok(not has_function_privilege('authenticated', 'public.seven_day_user_is_
           and not has_function_privilege('anon', 'public.seven_day_user_can_read(uuid, uuid, date)', 'execute'), 'grants: no session role can use the access helpers');
 select ok(not has_function_privilege('service_role', 'public.seven_day_deliver_group(text, bigint[])', 'execute') and not has_function_privilege('authenticated', 'public.seven_day_deliver_group(text, bigint[])', 'execute'),
           'grants: the private group routine is callable by no role');
+
+-- ===== SAFEUPDATE ===========================================================================================================================
+-- Production PostgREST sessions preload `safeupdate` (refuses an UPDATE with no WHERE, 21000); the cron calls the run through one. The library cannot be loaded here (the test role is not a superuser and
+-- the image has no plugins dir), so the proof reads the stored body: every UPDATE of the single-row control table must carry a WHERE (`where id`), as in the other seven_day routines.
+create temp table pg_temp.sdc_updates as
+  select m[1] as stmt from pg_proc p, regexp_matches(p.prosrc, '(update\s+public\.seven_day_control[^;]*;)', 'gi') m
+   where p.oid = 'public.seven_day_deliver(int)'::regprocedure;
+select is((select count(*)::int from pg_temp.sdc_updates), 2, 'safeupdate: the delivery run updates the control row in two places (cursor, attempt count)');
+select is((select count(*)::int from pg_temp.sdc_updates where stmt !~* '\mwhere\M'), 0, 'safeupdate: no control-row UPDATE in the delivery run lacks a WHERE, so a safeupdate session does not refuse it');
 
 select * from finish();
 rollback;

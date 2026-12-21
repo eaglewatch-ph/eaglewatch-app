@@ -41,13 +41,21 @@ describe('makeSoundoffHandler', () => {
   it('a rate-limit result stays queued and shows its message, not the raw code', async () => {
     const message = "You're submitting too quickly. Try again in 40 seconds."
     const h = makeSoundoffHandler(vi.fn(async () => ({ error: 'rate_limit_exceeded', message, retryAfter: 40 })))
-    expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: message, retryAfterMs: 40_000 })
+    expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: message, retryAfterMs: 40_000, rateLimited: true })
   })
   // submitSASoundoff returns { error: <readable message>, retryAfter } on the cap: it stays queued and the hub shows that message.
   it('an sa-soundoff rate-limit result ({ error: message, retryAfter }) stays queued and shows its message', async () => {
     const error = "You're submitting too quickly. Try again in 40 seconds."
     const h = makeSoundoffHandler(vi.fn(async () => ({ error, retryAfter: 40 })))
     expect(await h(item({ formId: 'sa-soundoff' }), {})).toEqual({ ok: false, transient: true, error, retryAfterMs: 40_000 })
+  })
+  // #304. Catches: an SA's queued sound-offs all being sent into the same rate-limit refusal, because their refusal had no machine code and looked like "could not verify".
+  it('an sa-soundoff result carrying the rate-limit code is flagged; the same shape without it (could not verify) is not', async () => {
+    const error = "You're submitting too quickly. Try again in 40 seconds."
+    const limited = makeSoundoffHandler(vi.fn(async () => ({ error, code: 'rate_limit_exceeded', retryAfter: 40 })))
+    expect(await limited(item({ formId: 'sa-soundoff' }), {})).toEqual({ ok: false, transient: true, error, retryAfterMs: 40_000, rateLimited: true })
+    const verify = makeSoundoffHandler(vi.fn(async () => ({ error: 'Could not verify your access right now. Please try again.', retryAfter: 30 })))
+    expect(await verify(item({ formId: 'sa-soundoff' }), {})).not.toHaveProperty('rateLimited')
   })
   it('maps a thrown NEXT_REDIRECT (sa-soundoff) to ok', async () => {
     const h = makeSoundoffHandler(vi.fn(async () => { throw { digest: 'NEXT_REDIRECT' } }))

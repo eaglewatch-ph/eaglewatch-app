@@ -51,7 +51,7 @@ function str(fd: FormData, key: string): string | null {
 export async function submitSAOtherActivity(
   _prev: { error?: string },
   fd: FormData,
-): Promise<{ error?: string; retryAfter?: number }> {
+): Promise<{ error?: string; code?: string; retryAfter?: number }> {
   const supabase = await createClient()
   // Local JWT verification (getAuthUser via requireUser) instead of a
   // supabase.auth.getUser() network round-trip — this is a role-gated field
@@ -115,7 +115,7 @@ export async function submitSAOtherActivity(
   if (!limit.allowed) {
     // retryAfter: the offline replay handler keeps a queued submission only on a result carrying it (#2480).
     const refused = rateLimitError(limit, 'inspection_submit')
-    return { error: refused.message, retryAfter: refused.retryAfter }
+    return { error: refused.message, code: refused.error, retryAfter: refused.retryAfter }
   }
 
   const category = str(fd, 'category') as Category | null

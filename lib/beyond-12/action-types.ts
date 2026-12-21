@@ -4,8 +4,9 @@ export type Beyond12ActionState = {
   /** Plain English, always set on a failure (a queued report shows it long after the form is gone). */
   error?: string
   /** 'invalid' = Final refused (the field names are in `missing`); 'duplicate' = the same guard/date/type is already filed;
-   *  'guard_moved' = the picked guard is no longer on this detachment (`missing` = ['guard_id']). */
-  code?: 'invalid' | 'duplicate' | 'guard_moved'
+   *  'guard_moved' = the picked guard is no longer on this detachment (`missing` = ['guard_id']);
+   *  'rate_limit_exceeded' = the hourly cap (the offline replay reads it to hold the rest of the backlog, #304). */
+  code?: 'invalid' | 'duplicate' | 'guard_moved' | 'rate_limit_exceeded'
   /** Database field names (`time_out_at`, `recalled_guard_id` ...). */
   missing?: string[]
   duplicateId?: string

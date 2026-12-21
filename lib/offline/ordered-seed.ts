@@ -23,7 +23,7 @@
 //   a read-then-remove could erase a fence another tab just raised); a commit with a higher seq stamps its row with that
 //   seq, which is what makes the row readable again. A request with `fence` or `onDenied` (and any denial answer) is also
 //   bound to the browser session its fetch was sent under: after a sign-out and sign-in as the same account, an answer
-//   from before the reset is refused even though the cleared cursor would let its seq through. A missing session id at
+//   from before the reset is refused even though a cursor that started over (a wiped database; sign-out itself now advances it) would let its seq through. A missing session id at
 //   either end refuses a 200/304 (fail closed); a denial still commits, since refusing it would leave a revoked copy readable.
 // Accepted residual: between the failed retry and `raiseFence` (no Web Locks, e.g. a tab frozen at that instant) an older
 // in-flight request can still commit. The window is milliseconds, the commit is by the same authorized user, and the next
@@ -89,6 +89,11 @@ export function readCursor(row: { value?: Partial<SeedCursor> } | undefined): Se
   const v = row?.value
   const int = (n: unknown, d: number) => (typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : d)
   return { nextSeq: int(v?.nextSeq, 1), appliedSeq: int(v?.appliedSeq, 0), revision: int(v?.revision, 0) }
+}
+
+/** The cursor that refuses every seq issued so far (late answers lose) while the next request still gets a seq above it. Shared by the deletes that revoke a record and by the sign-out clear. */
+export function revokedCursor(cursor: SeedCursor): SeedCursor {
+  return { nextSeq: cursor.nextSeq + 1, appliedSeq: cursor.nextSeq, revision: cursor.revision + 1 }
 }
 
 // One controller per resource in this tab: a new request aborts the previous fetch.
@@ -395,7 +400,7 @@ async function deleteRecord(resource: string): Promise<boolean> {
       store.delete(resource)
       store.put({
         key: seedCursorKey(resource),
-        value: { nextSeq: cursor.nextSeq + 1, appliedSeq: cursor.nextSeq, revision: cursor.revision + 1 },
+        value: revokedCursor(cursor),
       })
       finish(true)
     }

@@ -1001,9 +1001,9 @@ export async function sendCiSettingsTestEmail(): Promise<{
 // the SA's own sites plus an assignment backfill, not a silent server-side
 // rejection on a field phone. Measured 2026-08-17; re-measure before revisiting.
 export async function submitSACriticalIncident(
-  _prevState: { error?: string; retryAfter?: number },
+  _prevState: { error?: string; code?: string; retryAfter?: number },
   formData: FormData
-): Promise<{ error?: string; retryAfter?: number }> {
+): Promise<{ error?: string; code?: string; retryAfter?: number }> {
   const supabase = await createClient()
   // Local JWT verification (requireUser) instead of a supabase.auth.getUser()
   // network round-trip — a role-gated field submission, exactly the class
@@ -1051,7 +1051,11 @@ export async function submitSACriticalIncident(
   // submission only — the admin-side email/bulk/reassign exports further down
   // this file are low-volume admin one-offs and are deliberately left ungated.
   const limit = await gate('uir_submit', `user:${user.id}`, { userId: user.id })
-  if (!limit.allowed) return { error: rateLimitError(limit, 'uir_submit').message }
+  if (!limit.allowed) {
+    // code + retryAfter: the offline replay keeps a rate-limited report queued and holds the rest of its backlog (#304); the form shows only `error`.
+    const refused = rateLimitError(limit, 'uir_submit')
+    return { error: refused.message, code: refused.error, retryAfter: refused.retryAfter }
+  }
 
   // Photos: browser-direct eager upload — URLs arrive as JSON in `photo_urls`.
   let photoUrls: string[] = []

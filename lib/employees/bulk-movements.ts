@@ -48,6 +48,11 @@ export type UndoRow = {
 export const SPECIFIC_KEPT_REASONS = ['prior_store_missing', 'episode_unproven', 'provenance_unverified', 'linked_request'] as const
 export type SpecificKeptReason = (typeof SPECIFIC_KEPT_REASONS)[number]
 
+/** One guard whose undo was skipped, with the reason, so the toast can say which guard needs which action (#251). `name` is null when it could not be looked up. */
+export type UndoKeptGuard = { guardId: string | null; name: string | null; reason: 'guard_moved' | SpecificKeptReason }
+/** How many skipped guards the outcome names (the rest are only counted in `keptMovedOn`): the server looks up and returns this many names, the toast shows them. */
+export const UNDO_KEPT_GUARDS_CAP = 5
+
 /** What an undo server action returns. `keptClosed` is present only when some rows were refused because the old store has closed: its
  *  `token` (same {movementIds, episodeIds} shape as the apply token, for ONLY those rows) is what the "Undo without a store" confirm sends back. */
 export type BulkUndoOutcome = {
@@ -64,6 +69,8 @@ export type BulkUndoOutcome = {
   /** Of `keptMovedOn`, the rows whose skip reason is NOT the generic `guard_moved`, counted per reason (#213): the single undo refuses these too, so
    *  the toast must not tell the user to "undo them one at a time". Absent when every kept row is a plain `guard_moved`. */
   keptReasons?: Partial<Record<SpecificKeptReason, number>>
+  /** The first UNDO_KEPT_GUARDS_CAP of the `keptMovedOn` rows, each with its guard and its own reason (#251); `keptMovedOn` stays the full count. */
+  keptGuards?: UndoKeptGuard[]
   /** Rows the confirm path undid WITHOUT a store (the guard now has no store and needs a new one). */
   unassigned?: number
 }
@@ -82,6 +89,8 @@ export function summarizeUndoRows(
   keptMovedOn: string[]
   /** Per-reason counts of the keptMovedOn rows other than `guard_moved` (#213). */
   keptReasons: Partial<Record<SpecificKeptReason, number>>
+  /** The same rows as keptMovedOn with their guard id and reason (#251). */
+  keptRows: { movementId: string; guardId: string | null; reason: UndoKeptGuard['reason'] }[]
   unassigned: { movementId: string; closedStoreId: string | null; guardId: string | null }[]
 } {
   const episodeOf = new Map<string, string | null>()
@@ -90,6 +99,7 @@ export function summarizeUndoRows(
   const licenceBlocked = { movementIds: [] as string[], episodeIds: [] as (string | null)[] }
   const keptMovedOn: string[] = []
   const keptReasons: Partial<Record<SpecificKeptReason, number>> = {}
+  const keptRows: { movementId: string; guardId: string | null; reason: UndoKeptGuard['reason'] }[] = []
   const unassigned: { movementId: string; closedStoreId: string | null; guardId: string | null }[] = []
   let undone = 0
   for (const r of rows) {
@@ -106,10 +116,11 @@ export function summarizeUndoRows(
     } else if (r.o_skip_reason === 'guard_moved' || r.o_skip_reason === 'prior_store_missing' || r.o_skip_reason === 'episode_unproven' || r.o_skip_reason === 'provenance_unverified' || r.o_skip_reason === 'linked_request') {
       // The guard moved on (or the record was edited, or a newer movement follows), or the database could not PROVE the undo (#2900 PR 3: the prior store, the exit's episode, a held report, a completed back-to-duty request that links to the order): nothing was written for the row.
       keptMovedOn.push(r.o_movement_id)
+      keptRows.push({ movementId: r.o_movement_id, guardId: r.o_guard_id ?? null, reason: r.o_skip_reason })
       if (r.o_skip_reason !== 'guard_moved') keptReasons[r.o_skip_reason] = (keptReasons[r.o_skip_reason] ?? 0) + 1
     }
   }
-  return { undone, keptClosed, licenceBlocked, keptMovedOn, keptReasons, unassigned }
+  return { undone, keptClosed, licenceBlocked, keptMovedOn, keptReasons, keptRows, unassigned }
 }
 
 /** Toast text after an undo that skipped guards who have moved on (#1752). With some rows undone it leads with that count. `reasons` (#213)
@@ -129,6 +140,13 @@ export function undoMovedOnMessage(undone: number, kept: number, reasons?: Parti
   }
   const skipped = parts.join('. ')
   return undone > 0 ? `${undone} undone. ${skipped}` : skipped
+}
+
+/** One line per skipped guard naming the guard and what to do (the reason's own advice), then "and N more" when `total` skipped rows exceed the listed ones (#251). */
+export function undoMovedOnGuardLines(guards: readonly UndoKeptGuard[], total: number): string[] {
+  const lines = guards.map((g) => `${g.name ?? 'A guard'}: ${describeSkipReason(g.reason)}`)
+  if (total > guards.length) lines.push(`and ${total - guards.length} more`)
+  return lines
 }
 
 /** Toast text after an undo that left some guards on the closed store. */

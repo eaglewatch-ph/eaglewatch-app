@@ -165,7 +165,7 @@ async function doFile(userId: string, fd: FormData): Promise<Outcome> {
     const limit = await gate('field_report_submit', `user:${userId}`, { userId })
     if (!limit.allowed) {
       const limited = rateLimitError(limit, 'field_report_submit')
-      return { state: { error: limited.message, retryAfter: limited.retryAfter } } // retryAfter: the replay keeps a rate-limited report queued
+      return { state: { error: limited.message, code: limited.error, retryAfter: limited.retryAfter } } // code + retryAfter: the replay keeps a rate-limited report queued and holds the rest of its backlog
     }
   }
 
@@ -261,7 +261,7 @@ async function doUpdate(userId: string, fd: FormData): Promise<Outcome> {
     const limit = await gate('field_report_submit', `user:${userId}`, { userId })
     if (!limit.allowed) {
       const limited = rateLimitError(limit, 'field_report_submit')
-      return { state: { error: limited.message, retryAfter: limited.retryAfter } } // retryAfter: the replay keeps a rate-limited report queued
+      return { state: { error: limited.message, code: limited.error, retryAfter: limited.retryAfter } } // code + retryAfter: the replay keeps a rate-limited report queued and holds the rest of its backlog
     }
   }
 

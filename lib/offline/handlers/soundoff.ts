@@ -14,7 +14,7 @@
 
 import type { QueueItem } from '../queue'
 import type { ReplayResult, QueueHandler, ReplayContext } from '../queue-handlers'
-import { isNextRedirect, isNetworkError, serverRetryMs, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
+import { isNextRedirect, isNetworkError, serverRetryMs, rateLimitedFlag, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { injectPhotoUrls } from './inject-photos'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
@@ -26,6 +26,7 @@ interface SoundoffResult {
   // instead of failing for good. A rate-limit result's readable text is `message` for guard-soundoff (its `error` is only a
   // code) and `error` itself for sa-soundoff (which has no `message`); failureText below covers both.
   retryAfter?: number
+  code?: string // sa-soundoff's rate-limit refusal: 'rate_limit_exceeded' (its `error` is the readable text)
   message?: string
   duplicate?: unknown
   open_session?: unknown
@@ -71,7 +72,7 @@ function failureResult(res: SoundoffResult | null | undefined): ReplayResult {
   const error = failureText(res)
   if (res?.retryAfter == null) return { ok: false, transient: false, error }
   const retryAfterMs = serverRetryMs(res.retryAfter)
-  return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }) }
+  return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }), ...rateLimitedFlag(res, retryAfterMs) }
 }
 
 const INTERRUPTED: ReplayResult = { ok: false, transient: true, error: 'Sending was interrupted.' }

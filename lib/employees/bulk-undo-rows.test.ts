@@ -93,6 +93,19 @@ describe('runBulkUndoRows', () => {
     expect(inFn).toHaveBeenCalledWith('id', ['g-m1', 'g-m2'])
   })
 
+  // Failure caught: without the server-side slice every skipped guard of a large batch was looked up and listed in the toast.
+  it('more than five skipped guards: only the first five are named and looked up, keptMovedOn keeps the full count', async () => {
+    const ids = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7']
+    const T = { movementIds: ids, episodeIds: ids.map(() => null) as (string | null)[] }
+    const rpc = vi.fn(async () => ({ data: ids.map((id) => row(id, { o_undone: false, o_skip_reason: 'guard_moved' })), error: null }))
+    const inFn = vi.fn(async () => ({ data: [], error: null }))
+    const c = { rpc, from: vi.fn(() => ({ select: vi.fn(() => ({ in: inFn })) })) }
+    const r = await runBulkUndoRows({ supabase: c, token: T, unassignIfStoreClosed: false, logSource: 't' })
+    expect(inFn).toHaveBeenCalledWith('id', ['g-m1', 'g-m2', 'g-m3', 'g-m4', 'g-m5'])
+    expect(r).toMatchObject({ ok: true, keptMovedOn: 7 })
+    expect(r.ok && r.keptGuards).toHaveLength(5)
+  })
+
   it('a failed name lookup still returns the skipped guards (name null), never an error', async () => {
     const c = { rpc: vi.fn(async () => ({ data: [row('m1', { o_undone: false, o_skip_reason: 'guard_moved' })], error: null })) }
     const r = await runBulkUndoRows({ supabase: c, token: TOKEN, unassignIfStoreClosed: false, logSource: 't' })

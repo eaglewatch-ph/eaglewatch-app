@@ -100,8 +100,7 @@ export async function runBulkUndoRows({ supabase, token, unassignIfStoreClosed, 
 /** Pairs each skipped row's guard with its display name (#251). Only the few rows the toast lists are looked up (one `.in` of at most UNDO_KEPT_GUARDS_CAP ids);
  *  a failed lookup leaves the names null: the skip itself is still reported and the undo never fails over a name. */
 async function nameKeptGuards(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
+  supabase: Args['supabase'],
   rows: { guardId: string | null; reason: UndoKeptGuard['reason'] }[],
   logSource: string,
 ): Promise<UndoKeptGuard[]> {

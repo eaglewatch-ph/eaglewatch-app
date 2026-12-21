@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(540);
+select plan(560);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -1847,6 +1847,7 @@ update public.employees set linked_user_ids = array[pg_temp.tu(53)] where id = p
 create function pg_temp.row3554(p_n int, p_g int, p_type text, p_at timestamptz, p_by int default null) returns void language sql as $$
   insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered)
   values (pg_temp.ts(p_n), pg_temp.tg(p_g), pg_temp.tu(coalesce(p_by, p_g)), pg_temp.td(1), 'DS', p_type, p_at, case when p_type = 'end' then 4 end) $$;
+create function pg_temp.live_so(p_n int) returns boolean language sql as $$ select deleted_at is null from public.guard_soundoffs where id = pg_temp.so(p_n) $$;
 create function pg_temp.live(p_n int) returns boolean language sql as $$ select deleted_at is null from public.guard_soundoffs where id = pg_temp.ts(p_n) $$;
 
 -- ---- #170 duplicate tools: soundoff_delete_duplicate_copy ---------------------------------------------------------------------
@@ -2140,6 +2141,85 @@ reset role;
 select set_config('request.jwt.claims', '', true);
 select set_config('request.headers', '', true);
 select ok(not pg_temp.live(7013) and not pg_temp.live(7113) and pg_temp.live(7213), 'allow (R2-B1): the first stint is in Trash, the new Start is live');
+
+-- ====================================================================================================================================
+-- #187 (20270305100100): restoring a trashed Start / End re-anchors the End at the first later live Start / End instant, so it meets trash's pending-report rule. Guards 555-557, post d(30), the independent
+-- super admin u(8) restores; staff u(1) trashes. Dates are fixed (S and L fall on different PHT dates: L's report carries L's own work date).
+-- ====================================================================================================================================
+insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(500 + k), 'guard', 'LW restore Guard ' || k, 'RSTR-' || k from generate_series(55, 57) k;
+-- guards 555 / 556: Start S 10 Jun 08:00, End X 10 Jun 16:00 (closes S), End L 11 Jun 16:00 (pending, anchored on its own date because X closes S)
+select pg_temp.oe2(k, 0, 'start', '2026-06-10 08:00+08') from generate_series(55, 56) k;
+select pg_temp.oe2(k, 1, 'end', '2026-06-10 16:00+08') from generate_series(55, 56) k;
+select pg_temp.oe2(k, 2, 'end', '2026-06-11 16:00+08', true) from generate_series(55, 56) k;
+-- guard 557: Start S 10 Jun 08:00 (in Trash), live Start S2 10 Jun 12:00, End L 11 Jun 16:00 (pending): the first live instant after S is a Start
+select pg_temp.oe2(57, 0, 'start', '2026-06-10 08:00+08');
+select pg_temp.oe2(57, 1, 'start', '2026-06-10 12:00+08');
+select pg_temp.oe2(57, 2, 'end', '2026-06-11 16:00+08', true);
+update public.guard_soundoffs set deleted_at = now(), deleted_by = pg_temp.u(1) where id = pg_temp.so(8170);
+-- the #187 sequence: (1) trash S (X has no pending report), (2) trash X (an orphan now: allowed), (3) restore S
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8150), 'admin', '[]'::jsonb, '{}'), 'ok', 'fixture (#187): staff trash the Start S (the End X after it has no pending report)');
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8151), 'admin', '[]'::jsonb, '{}'), 'ok', 'fixture (#187): staff trash the End X, now an orphan (the #180 rule lets it go despite L''s pending report)');
+-- FAILS IF a super admin's Restore brings S back under L while L's report is still pending: L would hang on S's date but its pending report keeps L's own work date and prescribed hours
+select is((public.restore_guard_soundoff_locked(pg_temp.u(8), pg_temp.so(8150), null, null))->>'status', 'end_report_pending', 'deny (#187): restoring the Start whose first later live instant is an End with a PENDING report is refused');
+select ok(not pg_temp.live_so(8150) and not pg_temp.live_so(8151), 'deny (#187): S and X stay in Trash after the refusal');
+-- FAILS IF Restore refuses an orphan End that cannot move L (no live Start before X): L keeps its own work date with or without X, so the trashed End could never come back while L's report is pending (R1-B3)
+select is((public.restore_guard_soundoff_locked(pg_temp.u(8), pg_temp.so(8151), null, null))->>'status', 'ok', 'allow (#187): restoring the orphan End X (S still in Trash) is not blocked by the pending report on L');
+select ok(pg_temp.live_so(8151), 'allow (#187): X is live again');
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8160), 'admin', '[]'::jsonb, '{}'), 'ok', 'fixture (#187): the same sequence on guard 556, step 1');
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8161), 'admin', '[]'::jsonb, '{}'), 'ok', 'fixture (#187): the same sequence on guard 556, step 2');
+update public.duty_extensions set review_status = 'approved' where soundoff_id = pg_temp.so(8162);
+-- FAILS IF the refusal is over-wide and a DECIDED report (history) keeps blocking Restore forever
+select is((public.restore_guard_soundoff_locked(pg_temp.u(8), pg_temp.so(8160), null, null))->>'status', 'ok', 'allow (#187): the same Restore goes through once the report on L is decided');
+select ok(pg_temp.live_so(8160), 'allow (#187): S is live again');
+-- FAILS IF the check looks past the first later instant: S2 (a Start) is the first live instant after S, so L's pending report is not re-anchored by S
+select is((public.restore_guard_soundoff_locked(pg_temp.u(8), pg_temp.so(8170), null, null))->>'status', 'ok', 'allow (#187): restoring a Start whose first later live instant is another Start is not blocked by a pending report on a later End');
+select ok(pg_temp.live_so(8170), 'allow (#187): that Start is live again');
+
+-- ====================================================================================================================================
+-- #204 (20270305100000): the confirmation history of a guard-day survives a rebuild of its cell. rederive_dtr_cell (a sound-off trash, restore, retime or hours edit) DELETEs the soundoff-derived cell and replays it,
+-- which INSERTs a NEW row; the audit rows used to go with the old one (ON DELETE CASCADE). Guards 800-804 (each a day-off on 2026-07-20, built by the sound-off trigger, then confirmed / unconfirmed with a plain UPDATE).
+-- ====================================================================================================================================
+insert into public.employees (id, employee_type, full_name, guard_code, store_id)
+  select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n, '27700000-0000-4000-8000-0000000a0002' from generate_series(800, 804) n;
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at)
+  select pg_temp.so(7800 + n), pg_temp.g(n), pg_temp.u(3), pg_temp.d(2), null, 'day_off', '2026-07-20 09:00+08' from generate_series(800, 804) n;
+-- guard 800: confirmed, then unconfirmed (two audit rows); guard 801: still CONFIRMED; guard 802: confirmed, then its cell is deleted for good; guard 803: confirmed (employee delete arm); 304 untouched control
+update public.dtr_entries set confirmed_by = pg_temp.u(1), confirmed_at = now() where guard_id in (pg_temp.g(800), pg_temp.g(801), pg_temp.g(802), pg_temp.g(803)) and work_date = '2026-07-20';
+update public.dtr_entries set confirmed_by = null, confirmed_at = null where guard_id = pg_temp.g(800) and work_date = '2026-07-20';
+select set_config('t.cell800', (select id::text from public.dtr_entries where guard_id = pg_temp.g(800) and work_date = '2026-07-20'), true);
+select set_config('t.cell801', (select id::text from public.dtr_entries where guard_id = pg_temp.g(801) and work_date = '2026-07-20'), true);
+select ok((select count(*) = 5 from public.dtr_entries where guard_id in (select pg_temp.g(n) from generate_series(800, 804) n) and work_date = '2026-07-20' and source = 'soundoff')
+          and (select count(*) = 2 from public.dtr_confirmation_audit where dtr_entry_id = current_setting('t.cell800')::uuid)
+          and (select count(*) = 1 from public.dtr_confirmation_audit where dtr_entry_id = current_setting('t.cell801')::uuid and action = 'confirmed'),
+  'fixture (#204): five sound-off cells; guard 800 holds confirmed + unconfirmed history, guard 801 one confirmed row');
+select public.rederive_dtr_cell(pg_temp.g(800), '2026-07-20'), public.rederive_dtr_cell(pg_temp.g(801), '2026-07-20');
+-- FAILS IF the rebuild did not really replace the cell (a vacuous test): the new row must carry a new id
+select ok((select id <> current_setting('t.cell800')::uuid from public.dtr_entries where guard_id = pg_temp.g(800) and work_date = '2026-07-20')
+          and (select id <> current_setting('t.cell801')::uuid from public.dtr_entries where guard_id = pg_temp.g(801) and work_date = '2026-07-20'),
+  'fixture (#204): the rebuild gave both cells a new id');
+-- FAILS IF a sound-off trash / restore / edit that rebuilds a cell wipes who confirmed and unconfirmed that guard-day (the audit rows used to be deleted with the old cell)
+select ok((select count(*) = 2 and count(*) filter (where a.action = 'confirmed') = 1 and count(*) filter (where a.action = 'unconfirmed') = 1
+             from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.g(800) and d.work_date = '2026-07-20'),
+  'rebuild keeps history (#204): a confirmed-then-unconfirmed guard-day still has both audit rows after the cell was rebuilt, and they point at the NEW cell');
+-- FAILS IF rebuilding a CONFIRMED cell leaves the surviving history ending on 'confirmed' while the new cell is unconfirmed
+select ok((select confirmed_at is null and confirmed_by is null from public.dtr_entries where guard_id = pg_temp.g(801) and work_date = '2026-07-20')
+          and (select count(*) filter (where a.action = 'confirmed') = 1 and count(*) filter (where a.action = 'unconfirmed') = 1
+                 from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.g(801) and d.work_date = '2026-07-20')
+          and (select a.detachment_id = d.detachment_id and a.recorded_detachment_id = d.detachment_id
+                 from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.g(801) and a.action = 'unconfirmed'),
+  'rebuild of a confirmed cell (#204): the new cell is unconfirmed and the history gained an unconfirmed row at the removed cell''s site, linked to the new cell');
+-- FAILS IF a cell deleted for good drops its history (rows must survive with no cell, still naming the guard and the day)
+delete from public.dtr_entries where guard_id = pg_temp.g(802) and work_date = '2026-07-20';
+select ok((select count(*) = 2 and count(*) filter (where action = 'confirmed') = 1 and count(*) filter (where action = 'unconfirmed') = 1 and bool_and(dtr_entry_id is null)
+             from public.dtr_confirmation_audit where guard_id = pg_temp.g(802) and work_date = '2026-07-20'),
+  'deleted cell keeps history (#204): the confirmed row and the closing unconfirmed row survive with dtr_entry_id NULL and the guard set');
+-- FAILS IF deleting an employee is blocked by the cell-delete trigger writing an audit row for a guard that is going away (the old CASCADE removed the history silently)
+select lives_ok($q$ delete from public.employees where id = pg_temp.g(803) $q$, 'employee delete (#204): an employee with a confirmed cell can still be deleted');
+select ok(not exists (select 1 from public.dtr_confirmation_audit where guard_id = pg_temp.g(803)) and not exists (select 1 from public.dtr_entries where guard_id = pg_temp.g(803)),
+  'employee delete (#204): the guard''s cells and their history are gone with the employee');
+-- the control: an unconfirmed, never-confirmed cell that is rebuilt writes no history at all
+select public.rederive_dtr_cell(pg_temp.g(804), '2026-07-20');
+select ok(not exists (select 1 from public.dtr_confirmation_audit where guard_id = pg_temp.g(804)), 'control (#204): rebuilding a never-confirmed cell writes no audit row');
 
 select * from finish();
 rollback;

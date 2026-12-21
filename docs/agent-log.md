@@ -186,3 +186,4 @@ full record.
 - 2026-12-21 · #306 · Licence renewals: no delete while a renewal awaits review, one renewal at a time, undo only acts on its own version · risk high · rounds 4 · arbiter 4 (opus 3) · blocked · Codex 7d: 749 runs (267 high)
 - 2026-12-21 · #318 · Offline queue: a rate-limit refusal holds that form's backlog; sign-out keeps refreshes in order; recent picker chips work offline · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 750 runs (268 high)
 - 2026-12-21 · #323 · 7th-day notices: a failing email no longer blocks newer ones; a waiting day moved to another site tells the new site's SAs · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 763 runs (272 high)
+- 2026-12-21 · #308 · 7th-Day Duty notices: delivery no longer refused on Production (control-row updates carry WHERE id) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 764 runs (273 high)

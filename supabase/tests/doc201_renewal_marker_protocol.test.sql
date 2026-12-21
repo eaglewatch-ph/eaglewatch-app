@@ -28,7 +28,9 @@ insert into public.detachments (id, name, area, city, client_id, start_date)
 values ('d0c24b00-0000-4000-8000-000000000001', 'pgTAP MP D1', 'NCR', 'Pgtap City', 'd0c24b00-0000-4000-8000-0000000000d1', '2025-01-01');
 insert into public.document_types (id, key, label, requires_expiry) values (pg_temp.ta(), 'pgtap_mp_a', 'pgTAP MP A', true);
 insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name)
-select pg_temp.eid(n), 'guard', 'on_duty', 'd0c24b00-0000-4000-8000-000000000001', 'pgtap', 'mp-' || n from generate_series(1, 52) n;
+select pg_temp.eid(n), 'guard', 'on_duty', 'd0c24b00-0000-4000-8000-000000000001', 'pgtap', 'mp-' || n from generate_series(1, 50) n;
+insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name)
+select pg_temp.eid(n), 'guard', 'on_duty', 'd0c24b00-0000-4000-8000-000000000001', 'pgtap', 'mp-' || n from generate_series(96, 97) n;
 insert into public.doc201_import_batches (id, status, commit_plan, commit_started_at)
 values ('d0c24b00-0000-4000-c000-000000000001', 'preview', '{}'::jsonb, '2026-10-30 10:00:00+00');
 
@@ -117,14 +119,14 @@ select pg_temp.sub(13, 13); select pg_temp.rec(13, 13, '2031-01-01'); select pg_
 select is(pg_temp.close(13, '2031-01-01') ->> 'status', 'ok', 'C4. control: the same close with the right expiry and the marker held succeeds');
 select ok(pg_temp.ledger(13) > 0 and pg_temp.status(13) = 'confirmed_by_import' and pg_temp.marker(13) = 'null', 'C4b. ... it claims, clears the marker (record kept) and carries');
 -- the optional revision fence (fifth argument): a pending row at another revision (rejected and reopened after the approver's check) is not closed
-select pg_temp.sub(90, 51); select pg_temp.rec(51, 90, '2031-01-01'); select pg_temp.setp(90);
+select pg_temp.sub(90, 96); select pg_temp.rec(96, 90, '2031-01-01'); select pg_temp.setp(90);
 select is(public.doc201_close_submission_already_current(pg_temp.sid(90), pg_temp.uid(1), '2031-01-01', '2031-01-01',
             (select rev - 1 from public.doc201_renewal_submissions where id = pg_temp.sid(90))) ->> 'status', 'rev_changed', 'C7. the revision the caller loaded is not the row''s: rev_changed');
-select is(pg_temp.status(90) || '/' || pg_temp.marker(51) || '/' || pg_temp.ledger(51)::text, 'pending/' || pg_temp.sid(90)::text || '/0', 'C7b. ... still pending, marker kept, nothing carried');
+select is(pg_temp.status(90) || '/' || pg_temp.marker(96) || '/' || pg_temp.ledger(96)::text, 'pending/' || pg_temp.sid(90)::text || '/0', 'C7b. ... still pending, marker kept, nothing carried');
 select is(public.doc201_close_submission_already_current(pg_temp.sid(90), pg_temp.uid(1), '2031-01-01', '2031-01-01',
             (select rev from public.doc201_renewal_submissions where id = pg_temp.sid(90))) ->> 'status', 'ok', 'C7c. control: the row''s own revision closes it');
 select is(pg_temp.status(90), 'confirmed_by_import', 'C7d. ... confirmed');
-select pg_temp.sub(91, 52);
+select pg_temp.sub(91, 97);
 select is((select rev from public.v_doc201_renewal_submissions where id = pg_temp.sid(91)), (select rev from public.doc201_renewal_submissions where id = pg_temp.sid(91)), 'C8. the Renewals view carries rev (read with the shown fields)');
 select pg_temp.sub(14, 14); select pg_temp.rec(14, 14);
 select is(pg_temp.close(14, null) ->> 'status', 'ok', 'C5. a bare stub with the marker closes');

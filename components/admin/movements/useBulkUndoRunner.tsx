@@ -15,7 +15,7 @@ import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { noteServerReached } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
-import { BULK_UNDO_BUSY_MESSAGE, BULK_UNDO_FAILED_MESSAGE, undoKeptClosedMessage, undoMovedOnMessage, undoWithoutStoreResult, type BulkUndoOutcome } from '@/lib/employees/bulk-movements'
+import { BULK_UNDO_BUSY_MESSAGE, BULK_UNDO_FAILED_MESSAGE, undoKeptClosedMessage, undoMovedOnGuardLines, undoMovedOnMessage, undoWithoutStoreResult, type BulkUndoOutcome } from '@/lib/employees/bulk-movements'
 
 type Props = {
   /** Breadcrumb key, e.g. 'anomalies-closed-store:undo'. */
@@ -96,7 +96,12 @@ export function useBulkUndoRunner({ breadcrumbKey, undo, undoWithoutStore, succe
   /** #1752: guards who moved on since the movement, or whose record was edited, are never undone in bulk: say so (no action: one at a time). */
   function offerMovedOn(u: BulkUndoOutcome): boolean {
     if (!u.keptMovedOn || u.keptMovedOn === 0) return false
-    toast.warning(undoMovedOnMessage(u.undone ?? 0, u.keptMovedOn, u.keptReasons), { duration: 20000 })
+    // #251: when the server named the skipped guards, list each with its own advice under the summary.
+    const lines = u.keptGuards?.length ? undoMovedOnGuardLines(u.keptGuards, u.keptMovedOn) : []
+    toast.warning(undoMovedOnMessage(u.undone ?? 0, u.keptMovedOn, u.keptReasons), {
+      duration: 20000,
+      ...(lines.length > 0 ? { description: <ul className="space-y-0.5">{lines.map((l, i) => <li key={i}>{l}</li>)}</ul> } : {}),
+    })
     return true
   }
 

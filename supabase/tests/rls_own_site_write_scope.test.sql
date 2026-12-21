@@ -7,7 +7,7 @@
 --   guard_soundoffs     filed_on_behalf, UPDATE / DELETE = admin tier OR (submitter AND NOT filed_on_behalf); the marker is DERIVED by a BEFORE
 --                       INSERT OR UPDATE OF guard_id, submitted_by trigger for session callers below the admin tier (R1-B1 / R1-F1)
 --   viewer_coverage_windows()
---   record_deviation_action `approved`   admin tier with reports-sa view + edit ONLY (owner 2026-12-21, migration 20270305100000): an SA / supervisor approving (their own
+--   record_deviation_action `approved`   admin tier with reports-sa view + edit ONLY (owner 2026-12-21, migration 20270305100200): an SA / supervisor approving (their own
 --                       justification included) is the live gap this closes; `reason` / `for_discipline` keep their own-site scope for SA and supervisor.
 --
 -- Users: 1 DC of A (supervisor) · 2 SA of A (sa+supervisor) · 3 sa-only of A · 4 head SA of client C1 (no assignment) · 5 coverer of B (supervisor)

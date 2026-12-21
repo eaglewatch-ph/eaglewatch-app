@@ -12,7 +12,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(179);
+select plan(182);
 
 -- ---- fixtures (privileged connection) -------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -661,6 +661,25 @@ set local role authenticated;
 select throws_ok($$select public.licence_dayoff_record_proof(null, null, null, false)$$, '42501', null, 'ACL deny: authenticated cannot call K3');
 reset role;
 select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role']) r(r) where has_column_privilege(r.r, 'public.guard_request_postings', 'status_change_id', 'SELECT,UPDATE,INSERT')), 0, 'ACL: no session role can read or write the pin column');
+
+-- #303: has_provenance of a BORROWED guard must follow the store the loan will really return to (guard_movement_reports.prior_detachment_id; gm_return_borrowed asks the reversal proof for that store), not only
+-- "the ledger row has some prior store". Catches: an expired-licence guard whose loan returns to a store the ledger never recorded (the drifted case a transfer undo creates, #275) stayed off the Anomalies card
+-- although the return is refused licence_unprovable. Both guards: on_duty at D2, loaned to D3 (live ledger row prior on_duty@D2, applied borrowed@D3), licence then expired.
+insert into public.detachments (id, name, area, city, client_id, start_date) values
+  ('d5d5d5d5-0000-4000-8000-000000000003', 'pgTAP LPF D3', 'NCR', 'Pgtap City', 'c5c5c5c5-0000-4000-8000-000000000001', '2025-01-01');
+select pg_temp.mk(400, 'guard', 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000002', pg_temp.d(100));   -- normal loan: returns to D2, the ledger's prior store
+select pg_temp.mk(401, 'guard', 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000002', pg_temp.d(100));   -- drifted loan: return store D1, ledger prior store D2
+insert into public.guard_movement_reports (id, guard_id, detachment_id, movement_type, effective_date, review_status, submitted_by, applied_to_status, prior_status, prior_detachment_id, borrowed_to_detachment_id) values
+  (pg_temp.m(400), pg_temp.g(400), 'd5d5d5d5-0000-4000-8000-000000000003', 'on_duty_borrowed', pg_temp.d(-1), 'borrowed', 'a5a5a5a5-0000-4000-8000-0000000000a1', true, 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000002', 'd5d5d5d5-0000-4000-8000-000000000003'),
+  (pg_temp.m(401), pg_temp.g(401), 'd5d5d5d5-0000-4000-8000-000000000003', 'on_duty_borrowed', pg_temp.d(-1), 'borrowed', 'a5a5a5a5-0000-4000-8000-0000000000a1', true, 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000001', 'd5d5d5d5-0000-4000-8000-000000000003');
+select public.licence_note_applied_op_core(pg_temp.m(400), null, pg_temp.g(400));
+update public.employees set status = 'borrowed', detachment_id = 'd5d5d5d5-0000-4000-8000-000000000003' where id = pg_temp.g(400);
+select public.licence_note_applied_op_core(pg_temp.m(401), null, pg_temp.g(401));
+update public.employees set status = 'borrowed', detachment_id = 'd5d5d5d5-0000-4000-8000-000000000003' where id = pg_temp.g(401);
+update public.employees set license_expiry_date = pg_temp.d(-5) where id in (pg_temp.g(400), pg_temp.g(401));
+select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(400)), true, 'report (#303): a borrowed guard whose loan returns to the ledger''s prior store has provenance');
+select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(401)), false, 'report (#303): a borrowed guard whose loan returns to another store than the ledger''s prior store has no provenance');
+select is((select count(*)::int from public.licence_posting_report(null) where employee_id in (pg_temp.g(400), pg_temp.g(401)) and posted), 2, 'report (#303): both are still listed as posted blocked guards');
 
 select * from finish();
 rollback;

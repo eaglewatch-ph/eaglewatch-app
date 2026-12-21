@@ -5,11 +5,16 @@ import { canEditSection } from '@/lib/admin-rbac/access'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
+import { Button } from '@/components/ui/button'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { ExperienceReadError } from '@/lib/experience/read-error'
+import { FetchAllRowsError } from '@/lib/dashboard/fetch-all-rows'
 import { loadBackfillWorklist, type BackfillKind } from './data'
 import { BackfillWorklistClient } from './BackfillWorklistClient'
 
-export const metadata = { title: 'Experience — Backfill' }
+export const metadata = { title: 'Experience — Missing dates' }
 
 
 export const dynamic = 'force-dynamic'
@@ -27,20 +32,34 @@ export default async function BackfillWorklistPage({
   const params = await searchParams
   const initialKind: BackfillKind = params.kind === 'undated_exit' ? 'undated_exit' : 'prior_stint'
   const admin = createAdminClient()
-  const worklist = await loadBackfillWorklist(admin)
+  const worklist = await loadBackfillWorklist(admin).catch((e: unknown) => {
+    // Only a read error (this list's own paged reads) becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    if (e instanceof ExperienceReadError || e instanceof FetchAllRowsError) return null
+    throw e
+  })
+  const backLink = (
+    <Button asChild variant="outline" className={TAP_MD}>
+      {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
+      <Link href="/dashboard/admin/human-resources/experience">Back to Experience</Link>
+    </Button>
+  )
+
+  if (!worklist) {
+    return (
+      <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
+        <PageHeading title="Missing dates" secondary={backLink} />
+        <LoadFailedAlert what="the missing-dates list" />
+      </div>
+    )
+  }
 
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
-      <header className="space-y-1">
-        <Link href="/dashboard/admin/human-resources/experience" className={cn('text-sm text-gray-500 hover:text-gray-700 inline-flex items-center', TAP_MD)}>
-          ← Experience
-        </Link>
-        <h1 className="text-2xl font-bold">Missing-date backfill</h1>
-        <p className="text-sm text-gray-500">
-          Employment records with dates missing from the 201 import — recovering them makes tenure and
-          exit-timing figures true. Pick a list below.
-        </p>
-      </header>
+      <PageHeading
+        title="Missing dates"
+        caption="Employment records with dates missing from the 201 import. Recovering them makes tenure and exit-timing figures true. Pick a list below."
+        secondary={backLink}
+      />
 
       <BackfillWorklistClient
         today={worklist.today}

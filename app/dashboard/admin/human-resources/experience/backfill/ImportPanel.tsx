@@ -5,8 +5,12 @@
 // Only 'ready' rows are sent to the write action, which re-validates
 // everything server-side anyway. Client chunks >500-row files sequentially.
 import { useRef, useState, useTransition } from 'react'
-import { Upload } from 'lucide-react'
+import { CircleCheck, OctagonAlert, TriangleAlert, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Panel } from '@/components/ui/panel'
+import { StatusChip, type StatusTone } from '@/components/ui/status-chip'
+import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -22,6 +26,10 @@ import { isSignedOutRejection } from '@/lib/auth/signed-out'
 const BATCH = 500
 const VERDICT_LABEL: Record<ImportPreviewRow['verdict'], string> = {
   ready: 'Ready', not_found: 'No matching code', already_dated: 'Already dated', rejected: 'Rejected',
+}
+
+const VERDICT_TONE: Record<ImportPreviewRow['verdict'], StatusTone> = {
+  ready: 'success', not_found: 'neutral', already_dated: 'neutral', rejected: 'danger',
 }
 
 export function ImportPanel() {
@@ -118,102 +126,114 @@ export function ImportPanel() {
   const partial = !!(results && error)
 
   return (
-    <div className="rounded-xl border bg-white p-4 space-y-3">
-      <div>
-        <h2 className="text-sm font-semibold text-gray-800">Import dates</h2>
-        <p className="text-xs text-gray-500">
+    <Panel title="Import dates">
+      <div className="space-y-3">
+        <p className="text-xs text-muted-foreground">
           One line per employment: <code className="font-mono">prior_code,start_date,end_date,exit_reason,note</code>{' '}
           — dates YYYY-MM-DD; exit_reason optional (resigned, dismissed, awol_permanent, deceased).
-          Nothing is written until you confirm the preview.
+          Nothing is saved until you confirm the preview.
         </p>
-      </div>
-      <label className="block">
-        <span className="text-xs font-medium text-gray-700">Paste CSV rows</span>
-        <textarea
-          value={text}
-          onChange={e => setText(e.target.value)}
-          rows={4}
-          placeholder={'10304,2018-06-27,2023-12-28,dismissed,'}
-          className={cn('mt-1 w-full rounded-lg border border-gray-300 p-2 font-mono text-xs', TAP_MD)}
-        />
-      </label>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={pending || !text.trim()} onClick={() => runPreview(text)} className={TAP_MD}>
-          Preview
-        </Button>
-        {/* tap-ok: visually-hidden (className=hidden) file input, never tapped directly — the visible "Upload CSV" button below triggers it via ref */}
-        <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
-          onChange={async e => {
-            const f = e.target.files?.[0]
-            if (!f) return
-            const content = await f.text()
-            setText(content)
-            runPreview(content)
-            e.target.value = ''
-          }} />
-        <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => fileRef.current?.click()} className={TAP_MD}>
-          <Upload className="mr-1.5 size-3.5" aria-hidden /> Upload CSV
-        </Button>
-      </div>
-
-      {parseErrors.length > 0 && (
-        <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
-          <p className="font-medium">{parseErrors.length} line{parseErrors.length === 1 ? '' : 's'} could not be read:</p>
-          <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto">
-            {parseErrors.map(e => <li key={e.line}>Line {e.line}: {e.message}</li>)}
-          </ul>
-        </div>
-      )}
-      {error && <p className="text-xs font-medium text-red-600">{error}</p>}
-
-      {preview && (
-        <div className="space-y-2">
-          <p className="text-xs text-gray-600">
-            {counts?.ready ?? 0} ready · {counts?.not_found ?? 0} no matching code ·{' '}
-            {counts?.already_dated ?? 0} already dated · {counts?.rejected ?? 0} rejected
-          </p>
-          <div className="max-h-64 overflow-y-auto rounded-lg border">
-            <table className="w-full text-xs">
-              <thead className="sticky top-0 bg-gray-50 text-left text-gray-500">
-                <tr><th className="p-1.5">Code</th><th className="p-1.5">Guard</th><th className="p-1.5">Dates</th><th className="p-1.5">Verdict</th></tr>
-              </thead>
-              <tbody>
-                {preview.map(p => (
-                  <tr key={p.line} className="border-t">
-                    <td className="p-1.5 font-mono">{p.code}</td>
-                    <td className="p-1.5">{p.employeeName ?? '—'}</td>
-                    <td className="p-1.5 tabular-nums">{p.start} – {p.end}</td>
-                    <td className={`p-1.5 ${p.verdict === 'ready' ? 'text-green-700' : p.verdict === 'rejected' ? 'text-red-600' : 'text-gray-500'}`}>
-                      {VERDICT_LABEL[p.verdict]}{p.message ? ` — ${p.message}` : ''}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <Button type="button" size="sm" disabled={pending || !(counts?.ready)} onClick={runImport} className={TAP_MD}>
-            {pending ? 'Importing…' : `Import ${counts?.ready ?? 0} ready row${(counts?.ready ?? 0) === 1 ? '' : 's'}`}
+        <label className="block">
+          <span className="text-xs font-medium text-muted-foreground">Paste CSV rows</span>
+          <Textarea
+            value={text}
+            onChange={e => setText(e.target.value)}
+            rows={4}
+            placeholder={'10304,2018-06-27,2023-12-28,dismissed,'}
+            // max-h: a large pasted or uploaded file scrolls inside the box instead of pushing the preview far down the page.
+            className={cn('mt-1 max-h-48 overflow-y-auto font-mono text-xs', TAP_MD)}
+          />
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" disabled={pending || !text.trim()} onClick={() => runPreview(text)} className={TAP_MD}>
+            Preview
+          </Button>
+          {/* tap-ok: visually-hidden (className=hidden) file input, never tapped directly — the visible "Upload CSV" button below triggers it via ref */}
+          <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
+            onChange={async e => {
+              const f = e.target.files?.[0]
+              if (!f) return
+              const content = await f.text()
+              setText(content)
+              runPreview(content)
+              e.target.value = ''
+            }} />
+          <Button type="button" variant="outline" disabled={pending} onClick={() => fileRef.current?.click()} className={TAP_MD}>
+            <Upload className="mr-1.5 size-4" aria-hidden /> Upload CSV
           </Button>
         </div>
-      )}
 
-      {results && (
-        <div className={`rounded-lg border p-2 text-xs ${partial ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-green-300 bg-green-50 text-green-800'}`}>
-          <p className="font-medium">
-            {interrupted
-              ? `Confirmed ${results.filter(r => r.ok).length} of ${attempted ?? results.length} rows before the interruption — re-preview to reconcile the rest.`
-              : partial
-              ? `Imported ${results.filter(r => r.ok).length} of ${attempted ?? results.length} rows before the error above stopped the import — the rest were not attempted. Re-preview to retry the remainder.`
-              : `Imported ${results.filter(r => r.ok).length} of ${results.length} rows.`}
-          </p>
-          {results.some(r => !r.ok) && (
-            <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto text-red-700">
-              {results.filter(r => !r.ok).map(r => <li key={r.code}>{r.code}: {r.error}</li>)}
-            </ul>
-          )}
-          <p className={`mt-1 ${partial ? 'text-amber-700' : 'text-green-700'}`}>Each row can be undone individually from the Dated tab.</p>
-        </div>
-      )}
-    </div>
+        {parseErrors.length > 0 && (
+          <Alert className="bg-warning-bg text-warning-fg">
+            <TriangleAlert aria-hidden="true" />
+            <AlertDescription className="text-warning-fg">
+              <p className="font-medium">{parseErrors.length} line{parseErrors.length === 1 ? '' : 's'} could not be read:</p>
+              <ul className="max-h-32 space-y-0.5 overflow-y-auto">
+                {parseErrors.map(e => <li key={e.line}>Line {e.line}: {e.message}</li>)}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        )}
+        {error && (
+          <Alert variant="destructive">
+            <OctagonAlert aria-hidden="true" />
+            <AlertDescription className="break-words text-danger-fg">{error}</AlertDescription>
+          </Alert>
+        )}
+
+        {preview && (
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">
+              {counts?.ready ?? 0} ready · {counts?.not_found ?? 0} no matching code ·{' '}
+              {counts?.already_dated ?? 0} already dated · {counts?.rejected ?? 0} rejected
+            </p>
+            <div className="max-h-64 overflow-auto rounded-lg border">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-muted text-left text-muted-foreground">
+                  <tr><th className="p-2">Code</th><th className="p-2">Guard</th><th className="p-2">Dates</th><th className="p-2">Result</th></tr>
+                </thead>
+                <tbody>
+                  {preview.map(p => (
+                    <tr key={p.line} className="border-t align-top">
+                      <td className="p-2 font-mono">{p.code}</td>
+                      <td className="p-2">{p.employeeName ?? '—'}</td>
+                      <td className="p-2 tabular-nums">{p.start} – {p.end}</td>
+                      <td className="p-2">
+                        <StatusChip tone={VERDICT_TONE[p.verdict]}>{VERDICT_LABEL[p.verdict]}</StatusChip>
+                        {p.message && <span className="ml-2 break-words">{p.message}</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Button type="button" disabled={pending || !(counts?.ready)} onClick={runImport} className={TAP_MD}>
+              {pending ? 'Importing…' : `Import ${counts?.ready ?? 0} ready row${(counts?.ready ?? 0) === 1 ? '' : 's'}`}
+            </Button>
+          </div>
+        )}
+
+        {results && (
+          <Alert className={partial ? 'bg-warning-bg text-warning-fg' : 'bg-success-bg text-success-fg'}>
+            {partial ? <TriangleAlert aria-hidden="true" /> : <CircleCheck aria-hidden="true" />}
+            <AlertDescription className={partial ? 'text-warning-fg' : 'text-success-fg'}>
+              <p className="font-medium">
+                {interrupted
+                  ? `Confirmed ${results.filter(r => r.ok).length} of ${attempted ?? results.length} rows before the interruption — re-preview to reconcile the rest.`
+                  : partial
+                  ? `Imported ${results.filter(r => r.ok).length} of ${attempted ?? results.length} rows before the error above stopped the import — the rest were not attempted. Re-preview to retry the remainder.`
+                  : `Imported ${results.filter(r => r.ok).length} of ${results.length} rows.`}
+              </p>
+              {results.some(r => !r.ok) && (
+                <ul className="max-h-32 space-y-0.5 overflow-y-auto text-danger-fg">
+                  {results.filter(r => !r.ok).map(r => <li key={r.code}>{r.code}: {r.error}</li>)}
+                </ul>
+              )}
+              <p>Each row can be undone individually from the Dated tab.</p>
+            </AlertDescription>
+          </Alert>
+        )}
+      </div>
+    </Panel>
   )
 }

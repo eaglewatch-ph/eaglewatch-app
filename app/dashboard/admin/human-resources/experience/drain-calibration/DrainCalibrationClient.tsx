@@ -3,6 +3,11 @@
 import { useState, useTransition } from 'react'
 import { useServerDrafts } from '@/lib/ui/use-server-drafts'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Panel } from '@/components/ui/panel'
+import { StatusChip, type StatusTone } from '@/components/ui/status-chip'
+import { PhtDate } from '@/components/datetime/PhtDate'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { validateDrainOverride } from '@/lib/experience/drain-override'
 import type { ResolvedDrainThresholds } from '@/lib/experience/drain'
@@ -13,14 +18,10 @@ import { setDrainOverride, clearDrainOverride } from './actions'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
-const SOURCE_META: Record<ResolvedDrainThresholds['source'], { label: string; badge: string }> = {
-  manual: { label: 'Manual override', badge: 'bg-purple-100 text-purple-800' },
-  auto: { label: 'Auto-calibrated', badge: 'bg-emerald-100 text-emerald-800' },
-  default: { label: 'Built-in default', badge: 'bg-gray-100 text-gray-700' },
-}
-
-function fmtDatePHT(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', year: 'numeric', month: 'short', day: 'numeric' })
+const SOURCE_META: Record<ResolvedDrainThresholds['source'], { label: string; tone: StatusTone }> = {
+  manual: { label: 'Manual override', tone: 'info' },
+  auto: { label: 'Auto-calibrated', tone: 'success' },
+  default: { label: 'Built-in default', tone: 'neutral' },
 }
 
 type Props = {
@@ -58,7 +59,7 @@ export function DrainCalibrationClient({
   const sourceMeta = SOURCE_META[resolved.source]
   const netSeverity = trailing30dNet < resolved.thresholds.danger ? 'danger'
     : trailing30dNet < resolved.thresholds.warn ? 'warn' : 'ok'
-  const netBadge = netSeverity === 'danger' ? 'text-red-700' : netSeverity === 'warn' ? 'text-amber-700' : 'text-emerald-700'
+  const netBadge = netSeverity === 'danger' ? 'text-danger-fg' : netSeverity === 'warn' ? 'text-warning-fg' : 'text-success-fg'
 
   function handleSave() {
     setError(null)
@@ -115,121 +116,112 @@ export function DrainCalibrationClient({
   return (
     <div className="space-y-4">
       {/* Effective thresholds */}
-      <div className="rounded-lg border bg-white p-4">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-gray-800">Effective thresholds</h2>
-          <span className={cn('inline-flex h-6 items-center rounded-full px-2 text-xs font-semibold', sourceMeta.badge)}>
-            {sourceMeta.label}
-          </span>
-        </div>
+      <Panel title="Current alert levels" actions={<StatusChip tone={sourceMeta.tone}>{sourceMeta.label}</StatusChip>}>
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div>
-            <dt className="text-xs text-gray-500">Warn</dt>
-            <dd className="text-lg font-semibold tabular-nums text-amber-700">{resolved.thresholds.warn} yrs/30d</dd>
+            <dt className="text-xs text-muted-foreground">Warning level</dt>
+            <dd className="text-lg font-semibold tabular-nums text-warning-fg">{resolved.thresholds.warn} years</dd>
           </div>
           <div>
-            <dt className="text-xs text-gray-500">Danger</dt>
-            <dd className="text-lg font-semibold tabular-nums text-red-700">{resolved.thresholds.danger} yrs/30d</dd>
+            <dt className="text-xs text-muted-foreground">Serious level</dt>
+            <dd className="text-lg font-semibold tabular-nums text-danger-fg">{resolved.thresholds.danger} years</dd>
           </div>
           <div>
-            <dt className="text-xs text-gray-500">Trailing 30-day net</dt>
-            <dd className={cn('text-lg font-semibold tabular-nums', netBadge)}>{trailing30dNet.toFixed(0)} yrs</dd>
+            <dt className="text-xs text-muted-foreground">Last 30 days, net</dt>
+            <dd className={cn('text-lg font-semibold tabular-nums', netBadge)}>{trailing30dNet.toFixed(0)} years</dd>
           </div>
           <div>
-            <dt className="text-xs text-gray-500">Auto-calibration last ran</dt>
-            <dd className="text-sm text-gray-700">{resolved.calibratedAt ? fmtDatePHT(resolved.calibratedAt) : 'Never'}</dd>
+            <dt className="text-xs text-muted-foreground">Auto-calibration last ran</dt>
+            <dd className="text-sm">{resolved.calibratedAt ? <PhtDate instant={resolved.calibratedAt} /> : 'Never'}</dd>
           </div>
         </dl>
+        <p className="mt-3 text-xs text-muted-foreground">
+          Each level is the years of experience lost in 30 days (a negative number) at which the alert turns on.
+        </p>
         {resolved.source === 'manual' && resolved.override?.setAt && (
-          <p className="mt-3 text-xs text-gray-500">
-            Manual override set {fmtDatePHT(resolved.override.setAt)} — this wins over auto-calibration until cleared below.
+          <p className="mt-2 text-xs text-muted-foreground">
+            Manual override set <PhtDate instant={resolved.override.setAt} />. It wins over auto-calibration until you clear it below.
           </p>
         )}
-      </div>
+      </Panel>
 
       {/* Data availability + computed recommendation */}
-      <div className="rounded-lg border bg-white p-4">
-        <h2 className="mb-3 text-sm font-semibold text-gray-800">Auto-calibration</h2>
+      <Panel title="Auto-calibration">
         {preview.updated ? (
           <div className="space-y-2">
-            <p className="text-sm text-gray-700">
-              Computed recommendation from {preview.basis.months.length} complete organic months:{' '}
-              <span className="font-semibold tabular-nums text-amber-700">warn {preview.warn}</span>{' · '}
-              <span className="font-semibold tabular-nums text-red-700">danger {preview.danger}</span> yrs/30d
-              {' '}(worst month {preview.basis.worstMonth.month}, net {preview.basis.worstMonth.net.toFixed(0)} yrs).
+            <p className="text-sm">
+              Suggested from {preview.basis.months.length} complete months without bulk imports:{' '}
+              <span className="font-semibold tabular-nums text-warning-fg">warning {preview.warn}</span>{' · '}
+              <span className="font-semibold tabular-nums text-danger-fg">serious {preview.danger}</span> years lost in 30 days
+              {' '}(worst month {preview.basis.worstMonth.month}, net {preview.basis.worstMonth.net.toFixed(0)} years).
             </p>
             {(preview.warn !== resolved.thresholds.warn || preview.danger !== resolved.thresholds.danger) ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                <span>Differs from the effective thresholds above.</span>
+              <div className="flex flex-wrap items-center gap-2 rounded-md bg-warning-bg px-3 py-2 text-sm text-warning-fg">
+                <span>Differs from the current levels above.</span>
                 {canEdit && (
-                  <button type="button" onClick={handleApplyRecommendation}
-                    className={cn('rounded-md border border-amber-300 bg-white px-2 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100', TAP_MD)}>
-                    Use these values below
-                  </button>
+                  <Button type="button" variant="outline" onClick={handleApplyRecommendation} className={TAP_MD}>
+                    Use these values
+                  </Button>
                 )}
               </div>
             ) : (
-              <p className="text-sm text-emerald-700">Matches the effective thresholds — nothing to change.</p>
+              <p className="text-sm text-success-fg">Matches the current levels. Nothing to change.</p>
             )}
           </div>
         ) : (
-          <div className="rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-600">
-            <p className="font-medium text-gray-700">Not enough data to auto-calibrate yet.</p>
+          <div className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+            <p className="font-medium text-foreground">Not enough data to auto-calibrate yet.</p>
             {preview.reason === 'insufficient-organic-months' ? (
               <p className="mt-1">
-                {preview.monthsAvailable} of {minOrganicMonths} required complete organic months are available
-                (need {minOrganicMonths - preview.monthsAvailable} more) — the {' '}
-                <code className="rounded bg-gray-200 px-1">-120 / -240</code> built-in defaults remain in force
-                until roughly the required span has passed.
+                {preview.monthsAvailable} of the {minOrganicMonths} complete months without bulk imports that are needed
+                (need {minOrganicMonths - preview.monthsAvailable} more). The built-in levels of -120 and -240 stay in force
+                until enough months have passed.
               </p>
             ) : (
               <p className="mt-1">
-                {preview.monthsAvailable} complete organic months are available, but none showed a net organic
-                loss — there is nothing to calibrate a drain alert against yet.
+                {preview.monthsAvailable} complete months without bulk imports are available, but none lost experience overall,
+                so there is nothing to set an alert level against yet.
               </p>
             )}
           </div>
         )}
-      </div>
+      </Panel>
 
       {/* Manual override form */}
-      <div className="rounded-lg border bg-white p-4">
-        <h2 className="mb-1 text-sm font-semibold text-gray-800">Manual override</h2>
-        <p className="mb-3 text-xs text-gray-500">
-          Set the alert thresholds directly. Both values must be negative, and danger must be more negative than
-          warn — otherwise the danger alert would never fire.
+      <Panel title="Manual override">
+        <p className="mb-3 text-xs text-muted-foreground">
+          Set the alert levels yourself. Both must be negative, and the serious level must be lower than the warning level,
+          otherwise the serious alert would never turn on.
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1">
-            <label htmlFor="drain-warn" className="text-xs font-medium text-gray-500">Warn (net-yrs/30d)</label>
-            <input id="drain-warn" type="number" step="1" value={warnInput} readOnly={!canEdit}
+            <label htmlFor="drain-warn" className="text-xs font-medium text-muted-foreground">Warning level (years lost in 30 days)</label>
+            <Input id="drain-warn" type="number" step="1" value={warnInput} readOnly={!canEdit}
               onChange={e => setWarnInput(e.target.value)}
-              className={cn('w-32 rounded-md border px-2 py-1.5 text-base md:text-sm tabular-nums', TAP_MD)} />
+              className={cn('w-40 tabular-nums', TAP_MD)} />
           </div>
           <div className="space-y-1">
-            <label htmlFor="drain-danger" className="text-xs font-medium text-gray-500">Danger (net-yrs/30d)</label>
-            <input id="drain-danger" type="number" step="1" value={dangerInput} readOnly={!canEdit}
+            <label htmlFor="drain-danger" className="text-xs font-medium text-muted-foreground">Serious level (years lost in 30 days)</label>
+            <Input id="drain-danger" type="number" step="1" value={dangerInput} readOnly={!canEdit}
               onChange={e => setDangerInput(e.target.value)}
-              className={cn('w-32 rounded-md border px-2 py-1.5 text-base md:text-sm tabular-nums', TAP_MD)} />
+              className={cn('w-40 tabular-nums', TAP_MD)} />
           </div>
           {canEdit && (
-            <button type="button" disabled={isPending} onClick={handleSave}
-              className={cn('rounded-md bg-gray-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-gray-800 disabled:opacity-50', TAP_MD)}>
+            <Button type="button" disabled={isPending} onClick={handleSave} className={TAP_MD}>
               Save override
-            </button>
+            </Button>
           )}
           {canEdit && resolved.source === 'manual' && (
-            <button type="button" disabled={isPending} onClick={handleClear}
-              className={cn('rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50', TAP_MD)}>
+            <Button type="button" variant="outline" disabled={isPending} onClick={handleClear} className={TAP_MD}>
               Clear override
-            </button>
+            </Button>
           )}
         </div>
         {!clientValidation.ok && (warnInput !== '' || dangerInput !== '') && (
-          <p className="mt-2 text-sm text-amber-600">{clientValidation.error}</p>
+          <p className="mt-2 text-sm text-warning-fg">{clientValidation.error}</p>
         )}
-        {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
-      </div>
+        {error && <p role="alert" className="mt-2 text-sm text-danger-fg">{error}</p>}
+      </Panel>
     </div>
   )
 }

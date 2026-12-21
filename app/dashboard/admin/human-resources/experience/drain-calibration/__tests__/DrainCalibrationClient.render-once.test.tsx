@@ -198,8 +198,8 @@ describe('DrainCalibrationClient — inputs follow the server', () => {
   const cleared: ResolvedDrainThresholds = {
     thresholds: { warn: -120, danger: -240 }, source: 'default', calibrated: false, calibratedAt: null, override: null,
   }
-  const warnInput = () => screen.getByLabelText('Warn (net-yrs/30d)')
-  const dangerInput = () => screen.getByLabelText('Danger (net-yrs/30d)')
+  const warnInput = () => screen.getByLabelText('Warning level (years lost in 30 days)')
+  const dangerInput = () => screen.getByLabelText('Serious level (years lost in 30 days)')
 
   it('rerender with the override cleared: both inputs show the effective thresholds', () => {
     const { rerender } = render(<DrainCalibrationClient canEdit resolved={resolved} preview={preview} trailing30dNet={-10} minOrganicMonths={6} />)
@@ -241,8 +241,8 @@ describe('DrainCalibrationClient — a refresh keeps the message, the focus and 
     thresholds: { warn: -150, danger: -300 }, source: 'manual', calibrated: false, calibratedAt: null,
     override: { warn: -150, danger: -300, setAt: '2026-10-02T00:00:00.000Z' },
   }
-  const warnInput = () => screen.getByLabelText('Warn (net-yrs/30d)')
-  const dangerInput = () => screen.getByLabelText('Danger (net-yrs/30d)')
+  const warnInput = () => screen.getByLabelText('Warning level (years lost in 30 days)')
+  const dangerInput = () => screen.getByLabelText('Serious level (years lost in 30 days)')
   const ui = (r: ResolvedDrainThresholds) => <DrainCalibrationClient canEdit resolved={r} preview={preview} trailing30dNet={-10} minOrganicMonths={6} />
 
   it('a rejected-but-landed save: the "may already be saved" message survives the refreshed props', async () => {

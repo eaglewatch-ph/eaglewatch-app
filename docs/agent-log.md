@@ -191,3 +191,4 @@ full record.
 - 2026-12-21 · #334 · Bulk undo: the warning names each skipped guard with what to do · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 781 runs (281 high)
 - 2026-12-21 · #337 · Roster import: stop on an unreadable import history instead of skipping the older-sheet check (#299) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 786 runs (283 high)
 - 2026-12-21 · #340 · Licence re-link test: each safety check now has its own failing case (#281) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 787 runs (283 high)
+- 2026-12-21 · #339 · Missing dates and drain-alert pages: one main action per row, Skip and Undo ask first, settings read problems show (EWDS H6) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 768 runs (276 high)

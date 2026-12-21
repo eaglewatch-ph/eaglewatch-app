@@ -1,0 +1,92 @@
+-- 20270306100000_awol_apply_notice.sql
+-- Record one approved AWOL letter in ONE all-or-nothing step (public issue #345).
+--
+-- In plain English: when an admin approves the weekly batch, each letter used to be recorded in several
+-- separate database writes (a case write, then a stamp on the notice; for the 2nd and 3rd letters a stamp,
+-- then an unconditional "bump" of the case that never looked at whether the case had closed). A lost reply or
+-- a crash between two of those writes left a letter stamped but its case unchanged (or the reverse), and a
+-- 2nd / 3rd letter could be recorded on a case the roster import had already closed.
+--
+-- awol_apply_notice does the whole record inside one transaction and is safe to ask twice:
+--   'applied'         the notice is stamped and the case moved on (sequence 4 also closes the case as permanent)
+--   'already_applied' an earlier call already did it (a replay after a lost reply), nothing changes
+--   'off_ramped'      the case closed meanwhile (guard returned / cleared): nothing is written
+--   'stale'           the notice no longer matches its case or batch (another batch took it, or its sequence is not the
+--                     next one): nothing is written
+--   'not_found'       no such notice or case
+--
+-- Callers are service_role only (the batch approve action), which bypasses RLS, so the function is SECURITY INVOKER.
+
+CREATE OR REPLACE FUNCTION public.awol_apply_notice(
+  p_notice_id           uuid,
+  p_batch_id            uuid,
+  p_approved_by         uuid,
+  p_approved_at         timestamptz,
+  p_closing_movement_id uuid DEFAULT NULL
+) RETURNS text
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_case_id      uuid;
+  v_employee_id  uuid;
+  v_seq          smallint;
+  v_notice_batch uuid;
+  v_notice_appr  timestamptz;
+  v_case_seq     smallint;
+  v_case_closed  timestamptz;
+BEGIN
+  -- Find the rows first, without a lock: the lock order below needs the employee id.
+  SELECT case_id INTO v_case_id FROM awol_notices WHERE id = p_notice_id;
+  IF v_case_id IS NULL THEN RETURN 'not_found'; END IF;
+  SELECT employee_id INTO v_employee_id FROM awol_cases WHERE id = v_case_id;
+  IF v_employee_id IS NULL THEN RETURN 'not_found'; END IF;
+
+  -- Lock order employee -> case -> notice. The off-ramp is an employees status UPDATE whose AFTER trigger
+  -- (awol_auto_offramp) then updates the case, i.e. employee -> case; taking the same order here means the two
+  -- never deadlock, and awol_sync_seq_trg's update of the employee (when the case row changes) re-uses the lock
+  -- already held. NO KEY UPDATE is enough: nothing here changes the employee's key.
+  PERFORM 1 FROM employees WHERE id = v_employee_id FOR NO KEY UPDATE;
+  SELECT current_notice_sequence, closed_at INTO v_case_seq, v_case_closed
+    FROM awol_cases WHERE id = v_case_id FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'not_found'; END IF;
+  SELECT sequence, awol_batch_id, approved_at INTO v_seq, v_notice_batch, v_notice_appr
+    FROM awol_notices WHERE id = p_notice_id FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'not_found'; END IF;
+
+  -- Already recorded: checked BEFORE closed_at, so a replay of a 4th notice (whose own call closed the case)
+  -- reports already_applied, not off_ramped.
+  IF v_notice_appr IS NOT NULL THEN
+    RETURN CASE WHEN v_notice_batch IS NOT DISTINCT FROM p_batch_id THEN 'already_applied' ELSE 'stale' END;
+  END IF;
+
+  IF v_notice_batch IS DISTINCT FROM p_batch_id THEN RETURN 'stale'; END IF;
+
+  IF v_case_closed IS NOT NULL THEN RETURN 'off_ramped'; END IF;
+
+  -- Never move a sequence backwards or skip one.
+  IF v_case_seq <> v_seq - 1 THEN RETURN 'stale'; END IF;
+
+  UPDATE awol_notices
+     SET approved_by = p_approved_by,
+         approved_at = p_approved_at,
+         date_sent   = (SELECT week_of FROM awol_batches WHERE id = p_batch_id)
+   WHERE id = p_notice_id;
+
+  IF v_seq = 4 THEN
+    UPDATE awol_cases
+       SET current_notice_sequence = 4,
+           closed_at = p_approved_at,
+           outcome = 'permanent',
+           closing_movement_id = p_closing_movement_id
+     WHERE id = v_case_id;
+  ELSE
+    UPDATE awol_cases SET current_notice_sequence = v_seq WHERE id = v_case_id;
+  END IF;
+
+  RETURN 'applied';
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.awol_apply_notice(uuid, uuid, uuid, timestamptz, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.awol_apply_notice(uuid, uuid, uuid, timestamptz, uuid) TO service_role;

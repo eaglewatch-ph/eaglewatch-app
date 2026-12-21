@@ -483,5 +483,16 @@ select is((select count(*)::int from public.audit_log where action = 'guard_move
 select is((select rev from public.guard_movement_reports where id = pg_temp.m(35)), 1::bigint, 'G11 a write that changes nothing, or one that sets rev itself, does not move the version (and a no-op leaves no audit-trail noise)');
 select is((select rev from public.guard_movement_reports where id = pg_temp.m(31)) > current_setting('gm.rev31')::bigint, true, 'G12 a real write moves the version');
 
+-- catches (#302): a background stamp (discipline notice claim / release / back-off / finish, arrival sweep notified-at) moved rev, so a super admin's Clear with the version the page read answered "changed" for a movement nobody had edited
+select set_config('gm.rev35', (select rev::text from public.guard_movement_reports where id = pg_temp.m(35)), true);
+update public.guard_movement_reports set discipline_notice_claim = gen_random_uuid(), discipline_notice_claimed_at = now(), discipline_notice_attempts = 2, discipline_notice_next_attempt_at = now() + interval '1 hour',
+  discipline_notice_sent_at = now(), arrival_overdue_notified_at = now(), arrival_escalation_supervisor_at = now(), arrival_escalated_notified_at = now(), arrival_reminder_sent_at = now() where id = pg_temp.m(35);
+select is((select rev from public.guard_movement_reports where id = pg_temp.m(35)), current_setting('gm.rev35')::bigint, 'G13 a worker-only write of the notice outbox and arrival stamps leaves rev unchanged');
+select is((select count(*)::int from public.guard_movement_audit where movement_id = pg_temp.m(35) and op = 'update' and 'rev' = any(changed_fields)), 0, 'G14 ... and rev is not in the audit trail changed_fields of that write');
+select is((select count(*)::int from public.guard_movement_audit where movement_id = pg_temp.m(35) and op = 'update' and 'discipline_notice_attempts' = any(changed_fields)), 1, 'G15 ... while the stamp itself is still audited');
+-- a stamp together with a real change still moves the version
+update public.guard_movement_reports set arrival_reminder_sent_at = now() + interval '1 minute', notes = 'real edit' where id = pg_temp.m(35);
+select is((select rev from public.guard_movement_reports where id = pg_temp.m(35)), current_setting('gm.rev35')::bigint + 1, 'G16 a stamp written together with a real column change still moves the version by one');
+
 select * from finish();
 rollback;

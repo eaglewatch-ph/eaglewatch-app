@@ -313,6 +313,18 @@ describe('sweepSevenDayEmails: a row is claimed before its email is sent', () =>
     expect(out).toMatchObject({ sent: 0, failed: 0, skipped: 1, total: 1 })
   })
 
+  // Catches: a sweep whose access check errors marks a row given up (attempt 5 and a give-up trace) that another sweep's claimed send delivers
+  it('a sweep whose access check errors marks a row given up that another sweep\'s claimed send delivers', async () => {
+    const { sb, parked, leases, hooks } = fakeSb([submitted('n1', { email_attempts: 4 })], both, () => new Error('rpc down'))
+    // the other sweep claims the row between this sweep's read and its checks
+    hooks.afterRead = () => { leases.set('n1', at(10 * MIN)) }
+    const out = await sweepSevenDayEmails(sb)
+    expect(parked.size).toBe(0)
+    expect(logEmailSend).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(out).toMatchObject({ sent: 0, failed: 0, gave_up: 0, skipped: 1, total: 1 })
+  })
+
   // Catches: the claim's lease left on a row that was neither sent nor charged (a missing key in production): it would wait the lease out although the outage may end any minute
   it('releases the claim on a send that neither stamps nor charges an attempt', async () => {
     vi.stubEnv('NODE_ENV', 'production')

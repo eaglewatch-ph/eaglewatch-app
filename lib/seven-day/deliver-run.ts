@@ -1,6 +1,6 @@
 // The body of the seven-day-deliver cron: (1) run the database delivery (seven_day_deliver) until it has nothing left, is busy, errors, or has run 5 times;
 // (2) the email sweep for the notices an admin turned email on for. Per-email failures are counted, never thrown (the run succeeded; the unsent rows retry next run).
-// A row is CLAIMED (claim-email-send.ts: a conditional lease on email_retry_at) right before its send, so two overlapping sweeps that read the same row send it once: the sweep that loses
+// A row is CLAIMED (claim-email-send.ts: a conditional lease on email_retry_at) before its access check and send, so two overlapping sweeps that read the same row send it once: the sweep that loses
 // the claim sends nothing and counts the row as skipped (the total still adds up; nothing is stamped or charged). A claim that errors sends nothing and counts as failed (read again next run).
 import { sendEmail } from '@/lib/notifications/email'
 import { outboxOutcome } from '@/lib/notifications/outbox-outcome'
@@ -144,6 +144,17 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
       await stamp(sb, [n.id])
       continue
     }
+    // claim the row before anything that can write to it (the access check records a failure when it errors): the sweep that loses the claim touches nothing, so it cannot overwrite the
+    // winner's lease or give up a row the winner delivers. From here every exit stamps the row, records a failure (which replaces the lease) or, for a missing key, releases the claim
+    const claim = await claimEmailSend(sb, n)
+    if (claim.status === 'lost') {
+      skipped++
+      continue
+    }
+    if (claim.status === 'error') {
+      failed++
+      continue
+    }
     // the access the notice was built for may be gone since (a role, a section right or the site scope revoked): settle the row without sending the guard and site details
     let entitled: boolean
     try {
@@ -169,15 +180,6 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
     const { subject, html } = buildSevenDayNoticeEmail(n, { appUrl, recipientId: n.recipient_id })
     // one email per (notice kind, event, recipient): the provider collapses a retry whose first attempt was in fact accepted
     const eventId = typeof n.payload?.event_id === 'number' || typeof n.payload?.event_id === 'string' ? String(n.payload.event_id) : n.id
-    const claim = await claimEmailSend(sb, n)
-    if (claim.status === 'lost') {
-      skipped++
-      continue
-    }
-    if (claim.status === 'error') {
-      failed++
-      continue
-    }
     const result = await sendEmail({
       to, subject, html,
       log: { source: 'personal', kind: n.kind },

@@ -20,3 +20,7 @@ export function nextEmailAttempt(previousAttempts: number, now: Date): { attempt
 export function emailRetryDueFilter(now: Date): string {
   return `email_retry_at.is.null,email_retry_at.lte.${now.toISOString()}`
 }
+
+// How long a sweep's claim on a row lasts (claim-email-send.ts): far longer than one send, short enough that a claim a run abandoned by dying mid-send makes the row due
+// again on a later run, with no attempt charged.
+export const CLAIM_LEASE_MS = 10 * MIN

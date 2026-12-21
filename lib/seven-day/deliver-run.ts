@@ -1,5 +1,7 @@
 // The body of the seven-day-deliver cron: (1) run the database delivery (seven_day_deliver) until it has nothing left, is busy, errors, or has run 5 times;
 // (2) the email sweep for the notices an admin turned email on for. Per-email failures are counted, never thrown (the run succeeded; the unsent rows retry next run).
+// A row is CLAIMED (claim-email-send.ts: a conditional lease on email_retry_at) before its access check and send, so two overlapping sweeps that read the same row send it once: the sweep that loses
+// the claim sends nothing and counts the row as skipped (the total still adds up; nothing is stamped or charged). A claim that errors sends nothing and counts as failed (read again next run).
 import { sendEmail } from '@/lib/notifications/email'
 import { outboxOutcome } from '@/lib/notifications/outbox-outcome'
 import { logEmailSend } from '@/lib/notifications/email-log'
@@ -11,6 +13,7 @@ import { buildSevenDayNoticeEmail } from '@/lib/notifications/templates'
 import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
 import { MAX_EMAIL_ATTEMPTS, emailRetryDueFilter } from '@/lib/notifications/email-retry-policy'
 import { recordEmailFailure } from '@/lib/notifications/record-email-failure'
+import { claimEmailSend, releaseEmailClaim } from '@/lib/notifications/claim-email-send'
 
 const MAX_DELIVER_CALLS = 5
 const DELIVER_LIMIT = 200
@@ -141,6 +144,17 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
       await stamp(sb, [n.id])
       continue
     }
+    // claim the row before anything that can write to it (the access check records a failure when it errors): the sweep that loses the claim touches nothing, so it cannot overwrite the
+    // winner's lease or give up a row the winner delivers. From here every exit stamps the row, records a failure (which replaces the lease) or, for a missing key, releases the claim
+    const claim = await claimEmailSend(sb, n)
+    if (claim.status === 'lost') {
+      skipped++
+      continue
+    }
+    if (claim.status === 'error') {
+      failed++
+      continue
+    }
     // the access the notice was built for may be gone since (a role, a section right or the site scope revoked): settle the row without sending the guard and site details
     let entitled: boolean
     try {
@@ -180,7 +194,11 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
       console.error('[cron/seven-day-deliver] email send failed', { notificationId: n.id })
       // no key in production = the whole channel is down (the sweep returned early outside production): it is counted (the run is degraded) but not charged to the row, or a long
       // outage would use up the 5 attempts of every queued notice and drop them for good
-      if (process.env.RESEND_API_KEY && (await recordEmailFailure(sb, n)).gaveUp) gaveUp++
+      if (process.env.RESEND_API_KEY) {
+        if ((await recordEmailFailure(sb, n)).gaveUp) gaveUp++
+      } else {
+        await releaseEmailClaim(sb, n, claim.lease)
+      }
     }
     if (outcome.stamp) await stamp(sb, [n.id])
   }

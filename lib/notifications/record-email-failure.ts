@@ -1,6 +1,7 @@
 // lib/notifications/record-email-failure.ts
 // Records one hard send failure of a notification email on its row (attempt count + next try, see email-retry-policy.ts) and logs the give-up once.
-// The write is conditional on the row still being unsent at the attempt count this run read: of two overlapping runs only the one that changed the row counts the give-up, and a row
+// A sweep claims a row before sending it (claim-email-send.ts), so overlapping runs rarely both reach this write; it stays as the second line of defence and overwrites the claim's lease with the backoff time.
+// The write is conditional on the row still being unsent at the attempt count this run read: of two runs only the one that changed the row counts the give-up, and a row
 // the other run delivered meanwhile is not marked given up. The give-up trace is a 'suppressed' row (reason 'given_up'): the send itself is already one 'failed' row in the log
 // (sendEmail), so a 'failed' trace would count the fifth failure twice.
 // Never throws: an unsuccessful bookkeeping write only means the row is read again next run, as before the retry schedule existed.

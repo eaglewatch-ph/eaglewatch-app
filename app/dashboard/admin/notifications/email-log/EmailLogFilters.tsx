@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import { useUrlParams } from '@/lib/use-url-params'
 import { TAP_MD, TAP_SELECT_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
+import { emailLogReasonLabel } from '@/lib/notifications/email-log-display'
 
 type KindOption = { value: string; label: string }
 
@@ -67,6 +68,7 @@ export default function EmailLogFilters({ kinds }: { kinds: KindOption[] }) {
           <option value="daily_reserve">Held — daily limit</option>
           <option value="paused">Paused</option>
           <option value="no_address">No address</option>
+          <option value="given_up">{emailLogReasonLabel('given_up')}</option>
         </select>
       </label>
 

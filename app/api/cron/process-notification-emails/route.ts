@@ -12,7 +12,11 @@
 // IN production is an outage, not a switch-off: rows stay queued and each send fails.
 //
 // Idempotent: the partial index + email_sent_at guard mean re-running before
-// the previous batch finished is safe. Bearer auth, admin-client guard,
+// the previous batch finished is safe, and a row is CLAIMED (claim-email-send.ts: a conditional
+// lease on email_retry_at) right before its send, so two overlapping runs that read the same row
+// send it once: the run that loses the claim sends nothing and counts the row as skipped (the
+// total still adds up; nothing is stamped or charged). A claim that errors sends nothing either
+// and counts as failed (the row is read again next run). Bearer auth, admin-client guard,
 // heartbeat, and run-outcome recording live in withCronHealth. Per-email
 // failures (failed > 0) deliberately do NOT throw — the run itself succeeded;
 // they mark the run `degraded` (non-paging amber on Cron Health, drill-through
@@ -29,6 +33,7 @@ import { buildEmailContent, type EmailTemplateRequest } from '@/lib/notification
 import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
 import { MAX_EMAIL_ATTEMPTS, emailRetryDueFilter } from '@/lib/notifications/email-retry-policy'
 import { recordEmailFailure } from '@/lib/notifications/record-email-failure'
+import { claimEmailSend, releaseEmailClaim } from '@/lib/notifications/claim-email-send'
 import type { NotificationKind, GuardRequestRow } from '@/lib/guard-requests/types'
 
 export const runtime = 'nodejs'
@@ -203,6 +208,16 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
     // subject / html / address, so the same hash) lets the provider collapse the copy when the inline send was in fact accepted but its reply or
     // its email_sent_at stamp was lost. These two kinds render from the request type, end date and payload only, which the stored row and the
     // joined request carry, so the render matches the inline one. A row without a base and signing time (the SQL cron RPC's rows) is sent without a key, as before.
+    // claim the row first: the run that loses the claim (another run holds or delivered the row) sends nothing; a claim that errors sends nothing and leaves the row for the next run
+    const claim = await claimEmailSend(sbAny, n)
+    if (claim.status === 'lost') {
+      skipped++
+      continue
+    }
+    if (claim.status === 'error') {
+      failed++
+      continue
+    }
     const result = await sendEmail({
       to: email,
       subject,
@@ -223,7 +238,11 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
         { notificationId: n.id, error: result.ok ? undefined : result.error },
       )
       // a missing key is an outage, not this row's fault: charge no attempt, so the five are not used up (the run still counts the failure)
-      if (process.env.RESEND_API_KEY && (await recordEmailFailure(sbAny, n)).gaveUp) gaveUp++
+      if (process.env.RESEND_API_KEY) {
+        if ((await recordEmailFailure(sbAny, n)).gaveUp) gaveUp++
+      } else {
+        await releaseEmailClaim(sbAny, n, claim.lease)
+      }
     }
     if (outcome.stamp) {
       await sbAny

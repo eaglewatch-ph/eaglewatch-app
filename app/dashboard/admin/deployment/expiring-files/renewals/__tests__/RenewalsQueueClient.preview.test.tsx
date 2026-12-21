@@ -570,6 +570,23 @@ describe('approver address check: bulk', () => {
     expect(h.bulk).not.toHaveBeenCalled()
   })
 
+  // Catches: after a refresh moves a ticked row's revision, its box shows unticked but the saved entry is still there, so the first click deleted
+  // it instead of ticking: the reviewer had to click twice to select the row again.
+  it('a row whose tick went stale on a refresh is selected again by one click', async () => {
+    const ui = (rows: unknown[]) => (
+      <RenewalsQueueClient pending={rows as never[]} decided={[]} decidedTotal={0} decidedPage={1} decidedPageSize={10}
+        decidedPageSizeOptions={[10, 25]} decidedSort={null as never} canEdit nowMs={Date.parse('2026-11-05T00:00:00Z')} today="2026-11-05" />
+    )
+    const { rerender } = render(ui([rowC]))
+    pick('Select Charlie Guard Medical Certificate')
+    rerender(ui([{ ...rowC, rev: 3 }]))
+    expect(screen.queryByText('1 selected')).toBeNull()
+    pick('Select Charlie Guard Medical Certificate')
+    expect(screen.getByText('1 selected')).toBeTruthy()
+    fireEvent.click(approveSelected())
+    await waitFor(() => expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s3'], expectedRevs: [{ id: 's3', rev: 3 }] }))
+  })
+
   it('a selection with no address document sends no confirmation', async () => {
     mountRows([rowA, rowC])
     pick('Select Charlie Guard Medical Certificate')

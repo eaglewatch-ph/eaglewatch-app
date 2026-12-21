@@ -504,7 +504,9 @@ export default function RenewalsQueueClient({
     setBulkCheckFor(null)
     setSelected((s) => {
       const n = new Map(s)
-      if (n.has(id)) n.delete(id); else n.set(id, pending.find((r) => r.id === id)?.rev ?? null)
+      const rev = pending.find((r) => r.id === id)?.rev ?? null
+      // A saved tick at an older revision shows unticked: the click ticks the row at its current revision, it does not delete the stale entry.
+      if (n.has(id) && n.get(id) === rev) n.delete(id); else n.set(id, rev)
       return n
     })
   }

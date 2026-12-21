@@ -210,13 +210,22 @@ describe('BackfillWorklistClient Enter dates — what the box says about the exi
   it.each([
     ['a real date', 'Pending Exit', /They left on/, /Their real exit date is unknown/],
     ['a placeholder date', 'Placeholder Exit', /Their real exit date is unknown/, /They left on/],
-    ['no date', 'No Date Exit', /no exit date on record/, /Invalid Date|They left on/],
+    ['no date', 'No Date Exit', /There is no exit date on record for this row, so it can't be dated here\. Date it from the guard's profile timeline/, /Invalid Date|They left on/],
   ])('%s', async (_n, who, shown, hidden) => {
     renderList([placeholderRow, noDateRow])
     fireEvent.click(screen.getByRole('button', { name: /Exits with no start date/ }))
     const box = await openDates(who)
     expect(within(box).getByText(shown)).toBeTruthy()
     expect(within(box).queryByText(hidden)).toBeNull()
+  })
+
+  // Catches: a Save that can never succeed (validateExitStartDate refuses every exit with no exit date).
+  it('no date: Save stays disabled even with a start date typed', async () => {
+    renderList([noDateRow])
+    fireEvent.click(screen.getByRole('button', { name: /Exits with no start date/ }))
+    const box = await openDates('No Date Exit')
+    fireEvent.change(within(box).getByLabelText('Start date'), { target: { value: '2020-01-01' } })
+    expect(saveBtn()).toBeDisabled()
   })
 })
 

@@ -453,7 +453,7 @@ export function BackfillWorklistClient({
                     ) : dlg.exitDate ? (
                       <>Enter when they started, from the 201 file. They left on <PhtDate ymd={dlg.exitDate} />, so the start can be no later than that.</>
                     ) : (
-                      <>Enter when they started, from the 201 file. There is no exit date on record for this row.</>
+                      <>There is no exit date on record for this row, so it can't be dated here. Date it from the guard's profile timeline instead.</>
                     )
                   ) : (
                     <>Enter when this earlier job started and ended, from the 201 file. It must end before the current job starts.</>
@@ -479,7 +479,7 @@ export function BackfillWorklistClient({
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" disabled={pending} onClick={closeDialog} className={TAP_MD}>Cancel</Button>
-                <Button type="submit" disabled={pending || !start || (!dlgIsExit && !end)} className={TAP_MD}>Save</Button>
+                <Button type="submit" disabled={pending || !start || (!dlgIsExit && !end) || (dlgIsExit && !dlg.exitDate)} className={TAP_MD}>Save</Button>
               </DialogFooter>
             </form>
           )}

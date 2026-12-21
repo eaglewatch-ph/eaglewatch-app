@@ -4,7 +4,10 @@
 // must router.refresh() after EVERY settled attempt — success, returned error and
 // rejection — exactly once per click.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
 import { toast } from '@/__tests__/helpers/sonner-mock'
 import { RefreshGate, holdNextRefresh } from '@/__tests__/helpers/refresh-gate'
@@ -21,6 +24,12 @@ const actions = vi.hoisted(() => ({
 }))
 vi.mock('../actions', () => actions)
 vi.mock('../ImportPanel', () => ({ ImportPanel: () => null }))
+// jsdom has no CSS, so ResponsiveTable would render a phone card AND a table row for every row (every button twice). Pin it to the table view.
+vi.mock('@/components/cards/responsive-table', async () => {
+  const actual = await vi.importActual<typeof import('@/components/cards/responsive-table')>('@/components/cards/responsive-table')
+  const Actual = actual.default
+  return { ...actual, default: (props: ComponentProps<typeof Actual>) => <Actual {...props} view="table" /> }
+})
 
 import { BackfillWorklistClient } from '../BackfillWorklistClient'
 import type { BackfillRow, KindCounts } from '../data'
@@ -62,14 +71,31 @@ async function enabled(name: RegExp | string) {
   return btn
 }
 
-function fillMarker() {
-  fireEvent.change(screen.getByLabelText('Prior stint start date'), { target: { value: '2018-06-27' } })
-  fireEvent.change(screen.getByLabelText('Prior stint end date'), { target: { value: '2023-12-28' } })
+// The row's one main action opens the date form in a box; Save lives inside it.
+const dateBox = () => screen.findByRole('dialog')
+async function openDates(who: string) {
+  fireEvent.click(screen.getByRole('button', { name: `Enter dates for ${who}` }))
+  return dateBox()
+}
+const saveBtn = () => within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' })
+
+async function fillMarker() {
+  const box = await openDates('Old Guard')
+  fireEvent.change(within(box).getByLabelText('Start date'), { target: { value: '2018-06-27' } })
+  fireEvent.change(within(box).getByLabelText('End date'), { target: { value: '2023-12-28' } })
+}
+
+// A row's Skip / Undo dates live in its "Action ···" menu.
+const rowMenuTrigger = (name: string) => screen.getByRole('button', { name: `Action ··· for ${name}` })
+async function pickMenuItem(trigger: HTMLElement, item: string) {
+  const user = userEvent.setup()
+  await user.click(trigger)
+  await user.click(await screen.findByRole('menuitem', { name: item }))
 }
 
 function openDatedExits() {
-  fireEvent.click(screen.getByRole('button', { name: /Undated exits/ }))
-  fireEvent.click(screen.getByRole('button', { name: /^dated/ }))
+  fireEvent.click(screen.getByRole('button', { name: /Exits with no start date/ }))
+  fireEvent.click(screen.getByRole('button', { name: /^Dated/ }))
 }
 
 let ping: ReturnType<typeof stubPing>
@@ -81,21 +107,24 @@ beforeEach(() => {
   for (const f of Object.values(actions)) f.mockReset()
 })
 
-// A second Save on a row the refreshed worklist has not yet dropped would write against the stale row: the row stays locked until the refreshed
-// rows land, which holds only when the repaint runs inside the row's own transition (an ok and a rejected call both repaint).
+// A second Save on a row the refreshed worklist has not yet dropped would write against the stale row: the box stays locked until the refreshed
+// rows land, which holds only when the repaint runs inside the same transition (an ok and a rejected call both repaint).
 describe('BackfillWorklistClient row keeps its controls locked until the refreshed rows land', () => {
   it.each(['ok', 'rejects'])('%s', async (kind) => {
     if (kind === 'ok') actions.datePriorStint.mockResolvedValueOnce({ ok: true })
     else actions.datePriorStint.mockRejectedValueOnce(new Error('network'))
     const gate = holdNextRefresh(refresh)
     renderList()
-    fillMarker()
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await fillMarker()
+    fireEvent.click(saveBtn())
     await gate.started()
     expect(actions.datePriorStint).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(saveBtn()).toBeDisabled()
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' })).toBeDisabled()
     await gate.release()
-    await enabled('Save')
+    // A saved row closes its box once the refreshed rows landed; a rejected one stays open with its error and an enabled Save.
+    if (kind === 'ok') await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    else await waitFor(() => expect(saveBtn()).toBeEnabled())
   })
 })
 
@@ -103,10 +132,11 @@ describe('BackfillWorklistClient run() — repaints after every settled attempt'
   it('refreshes once when the action succeeds', async () => {
     actions.datePriorStint.mockResolvedValueOnce({ ok: true })
     renderList()
-    fillMarker()
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await fillMarker()
+    fireEvent.click(saveBtn())
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
     expect(actions.datePriorStint).toHaveBeenCalledTimes(1)
+    expect(actions.datePriorStint).toHaveBeenCalledWith('ep-1', { start: '2018-06-27', end: '2023-12-28', note: undefined })
   })
 
   it('shows the error AND refreshes once when the action returns an error after a write (undo)', async () => {
@@ -115,7 +145,8 @@ describe('BackfillWorklistClient run() — repaints after every settled attempt'
     })
     renderList()
     openDatedExits()
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await pickMenuItem(rowMenuTrigger('Exit Guard'), 'Undo dates')
+    fireEvent.click(await dialogBtn('Undo dates'))
     await screen.findByText(/Start date cleared, but the Dated-tab record/)
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   })
@@ -123,18 +154,21 @@ describe('BackfillWorklistClient run() — repaints after every settled attempt'
   it('shows the error AND refreshes once when dateUndatedExitStart returns an error (ledger written first)', async () => {
     actions.dateUndatedExitStart.mockResolvedValueOnce({ ok: false, error: 'Row changed — refresh and retry' })
     renderList()
-    fireEvent.click(screen.getByRole('button', { name: /Undated exits/ }))
-    fireEvent.change(screen.getByLabelText('Stint start date'), { target: { value: '2020-01-01' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(screen.getByRole('button', { name: /Exits with no start date/ }))
+    const box = await openDates('Pending Exit')
+    fireEvent.change(within(box).getByLabelText('Start date'), { target: { value: '2020-01-01' } })
+    fireEvent.click(saveBtn())
     await screen.findByText('Row changed — refresh and retry')
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    // The error shows inside the open box, which stays for the retry.
+    expect(within(screen.getByRole('dialog')).getByText('Row changed — refresh and retry')).toBeTruthy()
   })
 
   it('shows an error AND refreshes once when the action rejects', async () => {
     actions.datePriorStint.mockRejectedValueOnce(new Error('network'))
     renderList()
-    fillMarker()
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await fillMarker()
+    fireEvent.click(saveBtn())
     await screen.findByText(/Something went wrong — the list below is refreshed; check the row before retrying\./)
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   })
@@ -142,15 +176,27 @@ describe('BackfillWorklistClient run() — repaints after every settled attempt'
   it('refreshes once per click across a rejection followed by a retry that succeeds', async () => {
     actions.datePriorStint.mockRejectedValueOnce(new Error('network'))
     renderList()
-    fillMarker()
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await fillMarker()
+    fireEvent.click(saveBtn())
     await screen.findByText(/Something went wrong/)
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
 
     actions.datePriorStint.mockResolvedValueOnce({ ok: true })
-    fireEvent.click(await enabled('Save'))
+    await waitFor(() => expect(saveBtn()).toBeEnabled())
+    fireEvent.click(saveBtn())
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2))
-    expect(screen.queryByText(/Something went wrong/)).toBeNull()
+    await waitFor(() => expect(screen.queryByText(/Something went wrong/)).toBeNull())
+  })
+
+  it('a start date the checks refuse shows the reason in the box and writes nothing', async () => {
+    renderList()
+    const box = await openDates('Old Guard')
+    fireEvent.change(within(box).getByLabelText('Start date'), { target: { value: '2023-12-28' } })
+    fireEvent.change(within(box).getByLabelText('End date'), { target: { value: '2018-06-27' } })
+    fireEvent.click(saveBtn())
+    await within(screen.getByRole('dialog')).findByRole('alert')
+    expect(actions.datePriorStint).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
   })
 })
 
@@ -159,13 +205,67 @@ describe('BackfillWorklistClient run() — the server is unreachable when the ac
     ping.setReachable(false)
     actions.datePriorStint.mockRejectedValueOnce(new Error('network'))
     renderList()
-    fillMarker()
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await fillMarker()
+    fireEvent.click(saveBtn())
     await screen.findByText(/Something went wrong/)
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(OFFLINE_TOAST_TEXT, expect.objectContaining({ id: SAFE_REFRESH_TOAST_ID })))
-    await enabled('Save')
+    await waitFor(() => expect(saveBtn()).toBeEnabled())
     await settleProbes()
     expect(refresh).not.toHaveBeenCalled()
     expect(screen.getByText(/Something went wrong/)).toBeTruthy()
+  })
+})
+
+// Catches: one click on "Undo dates" erasing the dates HR typed (and, for an exit, blanking the stint start) with no question asked.
+describe('BackfillWorklistClient Undo dates — asks first, in the red box', () => {
+  it('opens the red box; the action runs only after Undo dates is confirmed', async () => {
+    actions.undoDateUndatedExitStart.mockResolvedValueOnce({ ok: true })
+    renderList()
+    openDatedExits()
+    await pickMenuItem(rowMenuTrigger('Exit Guard'), 'Undo dates')
+    const box = await dialog()
+    expect(within(box).getByText(/The dates you entered are removed and the row goes back to Pending/)).toBeTruthy()
+    expect(await dialogBtn('Undo dates')).toHaveAttribute('data-variant', 'destructive')
+    expect(actions.undoDateUndatedExitStart).not.toHaveBeenCalled()
+    fireEvent.click(await dialogBtn('Undo dates'))
+    await waitFor(() => expect(actions.undoDateUndatedExitStart).toHaveBeenCalledWith('ep-2'))
+    expect(actions.undoDateUndatedExitStart).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  })
+
+  it('Cancel: nothing is called, no refresh', async () => {
+    renderList()
+    openDatedExits()
+    await pickMenuItem(rowMenuTrigger('Exit Guard'), 'Undo dates')
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(actions.undoDateUndatedExitStart).not.toHaveBeenCalled()
+    expect(actions.undoDatePriorStint).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+})
+
+// Catches: a one-click skip with no reason, or a skip that drops the note the person typed.
+describe('BackfillWorklistClient Skip — asks for the reason first', () => {
+  it('runs only after the box\'s Skip, with the typed note', async () => {
+    actions.skipPriorStint.mockResolvedValueOnce({ ok: true })
+    renderList()
+    await pickMenuItem(rowMenuTrigger('Old Guard'), 'Skip')
+    const box = await dialog()
+    expect(actions.skipPriorStint).not.toHaveBeenCalled()
+    fireEvent.change(within(box).getByLabelText('Skip note'), { target: { value: '201 file missing' } })
+    fireEvent.click(await dialogBtn('Skip'))
+    await waitFor(() => expect(actions.skipPriorStint).toHaveBeenCalledWith('ep-1', '201 file missing'))
+    expect(actions.skipPriorStint).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  })
+
+  it('Cancel: nothing is called', async () => {
+    renderList()
+    await pickMenuItem(rowMenuTrigger('Old Guard'), 'Skip')
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(actions.skipPriorStint).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
   })
 })

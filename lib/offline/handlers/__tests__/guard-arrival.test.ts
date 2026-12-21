@@ -61,6 +61,11 @@ describe('makeGuardArrivalHandler', () => {
     const plain = makeGuardArrivalHandler(vi.fn(async () => ({ error: 'You are not authorized to record this arrival.' })))
     expect(await plain(item(), {})).toMatchObject({ ok: false, transient: false })
   })
+  // Catches: a queued arrival failing for good at the sound-off rate limit, because the refusal carried no deadline or code (the shape gateSoundoffWrite returns).
+  it('a rate-limit refusal (readable error, code, retryAfter) stays queued and holds the backlog', async () => {
+    const limited = makeGuardArrivalHandler(vi.fn(async () => ({ error: 'Too many sound-offs. Try again later.', code: 'rate_limit_exceeded', retryAfter: 40 })))
+    expect(await limited(item(), {})).toEqual({ ok: false, transient: true, error: 'Too many sound-offs. Try again later.', retryAfterMs: 40_000, rateLimited: true })
+  })
   it('network TypeError → transient', async () => {
     const record = vi.fn(async () => { throw new TypeError('Failed to fetch') })
     const handler = makeGuardArrivalHandler(record as never)

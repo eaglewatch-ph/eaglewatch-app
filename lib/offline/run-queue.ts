@@ -145,6 +145,21 @@ let running = false
 // pendingEligibleAt takes whichever of the two says later (hard rule h11: no essential behaviour on storage).
 /** Send attempts this tab made: row id -> attempts counted (like a 'bump' completion would) and when the last one ended. */
 const attemptMemory = new Map<string, { attempts: number; at: number; retryAfterMs?: number }>()
+/**
+ * A rate-limit refusal holds the account's OTHER rows of the same form (#304): they would only be refused again by the same bucket: a wasted request
+ * each, and every row's attempt count and backoff inflated for nothing. Key: userId + formId (one form = one action = one gate); value: when the refusal came and the server's
+ * relative deadline. Memory only (after a reload one row re-learns it); ignored once the deadline has passed.
+ */
+const rateLimitHold = new Map<string, { at: number; ms: number }>()
+const holdKey = (userId: string, formId: string) => `${userId}\u0000${formId}`
+/** The end of the hold on this account's rows of this form, or t when none is running (a clock set backwards past the deadline's cap never extends it). */
+function rateLimitHoldEnd(userId: string, formId: string, t: number): number {
+  const key = holdKey(userId, formId)
+  const h = rateLimitHold.get(key)
+  if (!h) return t
+  if (h.at > t || h.at + h.ms <= t) { rateLimitHold.delete(key); return t }
+  return h.at + h.ms
+}
 /** When this tab last tried to reclaim an expired 'sending' row (whether or not the write stuck). */
 const reclaimMemory = new Map<string, number>()
 /** Rows whose 'already filed' note this tab already announced; the 'note' completion's write may not have stuck. */
@@ -174,12 +189,12 @@ function epochIsCurrent(epoch: number | null): boolean {
 
 /** Test-only: forget the per-tab throttle state. */
 export function _resetRunQueueMemoryForTests(): void {
-  attemptMemory.clear(); reclaimMemory.clear(); notedAnnounced.clear(); unclaimedMemory.clear(); uploadedMemory.clear()
+  attemptMemory.clear(); rateLimitHold.clear(); reclaimMemory.clear(); notedAnnounced.clear(); unclaimedMemory.clear(); uploadedMemory.clear()
   abandonedHandler = null; liveAttempts.clear()
 }
 /** Test-only: how many rows the per-tab throttle state currently remembers. */
 export function _runQueueMemorySizeForTests(): number {
-  return attemptMemory.size + reclaimMemory.size + notedAnnounced.size + unclaimedMemory.size + uploadedMemory.size
+  return attemptMemory.size + rateLimitHold.size + reclaimMemory.size + notedAnnounced.size + unclaimedMemory.size + uploadedMemory.size
 }
 
 /**
@@ -381,7 +396,7 @@ function pendingEligibleAt(item: QueueItem, t: number): number {
   // A claim this tab could not make durable (and held no granted lock for) waits the slow re-check interval.
   const u = unclaimedMemory.get(item.id)
   const unclaimed = u !== undefined && u <= t ? u + LOCK_HELD_RECHECK_MS : t
-  return Math.max(stored, remembered, unclaimed)
+  return Math.max(stored, remembered, unclaimed, rateLimitHoldEnd(item.userId, item.formId, t))
 }
 
 /**
@@ -491,7 +506,7 @@ type Replay = { kind: 'result'; result: ReplayResult } | { kind: 'threw'; error:
  */
 async function applyReplay(a: Attempt, replay: Replay, now: () => number, deps: RunQueueDeps): Promise<void> {
   const { item } = a
-  const bump = (error: string, retryAfterMs?: number) => finish(a, { kind: 'bump', error, at: now(), retryAfterMs })
+  const bump = (error: string, retryAfterMs?: number, at: number = now()) => finish(a, { kind: 'bump', error, at, retryAfterMs })
   if (replay.kind === 'threw') {
     // The photo this item saves was retired by the storage cleanup (EW410): the same item never succeeds, so keep it visible as
     // failed with the fixed text (never dropped silently). EW411 is a transient server-side condition: retry with the fixed retry text.
@@ -514,7 +529,12 @@ async function applyReplay(a: Attempt, replay: Replay, now: () => number, deps: 
     for (const prefix of targets.prefixes) clearDraftsByPrefix(prefix)
     if (result.note && ownerSignedIn(item) && !notedAnnounced.has(item.id)) { notedAnnounced.add(item.id); deps.onNote?.(item, result.note) }
   } else if (result.transient) {
-    await bump(result.error, result.retryAfterMs)
+    // One refusal time for the row's stamp and the form's hold: a tab suspended during the write must not restart the hold's countdown at resume.
+    const at = now()
+    const { answer } = await bump(result.error, result.retryAfterMs, at)
+    // Only an answer this tab still owns installs the hold ('lost' = a late answer for a row another tab took over); 'failed' (the write
+    // did not stick) keeps it, as the in-memory fallback (h11).
+    if (answer !== 'lost' && result.rateLimited && result.retryAfterMs !== undefined) rateLimitHold.set(holdKey(item.userId, item.formId), { at, ms: result.retryAfterMs })
   } else {
     await finish(a, { kind: 'fail', error: result.error })
   }

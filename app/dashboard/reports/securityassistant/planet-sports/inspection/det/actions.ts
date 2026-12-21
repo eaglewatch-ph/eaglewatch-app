@@ -46,7 +46,7 @@ async function uploadPhoto(supabase: Awaited<ReturnType<typeof createClient>>, u
 export async function submitSAInspectionDet(
   _prevState: { error?: string },
   formData: FormData
-): Promise<{ error?: string; retryAfter?: number }> {
+): Promise<{ error?: string; code?: string; retryAfter?: number }> {
   const supabase = await createClient()
   // Local JWT verification (requireUser) instead of a supabase.auth.getUser()
   // network round-trip — same rationale as the McDonald's det twin.
@@ -104,7 +104,7 @@ export async function submitSAInspectionDet(
   if (!limit.allowed) {
     // retryAfter: the offline replay handler keeps a queued submission only on a result carrying it (#2480).
     const refused = rateLimitError(limit, 'inspection_submit')
-    return { error: refused.message, retryAfter: refused.retryAfter }
+    return { error: refused.message, code: refused.error, retryAfter: refused.retryAfter }
   }
 
   const photoUrl: string | null = (formData.get('photo_url') as string)?.trim() || null

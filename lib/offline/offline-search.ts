@@ -11,7 +11,7 @@ import { localSessionUser } from '@/lib/offline/local-session'
 import { EMPLOYEES_OWNER_META_KEY } from '@/lib/offline/employees-owner'
 import { tokenizeDetachmentSearch } from '@/lib/detachment-search-tokens'
 import { tokenizeEmployeeSearch } from '@/lib/employee-search-tokens'
-import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
+import { EMPLOYEE_INACTIVE_STATUSES, EMPLOYEE_TRAINING_ONLY_STATUSES } from '@/lib/employee-statuses'
 import type { DetachmentSearchResult, DetachmentSearchOpts } from '@/lib/detachment-search'
 import type { EmployeeSearchResult, EmployeeSearchOpts } from '@/lib/employee-search'
 import type { CachedDetachment, CachedEmployee } from '@/lib/offline/seed-readers'
@@ -106,11 +106,39 @@ export async function readAdmittedEmployees(): Promise<CachedEmployee[]> {
   return session.kind === 'user' && session.id === snapshot.owner ? snapshot.rows : []
 }
 
+/** Status + type + detachment filters — mirrors applyFilters in lib/employee-search.ts. */
+function isEligibleEmployee(r: CachedEmployee, opts: EmployeeSearchOpts): boolean {
+  if (opts.statusIn && opts.statusIn.length > 0) {
+    if (!r.status || !opts.statusIn.includes(r.status)) return false
+  } else if (opts.activeOnly !== false) {
+    if (r.status && (EMPLOYEE_INACTIVE_STATUSES as readonly string[]).includes(r.status)) return false
+  }
+  if (opts.employeeTypes && opts.employeeTypes.length > 0) {
+    if (!r.employee_type || !opts.employeeTypes.includes(r.employee_type)) return false
+  }
+  if (opts.detachmentId && r.detachment_id !== opts.detachmentId) return false
+  return true
+}
+
 export async function searchEmployeesOffline(
   q: string,
   opts: EmployeeSearchOpts = {},
 ): Promise<EmployeeSearchResult[]> {
   const trimmed = q.trim()
+  // The picker's "Recently filed for" check (#310): an empty query with ids is an id lookup under the same filters, as online. The saved roster
+  // is already the signed-in user's own slice (a supervisor's detachments), so the online supervisor scope needs no extra rule here.
+  // The online lookup also never returns training-only identities (office staff) to any picker.
+  if (trimmed.length === 0 && opts.ids && opts.ids.length > 0) {
+    const byId = new Map((await readAdmittedEmployees()).map((r) => [r.id, r]))
+    const out: CachedEmployee[] = []
+    for (const id of opts.ids) {
+      const r = byId.get(id)
+      if (!r || out.includes(r)) continue
+      if (r.status && (EMPLOYEE_TRAINING_ONLY_STATUSES as readonly string[]).includes(r.status)) continue
+      if (isEligibleEmployee(r, opts)) out.push(r)
+    }
+    return out.slice(0, opts.limit ?? opts.ids.length).map(stripEmployee)
+  }
   if (trimmed.length < 2) return []
   const limit = opts.limit ?? DEFAULT_LIMIT
   const nameTokens = tokenizeEmployeeSearch(trimmed).map(unescapeToken).map((t) => t.toLowerCase())
@@ -118,19 +146,7 @@ export async function searchEmployeesOffline(
   const codeLc = trimmed.toLowerCase()
   const rows = await readAdmittedEmployees()
 
-  // status + type + detachment filters — mirrors applyFilters in lib/employee-search.ts
-  const eligible = rows.filter((r) => {
-    if (opts.statusIn && opts.statusIn.length > 0) {
-      if (!r.status || !opts.statusIn.includes(r.status)) return false
-    } else if (opts.activeOnly !== false) {
-      if (r.status && (EMPLOYEE_INACTIVE_STATUSES as readonly string[]).includes(r.status)) return false
-    }
-    if (opts.employeeTypes && opts.employeeTypes.length > 0) {
-      if (!r.employee_type || !opts.employeeTypes.includes(r.employee_type)) return false
-    }
-    if (opts.detachmentId && r.detachment_id !== opts.detachmentId) return false
-    return true
-  })
+  const eligible = rows.filter((r) => isEligibleEmployee(r, opts))
 
   const byName = (a: CachedEmployee, b: CachedEmployee) => a.name_lc.localeCompare(b.name_lc)
 

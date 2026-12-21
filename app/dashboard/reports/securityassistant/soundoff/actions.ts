@@ -44,6 +44,8 @@ type SubmitSAResult = {
   error?: string
   // A "could not verify" result (failed employees read) or a rate-limit result: the offline replay handler keeps the item queued on it (#2096).
   retryAfter?: number
+  // Only the rate-limit refusal carries it (never "could not verify"): the replay handler then holds the rest of that form's backlog (#304). `error` stays the readable text.
+  code?: 'rate_limit_exceeded'
   duplicate?: { id: string; type: string; shift: string | null; submitted_at: string }
   open_session?: {
     id: string
@@ -127,7 +129,7 @@ export async function submitSASoundoff(
   const limit = await gate('soundoff_submit', `user:${user.id}`, { userId: user.id })
   if (!limit.allowed) {
     const rl = rateLimitError(limit, 'soundoff_submit')
-    return { error: rl.message, retryAfter: rl.retryAfter }
+    return { error: rl.message, code: rl.error, retryAfter: rl.retryAfter }
   }
 
   // entry_type encodes both status and type

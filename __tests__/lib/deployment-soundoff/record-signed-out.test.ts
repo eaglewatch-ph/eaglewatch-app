@@ -6,15 +6,19 @@ import { describe, it, expect, vi } from 'vitest'
 // modal) keeps the returned error it shows.
 
 const adminFrom = vi.fn()
+const session = vi.hoisted(() => ({ user: null as { id: string } | null, limited: false }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }),
+  createClient: async () => ({ auth: { getUser: async () => ({ data: { user: session.user } }) } }),
 }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: adminFrom }) }))
 vi.mock('@/lib/auth', () => ({ findEmployeeIdForUserRead: async (supabase: unknown, userId: string) => ({ employeeId: await (await import('@/lib/auth')).findEmployeeIdForUser(supabase, userId), readFailed: false }), findEmployeeIdForUser: async () => null }))
 vi.mock('@/lib/dtr-scope', () => ({ getAccessibleDetachmentIds: async () => [], getAccessibleDetachmentScope: async () => ({ ids: [], readFailed: false }) }))
 vi.mock('@/lib/deployment-soundoff/enabled', () => ({ isArrivalSoundoffEnabledForDetachment: () => true }))
-vi.mock('@/lib/rate-limit/wrap', () => ({ gate: async () => ({ allowed: true }), rateLimitError: () => ({ message: 'limited' }) }))
+vi.mock('@/lib/rate-limit/wrap', () => ({
+  gate: async () => (session.limited ? { allowed: false, retryAfter: 1800 } : { allowed: true }),
+  rateLimitError: (r: { retryAfter: number }) => ({ error: 'rate_limit_exceeded', message: 'limited', retryAfter: r.retryAfter }),
+}))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: async () => {}, AUDIT_ACTIONS: { arrival: { record: 'arrival.record', void: 'arrival.void' } } }))
 
 import { recordDeploymentSoundoff } from '@/lib/deployment-soundoff/record'
@@ -31,6 +35,16 @@ describe('recordDeploymentSoundoff — signed out', () => {
 
   it('default: still RETURNS { error: "Not signed in." } for the callers that show it', async () => {
     expect(await recordDeploymentSoundoff({ movementId: 'ao-1' })).toEqual({ error: 'Not signed in.' })
+    expect(adminFrom).not.toHaveBeenCalled()
+  })
+})
+
+// Catches: a queued arrival failing for good at the sound-off cap (the refusal carried only the text, so the replay handler saw no deadline or code).
+describe('recordDeploymentSoundoff — rate limit', () => {
+  it('keeps the readable text in error and adds the code and deadline the offline replay reads; nothing is written', async () => {
+    session.user = { id: 'u1' }
+    session.limited = true
+    expect(await recordDeploymentSoundoff({ movementId: 'ao-1', signedOutThrows: true })).toEqual({ error: 'limited', code: 'rate_limit_exceeded', retryAfter: 1800 })
     expect(adminFrom).not.toHaveBeenCalled()
   })
 })

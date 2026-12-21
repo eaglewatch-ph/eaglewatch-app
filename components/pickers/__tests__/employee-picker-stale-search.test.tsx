@@ -4,7 +4,7 @@
 // gates Enter-to-pick) or the loading flag once a newer query ('Maria') has
 // been typed. Deferred promises let each test settle the two searches in the
 // order that used to break.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import EmployeePicker from '../EmployeePicker'
 import { searchEmployees } from '@/lib/employee-search'
@@ -105,7 +105,7 @@ describe('EmployeePicker: out-of-order search responses are ignored', () => {
     const { slow, fast } = await startTwoSearches()
     vi.mocked(searchEmployeesOffline).mockResolvedValue([CACHED_HIT] as never)
     await settle(() => fast.resolve([MARIA_HIT]))
-    await settle(() => slow.reject(new Error('signal dropped')))
+    await settle(() => slow.reject(new TypeError('Failed to fetch')))
     await act(async () => { await Promise.resolve() })
     expect(screen.getByText('Maria Santos')).toBeTruthy()
     expect(screen.queryByText('Marco Cached')).toBeNull()
@@ -115,12 +115,35 @@ describe('EmployeePicker: out-of-order search responses are ignored', () => {
   it('a stale failure (online and offline both throw) does not clear the newer results or loading', async () => {
     const { slow, fast } = await startTwoSearches()
     vi.mocked(searchEmployeesOffline).mockRejectedValue(new Error('no cache'))
-    await settle(() => slow.reject(new Error('signal dropped')))
+    await settle(() => slow.reject(new TypeError('Failed to fetch')))
     await act(async () => { await Promise.resolve() })
     // stale failure must not end the newer search's loading state
     expect(screen.getByText('Searching…')).toBeTruthy()
     await settle(() => fast.resolve([MARIA_HIT]))
     expect(screen.getByText('Maria Santos')).toBeTruthy()
+  })
+})
+
+// Catches: a typed search the server REFUSES (a user who lost supervisor access: Forbidden) still listing the phone's former saved roster as pickable
+// rows, while a search whose signal drops mid-flight keeps the field form fillable from that roster.
+describe('EmployeePicker typed search falls back to the saved roster only on a network failure', () => {
+  it('online search drops mid-flight (network error): the saved roster answers', async () => {
+    vi.mocked(searchEmployees).mockRejectedValue(new TypeError('Failed to fetch')) // what a dropped request throws
+    vi.mocked(searchEmployeesOffline).mockResolvedValue([CACHED_HIT] as never)
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" /></form>)
+    await typeQuery('Mar')
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByText('Marco Cached')).toBeTruthy()
+  })
+
+  it('online search refused (Forbidden): no rows, the saved roster is not consulted', async () => {
+    vi.mocked(searchEmployees).mockRejectedValue(new Error('Forbidden'))
+    vi.mocked(searchEmployeesOffline).mockResolvedValue([CACHED_HIT] as never)
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" /></form>)
+    await typeQuery('Mar')
+    await act(async () => { await Promise.resolve() })
+    expect(screen.queryByText('Marco Cached')).toBeNull()
+    expect(searchEmployeesOffline).not.toHaveBeenCalled()
   })
 })
 
@@ -171,5 +194,55 @@ describe('EmployeePicker recents are revalidated against searchOpts (#3013)', ()
     fireEvent.click(screen.getByText('Gina Guard'))
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ id: 'e-10', detachment_id: 'det-b', detachment_name: 'Site B' }))
     expect(JSON.parse(window.localStorage.getItem('ew:recent-guards:movement-test') as string)[0].detachment_id).toBe('det-b')
+  })
+})
+
+// #310. Catches: the "Recently filed for" chips disappearing on a phone with no signal (or when the online check fails), although the saved roster can
+// answer the same question, so a guard who files from a site with no coverage had to search for the name again.
+describe('EmployeePicker recents offline and when the online check fails (#310)', () => {
+  const GUARD = { ...row('e-10', 'Gina Guard'), employee_type: 'guard' }
+  const OFFICE = { ...row('e-11', 'Olive Office'), employee_type: 'office' }
+
+  beforeEach(() => {
+    window.localStorage.setItem('ew:recent-guards:movement-test', JSON.stringify([OFFICE, GUARD]))
+    // the saved-roster search honours ids + employeeTypes, as lib/offline/offline-search.ts does
+    vi.mocked(searchEmployeesOffline).mockImplementation((async (_q: string, opts: { ids?: string[]; employeeTypes?: string[] } = {}) =>
+      [GUARD, OFFICE].filter((r) => (opts.ids ?? []).includes(r.id) && (!opts.employeeTypes || opts.employeeTypes.includes(r.employee_type)))) as never)
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('offline: a chip for a recent the saved roster returns, none for one its filters exclude, and no server call', async () => {
+    vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false)
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" recentKey="movement-test" searchOpts={{ employeeTypes: ['guard'] }} /></form>)
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(screen.getByText('Gina Guard')).toBeTruthy()
+    expect(screen.queryByText('Olive Office')).toBeNull()
+    expect(searchEmployees).not.toHaveBeenCalled()
+    expect(searchEmployeesOffline).toHaveBeenCalledWith('', expect.objectContaining({ employeeTypes: ['guard'], ids: ['e-11', 'e-10'] }))
+  })
+
+  it('online but the lookup rejects: the chips come from the saved roster, still filtered', async () => {
+    vi.mocked(searchEmployees).mockRejectedValue(new TypeError('Failed to fetch')) // what a dropped request throws
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" recentKey="movement-test" searchOpts={{ employeeTypes: ['guard'] }} /></form>)
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    expect(screen.getByText('Gina Guard')).toBeTruthy()
+    expect(screen.queryByText('Olive Office')).toBeNull()
+  })
+
+  // Catches: a user who lost supervisor access (the lookup throws Forbidden) still getting selectable chips from the phone's former saved roster.
+  it('online but the lookup is refused (Forbidden): no chips, the saved roster is not consulted', async () => {
+    vi.mocked(searchEmployees).mockRejectedValue(new Error('Forbidden'))
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" recentKey="movement-test" searchOpts={{ employeeTypes: ['guard'] }} /></form>)
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    expect(screen.queryByText('Gina Guard')).toBeNull()
+    expect(searchEmployeesOffline).not.toHaveBeenCalled()
+  })
+
+  it('online lookup AND saved roster both fail: no chip, no crash', async () => {
+    vi.mocked(searchEmployees).mockRejectedValue(new TypeError('Failed to fetch')) // what a dropped request throws
+    vi.mocked(searchEmployeesOffline).mockRejectedValue(new Error('no cache'))
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" recentKey="movement-test" /></form>)
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    expect(screen.queryByText('Gina Guard')).toBeNull()
   })
 })

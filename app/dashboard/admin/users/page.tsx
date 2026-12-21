@@ -13,7 +13,7 @@ import MultipleLoginsSection from './MultipleLoginsSection'
 import { groupMultiLoginEmployees, type EmployeeLinks } from '@/lib/account-links/multi-login'
 import { splitAdminAccounts, isAdminAccount } from '@/lib/account-links/user-buckets'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
-import { findEmployeesByClaimedCodes } from './match-lookup'
+import { findEmployeesByClaimedCodes, type MatchEmployeeRow } from './match-lookup'
 import { lookupPendingNameMatches, unlinkedOfficeNameInputs } from './name-match'
 import { isSystemActor } from '@/lib/system-actor'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
@@ -98,28 +98,26 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
       .filter((p) => !isSystemActor(p.id) && p.status === 'pending' && !isAdminAccount(p.roles) && !p.profile_form_submitted_at && !loginIds.has(p.id) && p.full_name?.trim())
       .map((p) => ({ id: p.id, name: p.full_name }))
     // Unlinked office-staff sign-ups (no guard code) get the same lookup on the name they typed, in the same query batch: a hint only.
-    const { matches, unavailable } = await lookupPendingNameMatches(supabase, [...pendingNames, ...unlinkedOfficeNameInputs(allProfiles, loginIds)])
+    const officeNames = unlinkedOfficeNameInputs(allProfiles, loginIds)
+    const officeIds = new Set(officeNames.map((o) => o.id))
+    const { matches, unavailable } = await lookupPendingNameMatches(supabase, [...pendingNames, ...officeNames])
     const byProfile: Record<string, LinkMatch> = {}
-    if (matches.size === 0) return { byProfile, unavailable }
+    const toLinkMatch = (m: MatchEmployeeRow, contact: string | null): LinkMatch => {
+      const det = Array.isArray(m.detachments) ? m.detachments[0] : m.detachments
+      return { id: m.id, full_name: m.full_name ?? '(unnamed)', status: m.status, detachment_name: det?.name ?? null, guard_code: m.guard_code, contact_number: contact, linked_login_count: 0 }
+    }
+    // Office-staff hints show id, name and guard code only: no contact read, so a failed one cannot hide them.
+    for (const [profileId, m] of matches) if (officeIds.has(profileId)) byProfile[profileId] = toLinkMatch(m, null)
+    const pendingMatches = [...matches].filter(([profileId]) => !officeIds.has(profileId))
+    if (pendingMatches.length === 0) return { byProfile, unavailable }
     try {
-      // contact_number is closed to `authenticated` (same admin-gated read as the linked employees below); the panel compares it.
-      const pii = await loadEmployeePii([...matches.values()].map((m) => m.id), ['contact_number'], "requireAdmin() in dashboard/admin/layout.tsx")
-      for (const [profileId, m] of matches) {
-        const det = Array.isArray(m.detachments) ? m.detachments[0] : m.detachments
-        byProfile[profileId] = {
-          id: m.id,
-          full_name: m.full_name ?? '(unnamed)',
-          status: m.status,
-          detachment_name: det?.name ?? null,
-          guard_code: m.guard_code,
-          contact_number: pii.get(m.id)?.contact_number ?? null,
-          linked_login_count: 0,
-        }
-      }
+      // contact_number is closed to `authenticated` (same admin-gated read as the linked employees below); the Pending panel compares it.
+      const pii = await loadEmployeePii(pendingMatches.map(([, m]) => m.id), ['contact_number'], "requireAdmin() in dashboard/admin/layout.tsx")
+      for (const [profileId, m] of pendingMatches) byProfile[profileId] = toLinkMatch(m, pii.get(m.id)?.contact_number ?? null)
       return { byProfile, unavailable }
     } catch (e) {
       console.error('[admin-users] name match contact read failed', { error: e })
-      return { byProfile: {} as Record<string, LinkMatch>, unavailable: true }
+      return { byProfile, unavailable: true }
     }
   })()
 

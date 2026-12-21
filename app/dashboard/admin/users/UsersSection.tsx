@@ -1168,7 +1168,7 @@ function UserCard({
               isSuperAdmin={isSuperAdmin}
               canOpenEmployees={canOpenEmployees}
             />
-          ) : matchesUnavailable ? (
+          ) : matchesUnavailable && row.displayGuardCode?.trim() ? (
             <MatchesUnavailable />
           ) : row.profile.office_staff_claim ? (
             <OfficeStaffCell row={row} nameMatch={nameMatch} nameMatchesUnavailable={nameMatchesUnavailable} canOpenEmployees={canOpenEmployees} />

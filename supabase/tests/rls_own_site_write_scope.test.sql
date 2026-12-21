@@ -7,6 +7,8 @@
 --   guard_soundoffs     filed_on_behalf, UPDATE / DELETE = admin tier OR (submitter AND NOT filed_on_behalf); the marker is DERIVED by a BEFORE
 --                       INSERT OR UPDATE OF guard_id, submitted_by trigger for session callers below the admin tier (R1-B1 / R1-F1)
 --   viewer_coverage_windows()
+--   record_deviation_action `approved`   admin tier with reports-sa view + edit ONLY (owner 2026-12-21, migration 20270305100000): an SA / supervisor approving (their own
+--                       justification included) is the live gap this closes; `reason` / `for_discipline` keep their own-site scope for SA and supervisor.
 --
 -- Users: 1 DC of A (supervisor) · 2 SA of A (sa+supervisor) · 3 sa-only of A · 4 head SA of client C1 (no assignment) · 5 coverer of B (supervisor)
 --        6 admin · 7 department_manager (tier WITHOUT the literal admin) · 8 inactive SA of A · 9 plain guard · 10 plain guard (files for another)
@@ -15,7 +17,7 @@
 -- non_compliance_view.test.sql); every key / guard / date used below is read back from non_compliance_rows / non_compliance_view, never typed.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(300);
+select plan(306);
 
 set local timezone = 'UTC';
 
@@ -93,6 +95,9 @@ update public.profiles set roles = array['supervisor'],      status = 'active'  
 update public.profiles set roles = array['sa','supervisor'], status = 'active'   where id in (pg_temp.u(2), pg_temp.u(4), pg_temp.u(11));
 update public.profiles set roles = array['sa'],              status = 'active'   where id in (pg_temp.u(3), pg_temp.u(14));
 update public.profiles set roles = array['admin'],           status = 'active'   where id = pg_temp.u(6);
+-- user 6 holds the reports-sa view + edit right through a classification with no restriction on it (user 7, a department_manager, holds it by role)
+update public.profiles set admin_classifications = array['deployment'] where id = pg_temp.u(6);
+delete from public.admin_section_restrictions where classification = 'deployment' and section_key = 'reports-sa';
 update public.profiles set roles = array['department_manager'], status = 'active' where id = pg_temp.u(7);
 update public.profiles set roles = array['sa','supervisor'], status = 'inactive' where id = pg_temp.u(8);
 update public.profiles set roles = array['guard'],           status = 'active'   where id in (pg_temp.u(9), pg_temp.u(10), pg_temp.u(13));
@@ -268,7 +273,7 @@ set local role authenticated;
 select pg_temp.act(2);
 select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%'),                   'ok',    'SA of A: reason on a real A row');
 select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'for_discipline', null), 'ok', 'SA of A: for_discipline (no reason needed)');
-select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'),        'ok',    'SA of A (sa + supervisor): approved');
+select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'),        '42501', 'SA of A (sa + supervisor): approved -> 42501 (admin tier only; their own justification included)');
 select is(pg_temp.try(1, 'late_start:' || pg_temp.e(22) || '%'),                    'ok',    'duplicate-key rows (two late starts, one day): the key resolves (limit 1)');
 select is(pg_temp.try(1, 'missing_end:%'),                                          'ok',    'family missing_end');
 select is(pg_temp.try(1, 'seven_day:%'),                                            'ok',    'family seven_day');
@@ -313,12 +318,13 @@ select is(pg_temp.try(1, 'warning:duty:' || pg_temp.e(25) || '%'),              
 select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'for_discipline', null), 'ok', 'sa-only caller: for_discipline ok');
 select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'),           '42501', 'sa-only caller: approved -> 42501');
 select pg_temp.act(1);
-select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'),           'ok',    'DC of A (supervisor): approved at A');
+select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'),           '42501', 'DC of A (supervisor): approved at A -> 42501 (admin tier only)');
 select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%'),                       'ok',    'DC of A: reason at A');
 select is(pg_temp.try(2, 'late_start:%', 'approved'),                                  '42501', 'DC of A: approved at B -> 42501');
 select is(pg_temp.try(2, 'late_start:%'),                                              '42501', 'DC of A: reason at B -> 42501');
 select pg_temp.act(4);
-select is(pg_temp.try(2, 'late_start:%', 'approved'),                                  'ok',    'head SA of C1: approved at B (head scope, no assignment)');
+select is(pg_temp.try(2, 'late_start:%', 'approved'),                                  '42501', 'head SA of C1: approved at B (head scope) -> 42501 (admin tier only)');
+select is(pg_temp.try(2, 'late_start:%'),                                              'ok',    'head SA of C1: reason at B (head scope, no assignment) still works');
 select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%'),                       'ok',    'head SA of C1: reason at A');
 select is(pg_temp.try(3, 'late_start:%'),                                              '42501', 'head SA of C1: reason at D (other client) -> 42501');
 select is(pg_temp.try(3, 'late_start:%', 'approved'),                                  '42501', 'head SA of C1: approved at D -> 42501');
@@ -336,6 +342,23 @@ select is(pg_temp.rda('late_start:' || pg_temp.e(21) || ':2026-03-10', pg_temp.d
 select pg_temp.act(7);
 select is(pg_temp.try(3, 'late_start:%', 'approved'),                                  'ok',    'department_manager (tier without the admin literal): approved at D');
 select is(pg_temp.try(2, 'late_start:%'),                                              'ok',    'department_manager: reason at B');
+-- an admin WITHOUT the reports-sa edit / view right: refused for `approved` (the same approver rule as 7th-Day Duty), `reason` unchanged
+reset role;
+insert into public.admin_section_restrictions (classification, section_key, restricted_action) values ('deployment', 'reports-sa', 'write');
+set local role authenticated;
+select pg_temp.act(6);
+select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'),           '42501', 'admin with reports-sa view only (write-restricted): approved -> 42501');
+select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%'),                       'ok',    'admin with reports-sa view only: reason still works');
+reset role;
+update public.admin_section_restrictions set restricted_action = 'read' where classification = 'deployment' and section_key = 'reports-sa';
+set local role authenticated;
+select pg_temp.act(6);
+select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'),           '42501', 'admin who cannot view reports-sa (read-restricted): approved -> 42501');
+reset role;
+delete from public.admin_section_restrictions where classification = 'deployment' and section_key = 'reports-sa';
+set local role authenticated;
+select pg_temp.act(6);
+select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'),           'ok',    'admin: approved again once the restriction is lifted (allow control)');
 select pg_temp.act(8);
 select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%'),                       '42501', 'inactive SA of A -> 42501');
 select pg_temp.act(9);
@@ -353,12 +376,12 @@ select is(pg_temp.st('select * from public.viewer_coverage_windows()'),         
 reset role;
 
 -- what was stored is the SERVER row (guard / category / kind), by every family the SA of A wrote
-select is((select count(*)::int from public.deviation_actions where submitted_by = pg_temp.u(2) and deviation_key not like 'k-%'), 15, 'user 2 wrote 15 actions (the accepted calls above; refusals wrote nothing)');
+select is((select count(*)::int from public.deviation_actions where submitted_by = pg_temp.u(2) and deviation_key not like 'k-%'), 14, 'user 2 wrote 14 actions (the accepted calls above; refusals wrote nothing)');
 select is((select count(distinct da.id)::int
              from public.deviation_actions da
              join pg_temp.ev e on e.row_key = da.deviation_key and e.detachment_id = da.detachment_id and e.guard_id is not distinct from da.guard_id
                               and e.category = da.deviation_category and e.kind = da.deviation_kind
-            where da.submitted_by = pg_temp.u(2)), 15, 'stored guard / detachment / category / kind equal the reader row for every accepted call');
+            where da.submitted_by = pg_temp.u(2)), 14, 'stored guard / detachment / category / kind equal the reader row for every accepted call');
 select is((select string_agg(distinct deviation_kind, ',' order by deviation_kind) from public.deviation_actions where submitted_by = pg_temp.u(2) and deviation_category = 'warning'),
           'day_5,day_6', 'warning rows are stored as day_5 / day_6 (the payload IAS prefill copies)');
 select is((select count(*)::int from public.deviation_actions where deviation_key like 'warning:duty:%' and deviation_category = 'warning' and guard_id is not null), 4,
@@ -759,7 +782,10 @@ select is((select active::text || '/' || coalesce(floor::text, '-') || '/' || pa
 -- never activated: unchanged (the same calls are refused below once active)
 set local role authenticated;
 select pg_temp.act(2);
-select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), 'ok', 'never activated: SA of A approves a seven_day row (today''s behaviour, unchanged)');
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'never activated: SA of A cannot approve a seven_day row (admin tier only)');
+select pg_temp.act(6);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), 'ok', 'never activated: an admin approves a seven_day row (today''s behaviour, unchanged)');
+select pg_temp.act(2);
 select is(pg_temp.sd(1, 61, '2026-04-09', 'reason'),   'ok', 'never activated: SA of A justifies a seven_day row (unchanged)');
 reset role;
 
@@ -786,21 +812,27 @@ select pg_temp.act(6);
 select is(pg_temp.sd(3, 62, '2026-04-16', 'approved', 'mcdonalds'), 'ok', 'a post-floor row at a client that is neither McDonalds nor Planet Sports stays open, whatever hint the caller sends');
 select is(pg_temp.sd(3, 62, '2026-04-16', 'reason', 'planet-sports'), 'ok', '... and so does a justification with a Planet Sports hint (the database decides the client)');
 -- pre-floor and the streak that crosses the floor: each day by its own work date
+select pg_temp.act(6);
+select is(pg_temp.sd(1, 61, '2026-04-07', 'approved'), 'ok',    'floor-crossing streak: the pre-floor day (04-07) can still be approved (by an admin)');
 select pg_temp.act(2);
-select is(pg_temp.sd(1, 61, '2026-04-07', 'approved'), 'ok',    'floor-crossing streak: the pre-floor day (04-07) can still be approved');
 select is(pg_temp.sd(1, 61, '2026-04-07', 'reason'),   'ok',    'floor-crossing streak: the pre-floor day can still be justified');
+select pg_temp.act(6);
 select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'floor-crossing streak: the day ON the floor (04-08) is refused');
 select is(pg_temp.sd(1, 61, '2026-04-09', 'approved'), '42501', 'floor-crossing streak: the post-floor day (04-09) is refused');
 select is(pg_temp.sd(1, 24, '2026-03-07', 'approved'), 'ok',    'pre-floor: an older seven_day row (03-07) works');
+select pg_temp.act(2);
 -- actions and kinds that stay open
 select is(pg_temp.sd(1, 61, '2026-04-08', 'for_discipline'), 'ok', 'active: for_discipline on a post-floor seven_day row still works');
 select pg_temp.act(6);
 select is(pg_temp.sd(1, 61, '2026-04-09', 'for_discipline'), 'ok', 'active: admin for_discipline on a post-floor seven_day row still works');
+select pg_temp.act(6);
+select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'), 'ok', 'active: late_start approved (by an admin) still works');
 select pg_temp.act(2);
-select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'approved'), 'ok', 'active: late_start approved still works');
 select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%'),             'ok', 'active: late_start reason still works');
 select is(pg_temp.try(1, 'late_start:' || pg_temp.e(21) || '%', 'for_discipline', null), 'ok', 'active: late_start for_discipline still works');
-select is(pg_temp.try(1, 'two_off:%', 'approved'), 'ok', 'active: another attendance kind (two_off) approved still works');
+select pg_temp.act(6);
+select is(pg_temp.try(1, 'two_off:%', 'approved'), 'ok', 'active: another attendance kind (two_off) approved (by an admin) still works');
+select pg_temp.act(2);
 -- warning:duty keys are closed for every action
 select is(pg_temp.wn('reason'),         '42501', 'active: a duty warning cannot be justified through the old path');
 select is(pg_temp.wn('approved'),       '42501', 'active: a duty warning cannot be approved through the old path');
@@ -825,18 +857,20 @@ select is((select count(*)::int from public.deviation_actions where deviation_ke
 update public.seven_day_control set reconcile_paused = true where id;
 select is((select active::text || '/' || paused::text from public.seven_day_status()), 'true/true', 'closure fixture: reconcile paused');
 set local role authenticated;
+select pg_temp.act(6);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'paused: an admin approving a post-floor seven_day row is STILL refused (a pause never reopens the legacy path)');
+select is(pg_temp.sd(1, 61, '2026-04-07', 'approved'), 'ok',    'paused: the pre-floor day is still open');
 select pg_temp.act(2);
-select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'paused: SA approving a post-floor seven_day row is STILL refused (a pause never reopens the legacy path)');
 select is(pg_temp.sd(1, 61, '2026-04-09', 'reason'),   '42501', 'paused: justifying a post-floor row is still refused');
 select is(pg_temp.wn('reason'),                         '42501', 'paused: a duty warning is still refused');
-select is(pg_temp.sd(1, 61, '2026-04-07', 'approved'), 'ok',    'paused: the pre-floor day is still open');
 reset role;
 -- resumed
 update public.seven_day_control set reconcile_paused = false where id;
 set local role authenticated;
+select pg_temp.act(6);
+select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'resumed: an admin approving a post-floor seven_day row is still refused');
+select is(pg_temp.wn('approved'),                       '42501', 'resumed: an admin approving a duty warning is still refused');
 select pg_temp.act(2);
-select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'resumed: SA approving a post-floor seven_day row is still refused');
-select is(pg_temp.wn('approved'),                       '42501', 'resumed: a duty warning is still refused');
 select is(pg_temp.sd(1, 61, '2026-04-07', 'reason'),   'ok',    'resumed: the pre-floor day is still open');
 reset role;
 

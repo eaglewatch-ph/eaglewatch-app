@@ -3,7 +3,9 @@ import { addDaysPHT, todayPHT } from '@/lib/datetime/pht'
 import { isLocalSupabaseUrl } from './local-url.mjs'
 
 // LOCAL ONLY - fixtures for e2e/seven-day-duty.spec.ts. Same guard as the other seeds (local Supabase only, service role).
-//   SA       a throwaway Security Assistant LOGIN linked to a throwaway `sa` employee on the E2E detachment (roster link)
+//   site     a throwaway detachment of its own: a detachment may have at most ONE Security Assistant (trigger), and the other SA specs link their SA to the shared
+//            E2E_TEST_DETACHMENT_ID, so sharing it made this seed collide with them whenever they overlapped (parallel workers) or ran after this one (the link stays)
+//   SA       a throwaway Security Assistant LOGIN linked to a throwaway `sa` employee on that site (roster link)
 //   ADMIN 1  a throwaway admin (classification `operations`) who returns the justification
 //   ADMIN 2  a DIFFERENT throwaway admin who approves it
 //   guard    a throwaway guard with ONE pending 7th-day duty yesterday (a day-7 row, as reconcile would create it)
@@ -29,12 +31,17 @@ const ADMIN1_ID = 'e2c30000-0000-4000-8000-000000000002'
 const ADMIN2_ID = 'e2c30000-0000-4000-8000-000000000003'
 const SA_ID = 'e2c30000-0000-4000-8000-000000000004'
 const GUARD_ID = 'e2c30000-0000-4000-8000-000000000005'
+const DETACHMENT_ID = 'e2c30000-0000-4000-8000-000000000006'
+const DETACHMENT_NAME = 'E2E Seven Day Site'
 
 export async function seedSevenDay() {
   const s = db()
-  const detachmentId = process.env.E2E_TEST_DETACHMENT_ID
+  const detachmentId = DETACHMENT_ID
   const password = process.env.E2E_TEST_PASSWORD
-  if (!password || !detachmentId) throw new Error('seven-day e2e needs E2E_TEST_PASSWORD + E2E_TEST_DETACHMENT_ID (source e2e/fixtures/test-env.sh)')
+  if (!password) throw new Error('seven-day e2e needs E2E_TEST_PASSWORD (source e2e/fixtures/test-env.sh)')
+  // never deleted (the duty rows below point at it and the 7th-day tables are append-only), so every run re-uses it
+  const site = await s.from('detachments').upsert({ id: detachmentId, name: DETACHMENT_NAME, area: 'NCR', city: 'Manila', status: 'operational', allows_consecutive_do: false }, { onConflict: 'id' })
+  if (site.error) throw new Error(`site: ${site.error.message}`)
 
   for (const [id, email, name, profile] of [
     [SA_USER_ID, SA_EMAIL, SA_NAME, { roles: ['guard', 'supervisor', 'sa'], admin_classifications: [], last_accessibility_at: new Date().toISOString() }],
@@ -48,8 +55,17 @@ export async function seedSevenDay() {
   }
   const sa = await s.from('employees').upsert({ id: SA_ID, full_name: SA_NAME, employee_type: 'sa', status: 'on_duty', guard_code: 'E2E-SA-7TH1', user_id: SA_USER_ID }, { onConflict: 'id' })
   if (sa.error) throw new Error(`SA: ${sa.error.message}`)
-  const link = await s.from('detachment_supervisors').upsert({ detachment_id: detachmentId, employee_id: SA_ID, position: 'Security Assistant' }, { onConflict: 'detachment_id,employee_id', ignoreDuplicates: true })
-  if (link.error) throw new Error(`roster link: ${link.error.message}`)
+  // NOT upsert: the BEFORE INSERT trigger detachment_supervisors_sa_uniqueness() fires with a fresh NEW.id before ON CONFLICT resolves, so re-seeding an already-linked SA (the
+  // retry of a failed attempt re-runs this seed on the same database) raised "at most one Security Assistant" and hid the real failure. Insert only when the link is missing.
+  // a database seeded before this spec had a site of its own still holds the SA on the shared detachment, which blocks the other SA specs there
+  const stale = await s.from('detachment_supervisors').delete().eq('employee_id', SA_ID).neq('detachment_id', detachmentId)
+  if (stale.error) throw new Error(`stale roster link: ${stale.error.message}`)
+  const have = await s.from('detachment_supervisors').select('id').eq('detachment_id', detachmentId).eq('employee_id', SA_ID).limit(1)
+  if (have.error) throw new Error(`roster link lookup: ${have.error.message}`)
+  if ((have.data ?? []).length === 0) {
+    const link = await s.from('detachment_supervisors').insert({ detachment_id: detachmentId, employee_id: SA_ID, position: 'Security Assistant' })
+    if (link.error) throw new Error(`roster link: ${link.error.message}`)
+  }
   const guard = await s.from('employees').upsert({ id: GUARD_ID, full_name: GUARD_NAME, employee_type: 'guard', status: 'on_duty', guard_code: GUARD_CODE, detachment_id: detachmentId }, { onConflict: 'id' })
   if (guard.error) throw new Error(`guard: ${guard.error.message}`)
 

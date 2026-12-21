@@ -83,8 +83,14 @@ test('a different admin approves, and Copy gives the exact report text', async (
   await page.getByRole('button', { name: 'Approve' }).first().click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Approve' }).click()
   await expect(section(page, 'Approved').getByText(GUARD_NAME).first()).toBeVisible()
-  await section(page, 'Approved').getByRole('button', { name: 'Copy' }).first().click()
-  const text = await page.evaluate(() => navigator.clipboard.readText())
+  // The row is painted "Approved" from the action's result before the revalidated page (the one that carries the approver's name) arrives, and a Copy in that window has no
+  // decision to read: "Status: Approved by an approver —". Copy again until the text holds the approver, then check every line exactly.
+  const copyText = async () => {
+    await section(page, 'Approved').getByRole('button', { name: 'Copy' }).first().click()
+    return page.evaluate(() => navigator.clipboard.readText())
+  }
+  await expect.poll(copyText).toContain(`Status: Approved by ${ADMIN2_NAME} `)
+  const text = await copyText()
   const d = (ymd: string) => formatShortDatePHT(ymd, { year: true })
   const lines = text.split('\n')
   expect(lines.slice(0, 5)).toEqual([

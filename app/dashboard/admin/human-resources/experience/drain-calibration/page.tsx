@@ -5,7 +5,12 @@ import { canEditSection } from '@/lib/admin-rbac/access'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
+import { Button } from '@/components/ui/button'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { ExperienceReadError } from '@/lib/experience/read-error'
+import { FetchAllRowsError } from '@/lib/dashboard/fetch-all-rows'
 import { loadDrainCalibrationData } from './data'
 import { DrainCalibrationClient } from './DrainCalibrationClient'
 
@@ -19,23 +24,34 @@ export default async function DrainCalibrationPage() {
   // setDrainOverride / clearDrainOverride need Human Resources edit; viewers see the thresholds read-only.
   const canEdit = canEditSection(access, 'human-resources')
   const admin = createAdminClient()
-  const calib = await loadDrainCalibrationData(admin)
+  const calib = await loadDrainCalibrationData(admin).catch((e: unknown) => {
+    // Only a read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    if (e instanceof ExperienceReadError || e instanceof FetchAllRowsError) return null
+    throw e
+  })
+  const backLink = (
+    <Button asChild variant="outline" className={TAP_MD}>
+      {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
+      <Link href="/dashboard/admin/human-resources/experience">Back to Experience</Link>
+    </Button>
+  )
+
+  if (!calib) {
+    return (
+      <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
+        <PageHeading title="Drain-alert calibration" secondary={backLink} />
+        <LoadFailedAlert what="the alert thresholds" />
+      </div>
+    )
+  }
 
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
-      <header className="space-y-1">
-        <Link
-          href="/dashboard/admin/human-resources/experience"
-          className={cn('text-sm text-gray-500 hover:text-gray-700 inline-flex items-center', TAP_MD)}
-        >
-          ← Experience
-        </Link>
-        <h1 className="text-2xl font-bold">Drain-alert calibration</h1>
-        <p className="text-sm text-gray-500">
-          What the experience-drain warn/danger thresholds are, where they come from, and a manual override
-          when you need to control them directly.
-        </p>
-      </header>
+      <PageHeading
+        title="Drain-alert calibration"
+        caption="The warning and serious levels for the experience-drain alert, where they come from, and a manual override when you need to set them yourself."
+        secondary={backLink}
+      />
 
       <DrainCalibrationClient
         resolved={calib.resolved}

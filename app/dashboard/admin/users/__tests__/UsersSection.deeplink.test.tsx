@@ -340,6 +340,12 @@ describe('Unlinked office-staff name hint', () => {
     expect(document.body.textContent).not.toContain('match:')
   })
 
+  // Failure caught: a hint for a guard who already has a login (or has left) reading like a plain linkable match, so the admin trusts it as a free record.
+  it('says when the matched employee already has a login or has left', () => {
+    unlinked({ matchByName: { u1: { ...match, status: 'resigned', linked_login_count: 1 } } })
+    expect(document.body.textContent).toContain('Office staff? Name matches guard 19523 (Resigned · already has a login)')
+  })
+
   // Failure caught: the hint replacing the office text when the name matched nobody.
   it('keeps the plain office text without a match', () => {
     unlinked({ matchByName: {} })

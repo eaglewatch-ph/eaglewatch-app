@@ -3,6 +3,7 @@ import {
   resolveEmailLogLabel,
   resolveEmailLogResourceHref,
   isTestSend,
+  emailLogReasonLabel,
   SOURCE_LABELS,
   EMAIL_KIND_LABELS,
 } from './email-log-display'
@@ -69,6 +70,15 @@ describe('isTestSend', () => {
   it('is false for a real send', () => {
     expect(isTestSend('incident', 'incident.report')).toBe(false)
     expect(isTestSend('personal', null)).toBe(false)
+  })
+})
+
+describe('emailLogReasonLabel', () => {
+  // Catches: an admin seeing the raw word given_up on a row the retry schedule gave up on
+  it('reads the give-up trace as a sentence, not the logged word', () => {
+    expect(emailLogReasonLabel('given_up')).toBe('Given up after 5 tries')
+    expect(emailLogReasonLabel('daily_reserve')).toBe('Held — daily limit')
+    expect(emailLogReasonLabel('paused')).toBe('paused')
   })
 })
 

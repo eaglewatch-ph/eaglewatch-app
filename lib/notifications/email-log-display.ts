@@ -1,6 +1,7 @@
 // Pure display helpers for the Email Activity Log. NO I/O, NO next/headers — safe
 // to import from the server page, the CSV export route, and unit tests alike.
 // Single source of truth for how a logged email row is labeled and linked.
+import { MAX_EMAIL_ATTEMPTS } from './email-retry-policy'
 
 /** Coarse `source` bucket → friendly label. Mirrors (and supersedes) the map that
  *  used to live inline in the email-log page; new buckets added for the labeled sites. */
@@ -20,7 +21,9 @@ export const SOURCE_LABELS: Record<string, string> = {
 
 /** Plain label for a suppress reason where the raw word reads badly; every other reason shows as logged. */
 export function emailLogReasonLabel(reason: string): string {
-  return reason === 'daily_reserve' ? 'Held — daily limit' : reason
+  if (reason === 'daily_reserve') return 'Held — daily limit'
+  if (reason === 'given_up') return `Given up after ${MAX_EMAIL_ATTEMPTS} tries`
+  return reason
 }
 
 /** Friendly labels for email-only `kind`s that are NOT notification-registry kinds

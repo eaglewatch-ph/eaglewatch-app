@@ -62,7 +62,9 @@ describe('runBulkUndoRows', () => {
   it('guard_moved rows: keptMovedOn carries the count, the audit says kept_guard_moved, and they are not counted as reverted', async () => {
     const c = client({ data: [row('m1'), row('m2', { o_undone: false, o_skip_reason: 'guard_moved' }), row('m3', { o_undone: false, o_skip_reason: 'guard_moved' })] })
     const r = await runBulkUndoRows({ supabase: c, token: TOKEN, unassignIfStoreClosed: false, logSource: 't', auditMeta: { source: 'x' } })
-    expect(r).toEqual({ ok: true, undone: 1, keptMovedOn: 2 })
+    expect(r).toEqual({ ok: true, undone: 1, keptMovedOn: 2, keptGuards: [
+      { guardId: 'g-m2', name: null, reason: 'guard_moved' }, { guardId: 'g-m3', name: null, reason: 'guard_moved' },
+    ] })
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({
       action: 'guard_movement.bulk_apply_undo', metadata: expect.objectContaining({ reverted: 1, kept_guard_moved: 2 }),
     }))
@@ -72,7 +74,42 @@ describe('runBulkUndoRows', () => {
   it('held / unprovable rows: keptReasons carries their per-reason counts next to the keptMovedOn total', async () => {
     const c = client({ data: [row('m1', { o_undone: false, o_skip_reason: 'provenance_unverified' }), row('m2', { o_undone: false, o_skip_reason: 'guard_moved' }), row('m3', { o_undone: false, o_skip_reason: 'provenance_unverified' })] })
     const r = await runBulkUndoRows({ supabase: c, token: TOKEN, unassignIfStoreClosed: false, logSource: 't' })
-    expect(r).toEqual({ ok: true, undone: 0, keptMovedOn: 3, keptReasons: { provenance_unverified: 2 } })
+    expect(r).toEqual({ ok: true, undone: 0, keptMovedOn: 3, keptReasons: { provenance_unverified: 2 }, keptGuards: [
+      { guardId: 'g-m1', name: null, reason: 'provenance_unverified' }, { guardId: 'g-m2', name: null, reason: 'guard_moved' }, { guardId: 'g-m3', name: null, reason: 'provenance_unverified' },
+    ] })
+  })
+
+  // Failure caught (#251): a held guard and an unconfirmed-prior-store guard in one batch came back as two bare counts, so the toast could not say which
+  // guard needed a hold cleared and which needed reassigning.
+  it('one held and one unconfirmed-prior-store guard: keptGuards names each guard with its own reason', async () => {
+    const rpc = vi.fn(async () => ({ data: [row('m1', { o_undone: false, o_skip_reason: 'provenance_unverified' }), row('m2', { o_undone: false, o_skip_reason: 'prior_store_missing' }), row('m3')], error: null }))
+    const inFn = vi.fn(async () => ({ data: [{ id: 'g-m1', full_name: 'Guard One' }, { id: 'g-m2', full_name: 'Guard Two' }], error: null }))
+    const c = { rpc, from: vi.fn(() => ({ select: vi.fn(() => ({ in: inFn })) })) }
+    const r = await runBulkUndoRows({ supabase: c, token: TOKEN, unassignIfStoreClosed: false, logSource: 't' })
+    expect(r.keptGuards).toEqual([
+      { guardId: 'g-m1', name: 'Guard One', reason: 'provenance_unverified' },
+      { guardId: 'g-m2', name: 'Guard Two', reason: 'prior_store_missing' },
+    ])
+    expect(inFn).toHaveBeenCalledWith('id', ['g-m1', 'g-m2'])
+  })
+
+  // Failure caught: without the server-side slice every skipped guard of a large batch was looked up and listed in the toast.
+  it('more than five skipped guards: only the first five are named and looked up, keptMovedOn keeps the full count', async () => {
+    const ids = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7']
+    const T = { movementIds: ids, episodeIds: ids.map(() => null) as (string | null)[] }
+    const rpc = vi.fn(async () => ({ data: ids.map((id) => row(id, { o_undone: false, o_skip_reason: 'guard_moved' })), error: null }))
+    const inFn = vi.fn(async () => ({ data: [], error: null }))
+    const c = { rpc, from: vi.fn(() => ({ select: vi.fn(() => ({ in: inFn })) })) }
+    const r = await runBulkUndoRows({ supabase: c, token: T, unassignIfStoreClosed: false, logSource: 't' })
+    expect(inFn).toHaveBeenCalledWith('id', ['g-m1', 'g-m2', 'g-m3', 'g-m4', 'g-m5'])
+    expect(r).toMatchObject({ ok: true, keptMovedOn: 7 })
+    expect(r.ok && r.keptGuards).toHaveLength(5)
+  })
+
+  it('a failed name lookup still returns the skipped guards (name null), never an error', async () => {
+    const c = { rpc: vi.fn(async () => ({ data: [row('m1', { o_undone: false, o_skip_reason: 'guard_moved' })], error: null })) }
+    const r = await runBulkUndoRows({ supabase: c, token: TOKEN, unassignIfStoreClosed: false, logSource: 't' })
+    expect(r).toMatchObject({ ok: true, keptMovedOn: 1, keptGuards: [{ guardId: 'g-m1', name: null, reason: 'guard_moved' }] })
   })
 
   it('a clean undo has no keptClosed and no unassigned key', async () => {

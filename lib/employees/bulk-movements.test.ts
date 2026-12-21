@@ -5,7 +5,7 @@ import {
   requiresEndDate, requiresReason, requiresTargetDetachment,
   partitionAppliedMoves, undoMovesForToken, formatGuardLabel, MOVE_NOT_VERIFIED_REASON,
   STATUS_NOT_VERIFIED_REASON, BULK_APPLY_FAILED_MESSAGE, hasFailedApplyGroup, type AppliedMoveRow,
-  describeSkipReason, bulkRpcFailureMessage, BULK_APPLY_BUSY_MESSAGE, BULK_UNDO_BUSY_MESSAGE, BULK_UNDO_FAILED_MESSAGE, summarizeUndoRows, undoKeptClosedMessage, undoMovedOnMessage, undoWithoutStoreResult,
+  describeSkipReason, bulkRpcFailureMessage, BULK_APPLY_BUSY_MESSAGE, BULK_UNDO_BUSY_MESSAGE, BULK_UNDO_FAILED_MESSAGE, summarizeUndoRows, undoKeptClosedMessage, undoMovedOnMessage, undoMovedOnGuardLines, undoWithoutStoreResult,
 } from './bulk-movements'
 
 describe('bulk-movement allowlist', () => {
@@ -275,6 +275,22 @@ describe('summarizeUndoRows: guard_moved rows (#1752)', () => {
 })
 
 // #213: a held / unprovable skip was folded into the generic "moved on ... undo them one at a time" advice, though the single undo refuses it too.
+describe('undoMovedOnGuardLines (#251)', () => {
+  it('one line per guard with its own advice, capped with an "and N more" line', () => {
+    const lines = undoMovedOnGuardLines([
+      { guardId: 'g1', name: 'Guard One', reason: 'provenance_unverified' },
+      { guardId: 'g2', name: 'Guard Two', reason: 'prior_store_missing' },
+      { guardId: 'g3', name: null, reason: 'guard_moved' },
+    ], 5)
+    expect(lines).toEqual([
+      `Guard One: ${describeSkipReason('provenance_unverified')}`,
+      `Guard Two: ${describeSkipReason('prior_store_missing')}`,
+      `A guard: ${describeSkipReason('guard_moved')}`,
+      'and 2 more',
+    ])
+  })
+})
+
 describe('undoMovedOnMessage: per-reason skips (#213)', () => {
   it('summarizeUndoRows counts the non-guard_moved reasons separately and keeps them in keptMovedOn', () => {
     const rows = [

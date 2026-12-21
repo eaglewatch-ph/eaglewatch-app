@@ -49,12 +49,12 @@ const datedExitRow: BackfillRow = {
 }
 const pendingExitRow: BackfillRow = { ...datedExitRow, episodeId: 'ep-3', employeeId: 'emp-3', name: 'Pending Exit', tab: 'pending', start: null }
 
-function renderList() {
+function renderList(extra: BackfillRow[] = []) {
   render(
     <RefreshGate><BackfillWorklistClient
       canEdit
       today="2026-10-02"
-      rows={[markerRow, datedExitRow, pendingExitRow]}
+      rows={[markerRow, datedExitRow, pendingExitRow, ...extra]}
       priorStint={counts}
       undatedExit={counts}
       initialKind="prior_stint"
@@ -121,6 +121,8 @@ describe('BackfillWorklistClient row keeps its controls locked until the refresh
     expect(actions.datePriorStint).toHaveBeenCalledTimes(1)
     expect(saveBtn()).toBeDisabled()
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    // Catches: a field changed after Save that the closing box silently drops.
+    for (const label of ['Start date', 'End date', 'Note (optional)']) expect(within(screen.getByRole('dialog')).getByLabelText(label)).toBeDisabled()
     await gate.release()
     // A saved row closes its box once the refreshed rows landed; a rejected one stays open with its error and an enabled Save.
     if (kind === 'ok') await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -197,6 +199,24 @@ describe('BackfillWorklistClient run() — repaints after every settled attempt'
     await within(screen.getByRole('dialog')).findByRole('alert')
     expect(actions.datePriorStint).not.toHaveBeenCalled()
     expect(refresh).not.toHaveBeenCalled()
+  })
+})
+
+// Catches: the box telling HR a guard "left on" a bulk-close placeholder date (the real exit date is unknown), or printing "Invalid Date" for no date.
+describe('BackfillWorklistClient Enter dates — what the box says about the exit date', () => {
+  const placeholderRow: BackfillRow = { ...pendingExitRow, episodeId: 'ep-4', employeeId: 'emp-4', name: 'Placeholder Exit', exitDateIsPlaceholder: true }
+  const noDateRow: BackfillRow = { ...pendingExitRow, episodeId: 'ep-5', employeeId: 'emp-5', name: 'No Date Exit', exitDate: null }
+
+  it.each([
+    ['a real date', 'Pending Exit', /They left on/, /Their real exit date is unknown/],
+    ['a placeholder date', 'Placeholder Exit', /Their real exit date is unknown/, /They left on/],
+    ['no date', 'No Date Exit', /no exit date on record/, /Invalid Date|They left on/],
+  ])('%s', async (_n, who, shown, hidden) => {
+    renderList([placeholderRow, noDateRow])
+    fireEvent.click(screen.getByRole('button', { name: /Exits with no start date/ }))
+    const box = await openDates(who)
+    expect(within(box).getByText(shown)).toBeTruthy()
+    expect(within(box).queryByText(hidden)).toBeNull()
   })
 })
 

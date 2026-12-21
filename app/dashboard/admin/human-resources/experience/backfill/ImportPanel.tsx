@@ -140,7 +140,8 @@ export function ImportPanel() {
             onChange={e => setText(e.target.value)}
             rows={4}
             placeholder={'10304,2018-06-27,2023-12-28,dismissed,'}
-            className={cn('mt-1 font-mono text-xs', TAP_MD)}
+            // max-h: a large pasted or uploaded file scrolls inside the box instead of pushing the preview far down the page.
+            className={cn('mt-1 max-h-48 overflow-y-auto font-mono text-xs', TAP_MD)}
           />
         </label>
         <div className="flex flex-wrap items-center gap-2">

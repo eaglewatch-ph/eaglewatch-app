@@ -1,7 +1,7 @@
 // app/dashboard/admin/human-resources/experience/backfill/BackfillWorklistClient.tsx
 'use client'
 
-import { useEffect, useMemo, useState, useTransition, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from 'react'
 import Link from 'next/link'
 import { Download, OctagonAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -88,6 +88,8 @@ export function BackfillWorklistClient({
   // Set when a write in the open box succeeded: the box closes once the transition (write plus refresh) has settled, i.e. the refreshed rows landed.
   const [closeWhenSettled, setCloseWhenSettled] = useState(false)
   const [pending, startTransition] = useTransition()
+  // The button that opened the date box: Radix returns focus only to a registered trigger, and this box has none.
+  const openerRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
     if (closeWhenSettled && !pending) { setCloseWhenSettled(false); setDialog(null) }
   }, [closeWhenSettled, pending])
@@ -237,7 +239,9 @@ export function BackfillWorklistClient({
         ),
         cardRender: r => (
           <span className="inline-flex flex-wrap items-center gap-2">
-            <span>Left <PhtDate ymd={r.exitDate ?? ''} /></span>
+            {r.exitDate
+              ? <span>{r.exitDateIsPlaceholder ? 'Closed' : 'Left'} <PhtDate ymd={r.exitDate} /></span>
+              : dash}
             {placeholderChip(r)}
           </span>
         ),
@@ -425,7 +429,15 @@ export function BackfillWorklistClient({
 
       {/* Enter dates: the row's form. Stays open and locked while the write and the refresh run; closes when the refreshed rows land. */}
       <Dialog open={dialog?.type === 'dates'} onOpenChange={o => { if (!o && !pending) closeDialog() }}>
-        <DialogContent>
+        <DialogContent
+          className="max-h-[90dvh] overflow-y-auto"
+          onOpenAutoFocus={() => { openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }}
+          onCloseAutoFocus={e => {
+            // Put focus back on the opener unless it left the page (a refresh moved the row away).
+            const opener = openerRef.current
+            if (opener?.isConnected) { e.preventDefault(); opener.focus() }
+          }}
+        >
           {dlg && dialog?.type === 'dates' && (
             <form
               className="grid gap-4"
@@ -436,7 +448,13 @@ export function BackfillWorklistClient({
                 <DialogTitle className="pr-8">Enter dates for {dlg.name}</DialogTitle>
                 <DialogDescription>
                   {dlgIsExit ? (
-                    <>Enter when they started, from the 201 file. They left on <PhtDate ymd={dlg.exitDate ?? ''} />, so the start can be no later than that.</>
+                    dlg.exitDateIsPlaceholder && dlg.exitDate ? (
+                      <>Enter when they started, from the 201 file. Their real exit date is unknown: <PhtDate ymd={dlg.exitDate} /> is only when the record was closed, so the start can be no later than that.</>
+                    ) : dlg.exitDate ? (
+                      <>Enter when they started, from the 201 file. They left on <PhtDate ymd={dlg.exitDate} />, so the start can be no later than that.</>
+                    ) : (
+                      <>Enter when they started, from the 201 file. There is no exit date on record for this row.</>
+                    )
                   ) : (
                     <>Enter when this earlier job started and ended, from the 201 file. It must end before the current job starts.</>
                   )}
@@ -445,17 +463,17 @@ export function BackfillWorklistClient({
               <div className="space-y-3">
                 <div className="space-y-1">
                   <label htmlFor="backfill-start" className="text-sm font-medium">Start date</label>
-                  <Input id="backfill-start" type="date" value={start} max={startMax} onChange={e => setStart(e.target.value)} className={TAP_MD} />
+                  <Input id="backfill-start" type="date" value={start} max={startMax} disabled={pending} onChange={e => setStart(e.target.value)} className={TAP_MD} />
                 </div>
                 {!dlgIsExit && (
                   <div className="space-y-1">
                     <label htmlFor="backfill-end" className="text-sm font-medium">End date</label>
-                    <Input id="backfill-end" type="date" value={end} max={today} onChange={e => setEnd(e.target.value)} className={TAP_MD} />
+                    <Input id="backfill-end" type="date" value={end} max={today} disabled={pending} onChange={e => setEnd(e.target.value)} className={TAP_MD} />
                   </div>
                 )}
                 <div className="space-y-1">
                   <label htmlFor="backfill-note" className="text-sm font-medium">Note (optional)</label>
-                  <Input id="backfill-note" value={note} onChange={e => setNote(e.target.value)} className={TAP_MD} />
+                  <Input id="backfill-note" value={note} disabled={pending} onChange={e => setNote(e.target.value)} className={TAP_MD} />
                 </div>
                 {errorLine}
               </div>
@@ -481,6 +499,7 @@ export function BackfillWorklistClient({
         <div className="space-y-2">
           <Input
             value={note}
+            disabled={pending}
             onChange={e => setNote(e.target.value)}
             placeholder="Why no dates? (e.g. 201 file missing)"
             className={TAP_MD}

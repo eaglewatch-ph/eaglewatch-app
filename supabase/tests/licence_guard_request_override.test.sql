@@ -34,7 +34,7 @@ create function pg_temp.core_ct(p jsonb) returns jsonb language sql security def
 create function pg_temp.core_cr(p jsonb) returns jsonb language sql security definer as $shim$ select public.gm_commit_revert_checked(p) $shim$;
 create function pg_temp.core_au(a uuid, b text, c jsonb) returns integer language sql security definer as $shim$ select public.gm_apply_update(a, b, c) $shim$;
 create extension if not exists pgtap with schema extensions;
-select plan(701);
+select plan(703);
 
 insert into auth.users (id, email, aud, role) values
   ('a8a8a8a8-0000-4000-8000-0000000000a1', 'pgtap-lgr-editor@pgtap.invalid',     'authenticated', 'authenticated'),
@@ -2614,6 +2614,13 @@ update public.licence_applied_ops set applied_detachment_id = pg_temp.dt(1) wher
 select pg_temp.mkchain(5965, 5967, 5968, 1, 2, 5, 3);
 delete from public.guard_movement_reports where id = pg_temp.mvof(5967);
 update public.guard_requests set status = 'pending', approved_at = null, approved_by = null where id = pg_temp.q(5967);
+-- 5973 = deny, request check alone: P's request is still approved but now linked to another movement of the guard (re-approved elsewhere), P's own movement stays applied and not cancelled. The other movement is a returned
+-- loan: an Assignment Order there would own the store and the undo would skip the repoint altogether, proving nothing.
+select pg_temp.mkchain(5973, 5973, 5974, 1, 2, 5, 3);
+update public.guard_requests set materialized_movement_id = pg_temp.mkxe(5973, 'on_duty_borrowed', -5, 2, 'acknowledged', true) where id = pg_temp.q(5973);
+-- 5974 = deny, movement check alone: P's request stays approved and linked, its movement was cancelled on its own (a cancel does not unlink the request).
+select pg_temp.mkchain(5974, 5975, 5976, 1, 2, 5, 3);
+update public.guard_movement_reports set review_status = 'cancelled' where id = pg_temp.mvof(5975);
 select pg_temp.expire(5961);
 -- M7a (BUG, R1-B1): transfer A->B, a standalone Assignment Order to B (a later placement that owns B), the loan B->C, undo. Failure caught: the undo repointed that loan's return store to the home store A although the later
 -- Assignment Order made B the guard's store, so the loan's return put the guard back at A over B (the loan must keep returning to B).
@@ -2753,6 +2760,11 @@ select pg_temp.as_user('a8a8a8a8-0000-4000-8000-0000000000a1'); set local role a
 insert into t_x values ('m7pfu', pg_temp.out(5968, 5965, 'cancelled'));
 reset role;
 insert into t_x values ('m7pf', pg_temp.lchain(5965, 5967, 5968));
+select pg_temp.as_user('a8a8a8a8-0000-4000-8000-0000000000a1'); set local role authenticated;
+insert into t_x values ('m7pgu', pg_temp.out(5974, 5973, 'cancelled'));
+insert into t_x values ('m7phu', pg_temp.out(5976, 5974, 'cancelled'));
+reset role;
+insert into t_x values ('m7pg', pg_temp.lchain(5973, 5973, 5974)), ('m7ph', pg_temp.lchain(5974, 5975, 5976));
 update public.licence_posting_settings set mode = 'report' where id;
 select is((select v from t_x where k = 'u1a') || ':' || (pg_temp.mvof(5001) is null)::text || ':' || (select status from public.guard_requests where id = pg_temp.q(5002)) || ':' || (pg_temp.mvof(5002) is not null)::text,
   'restored:on_vacation_leave@1:cancelled:true:approved:true', '#3116 U1 BUG (cancel): undoing V1 while V2 still covers today keeps the vacation; V1''s movement is deleted, V2 and its movement are untouched');
@@ -2826,6 +2838,8 @@ select is((select v from t_x where k = 'm7px'), 'restored:on_duty@1:cancelled', 
 select is((select v from t_x where k = 'm7pd'), 'PbyT TbyL Llive', '#229 M7P deny: a guard of the same shape whose A->B transfer is NOT undone keeps its chain (P by T, T by the loan)');
 select is((select v from t_x where k = 'm7pdu') || '|' || (select v from t_x where k = 'm7pe'), 'restored:borrowed@3:cancelled|PbyT TbyL Llive', '#229 M7P deny: when P ends in a store that is not the home store nothing is relinked (the undo still succeeds, no raise)');
 select is((select v from t_x where k = 'm7pfu') || '|' || (select v from t_x where k = 'm7pf'), 'restored:borrowed@3:cancelled|PbyT TbyL Llive', '#229 M7P deny (R1-B1): when P''s own operation was undone since (its request pending, its movement gone) nothing is relinked: the undo succeeds and P keeps its stale pointer to T, so the loan''s return cannot re-activate stale proof');
+select is((select v from t_x where k = 'm7pgu') || '|' || (select v from t_x where k = 'm7pg'), 'restored:borrowed@3:cancelled|PbyT TbyL Llive', '#229 M7P deny (request link alone): P''s request is approved but now linked to a different movement while P''s own movement is still applied: removing the request-link check would relink P to the loan''s row and the loan''s return would re-activate stale proof');
+select is((select v from t_x where k = 'm7phu') || '|' || (select v from t_x where k = 'm7ph'), 'restored:borrowed@3:cancelled|PbyT TbyL Llive', '#229 M7P deny (movement alone): P''s request is approved and still linked, but P''s movement was cancelled: removing the movement check would relink P to the loan''s row and the loan''s return would re-activate stale proof');
 select is((select v from t_x where k = 'sk7') || '|' || (select v from t_x where k = 'sk8') || '|' || (select v from t_x where k = 'sk9') || '|' || (select v from t_x where k = 'sk0'), 'true|false|true|false',
   '#3291 / #3358 store helper (as the editor the app probe reads it): a later Assignment Order keeps the store, and so does the one unreturned loan of the transfer''s store (its return store is repointed by the undo); a returned loan and no later entry do not');
 select is((select v from t_x where k = 'm10'), 'restored:on_sick_leave@1:cancelled', '#3291 M10 BUG: a transfer undone after a later sick-leave entry keeps the sick leave and the guard goes to home A');

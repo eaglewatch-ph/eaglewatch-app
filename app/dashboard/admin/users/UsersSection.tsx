@@ -392,9 +392,9 @@ function OfficeStaffCell({ row, nameMatch, nameMatchesUnavailable, canOpenEmploy
       <span className="flex flex-col items-start" title="They ticked 'I work at the head office', but the name they typed fits this employee. Check before doing anything: nothing is linked or granted from here.">
         <span className="text-amber-700">Office staff? Name matches {nameMatch.guard_code ? <>guard <span className="font-mono">{nameMatch.guard_code}</span></> : 'an employee'}</span>
         {canOpenEmployees ? (
-          <Link href={employeeProfileHref(nameMatch.id)} className={cn(TAP_MD, 'inline-flex items-center font-medium text-gray-700 hover:underline')}>{nameMatch.full_name}</Link>
+          <Link href={employeeProfileHref(nameMatch.id)} className={cn(TAP_MD, 'inline-flex items-center font-medium text-foreground hover:underline')}>{nameMatch.full_name}</Link>
         ) : (
-          <span className="font-medium text-gray-700">{nameMatch.full_name}</span>
+          <span className="font-medium text-foreground">{nameMatch.full_name}</span>
         )}
       </span>
     )

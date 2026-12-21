@@ -12,6 +12,7 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { loadExperienceData } from '@/lib/experience/load'
+import { assertExperienceRead } from '@/lib/experience/read-error'
 import { experienceWindow } from '@/lib/experience/window'
 import { gainedRows, lostRows, flowKpis } from '@/lib/experience/flow'
 import { recalibrationPreview } from '@/lib/experience/recalibrate-from-data'
@@ -39,6 +40,8 @@ export async function loadDrainCalibrationData(admin: SupabaseClient): Promise<D
     (admin as any).from('app_settings').select('key, value').in('key', SETTINGS_KEYS),
   ])
 
+  // A failed read must not look like "no override, built-in default": this page's job is to show where the thresholds come from.
+  assertExperienceRead(settingsRes, 'app_settings')
   const rows = (settingsRes.data ?? []) as { key: string; value: string }[]
   const resolved = resolveDrainThresholds(rows)
   const preview = recalibrationPreview(data)

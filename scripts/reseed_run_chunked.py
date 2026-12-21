@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import sys
 import urllib.error
 from collections import defaultdict
@@ -223,16 +224,17 @@ def recheck_batch(batch_rows: list[dict], chunk_no: int, url: str, key: str,
 
 
 def _runs_table_missing(e: Exception) -> bool:
-    """Is a failed run-table read 'this database has no such table or column'? Only a PostgREST answer that says so is: PGRST205 (table not in
-    the schema cache, 404), PGRST204 (column not in the schema cache), Postgres 42P01 (undefined_table) or 42703 (undefined_column). The body is
-    read once, only to classify; it is never printed. Any other error (a timeout, a dropped connection, a 5xx, the short read of http_get_all) is not."""
-    if not isinstance(e, urllib.error.HTTPError):
+    """Does an unsuccessful run-table read mean 'this database has no such table or column'? Only a 4xx PostgREST answer whose JSON `code` is exactly one of
+    PGRST205 (table not in the schema cache, 404), PGRST204 (column not in the schema cache), Postgres 42P01 (undefined_table) or 42703
+    (undefined_column). The body is read once, only to classify; it is never printed. Anything else is not: a 5xx, a body that is not a JSON
+    object, a different code, a timeout, a dropped connection, the short read of http_get_all."""
+    if not isinstance(e, urllib.error.HTTPError) or not 400 <= e.code < 500:
         return False
     try:
-        body = e.read().decode("utf-8", "replace")
-    except Exception:  # noqa: BLE001 - an unreadable body cannot prove the table is missing
+        body = json.loads(e.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - an unreadable or non-JSON body cannot prove the table is missing
         return False
-    return any(code in body for code in ("PGRST205", "PGRST204", "42P01", "42703"))
+    return isinstance(body, dict) and body.get("code") in ("PGRST205", "PGRST204", "42P01", "42703")
 
 
 def older_than_last_import_problem(export_day: str, url: str, key: str) -> str | None:

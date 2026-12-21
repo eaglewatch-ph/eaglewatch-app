@@ -72,6 +72,7 @@ const DRIVER = [
   '    "timeout": lambda: TimeoutError("timed out"),',
   '    "short_read": lambda: RuntimeError("short read: got 1000 of 1500 rows"),',
   '    "http_503": lambda: _http_error(503, "{\\"message\\":\\"upstream unavailable\\"}"),',
+  '    "http_503_codelike": lambda: _http_error(503, "upstream error, request 427031 did not complete"),',
   '    "missing_table": lambda: _http_error(404, "{\\"code\\":\\"PGRST205\\",\\"message\\":\\"Could not find the table in the schema cache\\"}"),',
   '    "missing_column": lambda: _http_error(400, "{\\"code\\":\\"42703\\",\\"message\\":\\"column roster_import_runs.covered_through does not exist\\"}"),',
   '}',
@@ -514,9 +515,10 @@ describe('the chunked runner and the 2026-11-24 report generator refuse bad inpu
     expect(r.calls.run_days).toEqual(['2026-12-15'])
   })
 
+  // #299 R1-B1: http_503_codelike is a gateway page whose request id merely contains the digits 42703; only a 4xx with that exact JSON `code` may skip the check.
   // #299. bug caught: any error on the run-table read (a timeout, a dropped connection, a 5xx, the short read of http_get_all) skipped the "older than
   // the last imported sheet" check, so an older sheet opened the run and the database refused it afterwards: a not-ok run that blocks the next import.
-  it.each(['urlerror', 'timeout', 'short_read', 'http_503'])('an apply whose earlier-runs read did not succeed (%s) is refused before the run opens', (runsError) => {
+  it.each(['urlerror', 'timeout', 'short_read', 'http_503', 'http_503_codelike'])('an apply whose earlier-runs read did not succeed (%s) is refused before the run opens', (runsError) => {
     const r = run([A()], [[]], true, 1, [], [], false, 2, [], [], false, '2026-12-15', { runs_error: runsError })
     expect(r.calls.run_days).toEqual([])
     expect(r.calls.rpc).toEqual([])

@@ -554,6 +554,22 @@ describe('approver address check: bulk', () => {
     await waitFor(() => expect(h.bulk).toHaveBeenCalledWith({ submissionIds: ['s1'], expectedRevs: [{ id: 's1', rev: 1 }], addressCheckedFor: [{ id: 's1', stamp: 'stamp-s1-edited' }] }))
   })
 
+  // Catches: a row ticked at revision 1 that another reviewer rejected and reopened (revision 3) before a refresh stays ticked, and Approve selected
+  // then sends the refreshed revision, approving a submission the reviewer never looked at.
+  it('a row ticked at one revision is no longer selected, and not sent, once a refresh shows a newer revision', () => {
+    const ui = (rows: unknown[]) => (
+      <RenewalsQueueClient pending={rows as never[]} decided={[]} decidedTotal={0} decidedPage={1} decidedPageSize={10}
+        decidedPageSizeOptions={[10, 25]} decidedSort={null as never} canEdit nowMs={Date.parse('2026-11-05T00:00:00Z')} today="2026-11-05" />
+    )
+    const { rerender } = render(ui([rowC]))
+    pick('Select Charlie Guard Medical Certificate')
+    expect(screen.getByText('1 selected')).toBeTruthy()
+    rerender(ui([{ ...rowC, rev: 3 }])) // a refresh: same row, the revision moved
+    expect(screen.queryByText('1 selected')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Approve selected' })).toBeNull()
+    expect(h.bulk).not.toHaveBeenCalled()
+  })
+
   it('a selection with no address document sends no confirmation', async () => {
     mountRows([rowA, rowC])
     pick('Select Charlie Guard Medical Certificate')

@@ -461,7 +461,8 @@ export default function RenewalsQueueClient({
   const safeRefresh = useSafeRefresh()
   const { hrefWith, readParams, writeParams } = useUrlParams()
   const [isPending, startTransition] = useTransition()
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  // Row id -> the revision the row had when it was ticked: a refresh that moves a row's revision (another reviewer rejected / reopened it) drops its tick.
+  const [selected, setSelected] = useState<Map<string, number | null>>(new Map())
   const [preview, setPreview] = useState<{ row: RenewalQueueRow; url: string; isPdf: boolean } | null>(null)
   const [editing, setEditing] = useState<RenewalQueueRow | null>(null)
   const [reviewExpiry, setReviewExpiry] = useState('')
@@ -502,16 +503,19 @@ export default function RenewalsQueueClient({
   const toggle = (id: string) => {
     setBulkCheckFor(null)
     setSelected((s) => {
-      const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n
+      const n = new Map(s)
+      if (n.has(id)) n.delete(id); else n.set(id, pending.find((r) => r.id === id)?.rev ?? null)
+      return n
     })
   }
+  const isSelected = (r: RenewalQueueRow) => selected.has(r.id) && selected.get(r.id) === (r.rev ?? null)
   // "Select all" spans the pending rows on this page (bulk approve takes at most 100 ids, and a page is at most 100): the queue is paged on
   // the server now, so rows on other pages are not loaded to tick.
   // The selection can outlive its page (a filter, sort or page change brings new rows): only ticked rows still on screen count and are sent.
-  const selectedIds = pending.filter((r) => selected.has(r.id)).map((r) => r.id)
+  const selectedIds = pending.filter(isSelected).map((r) => r.id)
   const allSelected = pending.length > 0 && selectedIds.length === pending.length
-  const toggleAll = () => { setBulkCheckFor(null); setSelected(allSelected ? new Set() : new Set(pending.map((r) => r.id))) }
-  const clearSelection = () => { setBulkCheckFor(null); setSelected(new Set()) }
+  const toggleAll = () => { setBulkCheckFor(null); setSelected(allSelected ? new Map() : new Map(pending.map((r) => [r.id, r.rev ?? null] as const))) }
+  const clearSelection = () => { setBulkCheckFor(null); setSelected(new Map()) }
 
   function seedReview(row: RenewalQueueRow) {
     if (reviewFor === row.id) return
@@ -817,10 +821,10 @@ export default function RenewalsQueueClient({
 
   // Bulk: an address document with no proposal needs the approver's confirmation that the address was checked on EVERY selected document. The tick is
   // bound to the exact effective selection (selectedIds: ticked rows still on screen) it was given for.
-  const bulkNeedsCheck = pending.some((r) => selected.has(r.id) && needsAddress(r) && r.address?.check !== 'different')
-  // The tick is bound to the selection AND each row's address stamp: a refresh that brings a new stamp unticks it, so Approve can only send the
+  const bulkNeedsCheck = pending.some((r) => isSelected(r) && needsAddress(r) && r.address?.check !== 'different')
+  // The tick is bound to the selection AND each row's revision and address stamp: a refresh that brings a new one unticks it, so Approve can only send the
   // stamps that were on screen when the reviewer ticked.
-  const bulkKey = selectionKey(pending.filter((r) => selected.has(r.id)).map((r) => `${r.id}:${r.addressStamp ?? ''}`))
+  const bulkKey = selectionKey(pending.filter(isSelected).map((r) => `${r.id}:${r.rev ?? ''}:${r.addressStamp ?? ''}`))
   const bulkTicked = bulkCheckFor !== null && bulkCheckFor === bulkKey
 
   function onBulkApprove() {
@@ -829,7 +833,7 @@ export default function RenewalsQueueClient({
     if (ids.some((id) => pending.find((r) => r.id === id)?.rev == null)) { setMessage(REVISION_UNREAD_TEXT); return }
     startTransition(async () => {
       try {
-        const res = await bulkApproveRenewals({ submissionIds: ids, expectedRevs: ids.map((id) => ({ id, rev: pending.find((r) => r.id === id)?.rev ?? null })), ...(bulkNeedsCheck && bulkTicked ? { addressCheckedFor: ids.map((id) => ({ id, stamp: pending.find((r) => r.id === id)?.addressStamp ?? null })) } : {}) })
+        const res = await bulkApproveRenewals({ submissionIds: ids, expectedRevs: ids.map((id) => ({ id, rev: selected.get(id) ?? null })), ...(bulkNeedsCheck && bulkTicked ? { addressCheckedFor: ids.map((id) => ({ id, stamp: pending.find((r) => r.id === id)?.addressStamp ?? null })) } : {}) })
         const owed = noteServerReached()
         if ('error' in res) { setMessage(errMessage(res)); if (owed) await safeRefresh(); return }
         clearSelection()
@@ -1013,7 +1017,7 @@ export default function RenewalsQueueClient({
     ...(canEdit ? [{
       id: 'select', cardLabel: '', thClassName: 'w-8',
       label: <Tick checked={allSelected} onChange={toggleAll} label={`Select all ${pending.length} renewals waiting on this page`} />,
-      render: (r: RenewalQueueRow) => <Tick checked={selected.has(r.id)} onChange={() => toggle(r.id)} label={`Select ${r.guardName} ${r.docLabel}`} />,
+      render: (r: RenewalQueueRow) => <Tick checked={isSelected(r)} onChange={() => toggle(r.id)} label={`Select ${r.guardName} ${r.docLabel}`} />,
     } satisfies RTColumn<RenewalQueueRow>] : []),
     {
       id: 'guard', ...sortCol('Guard', 'guard', shownPendingSort, togglePendingSort), card: 'name',
@@ -1021,7 +1025,7 @@ export default function RenewalsQueueClient({
       // The phone card's tick sits beside the name (its code is on the next line).
       cardRender: (r) => (
         <span className="flex items-center gap-1">
-          {canEdit && <Tick checked={selected.has(r.id)} onChange={() => toggle(r.id)} label={`Select ${r.guardName} ${r.docLabel}`} />}
+          {canEdit && <Tick checked={isSelected(r)} onChange={() => toggle(r.id)} label={`Select ${r.guardName} ${r.docLabel}`} />}
           <GuardCell row={r} withCode={false} />
         </span>
       ),

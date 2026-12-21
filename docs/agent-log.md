@@ -188,3 +188,4 @@ full record.
 - 2026-12-21 · #323 · 7th-day notices: a failing email no longer blocks newer ones; a waiting day moved to another site tells the new site's SAs · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 763 runs (272 high)
 - 2026-12-21 · #308 · 7th-Day Duty notices: delivery no longer refused on Production (control-row updates carry WHERE id) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 764 runs (273 high)
 - 2026-12-21 · #336 · Unlinked accounts: office-staff sign-ups show a name-match hint · risk medium · rounds 3 · arbiter 3 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 780 runs (280 high)
+- 2026-12-21 · #334 · Bulk undo: the warning names each skipped guard with what to do · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 781 runs (281 high)

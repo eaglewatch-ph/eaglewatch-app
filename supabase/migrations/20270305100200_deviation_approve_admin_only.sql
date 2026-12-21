@@ -22,6 +22,8 @@ declare
   v_uid      uuid := auth.uid();
   v_reason   text := nullif(btrim(p_reason), '');
   v_tier     boolean;
+  v_view     boolean;
+  v_edit     boolean;
   v_roles    text[];
   v_guard    uuid;
   v_det      uuid;
@@ -47,12 +49,12 @@ begin
   -- 3. role. `approved` is admin-tier only (owner 2026-12-21): the admin tier holding the reports-sa VIEW and EDIT right, the same approver rule as 7th-Day Duty
   --    (seven_day_submit / seven_day_decide: can_view_reports_sa_section() and can_edit_reports_sa_section()). An SA or supervisor can no longer approve, their own
   --    justification included. `reason` and `for_discipline` are unchanged: the admin tier, or an sa / supervisor role (own-site scope is step 4).
-  v_tier := (select public.is_admin_tier());
+  --    The three predicates are read in ONE statement so they share a snapshot: a profile edit landing between separate reads must not let the admin status of one state and the section rights of another combine.
+  select (select public.is_admin_tier()), (select public.can_view_reports_sa_section()), (select public.can_edit_reports_sa_section())
+    into v_tier, v_view, v_edit;
   select coalesce(p.roles, '{}'::text[]) into v_roles from public.profiles p where p.id = v_uid;
   if p_action_type = 'approved' then
-    if not (coalesce(v_tier, false)
-            and coalesce((select public.can_view_reports_sa_section()), false)
-            and coalesce((select public.can_edit_reports_sa_section()), false)) then
+    if not (coalesce(v_tier, false) and coalesce(v_view, false) and coalesce(v_edit, false)) then
       raise exception 'Not allowed' using errcode = '42501';
     end if;
   elsif not (v_tier

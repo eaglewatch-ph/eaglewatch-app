@@ -12,7 +12,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(182);
+select plan(184);
 
 -- ---- fixtures (privileged connection) -------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -680,6 +680,21 @@ update public.employees set license_expiry_date = pg_temp.d(-5) where id in (pg_
 select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(400)), true, 'report (#303): a borrowed guard whose loan returns to the ledger''s prior store has provenance');
 select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(401)), false, 'report (#303): a borrowed guard whose loan returns to another store than the ledger''s prior store has no provenance');
 select is((select count(*)::int from public.licence_posting_report(null) where employee_id in (pg_temp.g(400), pg_temp.g(401)) and posted), 2, 'report (#303): both are still listed as posted blocked guards');
+-- #303 R1-B1: a loan whose return store is the store the guard is already borrowed at is no posting (licence_is_posting is false): the return needs no proof, so the guard stays provable although the ledger prior store (D2) differs.
+-- Catches a false Anomalies entry for a same-store return. #303 R1-B2: the nightly return stamps returned_at even when the licence block refuses the restore (the guard stays borrowed): the mismatch must keep showing.
+select pg_temp.mk(402, 'guard', 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000002', pg_temp.d(100));   -- loan return store D3 = the store the guard is borrowed at
+select pg_temp.mk(403, 'guard', 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000002', pg_temp.d(100));   -- drifted like 401, loan then stamped returned_at by a refused nightly return
+insert into public.guard_movement_reports (id, guard_id, detachment_id, movement_type, effective_date, review_status, submitted_by, applied_to_status, prior_status, prior_detachment_id, borrowed_to_detachment_id) values
+  (pg_temp.m(402), pg_temp.g(402), 'd5d5d5d5-0000-4000-8000-000000000003', 'on_duty_borrowed', pg_temp.d(-1), 'borrowed', 'a5a5a5a5-0000-4000-8000-0000000000a1', true, 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000003', 'd5d5d5d5-0000-4000-8000-000000000003'),
+  (pg_temp.m(403), pg_temp.g(403), 'd5d5d5d5-0000-4000-8000-000000000003', 'on_duty_borrowed', pg_temp.d(-1), 'borrowed', 'a5a5a5a5-0000-4000-8000-0000000000a1', true, 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000001', 'd5d5d5d5-0000-4000-8000-000000000003');
+select public.licence_note_applied_op_core(pg_temp.m(402), null, pg_temp.g(402));
+update public.employees set status = 'borrowed', detachment_id = 'd5d5d5d5-0000-4000-8000-000000000003' where id = pg_temp.g(402);
+select public.licence_note_applied_op_core(pg_temp.m(403), null, pg_temp.g(403));
+update public.employees set status = 'borrowed', detachment_id = 'd5d5d5d5-0000-4000-8000-000000000003' where id = pg_temp.g(403);
+update public.employees set license_expiry_date = pg_temp.d(-5) where id in (pg_temp.g(402), pg_temp.g(403));
+update public.guard_movement_reports set returned_at = now() where id = pg_temp.m(403);
+select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(402)), true, 'report (#303 R1-B1): a loan returning to the store the guard is already at is no posting, so the guard stays provable');
+select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(403)), false, 'report (#303 R1-B2): a drifted loan the nightly return closed (returned_at stamped, guard still borrowed) still has no provenance');
 
 select * from finish();
 rollback;

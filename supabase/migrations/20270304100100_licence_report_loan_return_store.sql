@@ -4,9 +4,10 @@
 -- the kept loan's return store (guard_movement_reports.prior_detachment_id) to the request's home store while the ledger row keeps its older prior store (a deliberate movement / ledger split). gm_return_borrowed then asks
 -- licence_grant_reversal for the loan's return store, and the reversal proof (licence_grant_reversal_core) only passes when the ledger's prior store IS NOT DISTINCT FROM that store, so with an expired licence in enforce the
 -- return is refused licence_unprovable while this report still said provable, and licence_posting_gap left the guard off the Anomalies card.
--- NOW: for a borrowed guard whose live ledger row belongs to an open loan of this guard (l.movement_id = the loan, still 'borrowed', not returned), the loan's return store must equal the ledger's prior store (IS NOT DISTINCT FROM,
--- the comparison the core makes; a loan with no return store never matches a ledger row that has one). A ledger row that does not point at an open loan of this guard (a request-keyed row, a loan already returned) is judged as
--- before: this change only brings the report in line with the return for the case it was missing. Everything else in the function is unchanged.
+-- NOW: for a borrowed guard whose live ledger row belongs to a loan of this guard (l.movement_id = the loan, still 'borrowed'), the loan's return store must equal the ledger's prior store (IS NOT DISTINCT FROM, the comparison
+-- the core makes), but only when the return would be a posting under licence_is_posting(borrowed store -> on_duty at the return store): a return to the store the guard is already at, or to no store, is no posting, needs
+-- no proof and is never counted as missing provenance. The loan's returned_at is NOT filtered: in enforce mode cron_return_due_borrowed takes the refusal (EWL01) as 'not_moved', stamps returned_at and leaves the guard
+-- borrowed with the same live ledger row, so the mismatch must keep showing after the automatic return gave up. A ledger row that does not point at a loan of this guard (a request-keyed row) is judged as before.
 -- Restated from the live body (md5 of prosrc equal to the 20270127110000 text before this file was written): signature, result columns, LANGUAGE sql STABLE SECURITY DEFINER, SET search_path = public, pg_temp, and the grants
 -- (service_role only; CREATE OR REPLACE keeps the ACL, restated below as 20270127110000 did).
 -- BACKOUT: restate the 20270127110000 body of public.licence_posting_report(date).
@@ -38,10 +39,12 @@ AS $$
          CASE
            WHEN e.status IN ('on_duty', 'issued_assignment_order') THEN true
            WHEN e.status = 'borrowed' THEN coalesce(l.applied_status = e.status AND l.applied_detachment_id IS NOT DISTINCT FROM e.detachment_id AND l.prior_status = 'on_duty' AND l.prior_detachment_id IS NOT NULL
-                  -- #303: the return writes the loan's own return store (guard_movement_reports.prior_detachment_id), and the reversal proof (licence_grant_reversal_core) needs the ledger's prior store to be that same store
+                  -- #303: the return writes the loan's own return store (guard_movement_reports.prior_detachment_id), and the reversal proof (licence_grant_reversal_core) needs the ledger's prior store to be that same store;
+                  -- only when that return is a posting (a same-store or no-store return needs no proof), and a loan the nightly return stamped returned_at after the refusal still counts (the guard stayed borrowed)
                   AND NOT EXISTS (SELECT 1 FROM public.guard_movement_reports lm
-                                   WHERE lm.id = l.movement_id AND lm.guard_id = e.id AND lm.movement_type = 'on_duty_borrowed' AND lm.review_status = 'borrowed' AND lm.returned_at IS NULL
-                                     AND lm.prior_detachment_id IS DISTINCT FROM l.prior_detachment_id), false)
+                                   WHERE lm.id = l.movement_id AND lm.guard_id = e.id AND lm.movement_type = 'on_duty_borrowed' AND lm.review_status = 'borrowed'
+                                     AND lm.prior_detachment_id IS DISTINCT FROM l.prior_detachment_id
+                                     AND public.licence_is_posting(e.status, e.detachment_id, 'on_duty', lm.prior_detachment_id, false)), false)
            ELSE coalesce(l.applied_status = e.status AND l.applied_detachment_id IS NOT DISTINCT FROM e.detachment_id AND l.prior_status = 'on_duty' AND l.prior_detachment_id IS NOT DISTINCT FROM e.detachment_id, false)
          END,
          coalesce((e.status = 'swap_day_off' AND EXISTS (SELECT 1 FROM public.guard_requests gr WHERE gr.subject_guard_id = e.id AND gr.request_type = 'swap_day_off' AND gr.status = 'approved' AND gr.start_date < t.d - 4))

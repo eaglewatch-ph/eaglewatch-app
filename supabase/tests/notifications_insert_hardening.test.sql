@@ -14,7 +14,7 @@
 -- happens inside this transaction and rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(45);
+select plan(50);
 
 -- ---- fixtures, created as the privileged connection ------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -63,6 +63,8 @@ select is((select count(*)::int from pg_policies where schemaname = 'public' and
 select is(has_table_privilege('authenticated', 'public.notifications', 'INSERT'), false, 'authenticated has no INSERT grant');
 select is(has_table_privilege('authenticated', 'public.notifications', 'DELETE'), false, 'authenticated has no DELETE grant');
 select is(has_table_privilege('authenticated', 'public.notifications', 'SELECT'), true,  'authenticated keeps SELECT');
+select is((select email_attempts::text || '/' || coalesce(email_retry_at::text, 'null') from public.notifications where id = 'f0f0f0f0-0000-4000-8000-000000000001'), '0/null',
+          'a new notification has email_attempts 0 and no retry time (due now)');
 select is(has_table_privilege('authenticated', 'public.notifications', 'UPDATE'), true,  'authenticated keeps UPDATE (read_at)');
 select is(has_table_privilege('anon', 'public.notifications', 'INSERT'), false, 'anon has no INSERT grant');
 select isnt((select with_check from pg_policies where schemaname = 'public' and tablename = 'notifications'
@@ -119,6 +121,12 @@ select throws_ok(
   $$ update public.notifications set email_sent_at = now() where id = 'f0f0f0f0-0000-4000-8000-000000000001' $$,
   '42501', 'A notification''s recipient may only change its read state.', 'the recipient cannot stamp email_sent_at');
 select throws_ok(
+  $$ update public.notifications set email_attempts = 5 where id = 'f0f0f0f0-0000-4000-8000-000000000001' $$,
+  '42501', 'A notification''s recipient may only change its read state.', 'the recipient cannot change email_attempts (#265: it would park or revive their own email)');
+select throws_ok(
+  $$ update public.notifications set email_retry_at = now() + interval '1 year' where id = 'f0f0f0f0-0000-4000-8000-000000000001' $$,
+  '42501', 'A notification''s recipient may only change its read state.', 'the recipient cannot change email_retry_at');
+select throws_ok(
   $$ update public.notifications set read_at = now(), kind = 'request_approved' where id = 'f0f0f0f0-0000-4000-8000-000000000001' $$,
   '42501', 'A notification''s recipient may only change its read state.', 'read_at plus a kind change in one statement is refused as a whole');
 select results_eq(
@@ -162,6 +170,11 @@ select lives_ok(
   'service_role still rewrites kind / email_sent_at (the email worker, repairs)');
 select is((select kind from public.notifications where id = 'f0f0f0f0-0000-4000-8000-000000000002'), 'pgtap.kind.renamed',
           'and the rewrite landed');
+select lives_ok(
+  $$ update public.notifications set email_attempts = 2, email_retry_at = now() + interval '2 hours' where id = 'f0f0f0f0-0000-4000-8000-000000000002' $$,
+  'service_role can record an unsuccessful email send (email_attempts / email_retry_at, the email sweeps)');
+select is((select email_attempts::text || '/' || (email_retry_at is not null)::text from public.notifications where id = 'f0f0f0f0-0000-4000-8000-000000000002'), '2/true',
+          'and the unsuccessful-send record landed');
 select is(
   (public.send_dq_confirm_post('d3d3d3d3-0000-4000-8000-000000000001', 'day', now() - interval '7 days', null,
     '[{"recipient_id":"c0c0c0c0-0000-4000-8000-0000000000a1","related_guard_id":null,"payload":{}}]'::jsonb))->>'status',

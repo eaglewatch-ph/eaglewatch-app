@@ -18,7 +18,7 @@
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(54);
+select plan(55);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -323,6 +323,10 @@ select ok(not public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-0
 select ok(public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-03-05'), 'dated cover: valid coverage on the work date makes the site readable');
 select ok(not public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-03-11'), 'dated cover: a work date after the coverage window is not readable');
 select ok(not public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-04-05'), 'dated cover: revoked coverage does not make the site readable');
+-- the role gate on the coverage arm: a login demoted to guard keeps its coverage row but not the right to read
+update public.profiles set roles = array['guard'] where id = pg_temp.u(8);
+select ok(not public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-03-05'), 'dated cover: valid coverage without the sa / supervisor role is not readable');
+update public.profiles set roles = array['sa', 'supervisor'] where id = pg_temp.u(8);
 
 -- ===== GRANTS ================================================================================================================================
 select ok(not has_function_privilege('anon', 'public.seven_day_deliver(int)', 'execute') and not has_function_privilege('authenticated', 'public.seven_day_deliver(int)', 'execute'),

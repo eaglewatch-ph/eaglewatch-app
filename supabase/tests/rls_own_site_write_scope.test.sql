@@ -803,8 +803,8 @@ select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'active: DC of A
 select pg_temp.act(6);
 select is(pg_temp.sd(1, 61, '2026-04-08', 'approved'), '42501', 'active: admin approving a post-floor seven_day row -> 42501 (the closure is not a role rule)');
 select is(pg_temp.sd(1, 61, '2026-04-09', 'reason'),   '42501', 'active: admin justifying a post-floor seven_day row -> 42501');
--- a forged client hint
-select pg_temp.act(2);
+-- a forged client hint (as the authorized admin, so the post-floor closure itself is what refuses)
+select pg_temp.act(6);
 select is(pg_temp.sd(1, 61, '2026-04-08', 'approved', 'planet-sports'), '42501', 'forged hint planet-sports for a McDonalds row: still refused');
 select is(pg_temp.sd(1, 61, '2026-04-08', 'approved', null),            '42501', 'forged hint null: still refused');
 select is(pg_temp.sd(1, 61, '2026-04-08', 'approved', 'not-a-client'),  '42501', 'forged hint of an unknown client: still refused');

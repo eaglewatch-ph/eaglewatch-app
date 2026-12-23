@@ -37,6 +37,7 @@ update public.profiles set roles = array['guard'], status = 'active', full_name 
 
 insert into public.document_types (id, key, label, requires_expiry) values
   (pg_temp.ta(), 'pgtap_ra_a', 'pgTAP RA A', true), (pg_temp.tb(), 'pgtap_ra_b', 'pgTAP RA B', true), (pg_temp.tc(), 'pgtap_ra_c', 'pgTAP RA C', true);
+update public.document_types set chase_hard_copy = true, hr_only = false where key like 'pgtap%';  -- these stand for existing types: chased, open to supervisors
 
 -- employees 1..12, each with its own address on file ('pgtap N Old St', 'Old Brgy N', 'Pgtap Old City', 'Old Prov'); employee 1 is user 10
 insert into public.employees (id, employee_type, status, first_name, last_name, user_id, street, barangay, city, province)

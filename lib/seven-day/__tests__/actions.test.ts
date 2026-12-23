@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   createClient: vi.fn(),
   audit: vi.fn(),
   revalidatePath: vi.fn(),
+  loadById: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-rbac/require', () => ({
@@ -19,6 +20,7 @@ vi.mock('@/lib/rate-limit/wrap', () => ({
 }))
 vi.mock('@/lib/audit-log', async (orig) => ({ ...(await orig<typeof import('@/lib/audit-log')>()), logAuditEvent: mocks.audit }))
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }))
+vi.mock('../load', () => ({ loadSevenDayById: mocks.loadById }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: mocks.createClient }))
 
 import { decideAdvance, decideSevenDay, submitSevenDay } from '../actions'
@@ -38,6 +40,7 @@ function client(answer: { data?: unknown; error?: { code: string } | null }) {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.createClient.mockImplementation(async () => client({ data: [{ id: DAY, status: 'for_approval', version: 2 }] }))
+  mocks.loadById.mockResolvedValue({ ok: true, data: null })
 })
 
 describe('write error words', () => {
@@ -91,7 +94,7 @@ describe('audit', () => {
   // The audit table is read by many people: a reason or a return note typed by an SA must never be copied into it.
   it('carries ids and enums only, never the reason text', async () => {
     const r = await submitSevenDay([DAY], [1], 'no_reliever', REASON)
-    expect(r).toEqual({ ok: true, data: [{ id: DAY, status: 'for_approval', version: 2 }] })
+    expect(r).toEqual({ ok: true, data: [{ id: DAY, status: 'for_approval', version: 2, day: null }] })
     expect(mocks.audit).toHaveBeenCalledTimes(1)
     const payload = JSON.stringify(mocks.audit.mock.calls[0][0])
     expect(payload).not.toContain(REASON)
@@ -104,5 +107,49 @@ describe('audit', () => {
     await decideSevenDay([DAY], [1], 'returned', note)
     expect(JSON.stringify(mocks.audit.mock.calls[0][0])).not.toContain(note)
     expect(mocks.rpc).toHaveBeenCalledWith('seven_day_decide', expect.objectContaining({ p_outcome: 'returned', p_note: note }))
+  })
+})
+
+describe('the day re-read after a write', () => {
+  const approved = { id: DAY, version: 3, status: 'approved', current_decision: { decided_by_name: 'Approver Uno' } }
+  beforeEach(() => {
+    mocks.createClient.mockImplementation(async () => client({ data: [{ id: DAY, status: 'approved', version: 3 }] }))
+  })
+
+  // Without the re-read the queue paints only status + version, and Copy right after Approve names no approver.
+  it('returns each row with the reloaded day of the same version', async () => {
+    mocks.loadById.mockResolvedValue({ ok: true, data: { days: [{ id: 'other', version: 9 }, approved] } })
+    const r = await decideSevenDay([DAY], [2], 'approved', null)
+    expect(r).toEqual({ ok: true, data: [{ id: DAY, status: 'approved', version: 3, day: approved }] })
+    expect(mocks.loadById).toHaveBeenCalledWith(DAY)
+  })
+
+  it('gives the day null when the reload saw a different version', async () => {
+    mocks.loadById.mockResolvedValue({ ok: true, data: { days: [{ ...approved, version: 4 }] } })
+    const r = await decideSevenDay([DAY], [2], 'approved', null)
+    expect(r).toEqual({ ok: true, data: [{ id: DAY, status: 'approved', version: 3, day: null }] })
+  })
+
+  // A saved decision must never be reported as an error because only the extra read did not work.
+  it.each([
+    ['an error answer', () => mocks.loadById.mockResolvedValue({ error: 'could not load' })],
+    ['a throw', () => mocks.loadById.mockRejectedValue(new Error('boom'))],
+  ])('still answers ok with day null when the reload gives %s', async (_n, setup) => {
+    setup()
+    const r = await decideSevenDay([DAY], [2], 'approved', null)
+    expect(r).toEqual({ ok: true, data: [{ id: DAY, status: 'approved', version: 3, day: null }] })
+    expect(mocks.audit).toHaveBeenCalledTimes(1)
+  })
+
+  it('does the same for a submit', async () => {
+    mocks.loadById.mockResolvedValue({ ok: true, data: { days: [approved] } })
+    const r = await submitSevenDay([DAY], [2], 'no_reliever', REASON)
+    expect(r).toEqual({ ok: true, data: [{ id: DAY, status: 'approved', version: 3, day: approved }] })
+  })
+
+  it('rethrows a redirect from the reload', async () => {
+    const redirect = Object.assign(new Error('NEXT_REDIRECT'), { digest: 'NEXT_REDIRECT;replace;/login;307;' })
+    mocks.loadById.mockRejectedValue(redirect)
+    await expect(decideSevenDay([DAY], [2], 'approved', null)).rejects.toBe(redirect)
   })
 })

@@ -9,8 +9,9 @@ vi.mock('@/app/dashboard/reports/securityassistant/_shared/ai-grammar-actions', 
 }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-08', getRequestNow: () => Date.parse('2026-10-08T12:00:00+08:00') }))
 vi.mock('@/lib/supabase/server', () => ({ createClient }))
-vi.mock('@/lib/auth', () => ({ requireSaOrAdminPage: async () => ({ isAdmin: true, roles: [] }) }))
+vi.mock('@/lib/auth', () => ({ requireSaOrAdminPage: async () => ({ isAdmin: true, roles: [], headClientIds: [], ownStoreIds: [], ownDetachmentIds: [] }) }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionViewPage: async () => undefined }))
+vi.mock('@/lib/admin-rbac/access', async (orig) => ({ ...(await orig<typeof import('@/lib/admin-rbac/access')>()), getAdminAccess: async () => null }))
 vi.mock('@/components/nav/BackLink', () => ({ BackLink: () => null }))
 vi.mock('@/components/nav/breadcrumbs/BreadcrumbContext', () => ({ BreadcrumbName: () => null }))
 vi.mock('@/components/reports/ReportStatusBadge', () => ({ default: () => null }))
@@ -23,9 +24,10 @@ import { Table } from '@/components/ui/table'
 const GUARD = '3f2b6c1e-8d4a-4b7e-9c10-2a5d7e9f0b11'
 function stubClient() {
   const b: Record<string, unknown> = {}
-  for (const m of ['select', 'eq', 'is', 'order', 'limit', 'or']) b[m] = () => b
+  for (const m of ['select', 'eq', 'is', 'order', 'limit', 'or', 'in', 'gte', 'lt']) b[m] = () => b
+  b.range = () => Promise.resolve({ data: [], error: null, status: 200 })
   b.maybeSingle = () => Promise.resolve({ data: { id: GUARD, full_name: 'Guard One', guard_code: 'G-1' } })
-  b.then = (res: (v: unknown) => unknown) => Promise.resolve({ data: [] }).then(res)
+  b.then = (res: (v: unknown) => unknown) => Promise.resolve({ data: [], count: 0 }).then(res)
   return { from: () => b }
 }
 
@@ -77,14 +79,15 @@ describe('guard UIR history page — coaching slot', () => {
     const at = (e: ReactElement | undefined) => tree.indexOf(e as ReactElement)
     const cards = tree.filter((e) => e.type === Card)
     const table = tree.find((e) => e.type === Table)
-    expect(cards).toHaveLength(4)
-    expect(at(cards[3])).toBeLessThan(at(boundary))
+    expect(cards).toHaveLength(5)
+    expect(at(cards[4])).toBeLessThan(at(boundary))
     expect(at(boundary)).toBeLessThan(at(table))
   })
   it('the stat cards carry index-qualified keys', async () => {
     const { tree } = await coachingSlot()
-    expect(tree.filter((e) => e.type === Card).map((e) => e.key)).toEqual(
-      ['0:Total UIRs', '1:Approved', '2:Pending', '3:For Revision / Rejected'],
+    // The key sits on each card's link (the card is also a status filter).
+    expect(tree.filter((e) => /^\d:/.test(String(e.key))).map((e) => e.key)).toEqual(
+      ['0:Total UIRs', '1:Approved', '2:Pending', '3:For Revision / Rejected', '4:Filed late'],
     )
   })
   it('data ⇒ the coaching card appears', async () => {

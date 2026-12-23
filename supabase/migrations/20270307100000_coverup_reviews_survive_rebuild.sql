@@ -20,8 +20,9 @@
 --      guard's (the shape of dtr_confirmation_audit in 20270305100000 section 5b), and the coverage window tests the REVIEW row's own work_date. It still reads through the parent cell, so a review with no cell is
 --      readable by the admin tier only: fails closed on purpose.
 --   6. merge_detachment (patched in place, hot function): the merge record's row_id of a review is coalesce(dtr_entry_id, id) (an orphan review has no cell id), and the review lock order is by id (NULL cells have no order).
---   7. (#368) The read policy "dtr_confirmation_audit: authenticated read" (live, from 20270305100000 section 5b) is re-created with one change: its coverage window tests the HISTORY row's own work_date, not the parent
---      cell's. Name, command (SELECT), role (authenticated) and every other arm are unchanged; table grants are not touched.
+--   7. (#368) The read policy "dtr_confirmation_audit: authenticated read" (live, from 20270305100000 section 5b) is re-created with two changes: its coverage window tests the HISTORY row's own work_date, not the parent
+--      cell's, and its same-site arm also requires the cell's date to be the history row's (a cell moved to another date keeps its history; without this a coverage viewer of that site reads the earlier date's rows).
+--      Name, command (SELECT), role (authenticated) and every other arm are unchanged; table grants are not touched.
 --
 -- HOW. merge_detachment and the review trigger are patched IN PLACE on the live body (skill eaglewatch-db-changes, hot-function shape): read prosrc, skip when the edit is already there, refuse when an anchor is not found
 --   exactly once ("nothing changed"), assert the byte delta, re-create with every SET restated. No whole-body md5 pin.
@@ -257,7 +258,8 @@ ALTER POLICY "sa_coverup_reviews_read" ON public.sa_coverup_reviews
     )
   );
 
--- 5b. (#368) The confirmation history read policy: 20270305100000 section 5b verbatim except the coverage window (the history row's own work_date). DROP + CREATE in one DO block = one transaction.
+-- 5b. (#368) The confirmation history read policy: 20270305100000 section 5b verbatim except the coverage window (the history row's own work_date) and the same-site arm (also requires the cell's date to be the history row's).
+--     DROP + CREATE in one DO block = one transaction.
 DO $conf$
 BEGIN
   PERFORM set_config('lock_timeout', '5s', true);
@@ -271,7 +273,7 @@ BEGIN
           select 1 from public.dtr_entries p
            where p.id = dtr_confirmation_audit.dtr_entry_id and (
                  dtr_confirmation_audit.guard_id = any ((select public.viewer_employee_ids())::uuid[])
-              or (p.detachment_id = dtr_confirmation_audit.recorded_detachment_id and p.guard_id = dtr_confirmation_audit.guard_id)
+              or (p.detachment_id = dtr_confirmation_audit.recorded_detachment_id and p.guard_id = dtr_confirmation_audit.guard_id and p.work_date = dtr_confirmation_audit.work_date)
               or dtr_confirmation_audit.recorded_detachment_id = any ((select public.viewer_scope_detachment_ids())::uuid[])
               or (dtr_confirmation_audit.recorded_detachment_id = any ((select public.viewer_coverage_detachment_ids())::uuid[])
                   and exists (
@@ -368,8 +370,10 @@ BEGIN
   SELECT pg_get_expr(po.polqual, po.polrelid) INTO v_src FROM pg_policy po
    WHERE po.polrelid = 'public.dtr_confirmation_audit'::regclass AND po.polname = 'dtr_confirmation_audit: authenticated read' AND po.polcmd = 'r'
      AND po.polpermissive AND po.polroles = array['authenticated'::regrole::oid];
-  IF v_src IS NULL OR strpos(v_src, 'dtr_confirmation_audit.work_date') = 0 OR strpos(v_src, 'p.work_date') > 0 THEN
-    problems := problems || 'the dtr_confirmation_audit read policy is missing, is not SELECT for authenticated only, or its coverage window reads the cell''s date'::text;
+  -- the cell's date may appear once only, as the same-site equality: the coverage window reads the history row's own date
+  IF v_src IS NULL OR strpos(v_src, 'p.work_date = dtr_confirmation_audit.work_date') = 0 OR strpos(v_src, 'dtr_confirmation_audit.work_date >= w.f') = 0
+     OR strpos(replace(v_src, 'p.work_date = dtr_confirmation_audit.work_date', ''), 'p.work_date') > 0 THEN
+    problems := problems || 'the dtr_confirmation_audit read policy is missing, is not SELECT for authenticated only, its same-site arm does not require the history row''s date, or its coverage window reads the cell''s date'::text;
   END IF;
   IF cardinality(problems) > 0 THEN
     RAISE EXCEPTION 'coverup_reviews_survive_rebuild: % postcondition(s) not met:%', cardinality(problems), chr(10) || '  - ' || array_to_string(problems, chr(10) || '  - ');

@@ -312,7 +312,7 @@ function RosterCards({ rows }: { rows: RosterRow[] }) {
               mainAction={actions.main}
               menu={actions.menu}
               details={[
-                { id: 'contact', label: 'Contact', value: r.contact ? <PhoneNumber value={r.contact} compact className={TAP_MD} /> : null },
+                { id: 'contact', label: 'Contact', value: r.contact ? <PhoneNumber value={r.contact} compact className="[&_a]:inline-flex [&_a]:min-h-[44px] [&_a]:items-center" /> : null },
                 ...(r.siteContacts.length > 0 ? [{ id: 'site-contacts', label: 'Site contacts', value: siteContacts(r) }] : []),
                 { id: 'license-type', label: 'License type', value: r.licenseType },
                 { id: 'license-expiry', label: 'License expiry', value: day(r.licenseExpiry) },

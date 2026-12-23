@@ -338,7 +338,7 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
   const isSupportRow = (p: string | null) => SUPPORT_POSITIONS.has(p as Position)
   const supportCount = rosterRowsRaw.filter((r) => isSupportRow(r.position)).length
   const supervisoryCount = rosterRowsRaw.length - supportCount
-  const kind: RoleKind | null = rosterFilters.kind ==='support' || rosterFilters.kind === 'supervisory' ? rosterFilters.kind : null
+  const kind: RoleKind | null = rosterFilters.kind === 'support' || rosterFilters.kind === 'supervisory' ? rosterFilters.kind : null
   const rosterRowsFiltered = kind === null
     ? rosterRowsRaw
     : rosterRowsRaw.filter((r) => (kind === 'support' ? isSupportRow(r.position) : !isSupportRow(r.position)))

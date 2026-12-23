@@ -1,7 +1,7 @@
 // components/doc201/Doc201ProfilePanel.tsx
 //
 // Guard profile "201 Files" panel (PR3 Task 15) — the employee profile's
-// Documents & Expiries tab equivalent of the admin drill-down grid: always
+// 201 Files tab equivalent of the admin drill-down grid: always
 // shows the guard's full 201 doc grid (even when everything is 'ok') plus a
 // collapsible 201 history: renewed / newly-expired / first-recorded
 // import events plus the hand edits HR made on the Documents tab. Server-renderable — GuardDocGrid and the history

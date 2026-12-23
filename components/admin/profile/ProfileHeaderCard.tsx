@@ -94,7 +94,7 @@ type Props = {
   /** APE + Chest-PA verdict (see lib/employee-profile/profile-facts-types.ts).
    *  Only the `expired` / `expiring` states render a chip — `ok` and `none` are
    *  not news, and the Guard Profiling row already states them in full. Links
-   *  to the Documents & Expiries tab. */
+   *  to the 201 Files tab. */
   medical?: MedicalDocStatus | null
   /** Travel grade letter + href to the Travel grades tab. Omit to render nothing. */
   travelGrade?: { grade: string; href: string; title: string } | null
@@ -418,7 +418,7 @@ export default function ProfileHeaderCard(props: Props) {
           {(props.medical?.state === 'expired' || props.medical?.state === 'expiring') && (
             <Link
               href={buildServerTabHref(pathname, readParams(), 'documents')}
-              title={`${props.medical.summary} — open Documents & Expiries`}
+              title={`${props.medical.summary} — open 201 Files`}
               className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
                 props.medical.state === 'expired'
                   ? 'bg-red-100 text-red-800 hover:bg-red-200'

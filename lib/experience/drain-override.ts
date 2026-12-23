@@ -15,18 +15,18 @@ export type DrainOverrideValidation = { ok: true } | { ok: false; error: string 
 export function validateDrainOverride(input: DrainOverrideInput): DrainOverrideValidation {
   const { warn, danger } = input
   if (!Number.isFinite(warn) || !Number.isFinite(danger)) {
-    return { ok: false, error: 'Enter numeric warn and danger values.' }
+    return { ok: false, error: 'Enter a number for both the warning level and the serious level.' }
   }
   if (warn >= 0) {
-    return { ok: false, error: 'Warn threshold must be negative (net-years lost per 30 days).' }
+    return { ok: false, error: 'The warning level must be below zero (years lost in 30 days).' }
   }
   if (danger >= 0) {
-    return { ok: false, error: 'Danger threshold must be negative (net-years lost per 30 days).' }
+    return { ok: false, error: 'The serious level must be below zero (years lost in 30 days).' }
   }
   if (danger >= warn) {
     return {
       ok: false,
-      error: 'Danger must be more negative than warn — a weaker danger threshold would silently disable the danger alert.',
+      error: 'The serious level must be lower than the warning level, otherwise the serious alert would never turn on.',
     }
   }
   return { ok: true }

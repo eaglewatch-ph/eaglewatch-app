@@ -15,7 +15,7 @@
 --               608 null det, store S · 609 null det null store · 610 the SA's OWN employee @B 11-11 · 611 the guard user's employee @B 11-11
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(121);
+select plan(122);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -575,6 +575,26 @@ update public.dtr_entries set work_date = '2026-11-24' where id = '26200000-0000
 -- FAILS IF a moved cell does not take over the review waiting on its new guard-day
 select is((select string_agg((guard_id = pg_temp.e(66))::text || ':' || work_date::text, ',') from public.sa_coverup_reviews where dtr_entry_id = '26200000-0000-4000-8000-000000000665'), 'true:2026-11-24',
   'review_moved_cell (#305): a cell moved to another date takes the review of its new guard-day');
+
+-- the fill trigger locks the cell it reads. The probe sorts between it and the validation trigger (which takes the same lock only afterwards), so it sees what the fill trigger itself holds.
+create extension if not exists pgrowlocks with schema extensions;
+insert into public.employees (id, employee_type, status, linked_user_ids) values (pg_temp.e(67), 'guard', 'on_duty', '{}'::uuid[]);
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values
+  ('26200000-0000-4000-8000-000000000668', pg_temp.e(67), pg_temp.d(1), null, '2026-11-25', 'present', 'soundoff');
+create temp table fill_locks (modes text);
+create function pg_temp.probe_fill_lock() returns trigger language plpgsql as $$
+begin
+  insert into fill_locks
+    select coalesce(string_agg(m.mode, ','), 'none') from public.dtr_entries d
+      left join lateral (select unnest(l.modes) as mode from extensions.pgrowlocks('public.dtr_entries') l where l.locked_row = d.ctid) m on true
+     where d.id = new.dtr_entry_id;
+  return new;
+end $$;
+create trigger sa_coverup_reviews_fill_probe before insert on public.sa_coverup_reviews for each row execute function pg_temp.probe_fill_lock();
+insert into public.sa_coverup_reviews (dtr_entry_id) values ('26200000-0000-4000-8000-000000000668');
+drop trigger sa_coverup_reviews_fill_probe on public.sa_coverup_reviews;
+-- FAILS IF the fill trigger reads the cell unlocked: a guard or date change committing before the validation trigger's lock leaves the review stamped with the old guard-day
+select ok((select position('For Share' in modes) > 0 from fill_locks), 'review_fill_locks_cell (#305): the guard-day of a new review is read under FOR SHARE on its cell');
 
 select * from finish();
 rollback;

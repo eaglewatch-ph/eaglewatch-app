@@ -54,8 +54,9 @@ SET search_path = ''
 AS $fn$
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    -- a payload value is ignored: the review belongs to the guard-day of its cell (no cell: both stay NULL and the NOT NULL refuses the row)
-    SELECT d.guard_id, d.work_date INTO NEW.guard_id, NEW.work_date FROM public.dtr_entries d WHERE d.id = NEW.dtr_entry_id;
+    -- a payload value is ignored: the review belongs to the guard-day of its cell (no cell: both stay NULL and the NOT NULL refuses the row).
+    -- FOR SHARE, as sa_coverup_reviews_guard_worked_cell locks the same row next: an uncommitted guard / date change is waited for, so the stamp is never the old guard-day.
+    SELECT d.guard_id, d.work_date INTO NEW.guard_id, NEW.work_date FROM public.dtr_entries d WHERE d.id = NEW.dtr_entry_id FOR SHARE;
   ELSE
     -- an edit never moves a review to another guard-day (the re-link changes dtr_entry_id only)
     NEW.guard_id := OLD.guard_id;

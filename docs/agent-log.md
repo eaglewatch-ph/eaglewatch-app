@@ -199,3 +199,4 @@ full record.
 - 2026-12-21 · #306 · Licence renewals: no delete while a renewal awaits review, one renewal at a time, undo only acts on its own version · risk high · rounds 7 · arbiter 7 (fix-verify 1, opus 6) · substitute 2 · awaiting-owner-merge · Codex 7d: 709 runs (262 high)
 - 2026-12-21 · #352 · Unlinked accounts: office-staff check now covers guards with a login or that have left · risk medium · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 713 runs (264 high)
 - 2026-12-23 · #342 · Non-Compliance: only admins who can edit SA reports approve deviations; 7th-day notices reach SAs on dated cover · risk high · rounds 4 · arbiter 4 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 245 runs (92 high)
+- 2026-12-23 · #355 · 7th-day duty: Copy right after Approve shows the approver's name and date (#348) · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 252 runs (93 high)

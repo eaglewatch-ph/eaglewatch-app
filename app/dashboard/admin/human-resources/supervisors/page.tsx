@@ -65,7 +65,7 @@ interface ProfileLite {
   promotion_order_date: string | null
 }
 
-/** Everything the Roster tab and the heading show. Throws on any failed read: a partial roster would look complete. */
+/** Everything the Roster tab and the heading show. Throws when any read does not come back: a partial roster would look complete. */
 async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, params: SearchParams) {
   // Detachments for the filter dropdown — terminated detachments are hidden.
   // City + area both pulled so we can populate the city filter, resolve
@@ -140,7 +140,7 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
     tiers,
     supportRates,
   ] = await Promise.all([
-    // Paged + throws on a failed read (the table has no `id`, so the tiebreak is its key): an ignored error showed every licence and
+    // Paged + throws when the read errors (the table has no `id`, so the tiebreak is its key): an ignored error showed every licence and
     // screening cell as "nothing on file".
     fetchAllRows<ProfileLite & { employee_id: string }>(() => (supabase as any)
       .from('supervisor_profiles')
@@ -490,7 +490,7 @@ export default async function SupervisorsPage({
   const promotionDir = parseDirectionFilter(params.dir)
   const page = Number(params.page) || 1
 
-  // The roster also feeds the heading on every tab, so a failed read is caught here: only the Roster tab shows the problem.
+  // The roster also feeds the heading on every tab, so a load problem is caught here: only the Roster tab shows it.
   const [roster, permanentOut] = await Promise.all([
     loadRoster(supabase, params).catch((e: unknown) => {
       unstable_rethrow(e)

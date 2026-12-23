@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// The failures caught: (1) a failed licence / screening read was ignored, so every one of those cells showed "—" as if nothing was on
-// file; (2) the heading counted an assignment at a terminated detachment, which the table never shows; (3) a failed roster read took
+// The failures caught: (1) a licence / screening read that could not load was ignored, so every one of those cells showed "—" as if nothing was on
+// file; (2) the heading counted an assignment at a terminated detachment, which the table never shows; (3) a roster that could not load took
 // the whole page down, the other three tabs with it.
 const fail = { table: '' }
 const data: Record<string, unknown[]> = {}
@@ -64,7 +64,7 @@ beforeEach(() => {
 })
 
 describe('Supervisors page', () => {
-  it('a failed licence / screening read shows the load-failed alert, not a roster of empty cells', async () => {
+  it('licence / screening records that could not load show the alert, not a roster of empty cells', async () => {
     fail.table = 'supervisor_profiles'
     const html = await render()
     expect(html).toContain('role="alert"')
@@ -78,7 +78,7 @@ describe('Supervisors page', () => {
     expect(html).toContain('1 supervisor · 1 assignment')
   })
 
-  it('a failed roster read leaves the other tabs working', async () => {
+  it('a roster that could not load leaves the other tabs working', async () => {
     fail.table = 'detachments'
     const html = await render({ view: 'promotions' })
     expect(html).toContain('Promotions tab body')

@@ -245,7 +245,7 @@ export default async function GuardUirHistoryPage({
       <nav aria-label="UIR status" className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         {stats.map((s, i) => (
           <Link key={`${i}:${s.label}`} href={historyHref(link, { status: s.status })} aria-current={filters.status === s.status ? 'page' : undefined}
-            className={cn('block rounded-xl', filters.status === s.status && 'ring-2 ring-gray-900')}>
+            className={cn(TAP_MD, 'block rounded-xl', filters.status === s.status && 'ring-2 ring-gray-900')}>
             <Card>
               <CardContent className="p-4">
                 <p className="text-xs text-gray-500">{s.label}</p>

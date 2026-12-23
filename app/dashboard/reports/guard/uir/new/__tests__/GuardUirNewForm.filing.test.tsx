@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 
 const submitGuardUIR = vi.hoisted(() => vi.fn())
@@ -180,5 +180,112 @@ describe('GuardUirNewForm — roving post store picker', () => {
     await waitFor(() => expect(offline.item).not.toBeNull())
     expect(offline.item!.payload).toContainEqual(['mcdo_store_id', 'm-b'])
     expect(offline.item!.payload).toContainEqual(['detachment_id', 'post-r'])
+  })
+})
+
+describe('GuardUirNewForm — a date about a day before the Submit tap is questioned (#395)', () => {
+  // The tap is 2026-11-11 02:05 Manila; a night-shift guard types the date the shift started (the 10th).
+  const TAP = Date.UTC(2026, 10, 10, 18, 5)
+  let now: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    now = vi.spyOn(Date, 'now').mockReturnValue(TAP)
+    fetchFilingKinds.mockResolvedValue(new Set())
+  })
+  afterEach(() => now.mockRestore())
+
+  const day = () => document.querySelector('#incident_date_day') as HTMLInputElement
+  const setWhen = (d: string, t: string) => {
+    fireEvent.change(day(), { target: { value: d } })
+    fireEvent.change(document.querySelector('input[type="time"]')!, { target: { value: t } })
+  }
+  const sent = (call = 0) => (submitGuardUIR.mock.calls[call][1] as FormData).get('incident_date')
+  const question = () => screen.queryByRole('group', { name: 'Is the date right?' })
+  const correctButton = () => screen.getByRole('button', { name: /^It happened today: / })
+  const keepButton = () => screen.getByRole('button', { name: /^Keep / })
+
+  it('"It happened today" saves the next day, and a failed save shows the corrected date', async () => {
+    // failure caught: the wrong day is saved anyway, or the form still shows the old date after an error
+    submitGuardUIR.mockResolvedValue({ error: 'Could not save.' })
+    renderForm()
+    setWhen('2026-11-10', '02:00')
+    submit(); await flush()
+    expect(question()).not.toBeNull()
+    expect(document.querySelector('form')!.className).toContain('hidden')
+    expect(submitGuardUIR).not.toHaveBeenCalled()
+    fireEvent.click(correctButton())
+    await waitFor(() => expect(submitGuardUIR).toHaveBeenCalledTimes(1))
+    expect(sent()).toBe('2026-11-11T02:00')
+    await waitFor(() => expect(screen.getByText('Could not save.')).toBeInTheDocument())
+    expect(day().value).toBe('2026-11-11')
+    expect(question()).toBeNull()
+  })
+
+  it('"Keep" saves the typed date; the retry does not ask again, a changed value does', async () => {
+    // failure caught: a guard who is right being nagged on every retry, or a later wrong value slipping through unasked
+    submitGuardUIR.mockResolvedValue({ error: 'Could not save.' })
+    renderForm()
+    setWhen('2026-11-10', '02:00')
+    submit(); await flush()
+    fireEvent.click(keepButton())
+    await waitFor(() => expect(submitGuardUIR).toHaveBeenCalledTimes(1))
+    expect(sent()).toBe('2026-11-10T02:00')
+    await waitFor(() => expect(day()).not.toBeDisabled())
+    submit(); await flush()
+    expect(question()).toBeNull()
+    await waitFor(() => expect(submitGuardUIR).toHaveBeenCalledTimes(2))
+    expect(sent(1)).toBe('2026-11-10T02:00')
+    await waitFor(() => expect(day()).not.toBeDisabled())
+    setWhen('2026-11-10', '01:30')
+    submit(); await flush()
+    expect(question()).not.toBeNull()
+    expect(submitGuardUIR).toHaveBeenCalledTimes(2)
+  })
+
+  it('"Back to the form" sends nothing and unlocks the form', async () => {
+    // failure caught: a dead end (form stuck hidden or locked), or a report sent that the guard wanted to fix
+    renderForm()
+    setWhen('2026-11-10', '02:00')
+    submit(); await flush()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the form' }))
+    await flush()
+    expect(question()).toBeNull()
+    expect(document.querySelector('form')!.className).not.toContain('hidden')
+    expect(day()).not.toBeDisabled()
+    expect(day().value).toBe('2026-11-10')
+    expect(screen.getByRole('button', { name: 'Submit UIR' })).not.toBeDisabled()
+    expect(submitGuardUIR).not.toHaveBeenCalled()
+  })
+
+  it('an incident a few hours old is sent with no question', async () => {
+    // failure caught: every ordinary report gaining an extra step
+    renderForm()
+    setWhen('2026-11-10', '23:00')
+    submit(); await flush()
+    expect(question()).toBeNull()
+    await waitFor(() => expect(submitGuardUIR).toHaveBeenCalledTimes(1))
+    expect(sent()).toBe('2026-11-10T23:00')
+  })
+
+  it('offline: the queued item carries the corrected date', async () => {
+    // failure caught: the replay (which never asks) sending the wrong day
+    offline.on = true
+    isOnline.mockReturnValue(false)
+    renderForm()
+    setWhen('2026-11-10', '02:00')
+    submit(); await flush()
+    fireEvent.click(correctButton())
+    await waitFor(() => expect(offline.item).not.toBeNull())
+    expect(offline.item!.payload).toContainEqual(['incident_date', '2026-11-11T02:00'])
+    expect(offline.item!.payload.filter(([k]) => k === 'incident_date')).toHaveLength(1)
+  })
+
+  it('does not say "today" when the corrected date is the day before the filing', async () => {
+    // failure caught: a late-evening time filed after midnight offered as "today" although the date shown is yesterday
+    now.mockReturnValue(Date.UTC(2026, 10, 10, 16, 30))   // 2026-11-11 00:30 Manila
+    renderForm()
+    setWhen('2026-11-09', '23:30')
+    submit(); await flush()
+    expect(screen.queryByRole('button', { name: /today/i })).toBeNull()
+    expect(screen.getByRole('button', { name: /^Change to Nov 10, 2026/ })).toBeInTheDocument()
   })
 })

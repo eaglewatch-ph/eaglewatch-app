@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -29,6 +29,7 @@ import { useConfirmedClockSkewMs } from '@/lib/datetime/today-context'
 import { captureFiledAtIso } from '@/lib/uir/late-filing'
 import { useFilingReview, fileWithReview } from '@/components/reports/ai-grammar/useFilingReview'
 import { formDataSegments, UIR_FILING_FIELDS } from '@/lib/ai-grammar/filing-normalise'
+import { useIncidentDateQuestion, IncidentDateHint } from '@/components/reports/uir/useIncidentDateQuestion'
 
 // Page has no layout switch (single-column filing form) → TAP_ALWAYS.
 const inputCls = `w-full border border-gray-300 rounded-md px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${TAP_ALWAYS}`
@@ -87,6 +88,8 @@ export default function GuardUirNewForm({ detachments, defaultDetachmentId, user
   const startSubmitTelemetry = useSubmitTelemetry('guard-uir')
   const clockSkewMs = useConfirmedClockSkewMs()
   const filing = useFilingReview({ kind: 'uir', surface: 'uir-submit' })
+  const dateQuestion = useIncidentDateQuestion('new')
+  const dateHintId = useId()
   const { restoredAt, discard, flush: flushDraft } = useNativeDraft(formRef, {
     storageKey: draftKey('guard-uir', userId),
   })
@@ -132,10 +135,16 @@ export default function GuardUirNewForm({ detachments, defaultDetachmentId, user
     fd.set('client_submission_id', clientSubmissionId)
     // The moment the guard tapped Submit (device clock corrected by a confirmed server offset). It rides in the FormData, so an
     // offline-queued item replays with the ORIGINAL filing time (buildQueueItem copies every string entry); the server validates it.
-    fd.set('filed_at', captureFiledAtIso(Date.now(), clockSkewMs))
+    const filedAt = captureFiledAtIso(Date.now(), clockSkewMs)
+    fd.set('filed_at', filedAt)
     // The lock below (disabled fieldset) makes FormData omit the controls, so write any pending debounced draft edit first.
     flushDraft()
     setBusy(true)
+    // A date about a day before the tap is usually the shift's start date (#395). Asked before the review and any save or
+    // queueing; a corrected date is written into this `fd`, so the offline item carries it and a replay never asks.
+    const dated = await dateQuestion.ask({ fd, timeTyped: incidentTime, filedAtIso: filedAt, setDay: setIncidentDay })
+    if (dated === 'busy') return
+    if (dated === 'cancelled') { setBusy(false); return }
     // AI wording review (3b). Runs BEFORE telemetry so the timing measures only the save, not the writer's think
     // time. The form's own gates (native constraints, the photo-pending disable) already ran: this handler only
     // fires after them. Every auto-skip (offline, Off, timeout, error …) returns 'proceed' with no grammar fields
@@ -208,7 +217,7 @@ export default function GuardUirNewForm({ detachments, defaultDetachmentId, user
       {/* Hidden while busy: Discard sits outside the locked fieldset and would wipe the draft mid-save. */}
       {restoredAt !== null && !busy && !filing.active && <RestoredDraftBanner savedAt={restoredAt} onDiscard={discard} />}
 
-      <form ref={formRef} onSubmit={handleSubmit} className={cn('space-y-6', filing.active && 'hidden')}>
+      <form ref={formRef} onSubmit={handleSubmit} className={cn('space-y-6', (filing.active || dateQuestion.active) && 'hidden')}>
         {/* Every field is locked from Submit until the save finishes (kinds read, check, review, action): the payload is the
             snapshot taken at Submit, so anything typed afterwards would be dropped. The submit bar sits outside the fieldset, so
             native validation still runs at click time; a failed save unlocks it. */}
@@ -226,6 +235,7 @@ export default function GuardUirNewForm({ detachments, defaultDetachmentId, user
                   required
                   value={incidentDay}
                   onChange={(e) => setIncidentDay(e.target.value)}
+                  aria-describedby={dateHintId}
                   className={`${inputCls} min-w-0 sm:flex-1`}
                 />
                 <input
@@ -236,6 +246,7 @@ export default function GuardUirNewForm({ detachments, defaultDetachmentId, user
                   className={`${inputCls} min-w-0 sm:flex-1`}
                 />
               </div>
+              <IncidentDateHint id={dateHintId} />
             </div>
             <DetachmentPicker
               name="detachment_id"
@@ -315,6 +326,7 @@ export default function GuardUirNewForm({ detachments, defaultDetachmentId, user
           </Button>
         </div>
       </form>
+      {dateQuestion.step}
       {filing.step}
     </div>
   )

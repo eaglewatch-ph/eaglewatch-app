@@ -12,6 +12,7 @@
 // detachment = assignment, else the latest
 // allowance record, else employees.detachment_id, else the last closed episode;
 // position = assignment, else employees.position.
+// date out = the latest permanent-out status row, else the end of the latest closed employment episode.
 //
 // The whole cohort is read (it is small and grows slowly), because sorting and
 // filtering need every person. EVERY failed read throws: a swallowed one would
@@ -50,8 +51,23 @@ export type PermanentOutRow = {
   agencyRate: string | null
   /** Other distinct detachments from assignments and allowance records, by name. */
   otherPosts: PermanentOutPost[]
-  /** PHT day (YYYY-MM-DD) of the latest permanent-out status row. */
+  /** YYYY-MM-DD: the PHT day of the latest permanent-out status row, else the employment history's end date. */
   dateOut: string | null
+  dateOutSource: 'status_change' | 'employment_history' | null
+}
+
+/**
+ * End date of the latest closed stint, for people with no status row. None while an episode is still open (they came back,
+ * so an older end date is not when they went out). Needs no detachment, unlike the last-detachment rule. `end_date` is a
+ * date column: returned as stored, never parsed. Prior-code markers (`legacy_array`) are not stints.
+ */
+function latestClosedEndDate(episodes: { end_date: string | null; exit_reason: string | null; source: string | null }[]): string | null {
+  if (episodes.some((e) => e.exit_reason === null)) return null
+  let latest: string | null = null
+  for (const e of episodes) {
+    if (e.end_date && e.source !== 'legacy_array' && (!latest || e.end_date > latest)) latest = e.end_date
+  }
+  return latest
 }
 
 export async function loadPermanentOut(
@@ -154,7 +170,8 @@ export async function loadPermanentOut(
   return employees.map((e) => {
     const primary = primaryByEmp.get(e.id)
     const latestAllow = latestAllowDetByEmp.get(e.id)
-    const episode = pickLastClosedDetachment(episodesByEmp.get(e.id) ?? [])
+    const episodes = episodesByEmp.get(e.id) ?? []
+    const episode = pickLastClosedDetachment(episodes)
     const detId: string | null = primary?.detachment_id ?? latestAllow?.id ?? e.detachment_id ?? episode?.detachment_id ?? null
     const detName: string | null = primary?.detachment_id ? primary.detachment_name
       : latestAllow ? latestAllow.name
@@ -169,6 +186,7 @@ export async function loadPermanentOut(
       })
       .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || a.detachmentId.localeCompare(b.detachmentId))
     const changedAt = dateOutByEmp.get(e.id)
+    const historyDate = changedAt ? null : latestClosedEndDate(episodes)
     return {
       id: e.id,
       fullName: e.full_name ?? null,
@@ -182,7 +200,8 @@ export async function loadPermanentOut(
       clientRate: allow?.client ?? null,
       agencyRate: allow?.agency ?? null,
       otherPosts,
-      dateOut: changedAt ? phtDateOf(changedAt) : null,
+      dateOut: changedAt ? phtDateOf(changedAt) : historyDate,
+      dateOutSource: changedAt ? 'status_change' : historyDate ? 'employment_history' : null,
     }
   })
 }

@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // read rendered every row with blank Allowance / Position / Date out cells, which reads as "none received"; (4) the permanent-out trigger
 // deletes a person's assignments and employees.detachment_id is null, so Last Detachment / Position / Allowance all rendered blank although the
 // allowance record, employees.position and the closed employment episode still hold them; (5) search or the status filter drops a person
-// who matches by an old guard code or a post name, or lets everyone through; (6) people with no date out crowd the top of "newest first".
+// who matches by an old guard code or a post name, or lets everyone through; (6) people with no date out crowd the top of "newest first";
+// (7) someone with no status row shows no date although employment history has one, or shows an old stint's end while a later one is open.
 const orderCalls: { table: string; col: string; ascending?: boolean; nullsFirst?: boolean }[] = []
 const state = {
   employeesError: null as unknown, allowanceError: null as unknown, episodesError: null as unknown,
@@ -131,6 +132,18 @@ describe('PermanentOutTab', () => {
       renderToStaticMarkup(await PermanentOutTab({ page: 1, sort })).match(/Abe Undated|Bea Earlier|Cal Later/g)
     expect(await names()).toEqual(['Cal Later', 'Bea Earlier', 'Abe Undated'])
     expect(await names('name')).toEqual(['Abe Undated', 'Bea Earlier', 'Cal Later'])
+  })
+
+  it('with no status row, takes the date out from employment history, unless an episode is still open', async () => {
+    const closed = { employee_id: 'e1', detachment_id: null, end_date: '2026-03-01', start_date: '2025-01-01', created_at: '2025-01-01T00:00:00Z', exit_reason: 'resigned', source: 'movement' }
+    state.episodes = [closed]
+    const html = renderToStaticMarkup(await PermanentOutTab({ page: 1 }))
+    expect(html).toContain('dateTime="2026-03-01"')
+    expect(html).toContain('from employment history')
+    state.episodes = [closed, { ...closed, end_date: null, start_date: '2026-04-01', exit_reason: null }]
+    const open = renderToStaticMarkup(await PermanentOutTab({ page: 1 }))
+    expect(open).not.toContain('2026-03-01')
+    expect(open).not.toContain('from employment history')
   })
 
   it('with no assignment and no employees.detachment_id, shows the latest allowance record\'s detachment, employees.position and that amount, ahead of a closed episode', async () => {

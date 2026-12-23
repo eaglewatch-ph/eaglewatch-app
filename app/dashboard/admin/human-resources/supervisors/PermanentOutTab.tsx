@@ -99,6 +99,9 @@ export default async function PermanentOutTab({ page, q, status, sort }: {
                     </td>
                     <td className="px-3 py-1.5 whitespace-nowrap text-slate-600 tabular-nums">
                       {e.dateOut ? <PhtDate ymd={e.dateOut} /> : '—'}
+                      {e.dateOutSource === 'employment_history' && (
+                        <span className="block text-xs text-muted-foreground">from employment history</span>
+                      )}
                     </td>
                   </tr>
                 )

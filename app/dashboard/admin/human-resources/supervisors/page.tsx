@@ -295,10 +295,6 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
   // ("Supervisor", "Safety Marshal") slot in correctly for both the
   // highest-rank-per-cluster pick and the in-cluster sort.
   const _rawAssignments = (assignments ?? []) as any[]
-  // The heading counts what the table can show: an assignment whose detachment is not in the list (terminated) is not placed.
-  const placedAssignments = _rawAssignments.filter((a) => detachmentMap.has(a.detachment_id))
-  const rosterTotal = placedAssignments.length
-  const distinctSupervisorCount = new Set(placedAssignments.map((a) => a.employee_id)).size
   const rowMap = new Map<string, SupervisorRow>()
   for (const a of _rawAssignments) {
     const det = detachmentMap.get(a.detachment_id)
@@ -342,10 +338,19 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
   const isSupportRow = (p: string | null) => SUPPORT_POSITIONS.has(p as Position)
   const supportCount = rosterRowsRaw.filter((r) => isSupportRow(r.position)).length
   const supervisoryCount = rosterRowsRaw.length - supportCount
-  const kind = params.kind === 'support' || params.kind === 'supervisory' ? params.kind : null
+  const kind = rosterFilters.kind === 'support' || rosterFilters.kind === 'supervisory' ? rosterFilters.kind : null
   const rosterRowsFiltered = kind === null
     ? rosterRowsRaw
     : rosterRowsRaw.filter((r) => (kind === 'support' ? isSupportRow(r.position) : !isSupportRow(r.position)))
+  // The heading counts what the table shows: only the assignments behind a row the role filter left. An assignment whose detachment is not in
+  // the list (terminated) has no row.
+  const shownRowIds = new Set(rosterRowsFiltered.map((r) => r.id))
+  const shownAssignments = _rawAssignments.filter((a) => {
+    const det = detachmentMap.get(a.detachment_id)
+    return !!det && shownRowIds.has(`${a.employee_id}-${clusterKeyForDet(det)}`)
+  })
+  const rosterTotal = shownAssignments.length
+  const distinctSupervisorCount = new Set(shownAssignments.map((a) => a.employee_id)).size
   const rosterRows = [...rosterRowsFiltered].sort((a, b) => {
     const ca = clusterMap.get(a.cluster_key)
     const cb = clusterMap.get(b.cluster_key)

@@ -2,7 +2,7 @@
 // Drift guard: MILESTONE_YEARS (lib, canonical) and MILESTONE_TIERS (app,
 // presentation) are separate modules by necessity — lib/ can't import from
 // app/. Adding a rung to the ladder without a tier row here would render the
-// worklist badge and the milestone card's section header as a bare fallback,
+// worklist chip and the milestone card's section header as a bare fallback,
 // which is exactly the kind of silent gap unit tests should catch.
 import { describe, it, expect } from 'vitest'
 import { MILESTONE_YEARS } from '@/lib/experience/constants'
@@ -20,10 +20,9 @@ describe('MILESTONE_TIERS', () => {
     expect(years).toEqual([...years].sort((a, b) => b - a))
   })
 
-  it('gives every tier a label and a badge', () => {
+  it('gives every tier a label', () => {
     for (const t of MILESTONE_TIERS) {
       expect(t.label).toBe(`${t.years}-year`)
-      expect(t.badge).toMatch(/^bg-\S+ text-\S+$/)
     }
   })
 })

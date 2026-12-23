@@ -4,9 +4,14 @@ import Link from 'next/link'
 import { useRouter, useSearchParams, usePathname } from 'next/navigation'
 import { Download } from 'lucide-react'
 import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
+import { Panel } from '@/components/ui/panel'
+import { StatusChip } from '@/components/ui/status-chip'
 import { cn } from '@/lib/utils'
 // `TAP_LG` — the page's own layout switch (see ExperienceCharts.tsx).
-// `TAP_MD` is for the two cells that live inside ResponsiveTable — see
+// `TAP_MD` is for the name cell that lives inside ResponsiveTable — see
 // NAME_CELL_LINK below.
 import { TAP_LG, TAP_MD } from '@/lib/ui/tap-target'
 import { exitReasonLabel, exitSubReasonLabel } from '@/lib/experience/constants'
@@ -24,7 +29,8 @@ function usePager(pageKey: string) {
   return (page: number) => {
     const next = new URLSearchParams(params?.toString() ?? '')
     next.set(pageKey, String(page))
-    router.replace(`${pathname}?${next.toString()}`)
+    // No scroll: the table's own `page` prop takes the reader back to the top of THAT list.
+    router.replace(`${pathname}?${next.toString()}`, { scroll: false })
   }
 }
 
@@ -38,90 +44,109 @@ function ExportLink({ type, label }: { type: 'gained' | 'lost'; label: string })
   const qs = new URLSearchParams(params?.toString() ?? '')
   qs.set('type', type)
   return (
-    <a href={`${EXPORT_BASE}?${qs.toString()}`} download
-      className={cn(
-        'inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50',
-        TAP_LG,
-      )}>
-      <Download className="size-3.5" aria-hidden />{label}
-    </a>
+    <Button asChild variant="outline" className={TAP_LG}>
+      {/* tap-ok: <Button asChild> merges TAP_LG onto this <a> via Radix Slot */}
+      <a href={`${EXPORT_BASE}?${qs.toString()}`} download><Download aria-hidden="true" />{label}</a>
+    </Button>
   )
 }
 
 function PagerFooter({
-  page, total, onPage,
-}: { page: number; total: number; onPage: (p: number) => void }) {
-  const pages = Math.max(1, Math.ceil(total / PER_PAGE))
+  page, pages, total, onPage,
+}: { page: number; pages: number; total: number; onPage: (p: number) => void }) {
   return (
-    <div className="flex items-center justify-between px-1 pt-2 text-sm text-gray-600">
+    <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-3 text-sm text-muted-foreground">
       <span>{total} total</span>
       <span className="flex items-center gap-2">
-        <button disabled={page <= 1} onClick={() => onPage(page - 1)}
-          className={cn('inline-flex items-center rounded border px-3 py-1 disabled:opacity-40', TAP_LG)}>Prev</button>
+        <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => onPage(page - 1)} className={TAP_LG}>Prev</Button>
         <span>Page {page} / {pages}</span>
-        <button disabled={page >= pages} onClick={() => onPage(page + 1)}
-          className={cn('inline-flex items-center rounded border px-3 py-1 disabled:opacity-40', TAP_LG)}>Next</button>
+        <Button type="button" size="sm" variant="outline" disabled={page >= pages} onClick={() => onPage(page + 1)} className={TAP_LG}>Next</Button>
       </span>
     </div>
   )
 }
 
+/** A stale link past the end shows the last page, never "nothing here" under a non-zero heading. */
+function pageOf<T>(rows: T[], wanted: number) {
+  const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE))
+  const page = Math.min(Math.max(1, wanted), pages)
+  return { page, pages, slice: rows.slice((page - 1) * PER_PAGE, page * PER_PAGE) }
+}
+
 // `TAP_MD`, not the `TAP_LG` the rest of this file uses — and the difference
-// is real, not sloppiness. These two cells render INSIDE `ResponsiveTable`,
-// whose own switch is `md` (`md:hidden` card list paired with `hidden
-// md:block` table). Below `md` the guard's name IS the card's primary target;
-// from `md` up it is a cell in a dense table that must not grow.
-const NAME_CELL_LINK = cn('inline-flex items-center text-blue-600 hover:underline', TAP_MD)
+// is real, not sloppiness. This cell renders INSIDE `ResponsiveTable`, whose
+// own switch is `md` (`md:hidden` card list paired with `hidden md:block`
+// table). Below `md` the guard's name IS the card's primary target; from `md`
+// up it is a cell in a dense table that must not grow.
+const NAME_CELL_LINK = cn(TAP_MD, 'inline-flex min-w-0 items-center break-words font-medium text-link hover:underline md:inline')
+
+const nameColumn = <T extends { id: string; name: string }>(): RTColumn<T> => ({
+  id: 'name', label: 'Name', card: 'name', thClassName: 'min-w-44',
+  render: r => <Link href={profileHref(r.id)} className={NAME_CELL_LINK}>{r.name}</Link>,
+})
+
+const codeColumn = <T extends { code: string | null }>(): RTColumn<T> => ({
+  id: 'code', label: 'Code', card: 'code', tdClassName: 'whitespace-nowrap', render: r => r.code ?? '—', cardRender: r => r.code,
+})
+
+const muted = (text: string) => <span className="text-muted-foreground">{text}</span>
 
 const gainedColumns: RTColumn<GainedRow>[] = [
-  { id: 'name', label: 'Name', card: 'primary', render: r => <Link href={profileHref(r.id)} className={NAME_CELL_LINK}>{r.name}</Link> },
-  { id: 'code', label: 'Code', render: r => r.code ?? '—' },
-  { id: 'hireDate', label: 'Hire date', render: r => r.hireDate },
-  { id: 'type', label: 'Type', render: r => (
-    <span className={r.isRehire ? 'rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800' : 'rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-700'}>
-      {r.isRehire ? 'Rehire' : 'New hire'}
-    </span>
-  ) },
-  { id: 'detachment', label: 'Detachment', render: r => r.detachment },
+  nameColumn<GainedRow>(),
+  codeColumn<GainedRow>(),
+  {
+    id: 'hireDate', label: 'Hire date', card: 'fact',
+    render: r => <PhtDate ymd={r.hireDate} className="tabular-nums" />,
+    cardRender: r => <>Hired <PhtDate ymd={r.hireDate} /> · {r.totalYears.toFixed(1)} yrs total</>,
+  },
+  { id: 'type', label: 'Type', card: 'chip', render: r => <StatusChip tone={r.isRehire ? 'info' : 'neutral'} className="whitespace-nowrap">{r.isRehire ? 'Rehire' : 'New hire'}</StatusChip> },
+  { id: 'detachment', label: 'Detachment', render: r => <span className="break-words">{r.detachment}</span> },
   { id: 'ewYears', label: 'EW yrs', align: 'right', render: r => r.ewYears.toFixed(1) },
   { id: 'outsideYears', label: 'Outside yrs', align: 'right', render: r => r.outsideYears.toFixed(1) },
-  { id: 'totalYears', label: 'Total yrs', align: 'right', render: r => <span className="font-semibold">{r.totalYears.toFixed(1)}</span> },
+  // cardLabel '': the card's fact line already says it.
+  { id: 'totalYears', label: 'Total yrs', cardLabel: '', align: 'right', render: r => <span className="font-semibold">{r.totalYears.toFixed(1)}</span> },
 ]
 
+const returnedDate = (r: LostRowWithReturn) => <PhtDate ymd={r.returnInfo?.returnDate ?? ''} />
+
+// Mirrors the CSV's two return columns in one cell. "Too recent", not "No",
+// while the exit's 183-day observation window is still open (the boomerang
+// KPI's censoring rule); the return date doubles as the "yes". null = a
+// back-out (never started — a later stint is a first hire, not a return).
+function returnedCell(r: LostRowWithReturn) {
+  if (r.returnInfo == null) return muted('—')
+  if (r.returnInfo.returned) return <StatusChip tone="success" className="whitespace-nowrap">{returnedDate(r)}</StatusChip>
+  return muted(r.returnInfo.matured ? 'No' : 'Too recent')
+}
+
 const lostColumns: RTColumn<LostRowWithReturn>[] = [
-  { id: 'name', label: 'Name', card: 'primary', render: r => <Link href={profileHref(r.id)} className={NAME_CELL_LINK}>{r.name}</Link> },
-  { id: 'code', label: 'Code', render: r => r.code ?? '—' },
-  { id: 'exitDate', label: 'Exit date', render: r => r.exitDate },
-  { id: 'reason', label: 'Reason', render: r => exitReasonLabel(r.reason) },
+  nameColumn<LostRowWithReturn>(),
+  codeColumn<LostRowWithReturn>(),
+  {
+    id: 'exitDate', label: 'Exit date', card: 'fact',
+    render: r => <PhtDate ymd={r.exitDate} className="tabular-nums" />,
+    cardRender: r => <>{exitReasonLabel(r.reason)} on <PhtDate ymd={r.exitDate} /></>,
+  },
+  // cardLabel '': the card's fact line already says the reason.
+  { id: 'reason', label: 'Reason', cardLabel: '', render: r => exitReasonLabel(r.reason) },
   // '—' = not captured (field ships 2026-08; historical exits predate it, and
   // recent ones may still be pending the exit interview).
-  { id: 'subReason', label: 'Sub-reason', render: r => r.subReason ? exitSubReasonLabel(r.subReason) : <span className="text-gray-400">—</span> },
-  { id: 'detachment', label: 'Last detachment', render: r => r.detachment },
+  { id: 'subReason', label: 'Sub-reason', render: r => r.subReason ? exitSubReasonLabel(r.subReason) : muted('—') },
+  { id: 'detachment', label: 'Last detachment', render: r => <span className="break-words">{r.detachment}</span> },
   // null tenure = closing stint has no recorded start date (unknown, not 0).
   { id: 'tenureAtExit', label: 'Tenure at exit', align: 'right', render: r => r.tenureAtExitYears == null ? '—' : `${r.tenureAtExitYears.toFixed(1)} yrs` },
   // Red only when years were actually lost — a red-bold 0.0 reads as noise.
   { id: 'totalYearsLost', label: 'Total yrs lost', align: 'right', render: r => (
-    <span className={r.totalYearsLost > 0 ? 'font-semibold text-red-600' : 'font-semibold text-gray-500'}>
+    <span className={cn('font-semibold', r.totalYearsLost > 0 ? 'text-danger-fg' : 'text-muted-foreground')}>
       {r.totalYearsLost.toFixed(1)}
     </span>
   ) },
-  // Mirrors the CSV's two return columns in one cell. "Too recent", not "No",
-  // while the exit's 183-day observation window is still open (the boomerang
-  // KPI's censoring rule); the return date doubles as the "yes". null = a
-  // back-out (never started — a later stint is a first hire, not a return).
-  { id: 'returned', label: 'Returned ≤6 mo', render: r => (
-    r.returnInfo == null
-      ? <span className="text-xs text-gray-400">—</span>
-      : r.returnInfo.returned
-        ? (
-          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-800">
-            {r.returnInfo.returnDate}
-          </span>
-        )
-        : r.returnInfo.matured
-          ? <span className="text-xs text-gray-500">No</span>
-          : <span className="text-xs text-gray-400">Too recent</span>
-  ) },
+  // On a phone a return is a chip on the card's face, so its Details row drops out.
+  { id: 'returned', label: 'Returned ≤6 mo', hideWhenEmpty: true, render: returnedCell, cardRender: r => r.returnInfo?.returned ? null : returnedCell(r) },
+  {
+    id: 'returnedChip', label: 'Returned', card: 'chip', tableHidden: true,
+    render: r => r.returnInfo?.returned ? <StatusChip tone="success">Returned {returnedDate(r)}</StatusChip> : null,
+  },
 ]
 
 /** One "<filter> only · clear" chip on the Lost table heading. */
@@ -129,15 +154,13 @@ function FilterChip({ label, clearHref }: { label: string; clearHref: string }) 
   return (
     <>
       {' '}
-      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
-        {label} only
-      </span>
+      <StatusChip tone="neutral">{label} only</StatusChip>
       {' '}
       {/* Both chips can render at once, so a bare "clear" would give two links
           the same accessible name (WCAG 2.4.4) — the aria-label names which
           filter each one drops. */}
       <Link href={clearHref} aria-label={`Clear ${label} filter`}
-        className={cn('inline-flex items-center text-xs font-normal text-blue-600 hover:underline', TAP_LG)}>
+        className={cn('inline-flex items-center text-xs font-normal text-link hover:underline', TAP_LG)}>
         clear
       </Link>
     </>
@@ -171,43 +194,37 @@ export function ExperienceTables({
 }) {
   const setGainedPage = usePager('gained_page')
   const setLostPage = usePager('lost_page')
-  const gainedSlice = gained.slice((gainedPage - 1) * PER_PAGE, gainedPage * PER_PAGE)
-  const lostSlice = lost.slice((lostPage - 1) * PER_PAGE, lostPage * PER_PAGE)
+  const gainedView = pageOf(gained, gainedPage)
+  const lostView = pageOf(lost, lostPage)
   // Names the active drill-downs rather than the generic "no guards lost" —
   // with three composable filters, an empty table has to say which ones bit.
   const lostFilters = [lostReasonLabel, lostSubReasonLabel, lostTenureLabel, lostReturnedLabel].filter((s): s is string => Boolean(s))
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-      <div className="rounded-lg border bg-white p-4">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-800">Gained ({gained.length})</h2>
-          <ExportLink type="gained" label="Export gained" />
-        </div>
-        <ResponsiveTable columns={gainedColumns} rows={gainedSlice} rowKey={(r) => r.id}
-          emptyState={<p className="text-sm text-gray-400 py-6 text-center">No guards gained in this window.</p>} />
-        <PagerFooter page={gainedPage} total={gained.length} onPage={setGainedPage} />
-      </div>
+      <Panel className="min-w-0" title={`Gained (${gained.length})`} actions={<ExportLink type="gained" label="Export gained" />}>
+        <ResponsiveTable columns={gainedColumns} rows={gainedView.slice} page={gainedView.page} rowKey={(r) => r.id} cardVariant="list"
+          emptyState={<EmptyState kind="nothing-yet" message="No guards gained in this window." />} />
+        <PagerFooter page={gainedView.page} pages={gainedView.pages} total={gained.length} onPage={setGainedPage} />
+      </Panel>
 
-      <div className="rounded-lg border bg-white p-4">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-gray-800">
-            Lost ({lost.length})
-            {lostReasonLabel && <FilterChip label={lostReasonLabel} clearHref={clearReasonHref} />}
-            {lostSubReasonLabel && <FilterChip label={lostSubReasonLabel} clearHref={clearSubReasonHref} />}
-            {lostTenureLabel && <FilterChip label={lostTenureLabel} clearHref={clearTenureHref} />}
-            {lostReturnedLabel && <FilterChip label={lostReturnedLabel} clearHref={clearReturnedHref} />}
-          </h2>
-          <ExportLink type="lost" label="Export lost" />
-        </div>
-        <ResponsiveTable columns={lostColumns} rows={lostSlice} rowKey={(r) => r.id}
-          emptyState={<p className="text-sm text-gray-400 py-6 text-center">
-            {lostFilters.length
-              ? `No exits in this window match ${lostFilters.join(' + ')}.`
-              : 'No guards lost in this window.'}
-          </p>} />
-        <PagerFooter page={lostPage} total={lost.length} onPage={setLostPage} />
-      </div>
+      <Panel
+        className="min-w-0"
+        title={<>
+          Lost ({lost.length})
+          {lostReasonLabel && <FilterChip label={lostReasonLabel} clearHref={clearReasonHref} />}
+          {lostSubReasonLabel && <FilterChip label={lostSubReasonLabel} clearHref={clearSubReasonHref} />}
+          {lostTenureLabel && <FilterChip label={lostTenureLabel} clearHref={clearTenureHref} />}
+          {lostReturnedLabel && <FilterChip label={lostReturnedLabel} clearHref={clearReturnedHref} />}
+        </>}
+        actions={<ExportLink type="lost" label="Export lost" />}
+      >
+        <ResponsiveTable columns={lostColumns} rows={lostView.slice} page={lostView.page} rowKey={(r) => r.id} cardVariant="list"
+          emptyState={<EmptyState kind="nothing-yet" message={lostFilters.length
+            ? `No exits in this window match ${lostFilters.join(' + ')}.`
+            : 'No guards lost in this window.'} />} />
+        <PagerFooter page={lostView.page} pages={lostView.pages} total={lost.length} onPage={setLostPage} />
+      </Panel>
     </div>
   )
 }

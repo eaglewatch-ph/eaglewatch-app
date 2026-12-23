@@ -7,11 +7,12 @@
 --          a letter audit row / letter scan -> everyone but the admin tier; a guard -> scans (no self SELECT on storage); a name that maps to no guard -> admin only
 --   #2985: a 60-day grant inserts, a 61-day one is refused; the one-time sweep (re-run here) revokes a non-admin grant whose granter has no standing supervisor link (access gone); an admin-made grant and still-linked grants stay
 --   HR-only types (20270306102000): in-scope supervisor / SA -> nothing on any surface; admin tier and the guard's own rows -> yes; existing types unchanged
+--   HR-only scan folder (same file): a record of an HR-only type takes a scan from its own folder only, on insert, type change and file change
 --   allow: admin tier all; supervisor of A -> A; SA assigned to A1 -> A and A2 (same client); guard -> own rows; a lone alias login -> its employee's scope;
 --          covering supervisor -> the covered detachment; an sa-role account with a plain link -> that detachment
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(118);
+select plan(128);
 -- deletes the matching scans as the caller (the delete section at the end runs as a supervisor)
 create function pg_temp.del_scans(p_like text) returns bigint language plpgsql as $f$
 declare n bigint;
@@ -363,7 +364,7 @@ create temp table drs_h as select key, id from public.document_types where key i
 insert into drs_h values ('unknown', 'd0c2e000-0000-4000-8000-00000000dead');
 grant select on drs_h to authenticated;
 insert into public.employee_document_records (employee_id, document_type_id, issue_date, file_path, file_name, file_size, mime_type)
-select 'd0c2e000-0000-4000-9000-000000000005', id, '2026-01-01', 'drs/hr-' || key, 'f.pdf', 10, 'application/pdf' from drs_h where key <> 'unknown';
+select 'd0c2e000-0000-4000-9000-000000000005', id, '2026-01-01', 'd0c2e000-0000-4000-9000-000000000005/' || id || '/R.pdf', 'f.pdf', 10, 'application/pdf' from drs_h where key <> 'unknown';
 -- the history table has no FK to the types, so it also carries the "unknown type" row
 insert into public.doc201_scan_history (employee_id, document_type_id, file_path, reason)
 select 'd0c2e000-0000-4000-9000-000000000005', id, 'drs/hrh-' || key, 'replaced' from drs_h;
@@ -406,6 +407,53 @@ select is(pg_temp.hr_seen('unknown'), 'history', 'H10. admin tier: the unknown-t
 select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000005","role":"authenticated"}', true);
 select is(pg_temp.hr_seen('diploma'), 'record,audit,history,receipt,event,submission', 'H11. the guard still reads their own rows of an HR-only type (no self SELECT on scans, as before)');
 reset role;
+
+-- ---- I. an HR-only record's scan stays in its own type's folder (20270306102000) ----------------------------------------------------
+-- As the service role, the app's writer. Catches: a type change and a file attach that race each other leaving an HR paper in a folder
+-- the in-scope supervisor reads; and the rule blocking a legitimate save. Guard A2 (006) holds none of these types yet.
+create temp table drs_i as select key, id, 'd0c2e000-0000-4000-9000-000000000006/' || id || '/f.pdf' as own
+  from public.document_types where key in ('diploma', 'transcript_of_records', 'vaccine_card', 'bio_data', 'nbi_clearance', 'police_clearance');
+grant select on drs_i to service_role;
+-- writes guard 006's record of one type with a scan in the named type's folder (null = no scan)
+create function pg_temp.hr_put(p_type text, p_folder text) returns void language sql as $f$
+  insert into public.employee_document_records (employee_id, document_type_id, issue_date, file_path)
+  select 'd0c2e000-0000-4000-9000-000000000006', t.id, '2026-01-01', (select own from drs_i where key = p_folder) from drs_i t where t.key = p_type
+$f$;
+-- moves guard 006's record of one type: to another type, and / or to a scan in the named type's folder
+create function pg_temp.hr_move(p_type text, p_to_type text, p_folder text) returns void language sql as $f$
+  update public.employee_document_records r
+     set document_type_id = coalesce((select id from drs_i where key = p_to_type), r.document_type_id),
+         file_path = coalesce((select own from drs_i where key = p_folder), r.file_path)
+   where r.employee_id = 'd0c2e000-0000-4000-9000-000000000006' and r.document_type_id = (select id from drs_i where key = p_type)
+$f$;
+set local role service_role;
+select throws_ok($$ select pg_temp.hr_put('diploma', 'nbi_clearance') $$, '22023', 'hr_only_scan_folder',
+  'I1. insert: an HR-only record with a scan in another type''s folder is refused');
+select lives_ok($$ select pg_temp.hr_put('diploma', 'diploma') $$, 'I2. insert: the type''s own folder');
+select lives_ok($$ select pg_temp.hr_put('transcript_of_records', null) $$, 'I3. insert: an HR-only record with no scan');
+select lives_ok($$ select pg_temp.hr_put('nbi_clearance', 'diploma') $$, 'I4. insert: an open type takes any folder, as today');
+select throws_ok($$ select pg_temp.hr_move('diploma', null, 'nbi_clearance') $$, '22023', 'hr_only_scan_folder',
+  'I5. file change: an HR-only record cannot take a scan from an open type''s folder (the attach that lost the race)');
+select throws_ok($$ select pg_temp.hr_move('nbi_clearance', 'bio_data', null) $$, '22023', 'hr_only_scan_folder',
+  'I6. type change: a scanned open record cannot become HR-only and keep the scan (the edit that lost the race)');
+select lives_ok($$ select pg_temp.hr_move('transcript_of_records', 'vaccine_card', null) $$, 'I7. type change: a record with no scan');
+select lives_ok($$ select pg_temp.hr_move('diploma', 'bio_data', 'bio_data') $$, 'I8. type change that brings a scan in the new type''s folder');
+select lives_ok($$ select pg_temp.hr_move('nbi_clearance', 'police_clearance', null) $$, 'I9. type change between open types keeps the scan');
+reset role;
+-- a row that already breaks the rule (its type was closed after the scan was filed) is not blocked on an unrelated edit
+update public.document_types set hr_only = true where key = 'police_clearance';
+create function pg_temp.hr_touch() returns bigint language plpgsql as $f$
+declare n bigint;
+begin
+  update public.employee_document_records set remarks = 'x'
+   where employee_id = 'd0c2e000-0000-4000-9000-000000000006' and document_type_id = (select id from drs_i where key = 'police_clearance');
+  get diagnostics n = row_count;
+  return n;
+end $f$;
+set local role service_role;
+select is(pg_temp.hr_touch(), 1::bigint, 'I10. an unrelated edit of an older row is not blocked');
+reset role;
+update public.document_types set hr_only = false where key = 'police_clearance';
 set local role authenticated;
 
 -- ---- #2985 (20270120100300): a grant spans at most 60 days; the one-time sweep revokes non-admin grants whose granter no longer supervises the site ----

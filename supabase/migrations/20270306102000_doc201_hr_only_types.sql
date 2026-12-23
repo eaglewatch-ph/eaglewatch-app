@@ -6,13 +6,20 @@
 --
 -- COLUMN. document_types.hr_only boolean NOT NULL: added with DEFAULT false (existing rows read false), then the default
 -- becomes true, so a type created later is HR-only until it is opened.
--- WRONG ORDER. If the catalog file ran first, its rows (sort_order 1010..2350; the types that exist today use 10..80 and 900) are
--- set HR-only and not chased when the columns are first created. A re-run touches no row (a type opened since stays open).
+-- WRONG ORDER. If the catalog file ran first, the rows it inserted are set HR-only and not chased when the columns are first
+-- created. They are told apart from every other type by the created_at they share with its 'pltc_certificate' row (one INSERT,
+-- so one now()), within its sort_order 1010..2350. No such row (the normal order) = nothing is touched. A re-run touches no row
+-- (a type opened since stays open).
 -- HARD COPIES (owner decision 2026-12-23): originals of the new types are not chased. document_types.chase_hard_copy (existing rows
 -- true, new rows false; independent of hr_only). doc201_copy_rows leaves such a paper out unless it has an active promise or
 -- collected mark; p_whole_file (also on doc201_copy_status) lists everything, for the employee profile and HR's due-date dialog.
 -- SUPERVISORS. For an hr_only type: no reminder notice goes to a supervisor (doc201_promise_notice_base) and a supervisor cannot be
 -- named as the promiser (doc201_record_hard_copy_promise).
+-- SCAN FOLDER. Storage hides an HR-only scan by its folder, so trigger zz_edr_hr_only_scan_folder refuses a record of an hr_only
+-- type whose file_path is not <employee_id>/<its own type id>/<file> (hr_only_scan_folder, 22023). The app's reads alone miss a
+-- type change and a file attach that run together. Checked on insert, and on update only when employee_id, document_type_id or
+-- file_path changes, so an old row is never blocked on an unrelated edit. Renewal approval already copies into that folder; no
+-- function moves a record to another employee. zz_: it sorts after the other BEFORE triggers, so it reads their final NEW.
 -- Functions are edited from their LIVE definition (each anchor found exactly once), grants restated on the two re-signed ones.
 -- TABLES with a document_type_id (records, scan history, hard-copy receipts, import events, renewal submissions): their permissive
 -- read policies stay byte for byte (drift tests compare them with edr_read). Each gets one RESTRICTIVE SELECT policy: admin tier,
@@ -26,9 +33,11 @@
 -- APP: service-role readers bypass RLS; the two that reach a supervisor (old-scan link, supervisor expiry digest) check hr_only
 -- themselves and treat a missing column as "no HR-only types", so the app works before this file is applied.
 -- LOCKS: brief ACCESS EXCLUSIVE on document_types, the five tables and the two policied tables: caps 2 s lock / 20 s transaction.
--- BACKOUT: restore the four edited functions from their earlier definitions (drop the two p_whole_file signatures first);
--- drop the five *_hr_only_types policies; restore edr_audit_read and employee_documents_obj_select from
--- docs/rls/policies.snapshot.json at the parent commit. The column can stay (without the policies nothing reads it in the database).
+-- BACKOUT: DROP TRIGGER zz_edr_hr_only_scan_folder ON public.employee_document_records; DROP FUNCTION
+-- public.edr_hr_only_scan_folder(); restore the four edited functions from their earlier definitions (drop the two p_whole_file
+-- signatures first); drop the five *_hr_only_types policies; restore edr_audit_read and employee_documents_obj_select from
+-- docs/rls/policies.snapshot.json at the parent commit. The column can stay (without the policies and the trigger nothing reads it
+-- in the database).
 -- Proof: supabase/tests/doc_register_read_scope.test.sql.
 
 -- BEGIN UNIT
@@ -53,7 +62,9 @@ BEGIN
   COMMENT ON COLUMN public.document_types.chase_hard_copy IS
     'TRUE: a missing original of this type is chased (Hard Copies lists, counts, exports, Bring original). FALSE (the default for new types): listed there only while HR has a due date or a collected mark on it.';
   IF v_first THEN
-    UPDATE public.document_types SET hr_only = true, chase_hard_copy = false WHERE sort_order BETWEEN 1010 AND 2350;
+    UPDATE public.document_types SET hr_only = true, chase_hard_copy = false
+     WHERE sort_order BETWEEN 1010 AND 2350
+       AND created_at = (SELECT c.created_at FROM public.document_types c WHERE c.key = 'pltc_certificate');
   END IF;
   COMMENT ON COLUMN public.document_types.hr_only IS
     'TRUE: records, scans and history of this type are readable by HR / the admin tier only (and the guard''s own rows). New types default to TRUE; set FALSE to open a type to the in-scope supervisor and Security Assistant.';
@@ -160,12 +171,38 @@ BEGIN
     END IF;
   END LOOP;
 
+  -- an hr_only record's scan stays in its own type's folder (header: SCAN FOLDER). DEFINER: the type lookup ignores the caller's RLS.
+  CREATE OR REPLACE FUNCTION public.edr_hr_only_scan_folder()
+  RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $fn$
+  BEGIN
+    IF TG_OP = 'UPDATE' THEN
+      IF NEW.employee_id IS NOT DISTINCT FROM OLD.employee_id AND NEW.document_type_id IS NOT DISTINCT FROM OLD.document_type_id
+         AND NEW.file_path IS NOT DISTINCT FROM OLD.file_path THEN
+        RETURN NEW;
+      END IF;
+    END IF;
+    IF NEW.file_path IS NOT NULL
+       AND EXISTS (SELECT 1 FROM public.document_types t WHERE t.id = NEW.document_type_id AND t.hr_only)
+       AND NEW.file_path !~ ('^' || NEW.employee_id || '/' || NEW.document_type_id || '/[^/]+$') THEN
+      RAISE EXCEPTION 'hr_only_scan_folder' USING ERRCODE = '22023';
+    END IF;
+    RETURN NEW;
+  END
+  $fn$;
+  REVOKE ALL ON FUNCTION public.edr_hr_only_scan_folder() FROM PUBLIC, anon, authenticated, service_role;
+  CREATE OR REPLACE TRIGGER zz_edr_hr_only_scan_folder
+    BEFORE INSERT OR UPDATE ON public.employee_document_records
+    FOR EACH ROW EXECUTE FUNCTION public.edr_hr_only_scan_folder();
+
   -- postconditions, accumulated and raised once
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'document_types'
                     AND column_name = 'chase_hard_copy' AND is_nullable = 'NO' AND column_default = 'false') THEN
     v_problems := v_problems || 'document_types.chase_hard_copy is not NOT NULL DEFAULT false'::text;
   END IF;
-  IF v_first AND EXISTS (SELECT 1 FROM public.document_types WHERE sort_order BETWEEN 1010 AND 2350 AND (NOT hr_only OR chase_hard_copy)) THEN
+  IF v_first AND EXISTS (SELECT 1 FROM public.document_types
+                          WHERE sort_order BETWEEN 1010 AND 2350
+                            AND created_at = (SELECT c.created_at FROM public.document_types c WHERE c.key = 'pltc_certificate')
+                            AND (NOT hr_only OR chase_hard_copy)) THEN
     v_problems := v_problems || 'a catalog type present before this file is open or chased'::text;
   END IF;
   FOR r IN SELECT * FROM (VALUES
@@ -206,6 +243,16 @@ BEGIN
       v_problems := v_problems || format('hr-only carve-out missing in %s', r.pol);
     END IF;
   END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger tg WHERE tg.tgrelid = 'public.employee_document_records'::regclass
+                    AND tg.tgname = 'zz_edr_hr_only_scan_folder' AND tg.tgenabled = 'O' AND NOT tg.tgisinternal) THEN
+    v_problems := v_problems || 'trigger zz_edr_hr_only_scan_folder is not enabled'::text;
+  END IF;
+  IF NOT (SELECT p.prosecdef AND p.proconfig @> ARRAY['search_path=public'] FROM pg_proc p WHERE p.oid = 'public.edr_hr_only_scan_folder()'::regprocedure)
+     OR has_function_privilege('anon', 'public.edr_hr_only_scan_folder()', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.edr_hr_only_scan_folder()', 'EXECUTE')
+     OR has_function_privilege('service_role', 'public.edr_hr_only_scan_folder()', 'EXECUTE') THEN
+    v_problems := v_problems || 'edr_hr_only_scan_folder must be DEFINER with a pinned search_path and EXECUTE closed'::text;
+  END IF;
   IF cardinality(v_problems) > 0 THEN
     RAISE EXCEPTION 'doc201 hr-only types: %', array_to_string(v_problems, '; ');
   END IF;

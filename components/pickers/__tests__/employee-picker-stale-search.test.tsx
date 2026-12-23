@@ -145,6 +145,40 @@ describe('EmployeePicker typed search falls back to the saved roster only on a n
     expect(screen.queryByText('Marco Cached')).toBeNull()
     expect(searchEmployeesOffline).not.toHaveBeenCalled()
   })
+
+  // Catches: a search that FAILED (server error, refusal) reading "No matching employees." — the user concludes the guard does not exist.
+  it('a failed (non-network) search says so, not "No matching employees."; the next search clears it', async () => {
+    vi.mocked(searchEmployees).mockRejectedValueOnce(new Error('Forbidden: secret detail'))
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" /></form>)
+    await typeQuery('Mar')
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByText("Couldn't search right now. Try again.")).toBeTruthy()
+    expect(screen.queryByText('No matching employees.')).toBeNull()
+    expect(screen.queryByText(/secret detail/)).toBeNull()
+    vi.mocked(searchEmployees).mockResolvedValueOnce([MARIA_HIT] as never)
+    await typeQuery('Maria')
+    await act(async () => { await Promise.resolve() })
+    expect(screen.queryByText("Couldn't search right now. Try again.")).toBeNull()
+    expect(screen.getByText('Maria Santos')).toBeTruthy()
+  })
+
+  it('a network drop whose saved-roster fallback also throws says the search failed', async () => {
+    vi.mocked(searchEmployees).mockRejectedValue(new TypeError('Failed to fetch'))
+    vi.mocked(searchEmployeesOffline).mockRejectedValue(new Error('no cache'))
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" /></form>)
+    await typeQuery('Mar')
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByText("Couldn't search right now. Try again.")).toBeTruthy()
+    expect(screen.queryByText('No matching employees.')).toBeNull()
+  })
+
+  it('a genuine empty result still says "No matching employees."', async () => {
+    render(<form><EmployeePicker name="guard" placeholder="Search employee" /></form>)
+    await typeQuery('Zzz')
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByText('No matching employees.')).toBeTruthy()
+    expect(screen.queryByText("Couldn't search right now. Try again.")).toBeNull()
+  })
 })
 
 // #3013: the "Recently filed for" chips must obey the picker's current filters. Failure caught: a supervisor (employeeTypes guard-only roster filter) is

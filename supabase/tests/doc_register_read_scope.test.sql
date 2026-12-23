@@ -7,12 +7,13 @@
 --          a letter audit row / letter scan -> everyone but the admin tier; a guard -> scans (no self SELECT on storage); a name that maps to no guard -> admin only
 --   #2985: a 60-day grant inserts, a 61-day one is refused; the one-time sweep (re-run here) revokes a non-admin grant whose granter has no standing supervisor link (access gone); an admin-made grant and still-linked grants stay
 --   HR-only types (20270306102000): in-scope supervisor / SA -> nothing on any surface; admin tier and the guard's own rows -> yes; existing types unchanged
---   HR-only scan folder (same file): a record of an HR-only type takes a scan from its own folder only, on insert, type change and file change
+--   HR-only scan folder (same file): a record of an HR-only type takes a scan from its own folder only, and no record takes one from another
+--     HR-only type's folder, on insert, type change and file change
 --   allow: admin tier all; supervisor of A -> A; SA assigned to A1 -> A and A2 (same client); guard -> own rows; a lone alias login -> its employee's scope;
 --          covering supervisor -> the covered detachment; an sa-role account with a plain link -> that detachment
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(128);
+select plan(131);
 -- deletes the matching scans as the caller (the delete section at the end runs as a supervisor)
 create function pg_temp.del_scans(p_like text) returns bigint language plpgsql as $f$
 declare n bigint;
@@ -410,9 +411,10 @@ reset role;
 
 -- ---- I. an HR-only record's scan stays in its own type's folder (20270306102000) ----------------------------------------------------
 -- As the service role, the app's writer. Catches: a type change and a file attach that race each other leaving an HR paper in a folder
--- the in-scope supervisor reads; and the rule blocking a legitimate save. Guard A2 (006) holds none of these types yet.
+-- the in-scope supervisor reads, or under an open type (whose old-scan history the supervisor is served); and the rule blocking a
+-- legitimate save. Guard A2 (006) holds none of these types yet.
 create temp table drs_i as select key, id, 'd0c2e000-0000-4000-9000-000000000006/' || id || '/f.pdf' as own
-  from public.document_types where key in ('diploma', 'transcript_of_records', 'vaccine_card', 'bio_data', 'nbi_clearance', 'police_clearance');
+  from public.document_types where key in ('diploma', 'transcript_of_records', 'vaccine_card', 'bio_data', 'nbi_clearance', 'police_clearance', 'medical_cert');
 grant select on drs_i to service_role;
 -- writes guard 006's record of one type with a scan in the named type's folder (null = no scan)
 create function pg_temp.hr_put(p_type text, p_folder text) returns void language sql as $f$
@@ -431,7 +433,12 @@ select throws_ok($$ select pg_temp.hr_put('diploma', 'nbi_clearance') $$, '22023
   'I1. insert: an HR-only record with a scan in another type''s folder is refused');
 select lives_ok($$ select pg_temp.hr_put('diploma', 'diploma') $$, 'I2. insert: the type''s own folder');
 select lives_ok($$ select pg_temp.hr_put('transcript_of_records', null) $$, 'I3. insert: an HR-only record with no scan');
-select lives_ok($$ select pg_temp.hr_put('nbi_clearance', 'diploma') $$, 'I4. insert: an open type takes any folder, as today');
+select throws_ok($$ select pg_temp.hr_put('nbi_clearance', 'diploma') $$, '22023', 'hr_only_scan_folder',
+  'I4. insert: an open record cannot take a scan from an HR-only type''s folder');
+select lives_ok($$ select pg_temp.hr_put('nbi_clearance', 'nbi_clearance') $$, 'I4b. insert: an open type, its own folder');
+select lives_ok($$ select pg_temp.hr_put('medical_cert', 'police_clearance') $$, 'I4c. insert: an open type takes another open type''s folder, as today');
+select throws_ok($$ select pg_temp.hr_move('diploma', 'police_clearance', null) $$, '22023', 'hr_only_scan_folder',
+  'I4d. type change: an HR-only record cannot become open and keep the scan (the attach that won the race)');
 select throws_ok($$ select pg_temp.hr_move('diploma', null, 'nbi_clearance') $$, '22023', 'hr_only_scan_folder',
   'I5. file change: an HR-only record cannot take a scan from an open type''s folder (the attach that lost the race)');
 select throws_ok($$ select pg_temp.hr_move('nbi_clearance', 'bio_data', null) $$, '22023', 'hr_only_scan_folder',

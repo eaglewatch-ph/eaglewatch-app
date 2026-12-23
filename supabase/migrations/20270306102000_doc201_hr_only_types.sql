@@ -16,10 +16,11 @@
 -- SUPERVISORS. For an hr_only type: no reminder notice goes to a supervisor (doc201_promise_notice_base) and a supervisor cannot be
 -- named as the promiser (doc201_record_hard_copy_promise).
 -- SCAN FOLDER. Storage hides an HR-only scan by its folder, so trigger zz_edr_hr_only_scan_folder refuses a record of an hr_only
--- type whose file_path is not <employee_id>/<its own type id>/<file> (hr_only_scan_folder, 22023). The app's reads alone miss a
--- type change and a file attach that run together. Checked on insert, and on update only when employee_id, document_type_id or
--- file_path changes, so an old row is never blocked on an unrelated edit. Renewal approval already copies into that folder; no
--- function moves a record to another employee. zz_: it sorts after the other BEFORE triggers, so it reads their final NEW.
+-- type whose file_path is not <employee_id>/<its own type id>/<file>, and a record of any type whose file_path has another hr_only
+-- type's id as its type folder (hr_only_scan_folder, 22023): once replaced, that scan would be archived under the record's open
+-- type, whose history the supervisor is served. The app's reads alone miss a type change and a file attach that run together.
+-- A renewals/... path never reaches a record (approval copies it into the type folder first). Checked on insert, and on update only when employee_id, document_type_id or
+-- file_path changes, so an old row is never blocked on an unrelated edit. No function moves a record to another employee. zz_: it sorts after the other BEFORE triggers, so it reads their final NEW.
 -- Functions are edited from their LIVE definition (each anchor found exactly once), grants restated on the two re-signed ones.
 -- TABLES with a document_type_id (records, scan history, hard-copy receipts, import events, renewal submissions): their permissive
 -- read policies stay byte for byte (drift tests compare them with edr_read). Each gets one RESTRICTIVE SELECT policy: admin tier,
@@ -171,7 +172,7 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- an hr_only record's scan stays in its own type's folder (header: SCAN FOLDER). DEFINER: the type lookup ignores the caller's RLS.
+  -- a scan in an HR-only type's folder stays with that type, and an HR-only record's scan stays in its own (header: SCAN FOLDER). DEFINER: the type lookup ignores the caller's RLS.
   CREATE OR REPLACE FUNCTION public.edr_hr_only_scan_folder()
   RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $fn$
   BEGIN
@@ -181,9 +182,12 @@ BEGIN
         RETURN NEW;
       END IF;
     END IF;
-    IF NEW.file_path IS NOT NULL
-       AND EXISTS (SELECT 1 FROM public.document_types t WHERE t.id = NEW.document_type_id AND t.hr_only)
-       AND NEW.file_path !~ ('^' || NEW.employee_id || '/' || NEW.document_type_id || '/[^/]+$') THEN
+    IF NEW.file_path IS NOT NULL AND (
+         (EXISTS (SELECT 1 FROM public.document_types t WHERE t.id = NEW.document_type_id AND t.hr_only)
+          AND NEW.file_path !~ ('^' || NEW.employee_id || '/' || NEW.document_type_id || '/[^/]+$'))
+         -- compared as text, so a folder that is not a uuid is simply no type's id
+         OR EXISTS (SELECT 1 FROM public.document_types t WHERE t.hr_only AND t.id IS DISTINCT FROM NEW.document_type_id
+                     AND t.id::text = lower(split_part(NEW.file_path, '/', 2)))) THEN
       RAISE EXCEPTION 'hr_only_scan_folder' USING ERRCODE = '22023';
     END IF;
     RETURN NEW;

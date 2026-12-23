@@ -204,3 +204,4 @@ full record.
 - 2026-12-23 · #356 · DTR history: a rebuild caused by a staff tool names that staff member, not "system" (#312) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 282 runs (104 high)
 - 2026-12-23 · #363 · Unlinked accounts: office-staff hint says when other employees share the name · risk medium · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 285 runs (105 high)
 - 2026-12-23 · #361 · Employee picker says a failed search failed; clock-ahead nightly false alarm fixed (#321, #330) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 287 runs (107 high)
+- 2026-12-23 · #372 · fix: Permanent Out tab shows last detachment, position and allowance again · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 288 runs (107 high)

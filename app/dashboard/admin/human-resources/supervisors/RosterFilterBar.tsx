@@ -92,7 +92,9 @@ export default function RosterFilterBar({ detachments, initial, excludeStatuses 
     <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
       <div>
         <span className={LABEL_CLASS}>Detachment</span>
+        {/* Above the roster's sticky header (z-30) only while the list is open: closed, the field must still scroll under the app's top bar. */}
         <SearchableSelect
+          className="has-[[role=listbox]]:z-40"
           ariaLabel="Detachment"
           value={det}
           onChange={pickDet}

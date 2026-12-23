@@ -106,6 +106,9 @@ select md5('dtr-ins' || id)::uuid, md5('guard' || id)::uuid, '2026-11-02' from t
 insert into public.dtr_entries (id, guard_id, work_date)
 select md5('dtr-del' || id)::uuid, md5('guard' || id)::uuid, '2026-11-03' from tt_id;
 -- #2968 fixture correction (no assertion changed): replica mode skips the stamping trigger, so the row carries the stamp the real trigger writes = the cell's site (D1).
+-- #305: a review now carries its cell's guard (a foreign key to employees): the guards of the fixture cells must exist
+insert into public.employees (id, employee_type, full_name)
+select distinct d.guard_id, 'guard', 'pgTAP sweep guard' from public.dtr_entries d where d.id = 'd7d7d7d7-0000-4000-8000-000000000001' or d.id in (select md5('dtr-ins' || id)::uuid from tt_id union select md5('dtr-del' || id)::uuid from tt_id) on conflict (id) do nothing;
 insert into public.sa_coverup_reviews (dtr_entry_id, pay_status, recorded_detachment_id) values ('d7d7d7d7-0000-4000-8000-000000000001', 'resolved', 'd2069d20-0000-4000-8000-000000000001');
 insert into public.sa_coverup_reviews (dtr_entry_id, pay_status) select md5('dtr-del' || id)::uuid, 'resolved' from tt_id;
 

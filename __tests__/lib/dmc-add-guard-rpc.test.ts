@@ -358,7 +358,7 @@ describe('removeAddedGuard — what the delete and any exception report (R6, R7)
 })
 
 describe('placeholder-history inventory (literal pin — NOT derived from the module)', () => {
-  it('checks exactly these 45 pairs', () => {
+  it('checks exactly these 46 pairs', () => {
     const LITERAL = [
       'arrival_discipline_escalations.guard_id', 'augmentation_reports.augmenting_guard_id', 'augmentation_reports.covered_guard_id',
       'awol_cases.employee_id', 'back_to_duty_requests.guard_id', 'beyond_12_hours.guard_id', 'beyond_12_hours.recalled_guard_id',
@@ -372,12 +372,12 @@ describe('placeholder-history inventory (literal pin — NOT derived from the mo
       'guard_requests.subject_guard_id', 'guard_slot_history.new_employee_id', 'guard_slot_history.old_employee_id',
       'guard_soundoffs.guard_id', 'guard_uirs.guard_id', 'ias_records.guard_id', 'inspection_submissions.guard_id',
       'leave_3rd_day_status.guard_id', 'leave_applications.guard_id', 'non_conforming_tags.employee_id',
-      'sa_inspections_planet_sports_sp.guard_id', 'sa_inspections_sp.guard_id', 'seven_day_advance_requests.guard_id',
+      'sa_coverup_reviews.guard_id', 'sa_inspections_planet_sports_sp.guard_id', 'sa_inspections_sp.guard_id', 'seven_day_advance_requests.guard_id',
       'seven_day_duties.guard_id', 'single_post_recon_escalations.guard_id',
       'temp_out_guards.employee_id', 'undertime_reports.guard_id',
     ]
     expect([...GUARD_HISTORY_PAIRS].sort()).toEqual(LITERAL)
-    expect(GUARD_HISTORY_CHECKS).toHaveLength(45)
+    expect(GUARD_HISTORY_CHECKS).toHaveLength(46)
   })
 })
 

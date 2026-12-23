@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(560);
+select plan(571);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -2213,6 +2213,55 @@ select ok(not exists (select 1 from public.dtr_confirmation_audit where guard_id
 -- the control: an unconfirmed, never-confirmed cell that is rebuilt writes no history at all
 select public.rederive_dtr_cell(pg_temp.g(804), '2026-07-20');
 select ok(not exists (select 1 from public.dtr_confirmation_audit where guard_id = pg_temp.g(804)), 'control (#204): rebuilding a never-confirmed cell writes no audit row');
+
+
+-- ====================================================================================================================================
+-- #305 (20270307100000): the SA cover-up review of a guard-day survives a rebuild of its cell. rederive_dtr_cell DELETEs the sound-off cell and replays it; the review used to be deleted with the old cell (ON DELETE CASCADE).
+-- Guards 810-814 (each a day-off cell on 2026-07-21 built by the sound-off trigger). A review on a non-worked cell cannot be created through the guard trigger, so the fixtures are written in replica mode
+-- (the guard-day trigger is ENABLE ALWAYS and still fills guard_id / work_date); the rebuilds then run as an ordinary session.
+-- ====================================================================================================================================
+insert into public.employees (id, employee_type, full_name, guard_code, store_id)
+  select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n, '27700000-0000-4000-8000-0000000a0002' from generate_series(810, 814) n;
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at)
+  select pg_temp.so(7800 + n), pg_temp.g(n), pg_temp.u(3), pg_temp.d(2), null, 'day_off', '2026-07-21 09:00+08' from generate_series(810, 814) n;
+select set_config('t.cell810', (select id::text from public.dtr_entries where guard_id = pg_temp.g(810) and work_date = '2026-07-21'), true);
+set local session_replication_role = replica;
+-- 810: a review stamped at a site other than its cell's (d1), written with a forged guard / date; 811: deleted for good then rebuilt; 812: employee delete; 813: UPDATE keeps the guard-day
+insert into public.sa_coverup_reviews (dtr_entry_id, pay_status, notes, recorded_detachment_id, guard_id, work_date)
+  select id, 'needs_adjustment', 'note', '27700000-0000-4000-8000-0000000d0001', pg_temp.g(814), '2000-01-01'
+    from public.dtr_entries where guard_id in (select pg_temp.g(n) from generate_series(810, 813) n) and work_date = '2026-07-21';
+set local session_replication_role = origin;
+-- FAILS IF a payload value is trusted: a review attached to a forged guard-day would be re-linked to the wrong cell by the rebuild trigger
+select ok((select count(*) = 4 and bool_and(r.guard_id = d.guard_id and r.work_date = d.work_date) from public.sa_coverup_reviews r join public.dtr_entries d on d.id = r.dtr_entry_id where d.guard_id in (select pg_temp.g(n) from generate_series(810, 813) n)),
+  'fixture (#305): four reviews; guard_id / work_date come from the cell whatever the payload said');
+-- FAILS IF an edit can move a review to another guard-day (the re-link would then attach it to a different cell)
+update public.sa_coverup_reviews set guard_id = pg_temp.g(814), work_date = '2000-01-01', notes = 'edited' where dtr_entry_id = current_setting('t.cell810')::uuid;
+select ok((select guard_id = pg_temp.g(810) and work_date = '2026-07-21' and notes = 'edited' from public.sa_coverup_reviews where dtr_entry_id = current_setting('t.cell810')::uuid),
+  'review keeps its guard-day (#305): an UPDATE changes the note but never the guard or the work date');
+select public.rederive_dtr_cell(pg_temp.g(810), '2026-07-21');
+-- FAILS IF the rebuild did not really replace the cell (a vacuous test)
+select ok((select id <> current_setting('t.cell810')::uuid from public.dtr_entries where guard_id = pg_temp.g(810) and work_date = '2026-07-21'), 'fixture (#305): the rebuild gave the cell a new id');
+-- FAILS IF a sound-off trash / restore / edit that rebuilds a cell deletes the SA's cover-up review (the old ON DELETE CASCADE), or the re-link raises on a cell that is not worked
+select ok((select count(*) = 1 and bool_and(r.dtr_entry_id = d.id and r.notes = 'edited' and r.pay_status = 'needs_adjustment' and d.status = 'day_off')
+             from public.sa_coverup_reviews r join public.dtr_entries d on d.guard_id = r.guard_id and d.work_date = r.work_date where r.guard_id = pg_temp.g(810)),
+  'rebuild keeps the review (#305): the review of a rebuilt guard-day is attached to the NEW cell, with its note and pay status');
+-- FAILS IF the re-link re-stamps the site: a cell rebuilt at another site would hand the old site's review to the new site's readers (#2968)
+select ok((select recorded_detachment_id = '27700000-0000-4000-8000-0000000d0001' from public.sa_coverup_reviews where guard_id = pg_temp.g(810)), 'rebuild keeps the review site (#305): recorded_detachment_id is not touched by the re-link');
+-- FAILS IF the app's upsert (setCoverupReview: INSERT ... ON CONFLICT (dtr_entry_id) DO UPDATE) stops resolving because dtr_entry_id lost its non-partial unique constraint, or inserts a second review for the guard-day
+select lives_ok($q$ insert into public.sa_coverup_reviews (dtr_entry_id, pay_status, notes) select id, 'resolved', 'upserted' from public.dtr_entries where guard_id = pg_temp.g(810) and work_date = '2026-07-21'
+                      on conflict (dtr_entry_id) do update set pay_status = excluded.pay_status, notes = excluded.notes $q$, 'upsert shape (#305): ON CONFLICT (dtr_entry_id) DO UPDATE still works after the rebuild');
+select ok((select count(*) = 1 and bool_and(pay_status = 'resolved' and notes = 'upserted') from public.sa_coverup_reviews where guard_id = pg_temp.g(810)), 'upsert shape (#305): the upsert edited the one review of the guard-day');
+-- FAILS IF a cell deleted for good drops its review (it must survive with no cell, still naming the guard and the day), or the later cell does not take it back
+delete from public.dtr_entries where guard_id = pg_temp.g(811) and work_date = '2026-07-21';
+select ok((select count(*) = 1 and bool_and(dtr_entry_id is null and work_date = '2026-07-21') from public.sa_coverup_reviews where guard_id = pg_temp.g(811)), 'deleted cell keeps the review (#305): dtr_entry_id is NULL, the guard and the day are set');
+select public.rederive_dtr_cell(pg_temp.g(811), '2026-07-21');
+select ok((select count(*) = 1 and bool_and(r.dtr_entry_id = d.id) from public.sa_coverup_reviews r join public.dtr_entries d on d.guard_id = r.guard_id and d.work_date = r.work_date where r.guard_id = pg_temp.g(811)),
+  're-attach (#305): the next cell of the guard-day takes the orphaned review back');
+-- FAILS IF deleting an employee is blocked by (or leaves) the review (guard_id cascades like dtr_entries.guard_id)
+select lives_ok($q$ delete from public.employees where id = pg_temp.g(812) $q$, 'employee delete (#305): an employee with a review can still be deleted');
+select ok(not exists (select 1 from public.sa_coverup_reviews where guard_id = pg_temp.g(812)), 'employee delete (#305): the review goes with the employee');
+-- FAILS IF a review can be written with no cell at all (nothing could ever re-attach it, and no guard-day would be named)
+select throws_ok($q$ insert into public.sa_coverup_reviews (dtr_entry_id, pay_status) values (null, 'resolved') $q$, '23502', null, 'no cell, no review (#305): a review needs a cell to take its guard-day from');
 
 select * from finish();
 rollback;

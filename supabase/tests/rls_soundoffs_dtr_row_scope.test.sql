@@ -15,7 +15,7 @@
 --               608 null det, store S · 609 null det null store · 610 the SA's OWN employee @B 11-11 · 611 the guard user's employee @B 11-11
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(107);
+select plan(116);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -399,7 +399,11 @@ insert into public.detachments (id, name, area, city, client_id, start_date) val
 insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status) values ('26200000-0000-4000-8000-000000000614', pg_temp.e(29), pg_temp.d(3), null, '2026-11-15', 'present');
 insert into public.dtr_confirmation_audit (dtr_entry_id, detachment_id, recorded_detachment_id, work_date, action) values ('26200000-0000-4000-8000-000000000614', pg_temp.d(3), pg_temp.d(3), '2026-11-15', 'confirmed');
 insert into public.sa_coverup_reviews (dtr_entry_id, recorded_detachment_id) values ('26200000-0000-4000-8000-000000000614', pg_temp.d(3));
+-- #305: a review whose cell was removed (dtr_entry_id NULL) at the merged site must not break the merge (its merge-record key and lock order cannot be the cell id)
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status) values ('26200000-0000-4000-8000-000000000660', pg_temp.e(30), pg_temp.d(3), null, '2026-11-16', 'present');
+insert into public.sa_coverup_reviews (dtr_entry_id, recorded_detachment_id) values ('26200000-0000-4000-8000-000000000660', pg_temp.d(3));
 set local session_replication_role = origin;
+delete from public.dtr_entries where id = '26200000-0000-4000-8000-000000000660';
 select public.merge_detachment(pg_temp.d(3), pg_temp.d(2));
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0002","role":"authenticated"}', true);
@@ -491,6 +495,45 @@ select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000
 select is((select count(*)::int from public.dtr_entries where id = '26200000-0000-4000-8000-000000000640'), 1, 'fixture (#204 R2-B1): the guard the cell was re-pointed to (cell still at the recorded site) sees the cell');
 -- FAILS IF the same-site arm grants on the parent cell's site alone: a cell re-pointed to another guard at the SAME site would hand the first guard's history to the new guard
 select is((select count(*)::int from public.dtr_confirmation_audit where dtr_entry_id = '26200000-0000-4000-8000-000000000640'), 0, 'history_same_site_deny_repointed (#204 R2-B1): the guard a same-site cell was re-pointed to does NOT read the history of the first guard');
+reset role;
+
+-- ---- #305 (20270307100000): a cover-up review that outlives its cell is read through its OWN guard, never the cell's current one ----------------------------------
+-- FAILS IF a merge with a cell-less review at the merged site breaks, leaves the review on the deleted site, or journals it under a NULL key
+select is((select count(*)::int from public.detachment_merge_rows where table_name = 'sa_coverup_reviews' and action = 'before_update' and row_id is not null and row ->> 'dtr_entry_id' is null and row ->> 'recorded_detachment_id' = pg_temp.d(3)::text), 1,
+  'merge_orphan_review (#305): the merge completed and its record keeps the cell-less review under a non-null key');
+select is((select recorded_detachment_id from public.sa_coverup_reviews where guard_id = pg_temp.e(30) and dtr_entry_id is null), pg_temp.d(2), 'merge_orphan_review (#305): the cell-less review moved to the surviving site');
+-- e(6) (SA2 account): a cell at A rebuilt at B; the review is re-attached to the new cell and still says A
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values ('26200000-0000-4000-8000-000000000650', pg_temp.e(6), pg_temp.d(1), null, '2026-11-20', 'present', 'soundoff');
+insert into public.sa_coverup_reviews (dtr_entry_id) values ('26200000-0000-4000-8000-000000000650');
+delete from public.dtr_entries where id = '26200000-0000-4000-8000-000000000650';
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values ('26200000-0000-4000-8000-000000000651', pg_temp.e(6), pg_temp.d(2), null, '2026-11-20', 'present', 'soundoff');
+select is((select dtr_entry_id::text from public.sa_coverup_reviews where guard_id = pg_temp.e(6) and work_date = '2026-11-20'), '26200000-0000-4000-8000-000000000651', 'fixture (#305): the review is attached to the rebuilt cell');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0006","role":"authenticated"}', true);
+select is((select count(*)::int from public.sa_coverup_reviews where guard_id = pg_temp.e(6) and work_date = '2026-11-20'), 1, 'review_own_allow (#305): the guard the review is about reads it through the rebuilt cell');
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0002","role":"authenticated"}', true);
+-- FAILS IF the site a rebuilt cell moved to inherits the old site's review (the re-link must not re-stamp it)
+select is((select count(*)::int from public.sa_coverup_reviews where guard_id = pg_temp.e(6) and work_date = '2026-11-20'), 0, 'review_relinked_deny (#305): the DC of B, whose site now holds the rebuilt cell, does NOT read the review recorded at A');
+reset role;
+-- same-site arm: a cell at A re-pointed to e(11) (no scope: reads only their own cell) stays at A
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values ('26200000-0000-4000-8000-000000000652', pg_temp.e(6), pg_temp.d(1), null, '2026-11-21', 'present', 'soundoff');
+insert into public.sa_coverup_reviews (dtr_entry_id) values ('26200000-0000-4000-8000-000000000652');
+update public.dtr_entries set guard_id = pg_temp.e(11) where id = '26200000-0000-4000-8000-000000000652';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0011","role":"authenticated"}', true);
+select is((select count(*)::int from public.dtr_entries where id = '26200000-0000-4000-8000-000000000652'), 1, 'fixture (#305): the guard the cell was re-pointed to sees the cell (so the deny below is not a hidden parent)');
+-- FAILS IF the same-site arm grants on the parent cell's site alone: a re-pointed cell would hand the first guard's review to the new guard
+select is((select count(*)::int from public.sa_coverup_reviews where guard_id = pg_temp.e(6) and work_date = '2026-11-21'), 0, 'review_same_site_deny_repointed (#305): the guard a same-site cell was re-pointed to does NOT read the first guard''s review');
+reset role;
+-- a review with no cell: the admin tier reads it, the head SA of its site does not (no parent to read through: fails closed)
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values ('26200000-0000-4000-8000-000000000653', pg_temp.e(6), pg_temp.d(1), null, '2026-11-22', 'present', 'soundoff');
+insert into public.sa_coverup_reviews (dtr_entry_id) values ('26200000-0000-4000-8000-000000000653');
+delete from public.dtr_entries where id = '26200000-0000-4000-8000-000000000653';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0008","role":"authenticated"}', true);
+select is((select count(*)::int from public.sa_coverup_reviews where guard_id = pg_temp.e(6) and work_date = '2026-11-22' and dtr_entry_id is null), 1, 'review_orphan_allow (#305): the admin tier reads a review whose cell is gone');
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0005","role":"authenticated"}', true);
+select is((select count(*)::int from public.sa_coverup_reviews where guard_id = pg_temp.e(6) and work_date = '2026-11-22'), 0, 'review_orphan_deny (#305): a head SA, whose scope holds the review''s site, reads no review of a cell that is gone');
 reset role;
 
 select * from finish();

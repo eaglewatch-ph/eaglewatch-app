@@ -209,3 +209,4 @@ full record.
 - 2026-12-23 · #365 · 7th-Day Duty: hide write buttons while the feature is switched off; email cron tests check the real rule · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 288 runs (107 high)
 - 2026-12-23 · #374 · Phone trend chart fits the screen; offline search leaves out training-only staff; Missing dates box offers only Close (#293, #314, #346) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 305 runs (112 high)
 - 2026-12-23 · #375 · Guard UIR History: the table, totals and CSV include sites an SA is covering (#359) · risk medium · rounds 2 · arbiter 1 · awaiting-owner-merge · Codex 7d: 310 runs (113 high)
+- 2026-12-23 · #371 · Licence report no longer flags a loaned guard whose return store has closed (#341) · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 307 runs (112 high)

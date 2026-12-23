@@ -1,12 +1,12 @@
 // app/dashboard/admin/notifications/email-log/export/route.ts
 // CSV export for the Email Activity Log. Honors the same query params as the
-// page (status, kind, recipient, from, to). Capped at 5,000 rows.
+// page (status, source, kind, reason, recipient, from, to). Capped at 5,000 rows.
 import { NextRequest } from 'next/server'
 import { getAdminContext } from '@/lib/auth'
 import { getAdminAccess } from '@/lib/admin-rbac/access'
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
 import { fetchKeysetRows } from '@/lib/dashboard/fetch-keyset-rows'
-import { phtDayBoundsUtc } from '@/lib/datetime/pht'
+import { applyEmailLogFilters, parseEmailLogFilters } from '@/lib/notifications/email-log-filters'
 import { toCsv, csvResponse, type CsvColumn } from '@/lib/csv'
 import { resolveEmailLogLabel, resolveEmailLogResourceHref } from '@/lib/notifications/email-log-display'
 import { getDeliveryForMessages, summarizeDelivery } from '@/lib/notifications/delivery-status'
@@ -49,12 +49,7 @@ export async function GET(req: NextRequest) {
   if (!hasAdminClient()) return new Response('Service role key not configured', { status: 503 })
 
   const sp = req.nextUrl.searchParams
-  const status    = sp.get('status')?.trim()    ?? ''
-  const source    = sp.get('source')?.trim()     ?? ''
-  const kind      = sp.get('kind')?.trim()       ?? ''
-  const recipient = sp.get('recipient')?.trim()  ?? ''
-  const from      = sp.get('from')               ?? ''
-  const to        = sp.get('to')                 ?? ''
+  const filters = parseEmailLogFilters((k) => sp.get(k))
 
   const admin = createAdminClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -63,16 +58,10 @@ export async function GET(req: NextRequest) {
   // never fire. fetchKeysetRows pages the (created_at desc, id desc) order by keyset: the log grows live, and an OFFSET page would repeat a send that
   // lands at the top mid-export.
   const buildQuery = () => {
-    let query = adminAny
+    const query = adminAny
       .from('email_send_log')
       .select('id, created_at, status, reason, to_email, source, kind, subject, error, provider_message_id, resource_type, resource_id')
-    if (status)    query = query.eq('status', status)
-    if (source)    query = query.eq('source', source)
-    if (kind)      query = query.eq('kind', kind)
-    if (recipient) query = query.ilike('to_email', `%${recipient}%`)
-    if (from)      query = query.gte('created_at', phtDayBoundsUtc(from).gteUtc)
-    if (to)        query = query.lte('created_at', phtDayBoundsUtc(to).lteUtc)
-    return query
+    return applyEmailLogFilters(query, filters)
   }
 
   // Registry labels + the rows in parallel (mirrors the page's Promise.all).

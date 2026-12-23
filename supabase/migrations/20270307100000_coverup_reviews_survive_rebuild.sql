@@ -20,6 +20,8 @@
 --      guard's (the shape of dtr_confirmation_audit in 20270305100000 section 5b), and the coverage window tests the REVIEW row's own work_date. It still reads through the parent cell, so a review with no cell is
 --      readable by the admin tier only: fails closed on purpose.
 --   6. merge_detachment (patched in place, hot function): the merge record's row_id of a review is coalesce(dtr_entry_id, id) (an orphan review has no cell id), and the review lock order is by id (NULL cells have no order).
+--   7. (#368) The read policy "dtr_confirmation_audit: authenticated read" (live, from 20270305100000 section 5b) is re-created with one change: its coverage window tests the HISTORY row's own work_date, not the parent
+--      cell's. Name, command (SELECT), role (authenticated) and every other arm are unchanged; table grants are not touched.
 --
 -- HOW. merge_detachment and the review trigger are patched IN PLACE on the live body (skill eaglewatch-db-changes, hot-function shape): read prosrc, skip when the edit is already there, refuse when an anchor is not found
 --   exactly once ("nothing changed"), assert the byte delta, re-create with every SET restated. No whole-body md5 pin.
@@ -31,7 +33,7 @@
 -- ROLLBACK (one transaction): drop trg_dtr_coverup_review_relink on dtr_entries and its function; drop trigger sa_coverup_reviews_fill_guard_day and its function; re-run the ALTER POLICY of 20270118130000 section 7 for
 --   sa_coverup_reviews (own-row arm p.guard_id; BEFORE dropping guard_id: the policy reads that column); re-run merge_detachment (20270130100100) and sa_coverup_reviews_guard_worked_cell (20270118130000 section 5) verbatim;
 --   delete from sa_coverup_reviews where dtr_entry_id is null; drop the dtr_entry_id foreign key, re-add it ON DELETE CASCADE, drop the unique constraints, set dtr_entry_id NOT NULL, drop the primary key on id and make dtr_entry_id
---   the primary key again, drop columns id, guard_id, work_date.
+--   the primary key again, drop columns id, guard_id, work_date. The dtr_confirmation_audit read policy: re-run the ALTER POLICY of 20270305100000 section 5b.
 -- replay-ok: the guard reads only objects earlier migrations created.
 
 -- 0. Guard.
@@ -255,6 +257,35 @@ ALTER POLICY "sa_coverup_reviews_read" ON public.sa_coverup_reviews
     )
   );
 
+-- 5b. (#368) The confirmation history read policy: 20270305100000 section 5b verbatim except the coverage window (the history row's own work_date). DROP + CREATE in one DO block = one transaction.
+DO $conf$
+BEGIN
+  PERFORM set_config('lock_timeout', '5s', true);
+  DROP POLICY IF EXISTS "dtr_confirmation_audit: authenticated read" ON public.dtr_confirmation_audit;
+  CREATE POLICY "dtr_confirmation_audit: authenticated read" ON public.dtr_confirmation_audit
+    FOR SELECT TO authenticated
+    USING (
+      (select public.is_active_user()) and (
+        (select public.is_admin_tier())
+        or exists (
+          select 1 from public.dtr_entries p
+           where p.id = dtr_confirmation_audit.dtr_entry_id and (
+                 dtr_confirmation_audit.guard_id = any ((select public.viewer_employee_ids())::uuid[])
+              or (p.detachment_id = dtr_confirmation_audit.recorded_detachment_id and p.guard_id = dtr_confirmation_audit.guard_id)
+              or dtr_confirmation_audit.recorded_detachment_id = any ((select public.viewer_scope_detachment_ids())::uuid[])
+              or (dtr_confirmation_audit.recorded_detachment_id = any ((select public.viewer_coverage_detachment_ids())::uuid[])
+                  and exists (
+                    select 1
+                      from unnest(
+                        (select public.viewer_coverage_window_detachments())::uuid[],
+                        (select public.viewer_coverage_window_froms())::date[],
+                        (select public.viewer_coverage_window_untils())::date[]) as w(d, f, u)
+                     where w.d = dtr_confirmation_audit.recorded_detachment_id and dtr_confirmation_audit.work_date between w.f and w.u))))
+      )
+    );
+END
+$conf$;
+
 -- 7. Postconditions: every problem is collected and raised once.
 DO $post$
 DECLARE
@@ -333,6 +364,12 @@ BEGIN
    WHERE po.polrelid = 'public.sa_coverup_reviews'::regclass AND po.polname = 'sa_coverup_reviews_read';
   IF v_src IS NULL OR strpos(v_src, 'sa_coverup_reviews.guard_id = ANY') = 0 OR strpos(v_src, 'p.guard_id = ANY') > 0 OR strpos(v_src, 'p.guard_id = sa_coverup_reviews.guard_id') = 0 OR strpos(v_src, 'p.work_date') > 0 THEN
     problems := problems || 'the sa_coverup_reviews read policy is missing, its own-row arm does not read the review row''s own guard_id, its same-site arm does not require the cell to still be that guard''s, or its coverage window reads the cell''s date'::text;
+  END IF;
+  SELECT pg_get_expr(po.polqual, po.polrelid) INTO v_src FROM pg_policy po
+   WHERE po.polrelid = 'public.dtr_confirmation_audit'::regclass AND po.polname = 'dtr_confirmation_audit: authenticated read' AND po.polcmd = 'r'
+     AND po.polpermissive AND po.polroles = array['authenticated'::regrole::oid];
+  IF v_src IS NULL OR strpos(v_src, 'dtr_confirmation_audit.work_date') = 0 OR strpos(v_src, 'p.work_date') > 0 THEN
+    problems := problems || 'the dtr_confirmation_audit read policy is missing, is not SELECT for authenticated only, or its coverage window reads the cell''s date'::text;
   END IF;
   IF cardinality(problems) > 0 THEN
     RAISE EXCEPTION 'coverup_reviews_survive_rebuild: % postcondition(s) not met:%', cardinality(problems), chr(10) || '  - ' || array_to_string(problems, chr(10) || '  - ');

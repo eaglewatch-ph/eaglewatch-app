@@ -15,7 +15,7 @@
 --               608 null det, store S · 609 null det null store · 610 the SA's OWN employee @B 11-11 · 611 the guard user's employee @B 11-11
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(122);
+select plan(124);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -595,6 +595,22 @@ insert into public.sa_coverup_reviews (dtr_entry_id) values ('26200000-0000-4000
 drop trigger sa_coverup_reviews_fill_probe on public.sa_coverup_reviews;
 -- FAILS IF the fill trigger reads the cell unlocked: a guard or date change committing before the validation trigger's lock leaves the review stamped with the old guard-day
 select ok((select position('For Share' in modes) > 0 from fill_locks), 'review_fill_locks_cell (#305): the guard-day of a new review is read under FOR SHARE on its cell');
+
+-- (#368) the confirmation history follows the same rule. e(68) confirmed at B on 11-09, e(69) at B on 11-10; both cells then sit at A on 11-10 (triggers off: each history row keeps its own site and date).
+insert into public.employees (id, employee_type, status, linked_user_ids) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[] from generate_series(68, 69) n;
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values
+  ('26200000-0000-4000-8000-000000000669', pg_temp.e(68), pg_temp.d(2), null, '2026-11-09', 'present', 'soundoff'),
+  ('26200000-0000-4000-8000-000000000670', pg_temp.e(69), pg_temp.d(2), null, '2026-11-10', 'present', 'soundoff');
+update public.dtr_entries set confirmed_by = pg_temp.u(8), confirmed_at = now() where id in ('26200000-0000-4000-8000-000000000669', '26200000-0000-4000-8000-000000000670');
+set local session_replication_role = replica;
+update public.dtr_entries set detachment_id = pg_temp.d(1), work_date = '2026-11-10' where id in ('26200000-0000-4000-8000-000000000669', '26200000-0000-4000-8000-000000000670');
+set local session_replication_role = origin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0001","role":"authenticated"}', true);
+select is((select count(*)::int from public.dtr_confirmation_audit where guard_id = pg_temp.e(69)), 1, 'history_coverage_allow (#368): covering B, the DC of A reads confirmation history of B dated inside the window');
+-- FAILS IF the coverage arm tests the parent cell's date: history dated before the window becomes readable once its cell's date is inside it
+select is((select count(*)::int from public.dtr_confirmation_audit where guard_id = pg_temp.e(68)), 0, 'history_coverage_deny (#368): covering B, they do NOT read history of B dated before the window although its cell now sits inside it');
+reset role;
 
 select * from finish();
 rollback;

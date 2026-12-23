@@ -455,7 +455,7 @@ export default async function SupervisorsPage({
       </nav>
 
       {view === 'permanent_out' ? (
-        <PermanentOutTab page={page} />
+        <PermanentOutTab page={page} q={params.q} status={params.status} sort={params.sort} />
       ) : view === 'promotions' ? (
         <PromotionsTab page={page} direction={promotionDir} from={params.from} to={params.to} q={params.q} />
       ) : view === 'allowance' ? (

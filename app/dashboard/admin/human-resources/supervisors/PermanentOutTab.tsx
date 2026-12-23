@@ -3,19 +3,15 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import PermanentOutFilterBar from './PermanentOutFilterBar'
 import { formatAllowance } from '@/lib/allowance/format'
-import { loadPermanentOut, pagePermanentOut, sortPermanentOut, type PermanentOutRow } from '@/lib/employees/permanent-out'
+import {
+  filterAndSortPermanentOut, loadPermanentOut, pagePermanentOut, parsePermanentOutQuery, type PermanentOutRow,
+} from '@/lib/employees/permanent-out'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { loadFailedText } from '@/lib/ui/failure-text'
-
-// Date-only render in PHT — timestamp column, so timeZone is required (CLAUDE.md tz rule).
-function fmtDateOut(ts: string | null | undefined): string {
-  if (!ts) return '—'
-  return new Date(ts).toLocaleDateString('en-PH', {
-    timeZone: 'Asia/Manila', year: 'numeric', month: 'short', day: 'numeric',
-  })
-}
 
 function LoadFailed() {
   return (
@@ -25,7 +21,13 @@ function LoadFailed() {
   )
 }
 
-export default async function PermanentOutTab({ page }: { page: number }) {
+export default async function PermanentOutTab({ page, q, status, sort }: {
+  page: number
+  q?: string
+  status?: string
+  sort?: string
+}) {
+  const query = parsePermanentOutQuery({ q, status, sort })
   let all: PermanentOutRow[]
   try {
     all = await loadPermanentOut(await createClient())
@@ -33,91 +35,101 @@ export default async function PermanentOutTab({ page }: { page: number }) {
     console.error('[permanent-out] could not read the record', { error })
     return <LoadFailed />
   }
-  const { rows, pages, safePage } = pagePermanentOut(sortPermanentOut(all), page)
+  const matched = filterAndSortPermanentOut(all, query)
+  const { rows, pages, safePage } = pagePermanentOut(matched, page)
 
   return (
-    <div className="mt-3 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-      <div className="overflow-auto overscroll-contain max-h-[calc(100dvh-220px)]">
-        <table className="w-full text-sm">
-          <thead className="text-[11px] uppercase tracking-wide text-slate-500">
-            <tr>
-              <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold">Person</th>
-              <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Status</th>
-              <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Last Detachment</th>
-              <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Position</th>
-              <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Allowance received</th>
-              <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Date out</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((e) => {
-              const hasAllow = e.clientRate || e.agencyRate
-              return (
-                <tr key={e.id} className="border-t border-slate-100 hover:bg-slate-50/60 transition-colors">
-                  <td className="px-3 py-1.5 text-slate-900">
-                    <Link
-                      href={`/dashboard/admin/human-resources/employees/${e.id}`}
-                      className={cn(TAP_MD, 'inline-flex items-center font-medium text-slate-900 hover:text-blue-700 hover:underline transition-colors')}
-                    >
-                      {e.fullName ?? '—'}
-                    </Link>
-                    {e.guardCode && (
-                      <span className="ml-2 font-mono text-[11px] text-slate-400 tabular-nums" translate="no">{e.guardCode}</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-1.5 whitespace-nowrap">
-                    <EmployeeStatusPill status={e.status} />
-                  </td>
-                  <td className="px-3 py-1.5 whitespace-nowrap">
-                    {e.lastDetachmentName ? (
-                      e.lastDetachmentId ? (
-                        <Link href={`/dashboard/admin/clients/detachments/${e.lastDetachmentId}`} className={cn(TAP_MD, 'inline-flex items-center text-blue-700 hover:text-blue-900 hover:underline')}>
-                          {e.lastDetachmentName}
-                        </Link>
-                      ) : e.lastDetachmentName
-                    ) : <span className="text-slate-300">—</span>}
-                    {e.extraAssignments > 0 && <span className="ml-1 text-[11px] text-slate-400">+{e.extraAssignments} more</span>}
-                  </td>
-                  <td className="px-3 py-1.5 whitespace-nowrap text-slate-700">
-                    {e.position ?? <span className="text-slate-300">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 whitespace-nowrap text-slate-700 tabular-nums">
-                    {hasAllow ? (
-                      <span className="inline-flex flex-col leading-tight">
-                        {e.clientRate && <span>{formatAllowance(e.clientRate)} <span className="text-[11px] text-slate-400">client</span></span>}
-                        {e.agencyRate && <span>{formatAllowance(e.agencyRate)} <span className="text-[11px] text-slate-400">agency</span></span>}
-                      </span>
-                    ) : <span className="text-slate-300">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 whitespace-nowrap text-slate-600 tabular-nums">
-                    {fmtDateOut(e.dateOut)}
+    <div className="mt-3">
+      <PermanentOutFilterBar />
+      <p className="mb-2 text-sm text-muted-foreground">
+        {matched.length.toLocaleString('en-PH')} {matched.length === 1 ? 'person' : 'people'}
+      </p>
+      <div className="bg-card rounded-xl border shadow-sm overflow-hidden">
+        <div className="overflow-auto overscroll-contain max-h-[calc(100dvh-220px)]">
+          <table className="w-full text-sm">
+            <thead className="text-[11px] uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold">Person</th>
+                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Status</th>
+                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Last Detachment</th>
+                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Position</th>
+                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Allowance received</th>
+                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Date out</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((e) => {
+                const hasAllow = e.clientRate || e.agencyRate
+                return (
+                  <tr key={e.id} className="border-t border-slate-100 hover:bg-slate-50/60 transition-colors">
+                    <td className="px-3 py-1.5 text-slate-900">
+                      <Link
+                        href={`/dashboard/admin/human-resources/employees/${e.id}`}
+                        className={cn(TAP_MD, 'inline-flex items-center font-medium text-slate-900 hover:text-blue-700 hover:underline transition-colors')}
+                      >
+                        {e.fullName ?? '—'}
+                      </Link>
+                      {e.guardCode && (
+                        <span className="ml-2 font-mono text-[11px] text-slate-400 tabular-nums" translate="no">{e.guardCode}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      <EmployeeStatusPill status={e.status} />
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      {e.lastDetachmentName ? (
+                        e.lastDetachmentId ? (
+                          <Link href={`/dashboard/admin/clients/detachments/${e.lastDetachmentId}`} className={cn(TAP_MD, 'inline-flex items-center text-blue-700 hover:text-blue-900 hover:underline')}>
+                            {e.lastDetachmentName}
+                          </Link>
+                        ) : e.lastDetachmentName
+                      ) : <span className="text-slate-300">—</span>}
+                      {e.extraAssignments > 0 && <span className="ml-1 text-[11px] text-slate-400">+{e.extraAssignments} more</span>}
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap text-slate-700">
+                      {e.position ?? <span className="text-slate-300">—</span>}
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap text-slate-700 tabular-nums">
+                      {hasAllow ? (
+                        <span className="inline-flex flex-col leading-tight">
+                          {e.clientRate && <span>{formatAllowance(e.clientRate)} <span className="text-[11px] text-slate-400">client</span></span>}
+                          {e.agencyRate && <span>{formatAllowance(e.agencyRate)} <span className="text-[11px] text-slate-400">agency</span></span>}
+                        </span>
+                      ) : <span className="text-slate-300">—</span>}
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap text-slate-600 tabular-nums">
+                      {e.dateOut ? <PhtDate ymd={e.dateOut} /> : '—'}
+                    </td>
+                  </tr>
+                )
+              })}
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-12 text-center text-slate-400 text-sm">
+                    {all.length === 0 ? 'No permanent-out supervisors on record.' : 'No permanent-out supervisors match these filters.'}
                   </td>
                 </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        {pages > 1 && (
+          <div className="flex justify-center gap-2 py-3 text-sm border-t border-slate-100">
+            {Array.from({ length: pages }, (_, i) => i + 1).map((p) => {
+              const pp = new URLSearchParams()
+              pp.set('view', 'permanent_out')
+              pp.set('page', String(p))
+              if (query.q) pp.set('q', query.q)
+              if (query.status) pp.set('status', query.status)
+              if (query.sort === 'name') pp.set('sort', 'name')
+              return (
+                <Link key={p} href={`?${pp.toString()}`}
+                  className={cn(TAP_MD, 'inline-flex items-center', p === safePage ? 'font-semibold text-blue-700' : 'text-gray-500')}>{p}</Link>
               )
             })}
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-4 py-12 text-center text-slate-400 text-sm">
-                  No permanent-out supervisors on record.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+          </div>
+        )}
       </div>
-      {pages > 1 && (
-        <div className="flex justify-center gap-2 py-3 text-sm border-t border-slate-100">
-          {Array.from({ length: pages }, (_, i) => i + 1).map((p) => {
-            const pp = new URLSearchParams()
-            pp.set('view', 'permanent_out')
-            pp.set('page', String(p))
-            return (
-              <Link key={p} href={`?${pp.toString()}`}
-                className={cn(TAP_MD, 'inline-flex items-center', p === safePage ? 'font-semibold text-blue-700' : 'text-gray-500')}>{p}</Link>
-            )
-          })}
-        </div>
-      )}
-    </div>
+      </div>
   )
 }

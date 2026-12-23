@@ -19,16 +19,26 @@
 
 import { positionRank } from '@/lib/allowance/types'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
-import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
+import { phtDateOf } from '@/lib/datetime/pht'
+import { EMPLOYEE_INACTIVE_STATUSES, isPermanentOutStatus } from '@/lib/employee-statuses'
 import { pickLastClosedDetachment } from '@/lib/episodes/effective-detachment'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 
 export const PERMANENT_OUT_PAGE_SIZE = 50
 
+export type PermanentOutPost = {
+  detachmentId: string
+  name: string | null
+  /** Latest saved rate for this person at this post, as stored. */
+  clientRate: string | null
+  agencyRate: string | null
+}
+
 export type PermanentOutRow = {
   id: string
   fullName: string | null
   guardCode: string | null
+  previousGuardCodes: string[]
   status: string
   position: string | null
   lastDetachmentId: string | null
@@ -38,7 +48,9 @@ export type PermanentOutRow = {
   /** Latest saved rate at the last detachment, as stored. */
   clientRate: string | null
   agencyRate: string | null
-  /** changed_at of the latest permanent-out status row. */
+  /** Other distinct detachments from assignments and allowance records, by name. */
+  otherPosts: PermanentOutPost[]
+  /** PHT day (YYYY-MM-DD) of the latest permanent-out status row. */
   dateOut: string | null
 }
 
@@ -50,7 +62,7 @@ export async function loadPermanentOut(
   const employees = await fetchAllRows<any>(() => // eslint-disable-line @typescript-eslint/no-explicit-any
     supabase
       .from('employees')
-      .select('id, full_name, guard_code, status, position, detachment_id, detachments!detachment_id(name)')
+      .select('id, full_name, guard_code, previous_guard_codes, status, position, detachment_id, detachments!detachment_id(name)')
       .in('employee_type', ['supervisor', 'sa'])
       .in('status', [...EMPLOYEE_INACTIVE_STATUSES]))
   const empIds = employees.map((e) => e.id as string)
@@ -92,7 +104,16 @@ export async function loadPermanentOut(
   type Primary = { position: string | null; detachment_id: string | null; detachment_name: string | null }
   const primaryByEmp = new Map<string, Primary>()
   const assignCountByEmp = new Map<string, number>()
+  // Every detachment an assignment or allowance record names, per person (id → name).
+  const postsByEmp = new Map<string, Map<string, string | null>>()
+  const addPost = (empId: string, detId: string | null, name: string | null) => {
+    if (!detId) return
+    const posts = postsByEmp.get(empId) ?? new Map<string, string | null>()
+    posts.set(detId, name ?? posts.get(detId) ?? null)
+    postsByEmp.set(empId, posts)
+  }
   for (const r of dsRows) {
+    addPost(r.employee_id, r.detachment_id, r.detachments?.name ?? null)
     assignCountByEmp.set(r.employee_id, (assignCountByEmp.get(r.employee_id) ?? 0) + 1)
     const cur = primaryByEmp.get(r.employee_id)
     if (!cur || positionRank(r.position) < positionRank(cur.position)) {
@@ -108,6 +129,7 @@ export async function loadPermanentOut(
   // rows are ordered ascending → the last per employee is the latest record; its detachment is the fallback "last detachment".
   const latestAllowDetByEmp = new Map<string, { id: string; name: string | null }>()
   for (const a of allowanceRows) {
+    addPost(a.employee_id, a.detachment_id, a.detachments?.name ?? null)
     latestAllowDetByEmp.set(a.employee_id, { id: a.detachment_id, name: a.detachments?.name ?? null })
     allowByKey.set(`${a.detachment_id}:${a.employee_id}`, {
       client: a.client_subsidized ?? null,
@@ -139,10 +161,19 @@ export async function loadPermanentOut(
       : e.detachment_id ? (e.detachments?.name ?? null)
       : (episode?.detachments?.name ?? null)
     const allow = detId ? allowByKey.get(`${detId}:${e.id}`) : undefined
+    const otherPosts = [...(postsByEmp.get(e.id) ?? [])]
+      .filter(([id]) => id !== detId)
+      .map(([id, name]): PermanentOutPost => {
+        const rate = allowByKey.get(`${id}:${e.id}`)
+        return { detachmentId: id, name, clientRate: rate?.client ?? null, agencyRate: rate?.agency ?? null }
+      })
+      .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || a.detachmentId.localeCompare(b.detachmentId))
+    const changedAt = dateOutByEmp.get(e.id)
     return {
       id: e.id,
       fullName: e.full_name ?? null,
       guardCode: e.guard_code ?? null,
+      previousGuardCodes: e.previous_guard_codes ?? [],
       status: e.status,
       position: primary?.position ?? e.position ?? null,
       lastDetachmentId: detId,
@@ -150,7 +181,8 @@ export async function loadPermanentOut(
       extraAssignments: Math.max(0, (assignCountByEmp.get(e.id) ?? 0) - 1),
       clientRate: allow?.client ?? null,
       agencyRate: allow?.agency ?? null,
-      dateOut: dateOutByEmp.get(e.id) ?? null,
+      otherPosts,
+      dateOut: changedAt ? phtDateOf(changedAt) : null,
     }
   })
 }
@@ -159,8 +191,37 @@ function compareByName(a: PermanentOutRow, b: PermanentOutRow): number {
   return (a.fullName ?? '').localeCompare(b.fullName ?? '') || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
 
-export function sortPermanentOut(rows: PermanentOutRow[]): PermanentOutRow[] {
-  return [...rows].sort(compareByName)
+/** Latest date out first; people with no date go last; ties by name, then id. */
+function compareByDateOut(a: PermanentOutRow, b: PermanentOutRow): number {
+  const x = a.dateOut ?? ''
+  const y = b.dateOut ?? ''
+  return (x < y ? 1 : x > y ? -1 : 0) || compareByName(a, b)
+}
+
+export type PermanentOutQuery = {
+  q: string
+  /** '' = every permanent-out status. */
+  status: string
+  sort: 'newest' | 'name'
+}
+
+/** The URL params, as the tab and the export both read them. An unknown status or sort is ignored. */
+export function parsePermanentOutQuery(params: { q?: unknown; status?: unknown; sort?: unknown }): PermanentOutQuery {
+  const status = typeof params.status === 'string' && isPermanentOutStatus(params.status) ? params.status : ''
+  return {
+    q: typeof params.q === 'string' ? params.q.trim() : '',
+    status,
+    sort: params.sort === 'name' ? 'name' : 'newest',
+  }
+}
+
+export function filterAndSortPermanentOut(rows: PermanentOutRow[], query: PermanentOutQuery): PermanentOutRow[] {
+  const needle = query.q.toLowerCase()
+  return rows
+    .filter((r) => !query.status || r.status === query.status)
+    .filter((r) => !needle || [r.fullName, r.guardCode, ...r.previousGuardCodes, r.lastDetachmentName, ...r.otherPosts.map((p) => p.name)]
+      .some((v) => v?.toLowerCase().includes(needle)))
+    .sort(query.sort === 'name' ? compareByName : compareByDateOut)
 }
 
 /** One page of the rows, with the requested page clamped to the real total (a stale or hand-edited ?page=). */

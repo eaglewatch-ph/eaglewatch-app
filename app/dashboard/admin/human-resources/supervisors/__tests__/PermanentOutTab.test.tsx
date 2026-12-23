@@ -5,12 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // (2) paging on full_name alone repeats or drops people who share a name across pages (h17); (3) a failed allowance / assignment / status-audit
 // read rendered every row with blank Allowance / Position / Date out cells, which reads as "none received"; (4) the permanent-out trigger
 // deletes a person's assignments and employees.detachment_id is null, so Last Detachment / Position / Allowance all rendered blank although the
-// allowance record, employees.position and the closed employment episode still hold them.
+// allowance record, employees.position and the closed employment episode still hold them; (5) search or the status filter drops a person
+// who matches by an old guard code or a post name, or lets everyone through; (6) people with no date out crowd the top of "newest first".
 const orderCalls: { table: string; col: string; ascending?: boolean; nullsFirst?: boolean }[] = []
 const state = {
   employeesError: null as unknown, allowanceError: null as unknown, episodesError: null as unknown,
   emp: {} as Record<string, unknown>, emps: null as Record<string, unknown>[] | null,
-  allowance: [] as unknown[], episodes: [] as unknown[],
+  allowance: [] as unknown[], episodes: [] as unknown[], audit: [] as unknown[],
 }
 const EMP = { id: 'e1', full_name: 'Synthetic Person', guard_code: 'G-1', status: 'resigned', detachment_id: null, detachments: null, position: null }
 const builder = (table: string) => {
@@ -39,6 +40,7 @@ const builder = (table: string) => {
       if (state.episodesError) return { data: null, error: state.episodesError }
       return { data: forIds(state.episodes), error: null }
     }
+    if (table === 'employees_status_audit') return { data: forIds(state.audit), error: null }
     return { data: [], error: null }
   }
   b.then = (resolve: (r: unknown) => unknown) => {
@@ -48,7 +50,12 @@ const builder = (table: string) => {
   return b
 }
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (t: string) => builder(t) }) }))
-vi.mock('next/link', () => ({ default: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }))
+vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }))
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => '/',
+  useRouter: () => ({ push: () => {}, replace: () => {} }),
+}))
 vi.mock('@/components/status/EmployeeStatusPill', () => ({ default: () => null }))
 
 import PermanentOutTab from '../PermanentOutTab'
@@ -63,6 +70,7 @@ beforeEach(() => {
   state.emp = {}
   state.allowance = []
   state.episodes = []
+  state.audit = []
 })
 
 describe('PermanentOutTab', () => {
@@ -82,13 +90,47 @@ describe('PermanentOutTab', () => {
   it('people sharing a name neither repeat nor vanish across pages', async () => {
     // 60 people with one name, handed over in reverse id order: only the id tiebreak makes the two pages a partition
     state.emps = Array.from({ length: 60 }, (_, i) => ({ ...EMP, id: `e${i}`, full_name: 'Same Name', guard_code: `G-${String(i).padStart(3, '0')}` })).reverse()
-    const codes = async (page: number) => renderToStaticMarkup(await PermanentOutTab({ page })).match(/G-\d{3}/g) ?? []
+    const render = async (page: number) => renderToStaticMarkup(await PermanentOutTab({ page, q: 'same' }))
+    const codes = async (page: number) => (await render(page)).match(/G-\d{3}/g) ?? []
+    // page links that drop the search would jump back to the unfiltered record
+    expect(await render(1)).toContain('href="?view=permanent_out&amp;page=2&amp;q=same"')
     const first = await codes(1)
     state.emps = [...state.emps].reverse()
     const second = await codes(2)
     expect(first).toHaveLength(50)
     expect(second).toHaveLength(10)
     expect(new Set([...first, ...second]).size).toBe(60)
+  })
+
+  it('search matches an old guard code or a post name, the status filter narrows, and an unknown status is ignored', async () => {
+    state.emps = [
+      { ...EMP, id: 'e1', full_name: 'Ana Sample', previous_guard_codes: ['OLD-77'] },
+      { ...EMP, id: 'e2', full_name: 'Ben Sample', status: 'dismissed' },
+    ]
+    state.allowance = [{ employee_id: 'e2', detachment_id: 'd-1', client_subsidized: null, agency_subsidized: null, detachments: { name: 'North Gate Post' } }]
+    const names = async (filters: { q?: string; status?: string }) =>
+      renderToStaticMarkup(await PermanentOutTab({ page: 1, ...filters })).match(/(Ana|Ben) Sample/g) ?? []
+    expect(await names({ q: 'old-77' })).toEqual(['Ana Sample'])
+    expect(await names({ q: 'north gate' })).toEqual(['Ben Sample'])
+    expect(await names({ status: 'dismissed' })).toEqual(['Ben Sample'])
+    expect(await names({ status: 'on_duty' })).toEqual(['Ana Sample', 'Ben Sample'])
+    expect(renderToStaticMarkup(await PermanentOutTab({ page: 1, q: 'nobody' }))).toContain('match these filters')
+  })
+
+  it('lists the newest date out first and people with no date last', async () => {
+    state.emps = [
+      { ...EMP, id: 'e1', full_name: 'Abe Undated' },
+      { ...EMP, id: 'e2', full_name: 'Bea Earlier' },
+      { ...EMP, id: 'e3', full_name: 'Cal Later' },
+    ]
+    state.audit = [
+      { employee_id: 'e2', new_status: 'resigned', changed_at: '2026-01-05T02:00:00Z' },
+      { employee_id: 'e3', new_status: 'resigned', changed_at: '2026-06-05T02:00:00Z' },
+    ]
+    const names = async (sort?: string) =>
+      renderToStaticMarkup(await PermanentOutTab({ page: 1, sort })).match(/Abe Undated|Bea Earlier|Cal Later/g)
+    expect(await names()).toEqual(['Cal Later', 'Bea Earlier', 'Abe Undated'])
+    expect(await names('name')).toEqual(['Abe Undated', 'Bea Earlier', 'Cal Later'])
   })
 
   it('with no assignment and no employees.detachment_id, shows the latest allowance record\'s detachment, employees.position and that amount, ahead of a closed episode', async () => {

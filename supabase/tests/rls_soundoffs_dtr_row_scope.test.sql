@@ -15,7 +15,7 @@
 --               608 null det, store S · 609 null det null store · 610 the SA's OWN employee @B 11-11 · 611 the guard user's employee @B 11-11
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(116);
+select plan(119);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -534,6 +534,28 @@ select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000
 select is((select count(*)::int from public.sa_coverup_reviews where guard_id = pg_temp.e(6) and work_date = '2026-11-22' and dtr_entry_id is null), 1, 'review_orphan_allow (#305): the admin tier reads a review whose cell is gone');
 select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0005","role":"authenticated"}', true);
 select is((select count(*)::int from public.sa_coverup_reviews where guard_id = pg_temp.e(6) and work_date = '2026-11-22'), 0, 'review_orphan_deny (#305): a head SA, whose scope holds the review''s site, reads no review of a cell that is gone');
+reset role;
+-- coverage window: the review's OWN work date decides, not its cell's. The DC of A (standing access to A) also covers B 11-10..11-12. e(61): reviewed at B on 11-09, the cell is removed, rebuilt at A, then moved
+-- into the window with triggers off (the review stays attached, its date no longer the cell's). e(62): reviewed at B inside the window and rebuilt at A.
+insert into public.dar_supervisor_coverage (detachment_id, covering_employee_id, covering_from, covering_until) values (pg_temp.d(2), pg_temp.e(1), '2026-11-10', '2026-11-12');
+insert into public.employees (id, employee_type, status, linked_user_ids) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[] from generate_series(61, 62) n;
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values
+  ('26200000-0000-4000-8000-000000000661', pg_temp.e(61), pg_temp.d(2), null, '2026-11-09', 'present', 'soundoff'),
+  ('26200000-0000-4000-8000-000000000662', pg_temp.e(62), pg_temp.d(2), null, '2026-11-10', 'present', 'soundoff');
+insert into public.sa_coverup_reviews (dtr_entry_id) values ('26200000-0000-4000-8000-000000000661'), ('26200000-0000-4000-8000-000000000662');
+delete from public.dtr_entries where id in ('26200000-0000-4000-8000-000000000661', '26200000-0000-4000-8000-000000000662');
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values
+  ('26200000-0000-4000-8000-000000000663', pg_temp.e(61), pg_temp.d(1), null, '2026-11-09', 'present', 'soundoff'),
+  ('26200000-0000-4000-8000-000000000664', pg_temp.e(62), pg_temp.d(1), null, '2026-11-10', 'present', 'soundoff');
+set local session_replication_role = replica;
+update public.dtr_entries set work_date = '2026-11-10' where id = '26200000-0000-4000-8000-000000000663';
+set local session_replication_role = origin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0001","role":"authenticated"}', true);
+select is((select count(*)::int from public.dtr_entries where id = '26200000-0000-4000-8000-000000000663'), 1, 'fixture (#305): the DC of A sees the cell that moved into the window (so the deny below is not a hidden parent)');
+select is((select count(*)::int from public.sa_coverup_reviews where guard_id = pg_temp.e(62)), 1, 'review_coverage_allow (#305): covering B, they read a re-attached review of B dated inside the window');
+-- FAILS IF the coverage arm tests the parent cell's date: a review dated before the window becomes readable once its cell's date is inside it
+select is((select count(*)::int from public.sa_coverup_reviews where guard_id = pg_temp.e(61)), 0, 'review_coverage_deny (#305): covering B, they do NOT read a review of B dated before the window although its cell now sits inside it');
 reset role;
 
 select * from finish();

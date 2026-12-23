@@ -15,7 +15,8 @@
 --   4. sa_coverup_reviews_guard_worked_cell (patched in place): the "new review on a cell that is no longer worked" refusal is not applied to the re-link UPDATE (OLD.dtr_entry_id IS NULL): the review already exists, and the
 --      rebuilt cell may be any status. Without this the re-link would raise and the cell INSERT with it.
 --   5. The read policy sa_coverup_reviews_read (ALTER POLICY, every arm verbatim from 20270118130000 section 7) takes its own-row arm from the REVIEW row's own guard_id, and the same-site arm also requires the cell to still be that
---      guard's (the shape of dtr_confirmation_audit in 20270305100000 section 5b). It still reads through the parent cell, so a review with no cell is readable by the admin tier only: fails closed on purpose.
+--      guard's (the shape of dtr_confirmation_audit in 20270305100000 section 5b), and the coverage window tests the REVIEW row's own work_date. It still reads through the parent cell, so a review with no cell is
+--      readable by the admin tier only: fails closed on purpose.
 --   6. merge_detachment (patched in place, hot function): the merge record's row_id of a review is coalesce(dtr_entry_id, id) (an orphan review has no cell id), and the review lock order is by id (NULL cells have no order).
 --
 -- HOW. merge_detachment and the review trigger are patched IN PLACE on the live body (skill eaglewatch-db-changes, hot-function shape): read prosrc, skip when the edit is already there, refuse when an anchor is not found
@@ -222,7 +223,7 @@ REVOKE EXECUTE ON FUNCTION public.sa_coverup_reviews_guard_worked_cell() FROM PU
 REVOKE EXECUTE ON FUNCTION public.merge_detachment(uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.merge_detachment(uuid, uuid) TO service_role;
 
--- 5. The read policy: 20270118130000 section 7 verbatim except the own-row arm (the review row's own guard_id) and the same-site arm (also requires the cell to still be that guard's). ALTER POLICY keeps the name, command and roles.
+-- 5. The read policy: 20270118130000 section 7 verbatim except the own-row arm (the review row's own guard_id), the same-site arm (also requires the cell to still be that guard's) and the coverage window (the review row's own work_date, never the cell's). ALTER POLICY keeps the name, command and roles.
 ALTER POLICY "sa_coverup_reviews_read" ON public.sa_coverup_reviews
   USING (
     (select public.is_active_user()) and (
@@ -240,7 +241,7 @@ ALTER POLICY "sa_coverup_reviews_read" ON public.sa_coverup_reviews
                       (select public.viewer_coverage_window_detachments())::uuid[],
                       (select public.viewer_coverage_window_froms())::date[],
                       (select public.viewer_coverage_window_untils())::date[]) as w(d, f, u)
-                   where w.d = sa_coverup_reviews.recorded_detachment_id and p.work_date between w.f and w.u))))
+                   where w.d = sa_coverup_reviews.recorded_detachment_id and sa_coverup_reviews.work_date between w.f and w.u))))
     )
   );
 
@@ -320,8 +321,8 @@ BEGIN
   END IF;
   SELECT pg_get_expr(po.polqual, po.polrelid) INTO v_src FROM pg_policy po
    WHERE po.polrelid = 'public.sa_coverup_reviews'::regclass AND po.polname = 'sa_coverup_reviews_read';
-  IF v_src IS NULL OR strpos(v_src, 'sa_coverup_reviews.guard_id = ANY') = 0 OR strpos(v_src, 'p.guard_id = ANY') > 0 OR strpos(v_src, 'p.guard_id = sa_coverup_reviews.guard_id') = 0 THEN
-    problems := problems || 'the sa_coverup_reviews read policy is missing, its own-row arm does not read the review row''s own guard_id, or its same-site arm does not require the cell to still be that guard''s'::text;
+  IF v_src IS NULL OR strpos(v_src, 'sa_coverup_reviews.guard_id = ANY') = 0 OR strpos(v_src, 'p.guard_id = ANY') > 0 OR strpos(v_src, 'p.guard_id = sa_coverup_reviews.guard_id') = 0 OR strpos(v_src, 'p.work_date') > 0 THEN
+    problems := problems || 'the sa_coverup_reviews read policy is missing, its own-row arm does not read the review row''s own guard_id, its same-site arm does not require the cell to still be that guard''s, or its coverage window reads the cell''s date'::text;
   END IF;
   IF cardinality(problems) > 0 THEN
     RAISE EXCEPTION 'coverup_reviews_survive_rebuild: % postcondition(s) not met:%', cardinality(problems), chr(10) || '  - ' || array_to_string(problems, chr(10) || '  - ');

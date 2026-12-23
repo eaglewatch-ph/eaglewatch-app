@@ -13,6 +13,7 @@ import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { EMPLOYEE_TYPE_LABELS } from '@/lib/employees'
 import type { EmployeeStatus, EmployeeType } from '@/types/master-lists'
+import RoleKindFilter from './RoleKindFilter'
 import RosterFilterBar from './RosterFilterBar'
 import SupervisorsToolbar, { type SupervisorsSortKey } from './SupervisorsToolbar'
 import RosterTable, { type RosterAllowance, type RosterRow } from './RosterTable'
@@ -557,31 +558,10 @@ export default async function SupervisorsPage({
         excludeStatuses={EMPLOYEE_INACTIVE_STATUSES}
       />
 
-      {/* Role kind. Support roles are assigned to detachments but are not in
-          the chain of command, so they'd otherwise read as commanders. */}
-      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Filter by role kind">
-        {([
-          { key: null,           label: 'All roles',   count: roster.allRoleCount },
-          { key: 'supervisory',  label: 'Supervisory', count: roster.supervisoryCount },
-          { key: 'support',      label: 'Support',     count: roster.supportCount },
-        ] as const).map((opt) => {
-          const active = roster.kind === opt.key
-          const qs = new URLSearchParams(
-            Object.entries(params).filter(([k, v]) => k !== 'kind' && k !== 'page' && typeof v === 'string') as [string, string][],
-          )
-          if (opt.key) qs.set('kind', opt.key)
-          const href = `/dashboard/admin/human-resources/supervisors${qs.toString() ? `?${qs}` : ''}`
-          return (
-            <Button key={opt.label} asChild size="sm" variant={active ? 'default' : 'outline'} className={TAP_MD}>
-              {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
-              <Link href={href} aria-current={active ? 'true' : undefined}>
-                {opt.label}
-                <span className="tabular-nums">{opt.count.toLocaleString()}</span>
-              </Link>
-            </Button>
-          )
-        })}
-      </div>
+      <RoleKindFilter
+        kind={roster.kind}
+        counts={{ all: roster.allRoleCount, supervisory: roster.supervisoryCount, support: roster.supportCount }}
+      />
       <SupervisorsToolbar
         cities={roster.cities}
         initial={{ city: params.city, sort: roster.sort }}

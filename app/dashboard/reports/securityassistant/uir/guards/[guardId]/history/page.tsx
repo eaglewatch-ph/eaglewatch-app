@@ -14,7 +14,8 @@ import { loadSectionUirRequirement, resolveShortfallScope, parseHistoryMonth, sh
 import { coveredReadGroups, mergeShortfallByDay } from '@/lib/uir/coverage-scope'
 import MissedDaysMonthGrid from '@/components/uir/MissedDaysMonthGrid'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
-import { addDaysPHT, monthBoundsPHT, phtDateOf, phtNowLocal } from '@/lib/datetime/pht'
+import { addDaysPHT, monthBoundsPHT, phtNowLocal } from '@/lib/datetime/pht'
+import { DUTY_DAY_RULE_TEXT } from '@/lib/uir/duty-day-note'
 import { Card, CardContent } from '@/components/ui/card'
 import {
   Table,
@@ -34,7 +35,7 @@ import { GuardCoachingSection } from './GuardCoachingSection'
 import { UUID_RE } from '@/lib/uuid'
 import {
   HISTORY_LEAN_SELECT, HISTORY_PAGE_SIZE, HISTORY_ROW_SELECT, compareHistoryNewest, filterHistoryQuery, historyBaseQuery, historyHref,
-  isFiledLateRow, leanMatches, parseHistoryFilters, parseHistoryPage, resolveHistoryViewer, statusHistoryQuery,
+  historyMonthOf, isFiledLateRow, leanMatches, loadDutyMoved, parseHistoryFilters, parseHistoryPage, resolveHistoryViewer, statusHistoryQuery,
   type HistoryLeanRow, type HistoryRow, type HistoryStatus,
 } from './history-query'
 import FiledLateChip from '@/components/uir/FiledLateChip'
@@ -50,6 +51,7 @@ const LIST_FAILED_TEXT = "Couldn't load this guard's UIRs. Try again."
 const GUARD_FAILED_TEXT = "Couldn't load this guard. Try again."
 const CALENDAR_FAILED_TEXT = "Couldn't load this month's calendar. Try again."
 const COVERAGE_FAILED_TEXT = "Couldn't check the sites you cover, so their UIRs may be missing from the totals and the table. Reload to try again."
+const DUTY_DAY_FAILED_TEXT = "Couldn't check night-shift dates, so the month follows the incident date: a night-shift UIR written after midnight may be listed under the next month. Reload to try again."
 const CALENDAR_LEGEND = '✓ 2+ UIRs · 1 = one UIR · 0 = none · blank = no duty or not counted yet'
 
 type CalendarState =
@@ -109,14 +111,16 @@ export default async function GuardUirHistoryPage({
   // The guard's name opens the HR profile only for a viewer who can open it: that page is admin + the human-resources section.
   const canOpenProfile = access.isAdmin && canViewSection(await getAdminAccess(), 'human-resources')
 
-  // Fetch guard info, and (alongside, for latency) the sites the viewer covers for the table's scope.
-  const [{ data: guardData, error: guardError }, { viewer, coverageFailed }] = await Promise.all([
+  // Fetch guard info, and (alongside, for latency) the sites the viewer covers for the table's scope and the UIRs whose duty
+  // month differs from their incident month.
+  const [{ data: guardData, error: guardError }, { viewer, coverageFailed }, { moved, failed: dutyFailed }] = await Promise.all([
     supabase
       .from('employees')
       .select('id, full_name, guard_code')
       .eq('id', guardId)
       .maybeSingle<{ id: string; full_name: string | null; guard_code: string | null }>(),
     resolveHistoryViewer(supabase, access, guardId),
+    loadDutyMoved(supabase, guardId),
   ])
   if (guardError) {
     console.error('[uir-history] guard read failed', { guardId, code: guardError.code })
@@ -149,7 +153,7 @@ export default async function GuardUirHistoryPage({
   // head-only count per status bucket. "Filed late" is a Manila-day difference between two columns, which a filter cannot say, so it
   // (and the two pickers) come from one lean read of every in-scope UIR.
   const headCount = (status: HistoryStatus) =>
-    statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, viewer, guardId, 'id', { count: 'exact', head: true }), filters), status)
+    statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, viewer, guardId, 'id', { count: 'exact', head: true }), filters, moved), status)
   const [totalRes, approvedRes, pendingRes, revisionRes, lean, calendar] = await Promise.all([
     headCount('all'), headCount('approved'), headCount('pending'), headCount('revision'),
     fetchAllRows<HistoryLeanRow>(
@@ -167,7 +171,7 @@ export default async function GuardUirHistoryPage({
     }
     return r.count
   }
-  const lateRows = lean ? lean.filter((r) => leanMatches(r, filters) && isFiledLateRow(r)).sort(compareHistoryNewest) : null
+  const lateRows = lean ? lean.filter((r) => leanMatches(r, filters, moved) && isFiledLateRow(r)).sort(compareHistoryNewest) : null
   const counts: Record<HistoryStatus, number | null> = {
     all: countOf(totalRes, 'all'), approved: countOf(approvedRes, 'approved'), pending: countOf(pendingRes, 'pending'),
     revision: countOf(revisionRes, 'revision'), late: lateRows ? lateRows.length : null,
@@ -189,7 +193,7 @@ export default async function GuardUirHistoryPage({
       listRes = { ...listRes, data: ids.flatMap((id) => (byId.has(id) ? [byId.get(id)] : [])) }
     } else {
       // Newest incident first; `id` is the unique tiebreak (two UIRs on one instant must not swap between pages).
-      listRes = await statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, viewer, guardId, HISTORY_ROW_SELECT), filters), filters.status)
+      listRes = await statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, viewer, guardId, HISTORY_ROW_SELECT), filters, moved), filters.status)
         .order('incident_date', { ascending: false })
         .order('id', { ascending: false })
         .range(offset, offset + HISTORY_PAGE_SIZE - 1)
@@ -204,7 +208,7 @@ export default async function GuardUirHistoryPage({
 
   // Pickers: the months and detachments of the guard's in-scope UIRs (unfiltered, so a picker never narrows itself away).
   const monthOptions = Array.from(new Set([
-    ...(lean ?? []).flatMap((r) => (r.incident_date ? [phtDateOf(r.incident_date).slice(0, 7)] : [])),
+    ...(lean ?? []).flatMap((r) => historyMonthOf(r, moved) ?? []),
     ...(filters.month ? [filters.month] : []),
   ])).sort().reverse()
   const detMap = new Map((lean ?? []).flatMap((r) => (r.detachment_id ? [[r.detachment_id, r.detachments?.name ?? 'Unnamed detachment'] as const] : [])))
@@ -249,6 +253,7 @@ export default async function GuardUirHistoryPage({
 
       {/* Above the cards: partial totals must not read as complete */}
       {coverageFailed && <p role="status" className="text-sm text-warning-fg">{COVERAGE_FAILED_TEXT}</p>}
+      {dutyFailed && filters.month && <p role="status" className="text-sm text-warning-fg">{DUTY_DAY_FAILED_TEXT}</p>}
 
       {/* Summary stats: each card is also the status filter of the table below */}
       <nav aria-label="UIR status" className="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -341,6 +346,9 @@ export default async function GuardUirHistoryPage({
             <ExportCsvButton exportPath={exportPath} />
           </Suspense>
         </div>
+
+        {/* Why a UIR dated the 1st can sit under the month before: the month filter counts by duty day, as the calendar does */}
+        {filters.month && !dutyFailed && <p className="text-xs text-muted-foreground">{DUTY_DAY_RULE_TEXT}</p>}
 
         {listFailed ? (
           <p role="alert" className="rounded-xl border bg-card p-4 text-sm text-danger-fg">{LIST_FAILED_TEXT}</p>

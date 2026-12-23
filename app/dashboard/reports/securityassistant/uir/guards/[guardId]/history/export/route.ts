@@ -10,7 +10,7 @@ import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { lateFilingMarker } from '@/lib/uir/late-filing'
 import { UUID_RE } from '@/lib/uuid'
 import {
-  HISTORY_ROW_SELECT, filterHistoryQuery, historyBaseQuery, isFiledLateRow, parseHistoryFilters, resolveHistoryViewer, statusHistoryQuery,
+  HISTORY_ROW_SELECT, filterHistoryQuery, historyBaseQuery, isFiledLateRow, loadDutyMoved, parseHistoryFilters, resolveHistoryViewer, statusHistoryQuery,
   type HistoryRow,
 } from '../history-query'
 
@@ -46,14 +46,18 @@ export async function GET(request: Request, { params }: { params: Promise<{ guar
   const filters = parseHistoryFilters((k) => sp.get(k) ?? undefined)
   const supabase = await createClient()
   const failed = () => new Response("Couldn't build the export. Try again.", { status: 500 })
-  // A file silently missing the covered sites' UIRs is worse than a retry.
-  const { viewer, coverageFailed } = await resolveHistoryViewer(supabase, access, guardId)
-  if (coverageFailed) return failed()
+  // A file silently missing the covered sites' UIRs, or a month's night-shift UIRs, is worse than a retry. The duty days are read
+  // only for a month file.
+  const [{ viewer, coverageFailed }, duty] = await Promise.all([
+    resolveHistoryViewer(supabase, access, guardId),
+    filters.month ? loadDutyMoved(supabase, guardId) : { moved: new Map<string, string>(), failed: false },
+  ])
+  if (coverageFailed || duty.failed) return failed()
   let rows: HistoryRow[]
   try {
     // Pages past the API's 1,000-row answer; the order is the page's own (newest first, `id` descending as the unique tiebreak).
     rows = await fetchAllRows<HistoryRow>(
-      () => statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, viewer, guardId, HISTORY_ROW_SELECT), filters), filters.status)
+      () => statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, viewer, guardId, HISTORY_ROW_SELECT), filters, duty.moved), filters.status)
         .order('incident_date', { ascending: false })
         .order('id', { ascending: false }),
       1000,

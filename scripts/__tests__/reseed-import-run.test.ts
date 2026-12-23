@@ -218,8 +218,9 @@ describe('reseed_import_run.py — the import-run wrapper', () => {
 
   it('the runner passes export_day= and reseed_round --dry-run names the export day it would record', () => {
     const scripts = join(__dirname, '..')
-    // synthetic sheet named for today in Manila: the round's day is read from the sheet name and a live round only takes a sheet from the last 14 days
-    const day = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
+    // synthetic sheet named for today in Manila: the round's day is read from the sheet name and a live round only takes a sheet from the last 14 days.
+    // Real clock, not the shifted Date.now(): the Python child reads the real one and refuses a future export day (see vitest.clock-offset.ts).
+    const day = new Date(realWallClockNow() + 8 * 3600 * 1000).toISOString().slice(0, 10)
     const dir = mkdtempSync(join(tmpdir(), 'reseed-dry-'))
     const sheet = join(dir, `${day}-guards-profiling-recomputed.xlsx`)
     writeFileSync(sheet, '')  // synthetic: the dry run never opens it

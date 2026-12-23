@@ -14,6 +14,7 @@ import { whenStreamSettled } from '@/lib/ui/stream-settled'
 import { getRecentGuards, pushRecentGuard, type RecentGuard } from '@/lib/recent-guards'
 import { searchEmployeesOffline } from '@/lib/offline/offline-search'
 import { isNetworkError } from '@/lib/offline/queue-handlers'
+import { actionFailureText } from '@/lib/ui/failure-text'
 import { useOnlineStatus, isOnline } from '@/lib/offline/use-online-status'
 import { getTrainingWarningsForGuards } from '@/app/dashboard/admin/deployment/guard-movement/actions'
 import { liveTrainingWarningTooltip } from '@/lib/movements/training-warning'
@@ -93,6 +94,7 @@ type Props = {
 
 const MIN_QUERY_LEN = 2
 const DEBOUNCE_MS = 250
+const SEARCH_FAILED_TEXT = "Couldn't search right now. Try again."
 const MAX_SUGGESTIONS = 6
 
 export default function EmployeePicker({
@@ -141,6 +143,8 @@ export default function EmployeePicker({
   const [activeIdx, setActiveIdx] = useState(0)
   const [loading, setLoading] = useState(false)
   const [fromCache, setFromCache] = useState(false)
+  // Fixed sentence for a search that failed (not the same as "no match"); cleared by the next search.
+  const [searchFailure, setSearchFailure] = useState<string | null>(null)
   const online = useOnlineStatus()
   const wrapRef = useRef<HTMLDivElement>(null)
   // Bumped on every user pick/clear, so an id lookup started before one can tell
@@ -279,6 +283,7 @@ export default function EmployeePicker({
   useEffect(() => {
     const trimmed = q.trim()
     if (showTrainingBadge) setTrainingWarnings({})
+    setSearchFailure(null)
     if (trimmed.length < MIN_QUERY_LEN) {
       setResults([])
       setLoading(false)
@@ -307,6 +312,7 @@ export default function EmployeePicker({
         if (!isNetworkError(e)) {
           setResults([])
           setFromCache(false)
+          setSearchFailure(actionFailureText(e, SEARCH_FAILED_TEXT))
           return
         }
         try {
@@ -316,10 +322,11 @@ export default function EmployeePicker({
           setResultsQ(trimmed)
           setFromCache(true)
           setActiveIdx(0)
-        } catch {
+        } catch (offlineErr) {
           if (cancelled) return
           setResults([])
           setFromCache(false)
+          setSearchFailure(actionFailureText(offlineErr, SEARCH_FAILED_TEXT))
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -649,7 +656,7 @@ export default function EmployeePicker({
             <p className="px-4 py-3 text-sm text-gray-400">Searching…</p>
           ) : results.length === 0 ? (
             <p className="px-4 py-3 text-sm text-gray-400">
-              {fromCache ? 'No saved matches — reconnect to search the full roster.' : 'No matching employees.'}
+              {searchFailure ?? (fromCache ? 'No saved matches — reconnect to search the full roster.' : 'No matching employees.')}
             </p>
           ) : (
             <>

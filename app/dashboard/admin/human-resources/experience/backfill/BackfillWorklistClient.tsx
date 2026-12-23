@@ -317,6 +317,8 @@ export function BackfillWorklistClient({
 
   const dlg = dialog?.row ?? null
   const dlgIsExit = dlg?.kind === 'undated_exit'
+  // An exit with no exit date can't be dated here (validateExitStartDate refuses it), so its box offers no form, only Close.
+  const dlgCannotDate = dlgIsExit && !dlg?.exitDate
   // An exit start can be no later than the exit date; for the bulk-close
   // placeholder rows that is still a real bound (a stint can't start after its
   // closure was recorded), just not a real exit date.
@@ -441,7 +443,7 @@ export function BackfillWorklistClient({
           {dlg && dialog?.type === 'dates' && (
             <form
               className="grid gap-4"
-              onSubmit={e => { e.preventDefault(); if (!pending) saveDates(dlg) }}
+              onSubmit={e => { e.preventDefault(); if (!pending && !dlgCannotDate) saveDates(dlg) }}
             >
               <DialogHeader>
                 {/* pr-8: keeps a long name clear of the dialog's close button (absolute, top right). */}
@@ -460,26 +462,28 @@ export function BackfillWorklistClient({
                   )}
                 </DialogDescription>
               </DialogHeader>
-              <div className="space-y-3">
-                <div className="space-y-1">
-                  <label htmlFor="backfill-start" className="text-sm font-medium">Start date</label>
-                  <Input id="backfill-start" type="date" value={start} max={startMax} disabled={pending} onChange={e => setStart(e.target.value)} className={TAP_MD} />
-                </div>
-                {!dlgIsExit && (
+              {dlgCannotDate ? errorLine : (
+                <div className="space-y-3">
                   <div className="space-y-1">
-                    <label htmlFor="backfill-end" className="text-sm font-medium">End date</label>
-                    <Input id="backfill-end" type="date" value={end} max={today} disabled={pending} onChange={e => setEnd(e.target.value)} className={TAP_MD} />
+                    <label htmlFor="backfill-start" className="text-sm font-medium">Start date</label>
+                    <Input id="backfill-start" type="date" value={start} max={startMax} disabled={pending} onChange={e => setStart(e.target.value)} className={TAP_MD} />
                   </div>
-                )}
-                <div className="space-y-1">
-                  <label htmlFor="backfill-note" className="text-sm font-medium">Note (optional)</label>
-                  <Input id="backfill-note" value={note} disabled={pending} onChange={e => setNote(e.target.value)} className={TAP_MD} />
+                  {!dlgIsExit && (
+                    <div className="space-y-1">
+                      <label htmlFor="backfill-end" className="text-sm font-medium">End date</label>
+                      <Input id="backfill-end" type="date" value={end} max={today} disabled={pending} onChange={e => setEnd(e.target.value)} className={TAP_MD} />
+                    </div>
+                  )}
+                  <div className="space-y-1">
+                    <label htmlFor="backfill-note" className="text-sm font-medium">Note (optional)</label>
+                    <Input id="backfill-note" value={note} disabled={pending} onChange={e => setNote(e.target.value)} className={TAP_MD} />
+                  </div>
+                  {errorLine}
                 </div>
-                {errorLine}
-              </div>
+              )}
               <DialogFooter>
-                <Button type="button" variant="outline" disabled={pending} onClick={closeDialog} className={TAP_MD}>Cancel</Button>
-                <Button type="submit" disabled={pending || !start || (!dlgIsExit && !end) || (dlgIsExit && !dlg.exitDate)} className={TAP_MD}>Save</Button>
+                <Button type="button" variant="outline" disabled={pending} onClick={closeDialog} className={TAP_MD}>{dlgCannotDate ? 'Close' : 'Cancel'}</Button>
+                {!dlgCannotDate && <Button type="submit" disabled={pending || !start || (!dlgIsExit && !end)} className={TAP_MD}>Save</Button>}
               </DialogFooter>
             </form>
           )}

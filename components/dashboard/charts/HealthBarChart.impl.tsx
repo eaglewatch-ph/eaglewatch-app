@@ -145,11 +145,21 @@ const TICK_PX = 12
 /** recharts wraps a label by its `style` size, never by `fontSize`, and needs the unit: a bare 12 is ignored (16 px). */
 const TICK_STYLE = { fontSize: `${TICK_PX}px` }
 
+/** A label's width in the page font at the tick size (the font recharts wraps by); 0 where there is no canvas. */
+function textWidth(text: string): number {
+  const ctx = document.createElement('canvas').getContext('2d')
+  if (!ctx) return 0
+  ctx.font = `${TICK_PX}px ${getComputedStyle(document.body).fontFamily}`
+  return ctx.measureText(text).width
+}
+
 /**
- * Upright category label for the phone axis that names every bar (`forceAllTicks`). It wraps between words to its
- * bar's slot; when `stepped`, every other label sits one line lower and so has two slots to itself.
+ * Upright category label for the phone axis that names every bar (`forceAllTicks`). It wraps between words, on up to
+ * two lines, to its bar's slot. When any word of any label is wider than a slot, the whole axis steps instead: one
+ * line each, every other label one line lower, and shortened with an ellipsis only where it would meet a neighbour in
+ * its row or a chart edge.
  */
-function SlotTick({ x, y, width = 0, visibleTicksCount = 1, index = 0, payload, fill, stepped }: {
+function SlotTick({ x, y, width = 0, visibleTicksCount = 1, index = 0, payload, fill, labelWidths, widestWord, marginRight }: {
   x?: number | string
   y?: number | string
   width?: number | string
@@ -157,13 +167,25 @@ function SlotTick({ x, y, width = 0, visibleTicksCount = 1, index = 0, payload, 
   index?: number
   payload?: { value?: string | number }
   fill?: string
-  stepped: boolean
+  labelWidths: number[]
+  widestWord: number
+  marginRight: number
 }) {
   const slot = Number(width) / Math.max(1, visibleTicksCount)
+  // 1px spare: recharts measures the same font in the DOM, not on a canvas.
+  const stepped = widestWord > slot - 4
+  let lineWidth = slot - 3
+  if (stepped) {
+    // Same-row neighbours are two slots away: a short one leaves this label more room.
+    const pair = slot * 2 - 2
+    const neighbour = Math.max(labelWidths[index - 2] ?? 0, labelWidths[index + 2] ?? 0)
+    const toRightEdge = (visibleTicksCount - index - 0.5) * slot + marginRight
+    lineWidth = Math.min(pair * 2 - Math.min(neighbour, pair), Number(x) * 2 - 2, toRightEdge * 2 - 2)
+  }
   return (
     <Text
       x={x} y={Number(y) + (stepped && index % 2 === 1 ? TICK_PX + 2 : 0)}
-      width={stepped ? slot * 2 - 6 : slot - 3}
+      width={lineWidth} maxLines={stepped ? 1 : 2}
       textAnchor="middle" verticalAnchor="start"
       fontSize={TICK_PX} style={TICK_STYLE} fill={fill}
       className="recharts-cartesian-axis-tick-value"
@@ -296,9 +318,12 @@ export function HealthBarChart({
   // a pile-up: a 12-month series has more labels than a phone has room for at
   // any angle, and recharts' auto-skip is the right answer there.
   const forceAllTicks = isMobile && layout === 'horizontal' && rows.length <= 7
-  // Every label's first word shares the top line. With 6 or 7 categories a phone slot is ~41–50px, so names of 8+
-  // letters ("Pampanga", "Zambales") would run into each other there: alternate labels then step down a line.
-  const stepTicks = forceAllTicks && rows.length > 5 && rows.some(r => String(r[xKey]).split(' ')[0].length >= 8)
+  // What SlotTick needs to know about ALL the labels, so every tick reaches the same layout.
+  const tickLabels = forceAllTicks ? rows.map(r => String(r[xKey])) : []
+  const labelWidths = tickLabels.map(textWidth)
+  const widestWord = Math.max(0, ...tickLabels.flatMap(l => l.split(' ')).map(textWidth))
+  // A stepped last label sits on one line and may be wider than its slot: give it room to the right.
+  const marginRight = Math.min(40, Math.max(8, Math.ceil((labelWidths[labelWidths.length - 1] ?? 0) / 2) - 14))
   const router = useRouter()
   if (rows.length === 0) {
     return (
@@ -325,8 +350,7 @@ export function HealthBarChart({
         accessibilityLayer
         data={rows}
         layout={layout}
-        // 12 when stepped: a long last label ("Nueva Ecija") is wider than its own slot.
-        margin={{ left: layout === 'vertical' ? vertLeftMargin : 4, right: stepTicks ? 12 : 8, top: 4, bottom: 4 }}
+        margin={{ left: layout === 'vertical' ? vertLeftMargin : 4, right: marginRight, top: 4, bottom: 4 }}
       >
         <CartesianGrid vertical={layout === 'horizontal'} horizontal={layout === 'vertical'} />
         {layout === 'horizontal' ? (
@@ -338,9 +362,9 @@ export function HealthBarChart({
               // `textAnchor="end"` label hangs to the LEFT of its own tick, so
               // the first category runs off the chart ("AWOL (Permanent)"
               // rendered as "WOL (Permanent)") and no fixed left margin fixes
-              // it for an arbitrary label. The 36px holds two 12px lines.
+              // it for an arbitrary label. The 36px holds two 12px lines: one label's, or one per stepped row.
               {...(forceAllTicks
-                ? { interval: 0 as const, height: 36, tick: (t: object) => <SlotTick {...t} stepped={stepTicks} /> }
+                ? { interval: 0 as const, height: 36, tick: (t: object) => <SlotTick {...t} labelWidths={labelWidths} widestWord={widestWord} marginRight={marginRight} /> }
                 : {})}
             />
             <YAxis

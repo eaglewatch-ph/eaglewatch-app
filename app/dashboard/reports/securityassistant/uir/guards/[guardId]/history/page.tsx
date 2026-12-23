@@ -245,7 +245,7 @@ export default async function GuardUirHistoryPage({
       <nav aria-label="UIR status" className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         {stats.map((s, i) => (
           <Link key={`${i}:${s.label}`} href={historyHref(link, { status: s.status })} aria-current={filters.status === s.status ? 'page' : undefined}
-            className={cn(TAP_MD, 'block rounded-xl', filters.status === s.status && 'ring-2 ring-gray-900')}>
+            className={cn(TAP_MD, 'block rounded-xl', filters.status === s.status && 'ring-2 ring-foreground')}>
             <Card>
               <CardContent className="p-4">
                 <p className="text-xs text-gray-500">{s.label}</p>
@@ -309,21 +309,21 @@ export default async function GuardUirHistoryPage({
             <input type="hidden" name="section" value={sectionKey} />
             <input type="hidden" name="month" value={month} />
             {filters.status !== 'all' && <input type="hidden" name="status" value={filters.status} />}
-            <label className="flex flex-col gap-1 text-xs text-gray-600">
+            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
               Month
-              <select name="uirMonth" defaultValue={filters.month ?? ''} className={cn(TAP_SELECT_MD, 'rounded-md border border-gray-300 bg-white px-2 text-sm text-gray-900')}>
+              <select name="uirMonth" defaultValue={filters.month ?? ''} className={cn(TAP_SELECT_MD, 'rounded-md border border-input bg-background px-2 text-sm text-foreground')}>
                 <option value="">All months</option>
                 {monthOptions.map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
               </select>
             </label>
-            <label className="flex flex-col gap-1 text-xs text-gray-600">
+            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
               Detachment
-              <select name="det" defaultValue={filters.det ?? ''} className={cn(TAP_SELECT_MD, 'rounded-md border border-gray-300 bg-white px-2 text-sm text-gray-900')}>
+              <select name="det" defaultValue={filters.det ?? ''} className={cn(TAP_SELECT_MD, 'rounded-md border border-input bg-background px-2 text-sm text-foreground')}>
                 <option value="">All detachments</option>
                 {detOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               </select>
             </label>
-            <button type="submit" className={cn(TAP_MD, 'inline-flex items-center rounded-md bg-gray-900 px-3 text-sm font-medium text-white')}>Apply</button>
+            <button type="submit" className={cn(TAP_MD, 'inline-flex items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground')}>Apply</button>
             {filtersActive && (
               <Link href={historyHref(link, { status: 'all', uirMonth: null, det: null })} className={cn(TAP_MD, 'inline-flex items-center text-sm text-blue-600')}>Clear filters</Link>
             )}
@@ -334,7 +334,7 @@ export default async function GuardUirHistoryPage({
         </div>
 
         {listFailed ? (
-          <p role="alert" className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-danger-fg">{LIST_FAILED_TEXT}</p>
+          <p role="alert" className="rounded-xl border bg-card p-4 text-sm text-danger-fg">{LIST_FAILED_TEXT}</p>
         ) : (
           <div className="bg-white border border-gray-200 rounded-xl overflow-x-auto">
             <Table>
@@ -368,7 +368,7 @@ export default async function GuardUirHistoryPage({
                       <TableCell className="text-gray-700 text-xs font-mono">
                         {u.uir_ref ?? '—'}
                       </TableCell>
-                      <TableCell className="text-gray-600 text-xs break-words">
+                      <TableCell className="text-muted-foreground text-xs break-words">
                         {u.incident_type ?? '—'}
                       </TableCell>
                       <TableCell className="text-gray-600 text-xs">
@@ -411,13 +411,13 @@ export default async function GuardUirHistoryPage({
 
         {/* Pagination */}
         {!listFailed && total !== null && total > 0 && (
-          <div className="flex items-center justify-between text-xs text-gray-500">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{`${offset + 1}–${Math.min(offset + HISTORY_PAGE_SIZE, total)} of ${total.toLocaleString()}`}</span>
             <div className="flex items-center gap-2">
               <Link
                 href={historyHref(link, { page: page - 1 })}
                 aria-disabled={page <= 1}
-                className={cn(TAP_MD, `inline-flex items-center px-2 py-1 border border-gray-300 rounded-md hover:bg-gray-50 ${page <= 1 ? 'pointer-events-none opacity-40' : ''}`)}
+                className={cn(TAP_MD, `inline-flex items-center px-2 py-1 border rounded-md hover:bg-muted ${page <= 1 ? 'pointer-events-none opacity-40' : ''}`)}
               >
                 ‹ Prev
               </Link>
@@ -425,7 +425,7 @@ export default async function GuardUirHistoryPage({
               <Link
                 href={historyHref(link, { page: page + 1 })}
                 aria-disabled={page >= totalPages}
-                className={cn(TAP_MD, `inline-flex items-center px-2 py-1 border border-gray-300 rounded-md hover:bg-gray-50 ${page >= totalPages ? 'pointer-events-none opacity-40' : ''}`)}
+                className={cn(TAP_MD, `inline-flex items-center px-2 py-1 border rounded-md hover:bg-muted ${page >= totalPages ? 'pointer-events-none opacity-40' : ''}`)}
               >
                 Next ›
               </Link>

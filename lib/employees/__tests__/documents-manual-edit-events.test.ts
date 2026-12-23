@@ -4,7 +4,10 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 // + `manual_edit` history in one transaction; the SQL side is covered by its pgTAP test). Here the admin client is a
 // fake: `rpc` pops the next scripted response and records its payload, the pre-read pops a scripted row, and storage
 // removal is recorded so call ORDER can be asserted.
-const T201 = 'type-201'
+const T201 = '00000000-0000-4000-8000-0000000000b1'
+const T_B = '00000000-0000-4000-8000-0000000000b2'
+const T_LESC = '00000000-0000-4000-8000-0000000000b3'
+const T_LETTER = '00000000-0000-4000-8000-0000000000b4'
 vi.mock('server-only', () => ({}))
 
 type Resp = { data?: unknown; error?: unknown; status?: number }
@@ -39,8 +42,8 @@ vi.mock('@/lib/supabase/admin', () => ({
     from: (table: string) => {
       if (table === 'document_types') {
         // The Security License check on a type change: key rows for the requested ids.
-        const keys: Record<string, string> = { [T201]: 'nbi_clearance', 'type-b': 'drug_test', 'type-lesc': 'security_license', 'type-letter': 'resignation_letter' }
-        const q: any = { select: () => q, eq: () => q, maybeSingle: () => Promise.resolve({ data: { id: 'type-letter' }, error: null }) }
+        const keys: Record<string, string> = { [T201]: 'nbi_clearance', [T_B]: 'drug_test', [T_LESC]: 'security_license', [T_LETTER]: 'resignation_letter' }
+        const q: any = { select: () => q, eq: () => q, maybeSingle: () => Promise.resolve({ data: { id: T_LETTER }, error: null }) }
         q.in = (_col: string, ids: string[]) => {
           h.typeKeysReads++
           h.order.push('read.types')
@@ -91,7 +94,7 @@ beforeEach(() => {
   h.typeKeysError = null
   h.typeKeysReads = 0
   h.typeMap.mockReset()
-  h.typeMap.mockResolvedValue(new Map([[T201, 'nbi_clearance'], ['type-b', 'drug_test']]))
+  h.typeMap.mockResolvedValue(new Map([[T201, 'nbi_clearance'], [T_B, 'drug_test']]))
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -105,7 +108,7 @@ describe('upsertDocumentRecord (update path)', () => {
     expect(rpcCalls()[0].fn).toBe('doc201_manual_record_write_as')
     const p = rpcCalls()[0].args.p
     expect(p).toEqual({
-      op: 'update', id: 'rec-1', doc201_type_ids: [T201, 'type-b'],
+      op: 'update', id: 'rec-1', doc201_type_ids: [T201, T_B],
       prev: { employee_id: EMP, document_type_id: T201, expiry_date: '2026-01-01' },
       row: { document_type_id: T201, document_number: 'N-1', issue_date: '2025-01-01', expiry_date: '2027-01-01', remarks: 'r', updated_by: 'user-1' },
       reset_reminders: true,
@@ -199,7 +202,7 @@ describe('upsertDocumentRecord (update path)', () => {
   it('definite 23505 (type changed to one the employee already has) -> the duplicate message, no retry', async () => {
     pre(prevRow('2026-01-01'), { data: { pending_renewal_id: null } })
     rpcRead({ error: { code: '23505', message: 'duplicate key' }, status: 409 })
-    const res = await upsertDocumentRecord(input({ documentTypeId: 'type-b' }))
+    const res = await upsertDocumentRecord(input({ documentTypeId: T_B }))
     expect(res).toEqual({ ok: false, error: DUPLICATE })
     expect(rpcCalls()).toHaveLength(1)
   })
@@ -207,7 +210,7 @@ describe('upsertDocumentRecord (update path)', () => {
   it('23505 without a real response (status 0) is uncertain -> uncertain save failure, not the duplicate message', async () => {
     pre(prevRow('2026-01-01'))
     rpcRead({ error: { code: '23505', message: 'duplicate key' }, status: 0 })
-    const res = await upsertDocumentRecord(input({ documentTypeId: 'type-b' }))
+    const res = await upsertDocumentRecord(input({ documentTypeId: T_B }))
     expect(res).toMatchObject({ ok: false, uncertain: true })
     expect((res as { error: string }).error).not.toBe(DUPLICATE)
   })
@@ -215,12 +218,12 @@ describe('upsertDocumentRecord (update path)', () => {
   describe('type change', () => {
     it('moves the type: rpc carries the new type id and reset_reminders true even when the expiry did not move later', async () => {
       pre(prevRow('2027-01-01'))
-      rpcRead(wrote({ document_type_id: 'type-b' }))
-      const res = await upsertDocumentRecord(input({ documentTypeId: 'type-b' }))
+      rpcRead(wrote({ document_type_id: T_B }))
+      const res = await upsertDocumentRecord(input({ documentTypeId: T_B }))
       expect(res).toEqual({ ok: true, data: { id: 'rec-1' } })
       expect(rpcCalls()).toHaveLength(1)
       const p = rpcCalls()[0].args.p
-      expect(p.row.document_type_id).toBe('type-b')
+      expect(p.row.document_type_id).toBe(T_B)
       expect(p.prev.document_type_id).toBe(T201)
       expect(p.reset_reminders).toBe(true)
     })
@@ -228,7 +231,7 @@ describe('upsertDocumentRecord (update path)', () => {
     it('R3-B1..B3: a type change INTO the resignation letter is refused, with or without a scan; nothing is written', async () => {
       pre(prevRow('2027-01-01', { file_path: `${EMP}/${T201}/old.pdf` }), prevRow('2027-01-01', { file_path: null }))
       for (const withScan of [false, true]) {
-        const res = await upsertDocumentRecord(input({ documentTypeId: 'type-letter', ...(withScan ? { filePath: `${EMP}/type-letter/new.pdf`, fileName: 'n.pdf', fileSize: 1, mimeType: 'application/pdf' } : {}) }))
+        const res = await upsertDocumentRecord(input({ documentTypeId: T_LETTER, ...(withScan ? { filePath: `${EMP}/${T_LETTER}/new.pdf`, fileName: 'n.pdf', fileSize: 1, mimeType: 'application/pdf' } : {}) }))
         expect(res).toMatchObject({ ok: false, error: 'Leave this document as it is and file a separate resignation letter.' })
       }
       expect(rpcCalls()).toHaveLength(0)
@@ -243,7 +246,7 @@ describe('upsertDocumentRecord (update path)', () => {
 
     it('record awaiting a renewal review: refuses with the lock message, no rpc', async () => {
       pre(prevRow('2026-01-01', { pending_renewal_id: 'sub-1' }))
-      const res = await upsertDocumentRecord(input({ documentTypeId: 'type-b' }))
+      const res = await upsertDocumentRecord(input({ documentTypeId: T_B }))
       expect(res).toEqual({ ok: false, error: PENDING_LOCK })
       expect(rpcCalls()).toHaveLength(0)
     })
@@ -259,7 +262,7 @@ describe('upsertDocumentRecord (update path)', () => {
     it('CAS miss, then the re-read shows a renewal landed -> the lock message, not "changed by someone else"', async () => {
       pre(prevRow('2026-01-01'), prevRow('2026-01-01', { pending_renewal_id: 'sub-1' }))
       rpcRead(casMiss)
-      const res = await upsertDocumentRecord(input({ documentTypeId: 'type-b' }))
+      const res = await upsertDocumentRecord(input({ documentTypeId: T_B }))
       expect(res).toEqual({ ok: false, error: PENDING_LOCK })
       expect(rpcCalls()).toHaveLength(1)
     })
@@ -267,19 +270,19 @@ describe('upsertDocumentRecord (update path)', () => {
     it('CAS miss twice with no marker on a type change -> the generic conflict message', async () => {
       pre(prevRow('2026-01-01'), prevRow('2026-01-01'))
       rpcRead(casMiss, casMiss)
-      const res = await upsertDocumentRecord(input({ documentTypeId: 'type-b' }))
+      const res = await upsertDocumentRecord(input({ documentTypeId: T_B }))
       expect(res).toEqual({ ok: false, error: 'This document was just changed by someone else — reload and try again.' })
     })
 
     it('changing INTO Security License is refused, no rpc', async () => {
       pre(prevRow('2026-01-01'))
-      const res = await upsertDocumentRecord(input({ documentTypeId: 'type-lesc' }))
+      const res = await upsertDocumentRecord(input({ documentTypeId: T_LESC }))
       expect(res).toEqual({ ok: false, error: LESC_REFUSED })
       expect(rpcCalls()).toHaveLength(0)
     })
 
     it('changing OUT OF Security License is refused, no rpc', async () => {
-      pre(prevRow('2026-01-01', { document_type_id: 'type-lesc' }))
+      pre(prevRow('2026-01-01', { document_type_id: T_LESC }))
       const res = await upsertDocumentRecord(input({ documentTypeId: T201 }))
       expect(res).toEqual({ ok: false, error: LESC_REFUSED })
       expect(rpcCalls()).toHaveLength(0)
@@ -288,7 +291,7 @@ describe('upsertDocumentRecord (update path)', () => {
     it('unreadable type keys -> the fixed save-failure text, no rpc (fails closed)', async () => {
       h.typeKeysError = { message: 'boom' }
       pre(prevRow('2026-01-01'))
-      const res = await upsertDocumentRecord(input({ documentTypeId: 'type-b' }))
+      const res = await upsertDocumentRecord(input({ documentTypeId: T_B }))
       expect(res).toEqual({ ok: false, error: RETRY })
       expect(rpcCalls()).toHaveLength(0)
     })
@@ -296,21 +299,21 @@ describe('upsertDocumentRecord (update path)', () => {
     it('23505 onto a record that awaits a renewal review -> the "decide it first" message', async () => {
       pre(prevRow('2026-01-01'), { data: { pending_renewal_id: 'sub-9' } })
       rpcRead({ error: { code: '23505', message: 'duplicate key' }, status: 409 })
-      const res = await upsertDocumentRecord(input({ documentTypeId: 'type-b' }))
+      const res = await upsertDocumentRecord(input({ documentTypeId: T_B }))
       expect(res).toEqual({ ok: false, error: PENDING_TARGET })
     })
 
     it('23505 onto a plain record -> the duplicate message', async () => {
       pre(prevRow('2026-01-01'), { data: { pending_renewal_id: null } })
       rpcRead({ error: { code: '23505', message: 'duplicate key' }, status: 409 })
-      const res = await upsertDocumentRecord(input({ documentTypeId: 'type-b' }))
+      const res = await upsertDocumentRecord(input({ documentTypeId: T_B }))
       expect(res).toEqual({ ok: false, error: DUPLICATE })
     })
 
     it('23505 and the conflicting-row read fails -> the duplicate message', async () => {
       pre(prevRow('2026-01-01'), { error: { code: '42501', message: 'denied' }, status: 403 })
       rpcRead({ error: { code: '23505', message: 'duplicate key' }, status: 409 })
-      const res = await upsertDocumentRecord(input({ documentTypeId: 'type-b' }))
+      const res = await upsertDocumentRecord(input({ documentTypeId: T_B }))
       expect(res).toEqual({ ok: false, error: DUPLICATE })
     })
   })
@@ -330,7 +333,7 @@ describe('upsertDocumentRecord (insert path)', () => {
     const res = await upsertDocumentRecord(input({ id: undefined }))
     expect(res).toEqual({ ok: true, data: { id: 'rec-9' } })
     expect(rpcCalls()[0].args.p).toEqual({
-      op: 'insert', doc201_type_ids: [T201, 'type-b'], employee_id: EMP,
+      op: 'insert', doc201_type_ids: [T201, T_B], employee_id: EMP,
       row: { document_type_id: T201, document_number: 'N-1', issue_date: '2025-01-01', expiry_date: '2027-01-01', remarks: 'r', updated_by: 'user-1', created_by: 'user-1' },
     })
     expect(rpcCalls()[0].args.p).not.toHaveProperty('prev')
@@ -367,7 +370,7 @@ describe('deleteDocumentRecord', () => {
     rpcRead({ data: { row: { id: 'rec-1', file_path: `${EMP}/scan.pdf` }, events: 1 } })
     const res = await deleteDocumentRecord('rec-1')
     expect(res).toEqual({ ok: true })
-    expect(rpcCalls()[0].args.p).toEqual({ op: 'delete', id: 'rec-1', doc201_type_ids: [T201, 'type-b'] })
+    expect(rpcCalls()[0].args.p).toEqual({ op: 'delete', id: 'rec-1', doc201_type_ids: [T201, T_B] })
     expect(h.removeSpy).not.toHaveBeenCalled()
     expect(h.order).toEqual(['rpc.delete'])
   })
@@ -433,9 +436,9 @@ describe('upsertDocumentRecord — the resignation wrapper (#2607)', () => {
     expect(rpcCalls().map((c) => c.fn)).toEqual(['doc201_manual_record_write_as', 'doc201_manual_record_write'])
   })
   it('... but the fallback refuses a resignation letter payload (no actor, no lock order): try again in a minute, nothing written', async () => {
-    pre(prevRow('2026-01-01', { document_type_id: 'type-letter' }), { data: { document_type_id: 'type-letter' } })
+    pre(prevRow('2026-01-01', { document_type_id: T_LETTER }), { data: { document_type_id: T_LETTER } })
     rpcRead(NOT_THERE)
-    expect(await upsertDocumentRecord(input({ documentTypeId: 'type-letter' }))).toEqual({ ok: false, error: 'Try again in a minute.' })
+    expect(await upsertDocumentRecord(input({ documentTypeId: T_LETTER }))).toEqual({ ok: false, error: 'Try again in a minute.' })
     expect(rpcCalls().map((c) => c.fn)).toEqual(['doc201_manual_record_write_as'])
   })
   it('a letter without a last day and a switched-off type show their fixed sentences', async () => {

@@ -68,6 +68,7 @@ function writerMessage(status: string | undefined, reason: unknown, verb: string
     case 'not_pending': return { error: 'That renewal is no longer pending — refreshed', stale: true }
     case 'no_document': return { error: 'This guard has no current document of that type.' }
     case 'forbidden_promiser':
+      if (reason === 'hr_only_type') return { error: 'This document is handled by HR only: a supervisor cannot be recorded for its original.' }
       return { error: reason === 'collected_needs_a_supervisor'
         ? "Only an assigned or covering supervisor of this guard's detachment can mark the original as collected."
         : 'That person cannot be recorded as setting the due date for this guard.' }
@@ -111,7 +112,7 @@ async function loadSupervisorOptions(admin: any, detachmentId: string, today: st
 
 async function loadLanes(employeeId: string, docKey: string, today: string, admin: any): Promise<PromiseLaneOption[]> {
   const supabase = await createClient()
-  const rows = (await loadCopyStatus(supabase, { today, employeeIds: [employeeId] })).filter((r) => r.doc_key === docKey)
+  const rows = (await loadCopyStatus(supabase, { today, employeeIds: [employeeId], wholeFile: true })).filter((r) => r.doc_key === docKey)
   const subIds = rows.map((r) => r.submission_id).filter((x): x is string => !!x)
   const submittedAt: Record<string, string | null> = {}
   if (subIds.length) {

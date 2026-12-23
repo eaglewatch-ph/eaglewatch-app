@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // COMMITTED write carries `uncertain: true` plus the "may already be" sentence (the client must keep the scan). The raw
 // database message never reaches the result.
 
+// a document type id is a canonical uuid (the save action refuses any other spelling)
+const T1 = '00000000-0000-4000-8000-0000000000a1'
 const mocks = vi.hoisted(() => ({
   // What the next write resolves to, set per test: the update / insert go through the doc201_manual_record_write rpc
   // (its `data` is rebuilt per op below), attachDocumentFile through the table update.
@@ -23,7 +25,7 @@ vi.mock('@/lib/admin-rbac/access', () => ({
   canViewSection: vi.fn(() => true),
 }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => undefined) }))
-vi.mock('@/lib/doc201/read', () => ({ getDoc201EventTypeMap: async () => new Map([['t1', 'nbi_clearance']]) }))
+vi.mock('@/lib/doc201/read', () => ({ getDoc201EventTypeMap: async () => new Map([[T1, 'nbi_clearance']]) }))
 vi.mock('@/lib/rate-limit/wrap', () => ({
   gate: vi.fn(async () => ({ allowed: true })),
   rateLimitError: () => ({ message: 'limited' }),
@@ -34,7 +36,7 @@ vi.mock('@/lib/storage/path-scope', () => ({
 }))
 
 function makeClient() {
-  const prev = { id: 'rec-1', employee_id: 'emp-1', document_type_id: 't1', file_path: null, expiry_date: null }
+  const prev = { id: 'rec-1', employee_id: 'emp-1', document_type_id: T1, file_path: null, expiry_date: null }
   let mode: 'read' | 'write' = 'read'
   let isUpdate = false
   const q: Record<string, unknown> = {}
@@ -45,7 +47,7 @@ function makeClient() {
   q.maybeSingle = async () => ({ data: prev, error: null })
   // `await …update(…).eq(…)` (no .single()) resolves through the thenable.
   // An update is compare-and-swap and reads its row back (`.select()` after `.update()`): a success returns the row.
-  const updated = { id: 'rec-1', employee_id: 'emp-1', document_type_id: 't1', expiry_date: null }
+  const updated = { id: 'rec-1', employee_id: 'emp-1', document_type_id: T1, expiry_date: null }
   q.then = (resolve: (v: unknown) => unknown) => resolve(
     mode !== 'write' ? { data: [prev], error: null }
       : isUpdate && !(mocks.writeResult as { error: unknown }).error ? { data: [updated], error: null, status: 200 } : mocks.writeResult,
@@ -69,7 +71,7 @@ const MAYBE_ATTACHED = 'Attach failed — check your connection and try again. I
 const DUPLICATE = 'This employee already has a record for that document type — edit it instead.'
 const RAW = 'FATAL: connection reset by peer (secret detail)'
 
-const base = { employeeId: 'emp-1', documentTypeId: 't1', documentNumber: null, issueDate: null, expiryDate: null, remarks: null }
+const base = { employeeId: 'emp-1', documentTypeId: T1, documentNumber: null, issueDate: null, expiryDate: null, remarks: null }
 const insertDoc = () => upsertDocumentRecord({ ...base, filePath: 'emp-1/a.pdf', fileName: 'a.pdf', fileSize: 10, mimeType: 'application/pdf' })
 const updateDoc = () => upsertDocumentRecord({ ...base, id: 'rec-1', filePath: 'emp-1/a.pdf', fileName: 'a.pdf', fileSize: 10, mimeType: 'application/pdf' })
 const attachDoc = () => attachDocumentFile({ id: 'rec-1', employeeId: 'emp-1', filePath: 'emp-1/a.pdf', fileName: 'a.pdf', fileSize: 10, mimeType: 'application/pdf' })

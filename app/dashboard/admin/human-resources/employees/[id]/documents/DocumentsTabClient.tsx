@@ -304,7 +304,12 @@ export default function DocumentsTabClient({
 
   return (
     <div className="space-y-4">
-      <section className="bg-card border rounded-xl overflow-hidden">
+      {/* Collapsed by default: the 201 Files checklist above is the working view; this is the record-level Edit / Delete / licence-sync list. */}
+      <details className="group">
+      <summary className={cn(TAP_MD, 'cursor-pointer rounded-xl border bg-card px-4 py-3 text-sm font-semibold text-foreground')}>
+        Edit or delete records ({records.length})
+      </summary>
+      <section className="mt-2 bg-card border rounded-xl overflow-hidden">
         <header className="px-4 py-3 bg-muted/50 border-b flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-foreground">
             {records.length} document{records.length === 1 ? '' : 's'}
@@ -352,6 +357,7 @@ export default function DocumentsTabClient({
           />
         </div>
       </section>
+      </details>
 
       {licenseHistory && <LicenseHistory history={licenseHistory} />}
 

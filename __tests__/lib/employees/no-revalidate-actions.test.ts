@@ -9,6 +9,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // was replaced by the Change role dialog: it now revalidates the profile once
 // at the end (lib/employees/__tests__/reclassify-actions.test.ts covers that).
 
+// a document type id is a canonical uuid (the save action refuses any other spelling)
+const T1 = '00000000-0000-4000-8000-0000000000a1'
 const mocks = vi.hoisted(() => ({ revalidatePath: vi.fn() }))
 
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }))
@@ -76,10 +78,10 @@ beforeEach(() => {
 describe('employee actions — no revalidatePath (callers refresh)', () => {
   const cases: Array<[string, () => Promise<unknown>, unknown]> = [
     ['upsertDocumentRecord (insert)', () => upsertDocumentRecord({
-      employeeId: 'emp-1', documentTypeId: 't1', documentNumber: null, issueDate: null, expiryDate: null, remarks: null,
+      employeeId: 'emp-1', documentTypeId: T1, documentNumber: null, issueDate: null, expiryDate: null, remarks: null,
     }), { ok: true, data: { id: 'rec-1' } }],
     ['upsertDocumentRecord (update)', () => upsertDocumentRecord({
-      id: 'rec-1', employeeId: 'emp-1', documentTypeId: 't1', documentNumber: null, issueDate: null, expiryDate: null, remarks: null,
+      id: 'rec-1', employeeId: 'emp-1', documentTypeId: T1, documentNumber: null, issueDate: null, expiryDate: null, remarks: null,
     }), { ok: true, data: { id: 'rec-1' } }],
     ['attachDocumentFile', () => attachDocumentFile({
       id: 'rec-1', employeeId: 'emp-1', filePath: 'emp-1/a.pdf', fileName: 'a.pdf', fileSize: 10, mimeType: 'application/pdf',

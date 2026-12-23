@@ -178,3 +178,14 @@ export async function getLicenseHistory(employeeId: string): Promise<LicenseHist
     return { ok: false, error: LICENSE_HISTORY_UNAVAILABLE }
   }
 }
+
+/** Whether the employee holds a detachment_supervisors row (the "supervisor" applies-to of a document type). A failed read is "no": the supervisor-only rows
+ *  then do not list, and a record of such a type stays visible under "Other records". */
+export async function getIsSupervisor(supabase: any, employeeId: string): Promise<boolean> {
+  const res = await (supabase as any).from('detachment_supervisors').select('employee_id').eq('employee_id', employeeId).limit(1)
+  if (readFailed(res)) {
+    console.error('[documents] getIsSupervisor', { error: res?.error ?? null })
+    return false
+  }
+  return (res.data ?? []).length > 0
+}

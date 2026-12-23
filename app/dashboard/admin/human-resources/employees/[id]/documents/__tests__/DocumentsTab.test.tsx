@@ -1,9 +1,9 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 
 // The server tab with every read mocked: only what the tab does with a read that could not be trusted is under test.
 const listEmployeeDocuments = vi.fn()
-vi.mock('@/lib/employees/documents', () => ({ listEmployeeDocuments: (...a: unknown[]) => listEmployeeDocuments(...a) }))
+vi.mock('@/lib/employees/documents', () => ({ listEmployeeDocuments: (...a: unknown[]) => listEmployeeDocuments(...a), getDocumentSignedUrl: vi.fn() }))
 vi.mock('@/lib/employees/document-types', () => ({ listDocumentTypes: async () => [] }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }))
@@ -17,6 +17,7 @@ vi.mock('../queries', () => ({
   getEmployeeLite: (...a: unknown[]) => getEmployeeLite(...a),
   getDoc201ProfileEvents: (...a: unknown[]) => getDoc201ProfileEvents(...a),
   getLicenseHistory: async () => ({ ok: true, rows: [], since: null }),
+  getIsSupervisor: async () => false,
 }))
 const getDoc201Records = vi.fn()
 vi.mock('@/lib/doc201/read', () => ({
@@ -28,6 +29,7 @@ vi.mock('@/lib/doc201/read', () => ({
   doc201WindowStartIso: () => '2026-10-06T00:00:00Z',
 }))
 vi.mock('../DocumentsTabClient', () => ({ default: () => <div>documents table</div> }))
+vi.mock('../Checklist201Panel', () => ({ default: () => <div>201 checklist</div> }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
 
 import DocumentsTab from '../DocumentsTab'
@@ -51,6 +53,7 @@ describe('DocumentsTab reads that could not be trusted', () => {
     render(await DocumentsTab({ employeeId: 'e1' }))
     expect(screen.getByText(/Couldn.t load the documents/)).toBeInTheDocument()
     expect(screen.queryByText('documents table')).toBeNull()
+    expect(screen.queryByText('201 checklist')).toBeNull() // no records read, no checklist that would paint every type "Not on file"
   })
 
   // Catches: an employee read error treated as "not a guard", so the 201 panels vanish with no word that anything went wrong.
@@ -59,6 +62,7 @@ describe('DocumentsTab reads that could not be trusted', () => {
     render(await DocumentsTab({ employeeId: 'e1' }))
     expect(screen.getByText(/Couldn.t load the 201 file details/)).toBeInTheDocument()
     expect(screen.getByText('documents table')).toBeInTheDocument()
+    expect(screen.getByText('201 checklist')).toBeInTheDocument()
   })
 
   // Catches: the 201 record read swallowing a failure into [], so a guard whose record read could not load
@@ -89,5 +93,39 @@ describe('DocumentsTab reads that could not be trusted', () => {
     render(await DocumentsTab({ employeeId: 'e1' }))
     expect(screen.getByText('documents table')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('201 Files checklist: download selected', () => {
+  const type = { id: 't1', key: 'diploma', label: 'Diploma', default_validity_months: null, requires_expiry: false, is_required: false, applies_to: 'all' as const, reminder_days: [60, 30, 7], sort_order: 1, is_active: true }
+  const record = { id: 'r1', employee_id: 'e1', document_type_id: 't1', document_number: null, issue_date: null, expiry_date: null, file_path: 'e1/t1/a.pdf', file_name: 'a.pdf', file_size: 1, mime_type: 'application/pdf', remarks: null }
+  async function panel(records: (typeof record)[]) {
+    const { default: Panel } = await vi.importActual<typeof import('../Checklist201Panel')>('../Checklist201Panel')
+    const { buildChecklist201 } = await import('@/lib/employees/checklist-201')
+    return <Panel employeeId="e1" checklist={buildChecklist201([type], records, { isSupervisor: false }, '2026-11-05')} scans={[]} documentTypes={[type]} canEdit={false} licenseExpiry={{ known: false }} licenseGeneration={{ known: false }} />
+  }
+  const tick = () => fireEvent.click(screen.getAllByRole('checkbox', { name: /Select Diploma/ })[0])
+
+  // Catches: an expired session follows the redirect to the login page, which is saved as 201-files.pdf.
+  it('shows the signed-out text instead of saving a login page', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>', { status: 200, headers: { 'Content-Type': 'text/html' } })))
+    const create = vi.fn(() => 'blob:x')
+    URL.createObjectURL = create
+    render(await panel([record]))
+    tick()
+    fireEvent.click(screen.getByRole('button', { name: /Download selected/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('You are signed out')
+    expect(create).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
+  // Catches: a ticked record that is then deleted stays selected, with no box to untick, and every download is refused.
+  it('drops a ticked file whose record is gone', async () => {
+    const view = render(await panel([record]))
+    tick()
+    expect(screen.getByRole('button', { name: /Download selected/ })).toHaveTextContent('(1)')
+    view.rerender(await panel([]))
+    expect(screen.getByRole('button', { name: /Download selected/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Download selected/ })).not.toHaveTextContent('(1)')
   })
 })

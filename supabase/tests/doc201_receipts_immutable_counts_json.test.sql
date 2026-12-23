@@ -25,6 +25,7 @@ insert into public.detachments (id, name, area, city, client_id, start_date) val
 insert into public.document_types (id, key, label, requires_expiry) values
   ('d0c22a00-0000-4000-8000-00000000a001', 'pgtap_ri_a', 'pgTAP RI A', true),
   ('d0c22a00-0000-4000-8000-00000000a002', 'pgtap_ri_b', 'pgTAP RI B', true);
+update public.document_types set chase_hard_copy = true, hr_only = false where key like 'pgtap%';  -- these stand for existing types: chased, open to supervisors
 
 create function pg_temp.eid(n int) returns uuid language sql immutable as
   $$ select ('d0c22a00-0000-4000-9000-' || lpad(to_hex(n), 12, '0'))::uuid $$;

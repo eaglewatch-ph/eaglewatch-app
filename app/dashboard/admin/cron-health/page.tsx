@@ -301,6 +301,11 @@ export default async function CronHealthPage({
                         View failed sends →
                       </Link>
                     ) : null}
+                    {r.verdict === 'degraded' && r.cron.degradedGivenUpHref ? (
+                      <Link href={r.cron.degradedGivenUpHref} className={cn(TAP_MD, 'inline-flex items-center md:inline ml-1 text-blue-600 hover:underline whitespace-nowrap')}>
+                        View given-up emails →
+                      </Link>
+                    ) : null}
                   </td>
                 </tr>
               ))}

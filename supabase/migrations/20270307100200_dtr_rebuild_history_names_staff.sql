@@ -21,8 +21,9 @@
 -- ORDER. Auto-apply after the merge is fine: no app code needs it first, and the old app keeps working (the RPC signatures are unchanged; until the file is applied the rows simply keep a NULL actor). The
 --   audit page and the CSV export already resolve actor_id through profiles (full_name, else email): no app change.
 --
--- ROLLBACK. Re-run the create or replace of both trigger functions from 20270305100000 (sections 3 and 4) so they read auth.uid() again; remove the two set_config lines from each of the six writers (re-create them
---   from their previous migration bodies: 20261223100000 / 20270105110300 / 20270218100300 / 20270219100500 / 20270305100100); then drop function public.dtr_history_actor().
+-- ROLLBACK. Re-run the create or replace of both trigger functions from 20270305100000 (sections 3 and 4) so they read auth.uid() again; for each of the six writers read the LIVE body from pg_proc and
+--   remove its two set_config lines in place (the inverse of section 3). Do NOT re-run their old migration files: later in-place edits (e.g. the #180 orphan-End rule of 20270222100000 in trash and edit)
+--   would be lost. Then drop function public.dtr_history_actor().
 -- replay-ok: reads only objects earlier migrations created.
 
 -- 0. Guard.

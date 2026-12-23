@@ -679,6 +679,8 @@ export default async function EmployeeProfilePage({
   const isAccessibilityTab = tabParam === 'accessibility'
   const isOffensesTab = tabParam === 'offenses'
 
+  // Each panel carries a constant key: EmployeeProfile renders these props among siblings, and React
+  // warns about a missing key when one is still streaming (it cannot mark it as a static child).
   let deviationsPanel: React.ReactNode = null
   let dutyPatternPanel: React.ReactNode = null
   let movementHistoryPanel: React.ReactNode = null
@@ -696,14 +698,14 @@ export default async function EmployeeProfilePage({
   if (isDeviationsTab) {
     const { periodStart, periodEnd } = defaultDeviationsPeriod(sp)
     deviationsPanel = (
-      <Suspense fallback={<PanelSkeleton lines={6} />}>
+      <Suspense key="deviations" fallback={<PanelSkeleton lines={6} />}>
         <DeviationsPanel guardId={id} periodStart={periodStart} periodEnd={periodEnd} />
       </Suspense>
     )
   } else if (isDutyPatternTab) {
     const focusDate = defaultDutyPatternFocusDate(sp.around)
     dutyPatternPanel = (
-      <Suspense fallback={<PanelSkeleton lines={10} />}>
+      <Suspense key="duty-pattern" fallback={<PanelSkeleton lines={10} />}>
         <DutyPatternPanel guardId={id} focusDate={focusDate} isAdmin />
       </Suspense>
     )
@@ -712,13 +714,13 @@ export default async function EmployeeProfilePage({
     const selectedYear = Number.isFinite(Number(sp.mh_year)) ? Number(sp.mh_year) : yearNow
     const hrefForYear = (y: number) => `?tab=movement-history&mh_year=${y}`
     movementHistoryPanel = (
-      <Suspense fallback={<PanelSkeleton lines={8} />}>
+      <Suspense key="movement-history" fallback={<PanelSkeleton lines={8} />}>
         <MovementHistoryTab guardId={id} selectedYear={selectedYear} hrefForYear={hrefForYear} />
       </Suspense>
     )
   } else if (isSiteHistoryTab) {
     siteHistoryPanel = (
-      <Suspense fallback={<PanelSkeleton lines={4} />}>
+      <Suspense key="site-history" fallback={<PanelSkeleton lines={4} />}>
         <SiteHistoryTab guardId={id} />
       </Suspense>
     )
@@ -730,7 +732,7 @@ export default async function EmployeeProfilePage({
     const hrefForYear = (y: number) => `?tab=duty-history&dh_year=${y}`
     const hrefForPage = (p: number) => `?tab=duty-history&dh_year=${selectedYear}&dh_page=${p}`
     dutyHistoryPanel = (
-      <Suspense fallback={<PanelSkeleton lines={8} />}>
+      <Suspense key="duty-history" fallback={<PanelSkeleton lines={8} />}>
         <DutyHistoryTab
           guardId={id}
           selectedYear={selectedYear}
@@ -742,7 +744,7 @@ export default async function EmployeeProfilePage({
     )
   } else if (isDisciplineTab) {
     disciplinePanel = (
-      <Suspense fallback={<PanelSkeleton lines={6} />}>
+      <Suspense key="discipline" fallback={<PanelSkeleton lines={6} />}>
         <DisciplineInformationTab
           employeeId={id}
           showIssueForm={sp.issue === '1'}
@@ -752,31 +754,31 @@ export default async function EmployeeProfilePage({
     )
   } else if (isWorkExperienceTab) {
     workExperiencePanel = (
-      <Suspense fallback={<PanelSkeleton lines={6} />}>
+      <Suspense key="work-experience" fallback={<PanelSkeleton lines={6} />}>
         <WorkExperienceTab employeeId={id} currentEmployeeId={id} showForm={sp.add === '1'} />
       </Suspense>
     )
   } else if (isAppraisalsTab) {
     appraisalsPanel = (
-      <Suspense fallback={<PanelSkeleton lines={6} />}>
+      <Suspense key="appraisals" fallback={<PanelSkeleton lines={6} />}>
         <AppraisalsTab employeeId={id} showForm={sp.add === '1'} />
       </Suspense>
     )
   } else if (isBgInvestigationTab) {
     backgroundInvestigationPanel = (
-      <Suspense fallback={<PanelSkeleton lines={6} />}>
+      <Suspense key="background-investigation" fallback={<PanelSkeleton lines={6} />}>
         <BackgroundInvestigationTab employeeId={id} showForm={sp.add === '1'} />
       </Suspense>
     )
   } else if (isUniformReleasesTab) {
     uniformReleasesPanel = (
-      <Suspense fallback={<PanelSkeleton lines={6} />}>
+      <Suspense key="uniform-releases" fallback={<PanelSkeleton lines={6} />}>
         <UniformReleasesTab employeeId={id} showForm={sp.add === '1'} />
       </Suspense>
     )
   } else if (isDocumentsTab) {
     documentsPanel = (
-      <Suspense fallback={<PanelSkeleton lines={6} />}>
+      <Suspense key="documents" fallback={<PanelSkeleton lines={6} />}>
         <DocumentsTab employeeId={id} />
       </Suspense>
     )
@@ -818,7 +820,7 @@ export default async function EmployeeProfilePage({
     const awolHistories = buildAllCaseHistories(raw).map((h) => ({ ...h, linkedIas: iasByCase.get(h.id) ?? null }))
 
     awolPanel = (
-      <AwolCasesTab
+      <AwolCasesTab key="awol"
         cases={awolHistories}
         priorCount={awolPriorCount}
         guardId={id}
@@ -850,7 +852,7 @@ export default async function EmployeeProfilePage({
         .map((p) => p.last_accessibility_at).filter(Boolean).sort().at(-1) ?? null
     }
     accessibilityPanel = (
-      <AccessibilityTab lastAt={lastAt} reportCount={count ?? 0} guardCode={emp?.guard_code ?? null} travel={travel} addressHistory={addressHistory} statusFailed={statusFailed} />
+      <AccessibilityTab key="accessibility" lastAt={lastAt} reportCount={count ?? 0} guardCode={emp?.guard_code ?? null} travel={travel} addressHistory={addressHistory} statusFailed={statusFailed} />
     )
   } else if (isOffensesTab) {
     const [offenseRows, offensesAccess] = await Promise.all([
@@ -860,7 +862,7 @@ export default async function EmployeeProfilePage({
     const canEdit = canEditSection(offensesAccess, 'human-resources')
     const editRow = sp.edit ? (offenseRows?.find((r) => r.id === sp.edit) ?? null) : null
     offensesPanel = (
-      <Suspense fallback={<PanelSkeleton lines={6} />}>
+      <Suspense key="offenses" fallback={<PanelSkeleton lines={6} />}>
         <OffensesTab
           employeeId={id}
           rows={offenseRows}

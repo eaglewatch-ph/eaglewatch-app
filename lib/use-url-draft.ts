@@ -40,6 +40,13 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+const pendingFlushes = new Set<() => void>()
+
+/** Commit every debounced draft that has not been written yet, for an action that reads the URL right now. */
+export function flushPendingUrlDrafts(): void {
+  for (const flush of pendingFlushes) flush()
+}
+
 export interface UseUrlDraftOptions {
   /** Auto-commit `debounceMs` after the last keystroke. 0 (default) disables
    *  auto-commit — the caller decides when to fire `commit()` (Enter, a
@@ -78,6 +85,8 @@ export function useUrlDraft(
   { debounceMs = 0, inputRef }: UseUrlDraftOptions = {},
 ): UseUrlDraft {
   const [draft, setDraft] = useState(committedValue)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // What WE last committed. Only `commit()` writes to it — never a keystroke
@@ -142,9 +151,17 @@ export function useUrlDraft(
     if (!debounceMs) return
     if (draft === lastCommittedRef.current) return
     debounceRef.current = setTimeout(() => commit(draft), debounceMs)
-    return () => { if (debounceRef.current) clearTimeout(debounceRef.current) }
+    // Nulls the ref too: a non-null ref is what tells a flush a write is still owed.
+    return cancelPendingCommit
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, debounceMs])
+
+  useEffect(() => {
+    if (!debounceMs) return
+    const flush = () => { if (debounceRef.current) commit(draftRef.current) }
+    pendingFlushes.add(flush)
+    return () => { pendingFlushes.delete(flush) }
+  }, [debounceMs, commit])
 
   return { draft, setDraft, commit, markCommitted, cancelPendingCommit }
 }

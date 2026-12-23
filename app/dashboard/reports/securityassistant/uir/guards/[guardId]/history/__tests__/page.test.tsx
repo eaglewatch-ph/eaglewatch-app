@@ -13,6 +13,13 @@ vi.mock('@/lib/auth', () => ({ requireSaOrAdminPage }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionViewPage }))
 // The real canViewSection decides; only the access read is controlled.
 vi.mock('@/lib/admin-rbac/access', async (orig) => ({ ...(await orig<typeof import('@/lib/admin-rbac/access')>()), getAdminAccess }))
+// The CSV button reads the router hooks, which need an app router that this render does not have.
+vi.mock('next/navigation', async (orig) => ({
+  ...(await orig<typeof import('next/navigation')>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => '/',
+  useSearchParams: () => new URLSearchParams(),
+}))
 vi.mock('@/components/nav/BackLink', () => ({ BackLink: () => null }))
 vi.mock('@/components/nav/breadcrumbs/BreadcrumbContext', () => ({ BreadcrumbName: () => null }))
 vi.mock('@/components/reports/ReportStatusBadge', () => ({ default: () => null }))

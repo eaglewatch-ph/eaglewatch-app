@@ -5,7 +5,7 @@ import { dialog, dialogBtn, deferred } from '@/__tests__/helpers/confirm-dialog'
 // The page-reset effect must fire on a search/filter change only. A router.refresh() hands the
 // client a fresh-but-equal `rows` array; if that re-ran the effect, the admin would be thrown
 // back to page 1 mid-review.
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams(), usePathname: () => '/' }))
 vi.mock('next/link', () => ({ default: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
 const safeRefresh = vi.hoisted(() => vi.fn(async (_opts?: { startTransition?: (cb: () => unknown) => void }): Promise<string | void> => {}))

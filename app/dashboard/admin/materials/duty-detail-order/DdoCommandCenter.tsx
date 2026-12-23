@@ -11,6 +11,7 @@ import {
 import PaginationFooter from '@/components/admin/queue-page/PaginationFooter'
 import ExportCsvButton from '@/components/admin/queue-page/ExportCsvButton'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { formatTimestampDatePHT } from '@/lib/datetime/pht'
@@ -72,6 +73,7 @@ export default function DdoCommandCenter(props: Props) {
   const safeRefresh = useSafeRefresh()
   const pathname = usePathname()
   const sp = useSearchParams()
+  const { writeParams } = useUrlParams()
   const [isPending, startTransition] = useTransition()
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -84,15 +86,15 @@ export default function DdoCommandCenter(props: Props) {
   const [showRuns, setShowRuns] = useState(false)
 
   const setParam = useCallback((updates: Record<string, string | null>) => {
-    const next = new URLSearchParams(sp?.toString() ?? '')
-    for (const [k, v] of Object.entries(updates)) {
-      if (v === null || v === '') next.delete(k)
-      else next.set(k, v)
-    }
-    // any filter change resets to page 1
-    if (!('page' in updates)) next.delete('page')
-    startTransition(() => router.replace(`${pathname}?${next.toString()}`, { scroll: false }))
-  }, [router, pathname, sp])
+    startTransition(() => writeParams((next) => {
+      for (const [k, v] of Object.entries(updates)) {
+        if (v === null || v === '') next.delete(k)
+        else next.set(k, v)
+      }
+      // any filter change resets to page 1
+      if (!('page' in updates)) next.delete('page')
+    }))
+  }, [writeParams])
 
   const toggle = (id: string) =>
     setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n })

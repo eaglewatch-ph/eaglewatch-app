@@ -12,6 +12,7 @@ import { noUirWindow, type NoUirDayRow } from '@/lib/uir/queue-filters'
 import { UIR_SECTIONS, type UirSectionDef, type UirSectionKey } from '@/lib/uir/sections'
 import { loadSectionUirRequirement, resolveShortfallScope, parseHistoryMonth, shiftHistoryMonth, guardMonthCells } from '@/lib/uir/shortfall-scope'
 import { coveredReadGroups, mergeShortfallByDay } from '@/lib/uir/coverage-scope'
+import { shortfallRpcClient } from '@/lib/uir/shortfall-reader'
 import MissedDaysMonthGrid from '@/components/uir/MissedDaysMonthGrid'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { addDaysPHT, monthBoundsPHT, phtNowLocal } from '@/lib/datetime/pht'
@@ -52,7 +53,7 @@ const GUARD_FAILED_TEXT = "Couldn't load this guard. Try again."
 const CALENDAR_FAILED_TEXT = "Couldn't load this month's calendar. Try again."
 const COVERAGE_FAILED_TEXT = "Couldn't check the sites you cover, so their UIRs may be missing from the totals and the table. Reload to try again."
 const DUTY_DAY_FAILED_TEXT = "Couldn't check night-shift dates, so the month follows the incident date: a night-shift UIR written after midnight may be listed under the next month. Reload to try again."
-const CALENDAR_LEGEND = '✓ 2+ UIRs · 1 = one UIR · 0 = none · blank = no duty or not counted yet'
+const CALENDAR_LEGEND = '✓ 2+ UIRs at any site · 1 = one UIR · 0 = none · blank = no duty or not counted yet'
 
 type CalendarState =
   | { kind: 'note'; text: string }
@@ -74,8 +75,10 @@ async function loadGuardCalendar(
   const monthEnd = addDaysPHT(bounds.to, -1)
   const to = monthEnd < lastCountable ? monthEnd : lastCountable
   if (bounds.from > to) return { kind: 'ready', from: bounds.from, to: monthEnd, lastCountable, cells: new Map(), shortDays: 0, none: 0, one: 0 }
+  // Counts a UIR filed at any site, also one the viewer's row security hides (see shortfallRpcClient).
+  const shortfallDb = shortfallRpcClient(supabase, access)
   const read = async (storeIds: string[], detIds: string[], from: string, end: string): Promise<NoUirDayRow[]> => {
-    const { data, error } = await supabase.rpc('uir_shortfall_by_day', {
+    const { data, error } = await shortfallDb.rpc('uir_shortfall_by_day', {
       p_store_ids: storeIds, p_detachment_ids: detIds, p_from: from, p_to: end, p_guard_id: guardId, ...scope.clientParams,
     })
     if (error) throw error

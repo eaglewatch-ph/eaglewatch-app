@@ -4,6 +4,8 @@
 // page, the Compliance board, the AI filter, the No-UIR shortfall). The SELECT policies and invoker RPCs still decide every row
 // (including its date); these only decide which covered detachments a read may ASK about, and which returned rows to label
 // view-only. Never use for a write path: coverers read, they do not edit (owner decision 2026-11-14).
+// One exception to "RLS still decides": a non-admin's shortfall RPCs run with the service role (lib/uir/shortfall-reader.ts), so the
+// covered detachments and dates coveredReadGroups hands them are the only limit.
 import type { SaAccess } from '@/lib/auth'
 import type { CoverageWindow } from '@/lib/coverage-windows-core'
 import { isUirInOwnRowScope } from '@/lib/uir/row-scope'

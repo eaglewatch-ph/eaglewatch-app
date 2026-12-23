@@ -20,6 +20,7 @@ import { parseUirQueueParams, phtDayStart, phtDayEnd, resolveUirSqlOrder, noUirW
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { resolveClientUirScopeChecked, uirClientRpcParams } from '@/lib/uir/scope'
 import { loadSectionUirRequirement, loadViewerFullScope } from '@/lib/uir/shortfall-scope'
+import { shortfallRpcClient } from '@/lib/uir/shortfall-reader'
 import { storeDetachmentIdsWithin, isHeadSelfPick, loadPickedSaSites } from '@/lib/uir/store-detachments'
 import { loadDeviationsLinkAccess } from '@/lib/uir/deviations-link-loader'
 import { uirScopeSubtitle, type UirSectionDef } from '@/lib/uir/sections'
@@ -363,9 +364,10 @@ export default async function UirQueueSection({
   // another client still counts here (R3-F1), and a covered detachment of another client is read too (R3-B1). The own read passes the own stores and
   // detachments whether or not covered sites are listed (#2278). Shortfall-only variables below: the lists, counts, AI filter and bulk select keep effStoreIds / effDetIds.
   const clientParams = uirClientRpcParams(scopeRes.scope)
+  // Both shortfall RPCs count a UIR filed at any site, also one the viewer's row security hides (see shortfallRpcClient).
+  const shortfallDb = shortfallRpcClient(supabase, access)
   const readShortfall = (storeIds: string[], detIds: string[], from: string, to: string) => fetchAllRows<NoUirShortfallRow>(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    () => (supabase as any).rpc('uir_shortfall_by_guard', {
+    () => shortfallDb.rpc('uir_shortfall_by_guard', {
       p_store_ids: storeIds,
       p_detachment_ids: detIds,
       p_from: from,
@@ -411,8 +413,7 @@ export default async function UirQueueSection({
   const noUirCalendar = sp.get('nuview') === 'calendar'
   const noUirDay = parseNoUirDay(sp.get('nuday') ?? undefined, shortWindow)
   const readShortfallByDay = async (storeIds: string[], detIds: string[], from: string, to: string, excludeGuardIds?: string[]) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data, error } = await (supabase as any).rpc('uir_shortfall_by_day', {
+    const { data, error } = await shortfallDb.rpc('uir_shortfall_by_day', {
       p_store_ids: storeIds,
       p_detachment_ids: detIds,
       p_from: from,

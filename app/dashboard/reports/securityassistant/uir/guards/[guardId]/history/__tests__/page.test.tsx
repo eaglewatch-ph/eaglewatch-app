@@ -29,6 +29,10 @@ const h = vi.hoisted(() => ({
   windowReads: 0,
   byDay: (_a: Record<string, unknown>): { data: unknown[] | null; error: unknown } => ({ data: [], error: null }),
   rpcs: [] as Array<Record<string, unknown>>,
+  // Which client each by-day RPC went through, and anything else the service-role client was asked for (#405).
+  rpcVia: [] as Array<'session' | 'service'>,
+  serviceOther: [] as string[],
+  hasAdmin: true,
   scopeCalls: [] as unknown[][],
   // guard_uirs: every query is recorded; `uir` answers it (kind: a head count, the lean read, or the table's list).
   uirCalls: [] as UirCall[],
@@ -38,6 +42,17 @@ const h = vi.hoisted(() => ({
 vi.mock('@/lib/uir/scope', async (orig) => ({
   ...(await orig<typeof import('@/lib/uir/scope')>()),
   resolveClientUirScopeChecked: async (...a: unknown[]) => { h.scopeCalls.push(a); return h.scope },
+}))
+vi.mock('@/lib/supabase/admin', () => ({
+  hasAdminClient: () => h.hasAdmin,
+  createAdminClient: () => ({
+    from: (t: string) => { h.serviceOther.push(t); throw new Error(`service-role read of ${t}`) },
+    rpc: (name: string, args: Record<string, unknown>) => {
+      if (name !== 'uir_shortfall_by_day') { h.serviceOther.push(name); throw new Error(`service-role rpc ${name}`) }
+      h.rpcs.push(args); h.rpcVia.push('service')
+      return Promise.resolve(h.byDay(args))
+    },
+  }),
 }))
 vi.mock('@/lib/coverage-windows', () => ({
   loadViewerCoverageWindows: async () => { h.windowReads++; return h.windowsOk ? { ok: true, windows: h.windows } : { ok: false } },
@@ -78,7 +93,7 @@ function stubClient() {
   return {
     from: (t: string) => builder(t),
     rpc: (name: string, args: Record<string, unknown>) => {
-      if (name === 'uir_shortfall_by_day') h.rpcs.push(args)
+      if (name === 'uir_shortfall_by_day') { h.rpcs.push(args); h.rpcVia.push('session') }
       return Promise.resolve(h.byDay(args))
     },
   }
@@ -100,6 +115,7 @@ beforeEach(() => {
   h.tables = { clients: [{ id: 'c1', name: 'McDonalds', uirs_required: true, uirs_required_since: null }], stores: [{ id: 'st-own' }, { id: 'st-all' }], detachments: [{ id: 'det-own' }, { id: 'det-all' }] }
   h.scope.scope.isCatchAll = false; h.scope.scope.excludedClientIds = []
   h.scope.ok = true; h.windows = []; h.windowsOk = true; h.dutyFails = false; h.windowReads = 0; h.rpcs.length = 0; h.scopeCalls.length = 0
+  h.rpcVia.length = 0; h.serviceOther.length = 0; h.hasAdmin = true
   h.byDay = () => ({ data: [], error: null })
 })
 afterEach(cleanup)
@@ -194,6 +210,28 @@ describe('guard UIR history page — missed-days calendar', () => {
       h.byDay = (a) => ({ data: ownCall(a) ? [] : [day('2026-11-03', 1, 0), day('2026-11-05', 0, 1)], error: null })
       render(await call(GOOD, { month: '2026-11' }))
       expect(screen.getByText('2 short days in November 2026: 1 with none, 1 with one')).toBeTruthy()
+    })
+  })
+  describe('#405: a UIR filed at another SA\'s site counts toward the guard\'s day', () => {
+    const sa = { isAdmin: false, roles: ['sa'], headClientIds: [], ownStoreIds: ['st-own'], ownDetachmentIds: ['det-own'], userId: 'u1', storeIds: ['st-own'], detachmentIds: ['det-own'] }
+    // On the SA's session, row security hid the other site's UIR from the count and the day read short.
+    it("an SA's by-day read runs on the service client with the SA's own scope arrays and this guard; the page's other reads stay on the session", async () => {
+      requireSaOrAdminPage.mockResolvedValue(sa)
+      render(await call(GOOD, { month: '2026-11' }))
+      expect(h.rpcVia).toEqual(['service'])
+      expect(h.rpcs[0]).toMatchObject({ p_store_ids: ['st-own'], p_detachment_ids: ['det-own'], p_guard_id: GOOD })
+      expect(h.serviceOther).toEqual([])
+      expect(h.uirCalls.length).toBeGreaterThan(0)
+      expect(screen.getByText(/✓ 2\+ UIRs at any site/)).toBeTruthy()
+    })
+    it('an admin reads on the session client, and so does an SA where no service key is set', async () => {
+      render(await call(GOOD, { month: '2026-11' }))
+      expect(h.rpcVia).toEqual(['session'])
+      cleanup()
+      h.rpcVia.length = 0; h.hasAdmin = false
+      requireSaOrAdminPage.mockResolvedValue(sa)
+      render(await call(GOOD, { month: '2026-11' }))
+      expect(h.rpcVia).toEqual(['session'])
     })
   })
   describe("R3: the RPC admits rows by the viewer's whole scope and the section's client is a separate arg", () => {

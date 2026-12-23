@@ -4,16 +4,18 @@
 // WHY THIS EXISTS. pgTAP runs in one transaction, so it cannot show a commit landing between the refusal check and the erase. Two psql sessions can: A confirms the guard's DTR cell and holds the
 // transaction ~4 s; B (the guard's session, with the replace-day confirmation header) files the second Start meanwhile. guard_soundoffs_replace_day must WAIT for A and then read the confirmation.
 // A check made without locks sees the cell unconfirmed, erases the day, and the rebuild deletes the confirmed cell.
-//   1 race     A confirms while B is in flight -> day_already_ended, the cell still confirmed, End and Start still live
-//   2 control  no confirmation, same call -> the Start is accepted (proves the arm can pass)
+//   1 race     A confirms while B is in flight -> B waits for A, then day_already_ended, the cell still confirmed, End and Start still live
+//   2 control  no confirmation, same call -> the Start is accepted and the earlier Start and End are soft-deleted (proves the arm can pass)
 //
-// Not a vitest file and nothing runs it in CI. Needs a PRIVATE local stack (the dedicated eaglewatch-pipeline one).
+// Not a vitest file and nothing runs it in CI. Needs a PRIVATE local stack (the dedicated eaglewatch-pipeline one) that carries the isolated-stack marker of lib/race-guard.mjs; `supabase db reset` removes it, so mark it again with:
+//   SUPABASE_DB_URL=<that stack's URL> node scripts/race/option-lists-rename-race.mjs --mark-isolated=<project_id>
+// All fixture rows share one Manila day, so the script refuses to run in the last two minutes before Manila midnight.
 // USAGE: SECOND_START_RACE_DB_URL=postgresql://postgres:postgres@127.0.0.1:<dbport>/postgres node scripts/race/second-start-confirm-race.mjs
 //   PSQL_BIN  psql binary (default /opt/homebrew/opt/libpq/bin/psql)
 // Synthetic data only: every id carries a RANDOM per-run 8-hex prefix and the cleanup deletes only the ids this run built. Exit 0 only when both fixtures print PASS.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { checkDbUrl } from './lib/race-guard.mjs'
+import { checkDbUrl, evaluateMarker, MARKER_EXISTS_SQL, MARKER_READ_SQL } from './lib/race-guard.mjs'
 
 const DB_URL = process.env.SECOND_START_RACE_DB_URL
 const PSQL = process.env.PSQL_BIN ?? '/opt/homebrew/opt/libpq/bin/psql'
@@ -36,23 +38,48 @@ function psql(sql) {
   if (r.status !== 0) throw new Error(`psql failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`)
   return r.stdout.trim()
 }
-function session(sql) {
+function session(sql, onOut = () => {}) {
   const child = spawn(PSQL, ARGS, { env: ENV })
   let err = ''
+  child.stdout.on('data', onOut)
   child.stderr.on('data', (d) => { err += d })
   const done = new Promise((res) => child.on('close', (status) => res({ status, err })))
   child.stdin.end(sql)
   return done
 }
-const sleep = (ms) => new Promise((res) => setTimeout(res, ms))
 
-// one guard with a DS Start and an End filed 5 minutes ago by the guard's own login; returns the confirmation token the app would send
+// session A: confirm the guard's cell, report it (the row locks are held from here), hold the transaction, commit. Resolves once A has reported; `done` resolves at exit.
+async function holdConfirmation(n, seconds) {
+  let out = ''
+  let reported
+  const locked = new Promise((res) => { reported = res })
+  const done = session(`begin;
+    update public.dtr_entries set confirmed_at = now(), confirmed_by = '${USER(n)}' where guard_id = '${GUARD(n)}';
+    select 'locked';
+    select pg_sleep(${seconds});
+    commit;`, (d) => { out += d; if (out.includes('locked')) reported() })
+  await Promise.race([locked, done.then(({ status, err }) => { if (!out.includes('locked')) throw new Error(`the confirmation session ended before locking (exit ${status}): ${err.trim().slice(0, 500)}`) })])
+  return { done }
+}
+
+// The PRIMARY gate, before any write: the database must carry the isolated-stack marker of a stack that is not the shared one.
+const marked = psql(MARKER_EXISTS_SQL)
+const marker = evaluateMarker({ exists: marked, projectIds: marked === 't' ? psql(MARKER_READ_SQL).split('\n').filter(Boolean) : [] })
+if (!marker.ok) die(`REFUSING to run: ${marker.reason}`)
+// the second Start is filed at now(), so a run that could cross Manila midnight cannot keep the fixture on one work date
+if (Number(psql(`select extract(epoch from (now() at time zone 'Asia/Manila')::time)::int;`)) > 86400 - 120) die('REFUSING to run: less than two minutes before Manila midnight; run it again after midnight')
+
+// the earlier Start (up to 8 h ago) and End (up to 5 min ago), both on today's Manila date whatever the hour
+const FIRST_START = `greatest(date_trunc('day', now() at time zone 'Asia/Manila') at time zone 'Asia/Manila', now() - interval '8 hours')`
+const FIRST_END = `greatest(now() - interval '5 minutes', ${FIRST_START} + (now() - ${FIRST_START}) / 2)`
+
+// one guard with a DS Start and an End filed today by the guard's own login; returns the confirmation token the app would send
 function seed(n) {
   psql(`insert into auth.users (id, email, aud, role) values ('${USER(n)}', 'race-${RUN}-${n}@race.invalid', 'authenticated', 'authenticated');
     update public.profiles set roles = array['guard'], status = 'active' where id = '${USER(n)}';
     insert into public.employees (id, employee_type, full_name, guard_code) values ('${GUARD(n)}', 'guard', 'Race Guard ${n}', 'RACE-${RUN}-${n}');
-    insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, shift, type, submitted_at) values ('${GUARD(n)}', '${USER(n)}', '${DET}', 'DS', 'start', now() - interval '8 hours');
-    insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered) values ('${GUARD(n)}', '${USER(n)}', '${DET}', 'DS', 'end', now() - interval '5 minutes', 8);
+    insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, shift, type, submitted_at) values ('${GUARD(n)}', '${USER(n)}', '${DET}', 'DS', 'start', ${FIRST_START});
+    insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered) values ('${GUARD(n)}', '${USER(n)}', '${DET}', 'DS', 'end', ${FIRST_END}, 8);
     update public.employees set user_id = '${USER(n)}' where id = '${GUARD(n)}';
     -- linked AFTER the rows exist, so they were derived as filed on behalf; they are the guard's own filing, so say so
     update public.guard_soundoffs set filed_on_behalf = false where guard_id = '${GUARD(n)}';`)
@@ -65,8 +92,11 @@ const secondStart = (n, token) => session(`begin;
   set local role authenticated;
   insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, shift, type, submitted_at) values ('${GUARD(n)}', '${USER(n)}', '${DET}', 'DS', 'start', now());
   commit;`)
+// confirmed cells | live sound-off types | soft-deleted sound-off types
 const state = (n) => psql(`select (select count(*) from public.dtr_entries where guard_id = '${GUARD(n)}' and confirmed_at is not null) || '|'
-  || (select count(*) from public.guard_soundoffs where guard_id = '${GUARD(n)}' and deleted_at is null);`)
+  || (select coalesce(string_agg(type, ',' order by submitted_at) filter (where deleted_at is null), '') || '|'
+          || coalesce(string_agg(type, ',' order by submitted_at) filter (where deleted_at is not null), '')
+        from public.guard_soundoffs where guard_id = '${GUARD(n)}');`)
 
 let failed = 0
 const report = (name, ok, detail) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`); if (!ok) failed += 1 }
@@ -74,19 +104,20 @@ try {
   psql(`insert into public.detachments (id, name, area, city, start_date) values ('${DET}', 'Race Detachment ${RUN}', 'NCR', 'Race City', '2025-01-01');`)
 
   const token = seed(1)
-  const confirm = session(`begin;
-    update public.dtr_entries set confirmed_at = now(), confirmed_by = '${USER(1)}' where guard_id = '${GUARD(1)}';
-    select pg_sleep(4);
-    commit;`)
-  await sleep(1500)
-  const [a, b] = await Promise.all([confirm, secondStart(1, token)])
+  const confirm = await holdConfirmation(1, 4)
+  const startedAt = Date.now()
+  const b = await secondStart(1, token)
+  const waitedMs = Date.now() - startedAt
+  const a = await confirm.done
   if (a.status !== 0) throw new Error(`the confirmation session failed: ${a.err.trim().slice(0, 500)}`)
   const after = state(1)
-  report('race', b.status !== 0 && b.err.includes('day_already_ended') && after === '1|2',
-    `second Start ${b.status === 0 ? 'accepted' : `refused (${b.err.trim().split('\n')[0].replace(/^.*ERROR:\s*/, '')})`}; confirmed cells|live rows = ${after} (want 1|2)`)
+  report('race', b.status !== 0 && b.err.includes('day_already_ended') && after === '1|start,end|' && waitedMs >= 2000,
+    `second Start ${b.status === 0 ? 'accepted' : `refused (${b.err.trim().split('\n')[0].replace(/^.*ERROR:\s*/, '')})`} after waiting ${waitedMs} ms; confirmed|live|deleted = ${after} (want 1|start,end|)`)
 
   const c = await secondStart(2, seed(2))
-  report('control', c.status === 0, c.status === 0 ? 'second Start accepted' : c.err.trim().split('\n')[0])
+  const replaced = state(2)
+  report('control', c.status === 0 && replaced === '0|start|start,end',
+    `second Start ${c.status === 0 ? 'accepted' : `refused (${c.err.trim().split('\n')[0]})`}; confirmed|live|deleted = ${replaced} (want 0|start|start,end)`)
 } finally {
   const guards = `'${GUARD(1)}', '${GUARD(2)}'`
   psql(`delete from public.dtr_entries where guard_id in (${guards});

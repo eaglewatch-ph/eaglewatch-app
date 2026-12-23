@@ -1,5 +1,9 @@
 // The Guard UIR History page and its CSV export read ONE guard's UIRs through the same scope and the same filters; this is
 // the single place both build them, so the file can never hold a row the page would not show.
+import type { SaAccess } from '@/lib/auth'
+import { loadViewerCoverageWindows } from '@/lib/coverage-windows'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { coveredDetachmentIdsForClient, scopeOrWithCovered } from '@/lib/uir/coverage-scope'
 import { buildSaScopeOr } from '@/lib/uir/queue-filters'
 import { lateFilingMarker } from '@/lib/uir/late-filing'
 import { phtDateOf, phtDayBoundsUtc, monthBoundsPHT } from '@/lib/datetime/pht'
@@ -18,12 +22,42 @@ export type HistoryFilters = {
   det: string | null
 }
 
-/** The viewer fields the scope needs (an `SaAccess`). Admins read every UIR; everyone else only their scope. */
+/** The viewer fields the scope needs (an `SaAccess`, see resolveHistoryViewer). Admins read every UIR; everyone else only their
+ *  scope and the sites they cover. */
 export type HistoryViewer = {
   isAdmin: boolean
   headClientIds: string[]
   ownStoreIds: string[]
   ownDetachmentIds: string[]
+  /** Detachments the viewer covers (temporarily) where this guard has UIRs. */
+  coveredDetachmentIds?: readonly string[]
+}
+
+/**
+ * The viewer for one guard's history: the access plus the covered detachments worth asking about. RLS ("guard_uirs: read scoped")
+ * decides each row, the window's dates included, so no date filter here. The `.or` list is narrowed to sites where this guard has
+ * UIRs, so it grows with the guard's sites, not with the viewer's coverage history (h12). Read only: coverers never edit. Never
+ * rejects: a failed read leaves the own scope and says so (`coverageFailed`).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function resolveHistoryViewer(supabase: any, access: SaAccess, guardId: string): Promise<{ viewer: HistoryViewer; coverageFailed: boolean }> {
+  if (access.isAdmin) return { viewer: access, coverageFailed: false }
+  const cov = await loadViewerCoverageWindows(supabase, access.userId) // logs its own failure
+  if (!cov.ok) return { viewer: access, coverageFailed: true }
+  const covered = coveredDetachmentIdsForClient(cov.windows, {
+    clientDetachmentIds: cov.windows.map((w) => w.detachmentId), ownDetachmentIds: access.detachmentIds,
+  })
+  if (covered.length === 0) return { viewer: access, coverageFailed: false }
+  try {
+    const rows = await fetchAllRows<{ id: string; detachment_id: string | null }>(
+      () => supabase.from('guard_uirs').select('id, detachment_id').eq('guard_id', guardId).is('deleted_at', null),
+    )
+    const guardSites = new Set(rows.map((r) => r.detachment_id))
+    return { viewer: { ...access, coveredDetachmentIds: covered.filter((id) => guardSites.has(id)) }, coverageFailed: false }
+  } catch (error) {
+    console.error('[uir-history] covered sites read failed', { guardId, error })
+    return { viewer: access, coverageFailed: true }
+  }
 }
 
 /** Columns the table and the CSV show. `stores!store_id` / `detachments!detachment_id` name the one FK each (h26). */
@@ -76,12 +110,13 @@ export function parseHistoryPage(raw: string | undefined): number {
   return Number.isFinite(n) && n >= 1 ? n : 1
 }
 
-/** The viewer's scope on one guard's UIRs: an admin reads all, anyone else only the stores / detachments / clients they hold. */
+/** The viewer's scope on one guard's UIRs: an admin reads all, anyone else the stores / detachments / clients they hold plus the
+ *  detachments they cover. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function scopeHistoryQuery(q: any, viewer: HistoryViewer) {
   // Match by EITHER store or detachment (a UIR filed against a detachment has store_id NULL); ordinary assignments by id
   // and a head SA's whole client on client_id (buildSaScopeOr); an empty scope falls to the zero-uuid sentinel.
-  return viewer.isAdmin ? q : q.or(buildSaScopeOr(viewer))
+  return viewer.isAdmin ? q : q.or(scopeOrWithCovered(buildSaScopeOr(viewer), viewer.coveredDetachmentIds ?? []))
 }
 
 /** One status bucket as a database filter. `late` is not one: it is a Manila-day difference between two columns. */

@@ -1,4 +1,4 @@
-// CSV export of one guard's UIR history: the table's rows (every page) under the same section gate, the same viewer scope and
+// CSV export of one guard's UIR history: the table's rows (every page) under the same section gate, the same viewer scope (covered sites included) and
 // the same status / month / detachment filters as the page (history-query.ts builds both). A route handler, not a server action.
 import { requireSaOrAdmin } from '@/lib/auth'
 import { requireSectionView } from '@/lib/admin-rbac/require'
@@ -10,7 +10,8 @@ import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { lateFilingMarker } from '@/lib/uir/late-filing'
 import { UUID_RE } from '@/lib/uuid'
 import {
-  HISTORY_ROW_SELECT, filterHistoryQuery, historyBaseQuery, isFiledLateRow, parseHistoryFilters, statusHistoryQuery, type HistoryRow,
+  HISTORY_ROW_SELECT, filterHistoryQuery, historyBaseQuery, isFiledLateRow, parseHistoryFilters, resolveHistoryViewer, statusHistoryQuery,
+  type HistoryRow,
 } from '../history-query'
 
 export const dynamic = 'force-dynamic'
@@ -44,11 +45,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ guar
   const sp = new URL(request.url).searchParams
   const filters = parseHistoryFilters((k) => sp.get(k) ?? undefined)
   const supabase = await createClient()
+  const failed = () => new Response("Couldn't build the export. Try again.", { status: 500 })
+  // A file silently missing the covered sites' UIRs is worse than a retry.
+  const { viewer, coverageFailed } = await resolveHistoryViewer(supabase, access, guardId)
+  if (coverageFailed) return failed()
   let rows: HistoryRow[]
   try {
     // Pages past the API's 1,000-row answer; the order is the page's own (newest first, `id` descending as the unique tiebreak).
     rows = await fetchAllRows<HistoryRow>(
-      () => statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, access, guardId, HISTORY_ROW_SELECT), filters), filters.status)
+      () => statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, viewer, guardId, HISTORY_ROW_SELECT), filters), filters.status)
         .order('incident_date', { ascending: false })
         .order('id', { ascending: false }),
       1000,
@@ -56,7 +61,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ guar
     )
   } catch (error) {
     console.error('[uir-history] export read failed', { guardId, error })
-    return new Response("Couldn't build the export. Try again.", { status: 500 })
+    return failed()
   }
   // "Filed late" is a Manila-day difference between two columns, so it is applied here rather than in the query.
   if (filters.status === 'late') rows = rows.filter(isFiledLateRow)

@@ -34,7 +34,7 @@ import { GuardCoachingSection } from './GuardCoachingSection'
 import { UUID_RE } from '@/lib/uuid'
 import {
   HISTORY_LEAN_SELECT, HISTORY_PAGE_SIZE, HISTORY_ROW_SELECT, compareHistoryNewest, filterHistoryQuery, historyBaseQuery, historyHref,
-  isFiledLateRow, leanMatches, parseHistoryFilters, parseHistoryPage, statusHistoryQuery,
+  isFiledLateRow, leanMatches, parseHistoryFilters, parseHistoryPage, resolveHistoryViewer, statusHistoryQuery,
   type HistoryLeanRow, type HistoryRow, type HistoryStatus,
 } from './history-query'
 import FiledLateChip from '@/components/uir/FiledLateChip'
@@ -49,6 +49,7 @@ const monthName = (month: string) => `${MONTH_NAMES[Number(month.slice(5, 7)) - 
 const LIST_FAILED_TEXT = "Couldn't load this guard's UIRs. Try again."
 const GUARD_FAILED_TEXT = "Couldn't load this guard. Try again."
 const CALENDAR_FAILED_TEXT = "Couldn't load this month's calendar. Try again."
+const COVERAGE_FAILED_TEXT = "Couldn't check the sites you cover, so their UIRs may be missing here. Reload to try again."
 const CALENDAR_LEGEND = '✓ 2+ UIRs · 1 = one UIR · 0 = none · blank = no duty or not counted yet'
 
 type CalendarState =
@@ -108,12 +109,15 @@ export default async function GuardUirHistoryPage({
   // The guard's name opens the HR profile only for a viewer who can open it: that page is admin + the human-resources section.
   const canOpenProfile = access.isAdmin && canViewSection(await getAdminAccess(), 'human-resources')
 
-  // Fetch guard info
-  const { data: guardData, error: guardError } = await supabase
-    .from('employees')
-    .select('id, full_name, guard_code')
-    .eq('id', guardId)
-    .maybeSingle<{ id: string; full_name: string | null; guard_code: string | null }>()
+  // Fetch guard info, and (alongside, for latency) the sites the viewer covers for the table's scope.
+  const [{ data: guardData, error: guardError }, { viewer, coverageFailed }] = await Promise.all([
+    supabase
+      .from('employees')
+      .select('id, full_name, guard_code')
+      .eq('id', guardId)
+      .maybeSingle<{ id: string; full_name: string | null; guard_code: string | null }>(),
+    resolveHistoryViewer(supabase, access, guardId),
+  ])
   if (guardError) {
     console.error('[uir-history] guard read failed', { guardId, code: guardError.code })
     return (
@@ -145,11 +149,11 @@ export default async function GuardUirHistoryPage({
   // head-only count per status bucket. "Filed late" is a Manila-day difference between two columns, which a filter cannot say, so it
   // (and the two pickers) come from one lean read of every in-scope UIR.
   const headCount = (status: HistoryStatus) =>
-    statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, access, guardId, 'id', { count: 'exact', head: true }), filters), status)
+    statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, viewer, guardId, 'id', { count: 'exact', head: true }), filters), status)
   const [totalRes, approvedRes, pendingRes, revisionRes, lean, calendar] = await Promise.all([
     headCount('all'), headCount('approved'), headCount('pending'), headCount('revision'),
     fetchAllRows<HistoryLeanRow>(
-      () => historyBaseQuery(supabase, access, guardId, HISTORY_LEAN_SELECT).order('incident_date', { ascending: false }),
+      () => historyBaseQuery(supabase, viewer, guardId, HISTORY_LEAN_SELECT).order('incident_date', { ascending: false }),
     ).catch((error: unknown) => {
       console.error('[uir-history] lean read failed', { guardId, error })
       return null
@@ -180,12 +184,12 @@ export default async function GuardUirHistoryPage({
     let listRes: { data: unknown; error: { code?: string } | null }
     if (filters.status === 'late') {
       const ids = (lateRows ?? []).slice(offset, offset + HISTORY_PAGE_SIZE).map((r) => r.id)
-      listRes = await historyBaseQuery(supabase, access, guardId, HISTORY_ROW_SELECT).in('id', ids)
+      listRes = await historyBaseQuery(supabase, viewer, guardId, HISTORY_ROW_SELECT).in('id', ids)
       const byId = new Map(((listRes.data ?? []) as HistoryRow[]).map((r) => [r.id, r]))
       listRes = { ...listRes, data: ids.flatMap((id) => (byId.has(id) ? [byId.get(id)] : [])) }
     } else {
       // Newest incident first; `id` is the unique tiebreak (two UIRs on one instant must not swap between pages).
-      listRes = await statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, access, guardId, HISTORY_ROW_SELECT), filters), filters.status)
+      listRes = await statusHistoryQuery(filterHistoryQuery(historyBaseQuery(supabase, viewer, guardId, HISTORY_ROW_SELECT), filters), filters.status)
         .order('incident_date', { ascending: false })
         .order('id', { ascending: false })
         .range(offset, offset + HISTORY_PAGE_SIZE - 1)
@@ -334,6 +338,8 @@ export default async function GuardUirHistoryPage({
             <ExportCsvButton exportPath={exportPath} />
           </Suspense>
         </div>
+
+        {coverageFailed && <p role="status" className="text-sm text-warning-fg">{COVERAGE_FAILED_TEXT}</p>}
 
         {listFailed ? (
           <p role="alert" className="rounded-xl border bg-card p-4 text-sm text-danger-fg">{LIST_FAILED_TEXT}</p>

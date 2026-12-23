@@ -164,7 +164,7 @@ export function toSweepRecords(
       reminder_days: r.document_types?.reminder_days ?? [60, 30, 7],
       meta: { label: r.document_types?.label, name: r.employees?.full_name,
               userId: r.employees?.user_id, linkedUserIds: r.employees?.linked_user_ids ?? [],
-              hrOnly: hrOnlyTypeIds.has(r.document_type_id) },
+              ...(hrOnlyTypeIds.has(r.document_type_id) ? { hrOnly: true } : {}) },
     }))
 }
 

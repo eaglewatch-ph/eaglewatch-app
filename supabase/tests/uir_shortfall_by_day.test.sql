@@ -19,12 +19,15 @@
 --     A failure here puts a missed shift in the wrong client's calendar/list, drops it for the SA who supervises the host, or turns a covered
 --     shift into an owned one.
 --   * an SA session does not count a guard outside its scope; anon has no EXECUTE.
+--   * TWO SITES, ONE DAY (issue 405): the 2-UIR target is per guard and duty day at ANY site. On an SA session row security hides the UIR filed at
+--     another SA's site and the day reads short, which is why the app calls both readers with the service role for a non-admin; there the scope
+--     arrays alone limit the duty rows (a guard on duty only at the other site stays out, empty arrays return nothing).
 -- Synthetic data only; everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(19);
 
--- The readers as text: "<date>:<duty>/<zero>/<one>" per day and "<guard n>" per guard (only this file's guards, g1..g8 = ...01 .. ...08).
+-- The readers as text: "<date>:<duty>/<zero>/<one>" per day and "<guard n>" per guard (only this file's guards, g1..g10 = ...01 .. ...10).
 create function pg_temp.byday(p_s uuid[], p_d uuid[], p_from date, p_to date, p_client uuid, p_excl uuid[]) returns text language sql stable as $$
   select coalesce(string_agg(r.report_date || ':' || r.duty_guards || '/' || r.zero_guards || '/' || r.one_guards, ',' order by r.report_date), '')
     from public.uir_shortfall_by_day(p_s, p_d, p_from, p_to, null, null, null, p_client, p_excl) r $$;
@@ -66,6 +69,8 @@ insert into public.stores (id, name, area, detachment_id, client_id) values
 -- g1..g5 = ...01 .. ...05; the SA's employee row carries user_id = the SA's login and supervises detachment 1 only
 insert into public.employees (id, employee_type)
 select ('c5c50000-0000-4000-8000-0000000000' || lpad(to_hex(n), 2, '0'))::uuid, 'guard' from generate_series(1, 8) n;
+-- g9 and g10, written as decimals: pg_temp.byguard reads the last two characters as a number
+insert into public.employees (id, employee_type) values ('c5c50000-0000-4000-8000-000000000009', 'guard'), ('c5c50000-0000-4000-8000-000000000010', 'guard');
 insert into public.employees (id, employee_type, user_id) values
   ('c5c50000-0000-4000-8000-0000000000f1', 'sa', 'c5c50000-0000-4000-8000-0000000000a2'),
   ('c5c50000-0000-4000-8000-0000000000f2', 'sa', 'c5c50000-0000-4000-8000-0000000000a3'),
@@ -98,11 +103,16 @@ insert into public.guard_soundoffs (guard_id, submitted_by, store_id, detachment
   -- g7 (reliever: home store e5 of c01, host det d4 of c03): 06-05 no UIR
   ('c5c50000-0000-4000-8000-000000000007', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e5', 'c5c50000-0000-4000-8000-0000000000d4', 'DS', 'start', '2026-06-05 09:00+08'),
   -- g8 (store e1 with NO own client, inheriting c01 from its det d1; host det d4 of c03): 06-06 no UIR
-  ('c5c50000-0000-4000-8000-000000000008', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d4', 'DS', 'start', '2026-06-06 09:00+08');
+  ('c5c50000-0000-4000-8000-000000000008', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d4', 'DS', 'start', '2026-06-06 09:00+08'),
+  -- g9 (det 1, the SA's site): 06-10, one UIR there and one at det 2; g10 (det 2 only): 06-10 no UIR
+  ('c5c50000-0000-4000-8000-000000000009', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', 'DS', 'start', '2026-06-10 09:00+08'),
+  ('c5c50000-0000-4000-8000-000000000010', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e2', 'c5c50000-0000-4000-8000-0000000000d2', 'DS', 'start', '2026-06-10 09:00+08');
 insert into public.guard_uirs (guard_id, submitted_by, store_id, detachment_id, incident_date) values
   ('c5c50000-0000-4000-8000-000000000001', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', '2026-06-02 10:00+08'),
   ('c5c50000-0000-4000-8000-000000000001', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', '2026-06-03 10:00+08'),
-  ('c5c50000-0000-4000-8000-000000000001', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', '2026-06-03 11:00+08');
+  ('c5c50000-0000-4000-8000-000000000001', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', '2026-06-03 11:00+08'),
+  ('c5c50000-0000-4000-8000-000000000009', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', '2026-06-10 10:00+08'),
+  ('c5c50000-0000-4000-8000-000000000009', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e2', 'c5c50000-0000-4000-8000-0000000000d2', '2026-06-10 11:00+08');
 set local session_replication_role = origin;
 
 -- ---- as the admin (every duty row readable), scope = every fixture store and detachment ------------------------------------------------------
@@ -224,6 +234,26 @@ select results_eq(
            pg_temp.byguard(array['c5c50000-0000-4000-8000-0000000000e5', 'c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d2']::uuid[], '2026-06-05', '2026-06-06', 'c5c50000-0000-4000-8000-000000000c01', null)$$,
   $$values ('', '')$$,
   'R3-B2 deny (SA session): a row with a detachment the SA does not own (covered d4) is not admitted through the SA''s store list');
+reset role;
+
+-- ---- two sites, one duty day (issue 405) -----------------------------------------------------------------------------------------------------
+select set_config('request.jwt.claims', '{"role":"authenticated","sub":"c5c50000-0000-4000-8000-0000000000a2"}', true);
+set local role authenticated;
+select results_eq(
+  $$select pg_temp.byday(array['c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1']::uuid[], '2026-06-10', '2026-06-10', null, null), pg_temp.byguard(array['c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1']::uuid[], '2026-06-10', '2026-06-10', null, null)$$,
+  $$values ('2026-06-10:1/0/1', '9')$$,
+  'SA session: the UIR g9 filed at another SA''s site is hidden, so the day reads one short (why the app reads with the service role)');
+reset role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+set local role service_role;
+select results_eq(
+  $$select pg_temp.byday(array['c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1']::uuid[], '2026-06-10', '2026-06-10', null, null), pg_temp.byguard(array['c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1']::uuid[], '2026-06-10', '2026-06-10', null, null), pg_temp.byguard(array['c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000e2']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1', 'c5c50000-0000-4000-8000-0000000000d2']::uuid[], '2026-06-10', '2026-06-10', null, null)$$,
+  $$values ('2026-06-10:1/0/0', '', '10')$$,
+  'service_role with the SA''s arrays: g9 is complete (both sites count); g10, on duty only at the other site, is not returned although he is short');
+select results_eq(
+  $$select pg_temp.byday('{}'::uuid[], '{}'::uuid[], '2026-06-10', '2026-06-10', null, null), pg_temp.byguard('{}'::uuid[], '{}'::uuid[], '2026-06-10', '2026-06-10', null, null)$$,
+  $$values ('', '')$$,
+  'service_role with empty scope arrays returns nothing');
 reset role;
 
 -- ---- catalog ---------------------------------------------------------------------------------------------------------------------------------

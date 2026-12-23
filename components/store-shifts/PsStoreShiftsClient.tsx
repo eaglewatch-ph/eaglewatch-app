@@ -803,7 +803,8 @@ export default function PsStoreShiftsClient({
             // Sideways bars, one row per brand: upright, the chart skipped names that did not fit side by side.
             layout="vertical"
             categoryWidth={150}
-            height={Math.max(160, authMatrix.rows.length * 28)}
+            // 28px a row, plus 120 for the number axis and a legend that wraps to 3 lines on a phone: with less, names are skipped again.
+            height={120 + Math.max(3, authMatrix.rows.length) * 28}
           />
         </div>
         <p className="mt-2 text-xs text-gray-400">

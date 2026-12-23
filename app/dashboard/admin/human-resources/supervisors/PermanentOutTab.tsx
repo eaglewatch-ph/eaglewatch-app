@@ -47,30 +47,30 @@ export default async function PermanentOutTab({ page, q, status, sort }: {
       <div className="bg-card rounded-xl border shadow-sm overflow-hidden">
         <div className="overflow-auto overscroll-contain max-h-[calc(100dvh-220px)]">
           <table className="w-full text-sm">
-            <thead className="text-[11px] uppercase tracking-wide text-slate-500">
+            <thead className="text-xs uppercase tracking-wide text-muted-foreground">
               <tr>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold">Person</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Status</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Last Detachment</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Position</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Allowance received</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Date out</th>
+                <th className="sticky top-0 z-30 bg-muted border-b text-left px-3 py-2 font-semibold">Person</th>
+                <th className="sticky top-0 z-30 bg-muted border-b text-left px-3 py-2 font-semibold whitespace-nowrap">Status</th>
+                <th className="sticky top-0 z-30 bg-muted border-b text-left px-3 py-2 font-semibold whitespace-nowrap">Last Detachment</th>
+                <th className="sticky top-0 z-30 bg-muted border-b text-left px-3 py-2 font-semibold whitespace-nowrap">Position</th>
+                <th className="sticky top-0 z-30 bg-muted border-b text-left px-3 py-2 font-semibold whitespace-nowrap">Last allowance rate</th>
+                <th className="sticky top-0 z-30 bg-muted border-b text-left px-3 py-2 font-semibold whitespace-nowrap">Date out</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((e) => {
                 const hasAllow = e.clientRate || e.agencyRate
                 return (
-                  <tr key={e.id} className="border-t border-slate-100 hover:bg-slate-50/60 transition-colors">
-                    <td className="px-3 py-1.5 text-slate-900">
+                  <tr key={e.id} className="border-t hover:bg-muted/60 transition-colors">
+                    <td className="px-3 py-1.5 text-foreground">
                       <Link
                         href={`/dashboard/admin/human-resources/employees/${e.id}`}
-                        className={cn(TAP_MD, 'inline-flex items-center font-medium text-slate-900 hover:text-blue-700 hover:underline transition-colors')}
+                        className={cn(TAP_MD, 'inline-flex items-center font-medium text-foreground hover:text-blue-700 hover:underline transition-colors')}
                       >
                         {e.fullName ?? '—'}
                       </Link>
                       {e.guardCode && (
-                        <span className="ml-2 font-mono text-[11px] text-slate-400 tabular-nums" translate="no">{e.guardCode}</span>
+                        <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums" translate="no">{e.guardCode}</span>
                       )}
                     </td>
                     <td className="px-3 py-1.5 whitespace-nowrap">
@@ -83,7 +83,7 @@ export default async function PermanentOutTab({ page, q, status, sort }: {
                             {e.lastDetachmentName}
                           </Link>
                         ) : e.lastDetachmentName
-                      ) : <span className="text-slate-300">—</span>}
+                      ) : <span className="text-muted-foreground">—</span>}
                       {e.otherPosts.length > 0 && (
                         <details className="text-xs text-muted-foreground">
                           <summary className={cn(TAP_MD, 'cursor-pointer content-center')}>+{e.otherPosts.length} more</summary>
@@ -97,18 +97,18 @@ export default async function PermanentOutTab({ page, q, status, sort }: {
                         </details>
                       )}
                     </td>
-                    <td className="px-3 py-1.5 whitespace-nowrap text-slate-700">
-                      {e.position ?? <span className="text-slate-300">—</span>}
+                    <td className="px-3 py-1.5 whitespace-nowrap text-foreground">
+                      {e.position ?? <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="px-3 py-1.5 whitespace-nowrap text-slate-700 tabular-nums">
+                    <td className="px-3 py-1.5 whitespace-nowrap text-foreground tabular-nums">
                       {hasAllow ? (
                         <span className="inline-flex flex-col leading-tight">
-                          {e.clientRate && <span>{formatAllowance(e.clientRate)} <span className="text-[11px] text-slate-400">client</span></span>}
-                          {e.agencyRate && <span>{formatAllowance(e.agencyRate)} <span className="text-[11px] text-slate-400">agency</span></span>}
+                          {e.clientRate && <span>{formatAllowance(e.clientRate)} <span className="text-xs text-muted-foreground">client</span></span>}
+                          {e.agencyRate && <span>{formatAllowance(e.agencyRate)} <span className="text-xs text-muted-foreground">agency</span></span>}
                         </span>
-                      ) : <span className="text-slate-300">—</span>}
+                      ) : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="px-3 py-1.5 whitespace-nowrap text-slate-600 tabular-nums">
+                    <td className="px-3 py-1.5 whitespace-nowrap text-muted-foreground tabular-nums">
                       {e.dateOut ? <PhtDate ymd={e.dateOut} /> : '—'}
                       {e.dateOutSource === 'employment_history' && (
                         <span className="block text-xs text-muted-foreground">from employment history</span>
@@ -119,7 +119,7 @@ export default async function PermanentOutTab({ page, q, status, sort }: {
               })}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-slate-400 text-sm">
+                  <td colSpan={6} className="px-4 py-12 text-center text-muted-foreground text-sm">
                     {all.length === 0 ? 'No permanent-out supervisors on record.' : 'No permanent-out supervisors match these filters.'}
                   </td>
                 </tr>
@@ -128,7 +128,7 @@ export default async function PermanentOutTab({ page, q, status, sort }: {
           </table>
         </div>
         {pages > 1 && (
-          <div className="flex justify-center gap-2 py-3 text-sm border-t border-slate-100">
+          <div className="flex justify-center gap-2 py-3 text-sm border-t">
             {Array.from({ length: pages }, (_, i) => i + 1).map((p) => {
               const pp = new URLSearchParams()
               pp.set('view', 'permanent_out')
@@ -138,12 +138,12 @@ export default async function PermanentOutTab({ page, q, status, sort }: {
               if (query.sort === 'name') pp.set('sort', 'name')
               return (
                 <Link key={p} href={`?${pp.toString()}`}
-                  className={cn(TAP_MD, 'inline-flex items-center', p === safePage ? 'font-semibold text-blue-700' : 'text-gray-500')}>{p}</Link>
+                  className={cn(TAP_MD, 'inline-flex items-center', p === safePage ? 'font-semibold text-blue-700' : 'text-muted-foreground')}>{p}</Link>
               )
             })}
           </div>
         )}
       </div>
-      </div>
+    </div>
   )
 }

@@ -27,7 +27,7 @@
   "app/dashboard/admin/deployment/arrival-soundoffs/escalate-actions.ts": 6,
   "app/dashboard/admin/deployment/awol-notices/actions.ts": 6,
   "app/dashboard/admin/deployment/awol-notices/backfill/actions.ts": 1,
-  "app/dashboard/admin/deployment/awol-notices/batch/actions.ts": 10,
+  "app/dashboard/admin/deployment/awol-notices/batch/actions.ts": 7,
   "app/dashboard/admin/deployment/awol-notices/settings/actions.ts": 1,
   "app/dashboard/admin/deployment/demand/actions.ts": 2,
   "app/dashboard/admin/deployment/expiring-files/import/actions.ts": 1,

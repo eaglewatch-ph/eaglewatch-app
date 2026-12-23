@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import { buildSaScopeOr } from '@/lib/uir/queue-filters'
 import { scopeOrWithCovered } from '@/lib/uir/coverage-scope'
+import { DUTY_DAY_RULE_TEXT } from '@/lib/uir/duty-day-note'
 
 const createClient = vi.hoisted(() => vi.fn())
 const requireSaOrAdminPage = vi.hoisted(() => vi.fn())
@@ -21,6 +22,7 @@ type UirCall = { kind: 'head' | 'lean' | 'list' | 'sites'; select: string; ops: 
 const h = vi.hoisted(() => ({
   nowMs: 0,
   tables: {} as Record<string, unknown[]>,
+  dutyFails: false,
   scope: { ok: true as boolean, scope: { clientId: 'c1', isCatchAll: false, excludedClientIds: [] as string[], storeIds: ['st-own'], detachmentIds: ['det-own'], clientStoreIdsAll: ['st-own', 'st-all'], clientDetachmentIdsAll: ['det-own', 'det-cov', 'det-all'] } },
   windows: [] as Array<{ detachmentId: string; from: string; until: string }>,
   windowsOk: true,
@@ -66,7 +68,9 @@ function stubClient() {
       return b
     }
     for (const m of ['select', 'eq', 'is', 'order', 'limit', 'or']) b[m] = () => b
-    b.range = () => Promise.resolve({ data: h.tables[table] ?? [], error: null, status: 200 })
+    b.range = () => Promise.resolve(table === 'v_uir_duty_day' && h.dutyFails
+      ? { data: null, error: { code: '57014' }, status: 500 }
+      : { data: h.tables[table] ?? [], error: null, status: 200 })
     b.maybeSingle = () => Promise.resolve(h.employee)
     b.then = (res: (v: unknown) => unknown) => Promise.resolve({ data: h.tables[table] ?? [] }).then(res)
     return b
@@ -95,7 +99,7 @@ beforeEach(() => {
   // An admin's scope is every store and detachment (all clients), read from these two tables.
   h.tables = { clients: [{ id: 'c1', name: 'McDonalds', uirs_required: true, uirs_required_since: null }], stores: [{ id: 'st-own' }, { id: 'st-all' }], detachments: [{ id: 'det-own' }, { id: 'det-all' }] }
   h.scope.scope.isCatchAll = false; h.scope.scope.excludedClientIds = []
-  h.scope.ok = true; h.windows = []; h.windowsOk = true; h.windowReads = 0; h.rpcs.length = 0; h.scopeCalls.length = 0
+  h.scope.ok = true; h.windows = []; h.windowsOk = true; h.dutyFails = false; h.windowReads = 0; h.rpcs.length = 0; h.scopeCalls.length = 0
   h.byDay = () => ({ data: [], error: null })
 })
 afterEach(cleanup)
@@ -472,5 +476,65 @@ describe('guard UIR history page — sites the viewer covers', () => {
     const notice = screen.getByText(NOTICE)
     expect(notice.getAttribute('role')).toBe('status')
     expect(notice.compareDocumentPosition(screen.getByRole('navigation', { name: 'UIR status' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
+describe('guard UIR history page — the month filter counts by duty day', () => {
+  const sa = { isAdmin: false, roles: [], headClientIds: [], ownStoreIds: ['st-own'], ownDetachmentIds: ['det-own'], userId: 'u1', storeIds: ['st-own'], detachmentIds: ['det-own'] }
+  const NOTICE = "Couldn't check night-shift dates, so the month follows the incident date: a night-shift UIR written after midnight may be listed under the next month. Reload to try again."
+  // 01:00 on 1 Dec in Manila, written after the night shift of 30 Nov.
+  const night = row(7, { incident_date: '2026-11-30T17:00:00+00:00', filed_at: '2026-12-05T04:00:00+00:00', created_at: '2026-12-05T04:00:00+00:00' })
+  const NOV = 'incident_date.gte.2026-10-31T16:00:00.000Z,incident_date.lt.2026-11-30T16:00:00.000Z'
+  const DEC = 'incident_date.gte.2026-11-30T16:00:00.000Z,incident_date.lt.2026-12-31T16:00:00.000Z'
+  const withNightRow = () => {
+    h.tables.v_uir_duty_day = [{ uir_id: night.id, duty_date: '2026-11-30', incident_date: night.incident_date }]
+    h.uir = (c) => (c.kind === 'head' ? { count: 1, error: null } : { data: [night], error: null })
+  }
+  const filteredReads = () => h.uirCalls.filter((c) => c.kind === 'head' || c.kind === 'list')
+
+  // Failure: the calendar shows 30 Nov as covered while November's table and counts leave those UIRs out and December's hold them
+  it.each([
+    ['2026-11', `and(${NOV}),id.in.(${night.id})`],
+    ['2026-12', `and(${DEC},id.not.in.(${night.id}))`],
+  ])('%s: a night-shift UIR of 30 Nov written on 1 Dec is filtered by its duty month, on top of the SA scope', async (uirMonth, filter) => {
+    requireSaOrAdminPage.mockResolvedValue(sa)
+    withNightRow()
+    render(await call(GOOD, { uirMonth }))
+    expect(filteredReads()).toHaveLength(5)
+    for (const c of filteredReads()) {
+      expect(c.ops.filter((o) => o[0] === 'or')).toEqual([['or', buildSaScopeOr(sa)], ['or', filter]])
+      expect(c.ops.some((o) => o[0] === 'gte' || o[0] === 'lt')).toBe(false)
+    }
+    expect(screen.getByText(DUTY_DAY_RULE_TEXT)).toBeTruthy()
+  })
+  // Failure: "Filed late" and the month picker disagree with the table about which month the UIR is in
+  it('the "Filed late" count and the month picker put the same UIR in November', async () => {
+    withNightRow()
+    // The row carries a "Filed late" chip too, so the card is found by its link.
+    const lateCard = () => screen.getByRole('link', { name: /^Filed late/ }).querySelector('p:last-child')?.textContent
+    render(await call(GOOD, { uirMonth: '2026-11' }))
+    expect(lateCard()).toBe('1')
+    const options = () => Array.from((screen.getByLabelText('Month') as HTMLSelectElement).options).map((o) => o.value)
+    expect(options()).toEqual(['', '2026-11'])
+    cleanup()
+    render(await call(GOOD, { uirMonth: '2026-12' }))
+    expect(lateCard()).toBe('0')
+    expect(options()).toEqual(['', '2026-12', '2026-11'])
+  })
+  // Failure: a duty-day read error empties the page, or the incident-month list reads as if it were the duty month
+  it('a failed duty-day read lists by incident month and says so, only while a month is filtered', async () => {
+    withNightRow()
+    h.dutyFails = true
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(await call(GOOD, { uirMonth: '2026-12' }))
+    const list = listCall()!
+    expect(list.ops).toContainEqual(['gte', 'incident_date', '2026-11-30T16:00:00.000Z'])
+    expect(list.ops.some((o) => o[0] === 'or')).toBe(false)
+    expect(screen.getByText(NOTICE).getAttribute('role')).toBe('status')
+    expect(screen.queryByText(DUTY_DAY_RULE_TEXT)).toBeNull()
+    expect(spy).toHaveBeenCalledWith('[uir-history] duty-day read failed', { guardId: GOOD, error: expect.any(Error) })
+    cleanup()
+    render(await call(GOOD))
+    expect(screen.queryByText(NOTICE)).toBeNull()
   })
 })

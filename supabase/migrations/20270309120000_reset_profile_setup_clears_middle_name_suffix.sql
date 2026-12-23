@@ -2,10 +2,8 @@
 --
 -- Both are sign-up answers (submit_profile_setup writes them), but reset_profile_setup cleared only the other answers, so a reset login kept
 -- a leftover fragment that the "Link this account?" dialog showed on its "Signed up as" line.
---   1. reset_profile_setup: restated from 20270127100000 (byte-identical to the live body), adding middle_name and suffix to the profile reset; the internal
---      code of the zero-row check is now reset_not_applied (no caller reads it).
---   2. A one-off clean-up of accounts the old function already reset: still pending, never re-submitted, every other answer blank. It touches
---      zero rows where there is nothing to clean. Non-pending accounts are deliberately left alone.
+-- reset_profile_setup: restated from 20270127100000 (byte-identical to the live body), adding middle_name and suffix to the profile reset; the internal
+-- code of the zero-row check is now reset_not_applied (no caller reads it).
 
 -- active-gate-ok: reset_profile_setup — an explicit-actor helper reachable only by the service role; the body already requires the actor's profile to be active with an admin-tier role (v_a_status / has_admin_tier_role under the profiles lock)
 CREATE OR REPLACE FUNCTION public.reset_profile_setup(
@@ -109,15 +107,3 @@ $$;
 
 REVOKE ALL ON FUNCTION public.reset_profile_setup(uuid, uuid, text[], text, text[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.reset_profile_setup(uuid, uuid, text[], text, text[]) TO service_role;
-
--- accounts already reset by the old function (profiles.full_name is not a sign-up answer and is left alone)
-UPDATE public.profiles
-   SET middle_name = NULL,
-       suffix      = NULL
- WHERE status = 'pending'
-   AND profile_form_submitted_at IS NULL
-   AND first_name IS NULL
-   AND last_name IS NULL
-   AND contact_number IS NULL
-   AND guard_code_input IS NULL
-   AND (middle_name IS NOT NULL OR suffix IS NOT NULL);

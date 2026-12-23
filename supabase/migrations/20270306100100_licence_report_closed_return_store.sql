@@ -16,7 +16,7 @@
 -- EXPECTED EFFECT (read-only check after apply): pg_get_functiondef('public.licence_posting_report(date)'::regprocedure) contains 'rd.status = ''terminated'''; has_function_privilege('service_role', 'public.licence_posting_report(date)', 'EXECUTE')
 -- is true and the same for authenticated / anon is false; and no row of licence_posting_report(NULL) is a borrowed guard with has_provenance = false whose live ledger row (licence_applied_ops, superseded_at IS NULL) has applied_status =
 -- the guard's status, applied_detachment_id = the guard's store, prior_status = 'on_duty', a non-NULL prior_detachment_id and movement_id = a loan of this guard (guard_movement_reports, still 'borrowed') whose return store
--- (prior_detachment_id) is a terminated detachment other than the guard's current store. A guard with no live ledger row, a non-matching or request-keyed row, or a NULL ledger prior store correctly keeps has_provenance = false.
+-- (prior_detachment_id) is a terminated detachment other than the guard's current store. A guard with no live ledger row, a non-matching row, or a NULL ledger prior store correctly keeps has_provenance = false; a request-keyed row (movement_id NULL) is judged on the ledger conditions alone, as before.
 SET LOCAL lock_timeout = '5s';
 
 CREATE OR REPLACE FUNCTION public.licence_posting_report(p_today date DEFAULT NULL)

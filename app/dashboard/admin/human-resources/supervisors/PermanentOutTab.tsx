@@ -1,7 +1,13 @@
 // Server component — record of permanent-out (Tier IV) supervisors / SAs.
-// Reads live from employees (authoritative), joined to their last supervising
+// Reads live from employees (authoritative), joined to their supervising
 // assignment (detachment_supervisors) for position + detachment + allowance,
 // and to employees_status_audit for the date they went out.
+// Going permanent-out deletes the person's detachment_supervisors rows
+// (trg_clear_supervisor_assignment_on_permanent_out), and employees.detachment_id is
+// normally empty by then too, so the fallbacks below recover what survives:
+// detachment = assignment, else the latest
+// allowance record, else employees.detachment_id, else the last closed episode;
+// position = assignment, else employees.position.
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
@@ -9,6 +15,7 @@ import { formatAllowance } from '@/lib/allowance/format'
 import { positionRank } from '@/lib/allowance/types'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { getLastClosedDetachments, type LastClosedDetachment } from '@/lib/episodes/effective-detachment'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { loadFailedText } from '@/lib/ui/failure-text'
@@ -54,7 +61,7 @@ export default async function PermanentOutTab({ page }: { page: number }) {
   const safePage = Math.min(Math.max(1, Math.floor(page) || 1), pages)
   const { data: empRows, error: empError } = await (supabase as any)
     .from('employees')
-    .select('id, full_name, guard_code, status, detachment_id, detachments!detachment_id(name)')
+    .select('id, full_name, guard_code, status, position, detachment_id, detachments!detachment_id(name)')
     .in('employee_type', ['supervisor', 'sa'])
     .in('status', [...EMPLOYEE_INACTIVE_STATUSES])
     .order('full_name')
@@ -73,6 +80,7 @@ export default async function PermanentOutTab({ page }: { page: number }) {
   // selectAllInChunks short-circuits on empty ids and THROWS on a failed read: a swallowed one would show blank Position /
   // Allowance / Date out cells, which read as "none received". Unique `id` tiebreak is appended after the orders below.
   let loaded: [any[], any[], any[]]
+  let episodeByEmp: Map<string, LastClosedDetachment>
   try {
     loaded = await Promise.all([
     selectAllInChunks<any>(empIds, (chunk) =>
@@ -83,7 +91,7 @@ export default async function PermanentOutTab({ page }: { page: number }) {
     selectAllInChunks<any>(empIds, (chunk) =>
       (supabase as any)
         .from('detachment_supervisor_allowance')
-        .select('employee_id, detachment_id, client_subsidized, agency_subsidized')
+        .select('employee_id, detachment_id, client_subsidized, agency_subsidized, detachments!detachment_id(name)')
         .in('employee_id', chunk)
         // Effective-dated: order ascending so the last write into allowByKey wins
         // = the latest range (the "before permanent out" figure).
@@ -98,8 +106,13 @@ export default async function PermanentOutTab({ page }: { page: number }) {
         .in('new_status', [...EMPLOYEE_INACTIVE_STATUSES])
         .order('changed_at', { ascending: false })),
     ])
+    // Last closed episode, only for people none of the other sources name a detachment for. Inside the try: a swallowed
+    // failure would show blank Last Detachment cells, which read as "never assigned".
+    const named = new Set<string>([...loaded[0], ...loaded[1]].map((r) => r.employee_id))
+    for (const e of employees) if (e.detachment_id) named.add(e.id)
+    episodeByEmp = await getLastClosedDetachments(supabase, empIds.filter((id) => !named.has(id)))
   } catch (error) {
-    console.error('[permanent-out] could not read the assignments, allowance or date out', { error })
+    console.error('[permanent-out] could not read the assignments, allowance, employment history or date out', { error })
     return <LoadFailed />
   }
   const [dsRows, allowanceRows, auditRows] = loaded
@@ -121,7 +134,10 @@ export default async function PermanentOutTab({ page }: { page: number }) {
   }
 
   const allowByKey = new Map<string, { client: string | null; agency: string | null }>()
+  // rows are ordered ascending → the last per employee is the latest record; its detachment is the fallback "last detachment".
+  const latestAllowDetByEmp = new Map<string, { id: string; name: string | null }>()
   for (const a of allowanceRows) {
+    latestAllowDetByEmp.set(a.employee_id, { id: a.detachment_id, name: a.detachments?.name ?? null })
     allowByKey.set(`${a.detachment_id}:${a.employee_id}`, {
       client: a.client_subsidized ?? null,
       agency: a.agency_subsidized ?? null,
@@ -151,8 +167,13 @@ export default async function PermanentOutTab({ page }: { page: number }) {
           <tbody>
             {employees.map((e) => {
               const primary = primaryByEmp.get(e.id)
-              const detId = primary?.detachment_id ?? e.detachment_id ?? null
-              const detName = primary?.detachment_name ?? e.detachments?.name ?? null
+              const latestAllow = latestAllowDetByEmp.get(e.id)
+              const episode = episodeByEmp.get(e.id)
+              const detId = primary?.detachment_id ?? latestAllow?.id ?? e.detachment_id ?? episode?.detachmentId ?? null
+              const detName = primary?.detachment_id ? primary.detachment_name
+                : latestAllow ? latestAllow.name
+                : e.detachment_id ? (e.detachments?.name ?? null)
+                : (episode?.detachmentName ?? null)
               const extra = (assignCountByEmp.get(e.id) ?? 0) - 1
               const allow = detId ? allowByKey.get(`${detId}:${e.id}`) : undefined
               const hasAllow = allow && (allow.client || allow.agency)
@@ -183,7 +204,7 @@ export default async function PermanentOutTab({ page }: { page: number }) {
                     {extra > 0 && <span className="ml-1 text-[11px] text-slate-400">+{extra} more</span>}
                   </td>
                   <td className="px-3 py-1.5 whitespace-nowrap text-slate-700">
-                    {primary?.position ?? <span className="text-slate-300">—</span>}
+                    {primary?.position ?? e.position ?? <span className="text-slate-300">—</span>}
                   </td>
                   <td className="px-3 py-1.5 whitespace-nowrap text-slate-700 tabular-nums">
                     {hasAllow ? (

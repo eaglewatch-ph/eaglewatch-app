@@ -220,3 +220,4 @@ full record.
 - 2026-12-23 · #385 · Permanent Out tab: search, status filter, newest first, export and missing dates out · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 3) · awaiting-owner-merge · Codex 7d: 353 runs (132 high)
 - 2026-12-23 · #394 · Bar chart labels are readable on phones and no longer overlap (#277); guide store tidy-up (#315); steady first-run test (#343) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 370 runs (139 high)
 - 2026-12-23 · #398 · Planet Sports brand chart names every brand (#392); trend line chart labels are 12 px (#391) · risk low · rounds 2 · arbiter 0 · merged · Codex 7d: 373 runs (141 high)
+- 2026-12-23 · #390 · Inspection forms: find any guard by name or code, not just the first 1,000 (#383, #376) · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 1) · awaiting-owner-merge · Codex 7d: 386 runs (149 high)

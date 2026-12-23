@@ -2052,31 +2052,24 @@ select ok(pg_temp.live(7010) and pg_temp.live(7110) and pg_temp.live(7410) and p
           and (select count(*) = 1 from public.dtr_entries where guard_id = pg_temp.tg(70) and work_date = (now() at time zone 'Asia/Manila')::date - 1 and confirmed_at is not null),
   'deny (R1-B1): nothing was erased and yesterday''s confirmed cell is intact');
 update public.dtr_entries set confirmed_by = null, confirmed_at = null where guard_id = pg_temp.tg(70) and work_date = (now() at time zone 'Asia/Manila')::date - 1;
--- R2-B2: confirmed, then unconfirmed: the cell reads as not confirmed but its confirmation history (audit rows, deleted with the cell) is still there
+-- R2-B2 / #313: confirmed, then unconfirmed: the cell reads as not confirmed and its confirmation history (audit rows) is still there. Since #204 (20270305100000) that history survives the rebuild and is re-attached
+-- to the rebuilt cell, so it is no longer a reason to refuse the second Start (the old rule refused it because "the audit rows go with a deleted cell"). The confirmed-cell and closed-period refusals above and below stay.
 select ok((select count(*) >= 2 from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.tg(70) and d.work_date = (now() at time zone 'Asia/Manila')::date - 1),
   'fixture (R2-B2): yesterday''s cell of guard 10 has confirmed and unconfirmed history');
 select set_config('t.audit70', (select count(*)::text from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.tg(70)), true);
 set local role authenticated;
 select set_config('request.jwt.claims', json_build_object('sub', pg_temp.tu(70), 'role', 'authenticated')::text, true);
 select set_config('request.headers', pg_temp.hdr3554(pg_temp.ts(7110), pg_temp.ts(7010)), true);
--- FAILS IF a neighbouring cell that was confirmed once (and is unconfirmed now) is rebuilt: its confirmation history is deleted with it
-select throws_ok(pg_temp.start3554(10), 'EWS04', 'day_already_ended', 'deny (R2-B2): a neighbouring cell with confirmation history is refused even when it is not confirmed now');
+-- FAILS IF a neighbouring cell that was confirmed once (and is unconfirmed now, in an open period) still refuses the guard's second Start with day_already_ended just because it has history rows (#313)
+select lives_ok(pg_temp.start3554(10), 'allow (#313): a neighbouring cell with confirmation history that is not confirmed now no longer refuses the second Start');
 reset role;
 select set_config('request.jwt.claims', '', true);
 select set_config('request.headers', '', true);
-select ok(pg_temp.live(7010) and pg_temp.live(7110) and not exists (select 1 from public.guard_soundoffs where id = pg_temp.ts(7210))
-          and (select count(*)::text from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.tg(70)) = current_setting('t.audit70'),
-  'deny (R2-B2): nothing was erased and the confirmation history is still there');
-delete from public.dtr_confirmation_audit a using public.dtr_entries d where d.id = a.dtr_entry_id and d.guard_id = pg_temp.tg(70);
-set local role authenticated;
-select set_config('request.jwt.claims', json_build_object('sub', pg_temp.tu(70), 'role', 'authenticated')::text, true);
-select set_config('request.headers', pg_temp.hdr3554(pg_temp.ts(7110), pg_temp.ts(7010)), true);
--- FAILS IF the refusal above is over-wide: with the neighbour neither confirmed nor with any history the same confirmed Start lands
-select lives_ok(pg_temp.start3554(10), 'allow (R1-B1): with the neighbouring cell not confirmed and without history the same Start is accepted');
-reset role;
-select set_config('request.jwt.claims', '', true);
-select set_config('request.headers', '', true);
-select ok(not pg_temp.live(7010) and not pg_temp.live(7110) and pg_temp.live(7210), 'allow (R1-B1): the first stint is in Trash, the new Start is live');
+select ok(not pg_temp.live(7010) and not pg_temp.live(7110) and pg_temp.live(7210), 'allow (#313): the first stint is in Trash, the new Start is live');
+-- FAILS IF the rebuild the Start fires loses the neighbouring cell's confirmation history (the reason the old rule gave): every row is still there, linked to the rebuilt cell
+select ok((select count(*)::text from public.dtr_confirmation_audit a join public.dtr_entries d on d.id = a.dtr_entry_id where d.guard_id = pg_temp.tg(70)) = current_setting('t.audit70')
+          and (select count(*) >= 2 from public.dtr_confirmation_audit where guard_id = pg_temp.tg(70) and dtr_entry_id is not null),
+  'allow (#313): the confirmation history of the rebuilt neighbouring cell is still there and linked to the rebuilt cell');
 
 -- guard 12 (record 72): yesterday's cell is in a CLOSED payroll period (the detachment gets a batch only from here on)
 insert into public.payroll_batches (id, batch_number, start_day, end_day, receive_hours_day, release_pay_day) values ('35540000-0000-4000-8000-0000000b0001', 9903, 1, 15, 16, 20);

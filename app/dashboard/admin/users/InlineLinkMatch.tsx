@@ -23,7 +23,7 @@ export type LinkMatch = {
   contact_number?: string | null
   /** Distinct logins already attached to this employee (employees.user_id + linked_user_ids). */
   linked_login_count?: number
-  /** Office-staff hint only: how many OTHER employees have the same name. */
+  /** Office-staff hint only: how many OTHER employees have a similar name (same first given name, matching surname). */
   namesake_count?: number
 }
 

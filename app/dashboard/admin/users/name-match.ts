@@ -205,7 +205,7 @@ export async function lookupPendingNameMatches(
 }
 
 /** An office-staff hint's employee, with how many distinct real logins (primary + real aliases) it already has, and how many OTHER employees in the
- *  wide pool fit the same name (the real person may be one of them). */
+ *  wide pool fit a similar name (the real person may be one of them). */
 export type OfficeNameMatch = MatchEmployeeRow & { linked_login_count: number; namesake_count: number }
 
 const loginCount = (r: MatchEmployeeRow): number => new Set([r.user_id, ...(r.linked_user_ids ?? [])].filter((x): x is string => !!x)).size

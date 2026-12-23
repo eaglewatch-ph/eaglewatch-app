@@ -396,10 +396,14 @@ export function InteractiveSparkline({
             chart + the five-row reconciliation strip + the CSV link) is
             taller than the viewport — without a scroller the bottom of the
             chart is simply unreachable. `dvh` so an iOS URL bar sliding in
-            doesn't clip it either. */}
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+            doesn't clip it either.
+            `grid-cols`: DialogContent's implicit grid column grows to its
+            content's minimum width, and the chart's (aspect-video at 280px
+            tall, ~500px) is wider than a phone. Let the column shrink. */}
+        <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>{label}</DialogTitle>
+            {/* Clear of the close button (absolute, top right); both sides on phones, where the header is centred. */}
+            <DialogTitle className="px-8 leading-tight sm:pl-0 sm:leading-none">{label}</DialogTitle>
             <DialogDescription>
               Monthly values, trailing 12 months — hover a point for the exact figure.
               {note && ` ${note}`}

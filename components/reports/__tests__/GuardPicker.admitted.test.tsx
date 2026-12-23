@@ -22,6 +22,7 @@ import GuardPicker from '../GuardPicker'
 const cached = (id: string, full_name: string, employee_type: string) => ({
   id, full_name, name_lc: full_name.toLowerCase(), employee_type, status: 'on_duty', guard_code: `G-${id}`,
   previous_guard_codes: null, position: null, photo_url: null, detachment_id: null, detachment_name: null,
+  is_placeholder: false,
 })
 const roster = [cached('g1', 'Roster, Aaron', 'guard'), cached('g2', 'Roster, Bea', 'guard')]
 

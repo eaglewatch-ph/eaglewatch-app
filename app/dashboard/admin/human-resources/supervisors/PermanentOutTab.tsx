@@ -2,9 +2,10 @@
 // Reads live from employees (authoritative), joined to their supervising
 // assignment (detachment_supervisors) for position + detachment + allowance,
 // and to employees_status_audit for the date they went out.
-// Going permanent-out deletes the person's detachment_supervisors rows and clears
-// employees.detachment_id (trg_clear_supervisor_assignment_on_permanent_out), so
-// the fallbacks below recover what survives: detachment = assignment, else the latest
+// Going permanent-out deletes the person's detachment_supervisors rows
+// (trg_clear_supervisor_assignment_on_permanent_out), and employees.detachment_id is
+// normally empty by then too, so the fallbacks below recover what survives:
+// detachment = assignment, else the latest
 // allowance record, else employees.detachment_id, else the last closed episode;
 // position = assignment, else employees.position.
 import Link from 'next/link'

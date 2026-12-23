@@ -43,7 +43,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     return text('Could not build the PDF — try again.', 500)
   }
   // Any id that is not this employee's record is refused whole: never a partial pack with a stranger's file in it.
-  const records = (rows ?? []) as Array<{ id: string; employee_id: string; file_path: string | null; mime_type: string | null; document_types: { key: string; label: string; sort_order: number } | null }>
+  const records = (rows ?? []) as unknown as Array<{ id: string; employee_id: string; file_path: string | null; mime_type: string | null; document_types: { key: string; label: string; sort_order: number } | null }>
   if (records.length !== ids.length || records.some((r) => r.employee_id !== employeeId)) return text('Invalid selection.', 400)
 
   const { data: emp, error: empError } = await admin.from('employees').select('guard_code').eq('id', employeeId).maybeSingle()

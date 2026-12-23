@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useState } from 'react'
+import { toast } from 'sonner'
 import { useResetTimer } from '@/lib/hooks/use-reset-timer'
 import { MoreHorizontal, Copy, Printer, CheckCircle2 } from 'lucide-react'
 import {
@@ -67,7 +68,7 @@ export default function SaRowActions({
       setCopied(true)
       flashTimer.after(() => setCopied(false), 2000)
     } catch {
-      alert('Copy failed. Your browser may not allow clipboard access.')
+      toast.error('Copy failed. Your browser may not allow clipboard access.')
     }
   }
 

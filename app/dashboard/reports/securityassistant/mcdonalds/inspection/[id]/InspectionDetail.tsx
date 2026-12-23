@@ -245,7 +245,7 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
   // included — is built from the form synchronously, so the photo reaches updateSAInspectionSP exactly as before.
   const filing = useFilingReview({ kind: 'inspection', surface: 'inspection-mcdo-edit', enabled: isEditing })
   const { reset: resetFiling } = filing           // a bare method reference: the effect below must not depend on the whole hook object
-  const { onSubmit, busy } = useFilingFormAction({
+  const { onSubmit: fileEdit, busy } = useFilingFormAction({
     filing, formAction, pending: isPending,
     buildInput: (fd) => ({
       context: { inspectionId: r.id },
@@ -253,6 +253,20 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
       segments: formDataSegments(fd, INSPECTION_FILING_FIELDS, { rm_mic_concerns: r.rm_mic_concerns, sa_recommendation: r.sa_recommendation }),
     }),
   })
+
+  // The guard picker submits hidden inputs, which the browser never checks. Id OR name: a linked record with no saved name still saves.
+  const [guardError, setGuardError] = useState<string | null>(null)
+  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    const els = e.currentTarget.elements
+    const value = (name: string) => (els.namedItem(name) as HTMLInputElement | null)?.value
+    if (!value('guard_id') && !value('guard_name')) {
+      e.preventDefault()
+      setGuardError('Pick the guard on duty, or type the name.')
+      return
+    }
+    setGuardError(null)
+    void fileEdit(e)
+  }
 
   // Edit-mode state — gates.
   const [travelPathSigned, setTravelPathSigned] = useState(r.travel_path_signed)
@@ -763,14 +777,14 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
 
         </fieldset>
 
-        {state?.error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-2">{state.error}</p>}
+        {(guardError ?? state?.error) && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-2">{guardError ?? state.error}</p>}
 
         <div className="flex gap-3 pt-2 border-t border-gray-100">
           <button type="submit" disabled={busy}
             className={`px-5 py-2.5 bg-blue-600 text-white text-sm font-medium rounded-xl hover:bg-blue-700 disabled:opacity-50 transition-colors inline-flex items-center ${TAP_ALWAYS}`}>
             {busy ? 'Saving…' : 'Save Changes'}
           </button>
-          <button type="button" onClick={() => { filing.cancel(); setIsEditing(false) }}
+          <button type="button" onClick={() => { setGuardError(null); filing.cancel(); setIsEditing(false) }}
             className={`px-5 py-2.5 text-sm text-gray-600 hover:text-gray-900 rounded-xl hover:bg-gray-100 transition-colors inline-flex items-center ${TAP_ALWAYS}`}>
             Cancel
           </button>

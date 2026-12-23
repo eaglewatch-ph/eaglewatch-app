@@ -34,7 +34,7 @@ import { SIGNED_OUT_NOTE, isSignedOutRejection } from '@/lib/auth/signed-out'
 const PER_PAGE = 25
 const MAX_NOTE_LEN = 500
 const profileHref = (id: string) => `/dashboard/admin/human-resources/employees/${id}`
-// The same PDF route AwardCertificateLink opens (that component keeps its indigo pill for the profile card).
+// The same PDF route AwardCertificateLink opens (the profile card's Print certificate button).
 const certificateHref = (awardId: string) =>
   `/dashboard/admin/human-resources/experience/awards/certificate?award=${encodeURIComponent(awardId)}`
 

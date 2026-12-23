@@ -389,8 +389,8 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
     const badgeStatus = classifyAllowanceStatus(computed.excess_lacking, standardToNumber(computed.standard))
     const health = ((): RosterAllowance['health'] => {
       if (badgeStatus === 'gray') {
-        if (computed.excess_lacking === null) return { tone: null, label: 'No data', title: 'Allowance health: no data yet (fill Client/Agency to grade)' }
         if (computed.standard === 'Pro-Rated') return { tone: null, label: 'Not graded', title: 'Allowance health: Pro-Rated row, not graded' }
+        if (standardToNumber(computed.standard) !== null && computed.excess_lacking === null) return { tone: null, label: 'No data', title: 'Allowance health: no data yet (fill Client/Agency to grade)' }
         return { tone: null, label: 'Not graded', title: 'Allowance health: standard not available' }
       }
       const stdNum = standardToNumber(computed.standard)

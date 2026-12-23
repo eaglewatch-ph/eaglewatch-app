@@ -144,7 +144,7 @@ function standardCell({ allowance: a }: RosterRow): ReactNode {
           ? <StatusChip tone={a.health.tone} icon="attention">{a.health.label}</StatusChip>
           : <span className="text-xs text-muted-foreground">{a.health.label}</span>}
       </span>
-      {a.standard === null ? dash : a.standardNote
+      {a.standard === null ? null : a.standardNote
         ? <DerivedCell display={<span className="font-semibold">{a.standard}</span>} tooltip={a.standardNote} />
         : <span className="font-semibold">{a.standard}</span>}
     </span>
@@ -305,8 +305,8 @@ function RosterCards({ rows }: { rows: RosterRow[] }) {
               chips={[statusPill(r), positionChip(r)]}
               fact={
                 <span className="flex flex-wrap items-center gap-x-2">
+                  <span>{r.city || '—'} ·</span>
                   {detachmentLinks(r)}
-                  <span>· {r.city || '—'}</span>
                 </span>
               }
               mainAction={actions.main}

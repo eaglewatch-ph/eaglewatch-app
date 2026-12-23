@@ -206,3 +206,4 @@ full record.
 - 2026-12-23 · #361 · Employee picker says a failed search failed; clock-ahead nightly false alarm fixed (#321, #330) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 287 runs (107 high)
 - 2026-12-23 · #372 · fix: Permanent Out tab shows last detachment, position and allowance again · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 288 runs (107 high)
 - 2026-12-23 · #370 · Email log export follows the Reason filter; Cron Health links to given-up emails; outage tests use the real email check · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 288 runs (107 high)
+- 2026-12-23 · #365 · 7th-Day Duty: hide write buttons while the feature is switched off; email cron tests check the real rule · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 288 runs (107 high)

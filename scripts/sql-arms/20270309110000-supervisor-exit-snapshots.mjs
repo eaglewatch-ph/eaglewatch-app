@@ -1,20 +1,20 @@
-// scripts/sql-arms/20270309100000-supervisor-exit-snapshots.mjs
+// scripts/sql-arms/20270309110000-supervisor-exit-snapshots.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
-// supervisor_exit_snapshots (20270309100000): a supervisor / SA who leaves permanently has their detachment_supervisors rows deleted by
+// supervisor_exit_snapshots (20270309110000): a supervisor / SA who leaves permanently has their detachment_supervisors rows deleted by
 // clear_supervisor_assignment_on_permanent_out, which now saves what it deletes. The world is the minimal tables that function touches, the
 // REAL trigger migration (20260722160000) as the starting state, the REAL role helpers the read policy calls, and the REAL new migration.
 import fs from 'node:fs'
 import { asAuth, asPostgres, asService, assert, id, slice } from './lib/kit.mjs'
 
 const OLD_MIG = fs.readFileSync('supabase/migrations/20260722160000_clear_supervisor_assignment_on_permanent_out.sql', 'utf8')
-const MIG = fs.readFileSync('supabase/migrations/20270309100000_supervisor_exit_snapshots.sql', 'utf8')
+const MIG = fs.readFileSync('supabase/migrations/20270309110000_supervisor_exit_snapshots.sql', 'utf8')
 const helpers = [
   slice('supabase/migrations/20260604140001_rls_p0_is_active_user_and_rpc_guards.sql', 'create or replace function public.is_active_user()', '$$;'),
   slice('supabase/migrations/20261012200000_admin_tier_helpers.sql', 'CREATE OR REPLACE FUNCTION public.has_admin_tier_role(p_roles text[])', '$fn$;'),
   slice('supabase/migrations/20261128090000_rls_inactive_sweep_a_helpers.sql', 'CREATE OR REPLACE FUNCTION public.is_admin_tier()', '$fn$;'),
 ].join('\n')
-const EFFECTS_CHECK = slice('supabase/migrations/20270309100000_supervisor_exit_snapshots.sql', 'DO $check$', '$check$;')
+const EFFECTS_CHECK = slice('supabase/migrations/20270309110000_supervisor_exit_snapshots.sql', 'DO $check$', '$check$;')
 
 // Each mutation must hit exactly once, or a control could silently become the real migration.
 function mutate(sql, from, to) {

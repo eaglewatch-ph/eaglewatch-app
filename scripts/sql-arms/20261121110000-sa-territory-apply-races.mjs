@@ -7,7 +7,7 @@
 // check session drives dblink sessions in a fixed order, waits only "until blocked" or "until finished" (bounded), and judges COMMITTED state.
 //
 // The world is the REAL store-group migration (20261005120000) plus the REAL Map A / Map B migrations, the real SA-uniqueness trigger, the real
-// supervisor -> sa_store_assignments mirror trigger and the real offboarding trigger (as 20270309100000 leaves it: it saves what it deletes, so it
+// supervisor -> sa_store_assignments mirror trigger and the real offboarding trigger (as 20270309110000 leaves it: it saves what it deletes, so it
 // also takes a key-share lock on the detachment), on the store-group fixture's minimal tables. The function
 // under test is the REAL migration text; the restore function is SLICED out of the runbook (never hand-copied).
 // World (client TC, store groups on): S5 g1 (e5) | S6 g2 (e6) | S1,S2 g3 (e1) | S3 g4 (e2) | S7 ungrouped (e7); e3, e4, e8 are free SAs.
@@ -110,7 +110,7 @@ ${rd('supabase/migrations/20260722160000_clear_supervisor_assignment_on_permanen
 -- the offboarding function as it is now, and the allowance rows it reads
 CREATE TABLE public.detachment_supervisor_allowance (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), detachment_id uuid NOT NULL,
   employee_id uuid NOT NULL, client_subsidized text, agency_subsidized text, effective_from date NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
-${rd('supabase/migrations/20270309100000_supervisor_exit_snapshots.sql')}
+${rd('supabase/migrations/20270309110000_supervisor_exit_snapshots.sql')}
 ${N0}
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated;

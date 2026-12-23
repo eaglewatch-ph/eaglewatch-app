@@ -11,7 +11,7 @@
 // is "until blocked" or "until finished", bounded, and a race that did not happen fails the arm ("race did not happen").
 // The world is a minimal fixture with the REAL triggers that matter: the SA-uniqueness trigger (20260504120000),
 // store_groups_lock_first and its three bindings (20261005120000: detachments are not modelled, employees.employee_type and
-// detachment_supervisors are), the real history table (20260604140000), and the offboarding trigger body as 20270309100000 leaves it (it saves what
+// detachment_supervisors are), the real history table (20260604140000), and the offboarding trigger body as 20270309110000 leaves it (it saves what
 // it deletes, so it also reads detachments and the allowance rows and takes a key-share lock on the detachment). The function under
 // test is the REAL migration text: the ORIGINAL migration (20261112100000: operational_roles_for_employee_type and the direction CHECK widening it
 // creates besides the function) followed by the LIVE definition (20270124130000), which replaces the function. Every control mutates the LIVE text
@@ -55,7 +55,7 @@ const HIST_MIG = fs.readFileSync('supabase/migrations/20260604140000_employee_cl
 const SA_MIG = 'supabase/migrations/20260504120000_demand_section.sql'
 const SG_MIG = 'supabase/migrations/20261005120000_store_group_names_schema.sql'
 const OFFBOARD_MIG = fs.readFileSync('supabase/migrations/20260722160000_clear_supervisor_assignment_on_permanent_out.sql', 'utf8')
-const EXIT_MIG = fs.readFileSync('supabase/migrations/20270309100000_supervisor_exit_snapshots.sql', 'utf8')
+const EXIT_MIG = fs.readFileSync('supabase/migrations/20270309110000_supervisor_exit_snapshots.sql', 'utf8')
 
 const sliceFile = (file, from, to) => {
   const ls = fs.readFileSync(file, 'utf8').split('\n')
@@ -126,9 +126,9 @@ ${saUniqueness}
 ${lockFirst}
 CREATE TRIGGER store_groups_lock_emp BEFORE UPDATE OF employee_type ON public.employees FOR EACH STATEMENT EXECUTE FUNCTION public.store_groups_lock_first();
 CREATE TRIGGER store_groups_lock_sup BEFORE INSERT OR UPDATE OR DELETE ON public.detachment_supervisors FOR EACH STATEMENT EXECUTE FUNCTION public.store_groups_lock_first();
--- the offboarding trigger: a permanent-out status deletes the person's slots and saves them (20270309100000 replaces the function)
+-- the offboarding trigger: a permanent-out status deletes the person's slots and saves them (20270309110000 replaces the function)
 ${OFFBOARD_MIG}
--- what 20270309100000 reads, and the two helpers its read policy names (the policy is not under test here)
+-- what 20270309110000 reads, and the two helpers its read policy names (the policy is not under test here)
 CREATE TABLE public.detachment_supervisor_allowance (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), detachment_id uuid NOT NULL,
   employee_id uuid NOT NULL, client_subsidized text, agency_subsidized text, effective_from date NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
 CREATE FUNCTION public.is_active_user() RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false';

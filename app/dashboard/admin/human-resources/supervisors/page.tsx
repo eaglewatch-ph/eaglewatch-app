@@ -13,7 +13,7 @@ import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { EMPLOYEE_TYPE_LABELS } from '@/lib/employees'
 import type { EmployeeStatus, EmployeeType } from '@/types/master-lists'
-import RoleKindFilter from './RoleKindFilter'
+import RoleKindFilter, { type RoleKind } from './RoleKindFilter'
 import RosterFilterBar from './RosterFilterBar'
 import SupervisorsToolbar, { type SupervisorsSortKey } from './SupervisorsToolbar'
 import RosterTable, { type RosterAllowance, type RosterRow } from './RosterTable'
@@ -338,7 +338,7 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
   const isSupportRow = (p: string | null) => SUPPORT_POSITIONS.has(p as Position)
   const supportCount = rosterRowsRaw.filter((r) => isSupportRow(r.position)).length
   const supervisoryCount = rosterRowsRaw.length - supportCount
-  const kind = rosterFilters.kind === 'support' || rosterFilters.kind === 'supervisory' ? rosterFilters.kind : null
+  const kind: RoleKind | null = rosterFilters.kind ==='support' || rosterFilters.kind === 'supervisory' ? rosterFilters.kind : null
   const rosterRowsFiltered = kind === null
     ? rosterRowsRaw
     : rosterRowsRaw.filter((r) => (kind === 'support' ? isSupportRow(r.position) : !isSupportRow(r.position)))

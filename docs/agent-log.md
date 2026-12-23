@@ -216,3 +216,4 @@ full record.
 - 2026-12-23 · #380 · Move the Dec 16 employees backup table to the private backups schema · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 322 runs (121 high)
 - 2026-12-23 · #384 · Guard UIR History: the month filter counts night-shift reports by duty day, like the calendar (#360) · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 329 runs (126 high)
 - 2026-12-23 · #378 · Experience worklists: phone cards, plainer words, and read problems show instead of wrong rows (EWDS H7) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 335 runs (128 high)
+- 2026-12-23 · #389 · Drain-alert messages in plain words; profile Service awards card matches the awards list; profile tab list warning fixed (#344, #316, #366) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 351 runs (132 high)

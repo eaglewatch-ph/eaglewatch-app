@@ -15,7 +15,7 @@
 --               608 null det, store S · 609 null det null store · 610 the SA's OWN employee @B 11-11 · 611 the guard user's employee @B 11-11
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(119);
+select plan(121);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -557,6 +557,24 @@ select is((select count(*)::int from public.sa_coverup_reviews where guard_id = 
 -- FAILS IF the coverage arm tests the parent cell's date: a review dated before the window becomes readable once its cell's date is inside it
 select is((select count(*)::int from public.sa_coverup_reviews where guard_id = pg_temp.e(61)), 0, 'review_coverage_deny (#305): covering B, they do NOT read a review of B dated before the window although its cell now sits inside it');
 reset role;
+
+-- a cell re-pointed in place (guard, then date): its review keeps its own guard-day. e(65)'s reviewed cell moves to e(66); then e(65) gets a new cell that day. e(66) already has a review with no cell on 11-24.
+insert into public.employees (id, employee_type, status, linked_user_ids) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[] from generate_series(65, 66) n;
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values
+  ('26200000-0000-4000-8000-000000000665', pg_temp.e(65), pg_temp.d(1), null, '2026-11-23', 'present', 'soundoff'),
+  ('26200000-0000-4000-8000-000000000666', pg_temp.e(66), pg_temp.d(1), null, '2026-11-24', 'present', 'soundoff');
+insert into public.sa_coverup_reviews (dtr_entry_id) values ('26200000-0000-4000-8000-000000000665'), ('26200000-0000-4000-8000-000000000666');
+delete from public.dtr_entries where id = '26200000-0000-4000-8000-000000000666';
+update public.dtr_entries set guard_id = pg_temp.e(66) where id = '26200000-0000-4000-8000-000000000665';
+insert into public.dtr_entries (id, guard_id, detachment_id, store_id, work_date, status, source) values
+  ('26200000-0000-4000-8000-000000000667', pg_temp.e(65), pg_temp.d(1), null, '2026-11-23', 'present', 'soundoff');
+-- FAILS IF the moved cell keeps the first guard's review: saving a review on the original guard-day's new cell hits the one-review-per-guard-day key (23505), which ON CONFLICT (dtr_entry_id) cannot resolve
+select is(pg_temp.st($$ insert into public.sa_coverup_reviews (dtr_entry_id) values ('26200000-0000-4000-8000-000000000667') on conflict (dtr_entry_id) do update set notes = 'saved again' $$), 'ok',
+  'review_moved_cell (#305): a review can be saved for the original guard-day after its cell was re-pointed to another guard');
+update public.dtr_entries set work_date = '2026-11-24' where id = '26200000-0000-4000-8000-000000000665';
+-- FAILS IF a moved cell does not take over the review waiting on its new guard-day
+select is((select string_agg((guard_id = pg_temp.e(66))::text || ':' || work_date::text, ',') from public.sa_coverup_reviews where dtr_entry_id = '26200000-0000-4000-8000-000000000665'), 'true:2026-11-24',
+  'review_moved_cell (#305): a cell moved to another date takes the review of its new guard-day');
 
 select * from finish();
 rollback;

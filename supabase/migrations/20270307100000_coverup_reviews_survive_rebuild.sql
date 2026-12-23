@@ -12,6 +12,8 @@
 --      stays an ordinary trigger): an INSERT takes them from its cell (a payload value is ignored), an UPDATE keeps OLD (like recorded_detachment_id).
 --   3. AFTER INSERT trigger on dtr_entries (SECURITY DEFINER): a review of that guard-day with no cell is re-attached to the new cell (dtr_entry_id only; recorded_detachment_id is NOT touched, so a cell rebuilt at another site never
 --      hands the old site's review to the new site). Every cell INSERT holds the guard-day lock (dar_claim_lock), so re-links of one guard-day serialise.
+--      The same function also runs AFTER UPDATE OF guard_id, work_date: a cell re-pointed in place first lets go of its review (which keeps its own guard-day), then takes the review waiting on its new guard-day.
+--      Without this the moved cell's review would hold the old guard-day and refuse the next review of it (UNIQUE (guard_id, work_date)). The confirmation history has no such key, so 20270305100000 has no such arm.
 --   4. sa_coverup_reviews_guard_worked_cell (patched in place): the "new review on a cell that is no longer worked" refusal is not applied to the re-link UPDATE (OLD.dtr_entry_id IS NULL): the review already exists, and the
 --      rebuilt cell may be any status. Without this the re-link would raise and the cell INSERT with it.
 --   5. The read policy sa_coverup_reviews_read (ALTER POLICY, every arm verbatim from 20270118130000 section 7) takes its own-row arm from the REVIEW row's own guard_id, and the same-site arm also requires the cell to still be that
@@ -140,15 +142,22 @@ COMMENT ON COLUMN public.sa_coverup_reviews.guard_id IS
   '#305: the guard the review is about (employees.id; ON DELETE CASCADE like dtr_entries.guard_id). Filled from the cell by sa_coverup_reviews_fill_guard_day; with work_date it names the guard-day whose review survives a rebuilt cell. The read policy trusts it.';
 COMMENT ON COLUMN public.sa_coverup_reviews.work_date IS '#305: the work date of the review''s guard-day (see guard_id).';
 COMMENT ON COLUMN public.sa_coverup_reviews.dtr_entry_id IS
-  '#305: the cell the review is about, or NULL while the guard-day has no cell (the cell was removed or is being rebuilt). ON DELETE SET NULL; the AFTER INSERT trigger on dtr_entries re-attaches the review of a guard-day to its next cell. A review with no cell is readable by the admin tier only (the read policy reads through the cell).';
+  '#305: the cell the review is about, or NULL while the guard-day has no cell (the cell was removed, re-pointed to another guard-day or is being rebuilt). ON DELETE SET NULL; the trigger on dtr_entries re-attaches the review of a guard-day to its next cell. A review with no cell is readable by the admin tier only (the read policy reads through the cell).';
 
--- 3. The re-link: the review of this guard-day with no cell is attached to the new cell.
+-- 3. The re-link: the review of this guard-day with no cell is attached to the new cell. A cell re-pointed in place (guard or date) first lets go of its review.
 CREATE OR REPLACE FUNCTION public.dtr_coverup_review_relink() RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
 AS $fn$
 BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.guard_id IS NOT DISTINCT FROM OLD.guard_id AND NEW.work_date IS NOT DISTINCT FROM OLD.work_date THEN
+      RETURN NULL;
+    END IF;
+    -- the review is about the OLD guard-day: it keeps guard_id / work_date and waits for that day's next cell
+    UPDATE public.sa_coverup_reviews r SET dtr_entry_id = NULL WHERE r.dtr_entry_id = NEW.id;
+  END IF;
   -- dtr_entry_id only: recorded_detachment_id stays the site the review was written at (#2968), so a cell rebuilt at another site does not inherit the old site's review for its readers.
   UPDATE public.sa_coverup_reviews r
      SET dtr_entry_id = NEW.id
@@ -158,12 +167,12 @@ END
 $fn$;
 REVOKE EXECUTE ON FUNCTION public.dtr_coverup_review_relink() FROM PUBLIC, anon, authenticated;
 COMMENT ON FUNCTION public.dtr_coverup_review_relink() IS
-  '#305: AFTER INSERT on dtr_entries. The cover-up review of this guard-day with no cell is attached to the new cell. DEFINER: sessions have no write path to it here. Runs under the guard-day lock every cell INSERT already holds.';
+  '#305: AFTER INSERT on dtr_entries, and AFTER UPDATE OF guard_id, work_date. A re-pointed cell lets go of its review; the review of the cell''s guard-day with no cell is attached to it. DEFINER: sessions have no write path to it here.';
 DO $trg$
 BEGIN
   DROP TRIGGER IF EXISTS trg_dtr_coverup_review_relink ON public.dtr_entries;
   CREATE TRIGGER trg_dtr_coverup_review_relink
-    AFTER INSERT ON public.dtr_entries
+    AFTER INSERT OR UPDATE OF guard_id, work_date ON public.dtr_entries
     FOR EACH ROW EXECUTE FUNCTION public.dtr_coverup_review_relink();
 END
 $trg$;
@@ -295,8 +304,8 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = 'public.sa_coverup_reviews'::regclass AND t.tgname = 'sa_coverup_reviews_fill_guard_day' AND t.tgenabled = 'A' AND (t.tgtype & 2) = 2 AND (t.tgtype & 4) = 4 AND (t.tgtype & 16) = 16) THEN
     problems := problems || 'sa_coverup_reviews_fill_guard_day is missing, not BEFORE INSERT OR UPDATE or not ENABLE ALWAYS'::text;
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = 'public.dtr_entries'::regclass AND t.tgname = 'trg_dtr_coverup_review_relink' AND t.tgenabled = 'O' AND (t.tgtype & 2) = 0 AND (t.tgtype & 4) = 4) THEN
-    problems := problems || 'trg_dtr_coverup_review_relink is missing or not AFTER INSERT'::text;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = 'public.dtr_entries'::regclass AND t.tgname = 'trg_dtr_coverup_review_relink' AND t.tgenabled = 'O' AND (t.tgtype & 2) = 0 AND (t.tgtype & 4) = 4 AND (t.tgtype & 16) = 16) THEN
+    problems := problems || 'trg_dtr_coverup_review_relink is missing or not AFTER INSERT OR UPDATE'::text;
   END IF;
   FOREACH v_sig IN ARRAY array['public.sa_coverup_reviews_fill_guard_day()', 'public.dtr_coverup_review_relink()'] LOOP
     SELECT p.prosecdef, p.proconfig INTO v_def, v_cfg FROM pg_proc p WHERE p.oid = to_regprocedure(v_sig);

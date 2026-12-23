@@ -12,7 +12,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(184);
+select plan(186);
 
 -- ---- fixtures (privileged connection) -------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -695,6 +695,28 @@ update public.employees set license_expiry_date = pg_temp.d(-5) where id in (pg_
 update public.guard_movement_reports set returned_at = now() where id = pg_temp.m(403);
 select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(402)), true, 'report (#303 R1-B1): a loan returning to the store the guard is already at is no posting, so the guard stays provable');
 select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(403)), false, 'report (#303 R1-B2): a drifted loan the nightly return closed (returned_at stamped, guard still borrowed) still has no provenance');
+
+-- #341: a drifted loan (return store != ledger prior store D2, like 401/403) whose return store has since CLOSED. gm_return_borrowed can only finish that return as a closed-store unassign (store NULL) and the nightly return
+-- takes it as not_moved, so neither needs proof: the report must not list the guard as missing provenance. Catches a false Anomalies entry for a loan whose home store closed. 405 = the same drift with the return store still open
+-- (the return writes that store, the reversal proof compares it to D2): still no provenance.
+insert into public.detachments (id, name, area, city, client_id, start_date, status, end_date) values
+  ('d5d5d5d5-0000-4000-8000-000000000004', 'pgTAP LPF D4 closed', 'NCR', 'Pgtap City', 'c5c5c5c5-0000-4000-8000-000000000001', '2025-01-01', 'terminated', '2026-10-31'),
+  ('d5d5d5d5-0000-4000-8000-000000000005', 'pgTAP LPF D5 open',   'NCR', 'Pgtap City', 'c5c5c5c5-0000-4000-8000-000000000001', '2025-01-01', 'operational', null);
+select pg_temp.mk(404, 'guard', 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000002', pg_temp.d(100));   -- drifted loan, return store D4 closed
+select pg_temp.mk(405, 'guard', 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000002', pg_temp.d(100));   -- drifted loan, return store D5 still open
+insert into public.guard_movement_reports (id, guard_id, detachment_id, movement_type, effective_date, review_status, submitted_by, applied_to_status, prior_status, prior_detachment_id, borrowed_to_detachment_id) values
+  (pg_temp.m(404), pg_temp.g(404), 'd5d5d5d5-0000-4000-8000-000000000003', 'on_duty_borrowed', pg_temp.d(-1), 'borrowed', 'a5a5a5a5-0000-4000-8000-0000000000a1', true, 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000002', 'd5d5d5d5-0000-4000-8000-000000000003'),
+  (pg_temp.m(405), pg_temp.g(405), 'd5d5d5d5-0000-4000-8000-000000000003', 'on_duty_borrowed', pg_temp.d(-1), 'borrowed', 'a5a5a5a5-0000-4000-8000-0000000000a1', true, 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000002', 'd5d5d5d5-0000-4000-8000-000000000003');
+select public.licence_note_applied_op_core(pg_temp.m(404), null, pg_temp.g(404));
+update public.employees set status = 'borrowed', detachment_id = 'd5d5d5d5-0000-4000-8000-000000000003' where id = pg_temp.g(404);
+select public.licence_note_applied_op_core(pg_temp.m(405), null, pg_temp.g(405));
+update public.employees set status = 'borrowed', detachment_id = 'd5d5d5d5-0000-4000-8000-000000000003' where id = pg_temp.g(405);
+-- the drift (#275): the loans' return stores move away from the ledger's prior store D2
+update public.guard_movement_reports set prior_detachment_id = 'd5d5d5d5-0000-4000-8000-000000000004' where id = pg_temp.m(404);
+update public.guard_movement_reports set prior_detachment_id = 'd5d5d5d5-0000-4000-8000-000000000005' where id = pg_temp.m(405);
+update public.employees set license_expiry_date = pg_temp.d(-5) where id in (pg_temp.g(404), pg_temp.g(405));
+select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(404)), true, 'report (#341): a drifted loan whose return store has closed returns to no store, needs no proof, so the guard is not missing provenance');
+select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(405)), false, 'report (#341): the same drift with the return store still open stays missing provenance');
 
 select * from finish();
 rollback;

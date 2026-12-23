@@ -2,6 +2,7 @@
 
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
+import { DEFAULT_COOKIE_OPTIONS } from '@supabase/ssr'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
 import { signSupabaseJwt } from '@/lib/impersonation/jwt'
@@ -198,12 +199,12 @@ export async function stopImpersonation(): Promise<void> {
   for (const c of cookieStore.getAll()) {
     if (c.name.startsWith(prefix)) cookieStore.delete(c.name)
   }
+  // The session cookies must stay readable by the page, as @supabase/ssr writes them: restored httpOnly, the browser client saw no session
+  // and the account menu lost the admin's name and badge (#409). Only the backup cookies are httpOnly.
   for (const c of parsed.cookies) {
     cookieStore.set(c.name, c.value, {
-      httpOnly: true,
+      ...DEFAULT_COOKIE_OPTIONS,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
     })
   }
   deleteBackupCookies(cookieStore)

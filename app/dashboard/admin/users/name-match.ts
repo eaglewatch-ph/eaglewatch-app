@@ -1,5 +1,5 @@
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
-import { EMPLOYEE_TRAINING_ONLY_STATUSES, PERMANENT_OUT_STATUS_IN_LIST } from '@/lib/employee-statuses'
+import { EMPLOYEE_TRAINING_ONLY_STATUSES, PERMANENT_OUT_STATUS_IN_LIST, isPermanentOutStatus } from '@/lib/employee-statuses'
 import { isSystemActor } from '@/lib/system-actor'
 import { isAdminAccount } from '@/lib/account-links/user-buckets'
 import type { MatchEmployeeRow } from './match-lookup'
@@ -111,26 +111,34 @@ function packByEncodedSize(lastNames: string[]): string[][] {
   return chunks
 }
 
+type NameRow = MatchEmployeeRow & { first_name: string | null; last_name: string | null }
+
+const hasRealAlias = (r: { linked_user_ids?: Array<string | null> | null }) => (r.linked_user_ids ?? []).some((x) => !!x)
+
 /** Employees a name could belong to: no login, not offboarded, not office staff, not a placeholder, last name looking like one of `lastNames`
- *  (case, accents and punctuation aside; the caller's matchesName makes the final call). Pages every chunk to the end and throws on any error. */
+ *  (case, accents and punctuation aside; the caller's matchesName makes the final call). Pages every chunk to the end and throws on any error.
+ *  `widePool` (the Unlinked office-staff hint only) keeps employees that already have a login or have left: still no placeholders and no
+ *  training-only office staff. */
 export async function findNameCandidates(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
   lastNames: string[],
-): Promise<Array<MatchEmployeeRow & { first_name: string | null; last_name: string | null }>> {
-  const excluded = `(${[...EMPLOYEE_TRAINING_ONLY_STATUSES, ...PERMANENT_OUT_STATUS_IN_LIST.slice(1, -1).split(',')].join(',')})`
-  type Row = MatchEmployeeRow & { first_name: string | null; last_name: string | null }
+  { widePool = false }: { widePool?: boolean } = {},
+): Promise<NameRow[]> {
+  const excluded = `(${[...EMPLOYEE_TRAINING_ONLY_STATUSES, ...(widePool ? [] : PERMANENT_OUT_STATUS_IN_LIST.slice(1, -1).split(','))].join(',')})`
   // selectAllInChunks cuts by a fixed count, so each size-packed request goes through it as its own single chunk.
-  const batches = await Promise.all(packByEncodedSize(lastNames).map((chunk) => selectAllInChunks<Row>(
+  const batches = await Promise.all(packByEncodedSize(lastNames).map((chunk) => selectAllInChunks<NameRow>(
     chunk,
-    (c) => supabase
-      .from('employees')
+    (c) => {
       // Same disambiguated detachment embed as the claimed-code lookup.
-      .select('id, guard_code, full_name, first_name, last_name, status, user_id, linked_user_ids, detachments:detachment_id(name)')
-      .is('user_id', null)
-      .eq('is_placeholder', false)
-      .not('status', 'in', excluded)
-      .or(c.map(lastNameTerm).join(',')),
+      const q = supabase
+        .from('employees')
+        .select('id, guard_code, full_name, first_name, last_name, status, user_id, linked_user_ids, detachments:detachment_id(name)')
+      return (widePool ? q : q.is('user_id', null))
+        .eq('is_placeholder', false)
+        .not('status', 'in', excluded)
+        .or(c.map(lastNameTerm).join(','))
+    },
     { chunkSize: chunk.length },
   )))
   const rows = batches.flat()
@@ -138,7 +146,7 @@ export async function findNameCandidates(
   // server-side filter can say. An employee matching terms in two chunks is read twice: counted once.
   const seen = new Set<string>()
   return rows.filter((r) => {
-    if (seen.has(r.id) || (r.linked_user_ids ?? []).some((x) => !!x)) return false
+    if (seen.has(r.id) || (!widePool && hasRealAlias(r))) return false
     seen.add(r.id)
     return true
   })
@@ -183,6 +191,39 @@ export async function lookupPendingNameMatches(
       if (lastNameGuesses(p.name).length === 0) continue
       const hit = findUniqueNameMatch(p.name, candidates)
       if (hit) matches.set(p.id, hit)
+    }
+    return { matches, unavailable: false }
+  } catch (e) {
+    console.error('[admin-users] name match lookup failed', { error: e })
+    return { matches: new Map(), unavailable: true }
+  }
+}
+
+/** An office-staff hint's employee, with how many distinct real logins (primary + real aliases) it already has. */
+export type OfficeNameMatch = MatchEmployeeRow & { linked_login_count: number }
+
+const loginCount = (r: MatchEmployeeRow): number => new Set([r.user_id, ...(r.linked_user_ids ?? [])].filter((x): x is string => !!x)).size
+
+/** profile id -> its one name match, for the Unlinked office-staff rows (the name they typed). Searches a WIDER pool than the Pending lookup: an
+ *  employee who already has a login or has left can be the one they are. The narrow pool (login-free, not permanently out) is tried first, so every
+ *  hint the Pending-style lookup gives still comes out the same; only when that finds none is the whole wide pool tried. `unavailable` = the
+ *  read failed (not "no match"). Never throws. */
+export async function lookupOfficeNameMatches(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  officeNames: ReadonlyArray<{ id: string; name: string | null }>,
+): Promise<{ matches: Map<string, OfficeNameMatch>; unavailable: boolean }> {
+  const matches = new Map<string, OfficeNameMatch>()
+  const lastNames = [...new Set(officeNames.flatMap((p) => lastNameGuesses(p.name)))]
+  if (lastNames.length === 0) return { matches, unavailable: false }
+  try {
+    const wide = await findNameCandidates(supabase, lastNames, { widePool: true })
+    const narrow = wide.filter((r) => !r.user_id && !hasRealAlias(r) && !isPermanentOutStatus(r.status))
+    for (const p of officeNames) {
+      // Withheld guesses (over-long name): the pool is partial for it, so no suggestion, same as the Pending lookup.
+      if (lastNameGuesses(p.name).length === 0) continue
+      const hit = findUniqueNameMatch(p.name, narrow) ?? findUniqueNameMatch(p.name, wide)
+      if (hit) matches.set(p.id, { ...hit, linked_login_count: loginCount(hit) })
     }
     return { matches, unavailable: false }
   } catch (e) {

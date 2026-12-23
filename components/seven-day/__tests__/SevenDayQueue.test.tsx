@@ -7,12 +7,12 @@ import { dialogBtn } from '../../../__tests__/helpers/confirm-dialog'
 
 const m = vi.hoisted(() => ({
   submitSevenDay: vi.fn(), decideSevenDay: vi.fn(), submitAdvance: vi.fn(), resubmitAdvance: vi.fn(), decideAdvance: vi.fn(),
-  safeRefresh: vi.fn(),
+  safeRefresh: vi.fn(), copySevenDay: vi.fn(),
 }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => '/x', useSearchParams: () => new URLSearchParams('') }))
 vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: vi.fn() }) }))
 vi.mock('@/lib/seven-day/actions', () => ({ submitSevenDay: m.submitSevenDay, decideSevenDay: m.decideSevenDay, submitAdvance: m.submitAdvance, resubmitAdvance: m.resubmitAdvance, decideAdvance: m.decideAdvance }))
-vi.mock('@/lib/seven-day/copy', () => ({ copySevenDay: vi.fn(), copySevenDayBulk: vi.fn() }))
+vi.mock('@/lib/seven-day/copy', () => ({ copySevenDay: m.copySevenDay, copySevenDayBulk: vi.fn() }))
 vi.mock('@/lib/export-xlsx', () => ({ exportRowsToXlsx: vi.fn() }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: vi.fn(), captureExceptionLazy: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
@@ -21,6 +21,8 @@ vi.mock('@/components/pickers/DetachmentPicker', () => ({ default: () => <div da
 
 import SevenDayQueue, { type SevenDayQueueProps } from '../SevenDayQueue'
 import { sevenDayRights } from '@/lib/seven-day/rights'
+import { formatSevenDayCopy } from '@/lib/seven-day/format-copy'
+import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import type { SevenDayAdvance, SevenDayDay, SevenDayGroup, SevenDayStatus } from '@/lib/seven-day/types'
 
 const ME = 'user-me'
@@ -283,6 +285,25 @@ describe('what an approver sees before deciding, and paging and search after a w
     renderQueue({ legacyLoadFailed: true, page: pageOf([group([day('a', 'pending_sa', { links: [link] })])]) })
     fireEvent.click(screen.getByRole('button', { name: 'History' }))
     expect(await screen.findByText(/earlier reasons could not be loaded/i)).toBeInTheDocument()
+  })
+})
+
+describe('Copy right after a write', () => {
+  // Painting only {status, version} left the old day's null decision behind, so Copy right after Approve said "Approved by an approver " with no name or date.
+  it('copies the approver and date of a decision made a moment ago, from the day the action returned', async () => {
+    const decidedAt = '2026-10-09T03:30:00Z'
+    const before = day('b', 'for_approval', { current_submission: SUB })
+    const fresh = day('b', 'approved', { version: 4, current_submission: SUB, current_decision: { ...DEC, outcome: 'approved', note: null, decided_by_name: 'Approver Uno', created_at: decidedAt } })
+    m.decideSevenDay.mockResolvedValue({ ok: true, data: [{ id: 'b', status: 'approved', version: 4, day: fresh }] })
+    let copied = ''
+    m.copySevenDay.mockImplementation(async (g: SevenDayGroup, ids: string[]) => { copied = formatSevenDayCopy(g, ids, '') })
+    renderQueue({ rights: ADMIN, page: pageOf([group([before])]) })
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    fireEvent.click(await dialogBtn('Approve'))
+    await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalled())
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(m.copySevenDay).toHaveBeenCalled())
+    expect(copied).toContain(`Status: Approved by Approver Uno ${formatPhtDateTime(decidedAt, 'medium')}`)
   })
 })
 

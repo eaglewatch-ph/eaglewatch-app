@@ -1,17 +1,22 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
+import { buildSaScopeOr } from '@/lib/uir/queue-filters'
 
 const createClient = vi.hoisted(() => vi.fn())
 const requireSaOrAdminPage = vi.hoisted(() => vi.fn())
 const requireSectionViewPage = vi.hoisted(() => vi.fn())
+const getAdminAccess = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/supabase/server', () => ({ createClient }))
 vi.mock('@/lib/auth', () => ({ requireSaOrAdminPage }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionViewPage }))
+// The real canViewSection decides; only the access read is controlled.
+vi.mock('@/lib/admin-rbac/access', async (orig) => ({ ...(await orig<typeof import('@/lib/admin-rbac/access')>()), getAdminAccess }))
 vi.mock('@/components/nav/BackLink', () => ({ BackLink: () => null }))
 vi.mock('@/components/nav/breadcrumbs/BreadcrumbContext', () => ({ BreadcrumbName: () => null }))
 vi.mock('@/components/reports/ReportStatusBadge', () => ({ default: () => null }))
 vi.mock('../GuardCoachingSection', () => ({ GuardCoachingSection: () => null }))
 // Calendar plumbing: the section scope, coverage windows, request clock and the by-day RPC are all controlled here.
+type UirCall = { kind: 'head' | 'lean' | 'list'; select: string; ops: Array<[string, ...unknown[]]> }
 const h = vi.hoisted(() => ({
   nowMs: 0,
   tables: {} as Record<string, unknown[]>,
@@ -20,6 +25,10 @@ const h = vi.hoisted(() => ({
   byDay: (_a: Record<string, unknown>): { data: unknown[] | null; error: unknown } => ({ data: [], error: null }),
   rpcs: [] as Array<Record<string, unknown>>,
   scopeCalls: [] as unknown[][],
+  // guard_uirs: every query is recorded; `uir` answers it (kind: a head count, the lean read, or the table's list).
+  uirCalls: [] as UirCall[],
+  uir: (_c: UirCall): { data?: unknown[] | null; count?: number | null; error?: unknown } => ({ data: [], count: 0, error: null }),
+  employee: { data: { id: 'g', full_name: 'Guard One', guard_code: 'G-1' } as unknown, error: null as unknown },
 }))
 vi.mock('@/lib/uir/scope', async (orig) => ({
   ...(await orig<typeof import('@/lib/uir/scope')>()),
@@ -37,9 +46,23 @@ const GOOD = '3f2b6c1e-8d4a-4b7e-9c10-2a5d7e9f0b11'
 function stubClient() {
   const builder = (table: string) => {
     const b: Record<string, unknown> = {}
+    if (table === 'guard_uirs') {
+      const c: UirCall = { kind: 'list', select: '', ops: [] }
+      h.uirCalls.push(c)
+      const answer = () => h.uir(c)
+      for (const m of ['eq', 'is', 'order', 'or', 'in', 'gte', 'lt']) b[m] = (...a: unknown[]) => { c.ops.push([m, ...a]); return b }
+      b.select = (cols: string, opts?: { head?: boolean }) => {
+        c.select = cols
+        c.kind = opts?.head ? 'head' : cols.includes('uir_ref') ? 'list' : 'lean'
+        return b
+      }
+      b.range = (from: number, to: number) => { c.ops.push(['range', from, to]); return Promise.resolve({ ...answer(), status: 200 }) }
+      b.then = (res: (v: unknown) => unknown) => Promise.resolve(answer()).then(res)
+      return b
+    }
     for (const m of ['select', 'eq', 'is', 'order', 'limit', 'or']) b[m] = () => b
     b.range = () => Promise.resolve({ data: h.tables[table] ?? [], error: null, status: 200 })
-    b.maybeSingle = () => Promise.resolve({ data: { id: GOOD, full_name: 'Guard One', guard_code: 'G-1' } })
+    b.maybeSingle = () => Promise.resolve(h.employee)
     b.then = (res: (v: unknown) => unknown) => Promise.resolve({ data: h.tables[table] ?? [] }).then(res)
     return b
   }
@@ -57,7 +80,11 @@ const call = (guardId: string, sp: Record<string, string | undefined> = {}) =>
 beforeEach(() => {
   vi.clearAllMocks()
   requireSectionViewPage.mockResolvedValue(undefined)
-  requireSaOrAdminPage.mockResolvedValue({ isAdmin: true, roles: [] })
+  requireSaOrAdminPage.mockResolvedValue({ isAdmin: true, roles: [], headClientIds: [], ownStoreIds: [], ownDetachmentIds: [] })
+  getAdminAccess.mockResolvedValue({ isSuperAdmin: true, isDepartmentManager: false, classifications: [], restrictions: new Set() })
+  h.uirCalls.length = 0
+  h.uir = () => ({ data: [], count: 0, error: null })
+  h.employee = { data: { id: GOOD, full_name: 'Guard One', guard_code: 'G-1' }, error: null }
   createClient.mockImplementation(async () => stubClient())
   h.nowMs = Date.parse('2026-11-13T12:00:00+08:00') // midday Manila; the last counted day is 11-12
   // An admin's scope is every store and detachment (all clients), read from these two tables.
@@ -223,5 +250,161 @@ describe('guard UIR history page — missed-days calendar', () => {
     expect(Array.from(nav.querySelectorAll('a')).map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ["McDonald's", '?section=mcdonalds&month=2026-11'], ['Planet Sports', '?section=planet-sports&month=2026-11'], ['Other Clients', '?section=other&month=2026-11'],
     ])
+  })
+})
+
+// --- the UIR table: paging, counts, filters, failures, the name link -------------------------------------------------------
+const row = (n: number, over: Record<string, unknown> = {}) => ({
+  id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, uir_ref: `UIR-${n}`, incident_date: '2026-11-02T04:00:00+00:00',
+  created_at: '2026-11-02T05:00:00+00:00', filed_at: '2026-11-02T05:00:00+00:00', review_status: 'approved', risk_category: 'low',
+  incident_type: 'Trespassing', store_id: null, stores: null, detachment_id: null, detachments: { name: 'Det Alpha' }, ...over,
+})
+/** Head-count answers by bucket, read off the recorded filter ops. */
+const headCounts = (c: UirCall, by: { all?: number; approved?: number; pending?: number; revision?: number }) => {
+  const eq = c.ops.find((o) => o[0] === 'eq' && o[1] === 'review_status')
+  const rev = c.ops.find((o) => o[0] === 'in' && o[1] === 'review_status')
+  return { count: rev ? by.revision ?? 0 : eq ? (eq[2] === 'approved' ? by.approved ?? 0 : by.pending ?? 0) : by.all ?? 0, error: null }
+}
+const listCall = () => h.uirCalls.find((c) => c.kind === 'list')
+const cardValue = (label: string) => screen.getByText(label).nextElementSibling?.textContent
+
+describe('guard UIR history page — the guard name', () => {
+  const profile = `/dashboard/admin/human-resources/employees/${GOOD}`
+  // A link the viewer cannot open just bounces them to /dashboard.
+  it('an admin who can view human-resources gets the name as a link to the HR profile', async () => {
+    render(await call(GOOD))
+    expect(screen.getByRole('link', { name: 'Guard One' }).getAttribute('href')).toBe(profile)
+  })
+  it('DENY: an admin whose classification cannot view human-resources, and an SA, see the name as plain text', async () => {
+    getAdminAccess.mockResolvedValue({ isSuperAdmin: false, isDepartmentManager: false, classifications: [], restrictions: new Set() })
+    render(await call(GOOD))
+    expect(screen.queryByRole('link', { name: 'Guard One' })).toBeNull()
+    expect(screen.getByRole('heading', { name: /Guard One/ })).toBeTruthy()
+    cleanup()
+    getAdminAccess.mockResolvedValue({ isSuperAdmin: true, isDepartmentManager: false, classifications: [], restrictions: new Set() })
+    requireSaOrAdminPage.mockResolvedValue({ isAdmin: false, roles: [], headClientIds: [], ownStoreIds: ['st-own'], ownDetachmentIds: [], userId: 'u1', storeIds: ['st-own'], detachmentIds: [] })
+    render(await call(GOOD))
+    expect(screen.queryByRole('link', { name: 'Guard One' })).toBeNull()
+  })
+  // MUTATION: drop `if (!guardData) notFound()` -> a bad or invisible guard id renders "Unknown Guard" with an empty table
+  it('a guard row that is not there is a 404, and a failed guard read is a retry alert, not "Unknown Guard"', async () => {
+    h.employee = { data: null as never, error: null }
+    await expect(call(GOOD)).rejects.toMatchObject({ digest: expect.stringMatching(/404|NOT_FOUND/) })
+    h.employee = { data: null as never, error: { code: 'XX000', message: 'boom' } }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(await call(GOOD))
+    expect(screen.getByRole('alert').textContent).toBe("Couldn't load this guard. Try again.")
+    expect(screen.queryByText('Unknown Guard')).toBeNull()
+  })
+})
+
+describe('guard UIR history page — the UIR table', () => {
+  // MUTATION: put `.limit(200)` back / drop `.range` -> page 2 shows the first rows again, or the oldest UIRs never show
+  it('page 2 reads range 25-49, newest first with the id tiebreak, and numbers its rows from 26', async () => {
+    h.uir = (c) => (c.kind === 'head' ? { count: 60, error: null } : c.kind === 'list' ? { data: [row(26), row(27)], error: null } : { data: [], error: null })
+    render(await call(GOOD, { page: '2' }))
+    const list = listCall()!
+    expect(list.ops.filter((o) => o[0] === 'order')).toEqual([['order', 'incident_date', { ascending: false }], ['order', 'id', { ascending: false }]])
+    expect(list.ops.find((o) => o[0] === 'range')).toEqual(['range', 25, 49])
+    expect(screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td')?.textContent)).toEqual(['26', '27'])
+    expect(screen.getByText('26–50 of 60')).toBeTruthy()
+    expect(screen.getByRole('link', { name: '‹ Prev' }).getAttribute('href')).toBe('?section=mcdonalds&month=2026-11#uirs')
+  })
+  // A page past the end must not ask for rows that are not there (PostgREST answers 416) or show an empty table.
+  it('a page past the end is clamped to the last page', async () => {
+    h.uir = (c) => (c.kind === 'head' ? { count: 60, error: null } : { data: [row(51)], error: null })
+    render(await call(GOOD, { page: '99' }))
+    expect(listCall()!.ops.find((o) => o[0] === 'range')).toEqual(['range', 50, 74])
+    expect(screen.getByText('Page 3 of 3')).toBeTruthy()
+  })
+  // MUTATION: show "No UIRs found" for an errored list -> a database blip tells the SA the guard filed nothing
+  it('a failed list read shows the retry alert and never "No UIRs found"', async () => {
+    h.uir = (c) => (c.kind === 'list' ? { data: null, error: { code: '57014' } } : { data: [], count: 5, error: null })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(await call(GOOD))
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toContain("Couldn't load this guard's UIRs. Try again.")
+    expect(screen.queryByText(/No UIRs found/)).toBeNull()
+    expect(spy).toHaveBeenCalledWith('[uir-history] list read failed', { guardId: GOOD, code: '57014' })
+  })
+  it('a failed count shows a dash on its card, and a failed count of the chosen bucket is the retry alert, not an empty table', async () => {
+    h.uir = (c) => (c.kind === 'head' ? { count: null, error: { code: '57014' } } : { data: [], error: null })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(await call(GOOD))
+    expect(cardValue('Approved')).toBe('—')
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toContain("Couldn't load this guard's UIRs. Try again.")
+  })
+  // MUTATION: count the rows on screen (the old uirs.filter(...)) -> every card caps at the page size, or at 200
+  it('the cards count every UIR in scope with head-only counts, not the rows on the page; "Filed late" counts only the chip of that name', async () => {
+    const lean = [
+      { ...row(1), filed_at: '2026-11-06T04:00:00+00:00', created_at: '2026-11-06T04:00:00+00:00' }, // filed 4 days after: late
+      { ...row(2), filed_at: '2026-11-02T05:00:00+00:00', created_at: '2026-11-06T04:00:00+00:00' }, // phone says on time, server got it late: "Synced late"
+      row(3), // on time
+    ]
+    h.uir = (c) => (c.kind === 'head' ? headCounts(c, { all: 130, approved: 90, pending: 30, revision: 10 }) : c.kind === 'lean' ? { data: lean, error: null } : { data: [row(1)], error: null })
+    render(await call(GOOD))
+    expect([cardValue('Total UIRs'), cardValue('Approved'), cardValue('Pending'), cardValue('For Revision / Rejected'), cardValue('Filed late')]).toEqual(['130', '90', '30', '10', '1'])
+    const heads = h.uirCalls.filter((c) => c.kind === 'head')
+    expect(heads).toHaveLength(4)
+    expect(heads.every((c) => c.select === 'id')).toBe(true)
+  })
+  it('DENY: every read of a non-admin carries the SA scope filter; an admin\'s carries none', async () => {
+    const sa = { isAdmin: false, roles: [], headClientIds: ['c-head'], ownStoreIds: ['st-own'], ownDetachmentIds: ['det-own'], userId: 'u1', storeIds: ['st-own'], detachmentIds: ['det-own'] }
+    h.uir = (c) => (c.kind === 'head' ? { count: 3, error: null } : { data: [row(1)], error: null })
+    render(await call(GOOD))
+    expect(h.uirCalls.length).toBeGreaterThan(0)
+    expect(h.uirCalls.every((c) => !c.ops.some((o) => o[0] === 'or'))).toBe(true)
+    cleanup(); h.uirCalls.length = 0
+    requireSaOrAdminPage.mockResolvedValue(sa)
+    render(await call(GOOD))
+    const scope = buildSaScopeOr(sa)
+    expect(h.uirCalls.map((c) => c.kind).sort()).toEqual(['head', 'head', 'head', 'head', 'lean', 'list'])
+    for (const c of h.uirCalls) expect(c.ops.filter((o) => o[0] === 'or')).toEqual([['or', scope]])
+  })
+  // MUTATION: ignore ?status / ?uirMonth / ?det -> the cards, the table and the CSV disagree with the chosen filter
+  it('?status, ?uirMonth and ?det reach the list and the counts; a malformed det is ignored', async () => {
+    const det = '9a1b6c1e-8d4a-4b7e-9c10-2a5d7e9f0b99'
+    h.uir = (c) => (c.kind === 'head' ? headCounts(c, { revision: 4 }) : { data: [row(1, { review_status: 'rejected' })], error: null })
+    render(await call(GOOD, { status: 'revision', uirMonth: '2026-11', det }))
+    const list = listCall()!
+    expect(list.ops).toContainEqual(['in', 'review_status', ['for_revision', 'rejected']])
+    expect(list.ops).toContainEqual(['gte', 'incident_date', '2026-10-31T16:00:00.000Z'])
+    expect(list.ops).toContainEqual(['lt', 'incident_date', '2026-11-30T16:00:00.000Z'])
+    expect(list.ops).toContainEqual(['eq', 'detachment_id', det])
+    // the month and detachment narrow every count too (the bucket's own filter differs per card)
+    for (const c of h.uirCalls.filter((x) => x.kind === 'head')) expect(c.ops).toContainEqual(['eq', 'detachment_id', det])
+    expect(screen.getByRole('link', { name: /For Revision/ }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('link', { name: /Approved/ }).getAttribute('href')).toBe(`?section=mcdonalds&month=2026-11&status=approved&uirMonth=2026-11&det=${det}#uirs`)
+    cleanup(); h.uirCalls.length = 0
+    h.uir = (c) => (c.kind === 'head' ? { count: 3, error: null } : { data: [row(1)], error: null })
+    render(await call(GOOD, { status: 'nope', uirMonth: '2026-13', det: "x' or 1=1" }))
+    expect(listCall()!.ops.some((o) => ['gte', 'lt'].includes(String(o[0])) || o[1] === 'detachment_id' || o[1] === 'review_status')).toBe(false)
+  })
+  // MUTATION: drop the form's key -> after Clear filters / Show month (soft navigations) the selects keep their old value and the next Apply restores a cleared filter
+  it('R1-B1: the filter selects follow the URL on a soft navigation (same mounted form, new filters)', async () => {
+    const det = '9a1b6c1e-8d4a-4b7e-9c10-2a5d7e9f0b99'
+    h.uir = (c) => (c.kind === 'head' ? { count: 1, error: null } : { data: [row(1, { detachment_id: det })], error: null })
+    const { rerender } = render(await call(GOOD, { uirMonth: '2026-11', det }))
+    const selects = () => [screen.getByLabelText('Month'), screen.getByLabelText('Detachment')] as HTMLSelectElement[]
+    expect(selects().map((s) => s.value)).toEqual(['2026-11', det])
+    rerender(await call(GOOD, {}))
+    expect(selects().map((s) => s.value)).toEqual(['', ''])
+  })
+  // MUTATION: build detOptions from the lean read only -> a failed lean read shows "All detachments" while the list is still filtered, and Apply drops the filter
+  it('R1-B3: the active detachment stays selected when the lean read failed', async () => {
+    const det = '9a1b6c1e-8d4a-4b7e-9c10-2a5d7e9f0b99'
+    h.uir = (c) => (c.kind === 'head' ? { count: 1, error: null } : c.kind === 'lean' ? { data: null, error: { code: '57014' } } : { data: [row(1)], error: null })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(await call(GOOD, { det }))
+    expect((screen.getByLabelText('Detachment') as HTMLSelectElement).value).toBe(det)
+  })
+  it('?status=late pages the late rows by their ids; the incident type column shows; the calendar links the month into the table', async () => {
+    const late = (n: number) => ({ ...row(n), filed_at: '2026-11-09T04:00:00+00:00', created_at: '2026-11-09T04:00:00+00:00' })
+    h.uir = (c) => (c.kind === 'lean' ? { data: [late(1), row(2), late(3)], error: null } : c.kind === 'list' ? { data: [late(1), late(3)], error: null } : { count: 9, error: null })
+    render(await call(GOOD, { status: 'late', month: '2026-11' }))
+    const inOp = listCall()!.ops.find((o) => o[0] === 'in')!
+    expect([...(inOp[2] as string[])].sort()).toEqual([late(1).id, late(3).id])
+    expect(screen.getByRole('columnheader', { name: 'Incident Type' })).toBeTruthy()
+    expect(screen.getAllByText('Trespassing')).toHaveLength(2)
+    expect(screen.getByRole('link', { name: 'Show November 2026 UIRs in the table' }).getAttribute('href')).toBe('?section=mcdonalds&month=2026-11&status=late&uirMonth=2026-11#uirs')
   })
 })

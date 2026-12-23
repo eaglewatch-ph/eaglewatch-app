@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(571);
+select plan(590);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -2262,6 +2262,88 @@ select lives_ok($q$ delete from public.employees where id = pg_temp.g(812) $q$, 
 select ok(not exists (select 1 from public.sa_coverup_reviews where guard_id = pg_temp.g(812)), 'employee delete (#305): the review goes with the employee');
 -- FAILS IF a review can be written with no cell at all (nothing could ever re-attach it, and no guard-day would be named)
 select throws_ok($q$ insert into public.sa_coverup_reviews (dtr_entry_id, pay_status) values (null, 'resolved') $q$, '23502', null, 'no cell, no review (#305): a review needs a cell to take its guard-day from');
+
+-- the #312 block below builds its own guards 810-814
+delete from public.employees where id in (select pg_temp.g(n) from generate_series(810, 814) n);
+
+-- ====================================================================================================================================
+-- #312 (20270307100200): the confirmation history row a rebuild writes names the STAFF MEMBER the service-role RPC acted for (p_actor), not NULL = "system". Guards 810-814 (a confirmed
+-- day-off cell each on 2026-07-21): 810 trash, 811 edit, 812 session + setting, 813 neither, 814 a setting that is not a uuid.
+-- ====================================================================================================================================
+insert into public.employees (id, employee_type, full_name, guard_code, store_id)
+  select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n, '27700000-0000-4000-8000-0000000a0002' from generate_series(810, 814) n;
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at)
+  select pg_temp.so(7800 + n), pg_temp.g(n), pg_temp.u(3), pg_temp.d(2), null, 'day_off', '2026-07-21 09:00+08' from generate_series(810, 814) n;
+-- the confirmer is u(5): neither the acting staff member (u(1) / u(8)) nor the session users below, so p_actor cannot be mistaken for the previous confirmer
+update public.dtr_entries set confirmed_by = pg_temp.u(5), confirmed_at = now() where guard_id in (select pg_temp.g(n) from generate_series(810, 814) n) and work_date = '2026-07-21';
+select ok((select count(*) = 5 from public.dtr_entries where guard_id in (select pg_temp.g(n) from generate_series(810, 814) n) and work_date = '2026-07-21' and confirmed_at is not null),
+  'fixture (#312): five confirmed sound-off cells');
+-- FAILS IF a staff member's service-role trash that rebuilds a confirmed cell leaves the closing history row with actor_id NULL ("system"): the RPC knew p_actor but the trigger read only auth.uid()
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(8610), 'admin', pg_temp.cells(pg_temp.d(2), '2026-07-21'), array['2026-07-21'::date]), 'ok', 'fixture (#312): the service-role trash applies');
+select ok((select count(*) = 1 and bool_and(actor_id = pg_temp.u(1)) from public.dtr_confirmation_audit where guard_id = pg_temp.g(810) and action = 'unconfirmed'),
+  'actor kept (#312): the unconfirmed row a service-role trash wrote names p_actor, not NULL');
+-- FAILS IF the setting outlives the write: a later statement of the same transaction (or pooled connection) would be credited to this actor
+select ok(coalesce(current_setting('ew.actor', true), '') = '', 'actor cleared (#312): ew.actor is empty again after the RPC returned');
+-- FAILS IF the edit path (row UPDATE, then the DMC un-confirm UPDATE) leaves its history rows without the actor
+select is(pg_temp.edit(pg_temp.u(1), pg_temp.so(8611), 'admin', '{"edit_reason_code":"forgot"}', '[]', '2026-07-21'), 'ok', 'fixture (#312): the service-role edit with an un-confirm date applies');
+select ok((select count(*) >= 1 and bool_and(actor_id = pg_temp.u(1)) from public.dtr_confirmation_audit where guard_id = pg_temp.g(811) and action = 'unconfirmed')
+          and coalesce(current_setting('ew.actor', true), '') = '',
+  'actor kept (#312): the unconfirmed rows a service-role edit wrote name p_actor, and ew.actor is cleared again');
+-- the four other service-role writers (restore, duplicate copy, keep earliest, quick repeats): a confirmed Start-only cell each (guards 820-823, 2026-07-22), rebuilt by the RPC with u(8) (super admin) as p_actor
+insert into public.employees (id, employee_type, full_name, guard_code, store_id)
+  select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n, '27700000-0000-4000-8000-0000000a0002' from generate_series(820, 823) n;
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, hours_rendered, type, submitted_at)
+  select pg_temp.so(7900 + n), pg_temp.g(n), pg_temp.u(3), pg_temp.d(2), 'DS', null, 'start', '2026-07-22 08:00+08' from generate_series(820, 823) n;
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, hours_rendered, type, submitted_at) values
+  (pg_temp.so(8820), pg_temp.g(820), pg_temp.u(3), pg_temp.d(2), 'DS', 9, 'end', '2026-07-22 17:00+08'),
+  (pg_temp.so(8821), pg_temp.g(821), pg_temp.u(3), pg_temp.d(2), 'DS', 9, 'end', '2026-07-22 17:00+08'),
+  (pg_temp.so(8822), pg_temp.g(821), pg_temp.u(3), pg_temp.d(2), 'DS', 9, 'end', '2026-07-22 17:00:20+08'),
+  (pg_temp.so(8823), pg_temp.g(822), pg_temp.u(3), pg_temp.d(2), 'DS', 9, 'end', '2026-07-22 17:00+08'),
+  (pg_temp.so(8824), pg_temp.g(822), pg_temp.u(3), pg_temp.d(2), 'DS', 9, 'end', '2026-07-22 17:00:10+08'),
+  (pg_temp.so(8825), pg_temp.g(822), pg_temp.u(3), pg_temp.d(2), 'DS', 9, 'end', '2026-07-22 17:00:20+08'),
+  (pg_temp.so(8826), pg_temp.g(823), pg_temp.u(3), pg_temp.d(2), 'DS', 9, 'end', '2026-07-22 17:00+08'),
+  (pg_temp.so(8827), pg_temp.g(823), pg_temp.u(3), pg_temp.d(2), 'DS', 9, 'end', '2026-07-22 17:00:10+08');
+-- guard 820's End goes to Trash first, so the restore is what rebuilds the (then confirmed) cell
+update public.guard_soundoffs set deleted_at = now(), deleted_by = pg_temp.u(8) where id = pg_temp.so(8820);
+update public.dtr_entries set confirmed_by = pg_temp.u(5), confirmed_at = now() where guard_id in (select pg_temp.g(n) from generate_series(820, 823) n) and work_date = '2026-07-22';
+select ok((select count(*) = 4 from public.dtr_entries where guard_id in (select pg_temp.g(n) from generate_series(820, 823) n) and work_date = '2026-07-22' and confirmed_by = pg_temp.u(5)),
+  'fixture (#312): four more confirmed sound-off cells (confirmer u(5))');
+-- FAILS IF Restore sets or clears ew.actor in the wrong place: the unconfirmed row would name the previous confirmer / nobody (the migration only checks that the two lines exist)
+select is((public.restore_guard_soundoff_locked(pg_temp.u(8), pg_temp.so(8820), null, null))->>'status', 'ok', 'fixture (#312): the restore applies');
+select ok((select count(*) >= 1 and bool_and(actor_id = pg_temp.u(8)) from public.dtr_confirmation_audit where guard_id = pg_temp.g(820) and action = 'unconfirmed') and coalesce(current_setting('ew.actor', true), '') = '',
+  'actor kept (#312): the unconfirmed row a restore wrote names p_actor, and ew.actor is cleared again');
+-- FAILS IF the single duplicate-copy delete rebuilds the cell with the setting not yet set (or already cleared)
+select is(public.soundoff_delete_duplicate_copy('guard', pg_temp.so(8822), pg_temp.u(8)), 'deleted', 'fixture (#312): the duplicate copy is deleted');
+select ok((select count(*) >= 1 and bool_and(actor_id = pg_temp.u(8)) from public.dtr_confirmation_audit where guard_id = pg_temp.g(821) and action = 'unconfirmed') and coalesce(current_setting('ew.actor', true), '') = '',
+  'actor kept (#312): the unconfirmed row a duplicate-copy delete wrote names p_actor, and ew.actor is cleared again');
+-- FAILS IF keep-earliest (set before its CTE UPDATE, cleared when the guard branch ends) loses the actor or leaves the setting behind
+select is((public.soundoff_keep_earliest_delete_rest('guard', pg_temp.so(8823), array[pg_temp.so(8824), pg_temp.so(8825)], pg_temp.u(8)))->>'status', 'ok', 'fixture (#312): keep-earliest deletes the rest');
+select ok((select count(*) >= 1 and bool_and(actor_id = pg_temp.u(8)) from public.dtr_confirmation_audit where guard_id = pg_temp.g(822) and action = 'unconfirmed') and coalesce(current_setting('ew.actor', true), '') = '',
+  'actor kept (#312): the unconfirmed row keep-earliest wrote names p_actor, and ew.actor is cleared again');
+-- FAILS IF the bulk quick-repeat guard loop runs before the setting or after the clear
+select is((select count(*)::int from public.soundoff_delete_quick_repeats(array[pg_temp.so(8826), pg_temp.so(8827)], pg_temp.u(8), 60)), 1, 'fixture (#312): the quick repeat is deleted');
+select ok((select count(*) >= 1 and bool_and(actor_id = pg_temp.u(8)) from public.dtr_confirmation_audit where guard_id = pg_temp.g(823) and action = 'unconfirmed') and coalesce(current_setting('ew.actor', true), '') = '',
+  'actor kept (#312): the unconfirmed row quick-repeat wrote names p_actor, and ew.actor is cleared again');
+-- deny: a signed-in session's own id is never replaced by the setting (a caller cannot credit its action to someone else)
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.u(2), 'role', 'authenticated')::text, true);
+select set_config('ew.actor', pg_temp.u(3)::text, true);
+delete from public.dtr_entries where guard_id = pg_temp.g(812) and work_date = '2026-07-21';
+select set_config('request.jwt.claims', '', true);
+select set_config('ew.actor', '', true);
+select ok((select count(*) = 1 and bool_and(actor_id = pg_temp.u(2)) from public.dtr_confirmation_audit where guard_id = pg_temp.g(812) and action = 'unconfirmed'),
+  'deny (#312): with a signed-in session AND ew.actor set to someone else, the row names the session (auth.uid() wins)');
+-- the system convention stays: with neither a session nor a setting the actor is NULL
+delete from public.dtr_entries where guard_id = pg_temp.g(813) and work_date = '2026-07-21';
+select ok((select count(*) = 1 and bool_and(actor_id is null) from public.dtr_confirmation_audit where guard_id = pg_temp.g(813) and action = 'unconfirmed'),
+  'system (#312): with neither a session nor a setting the unconfirmed row keeps a NULL actor');
+select set_config('ew.actor', 'not-a-uuid', true);
+delete from public.dtr_entries where guard_id = pg_temp.g(814) and work_date = '2026-07-21';
+select set_config('ew.actor', '', true);
+select ok((select count(*) = 1 and bool_and(actor_id is null) from public.dtr_confirmation_audit where guard_id = pg_temp.g(814) and action = 'unconfirmed'),
+  'system (#312): an ew.actor that is not a uuid is ignored (NULL), never an abort');
+-- deny: the helper is not callable by a session
+select ok(not has_function_privilege('authenticated', 'public.dtr_history_actor()', 'EXECUTE') and not has_function_privilege('anon', 'public.dtr_history_actor()', 'EXECUTE'),
+  'deny (#312): dtr_history_actor() is closed to anon and authenticated');
 
 select * from finish();
 rollback;

@@ -21,11 +21,14 @@ import { createClient } from '@/lib/supabase/server'
 import { sevenDayDb, type SevenDayDb } from './db'
 import { isUuid } from '@/lib/uuid'
 import { SEVEN_DAY_GENERIC_ERROR, SEVEN_DAY_NOTE_ERROR, SEVEN_DAY_REASON_ERROR, sevenDayErrorText } from './errors'
+import { loadSevenDayById } from './load'
 import { isReasonPreset, isValidReasonText } from './presets'
 import type {
   SevenDayAdvanceOutcome,
   SevenDayAdvanceSubmitRow,
   SevenDayAdvanceWriteRow,
+  SevenDayDayWriteRow,
+  SevenDayGroup,
   SevenDayOutcome,
   SevenDayWriteResult,
   SevenDayWriteRow,
@@ -82,6 +85,24 @@ async function guardOf(db: SevenDayDb, table: 'seven_day_duties' | 'seven_day_ad
   }
 }
 
+/**
+ * After a day write: each returned row with the day as re-read (all ids share one guard and streak, the RPC enforces it), so the queue can paint the
+ * new decision / justification whole. Best effort: a re-read that errors, finds nothing or sees another version never fails the write (`day: null`).
+ */
+async function withFreshDays(firstId: string, rows: SevenDayWriteRow[]): Promise<SevenDayDayWriteRow[]> {
+  let fresh: SevenDayGroup | null = null
+  try {
+    const r = await loadSevenDayById(firstId)
+    if ('ok' in r && r.ok) fresh = r.data
+  } catch (e) {
+    if (isNextControlFlowError(e)) throw e
+  }
+  return rows.map((row) => {
+    const day = fresh?.days.find((d) => d.id === row.id)
+    return { ...row, day: day && day.version === row.version ? day : null }
+  })
+}
+
 type DayInput = { ids: string[]; versions: number[] } | null
 
 /** 1..100 distinct uuids, one integer version each. */
@@ -120,7 +141,7 @@ export async function submitSevenDay(
   versions: number[],
   preset: string,
   text: string,
-): Promise<SevenDayWriteResult<SevenDayWriteRow[]>> {
+): Promise<SevenDayWriteResult<SevenDayDayWriteRow[]>> {
   const user = await authorize()
   const days = parseDays(dutyIds, versions)
   if (!days || !isReasonPreset(preset)) return failed('seven-day:submit:input')
@@ -143,7 +164,7 @@ export async function submitSevenDay(
       metadata: { dutyIds: days.ids, count: days.ids.length, preset },
     })
     revalidateSevenDay(await guardOf(db, 'seven_day_duties', days.ids[0]))
-    return { ok: true, data: r.rows as SevenDayWriteRow[] }
+    return { ok: true, data: await withFreshDays(days.ids[0], r.rows as SevenDayWriteRow[]) }
   } catch (e) {
     if (isNextControlFlowError(e)) throw e
     return failed('seven-day:submit')
@@ -156,7 +177,7 @@ export async function decideSevenDay(
   versions: number[],
   outcome: SevenDayOutcome,
   note: string | null,
-): Promise<SevenDayWriteResult<SevenDayWriteRow[]>> {
+): Promise<SevenDayWriteResult<SevenDayDayWriteRow[]>> {
   const user = await authorize()
   const days = parseDays(dutyIds, versions)
   if (!days || !['approved', 'returned', 'rejected', 'reopen'].includes(outcome)) return failed('seven-day:decide:input')
@@ -181,7 +202,7 @@ export async function decideSevenDay(
       metadata: { dutyIds: days.ids, count: days.ids.length, outcome },
     })
     revalidateSevenDay(await guardOf(db, 'seven_day_duties', days.ids[0]))
-    return { ok: true, data: r.rows as SevenDayWriteRow[] }
+    return { ok: true, data: await withFreshDays(days.ids[0], r.rows as SevenDayWriteRow[]) }
   } catch (e) {
     if (isNextControlFlowError(e)) throw e
     return failed('seven-day:decide')

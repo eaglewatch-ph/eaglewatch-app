@@ -182,6 +182,8 @@ export type SevenDayControlStatus = { active: boolean; floor: string | null; pau
 
 /** The row each write function returns per day / request. */
 export type SevenDayWriteRow = { id: string; status: SevenDayStatus; version: number }
+/** A day write's row, plus the day as re-read after the write (null when the re-read did not work or saw a newer version): the queue paints it whole. */
+export type SevenDayDayWriteRow = SevenDayWriteRow & { day: SevenDayDay | null }
 export type SevenDayAdvanceWriteRow = { id: string; status: SevenDayAdvanceStatus; version: number }
 export type SevenDayAdvanceSubmitRow = SevenDayAdvanceWriteRow & { expected_date: string }
 

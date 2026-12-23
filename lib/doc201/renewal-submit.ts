@@ -22,8 +22,8 @@ import { promiseDateMessage, promiseDateProblem, type HardCopyChoice } from './p
 import { isPathUnderScope } from '@/lib/storage/path-scope'
 import { isDefiniteRefusal } from '@/lib/supabase/idempotency'
 import { DOC201_DOC_KEYS, DOC201_LESC_KEY, type Doc201GridKey } from './expiry'
-import { RENEWAL_MAX_YEARS_OUT } from './renewal'
-import { clearMarkerAndStub, stampPendingMarker } from './renewal-server'
+import { RENEWAL_CHANGED_WHILE_SAVING, RENEWAL_MAX_YEARS_OUT } from './renewal'
+import { clearMarkerAndStub, recoverPendingMarker, stampPendingMarker } from './renewal-server'
 import {
   ADDRESS_CHANGED_AT_UPLOAD, ADDRESS_CONFIRM, ADDRESS_NONE_ON_FILE, ADDRESS_SAME_AS_ON_FILE, hasAnyAddressText, isAddressDoc, normalizeAddress, sameAddress, validateProposedAddress,
   type HomeAddress, type RenewalAddressInfo, type RenewalSubmitAddress,
@@ -382,9 +382,20 @@ export async function performRenewalSubmit(
     // INSERT can even commit AFTER a delete issued now. Delete the row by the id this call generated
     // (removes exactly that row if it exists), but ALWAYS flag the result so the client keeps the scan:
     // an orphan scan is harmless, a deleted backing scan is not.
+    // The delete only removes the row in the state its own insert created (pending, rev 1: the database sets rev 1 on every insert and bumps it
+    // on every update): a late undo must never remove a row a reject, reopen, edit or merge has moved on (R4b). A real zero-row miss (no error)
+    // is told apart from an error: either the insert never committed, or a surviving row may be pending WITHOUT its marker, so the locked
+    // idempotent stamp runs once to repair it. It only repairs: not_found keeps SAVE_FAILED, any other answer is the neutral "changed" sentence.
+    let missed = false
     try {
-      await admin.from('doc201_renewal_submissions').delete().eq('id', submissionId)
+      const { data: gone, error: goneErr } = await admin.from('doc201_renewal_submissions').delete()
+        .eq('id', submissionId).eq('status', 'pending').eq('rev', 1).select('id')
+      missed = !goneErr && (gone?.length ?? 0) === 0
     } catch { /* the flag below covers it either way */ }
+    if (missed) {
+      const outcome = await recoverPendingMarker(admin, { submissionId, actorUserId: opts.submittedBy })
+      if (outcome !== 'not_found') return { error: RENEWAL_CHANGED_WHILE_SAVING, submissionMayExist: true }
+    }
     return { error: SAVE_FAILED, submissionMayExist: true }
   }
 
@@ -398,12 +409,18 @@ export async function performRenewalSubmit(
     // …but a rollback that itself fails (error or throw) leaves the row, and its pointer at the
     // client's scan, behind. Say so: the caller must keep the scan.
     let rolledBack = false
+    let missed = false
     try {
-      const { data: delRows, error: delErr } = await admin.from('doc201_renewal_submissions').delete().eq('status', 'pending').eq('id', sub.id).select('id')
-      // zero rows deleted (the import confirmed it meanwhile) is NOT a rollback: the row survives
+      // Only the revision this call's own insert created (rev 1): a reject, reopen, promise edit or merge since then bumps rev and the undo misses.
+      const { data: delRows, error: delErr } = await admin.from('doc201_renewal_submissions').delete().eq('id', sub.id).eq('status', 'pending').eq('rev', 1).select('id')
+      // zero rows deleted (the import confirmed it, or a later change moved it on) is NOT a rollback: the row survives
       rolledBack = !delErr && (delRows?.length ?? 0) > 0
+      missed = !delErr && !rolledBack
     } catch { rolledBack = false }
-    return rolledBack ? { error: markerRes.error } : { error: markerRes.error, submissionMayExist: true }
+    if (rolledBack) return { error: markerRes.error }
+    // A surviving row may be pending WITHOUT its marker (the stamp failed): repair it once; never after an error (the row may still be ours to delete).
+    if (missed) await recoverPendingMarker(admin, { submissionId: sub.id, actorUserId: opts.submittedBy })
+    return { error: missed ? RENEWAL_CHANGED_WHILE_SAVING : markerRes.error, submissionMayExist: true }
   }
 
   await logAuditEvent({

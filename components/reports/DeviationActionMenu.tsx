@@ -9,6 +9,11 @@ import {
   type DeviationActionPayload,
 } from '@/lib/deviations/actions'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { UNSAVED_EDITS_TOAST_TEXT, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 
 export type DeviationActionRecord = {
@@ -32,6 +37,7 @@ export default function DeviationActionMenu({ payload, actions = [], isAdmin }: 
   const [text, setText] = useState('')
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
+  const safeRefresh = useSafeRefresh()
   const dialogRef = useRef<HTMLDivElement>(null)
   useFocusTrap(!!dialog, dialogRef)
 
@@ -56,9 +62,17 @@ export default function DeviationActionMenu({ payload, actions = [], isAdmin }: 
   function submitApproved() {
     setError(null)
     startTransition(async () => {
-      const res = await approveDeviation(payload, text)
-      if ('error' in res) { setError(res.error); return }
-      close()
+      try {
+        const res = await approveDeviation(payload, text)
+        if ('error' in res) { setError(res.error); return }
+        close()
+      } catch (e) {
+        // approveDeviation throws on an authorization denial (a right revoked while the dialog was open) and on a dropped call: the dialog stays open with the typed reason
+        if (isNextRedirect(e)) return
+        addBreadcrumbLazy('action.rejected', 'deviation:approve')
+        setError(actionFailureText(e, maybeDoneText('Approve', 'approved')))
+        if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+      }
     })
   }
 

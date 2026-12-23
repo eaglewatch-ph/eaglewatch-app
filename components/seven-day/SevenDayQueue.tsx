@@ -1,8 +1,8 @@
 'use client'
 
 // The 7th-Day Duty tab: sections by status, filters (all in the URL, read by the server), the deep-link banner, bulk copy, the dialogs and
-// the history drawer. Everything it receives is plain data. A finished write paints its new status and version here first (h22); the action
-// has already revalidated the page, so no extra refresh runs on success.
+// the history drawer. Everything it receives is plain data. A finished write paints the day it re-read (else its new status and version) here
+// first (h22), so Copy right after a write has the new decision / reason; the action has already revalidated the page, so no refresh runs on success.
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -61,14 +61,17 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
     startTransition(() => writeParams((p) => { for (const [k, v] of Object.entries(u)) { if (v === null || v === '') p.delete(k); else p.set(k, v) } }, opts))
   }, [writeParams])
 
-  // Painted results: day id -> new status / version, dropped as soon as the server sends fresh data.
-  const [overrides, setOverrides] = useState<Record<string, { status: SevenDayStatus; version: number }>>({})
+  // Painted results: day id -> new status / version (and the re-read day when the action had one), dropped as soon as the server sends fresh data.
+  const [overrides, setOverrides] = useState<Record<string, { status: SevenDayStatus; version: number; day: SevenDayDay | null }>>({})
   const [advanceOverrides, setAdvanceOverrides] = useState<Record<string, { status: SevenDayAdvance['status']; version: number }>>({})
   const [requestedGuards, setRequestedGuards] = useState<Set<string>>(new Set())
   useEffect(() => { setOverrides({}); setAdvanceOverrides({}); setRequestedGuards(new Set()) }, [page, linkedGroup])
 
   const paint = useCallback((g: SevenDayGroup): SevenDayGroup => ({
-    ...g, days: g.days.map((d) => (overrides[d.id] ? { ...d, ...overrides[d.id] } : d)),
+    ...g, days: g.days.map((d) => {
+      const o = overrides[d.id]
+      return o ? (o.day ?? { ...d, status: o.status, version: o.version }) : d
+    }),
   }), [overrides])
   const groups = useMemo(() => (page?.groups ?? []).map(paint), [page, paint])
   const linked = useMemo(() => (linkedGroup ? paint(linkedGroup) : null), [linkedGroup, paint])
@@ -79,7 +82,7 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   const [history, setHistory] = useState<SevenDayGroup | null>(null)
 
   const onDone = (done: WriteDone) => {
-    if (done.kind === 'days') setOverrides((o) => ({ ...o, ...Object.fromEntries(done.rows.map((r) => [r.id, { status: r.status, version: r.version }])) }))
+    if (done.kind === 'days') setOverrides((o) => ({ ...o, ...Object.fromEntries(done.rows.map((r) => [r.id, { status: r.status, version: r.version, day: r.day ?? null }])) }))
     else {
       setAdvanceOverrides((o) => ({ ...o, [done.row.id]: { status: done.row.status, version: done.row.version } }))
       setRequestedGuards((s) => new Set(s).add(done.guardId))

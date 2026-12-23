@@ -15,6 +15,7 @@ import { isDefiniteRefusal } from '@/lib/supabase/idempotency'
 import { getDoc201EventTypeMap } from '@/lib/doc201/read'
 import { isLicenseChanged } from '@/lib/doc201/license-changed'
 import { DOC201_LESC_KEY } from '@/lib/doc201/expiry'
+import { RENEWAL_DELETE_BLOCKED } from '@/lib/doc201/renewal'
 import { SECURITY_LICENSE_DOC_KEY, RESIGNATION_LETTER_DOC_KEY, RESIGNATION_TERMINAL_STATUSES } from '@/lib/employees/documents-pure'
 import { STALE_DOCUMENT_ERROR, UUID_RE } from '@/lib/doc201/copy-messages'
 
@@ -59,6 +60,10 @@ export type DocumentRecord = {
   remarks: string | null
   /** The renewal submission awaiting review for this record, if any (a type change is refused while it is set). */
   pending_renewal_id?: string | null
+  /** Status of that submission (null = no marker, or unreadable): with the marker it decides whether Delete is offered (markerBlocksDelete). */
+  pending_renewal_status?: string | null
+  /** That submission's claim_id (null = none; undefined = not read): an approved submission with no claim is a leftover, not a live approval. */
+  pending_renewal_claim_id?: string | null
   /**
    * The record's version token (uuid) as the loader read it. Every file-writing path sends it back as the compare-and-swap key
    * (`expectedGeneration`): a write made on a stale view is refused `stale`. Absent = the loader could not supply it (no check).
@@ -101,10 +106,12 @@ export async function listEmployeeDocuments(employeeId: string): Promise<Documen
   const supabase = await createClient()
   const { data, error } = await (supabase as any)
     .from('employee_document_records')
-    .select('id, employee_id, document_type_id, document_number, issue_date, expiry_date, file_path, file_name, file_size, mime_type, remarks, pending_renewal_id, generation, filing_id')
+    .select('id, employee_id, document_type_id, document_number, issue_date, expiry_date, file_path, file_name, file_size, mime_type, remarks, pending_renewal_id, generation, filing_id, doc201_renewal_submissions!pending_renewal_id(status, claim_id)')
     .eq('employee_id', employeeId)
   if (error) throw error
-  return withLetterLiveness(supabase, (data ?? []) as DocumentRecord[])
+  // The embed carries the marker's submission status (h26: disambiguated by the marker column); flatten it so only plain strings cross the RSC boundary.
+  const rows = ((data ?? []) as any[]).map(({ doc201_renewal_submissions: sub, ...r }) => ({ ...r, pending_renewal_status: sub?.status ?? null, pending_renewal_claim_id: sub ? (sub.claim_id ?? null) : undefined })) as DocumentRecord[]
+  return withLetterLiveness(supabase, rows)
 }
 
 /**
@@ -133,6 +140,8 @@ const DELETED_BY_OTHER = 'This document was deleted by someone else — close an
 const CHANGED_BY_OTHER = 'This document was just changed by someone else — reload and try again.'
 const DUPLICATE_TYPE = 'This employee already has a record for that document type — edit it instead.'
 const PENDING_RENEWAL_LOCK = 'A renewal for this document is awaiting review — approve or reject it before changing the type.'
+// The delete branch of doc201_manual_record_write refuses (P0001, DETAIL doc201_pending_renewal) a record whose marker belongs to a pending or approved renewal.
+const PENDING_RENEWAL_ON_DELETE = RENEWAL_DELETE_BLOCKED
 const PENDING_RENEWAL_ON_TARGET = 'A renewal for that document type is awaiting review — decide it first.'
 const LESC_NO_TYPE_CHANGE = "Security License records can't change type here."
 const EXPIRY_CHANGED_SINCE_OPEN = "This document's expiry changed since you opened it — reload and try again."
@@ -206,6 +215,12 @@ type ManualWriteResult = { row: { id: string; file_path?: string | null } | null
 // Matched on code AND exact message, never logged by message (house rule h14).
 function isLescTypeChange(error: any, status: number | undefined): boolean {
   return error?.code === '22023' && error?.message === 'doc201_lesc_type_change' && isDefiniteRefusal(error, status)
+}
+
+// The delete branch's refusal of a record whose marker is a pending or approved renewal's: P0001 on a real response, matched on the constant DETAIL
+// (never the message text). Nothing was deleted.
+function isPendingRenewalRefusal(error: any, status: number | undefined): boolean {
+  return error?.code === 'P0001' && error?.details === 'doc201_pending_renewal' && isDefiniteRefusal(error, status)
 }
 
 // A blank date and null are the same "no date" (the dialog submits `expiry || null`).
@@ -879,6 +894,7 @@ export async function deleteDocumentRecord(id: string): Promise<Result> {
     p: { op: 'delete', id, doc201_type_ids: typeIds },
   })
   if (retryLater) return { ok: false, error: TRY_AGAIN_MINUTE }
+  if (error && isPendingRenewalRefusal(error, status)) return { ok: false, error: PENDING_RENEWAL_ON_DELETE }
   if (error) {
     return { ok: false, ...writeFailure(error, status, { verb: 'Delete', done: 'deleted', refused: 'Could not delete the document — try again.' }) }
   }

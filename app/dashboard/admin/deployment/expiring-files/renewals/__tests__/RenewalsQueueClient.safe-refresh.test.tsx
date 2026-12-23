@@ -29,7 +29,7 @@ const base = {
   issueDate: null, documentNumber: 'N-1', filePath: 'emp-1/nbi/scan.pdf', fileName: 'nbi-scan.pdf', mimeType: 'application/pdf',
   submittedAt: '2026-11-01T01:00:00Z', submittedByName: 'Sup', status: 'pending', rejectedReason: null, decidedAt: null, decidedByName: null,
   selfSubmitted: false, dateWarning: null, lapsedBeforeReview: false, hardCopyPromisedBy: null, hardCopyPromiseKind: null,
-  hardCopyCollectedOn: null, hardCopyPromiserRole: null,
+  hardCopyCollectedOn: null, hardCopyPromiserRole: null, rev: 1,
 }
 const rejectedRow = { ...base, id: 's2', status: 'rejected', rejectedReason: 'blurry', decidedAt: '2026-11-02T01:00:00Z', decidedByName: 'Admin' }
 const mount = () => render(
@@ -166,6 +166,22 @@ describe('RenewalsQueueClient: returned results', () => {
     await approveRow()
     expect(await screen.findByText('This submission was already decided.')).toBeTruthy()
     await expectRefreshed(h.refresh, 1)
+  })
+
+  // R3-B1: the page could not read the row's revision (rev null). Failure caught: the approval was sent WITHOUT expectedRev, so a renewal rejected and
+  // reopened after the page loaded was approved with no refresh. Single and bulk both stop before any call.
+  it('a waiting row whose revision could not be read is not approved, single or bulk: a refresh message and no call', async () => {
+    render(
+      <RenewalsQueueClient
+        pending={[{ ...base, rev: null } as never]} decided={[rejectedRow as never]} decidedTotal={1} decidedPage={0} decidedPageSize={10}
+        decidedPageSizeOptions={[10, 25]} decidedSort={null as never} canEdit nowMs={Date.parse('2026-11-05T00:00:00Z')} today="2026-11-05"
+      />,
+    )
+    await approveRow()
+    expect(await screen.findByText(/version could not be read.*Refresh the page/)).toBeTruthy()
+    bulkApprove()
+    expect(h.approve).not.toHaveBeenCalled()
+    expect(h.bulk).not.toHaveBeenCalled()
   })
 
   it('a returned reject error refreshes nothing when nothing is owed', async () => {

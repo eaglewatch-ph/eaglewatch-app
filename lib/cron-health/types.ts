@@ -72,6 +72,10 @@ type BaseCron = {
    *  points at where the partial failures are visible (e.g. the email log
    *  filtered to failed sends). Static per-cron config, not payload-carried. */
   degradedDrillHref?: string
+  /** Optional second drill link for a `degraded` verdict, for sends the cron gave up on
+   *  (logged status 'suppressed', reason 'given_up'). Log filters AND together, so the
+   *  failed-sends link above cannot show them. */
+  degradedGivenUpHref?: string
   /** Optional row-level backlog shown after the Detail text (Cron health, D4). Static per-cron config, read through the service-role client in read.ts:
    *  'renewal-scans' → public.renewal_sweep_backlog(); 'dtr-flags-queue' → public.dtr_flags_queue_health() (EW #70), which can also make the row `failing`
    *  (a queue key that fails every time, or a ticket older than 2 h) through the same partial-failure path as a run result. */

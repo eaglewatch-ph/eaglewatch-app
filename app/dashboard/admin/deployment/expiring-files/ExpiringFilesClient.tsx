@@ -23,6 +23,7 @@ import { DaysToExpiryChip } from '@/components/employees/DaysToExpiryChip'
 import { AttachScansButton } from './AttachScansButton'
 import { DocumentRecordDialog } from '@/components/employees/DocumentRecordDialog'
 import { SECURITY_LICENSE_DOC_KEY } from '@/lib/employees/documents-pure'
+import { RENEWAL_DELETE_BLOCKED } from '@/lib/doc201/renewal'
 import { getDocumentSignedUrl, deleteDocumentRecord, getEmployeeLicenseState, type DocumentRecord } from '@/lib/employees/documents'
 import type { DocumentType } from '@/lib/employees/document-types'
 import type { ColumnDef } from '@/lib/dashboard/csv-export'
@@ -73,6 +74,8 @@ type Row = {
   /** The record's version token (generation) as rendered with this page: the edit dialog's compare-and-swap key. */
   generation?: string | null
   pendingRenewalId: string | null
+  /** The marker belongs to a pending / approved renewal (or its status is unknown): Delete is not offered (the database refuses it too). */
+  deleteBlockedByRenewal?: boolean
   /** The employee's licence expiry on file (null = none); every row of the records view carries it. */
   licenseExpiryDate: string | null
 }
@@ -713,9 +716,13 @@ function RowActionsMenu({ row, documentTypes, attachOpening, attachPending, onAt
         <DropdownMenuContent align="end" className="w-48">
           {hasFile && <DropdownMenuItem disabled={attachPending} onSelect={() => onAttach(row)}>Attach scan</DropdownMenuItem>}
           <DropdownMenuItem onSelect={() => setEditRequested(true)}>Edit</DropdownMenuItem>
-          <DropdownMenuItem variant="destructive" disabled={deleting} onSelect={() => onDelete(row.id)}>
-            {deleting ? 'Deleting…' : 'Delete'}
-          </DropdownMenuItem>
+          {row.deleteBlockedByRenewal ? (
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">{RENEWAL_DELETE_BLOCKED}</p>
+          ) : (
+            <DropdownMenuItem variant="destructive" disabled={deleting} onSelect={() => onDelete(row.id)}>
+              {deleting ? 'Deleting…' : 'Delete'}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <EditRecordDialog row={row} documentTypes={documentTypes} requested={editRequested} onClose={closeEdit} onBusy={setEditBusy} />

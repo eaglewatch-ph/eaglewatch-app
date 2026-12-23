@@ -5,6 +5,8 @@ import { createClient } from '@/lib/supabase/server'
 import { getAuthUser } from '@/lib/auth'
 import { getCurrentUserRoles } from '@/lib/settings/get-display-prefs'
 import { isAdminRole } from '@/lib/roles'
+import { getAdminAccess } from '@/lib/admin-rbac/access'
+import { canApproveDeviation } from '@/lib/deviations/approve-rights'
 
 import type { NcClientKind } from '@/lib/deviations/noncompliance-view'
 
@@ -113,17 +115,16 @@ export async function markForDiscipline(payload: DeviationActionPayload): Promis
   return insertAction(payload, 'for_discipline', null, auth.userId)
 }
 
-// authz-ok: role-checked — inline check restricted to the admin tier or supervisor (fast check); the record_deviation_action RPC
-// repeats it and enforces the viewer's own-site scope, so an approval only lands on the viewer's own sites. Self-approval stays allowed.
+// authz-ok: section-gated — canApproveDeviation (admin tier holding view + edit on reports-sa, the 7th-Day Duty approver rule); a denial throws.
+// The record_deviation_action RPC repeats the rule (is_admin_tier() + can_edit_reports_sa_section()) and enforces the row identity. An SA or
+// supervisor can no longer approve, not even their own justification (owner 2026-12-21).
 export async function approveDeviation(
   payload: DeviationActionPayload,
   reasonText: string,
 ): Promise<ActionResult> {
+  const access = await getAdminAccess()
+  if (!canApproveDeviation(access)) throw new Error('Forbidden: approving a deviation needs an admin with edit access to SA reports')
   const reason = (reasonText ?? '').trim()
   if (!reason) return { error: 'Approval reason is required.' }
-  const auth = await getRoles()
-  if ('error' in auth) return { error: auth.error }
-  const allowed = isAdminRole(auth.roles) || auth.roles.includes('supervisor')
-  if (!allowed) return { error: 'Only admins/supervisors can approve.' }
-  return insertAction(payload, 'approved', reason, auth.userId)
+  return insertAction(payload, 'approved', reason, access!.userId)
 }

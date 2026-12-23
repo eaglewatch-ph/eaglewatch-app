@@ -17,6 +17,7 @@ vi.mock('../queries', () => ({
   getEmployeeLite: (...a: unknown[]) => getEmployeeLite(...a),
   getDoc201ProfileEvents: (...a: unknown[]) => getDoc201ProfileEvents(...a),
   getLicenseHistory: async () => ({ ok: true, rows: [], since: null }),
+  getIsSupervisor: async () => false,
 }))
 const getDoc201Records = vi.fn()
 vi.mock('@/lib/doc201/read', () => ({
@@ -28,6 +29,7 @@ vi.mock('@/lib/doc201/read', () => ({
   doc201WindowStartIso: () => '2026-10-06T00:00:00Z',
 }))
 vi.mock('../DocumentsTabClient', () => ({ default: () => <div>documents table</div> }))
+vi.mock('../Checklist201Panel', () => ({ default: () => <div>201 checklist</div> }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
 
 import DocumentsTab from '../DocumentsTab'
@@ -51,6 +53,7 @@ describe('DocumentsTab reads that could not be trusted', () => {
     render(await DocumentsTab({ employeeId: 'e1' }))
     expect(screen.getByText(/Couldn.t load the documents/)).toBeInTheDocument()
     expect(screen.queryByText('documents table')).toBeNull()
+    expect(screen.queryByText('201 checklist')).toBeNull() // no records read, no checklist that would paint every type "Not on file"
   })
 
   // Catches: an employee read error treated as "not a guard", so the 201 panels vanish with no word that anything went wrong.
@@ -59,6 +62,7 @@ describe('DocumentsTab reads that could not be trusted', () => {
     render(await DocumentsTab({ employeeId: 'e1' }))
     expect(screen.getByText(/Couldn.t load the 201 file details/)).toBeInTheDocument()
     expect(screen.getByText('documents table')).toBeInTheDocument()
+    expect(screen.getByText('201 checklist')).toBeInTheDocument()
   })
 
   // Catches: the 201 record read swallowing a failure into [], so a guard whose record read could not load

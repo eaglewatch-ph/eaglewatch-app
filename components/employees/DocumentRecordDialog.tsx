@@ -41,6 +41,8 @@ export function DocumentRecordDialog(props: {
   employeeId: string
   documentTypes: DocumentType[]
   record?: DocumentRecord
+  // Add form only: the document type the form opens on (the 201 Files checklist's "Upload" on a type with no record yet).
+  initialTypeId?: string
   // The employee's licence expiry on file (employees.license_expiry_date), when the mount has it. Shown in the
   // Security License hint and sent as the compare-and-swap baseline of the licence sync. `known: false` = the mount
   // doesn't have it: the hint makes no "on file" claim and the action reads the licence once itself.
@@ -79,7 +81,7 @@ export function DocumentRecordDialog(props: {
   const busy = saving || preparing
   const [lowRes, setLowRes] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [typeId, setTypeId] = useState(props.record?.document_type_id ?? '')
+  const [typeId, setTypeId] = useState(props.record?.document_type_id ?? props.initialTypeId ?? '')
   const [issue, setIssue] = useState(props.record?.issue_date ?? '')
   const [expiry, setExpiry] = useState(props.record?.expiry_date ?? '')
   const [number, setNumber] = useState(props.record?.document_number ?? '')
@@ -132,7 +134,7 @@ export function DocumentRecordDialog(props: {
   // otherwise a stale `file`/value from a prior session leaks into the next record.
   useEffect(() => {
     if (!open) return
-    setTypeId(props.record?.document_type_id ?? '')
+    setTypeId(props.record?.document_type_id ?? props.initialTypeId ?? '')
     setIssue(props.record?.issue_date ?? '')
     setExpiry(props.record?.expiry_date ?? '')
     setNumber(props.record?.document_number ?? '')

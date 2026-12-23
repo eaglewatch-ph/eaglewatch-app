@@ -318,7 +318,6 @@
   "app/dashboard/admin/human-resources/placement-finder/page.tsx": 1,
   "app/dashboard/admin/human-resources/security-assistants/SaRowActions.tsx": 4,
   "app/dashboard/admin/human-resources/security-assistants/page.tsx": 66,
-  "app/dashboard/admin/human-resources/supervisors/PermanentOutTab.tsx": 36,
   "app/dashboard/admin/human-resources/supervisors/PromotionsFilterBar.tsx": 6,
   "app/dashboard/admin/human-resources/supervisors/PromotionsTab.tsx": 13,
   "app/dashboard/admin/human-resources/supervisors/SupervisorColumnToggles.tsx": 10,

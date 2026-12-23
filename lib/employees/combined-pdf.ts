@@ -1,0 +1,78 @@
+// lib/employees/combined-pdf.ts
+// Pure core of the 201 Files "download selected as one PDF": a cover page (guard code, the files included, the files skipped, when it was
+// made) followed by each selected scan in the order given. PDFs are merged page by page, JPEG / PNG scans become one page each; anything
+// else, or a file that will not open, is skipped and named on the cover. No I/O: the route reads the objects and passes the bytes in.
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+
+export const COMBINED_PDF_MAX_FILES = 40
+
+export type CombinedPdfItem = { label: string; mimeType: string | null; bytes: Uint8Array }
+export type CombinedPdfSkipped = { label: string; reason: string }
+
+// Standard fonts draw WinAnsi only: anything else would throw mid-document.
+const safe = (s: string) => s.replace(/[^\x20-\x7e]/g, '?')
+
+const PAGE_W = 595.28
+const PAGE_H = 841.89
+const MARGIN = 40
+
+/** Pages and the names of what could not be added. `included` lists labels in page order. */
+export async function buildCombinedPdf(input: {
+  guardCode: string | null
+  generatedAtText: string
+  items: CombinedPdfItem[]
+  /** Files the caller could not read at all (missing object): named on the cover with the rest. */
+  unreadable?: CombinedPdfSkipped[]
+}): Promise<{ bytes: Uint8Array; included: string[]; skipped: CombinedPdfSkipped[] }> {
+  const body = await PDFDocument.create()
+  const included: string[] = []
+  const skipped: CombinedPdfSkipped[] = [...(input.unreadable ?? [])]
+
+  for (const it of input.items) {
+    try {
+      if (it.mimeType === 'application/pdf') {
+        const src = await PDFDocument.load(it.bytes)
+        for (const p of await body.copyPages(src, src.getPageIndices())) body.addPage(p)
+      } else if (it.mimeType === 'image/jpeg' || it.mimeType === 'image/png') {
+        const img = it.mimeType === 'image/png' ? await body.embedPng(it.bytes) : await body.embedJpg(it.bytes)
+        const scale = Math.min((PAGE_W - 2 * MARGIN) / img.width, (PAGE_H - 2 * MARGIN) / img.height, 1)
+        const w = img.width * scale
+        const h = img.height * scale
+        const page = body.addPage([PAGE_W, PAGE_H])
+        page.drawImage(img, { x: (PAGE_W - w) / 2, y: (PAGE_H - h) / 2, width: w, height: h })
+      } else {
+        skipped.push({ label: it.label, reason: 'File type cannot be merged' })
+        continue
+      }
+      included.push(it.label)
+    } catch {
+      skipped.push({ label: it.label, reason: 'File could not be read' })
+    }
+  }
+
+  const out = await PDFDocument.create()
+  const font = await out.embedFont(StandardFonts.Helvetica)
+  const bold = await out.embedFont(StandardFonts.HelveticaBold)
+  let page = out.addPage([PAGE_W, PAGE_H])
+  let y = PAGE_H - MARGIN
+  const line = (text: string, o: { size?: number; bold?: boolean } = {}) => {
+    const size = o.size ?? 11
+    if (y < MARGIN + size) { page = out.addPage([PAGE_W, PAGE_H]); y = PAGE_H - MARGIN }
+    y -= size + 4
+    page.drawText(safe(text).slice(0, 95), { x: MARGIN, y, size, font: o.bold ? bold : font, color: rgb(0, 0, 0) })
+  }
+  line('201 Files: combined documents', { size: 18, bold: true })
+  line(`Guard code: ${input.guardCode ?? 'not set'}`)
+  line(`Generated: ${input.generatedAtText}`)
+  line('')
+  line(`Included (${included.length})`, { bold: true })
+  for (const l of included) line(`- ${l}`)
+  if (included.length === 0) line('Nothing could be included.')
+  if (skipped.length > 0) {
+    line('')
+    line(`Skipped (${skipped.length})`, { bold: true })
+    for (const s of skipped) line(`- ${s.label}: ${s.reason}`)
+  }
+  if (body.getPageCount() > 0) for (const p of await out.copyPages(body, body.getPageIndices())) out.addPage(p)
+  return { bytes: await out.save(), included, skipped }
+}

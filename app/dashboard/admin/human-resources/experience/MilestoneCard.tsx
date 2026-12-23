@@ -42,7 +42,7 @@ export function MilestoneCard({
             Awards worklist
             {pendingCount > 0 && <StatusChip tone="warning">Pending {pendingCount}</StatusChip>}
             {overdueCount > 0 && (
-              <span title={`${overdueCount} pending milestone${overdueCount === 1 ? '' : 's'} past their anniversary date`}>
+              <span className="inline-flex" title={`${overdueCount} pending milestone${overdueCount === 1 ? '' : 's'} past their anniversary date`}>
                 <StatusChip tone="danger">Overdue {overdueCount}</StatusChip>
               </span>
             )}

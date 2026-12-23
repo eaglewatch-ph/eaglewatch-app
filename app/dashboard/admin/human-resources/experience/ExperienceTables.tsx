@@ -203,7 +203,7 @@ export function ExperienceTables({
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
       <Panel className="min-w-0" title={`Gained (${gained.length})`} actions={<ExportLink type="gained" label="Export gained" />}>
-        <ResponsiveTable columns={gainedColumns} rows={gainedView.slice} page={gainedView.page} rowKey={(r) => r.id} cardVariant="list"
+        <ResponsiveTable columns={gainedColumns} rows={gainedView.slice} page={gainedView.page} rowKey={(r) => r.id} cardVariant="list" tableMinWidth="900px"
           emptyState={<EmptyState kind="nothing-yet" message="No guards gained in this window." />} />
         <PagerFooter page={gainedView.page} pages={gainedView.pages} total={gained.length} onPage={setGainedPage} />
       </Panel>
@@ -219,7 +219,7 @@ export function ExperienceTables({
         </>}
         actions={<ExportLink type="lost" label="Export lost" />}
       >
-        <ResponsiveTable columns={lostColumns} rows={lostView.slice} page={lostView.page} rowKey={(r) => r.id} cardVariant="list"
+        <ResponsiveTable columns={lostColumns} rows={lostView.slice} page={lostView.page} rowKey={(r) => r.id} cardVariant="list" tableMinWidth="1100px"
           emptyState={<EmptyState kind="nothing-yet" message={lostFilters.length
             ? `No exits in this window match ${lostFilters.join(' + ')}.`
             : 'No guards lost in this window.'} />} />

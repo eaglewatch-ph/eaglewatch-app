@@ -359,7 +359,7 @@ select is((select string_agg(key || '=' || hr_only, ',' order by key) from publi
   'H1. a catalog type is HR-only, the existing types are not');
 select is((select string_agg(key || '=' || chase_hard_copy, ',' order by key) from public.document_types where key in ('diploma', 'nbi_clearance')),
   'diploma=false,nbi_clearance=true', 'H1b. originals of a catalog type are not chased, of an existing type still are');
--- Catches: part of the catalog left open or chased, whichever of the two migrations ran first.
+-- Catches: a catalog type left open to supervisors or chased.
 select is((select count(*) filter (where hr_only and not chase_hard_copy) || ' of ' || count(*) from public.document_types
             where created_at = (select created_at from public.document_types where key = 'diploma')),
   '47 of 47', 'H1c. every catalog type is HR-only and not chased');

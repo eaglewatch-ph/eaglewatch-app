@@ -1,16 +1,11 @@
 -- HR-only document types (owner decision 2026-12-23): the document types added from now on are readable by HR / the admin tier only,
 -- plus the guard's own rows through the existing self arm. Every type that exists today keeps exactly today's read rule.
 --
--- Sorts BEFORE 20270306103000_doc201_full_201_catalog on purpose: that file's plain INSERTs take the new default, so its types are
--- HR-only without naming the column.
+-- Sorts BEFORE 20270306103000_doc201_full_201_catalog on purpose: that file names the two columns added here, so run first it stops
+-- on the missing column and adds nothing.
 --
 -- COLUMN. document_types.hr_only boolean NOT NULL: added with DEFAULT false (existing rows read false), then the default
 -- becomes true, so a type created later is HR-only until it is opened.
--- WRONG ORDER. If the catalog file ran first, the rows it inserted are set HR-only and not chased when the columns are first
--- created. They are one INSERT, so they share one created_at, which nothing edits (the type editor can change a key, a label or a
--- sort_order): the group of 20 rows or more with the same created_at. The first types were seeded 8 at a time and types made by
--- hand share none, so in the normal order there is no such group and nothing is touched. A re-run touches no row (a type opened
--- since stays open).
 -- HARD COPIES (owner decision 2026-12-23): originals of the new types are not chased. document_types.chase_hard_copy (existing rows
 -- true, new rows false; independent of hr_only). doc201_copy_rows leaves such a paper out unless it has an active promise or
 -- collected mark; p_whole_file (also on doc201_copy_status) lists everything, for the employee profile and HR's due-date dialog.
@@ -49,24 +44,18 @@ DECLARE
   r          record;
   v_qual     text;
   v_old      constant text := $f$(dt.key = 'resignation_letter'::text)$f$;
-  v_first    boolean;
   v_def      text;
   v_comment  text;
 BEGIN
   PERFORM set_config('lock_timeout', '2s', true);
   PERFORM set_config('transaction_timeout', '20s', true);
 
-  v_first := NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'document_types' AND column_name = 'hr_only');
   ALTER TABLE public.document_types ADD COLUMN IF NOT EXISTS hr_only boolean NOT NULL DEFAULT false;
   ALTER TABLE public.document_types ALTER COLUMN hr_only SET DEFAULT true;
   ALTER TABLE public.document_types ADD COLUMN IF NOT EXISTS chase_hard_copy boolean NOT NULL DEFAULT true;
   ALTER TABLE public.document_types ALTER COLUMN chase_hard_copy SET DEFAULT false;
   COMMENT ON COLUMN public.document_types.chase_hard_copy IS
     'TRUE: a missing original of this type is chased (Hard Copies lists, counts, exports, Bring original). FALSE (the default for new types): listed there only while HR has a due date or a collected mark on it.';
-  IF v_first THEN
-    UPDATE public.document_types SET hr_only = true, chase_hard_copy = false
-     WHERE created_at IN (SELECT c.created_at FROM public.document_types c GROUP BY c.created_at HAVING count(*) >= 20);
-  END IF;
   COMMENT ON COLUMN public.document_types.hr_only IS
     'TRUE: records, scans and history of this type are readable by HR / the admin tier only (and the guard''s own rows). New types default to TRUE; set FALSE to open a type to the in-scope supervisor and Security Assistant.';
 
@@ -202,10 +191,6 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'document_types'
                     AND column_name = 'chase_hard_copy' AND is_nullable = 'NO' AND column_default = 'false') THEN
     v_problems := v_problems || 'document_types.chase_hard_copy is not NOT NULL DEFAULT false'::text;
-  END IF;
-  IF v_first AND EXISTS (SELECT 1 FROM public.document_types
-                          GROUP BY created_at HAVING count(*) >= 20 AND bool_or(NOT hr_only OR chase_hard_copy)) THEN
-    v_problems := v_problems || 'a catalog type present before this file is open or chased'::text;
   END IF;
   FOR r IN SELECT * FROM (VALUES
       ('public.doc201_copy_rows(date, uuid, uuid[], boolean, boolean)', 'chase_hard_copy', true),

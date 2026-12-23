@@ -607,8 +607,8 @@ insert into public.document_types (id, key, label, requires_expiry) values ('d0c
 insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name, user_id)
 values (pg_temp.eid(200), 'guard', 'on_duty', pg_temp.did(1), 'pgtap', 'ob-hr', pg_temp.uid(8));
 select pg_temp.mk(200, t, '2030-01-01') from unnest(array['pgtap_ob_a', 'pgtap_ob_c', 'pgtap_ob_hr']) t;
-select pg_temp.setv('hr', pg_temp.prom(200, -1, typ => 'pgtap_ob_hr')::text);
-select pg_temp.setv('open', pg_temp.prom(200, -1, typ => 'pgtap_ob_a')::text);
+select pg_temp.setv('hr', pg_temp.prom(200, -1, ago => 3, typ => 'pgtap_ob_hr')::text);
+select pg_temp.setv('open', pg_temp.prom(200, -1, ago => 3, typ => 'pgtap_ob_a')::text);
 create function pg_temp.told(k text, r text) returns boolean language sql as
   $$ select exists (select 1 from public.doc201_promise_notice_base(pg_temp.today()) b where b.promise_id = pg_temp.vu(k) and b.recipient_role = r) $$;
 select ok(not pg_temp.told('hr', 'supervisor'), 'H1. an overdue HR-only paper reaches no supervisor');

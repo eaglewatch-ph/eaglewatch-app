@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // deletes a person's assignments and employees.detachment_id is null, so Last Detachment / Position / Allowance all rendered blank although the
 // allowance record, employees.position and the closed employment episode still hold them.
 const orders: string[] = []
+const orderCalls: { table: string; col: string; ascending?: boolean; nullsFirst?: boolean }[] = []
 const state = {
   countError: null as unknown, allowanceError: null as unknown, episodesError: null as unknown,
   emp: {} as Record<string, unknown>, allowance: [] as unknown[], episodes: [] as unknown[],
@@ -16,7 +17,11 @@ const builder = (table: string) => {
   let head = false
   const b: Record<string, unknown> = {}
   for (const m of ['select', 'in', 'range', 'not']) b[m] = (_a?: unknown, opts?: { head?: boolean }) => { if (opts?.head) head = true; return b }
-  b.order = (col: string) => { orders.push(col); return b }
+  b.order = (col: string, opts?: { ascending?: boolean; nullsFirst?: boolean }) => {
+    orders.push(col)
+    orderCalls.push({ table, col, ascending: opts?.ascending, nullsFirst: opts?.nullsFirst })
+    return b
+  }
   b.then = (resolve: (r: unknown) => unknown) =>
     resolve(
       head ? { count: state.countError ? null : 1, error: state.countError }
@@ -38,6 +43,7 @@ import PermanentOutTab from '../PermanentOutTab'
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   orders.length = 0
+  orderCalls.length = 0
   state.countError = null
   state.allowanceError = null
   state.episodesError = null
@@ -76,6 +82,12 @@ describe('PermanentOutTab', () => {
       { employee_id: 'e1', detachment_id: 'd-ep', end_date: '2026-01-01', start_date: '2025-01-01', created_at: '2025-01-01T00:00:00Z', exit_reason: 'resigned', detachments: { name: 'Episode Post' } },
     ]
     const html = renderToStaticMarkup(await PermanentOutTab({ page: 1 }))
+    // "last row wins" only holds if the read really is ascending: effective_from, then updated_at (nulls first), then the unique id tiebreak
+    expect(orderCalls.filter((o) => o.table === 'detachment_supervisor_allowance').map(({ col, ascending, nullsFirst }) => ({ col, ascending, nullsFirst }))).toEqual([
+      { col: 'effective_from', ascending: true, nullsFirst: undefined },
+      { col: 'updated_at', ascending: true, nullsFirst: true },
+      { col: 'id', ascending: true, nullsFirst: undefined },
+    ])
     expect(html).toContain('Latest Allowance Post')
     expect(html).toContain('Supervisor II')
     expect(html).toContain('2,500')

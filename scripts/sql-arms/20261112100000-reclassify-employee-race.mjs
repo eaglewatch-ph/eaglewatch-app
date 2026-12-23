@@ -130,7 +130,7 @@ CREATE TRIGGER store_groups_lock_sup BEFORE INSERT OR UPDATE OR DELETE ON public
 ${OFFBOARD_MIG}
 -- what 20270309110000 reads, and the two helpers its read policy names (the policy is not under test here)
 CREATE TABLE public.detachment_supervisor_allowance (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), detachment_id uuid NOT NULL,
-  employee_id uuid NOT NULL, client_subsidized text, agency_subsidized text, effective_from date NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+  employee_id uuid NOT NULL, client_subsidized text, agency_subsidized text, effective_from date NOT NULL, effective_to date, updated_at timestamptz NOT NULL DEFAULT now());
 CREATE FUNCTION public.is_active_user() RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false';
 CREATE FUNCTION public.is_admin_tier() RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false';
 ${EXIT_MIG}

@@ -1,7 +1,7 @@
 -- When a supervisor / SA leaves permanently, clear_supervisor_assignment_on_permanent_out() deletes their
 -- detachment_supervisors rows (20260722160000). That delete stays: it keeps a departed commander off signed Promotion
 -- Orders. It also threw away the only record of their last post, position and allowance rate. From now on the same
--- statement saves what it deletes into supervisor_exit_snapshots, so HR keeps it.
+-- statement saves what it deletes into supervisor_exit_snapshots, so HR keeps it, with the allowance rate in force that day.
 --
 -- No backfill: rows deleted before this migration are gone.
 --
@@ -11,7 +11,7 @@
 CREATE TABLE public.supervisor_exit_snapshots (
   id                       uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   employee_id              uuid NOT NULL REFERENCES public.employees (id) ON DELETE CASCADE,
-  exited_at                timestamptz NOT NULL DEFAULT now(),
+  exited_at                timestamptz NOT NULL,
   exit_status              text NOT NULL,
   detachment_id            uuid REFERENCES public.detachments (id) ON DELETE SET NULL,
   detachment_name          text,
@@ -45,18 +45,30 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-  v_today date := (now() AT TIME ZONE 'Asia/Manila')::date;
+  v_today      date := (now() AT TIME ZONE 'Asia/Manila')::date;
+  -- a change between two permanent-out statuses is a correction of the same exit, not a new one
+  v_correction boolean := coalesce(old.status, '') IN ('dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased');
+  v_exited_at  timestamptz;
 BEGIN
-  -- One statement: what is saved is exactly what is deleted.
+  -- Deletes nothing: it only fires the table's BEFORE STATEMENT triggers (store_groups_lock_sup, then zz_sa_territory_write_lock,
+  -- which always locks), so every other writer of the table has committed before the next statement takes its fresh READ COMMITTED
+  -- snapshot. Without it, a roster save committing while the delete waits for the lock leaves its re-inserted row unseen. The locks
+  -- and their order are the delete's own, only taken one statement earlier.
+  DELETE FROM public.detachment_supervisors WHERE false;
+  -- the clock, not now(): two exits in one transaction must not share a time. All rows of one exit share this one.
+  v_exited_at := clock_timestamp();
+
+  -- One statement: what is saved is exactly what is deleted. On a correction the assignments still go, but they are saved only for
+  -- someone with no row yet (they left before this table existed): otherwise the exit's own rows stay the newest.
   WITH gone AS (
     DELETE FROM public.detachment_supervisors
      WHERE employee_id = new.id
     RETURNING detachment_id, position, shift
   )
   INSERT INTO public.supervisor_exit_snapshots
-    (employee_id, exit_status, detachment_id, detachment_name, position, shift,
+    (employee_id, exited_at, exit_status, detachment_id, detachment_name, position, shift,
      client_subsidized, agency_subsidized, allowance_effective_from)
-  SELECT new.id, new.status, g.detachment_id, d.name, g.position, g.shift,
+  SELECT new.id, v_exited_at, new.status, g.detachment_id, d.name, g.position, g.shift,
          a.client_subsidized, a.agency_subsidized, a.effective_from
     FROM gone g
     LEFT JOIN public.detachments d ON d.id = g.detachment_id
@@ -66,16 +78,16 @@ BEGIN
        WHERE x.detachment_id = g.detachment_id
          AND x.employee_id = new.id
          AND x.effective_from <= v_today
+         AND (x.effective_to IS NULL OR x.effective_to >= v_today)
        ORDER BY x.effective_from DESC, x.updated_at DESC NULLS LAST, x.id DESC
        LIMIT 1
-    ) a ON true;
+    ) a ON true
+   WHERE NOT (v_correction AND EXISTS (SELECT 1 FROM public.supervisor_exit_snapshots s WHERE s.employee_id = new.id));
 
   -- A supervisor / SA who left with no assignment still gets a row, with no post: otherwise the post saved at an
-  -- EARLIER exit would be read as this one's. A change between two permanent-out statuses is the same exit.
-  IF NOT FOUND
-     AND coalesce(old.status, '') NOT IN ('dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased')
-     AND new.employee_type IN ('supervisor', 'sa') THEN
-    INSERT INTO public.supervisor_exit_snapshots (employee_id, exit_status) VALUES (new.id, new.status);
+  -- EARLIER exit would be read as this one's. A correction is the same exit, so it adds none.
+  IF NOT FOUND AND NOT v_correction AND new.employee_type IN ('supervisor', 'sa') THEN
+    INSERT INTO public.supervisor_exit_snapshots (employee_id, exited_at, exit_status) VALUES (new.id, v_exited_at, new.status);
   END IF;
   RETURN new;
 END;

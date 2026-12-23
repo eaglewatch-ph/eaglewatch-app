@@ -109,7 +109,7 @@ ${mirror}
 ${rd('supabase/migrations/20260722160000_clear_supervisor_assignment_on_permanent_out.sql')}
 -- the offboarding function as it is now, and the allowance rows it reads
 CREATE TABLE public.detachment_supervisor_allowance (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), detachment_id uuid NOT NULL,
-  employee_id uuid NOT NULL, client_subsidized text, agency_subsidized text, effective_from date NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+  employee_id uuid NOT NULL, client_subsidized text, agency_subsidized text, effective_from date NOT NULL, effective_to date, updated_at timestamptz NOT NULL DEFAULT now());
 ${rd('supabase/migrations/20270309110000_supervisor_exit_snapshots.sql')}
 ${N0}
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;

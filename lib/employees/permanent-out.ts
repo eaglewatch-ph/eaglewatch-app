@@ -8,7 +8,10 @@
 // and to employees_status_audit for the date they went out.
 // Going permanent-out deletes the person's detachment_supervisors rows
 // (trg_clear_supervisor_assignment_on_permanent_out), and employees.detachment_id is
-// normally empty by then too, so the fallbacks below recover what survives:
+// normally empty by then too. That trigger saves what it deletes in supervisor_exit_snapshots: the posts of the person's
+// NEWEST exit (every row sharing the greatest exited_at) win over every other source, the highest rank shown as last with
+// its position and rate exactly as saved, the rest listed as other posts. A newest exit with no post, or none at all
+// (they left before the table existed), falls back to what else survives:
 // detachment = assignment, else the latest
 // allowance record, else employees.detachment_id, else the last closed episode;
 // position = assignment, else employees.position.
@@ -29,9 +32,10 @@ import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 export const PERMANENT_OUT_PAGE_SIZE = 50
 
 export type PermanentOutPost = {
-  detachmentId: string
+  /** null: a post saved at the exit whose store row has been deleted since. */
+  detachmentId: string | null
   name: string | null
-  /** Latest saved rate for this person at this post, as stored. */
+  /** The rate saved at the exit, else the latest saved rate for this person at this post; as stored. */
   clientRate: string | null
   agencyRate: string | null
 }
@@ -45,14 +49,25 @@ export type PermanentOutRow = {
   position: string | null
   lastDetachmentId: string | null
   lastDetachmentName: string | null
-  /** Latest saved rate at the last detachment, as stored. */
+  /** The rate saved at the exit, else the latest saved rate at the last detachment; as stored. */
   clientRate: string | null
   agencyRate: string | null
-  /** Other distinct detachments from assignments and allowance records, by name. */
+  /** The other posts saved at the exit, and other detachments from assignments and allowance records, by name. */
   otherPosts: PermanentOutPost[]
   /** YYYY-MM-DD: the PHT day of the latest permanent-out status row, else the employment history's end date. */
   dateOut: string | null
   dateOutSource: 'status_change' | 'employment_history' | null
+}
+
+type ExitRow = {
+  id: string
+  employee_id: string
+  exited_at: string
+  detachment_id: string | null
+  detachment_name: string | null
+  position: string | null
+  client_subsidized: string | null
+  agency_subsidized: string | null
 }
 
 /**
@@ -85,7 +100,7 @@ export async function loadPermanentOut(
   // Chunked by employee_id (the record grows unbounded); per-employee rows stay within one chunk so the ordering-dependent
   // dedup below is unaffected. Unique `id` tiebreak is appended after the orders below.
   /* eslint-disable @typescript-eslint/no-explicit-any */
-  const [dsRows, allowanceRows, auditRows, episodeRows] = await Promise.all([
+  const [dsRows, allowanceRows, auditRows, episodeRows, exitRows] = await Promise.all([
     selectAllInChunks<any>(empIds, (chunk) =>
       supabase
         .from('detachment_supervisors')
@@ -112,6 +127,11 @@ export async function loadPermanentOut(
       supabase
         .from('employee_employment_episodes')
         .select('employee_id, detachment_id, end_date, start_date, created_at, exit_reason, source, detachments:detachment_id(name)')
+        .in('employee_id', chunk)),
+    selectAllInChunks<ExitRow>(empIds, (chunk) =>
+      supabase
+        .from('supervisor_exit_snapshots')
+        .select('id, employee_id, exited_at, detachment_id, detachment_name, position, client_subsidized, agency_subsidized')
         .in('employee_id', chunk)),
   ])
 
@@ -164,24 +184,45 @@ export async function loadPermanentOut(
   }
   /* eslint-enable @typescript-eslint/no-explicit-any */
 
+  // The newest exit per person. One server writes exited_at in one format, so the strings compare in time order.
+  const exitByEmp = new Map<string, ExitRow[]>()
+  for (const r of exitRows) {
+    const rows = exitByEmp.get(r.employee_id)
+    if (!rows || r.exited_at > rows[0].exited_at) exitByEmp.set(r.employee_id, [r])
+    else if (r.exited_at === rows[0].exited_at) rows.push(r)
+  }
+
   return employees.map((e) => {
     const primary = primaryByEmp.get(e.id)
     const latestAllow = latestAllowDetByEmp.get(e.id)
     const episodes = episodesByEmp.get(e.id) ?? []
     const episode = pickLastClosedDetachment(episodes)
-    const detId: string | null = primary?.detachment_id ?? latestAllow?.id ?? e.detachment_id ?? episode?.detachment_id ?? null
-    const detName: string | null = primary?.detachment_id ? primary.detachment_name
+    // The posts saved at the newest exit, highest rank first; empty when that exit had none on record, or none was saved.
+    const saved = (exitByEmp.get(e.id) ?? [])
+      .filter((r) => r.detachment_id || r.detachment_name || r.position)
+      .sort((a, b) => positionRank(a.position) - positionRank(b.position)
+        || (a.detachment_name ?? '').localeCompare(b.detachment_name ?? '') || a.id.localeCompare(b.id))
+    const [last, ...savedOthers] = saved
+    const detId: string | null = last ? last.detachment_id
+      : (primary?.detachment_id ?? latestAllow?.id ?? e.detachment_id ?? episode?.detachment_id ?? null)
+    const detName: string | null = last ? last.detachment_name
+      : primary?.detachment_id ? primary.detachment_name
       : latestAllow ? latestAllow.name
       : e.detachment_id ? (e.detachments?.name ?? null)
       : (episode?.detachments?.name ?? null)
-    const allow = detId ? allowByKey.get(`${detId}:${e.id}`) : undefined
-    const otherPosts = [...(postsByEmp.get(e.id) ?? [])]
-      .filter(([id]) => id !== detId)
-      .map(([id, name]): PermanentOutPost => {
-        const rate = allowByKey.get(`${id}:${e.id}`)
-        return { detachmentId: id, name, clientRate: rate?.client ?? null, agencyRate: rate?.agency ?? null }
-      })
-      .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || a.detachmentId.localeCompare(b.detachmentId))
+    // A saved post keeps its own rate, a null one included: no other or later rate stands in for it.
+    const allow = !last && detId ? allowByKey.get(`${detId}:${e.id}`) : undefined
+    const savedIds = new Set(saved.map((r) => r.detachment_id))
+    const otherPosts = [
+      ...savedOthers.map((r): PermanentOutPost =>
+        ({ detachmentId: r.detachment_id, name: r.detachment_name, clientRate: r.client_subsidized, agencyRate: r.agency_subsidized })),
+      ...[...(postsByEmp.get(e.id) ?? [])]
+        .filter(([id]) => id !== detId && !savedIds.has(id))
+        .map(([id, name]): PermanentOutPost => {
+          const rate = allowByKey.get(`${id}:${e.id}`)
+          return { detachmentId: id, name, clientRate: rate?.client ?? null, agencyRate: rate?.agency ?? null }
+        }),
+    ].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || (a.detachmentId ?? '').localeCompare(b.detachmentId ?? ''))
     const changedAt = dateOutByEmp.get(e.id)
     const historyDate = changedAt ? null : latestClosedEndDate(episodes)
     return {
@@ -190,11 +231,11 @@ export async function loadPermanentOut(
       guardCode: e.guard_code ?? null,
       previousGuardCodes: e.previous_guard_codes ?? [],
       status: e.status,
-      position: primary?.position ?? e.position ?? null,
+      position: (last ? last.position : primary?.position) ?? e.position ?? null,
       lastDetachmentId: detId,
       lastDetachmentName: detName,
-      clientRate: allow?.client ?? null,
-      agencyRate: allow?.agency ?? null,
+      clientRate: last ? last.client_subsidized : (allow?.client ?? null),
+      agencyRate: last ? last.agency_subsidized : (allow?.agency ?? null),
       otherPosts,
       dateOut: changedAt ? phtDateOf(changedAt) : historyDate,
       dateOutSource: changedAt ? 'status_change' : historyDate ? 'employment_history' : null,

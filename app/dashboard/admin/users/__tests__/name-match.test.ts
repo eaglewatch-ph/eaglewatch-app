@@ -271,6 +271,21 @@ describe('lookupOfficeNameMatches', () => {
     expect(r.matches.get('p1')).toMatchObject({ id: 'now', linked_login_count: 0 })
   })
 
+  // Catches: the hint reading as a clean match when the wide pool holds other employees with the same name (one with a login, one who has left), so
+  // the admin trusts a guard who may not be the person; and a lone match wrongly reporting namesakes.
+  it('counts the other wide-pool employees with the same name; a lone match has none', async () => {
+    const f = fake([
+      { id: 'now', first_name: 'Juan', last_name: 'Dela Cruz', status: 'on_duty', user_id: null, linked_user_ids: [] },
+      { id: 'logged', first_name: 'Juan', last_name: 'Dela Cruz', status: 'on_duty', user_id: U1 },
+      { id: 'old', first_name: 'Juan', last_name: 'Dela Cruz', status: 'resigned' },
+      { id: 'other', first_name: 'Pedro', last_name: 'Dela Cruz', status: 'on_duty' },
+      { id: 'solo', first_name: 'Ana', last_name: 'Reyes', status: 'on_duty', user_id: null },
+    ])
+    const r = await lookupOfficeNameMatches(f.client, [{ id: 'p1', name: 'Juan Dela Cruz' }, { id: 'p2', name: 'Ana Reyes' }])
+    expect(r.matches.get('p1')).toMatchObject({ id: 'now', namesake_count: 2 })
+    expect(r.matches.get('p2')).toMatchObject({ id: 'solo', namesake_count: 0 })
+  })
+
   // Catches: guessing between two wide-pool namesakes when no login-free active guard matches (a coin flip the admin would trust).
   it('two wide-pool namesakes and no narrow match give no hint', async () => {
     const f = fake([

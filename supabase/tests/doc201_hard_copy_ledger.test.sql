@@ -57,7 +57,7 @@ insert into public.document_types (id, key, label, requires_expiry, hr_only) val
   ('d0c22600-0000-4000-8000-00000000a001', 'pgtap_hc_a', 'pgTAP HC A', true, false),
   ('d0c22600-0000-4000-8000-00000000a002', 'pgtap_hc_b', 'pgTAP HC B', true, false),
   ('d0c22600-0000-4000-8000-00000000a003', 'pgtap_hc_u', 'pgTAP HC U (undated)', false, false);
-update public.document_types set chase_hard_copy = true where key like 'pgtap%';  -- these stand for existing types, whose originals are chased
+update public.document_types set chase_hard_copy = true, hr_only = false where key like 'pgtap%';  -- these stand for existing types: chased, open to supervisors
 
 create function pg_temp.eid(n int) returns uuid language sql immutable as
   $$ select ('d0c22600-0000-4000-9000-' || lpad(to_hex(n), 12, '0'))::uuid $$;

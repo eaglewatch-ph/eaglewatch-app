@@ -65,7 +65,7 @@ insert into public.document_types (id, key, label, requires_expiry) values
   ('d0c22705-0000-4000-8000-00000000a001', 'pgtap_ob_a', 'pgTAP OB A', true),
   ('d0c22705-0000-4000-8000-00000000a002', 'pgtap_ob_b', 'pgTAP OB B', true),
   ('d0c22705-0000-4000-8000-00000000a003', 'pgtap_ob_c', 'pgTAP OB C', true);
-update public.document_types set chase_hard_copy = true where key like 'pgtap%';  -- these stand for existing types, whose originals are chased
+update public.document_types set chase_hard_copy = true, hr_only = false where key like 'pgtap%';  -- these stand for existing types: chased, open to supervisors
 
 -- guards g1..g12 on D1 with an account each (g1 also a linked alternate), supervisors e101 (assigned), e102 (covering), e103 (coverage ended)
 insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name, user_id)

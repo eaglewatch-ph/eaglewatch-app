@@ -1,6 +1,6 @@
 // lib/uir/late-filing.ts
-// Pure helpers for the "Filed late" marker and the filing-time stamp. No clock reads: callers pass the instants.
-import { addDaysPHT, diffDaysPHT, phtDateOf } from '@/lib/datetime/pht'
+// Pure helpers for the "Filed late" marker, the filing-time stamp and the wrong-day question. No clock reads: callers pass the instants.
+import { addDaysPHT, diffDaysPHT, phtDateOf, phtLocalToIso } from '@/lib/datetime/pht'
 
 const validInstant = (iso: string | null | undefined): iso is string =>
   typeof iso === 'string' && iso !== '' && !Number.isNaN(new Date(iso).getTime())
@@ -71,4 +71,26 @@ export function parseFiledAt(raw: unknown): string | null {
   if (Number.isNaN(ms)) return null
   const d = new Date(ms)
   return d.getUTCFullYear() >= 1970 && d.getUTCFullYear() <= 9999 ? d.toISOString() : null
+}
+
+// A night-shift guard can date an after-midnight incident with the day the shift STARTED, so it reads 24 h too early.
+/** A little under 24 h: an incident time rounded up still counts as that slip. */
+export const WRONG_DAY_MIN_MS = (23 * 60 + 50) * 60_000
+/** Up to an hour and a half of ordinary delay between the incident and the Submit tap. */
+export const WRONG_DAY_MAX_MS = (25 * 60 + 30) * 60_000
+
+const LOCAL_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/
+
+/**
+ * `typedLocal` is the form's PHT wall-clock "YYYY-MM-DDTHH:mm". When it is about 24 h before the filing instant, returns
+ * the same clock time one PHT day later; otherwise (and on blank or invalid input) null. A blank TIME field cannot be
+ * seen here (`joinLocalDateTime` turns it into 00:00): the caller must not ask then.
+ */
+export function nextDayIncidentSuggestion(typedLocal: string, filedAtIso: string): string | null {
+  if (!LOCAL_DATE_TIME.test(typedLocal) || !validInstant(filedAtIso)) return null
+  const typedIso = phtLocalToIso(typedLocal)
+  if (!typedIso) return null
+  const gapMs = new Date(filedAtIso).getTime() - new Date(typedIso).getTime()
+  if (gapMs < WRONG_DAY_MIN_MS || gapMs > WRONG_DAY_MAX_MS) return null
+  return `${addDaysPHT(typedLocal.slice(0, 10), 1)}${typedLocal.slice(10)}`
 }

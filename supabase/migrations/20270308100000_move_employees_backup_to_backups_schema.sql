@@ -9,3 +9,7 @@
 -- IF EXISTS: the table exists only in production, so this does nothing on a replay from zero, and
 -- nothing if it runs a second time.
 ALTER TABLE IF EXISTS public.employees_backup_20261216_sa_hq SET SCHEMA backups;
+
+-- Belt and braces, as in 20260806160000: SET SCHEMA keeps a table's grants, and the grant audit reads
+-- only `public`. Schema-wide because REVOKE has no IF EXISTS and the table is absent on a replay.
+REVOKE ALL ON ALL TABLES IN SCHEMA backups FROM PUBLIC, anon, authenticated;

@@ -798,7 +798,7 @@ function ShellInner<TRow>(props: Props<TRow>) {
                       (config.resultSummary?.activeFilters.length ?? 0) > 0
                     }
                     clearFiltersHref={clearFiltersHref}
-                    onClearFilters={onClearFilters}
+                    onClearFilters={onClearFilters && (() => { searchResetRef.current?.(); onClearFilters() })}
                     focusedRowId={focusedRowId}
                     renderStatus={renderStatus}
                     onChipClick={onChipClick}

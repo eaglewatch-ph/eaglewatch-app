@@ -812,6 +812,7 @@ export function AwardsWorklistClient({
         <ResponsiveTable
           columns={columns}
           rows={pageRows}
+          page={page}
           rowKey={rowKey}
           cardVariant="list"
           rowPadClass="py-3"

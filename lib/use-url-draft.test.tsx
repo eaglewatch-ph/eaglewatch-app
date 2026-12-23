@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
-import { useUrlDraft } from './use-url-draft'
+import { useUrlDraft, flushPendingUrlDrafts } from './use-url-draft'
 
 // The shared FilterBar's own suite (components/admin/queue-page/__tests__/
 // FilterBar.search.test.tsx) already covers the debounced path end-to-end.
@@ -113,5 +113,22 @@ describe('useUrlDraft', () => {
     await act(async () => { vi.advanceTimersByTime(1000) })
 
     expect(onCommit).not.toHaveBeenCalled()
+  })
+
+  it('flushPendingUrlDrafts commits only a really pending draft, and only once', async () => {
+    // Export reads the URL at click time: a flush must not re-write a box the person undid,
+    // and the debounce timer must not write the flushed value a second time.
+    const onCommit = vi.fn()
+    const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
+
+    await act(async () => { result.current.setDraft('a') })
+    await act(async () => { result.current.setDraft('') })
+    await act(async () => { flushPendingUrlDrafts() })
+    expect(onCommit).not.toHaveBeenCalled()
+
+    await act(async () => { result.current.setDraft('ana') })
+    await act(async () => { flushPendingUrlDrafts() })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('ana')
   })
 })

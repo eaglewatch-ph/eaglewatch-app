@@ -221,9 +221,11 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
     ))
   }
 
+  // Other tabs reuse ?status= and ?q=, and this read also feeds the header counts: filter it on the Roster tab only.
+  const rosterFilters: SearchParams = view === 'roster' ? params : {}
   // Resolve which detachment_ids match the city filter (if any).
-  const detIdsForCity = params.city
-    ? detOptionsTyped.filter((d) => normalizeCity(d.city) === params.city).map((d) => d.id)
+  const detIdsForCity = rosterFilters.city
+    ? detOptionsTyped.filter((d) => normalizeCity(d.city) === rosterFilters.city).map((d) => d.id)
     : null
 
   // Build a FRESH query each call — Supabase builders are thenable and
@@ -241,10 +243,10 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
       `)
       .neq('position', 'Security Assistant')
       .not('employees.status', 'in', PERMANENT_OUT_STATUS_IN_LIST)
-    if (params.status) q = q.eq('employees.status', params.status)
-    if (params.det)    q = q.eq('detachment_id', params.det)
-    if (params.code)   q = q.ilike('employees.guard_code', `%${params.code}%`)
-    if (params.q)      q = q.ilike('employees.full_name', `%${params.q}%`)
+    if (rosterFilters.status) q = q.eq('employees.status', rosterFilters.status)
+    if (rosterFilters.det)    q = q.eq('detachment_id', rosterFilters.det)
+    if (rosterFilters.code)   q = q.ilike('employees.guard_code', `%${rosterFilters.code}%`)
+    if (rosterFilters.q)      q = q.ilike('employees.full_name', `%${rosterFilters.q}%`)
     return q
   }
 
@@ -536,7 +538,7 @@ export default async function SupervisorsPage({
       />
 
       {view === 'permanent_out' ? (
-        <PermanentOutTab page={page} />
+        <PermanentOutTab page={page} q={params.q} status={params.status} sort={params.sort} />
       ) : view === 'promotions' ? (
         <PromotionsTab page={page} direction={promotionDir} from={params.from} to={params.to} q={params.q} />
       ) : view === 'allowance' ? (

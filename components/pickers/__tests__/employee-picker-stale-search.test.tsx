@@ -155,11 +155,12 @@ describe('EmployeePicker typed search falls back to the saved roster only on a n
     expect(screen.getByText("Couldn't search right now. Try again.")).toBeTruthy()
     expect(screen.queryByText('No matching employees.')).toBeNull()
     expect(screen.queryByText(/secret detail/)).toBeNull()
-    vi.mocked(searchEmployees).mockResolvedValueOnce([MARIA_HIT] as never)
-    await typeQuery('Maria')
+    // empty (not rows) so rows cannot hide a failure message that was never cleared
+    vi.mocked(searchEmployees).mockResolvedValueOnce([])
+    await typeQuery('Zzz')
     await act(async () => { await Promise.resolve() })
     expect(screen.queryByText("Couldn't search right now. Try again.")).toBeNull()
-    expect(screen.getByText('Maria Santos')).toBeTruthy()
+    expect(screen.getByText('No matching employees.')).toBeTruthy()
   })
 
   it('a network drop whose saved-roster fallback also throws says the search failed', async () => {

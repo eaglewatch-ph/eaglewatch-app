@@ -29,6 +29,9 @@ export type CachedEmployee = EmployeeSearchResult & {
   name_lc: string
   employee_type: string | null
   previous_guard_codes: string[] | null
+  /** OPTIONAL: a cache seeded before this shipped has no such field. Searches that exclude placeholders
+   *  drop such a row, and the seeder refreshes that roster without waiting out its throttle. */
+  is_placeholder?: boolean
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -63,6 +66,7 @@ export function toCachedEmployee(r: any): CachedEmployee {
     detachment_name: r.detachments?.name ?? null,
     employee_type: r.employee_type ?? null,
     previous_guard_codes: r.previous_guard_codes ?? null,
+    is_placeholder: r.is_placeholder === true,
   }
 }
 
@@ -101,7 +105,7 @@ export async function fetchEmployeesForCache(detachmentIds: string[]): Promise<C
       const { data } = await (supabase as any)
         .from('employees')
         .select(
-          'id, full_name, position, guard_code, status, photo_url, detachment_id, employee_type, previous_guard_codes, detachments!detachment_id(name)',
+          'id, full_name, position, guard_code, status, photo_url, detachment_id, employee_type, previous_guard_codes, is_placeholder, detachments!detachment_id(name)',
         )
         .in('detachment_id', chunk)
         .not('status', 'in', `(${EMPLOYEE_INACTIVE_STATUSES.join(',')})`)

@@ -200,3 +200,18 @@ describe('searchEmployees id lookup (picker recents)', () => {
     expect(res[0].detachment_name).toBe('Det Last')
   })
 })
+
+// Failure caught: a provisional placeholder guard is offered where the caller asked for real people only (or vanishes from every other picker).
+describe('searchEmployees excludePlaceholders', () => {
+  const placeholderFilters = () => empCalls().filter((c) => c.method === 'eq' && c.args[0] === 'is_placeholder')
+
+  it('filters every query when asked, and none when not', async () => {
+    asSaOrAdmin()
+    await searchEmployees('G-100', { excludePlaceholders: true })
+    // name, current-code and previous-code paths
+    expect(placeholderFilters().map((c) => c.args)).toEqual(Array(3).fill(['is_placeholder', false]))
+    h.calls.length = 0
+    await searchEmployees('G-100')
+    expect(placeholderFilters()).toEqual([])
+  })
+})

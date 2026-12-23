@@ -8,6 +8,7 @@ const updateSAInspectionSP = vi.hoisted(() => vi.fn())
 const fetchFilingCheck = vi.hoisted(() => vi.fn())
 const fetchFilingKinds = vi.hoisted(() => vi.fn())
 const isOnline = vi.hoisted(() => vi.fn(() => true))
+const guard = vi.hoisted(() => ({ id: 'g1', name: 'Guard' }))   // what the mocked picker submits
 vi.mock('@/components/reports/ai-grammar/filing-fetch', () => ({ fetchFilingCheck, fetchFilingKinds, cachedFilingKindOff: () => false }))   // no cached Off: every attempt reads the (mocked) kinds
 vi.mock('@/lib/offline/use-online-status', () => ({ isOnline }))
 vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/inspection/actions', () => ({ updateSAInspectionSP }))
@@ -19,7 +20,7 @@ vi.mock('@/components/PhotoLightbox', () => ({ default: () => null }))
 vi.mock('@/components/reports/RatingInput', () => ({ default: () => null }))
 vi.mock('@/components/reports/DeviationPicker', () => ({ default: () => null }))
 vi.mock('@/components/reports/DetachmentPicker', () => ({ default: () => <input type="hidden" name="detachment_id" defaultValue="d1" /> }))
-vi.mock('@/components/reports/GuardPicker', () => ({ default: () => <><input type="hidden" name="guard_id" defaultValue="g1" /><input type="hidden" name="guard_name" defaultValue="Guard" /></> }))
+vi.mock('@/components/reports/GuardPicker', () => ({ default: () => <><input type="hidden" name="guard_id" defaultValue={guard.id} /><input type="hidden" name="guard_name" defaultValue={guard.name} /></> }))
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({}) }))
 vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/inspection/[id]/InspectionDeleteButton', () => ({ default: () => null }))
 vi.mock('@/app/dashboard/reports/securityassistant/planet-sports/inspection/[id]/InspectionDeleteButton', () => ({ default: () => null }))
@@ -38,7 +39,7 @@ const base = {
   uniform_hygiene_deviations: [], photo_url: null,
 }
 const props = (record: object) => ({
-  record: record as never, photoUrl: null, canEdit: true, detachments: [], initialGuards: [], kind: 'mcdo' as never, todayPht: '2026-11-04',
+  record: record as never, photoUrl: null, canEdit: true, detachments: [], kind: 'mcdo' as never, todayPht: '2026-11-04',
 })
 const clickEdit = () => fireEvent.click(screen.getByRole('button', { name: /^edit/i }))
 const save = () => fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
@@ -56,6 +57,7 @@ const choosePhoto = (file: File) => implOf((document.querySelector('input[name="
 
 beforeEach(() => {
   vi.clearAllMocks()
+  Object.assign(guard, { id: 'g1', name: 'Guard' })
   isOnline.mockReturnValue(true)
   fetchFilingKinds.mockResolvedValue(new Set(['inspection']))
   fetchFilingCheck.mockResolvedValue({ status: 'ready', items: [] })
@@ -170,6 +172,29 @@ describe.each([
     save()
     await waitFor(() => expect(tokens).toHaveLength(2))
     expect(tokens[1]).not.toBe(tokens[0])
+  })
+
+  // Failure caught: Change, then Save with nothing picked, writes the inspection with no guard at all.
+  it('refuses to save with no guard, and Cancel drops the message', async () => {
+    Object.assign(guard, { id: '', name: '' })
+    render(<Detail {...props(base)} />)
+    clickEdit(); fillCount('3')
+    save()
+    expect(await screen.findByText('Pick the guard on duty, or type the name.')).toBeTruthy()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(updateSAInspectionSP).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }))
+    clickEdit()
+    expect(screen.queryByText('Pick the guard on duty, or type the name.')).toBeNull()
+  })
+
+  // Failure caught: the guard check demands both fields, so a linked record with no saved name (or a typed name) cannot be saved.
+  it.each([['g1', ''], ['', 'Relief, Rey']])('saves with guard id %j and name %j', async (id, name) => {
+    Object.assign(guard, { id, name })
+    render(<Detail {...props(base)} />)
+    clickEdit(); fillCount('3')
+    save()
+    await waitFor(() => expect(updateSAInspectionSP).toHaveBeenCalledTimes(1))
   })
 
   // MUTATION: make Cancel not leave edit mode (drop `setIsEditing(false)`) -> red.

@@ -18,7 +18,7 @@ import RestoredDraftBanner from '@/components/forms/RestoredDraftBanner'
 import LocationCapture from '@/components/reports/LocationCapture'
 import RatingInput from '@/components/reports/RatingInput'
 import DetachmentPicker from '@/components/reports/DetachmentPicker'
-import GuardPicker, { type GuardOption } from '@/components/reports/GuardPicker'
+import GuardPicker from '@/components/reports/GuardPicker'
 import DeviationPicker from '@/components/reports/DeviationPicker'
 import MiniIncidentTable from '@/components/reports/MiniIncidentTable'
 import EagerUploader from '@/components/reports/EagerUploader'
@@ -185,7 +185,6 @@ interface Detachment { id: string; name: string; area: string | null }
 interface Step1Props {
   detachments: Detachment[]
   hidden: boolean
-  guards: GuardOption[]
   lastInspectionAt: string | null
   minsSinceLast: number | null
   todayPht: string
@@ -217,7 +216,7 @@ function deriveBrand(name: string | undefined): string | null {
   return null
 }
 
-function Step1({ detachments, hidden, guards, lastInspectionAt, minsSinceLast, todayPht, selectedDetachmentId, placeOfOrigin, setPlaceOfOrigin, timeSpent, setTimeSpent, onDetachmentChange, onGuardPick, isAdmin, visitLock }: Step1Props) {
+function Step1({ detachments, hidden, lastInspectionAt, minsSinceLast, todayPht, selectedDetachmentId, placeOfOrigin, setPlaceOfOrigin, timeSpent, setTimeSpent, onDetachmentChange, onGuardPick, isAdmin, visitLock }: Step1Props) {
   const brand = deriveBrand(detachments.find((d) => d.id === selectedDetachmentId)?.name)
   return (
     <div className={hidden ? 'hidden' : 'space-y-6'}>
@@ -246,7 +245,6 @@ function Step1({ detachments, hidden, guards, lastInspectionAt, minsSinceLast, t
       <GuardPicker
         guardIdName="guard_id"
         guardNameName="guard_name"
-        guards={guards}
         onPick={onGuardPick}
         required
       />
@@ -585,7 +583,6 @@ function Step4({ hidden, ratings, driveThruPresent, setDriveThruPresent, rmMicOn
 
 interface Props {
   detachments: Detachment[]
-  guards: GuardOption[]
   minsSinceLast: number | null
   /** Server-provided PHT today (YYYY-MM-DD) — the Visit Date default and window; never read the clock in client render. */
   todayPht: string
@@ -600,7 +597,7 @@ interface Props {
 
 type BuiltItem = Omit<QueueItem, 'v' | 'status' | 'attempts' | 'savedAt' | 'id' | 'clientSubmissionId'>
 
-export default function SAInspectionSPForm({ detachments, guards, minsSinceLast, todayPht, isAdmin = false, visitLock = null, userId }: Props) {
+export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPht, isAdmin = false, visitLock = null, userId }: Props) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   // Set once the server accepted the filing and we are navigating away; never reset (router.push is a soft navigation, so this wizard
@@ -622,8 +619,7 @@ export default function SAInspectionSPForm({ detachments, guards, minsSinceLast,
   const startSubmitTelemetry = useSubmitTelemetry('sa-inspection-sp-ps')
   const filing = useFilingReview({ kind: 'inspection', surface: 'inspection-ps-submit' })
 
-  // Detachment-driven state — guards are passed in (cross-client pool); only
-  // the last-inspection lookup and the brand chip use the picked detachment.
+  // Detachment-driven state: the last-inspection lookup and the brand chip use the picked detachment.
   const [selectedDetachmentId, setSelectedDetachmentId] = useState<string>('')
   const [lastInspectionAt, setLastInspectionAt] = useState<string | null>(null)
 
@@ -898,7 +894,6 @@ export default function SAInspectionSPForm({ detachments, guards, minsSinceLast,
       <Step1
         detachments={detachments}
         hidden={currentStep !== 0}
-        guards={guards}
         lastInspectionAt={lastInspectionAt}
         minsSinceLast={online ? minsSinceLast : null}
         todayPht={todayPht}

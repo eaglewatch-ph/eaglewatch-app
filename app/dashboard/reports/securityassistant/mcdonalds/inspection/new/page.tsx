@@ -15,9 +15,6 @@ import { MSG_CLIENT_NOT_SET_UP, spInspectionClient } from '@/lib/sa-inspections/
 export const metadata = { title: "New McDonald's Inspection" }
 
 
-// Guard statuses that mean the guard is no longer eligible to be inspected.
-const EXCLUDED_GUARD_STATUSES = ['dismissed', 'resigned', 'backout']
-
 export default async function NewSAInspectionSPPage() {
   await requireSectionViewPage('reports-sa')
   const supabase = await createClient()
@@ -68,21 +65,6 @@ export default async function NewSAInspectionSPPage() {
     hiddenCount = count ?? 0
   }
 
-  // Guards: all clients, exclude statuses that mean the guard isn't active.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: guardsRaw } = await (supabase as any)
-    .from('employees')
-    .select('id, full_name, guard_code, status')
-    .eq('employee_type', 'guard')
-    .eq('is_placeholder', false)
-    .not('status', 'in', `(${EXCLUDED_GUARD_STATUSES.join(',')})`)
-    .order('full_name')
-
-  type GuardRow = { id: string; full_name: string; guard_code: string | null }
-  const guards: GuardRow[] = ((guardsRaw ?? []) as GuardRow[]).map((g) => ({
-    id: g.id, full_name: g.full_name, guard_code: g.guard_code,
-  }))
-
   // Time since this SA's last activity across all 6 SA report tables (sound-offs,
   // inspections, critical incidents, accessibility reports, other activities).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -107,7 +89,6 @@ export default async function NewSAInspectionSPPage() {
         )}
         <SAInspectionSPForm
           detachments={(detachments ?? []) as { id: string; name: string; area: string | null }[]}
-          guards={guards}
           minsSinceLast={minsSinceLast}
           todayPht={todayPht}
           isAdmin={isAdmin}

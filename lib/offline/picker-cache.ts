@@ -8,7 +8,7 @@
 //   - on mount when online   → { force: false } (respect the throttle)
 //   - on every `online` event → { force: true }  (always refresh on reconnect)
 
-import { idbBulkPut, idbClear, idbGet, idbPut, idbTransaction } from '@/lib/offline/idb'
+import { idbBulkPut, idbClear, idbGet, idbGetAllChecked, idbPut, idbTransaction } from '@/lib/offline/idb'
 import { fetchDetachmentsForCache, fetchEmployeesForCache } from '@/lib/offline/seed-readers'
 import { fetchOfflineIdentity, fetchPickerSeedScope } from '@/lib/offline/seed-fetch'
 import { getCachedIdentity, IDENTITY_SYNCED_META_KEY, type CachedIdentity } from '@/lib/offline/identity'
@@ -59,9 +59,13 @@ export async function seedEmployeeCache(
   const u0 = opts.owner ?? (start.kind === 'user' ? start.id : null)
   if (!u0 || start.kind !== 'user' || start.id !== u0 || isSignedOutLatched(start)) return
   const now = Date.now()
-  // The throttle protects only the owner of the stored roster: someone else's is replaced at once.
+  // The throttle protects only the owner of the stored roster: someone else's is replaced at once, and so is
+  // one saved without `is_placeholder` (the placeholder-excluding search offers none of those rows).
   const stamped = await idbGet<{ value: string }>('meta', EMPLOYEES_OWNER_META_KEY)
-  if (!opts.force && stamped?.value === u0 && now - (await readSyncedAt(META_EMPLOYEES)) < PICKER_CACHE_THROTTLE_MS) return
+  if (!opts.force && stamped?.value === u0 && now - (await readSyncedAt(META_EMPLOYEES)) < PICKER_CACHE_THROTTLE_MS) {
+    const saved = await idbGetAllChecked<{ is_placeholder?: boolean }>('employees') // a failed read refreshes too
+    if (saved.ok && saved.rows.every((r) => r.is_placeholder !== undefined)) return
+  }
   const rows = await fetchEmployeesForCache(detachmentIds)
   if (rows.length === 0) return // failed/empty fetch — keep prior cache, don't stamp
   const end = localSessionUser()

@@ -46,7 +46,7 @@ const submitBtn = () => document.querySelector('button[type="submit"]') as HTMLB
 
 // Step 1 (visit + photo) -> Step 2 -> Step 3 -> the audit step that holds the Submit button.
 async function walkToSubmit() {
-  render(<SAInspectionSPForm detachments={[]} guards={[]} minsSinceLast={null} todayPht="2026-11-04" userId="u1" />)
+  render(<SAInspectionSPForm detachments={[]} minsSinceLast={null} todayPht="2026-11-04" userId="u1" />)
   await flush()
   type('place_of_origin', 'Makati'); type('travel_time_mins', '30'); type('time_spent_mins', '60')
   type('start_time', '08:00'); type('end_time', '09:00')
@@ -66,7 +66,7 @@ beforeEach(() => {
 
 describe('SAInspectionSPForm (Planet Sports) — a photo that errored', () => {
   it('online: Step 1 still asks for a photo that uploaded', async () => {
-    render(<SAInspectionSPForm detachments={[]} guards={[]} minsSinceLast={null} todayPht="2026-11-04" userId="u1" />)
+    render(<SAInspectionSPForm detachments={[]} minsSinceLast={null} todayPht="2026-11-04" userId="u1" />)
     await flush()
     type('place_of_origin', 'Makati'); type('travel_time_mins', '30'); type('time_spent_mins', '60')
     type('start_time', '08:00'); type('end_time', '09:00')
@@ -114,7 +114,7 @@ describe('SAInspectionSPForm (Planet Sports) — a photo that errored', () => {
   it.each([['online', true], ['offline', false]])('%s, an unsendable photo error: Step 1 still asks for a photo that uploaded', async (_l, onLine) => {
     photoError.kind = 'unsendable'
     isOnline.mockReturnValue(onLine)
-    render(<SAInspectionSPForm detachments={[]} guards={[]} minsSinceLast={null} todayPht="2026-11-04" userId="u1" />)
+    render(<SAInspectionSPForm detachments={[]} minsSinceLast={null} todayPht="2026-11-04" userId="u1" />)
     await flush()
     type('place_of_origin', 'Makati'); type('travel_time_mins', '30'); type('time_spent_mins', '60')
     type('start_time', '08:00'); type('end_time', '09:00')

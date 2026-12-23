@@ -1,5 +1,20 @@
-import { describe, it, expect } from 'vitest'
-import { toCachedDetachment, toCachedEmployee } from '@/lib/offline/seed-readers'
+import { describe, it, expect, vi } from 'vitest'
+import { toCachedDetachment, toCachedEmployee, fetchEmployeesForCache } from '@/lib/offline/seed-readers'
+
+// Answers with only the columns the query selected, as the API does.
+vi.mock('@/lib/supabase/client', () => ({
+  createClient: () => ({
+    from: () => ({
+      select: (columns: string) => ({
+        in: () => ({
+          not: async () => ({
+            data: [Object.fromEntries(Object.entries({ id: 'e9', full_name: 'Holder, Provisional', is_placeholder: true }).filter(([k]) => columns.split(', ').includes(k)))],
+          }),
+        }),
+      }),
+    }),
+  }),
+}))
 
 describe('toCachedDetachment', () => {
   it('maps a row and lowercases name into name_lc', () => {
@@ -49,7 +64,7 @@ describe('toCachedEmployee', () => {
       id: 'e1', full_name: 'Digu, Zufono C.', name_lc: 'digu, zufono c.',
       position: 'SG', guard_code: 'G-100', status: 'on_duty', photo_url: 'http://x/p.png',
       detachment_id: 'd1', detachment_name: 'Store 149 EDSA',
-      employee_type: 'guard', previous_guard_codes: ['OLD-1'],
+      employee_type: 'guard', previous_guard_codes: ['OLD-1'], is_placeholder: false,
     })
   })
 
@@ -62,5 +77,12 @@ describe('toCachedEmployee', () => {
     expect(out.employee_type).toBeNull()
     expect(out.previous_guard_codes).toBeNull()
     expect(out.name_lc).toBe('a b')
+  })
+})
+
+describe('fetchEmployeesForCache', () => {
+  // Failure caught: the saved roster does not carry the flag, so offline pickers offer provisional placeholders.
+  it('saves the placeholder flag with each row', async () => {
+    expect((await fetchEmployeesForCache(['d1']))[0].is_placeholder).toBe(true)
   })
 })

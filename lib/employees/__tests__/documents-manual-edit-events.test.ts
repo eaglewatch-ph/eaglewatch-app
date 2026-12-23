@@ -393,6 +393,21 @@ describe('deleteDocumentRecord', () => {
     expect(h.removeSpy).not.toHaveBeenCalled()
   })
 
+  // Catches: deleting a record that carries a pending renewal's marker (the submission would stay pending with no marker, never confirmed by the
+  // import). The database refuses with P0001 + DETAIL doc201_pending_renewal; the action answers the fixed sentence, keyed on the DETAIL, never on the message.
+  it('the database refuses a record marked by a pending renewal (DETAIL doc201_pending_renewal) -> the fixed sentence, nothing removed', async () => {
+    rpcRead({ data: null, error: { code: 'P0001', message: 'text from the database', details: 'doc201_pending_renewal' }, status: 400 })
+    const res = await deleteDocumentRecord('rec-1')
+    expect(res).toEqual({ ok: false, error: 'A renewal for this document is awaiting review — approve or reject it before deleting the document.' })
+    expect(h.removeSpy).not.toHaveBeenCalled()
+  })
+
+  it('any other P0001 keeps its own handling: the DETAIL is what marks the pending-renewal refusal', async () => {
+    rpcRead({ data: null, error: { code: 'P0001', message: 'doc201_something_else', details: 'other' }, status: 400 })
+    const res = await deleteDocumentRecord('rec-1')
+    expect(res).not.toEqual({ ok: false, error: 'A renewal for this document is awaiting review — approve or reject it before deleting the document.' })
+  })
+
   it('type map unreadable -> no rpc, no storage call', async () => {
     h.typeMap.mockRejectedValue(new Error('boom'))
     const res = await deleteDocumentRecord('rec-1')

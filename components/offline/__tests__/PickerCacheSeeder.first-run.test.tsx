@@ -6,7 +6,7 @@
 // clear wipes it and the phone has no identity until the next 30-minute refresh.
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import type { LocalSession } from '@/lib/offline/local-session'
 import { _resetOfflineDBForTests, idbClear, idbGet, idbPut, openOfflineDB } from '@/lib/offline/idb'
 
@@ -46,7 +46,6 @@ import OfflineDataOwner from '../OfflineDataOwner'
 import PickerCacheSeeder from '../PickerCacheSeeder'
 import { DATA_OWNER_META_KEY, DATA_OWNER_SETTLE_CAP_MS, readDataOwner } from '@/lib/offline/data-owner'
 
-const settle = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)) })
 /** Waits for the seed itself: a fixed sleep fails on a busy CI machine, where IndexedDB can take longer (#343). */
 const seeded = () => waitFor(() => expect(m.events).toContain('seed'), { timeout: 4_000 })
 /** Did the seeder arm its wait-for-the-tidy timer? "No wait" is this, not how fast the machine was. */
@@ -100,9 +99,10 @@ describe('first run (no dataOwner)', () => {
   it('no tidy ever reports (stuck IndexedDB): seeds after the ~1 s cap, not before', async () => {
     const timers = vi.spyOn(globalThis, 'setTimeout')
     render(<PickerCacheSeeder />)
-    await settle(300)
+    // The timer is armed only after an IndexedDB read, which a busy machine can take a while over.
+    // Not the default timeout: waitFor's own 1 000 ms timer would pass for the cap's.
+    await waitFor(() => expect(armedTheWait(timers)).toBe(true), { timeout: 4_000 })
     expect(m.events).toEqual([]) // dataOwner is null and no tidy reports: still waiting
-    expect(armedTheWait(timers)).toBe(true)
     await seeded()
     expect(m.events).toEqual(['seed'])
   })

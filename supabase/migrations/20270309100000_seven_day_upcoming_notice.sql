@@ -90,4 +90,4 @@ values
   ('personal', 'seven_day.upcoming', '7th-day duty: guard on day 6',
    'A guard at your site is on a 6th straight duty day. Arrange a reliever for the next day, or send an advance request. One notice per guard.',
    'Compliance & Discipline', 'medium', true, true, '{in_app}', true, '[{"t":"retain"}]', '2026-12-23', false)
-on conflict do nothing;
+on conflict (source, key) do nothing;

@@ -32,6 +32,8 @@ export default async function SubReasonWorklistPage() {
   const admin = createAdminClient()
   const d = await loadSubReasonWorklist(admin).catch((e: unknown) => {
     // Only a read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    // ExperienceReadError logged itself when thrown; a paged read's error has not been logged yet.
+    if (e instanceof FetchAllRowsError) console.error('[experience] read error', { read: 'subreason-worklist', code: e.code })
     if (e instanceof ExperienceReadError || e instanceof FetchAllRowsError) return null
     throw e
   })

@@ -12,9 +12,12 @@ vi.mock('@/lib/notifications/registry', () => ({
     return { enabled: true, channels: registry.emailKinds.has(k) ? ['in_app', 'email'] : ['in_app'] }
   },
 }))
+// the cron route's body on its own: the wrapper's auth and run record are covered by the cron-health and auth-matrix tests
+vi.mock('@/lib/cron-health/with-cron-health', () => ({ withCronHealth: (_cron: unknown, run: unknown) => run }))
 vi.mock('@/lib/notifications/templates', () => ({ buildSevenDayNoticeEmail: (n: { kind: string }) => ({ subject: `subject ${n.kind}`, html: `<p>${n.kind}</p>` }) }))
 
 import { deliverSevenDayNotices, sweepSevenDayEmails } from '../deliver-run'
+import { GET } from '@/app/api/cron/seven-day-deliver/route'
 
 type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown>; email_attempts?: number; email_retry_at?: string | null }
 type Person = { email: string | null; status: string; roles?: string[]; admin_classifications?: string[]; manager_classifications?: string[] }
@@ -382,6 +385,16 @@ describe('sweepSevenDayEmails: access is rechecked before each send', () => {
     expect(calls).toEqual(['seven_day_user_is_approver', 'seven_day_user_is_site_sa', 'seven_day_user_can_read'])
   })
 
+  // failure caught: a day-6 notice queued before the SA lost the site, emailed with the guard and site details anyway (a kind missing from the recheck list is sent unchecked)
+  it('sends no day-6 email once the SA lost the site', async () => {
+    registry.emailKinds = new Set(['seven_day.upcoming'])
+    const upcoming: Row[] = [{ id: 'u1', recipient_id: U1, kind: 'seven_day.upcoming', payload: { event_id: 'upcoming:g:2027-01-10', detachment_id: DET } }]
+    const { sb, stamped } = fakeSb(upcoming, both, (fn) => fn !== 'seven_day_user_is_site_sa')
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(stamped.has('u1')).toBe(true)
+  })
+
   // failure caught: dated coverage valid on the first day only releasing a multi-day decision notice whose later days the recipient can no longer read
   it('sends no decision email when the reader check fails for the last work date', async () => {
     const span: Row[] = [{ id: 's1', recipient_id: U1, kind: 'seven_day.approved', payload: { event_id: 3, detachment_id: DET, first_work_date: '2027-03-05', last_work_date: '2027-03-06' } }]
@@ -485,5 +498,18 @@ describe('deliverSevenDayNotices', () => {
     const out = await deliverSevenDayNotices({ rpc })
     expect(rpc).toHaveBeenCalledTimes(5)
     expect(out.notices).toBe(10)
+  })
+})
+
+describe('seven-day-deliver route: the day-6 notices', () => {
+  // failure caught: an error in the day-6 routine (e.g. the deploy running before its migration) stopping the event delivery or the emails, or passing as a clean run
+  it('degrades the run when they error, and the delivery and the emails still run', async () => {
+    registry.emailKinds = new Set(['seven_day.submitted'])
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { sb } = fakeSb(rows.slice(0, 1), both, (fn) => (fn === 'seven_day_notify_upcoming' ? new Error('errored') : fn === 'seven_day_deliver' ? { events: 0 } : true))
+    const out = await (GET as unknown as (c: unknown) => Promise<Record<string, unknown>>)(sb)
+    expect(sb.rpc).toHaveBeenCalledWith('seven_day_deliver', expect.anything())
+    expect(out).toMatchObject({ degraded: true, degraded_detail: 'the day-6 notices errored, retried next run', upcoming_notices: 0, emails_sent: 1 })
+    vi.mocked(console.error).mockRestore()
   })
 })

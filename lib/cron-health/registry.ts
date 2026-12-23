@@ -560,8 +560,9 @@ export const sevenDayHourly = definePgCron({
   defaultFailStreak: 3,
 })
 
-/** 7th-Day Duty notice delivery (Vercel cron, every 15 min): reads seven_day_events after the delivery cursor, writes the in-app notices, then sends the email copy of
- *  the kinds an admin turned email on for. Degraded = a group failed or was given up after 5 attempts, or some emails failed (retried next run). */
+/** 7th-Day Duty notice delivery (Vercel cron, every 15 min): reads seven_day_events after the delivery cursor, writes the in-app notices and the day-6 notices to the
+ *  site SAs, then sends the email copy of the kinds an admin turned email on for. Degraded = a group failed or was given up after 5 attempts, the day-6 notices
+ *  errored, or some emails failed (retried next run). */
 export const sevenDayDeliver = defineHeartbeatCron({
   key: 'seven-day-deliver',
   label: '7th-Day Duty notices',

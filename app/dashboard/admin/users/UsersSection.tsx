@@ -385,9 +385,14 @@ function MatchesUnavailable({ label = 'Matches unavailable' }: { label?: string 
   )
 }
 
-// The reasons an office-staff hint's employee is not linkable as it stands, for the amber line: left the company, already has a login.
+// The reasons an office-staff hint's employee is not linkable as it stands, for the amber line: left the company, already has a login, shares the name.
 function officeHintReason(m: LinkMatch): string {
-  const parts = [isPermanentOutStatus(m.status) ? employeeStatusLabel(m.status) : null, (m.linked_login_count ?? 0) > 0 ? 'already has a login' : null].filter(Boolean)
+  const others = m.namesake_count ?? 0
+  const parts = [
+    isPermanentOutStatus(m.status) ? employeeStatusLabel(m.status) : null,
+    (m.linked_login_count ?? 0) > 0 ? 'already has a login' : null,
+    others > 0 ? (others === 1 ? '1 other employee has this name' : `${others} other employees have this name`) : null,
+  ].filter(Boolean)
   return parts.length ? ` (${parts.join(' · ')})` : ''
 }
 
@@ -396,7 +401,7 @@ function officeHintReason(m: LinkMatch): string {
 function OfficeStaffCell({ row, nameMatch, nameMatchesUnavailable, canOpenEmployees }: { row: Row; nameMatch?: LinkMatch; nameMatchesUnavailable: boolean; canOpenEmployees: boolean }) {
   if (nameMatch) {
     return (
-      <span className="flex flex-col items-start" title="They ticked 'I work at the head office', but the name they typed fits this employee (who may already have a login or have left). Check before doing anything: nothing is linked or granted from here.">
+      <span className="flex flex-col items-start" title={`They ticked 'I work at the head office', but the name they typed fits this employee (who may already have a login or have left). ${(nameMatch.namesake_count ?? 0) > 0 ? 'Another employee may share this name. ' : ''}Check before doing anything: nothing is linked or granted from here.`}>
         <span className="text-amber-700">Office staff? Name matches {nameMatch.guard_code ? <>guard <span className="font-mono">{nameMatch.guard_code}</span></> : 'an employee'}{officeHintReason(nameMatch)}</span>
         {canOpenEmployees ? (
           <Link href={employeeProfileHref(nameMatch.id)} className={cn(TAP_MD, 'inline-flex items-center font-medium text-foreground hover:underline')}>{nameMatch.full_name}</Link>

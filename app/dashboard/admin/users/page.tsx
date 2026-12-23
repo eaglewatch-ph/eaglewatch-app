@@ -109,12 +109,12 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     const pendingUnavailable = pendingLookup.unavailable
     const officeUnavailable = officeLookup.unavailable
     const byProfile: Record<string, LinkMatch> = {}
-    const toLinkMatch = (m: MatchEmployeeRow, contact: string | null, loginCount = 0): LinkMatch => {
+    const toLinkMatch = (m: MatchEmployeeRow, contact: string | null, loginCount = 0, namesakeCount?: number): LinkMatch => {
       const det = Array.isArray(m.detachments) ? m.detachments[0] : m.detachments
-      return { id: m.id, full_name: m.full_name ?? '(unnamed)', status: m.status, detachment_name: det?.name ?? null, guard_code: m.guard_code, contact_number: contact, linked_login_count: loginCount }
+      return { id: m.id, full_name: m.full_name ?? '(unnamed)', status: m.status, detachment_name: det?.name ?? null, guard_code: m.guard_code, contact_number: contact, linked_login_count: loginCount, ...(namesakeCount ? { namesake_count: namesakeCount } : {}) }
     }
     // Office-staff hints show id, name, guard code, status and login count only: no contact read, so a failed one cannot hide them.
-    for (const [profileId, m] of officeLookup.matches) byProfile[profileId] = toLinkMatch(m, null, m.linked_login_count)
+    for (const [profileId, m] of officeLookup.matches) byProfile[profileId] = toLinkMatch(m, null, m.linked_login_count, m.namesake_count)
     const pendingMatches = [...matches]
     if (pendingMatches.length === 0) return { byProfile, pendingUnavailable, officeUnavailable, contactReadFailed: false }
     try {

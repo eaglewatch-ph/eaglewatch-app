@@ -35,7 +35,11 @@ export default function PermanentOutFilterBar() {
         if (v.trim()) params.set(k, v.trim()); else params.delete(k)
       }
       params.delete('page') // any filter change resets to page 1
-      if (params.toString() !== before) written.current.push(params.toString()) // an unchanged query never lands
+      const query = params.toString()
+      // Back on the displayed URL: nothing newer is left to land, and listed writes would never leave. An unchanged query
+      // never lands either. (`url` is current even from the debounce timer: the hook calls the latest render's push.)
+      if (query === url) written.current = []
+      else if (query !== before) written.current.push(query)
     }, { push: true })
   }
 
@@ -44,7 +48,7 @@ export default function PermanentOutFilterBar() {
   // Follow Back and the tab link. A URL this bar did not write came from outside, so a search still waiting is stale. Its
   // own write landing changes nothing here (newer typing and picks stay), and drops it and every older one from the list.
   useEffect(() => {
-    const own = written.current.indexOf(url)
+    const own = written.current.lastIndexOf(url) // the newest: none equal to the URL may stay listed
     if (own >= 0) {
       written.current.splice(0, own + 1)
       return

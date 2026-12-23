@@ -18,7 +18,7 @@ const nav = vi.hoisted(() => {
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(nav.query) }))
 vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: nav.writeParams }) }))
 
-const [STATUS] = EMPLOYEE_INACTIVE_STATUSES
+const [STATUS, OTHER] = EMPLOYEE_INACTIVE_STATUSES
 const BASE = 'view=permanent_out'
 const control = (label: string) => screen.getByLabelText(label) as HTMLInputElement | HTMLSelectElement
 const type = (value: string) => fireEvent.change(control('Search'), { target: { value } })
@@ -114,5 +114,41 @@ describe('PermanentOutFilterBar and the URL', () => {
     go(written(1).toString())
     expect(control('Status').value).toBe(STATUS)
     expect(control('Sort').value).toBe('name')
+  })
+
+  // A pick undone before either write lands leaves the URL as it was: kept on the list, those writes would pass for echoes later.
+  it('follows Back to a filtered URL after a quick pick and undo that never landed', () => {
+    const go = mount(BASE)
+    const pick = (value: string) => fireEvent.change(control('Status'), { target: { value } })
+    pick(STATUS)
+    const filtered = written(0).toString()
+    go(filtered)
+    pick('')
+    go(written(1).toString())
+    pick(STATUS)
+    pick('')
+    type('typed')
+    go(filtered)
+    wait()
+    expect(control('Status').value).toBe(STATUS)
+    expect(control('Search').value).toBe('')
+    expect(nav.writeParams).toHaveBeenCalledTimes(4)
+  })
+
+  // The same query written twice in one burst lands as the last one: what was written between them must not stay listed.
+  it('follows Back after a burst that ends on a query it also wrote first', () => {
+    const go = mount(BASE)
+    const pick = (value: string) => fireEvent.change(control('Status'), { target: { value } })
+    pick(OTHER)
+    const earlier = written(0).toString()
+    go(earlier)
+    pick('')
+    go(written(1).toString())
+    pick(STATUS)
+    pick(OTHER)
+    pick(STATUS)
+    go(written(4).toString())
+    go(earlier)
+    expect(control('Status').value).toBe(OTHER)
   })
 })

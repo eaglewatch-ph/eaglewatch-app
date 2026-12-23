@@ -12,11 +12,12 @@ import { getHeadClientIds } from '@/lib/sa-scope/head'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { fetchNonComplianceActions } from '@/lib/deviations/noncompliance-view'
 import { sevenDayRights } from '@/lib/seven-day/rights'
-import { loadSevenDayById, loadSevenDayPage } from '@/lib/seven-day/load'
+import { loadSevenDayById, loadSevenDayPage, loadSevenDayStatus } from '@/lib/seven-day/load'
 import type { SevenDayClientKind, SevenDayGroup, SevenDayStatus } from '@/lib/seven-day/types'
 import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import PlanetSportsTabBar from '@/components/nav/PlanetSportsTabBar'
 import { PageHeading } from '@/components/ui/page-heading'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import SevenDayQueue from '@/components/seven-day/SevenDayQueue'
 import { PayrollListButton } from '@/components/seven-day/PayrollListButton'
 import { loadPayrollPickerOptions } from '@/lib/seven-day/payroll-options'
@@ -36,8 +37,9 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
   const roles = await getCurrentUserRoles()
   const access = await getAdminAccess()
   // The matrix: an admin-tier viewer is judged only by the admin row (a read-restricted admin is turned away here, even holding the SA role).
-  const rights = sevenDayRights({ roles, viewSA: canViewSection(access, 'reports-sa'), editSA: canEditSection(access, 'reports-sa') })
-  if (!rights.canView) redirect('/dashboard')
+  // The view gate does not depend on the switch, so it is judged first with writes closed; the real rights follow once the switch is read.
+  const viewOnly = sevenDayRights({ roles, viewSA: canViewSection(access, 'reports-sa'), editSA: canEditSection(access, 'reports-sa'), active: false })
+  if (!viewOnly.canView) redirect('/dashboard')
 
   const supabase = await createClient()
   const isSA = roles.includes('sa')
@@ -48,7 +50,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
   const offset = Math.max(0, Number.parseInt(params.offset ?? '0', 10) || 0)
   const caseId = params.case ?? ''
 
-  const [nc, page, linked, payrollOptions] = await Promise.all([
+  const [nc, page, linked, payrollOptions, switchRead] = await Promise.all([
     loadNonComplianceData({
       supabase, userId: user.id, isAdmin: isAdminRole(roles), isSA,
       headClientIds: isSA && !isAdminRole(roles) ? await getHeadClientIds() : [],
@@ -64,7 +66,13 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
     }),
     caseId ? loadSevenDayById(caseId) : Promise.resolve({ ok: true as const, data: null as SevenDayGroup | null }),
     loadPayrollPickerOptions(clientKind, today),
+    loadSevenDayStatus(),
   ])
+
+  // Every write function refuses while the switch is off, so the write buttons are hidden then; an unreadable switch fails closed the same way.
+  const switchUnread = 'error' in switchRead
+  const switchOn = !switchUnread && switchRead.data.active
+  const rights = sevenDayRights({ roles, viewSA: canViewSection(access, 'reports-sa'), editSA: canEditSection(access, 'reports-sa'), active: switchOn })
 
   const pageData = 'error' in page ? null : page.data
   const linkedGroup = 'error' in linked ? null : linked.data
@@ -90,6 +98,8 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
           <PageHeading title="7th-Day Duty" caption="Every 7th straight duty day needs a reason from the SA and a decision from management." />
           <PayrollListButton clientKind={clientKind} batches={'error' in payrollOptions ? [] : payrollOptions.data} loadError={'error' in payrollOptions ? payrollOptions.error : null} />
         </div>
+        {switchUnread && <Alert role="status"><AlertDescription>We couldn&apos;t check whether 7th-Day Duty is switched on, so recording reasons and decisions is hidden for now. Reload the page to try again.</AlertDescription></Alert>}
+        {!switchUnread && !switchOn && <Alert role="status"><AlertDescription>7th-Day Duty is not switched on yet. Reasons and decisions can be recorded once it is.</AlertDescription></Alert>}
         <SevenDayQueue
           clientKind={clientKind} today={today} viewerId={user.id} rights={rights}
           page={pageData} loadError={'error' in page ? page.error : null}

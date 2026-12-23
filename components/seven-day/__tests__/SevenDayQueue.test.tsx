@@ -41,8 +41,8 @@ const pageOf = (groups: SevenDayGroup[], advance: SevenDayAdvance[] = []) => ({
   groups, total_groups: groups.length, advance_total: advance.length, advance,
   counts: { by_status: { pending_sa: 0, for_approval: 0, returned: 0, approved: 0, rejected: 0, void: 0 }, overdue: 0, advance_for_approval: 0 },
 })
-const SA = sevenDayRights({ roles: ['sa'], viewSA: true, editSA: true })
-const ADMIN = sevenDayRights({ roles: ['admin'], viewSA: true, editSA: true })
+const SA = sevenDayRights({ roles: ['sa'], viewSA: true, editSA: true, active: true })
+const ADMIN = sevenDayRights({ roles: ['admin'], viewSA: true, editSA: true, active: true })
 
 function renderQueue(over: Partial<SevenDayQueueProps> = {}) {
   const props: SevenDayQueueProps = {
@@ -67,6 +67,22 @@ describe('buttons follow the matrix', () => {
   it('shows an approver Approve / Return / Reject on a for-approval day, and Justify on a pending one (an admin files on behalf of the SA)', () => {
     renderQueue({ rights: ADMIN, page: pageOf([group([day('a', 'pending_sa')]), group([day('b', 'for_approval', { current_submission: SUB })], { guard_id: 'g2' })]) })
     expect(names()).toEqual(expect.arrayContaining(['Approve', 'Return', 'Reject', 'Justify']))
+  })
+
+  it('with the switch off, shows no write button that the database refuses, and still lists the cases', () => {
+    const warn = { guardId: 'g3', guardName: 'Reyes, Carlo', guardCode: 'G-0003', detachmentId: 'det1', detachmentName: 'Store One', saName: null, currentStreak: 6, latestWorkDate: '2026-10-08', shift: 'DS' }
+    const adv = (status: SevenDayAdvance['status']): SevenDayAdvance => ({
+      id: 'r1', guard_id: 'g4', guard_full_name: 'Ramos, Dina', guard_code: 'G-0004', expected_date: '2026-10-10', expected_streak_start: '2026-10-04', detachment_id: 'det1', client_kind: 'mcdonalds',
+      status, version: 2, created_at: '2026-10-08T01:00:00Z', current_submission: SUB, current_decision: status === 'returned' ? DEC : null,
+    })
+    const writes = ['Justify', 'Approve', 'Return', 'Reject', 'Reopen', 'Request ahead', 'Resubmit']
+    for (const [roles, advance] of [[['sa'], adv('returned')], [['admin'], adv('for_approval')]] as const) {
+      cleanup()
+      const rights = sevenDayRights({ roles: [...roles], viewSA: true, editSA: true, active: false })
+      renderQueue({ rights, dutyWarnings: [warn], page: pageOf([group([day('a', 'pending_sa')]), group([day('b', 'for_approval', { current_submission: SUB })], { guard_id: 'g2' })], [advance]) })
+      for (const w of writes) expect(names()).not.toContain(w)
+      expect(screen.getAllByText('Dela Cruz, Juan', { exact: false }).length).toBeGreaterThan(0)
+    }
   })
 
   it('hides the decide buttons on a day whose justification is the viewer\'s own', () => {
@@ -310,8 +326,8 @@ describe('Copy right after a write', () => {
 describe('sevenDayRights', () => {
   // A read-restricted admin holding the SA role must not slip in through the operational role (matrix: the admin row alone judges an admin).
   it('turns a read-restricted admin away even with the sa role, and gives a write-restricted admin no buttons', () => {
-    expect(sevenDayRights({ roles: ['admin', 'sa'], viewSA: false, editSA: true })).toEqual({ canView: false, canSubmit: false, canDecide: false })
-    expect(sevenDayRights({ roles: ['admin'], viewSA: true, editSA: false })).toEqual({ canView: true, canSubmit: false, canDecide: false })
-    expect(sevenDayRights({ roles: ['supervisor'], viewSA: false, editSA: false })).toEqual({ canView: true, canSubmit: false, canDecide: false })
+    expect(sevenDayRights({ roles: ['admin', 'sa'], viewSA: false, editSA: true, active: true })).toEqual({ canView: false, canSubmit: false, canDecide: false })
+    expect(sevenDayRights({ roles: ['admin'], viewSA: true, editSA: false, active: true })).toEqual({ canView: true, canSubmit: false, canDecide: false })
+    expect(sevenDayRights({ roles: ['supervisor'], viewSA: false, editSA: false, active: true })).toEqual({ canView: true, canSubmit: false, canDecide: false })
   })
 })

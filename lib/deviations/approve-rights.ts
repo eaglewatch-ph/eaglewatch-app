@@ -11,5 +11,6 @@ export function canApproveDeviation(access: AdminAccess | null): boolean {
     roles: access.roles,
     viewSA: canViewSection(access, 'reports-sa'),
     editSA: canEditSection(access, 'reports-sa'),
+    active: true, // the approver rule only; the 7th-Day Duty switch does not gate Non-Compliance approvals
   }).canDecide
 }

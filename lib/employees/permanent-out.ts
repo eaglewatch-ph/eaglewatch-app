@@ -18,6 +18,7 @@
 // filtering need every person. EVERY failed read throws: a swallowed one would
 // show blank cells ("none received") or a short list as if it were complete.
 
+import { formatAllowance } from '@/lib/allowance/format'
 import { positionRank } from '@/lib/allowance/types'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { phtDateOf } from '@/lib/datetime/pht'
@@ -44,8 +45,6 @@ export type PermanentOutRow = {
   position: string | null
   lastDetachmentId: string | null
   lastDetachmentName: string | null
-  /** Assignment rows beyond the first. */
-  extraAssignments: number
   /** Latest saved rate at the last detachment, as stored. */
   clientRate: string | null
   agencyRate: string | null
@@ -119,7 +118,6 @@ export async function loadPermanentOut(
   // Primary assignment per employee = highest rank (lowest positionRank number).
   type Primary = { position: string | null; detachment_id: string | null; detachment_name: string | null }
   const primaryByEmp = new Map<string, Primary>()
-  const assignCountByEmp = new Map<string, number>()
   // Every detachment an assignment or allowance record names, per person (id → name).
   const postsByEmp = new Map<string, Map<string, string | null>>()
   const addPost = (empId: string, detId: string | null, name: string | null) => {
@@ -130,7 +128,6 @@ export async function loadPermanentOut(
   }
   for (const r of dsRows) {
     addPost(r.employee_id, r.detachment_id, r.detachments?.name ?? null)
-    assignCountByEmp.set(r.employee_id, (assignCountByEmp.get(r.employee_id) ?? 0) + 1)
     const cur = primaryByEmp.get(r.employee_id)
     if (!cur || positionRank(r.position) < positionRank(cur.position)) {
       primaryByEmp.set(r.employee_id, {
@@ -196,7 +193,6 @@ export async function loadPermanentOut(
       position: primary?.position ?? e.position ?? null,
       lastDetachmentId: detId,
       lastDetachmentName: detName,
-      extraAssignments: Math.max(0, (assignCountByEmp.get(e.id) ?? 0) - 1),
       clientRate: allow?.client ?? null,
       agencyRate: allow?.agency ?? null,
       otherPosts,
@@ -204,6 +200,15 @@ export async function loadPermanentOut(
       dateOutSource: changedAt ? 'status_change' : historyDate ? 'employment_history' : null,
     }
   })
+}
+
+/** "₱2,500 client / ₱1,000 agency", or "no rate saved". */
+export function formatPostRate(post: Pick<PermanentOutPost, 'clientRate' | 'agencyRate'>): string {
+  const parts = ([['client', post.clientRate], ['agency', post.agencyRate]] as const).flatMap(([who, stored]) => {
+    const amount = formatAllowance(stored)
+    return amount === '—' ? [] : [`${amount} ${who}`]
+  })
+  return parts.length ? parts.join(' / ') : 'no rate saved'
 }
 
 function compareByName(a: PermanentOutRow, b: PermanentOutRow): number {

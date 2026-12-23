@@ -7,7 +7,7 @@ import { PhtDate } from '@/components/datetime/PhtDate'
 import PermanentOutFilterBar from './PermanentOutFilterBar'
 import { formatAllowance } from '@/lib/allowance/format'
 import {
-  filterAndSortPermanentOut, loadPermanentOut, pagePermanentOut, parsePermanentOutQuery, type PermanentOutRow,
+  filterAndSortPermanentOut, formatPostRate, loadPermanentOut, pagePermanentOut, parsePermanentOutQuery, type PermanentOutRow,
 } from '@/lib/employees/permanent-out'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -84,7 +84,18 @@ export default async function PermanentOutTab({ page, q, status, sort }: {
                           </Link>
                         ) : e.lastDetachmentName
                       ) : <span className="text-slate-300">—</span>}
-                      {e.extraAssignments > 0 && <span className="ml-1 text-[11px] text-slate-400">+{e.extraAssignments} more</span>}
+                      {e.otherPosts.length > 0 && (
+                        <details className="text-xs text-muted-foreground">
+                          <summary className={cn(TAP_MD, 'cursor-pointer content-center')}>+{e.otherPosts.length} more</summary>
+                          <ul className="space-y-1 pb-1 whitespace-normal break-words">
+                            {e.otherPosts.map((p) => (
+                              <li key={p.detachmentId}>
+                                <span className="text-foreground">{p.name ?? '—'}</span>: {formatPostRate(p)}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
                     </td>
                     <td className="px-3 py-1.5 whitespace-nowrap text-slate-700">
                       {e.position ?? <span className="text-slate-300">—</span>}

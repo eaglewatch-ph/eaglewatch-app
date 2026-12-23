@@ -7,7 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // deletes a person's assignments and employees.detachment_id is null, so Last Detachment / Position / Allowance all rendered blank although the
 // allowance record, employees.position and the closed employment episode still hold them; (5) search or the status filter drops a person
 // who matches by an old guard code or a post name, or lets everyone through; (6) people with no date out crowd the top of "newest first";
-// (7) someone with no status row shows no date although employment history has one, or shows an old stint's end while a later one is open.
+// (7) someone with no status row shows no date although employment history has one, or shows an old stint's end while a later one is open;
+// (8) a post they held besides the last one is not listed (its assignment row is deleted on the way out), or shows another post's rate.
 const orderCalls: { table: string; col: string; ascending?: boolean; nullsFirst?: boolean }[] = []
 const state = {
   employeesError: null as unknown, allowanceError: null as unknown, episodesError: null as unknown,
@@ -146,6 +147,25 @@ describe('PermanentOutTab', () => {
     expect(open).not.toContain('from employment history')
   })
 
+  it('lists the other posts from allowance records with their own latest rate, and not the one shown as last', async () => {
+    const row = (detachment_id: string, name: string, client: string | null, agency: string | null) =>
+      ({ employee_id: 'e1', detachment_id, client_subsidized: client, agency_subsidized: agency, detachments: { name } })
+    state.allowance = [
+      row('d-a', 'Alpha Post', '900', null),
+      row('d-a', 'Alpha Post', '1100', '300'),
+      row('d-b', 'Bravo Post', null, null),
+      row('d-c', 'Charlie Post', '2500', null),
+    ]
+    const html = renderToStaticMarkup(await PermanentOutTab({ page: 1 }))
+    const list = html.slice(html.indexOf('<details'), html.indexOf('</details>'))
+    expect(list).toContain('+2 more')
+    expect(list).toMatch(/Alpha Post<\/span>: ₱1,100 client \/ ₱300 agency/)
+    expect(list).toMatch(/Bravo Post<\/span>: no rate saved/)
+    expect(list).not.toContain('Charlie Post')
+    state.allowance = [row('d-c', 'Charlie Post', '2500', null)]
+    expect(renderToStaticMarkup(await PermanentOutTab({ page: 1 }))).not.toContain('<details')
+  })
+
   it('with no assignment and no employees.detachment_id, shows the latest allowance record\'s detachment, employees.position and that amount, ahead of a closed episode', async () => {
     state.emp = { position: 'Supervisor II' }
     // ascending by effective_from, as the query orders them: the last row is the latest record
@@ -163,12 +183,14 @@ describe('PermanentOutTab', () => {
       { col: 'updated_at', ascending: true, nullsFirst: true },
       { col: 'id', ascending: true, nullsFirst: undefined },
     ])
-    expect(html).toContain('Latest Allowance Post')
-    expect(html).toContain('Supervisor II')
-    expect(html).toContain('2,500')
-    expect(html).not.toContain('Older Allowance Post')
+    // the older post is listed under "+N more"; outside that list, only the latest post and amount may show
+    const shown = html.replace(/<details.*?<\/details>/g, '')
+    expect(shown).toContain('Latest Allowance Post')
+    expect(shown).toContain('Supervisor II')
+    expect(shown).toContain('2,500')
+    expect(shown).not.toContain('Older Allowance Post')
     expect(html).not.toContain('Episode Post')
-    expect(html).not.toContain('1,000')
+    expect(shown).not.toContain('1,000')
   })
 
   it('with no assignment and no allowance record, falls back to the last closed episode\'s detachment', async () => {

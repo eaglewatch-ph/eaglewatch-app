@@ -51,7 +51,7 @@ export async function buildCombinedPdf(input: {
           const pixels = pngPixels(it.bytes)
           if (pixels === null) throw new Error('not a PNG')
           if (pngTotal + pixels > MAX_PNG_PIXELS) {
-            skipped.push({ label: it.label, reason: 'Image too large to merge' })
+            skipped.push({ label: it.label, reason: pixels > MAX_PNG_PIXELS ? 'Image too large to merge' : 'Total size limit reached: download it on its own' })
             continue
           }
           pngTotal += pixels

@@ -30,6 +30,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 }))
 
 import { GET } from '../route'
+import { buildCombinedPdf } from '@/lib/employees/combined-pdf'
 
 async function onePagePdf() {
   const d = await PDFDocument.create()
@@ -127,6 +128,18 @@ describe('201 Files combined PDF route', () => {
     state.files[`${EMP}/${REC_A}.pdf`] = new Uint8Array(33)
     await call([REC_A])
     expect(decode).not.toHaveBeenCalled()
+    decode.mockRestore()
+  })
+
+  // Failure caught: a small PNG shut out by the pack's running total is reported as too large itself, so HR never downloads it alone.
+  it('says the total limit for a PNG only the running total shuts out, and "too large" for one over the limit by itself', async () => {
+    const decode = vi.spyOn(PDFDocument.prototype, 'embedPng').mockRejectedValue(new Error('stub'))
+    const png = (label: string, width: number) => ({ label, mimeType: 'image/png', bytes: pngHeader(width, 5000) })
+    const { skipped } = await buildCombinedPdf({ guardCode: null, generatedAtText: 'now', items: [png('first', 5000), png('second', 5000), png('huge', 10000)] })
+    expect(skipped.slice(1)).toEqual([
+      { label: 'second', reason: 'Total size limit reached: download it on its own' },
+      { label: 'huge', reason: 'Image too large to merge' },
+    ])
     decode.mockRestore()
   })
 

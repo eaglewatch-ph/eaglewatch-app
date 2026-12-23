@@ -800,7 +800,10 @@ export default function PsStoreShiftsClient({
             xKey="label"
             series={authMatrix.areas.map((a, i): BarSeries => ({ dataKey: a, label: a, color: AREA_COLORS[i % AREA_COLORS.length] }))}
             stacked
-            height={Math.max(160, authMatrix.rows.length * 22)}
+            // Sideways bars, one row per brand: upright, the chart skipped names that did not fit side by side.
+            layout="vertical"
+            categoryWidth={150}
+            height={Math.max(160, authMatrix.rows.length * 28)}
           />
         </div>
         <p className="mt-2 text-xs text-gray-400">

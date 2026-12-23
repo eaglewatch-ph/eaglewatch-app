@@ -76,10 +76,12 @@ describe('buttons follow the matrix', () => {
       status, version: 2, created_at: '2026-10-08T01:00:00Z', current_submission: SUB, current_decision: status === 'returned' ? DEC : null,
     })
     const writes = ['Justify', 'Approve', 'Return', 'Reject', 'Reopen', 'Request ahead', 'Resubmit']
+    // an approved day decided by another login: the only day that offers Reopen (to an approver), so the Reopen check below can go red
+    const approved = day('c', 'approved', { current_submission: SUB, current_decision: { ...DEC, outcome: 'approved', decided_by_login: 'other' } })
     for (const [roles, advance] of [[['sa'], adv('returned')], [['admin'], adv('for_approval')]] as const) {
       cleanup()
       const rights = sevenDayRights({ roles: [...roles], viewSA: true, editSA: true, active: false })
-      renderQueue({ rights, dutyWarnings: [warn], page: pageOf([group([day('a', 'pending_sa')]), group([day('b', 'for_approval', { current_submission: SUB })], { guard_id: 'g2' })], [advance]) })
+      renderQueue({ rights, dutyWarnings: [warn], page: pageOf([group([day('a', 'pending_sa')]), group([day('b', 'for_approval', { current_submission: SUB })], { guard_id: 'g2' }), group([approved], { guard_id: 'g3' })], [advance]) })
       for (const w of writes) expect(names()).not.toContain(w)
       expect(screen.getAllByText('Dela Cruz, Juan', { exact: false }).length).toBeGreaterThan(0)
     }

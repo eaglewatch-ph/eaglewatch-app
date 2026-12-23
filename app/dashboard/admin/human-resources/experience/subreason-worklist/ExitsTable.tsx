@@ -81,6 +81,7 @@ export function ExitsTable({ rows }: { rows: SubReasonWorklistRow[] }) {
       <ResponsiveTable
         columns={columns}
         rows={slice}
+        page={page}
         rowKey={r => r.episodeId}
         cardVariant="list"
         rowPadClass="py-3"

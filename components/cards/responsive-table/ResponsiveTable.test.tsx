@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import ResponsiveTable from './ResponsiveTable'
 import type { RTColumn } from './mapping'
@@ -139,5 +139,40 @@ describe('ResponsiveTable pinEnd', () => {
     expect(cell('view').style.right).toBe('6rem')
     expect(cell('Actions').style.right).toBe('0px')
     expect(cell('menu').style.right).toBe('0px')
+  })
+})
+
+// Catches: Next leaving the reader at the bottom of the new page (window or table scroller), and the screen jumping when it should not.
+describe('ResponsiveTable page', () => {
+  it('goes back to the list start on a page change only, and moves the window only when the top is off screen', () => {
+    let top = -300
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => ({ top }) as DOMRect)
+    const table = (page: number, data: Row[] = rows) => (
+      <ResponsiveTable columns={columns} rows={data} rowKey={(r) => r.id} view="table" page={page} />
+    )
+    const { container, rerender } = render(table(1))
+    const scroller = container.querySelector('.overflow-x-auto') as HTMLElement
+    Object.defineProperty(scroller, 'scrollTop', { value: 200, writable: true })
+    Object.defineProperty(scroller, 'scrollLeft', { value: 40, writable: true })
+
+    rerender(table(1, [{ id: '2', name: 'Bravo', n: 1, note: null }]))
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(scroller.scrollTop).toBe(200)
+
+    rerender(table(2))
+    expect(scroller.scrollTop).toBe(0)
+    expect(scroller.scrollLeft).toBe(40)
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'start' })
+
+    top = 120
+    scroller.scrollTop = 200
+    rerender(table(3))
+    expect(scroller.scrollTop).toBe(0)
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+    rect.mockRestore()
+    delete (Element.prototype as Partial<Element>).scrollIntoView
   })
 })

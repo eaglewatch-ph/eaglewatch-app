@@ -34,6 +34,10 @@ const type = (text: string) => fireEvent.change(screen.getByPlaceholderText(/sea
 const searched = () => act(async () => { await new Promise((r) => setTimeout(r, 450)) })
 const hidden = (container: HTMLElement, name: string) =>
   (container.querySelector(`input[type="hidden"][name="${name}"]`) as HTMLInputElement).value
+// What the form would send.
+const sent = (container: HTMLElement) => [hidden(container, 'guard_id'), hidden(container, 'guard_name')]
+const tap = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const freeBox = () => screen.getByPlaceholderText("Enter guard's full name") as HTMLInputElement
 
 beforeEach(async () => {
   _resetOfflineDBForTests()
@@ -115,5 +119,72 @@ describe('GuardPicker on an inspection form', () => {
     expect(hidden(container, 'guard_id')).toBe('g9')
     expect(hidden(container, 'guard_name')).toBe('Zamora, Gina')
     expect(onPick).toHaveBeenLastCalledWith({ id: 'g9', name: 'Zamora, Gina' })
+    // Re-tapping the mode already on screen keeps the pick.
+    tap('Pick from list')
+    expect(sent(container)).toEqual(['g9', 'Zamora, Gina'])
+    tap('Clear selection')
+    expect(sent(container)).toEqual(['', ''])
+  })
+
+  // Failure caught: Change, then Save with nothing picked, keeps the old name and silently drops the guard link.
+  it('Change with nothing picked submits neither the saved id nor the saved name', () => {
+    const onPick = vi.fn()
+    const { container } = render(ui({ defaultGuardId: 'g9', defaultGuardName: 'Saved, Gina', onPick }))
+    tap('Clear selection')
+    expect(sent(container)).toEqual(['', ''])
+    expect(onPick).toHaveBeenLastCalledWith({ id: null, name: '' })
+  })
+
+  // Failure caught: a half-typed search is filed as the guard's name, unlinked.
+  it('a half-typed search is never submitted as a name', async () => {
+    const { container } = render(ui())
+    type('Roster')
+    await searched()
+    expect(sent(container)).toEqual(['', ''])
+    fireEvent.mouseDown(document.body)
+    expect(sent(container)).toEqual(['', ''])
+  })
+
+  // Failure caught: spaces pass the required step and an inspection is filed with no guard at all.
+  it('typed guard names are trimmed, so spaces alone submit nothing', () => {
+    const onPick = vi.fn()
+    const { container } = render(ui({ onPick }))
+    tap('Type guard name')
+    fireEvent.change(freeBox(), { target: { value: '   ' } })
+    expect(sent(container)).toEqual(['', ''])
+    fireEvent.change(freeBox(), { target: { value: '  Relief, Rey  ' } })
+    expect(sent(container)).toEqual(['', 'Relief, Rey'])
+    expect(screen.getByText('(free text)')).toBeTruthy()
+    expect(onPick).toHaveBeenLastCalledWith({ id: null, name: 'Relief, Rey' })
+  })
+
+  // Failure caught: the '(loading…)' placeholder label is saved as the guard's name.
+  it('a saved guard with no saved name never submits the loading label', async () => {
+    const { container } = render(ui({ defaultGuardId: 'g9', defaultGuardName: null }))
+    expect(sent(container)).toEqual(['g9', ''])
+    await settle()
+    expect(sent(container)).toEqual(['g9', ''])
+  })
+
+  // Failure caught: after switching modes the form still sends the value of the mode no longer on screen.
+  it('switching modes drops the other mode value', () => {
+    const onPick = vi.fn()
+    const { container } = render(ui({ defaultGuardId: 'g9', defaultGuardName: 'Saved, Gina', onPick }))
+    tap('Type guard name')
+    expect(sent(container)).toEqual(['', ''])
+    expect(onPick).toHaveBeenLastCalledWith({ id: null, name: '' })
+    fireEvent.change(freeBox(), { target: { value: 'Relief, Rey' } })
+    tap('Pick from list')
+    expect(sent(container)).toEqual(['', ''])
+    expect(onPick).toHaveBeenLastCalledWith({ id: null, name: '' })
+    tap('Type guard name')
+    expect(freeBox().value).toBe('')
+  })
+
+  // Failure caught: editing an inspection filed with a typed name loses the name.
+  it('opens a saved typed name as typed text and submits it', () => {
+    const { container } = render(ui({ defaultGuardName: 'Relief, Rey' }))
+    expect(freeBox().value).toBe('Relief, Rey')
+    expect(sent(container)).toEqual(['', 'Relief, Rey'])
   })
 })

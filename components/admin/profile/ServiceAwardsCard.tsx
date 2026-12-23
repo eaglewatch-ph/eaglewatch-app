@@ -5,14 +5,12 @@
 // parent page.tsx awaits + degrades the read before render).
 'use client'
 
-import { cn } from '@/lib/utils'
 import { StatusChip, type StatusTone } from '@/components/ui/status-chip'
 import { MILESTONE_TIERS, tierAllowsCertificate } from '@/app/dashboard/admin/human-resources/experience/tiers'
 import { AwardStamp } from '@/components/experience/AwardStamp'
 import { AwardCertificateLink } from '@/components/experience/AwardCertificateLink'
 import type { ServiceAwardRow } from '@/lib/experience/types'
 
-const tierBadge = (years: number) => MILESTONE_TIERS.find(t => t.years === years)?.badge ?? 'bg-muted text-foreground'
 const tierLabel = (years: number) => MILESTONE_TIERS.find(t => t.years === years)?.label ?? `${years}-year`
 
 const STATUS_LABEL: Record<string, string> = {
@@ -43,9 +41,7 @@ export default function ServiceAwardsCard({
         <li key={r.id} className="rounded border p-3 text-sm">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
-              <span className={cn('inline-flex h-6 items-center rounded-full px-2 text-xs font-semibold', tierBadge(r.milestoneYears))}>
-                {tierLabel(r.milestoneYears)}
-              </span>
+              <StatusChip tone="neutral">{tierLabel(r.milestoneYears)}</StatusChip>
               <span className="text-xs text-muted-foreground tabular-nums">{r.anniversaryDate}</span>
             </div>
             <StatusChip tone={STATUS_TONE[r.status] ?? 'neutral'}>

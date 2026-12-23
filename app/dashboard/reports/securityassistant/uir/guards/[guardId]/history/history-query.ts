@@ -6,6 +6,7 @@ import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { coveredDetachmentIdsForClient, scopeOrWithCovered } from '@/lib/uir/coverage-scope'
 import { buildSaScopeOr } from '@/lib/uir/queue-filters'
 import { lateFilingMarker } from '@/lib/uir/late-filing'
+import { shiftHistoryMonth } from '@/lib/uir/shortfall-scope'
 import { phtDateOf, phtDayBoundsUtc, monthBoundsPHT } from '@/lib/datetime/pht'
 import { UUID_RE } from '@/lib/uuid'
 
@@ -16,7 +17,7 @@ export type HistoryStatus = (typeof HISTORY_STATUSES)[number]
 
 export type HistoryFilters = {
   status: HistoryStatus
-  /** YYYY-MM (PHT), the month of `incident_date`. */
+  /** YYYY-MM (PHT), the DUTY month: the month of `incident_date`, except a night-shift UIR counted for the night before (see DutyMoved). */
   month: string | null
   /** A detachment id. */
   det: string | null
@@ -57,6 +58,33 @@ export async function resolveHistoryViewer(supabase: any, access: SaAccess, guar
   } catch (error) {
     console.error('[uir-history] covered sites read failed', { guardId, error })
     return { viewer: access, coverageFailed: true }
+  }
+}
+
+/** The guard's UIRs whose duty month (v_uir_duty_day) is not the month of `incident_date`: uir id -> duty month (YYYY-MM). The view
+ *  alone decides the duty day, the same one the missed-days calendar and the day page count by. */
+export type DutyMoved = ReadonlyMap<string, string>
+
+/** Reads the moved UIRs of one guard (RLS decides the rows; they only narrow or re-bucket the scoped queries). Never rejects: a
+ *  failed read leaves every UIR on its incident month and says so (`failed`). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function loadDutyMoved(supabase: any, guardId: string): Promise<{ moved: DutyMoved; failed: boolean }> {
+  try {
+    const rows = await fetchAllRows<{ uir_id: string; duty_date: string | null; incident_date: string | null }>(
+      () => supabase.from('v_uir_duty_day').select('uir_id, duty_date, incident_date').eq('guard_id', guardId).is('deleted_at', null),
+      1000,
+      { tiebreak: 'uir_id' }, // the view has no `id`
+    )
+    const moved = new Map<string, string>()
+    for (const r of rows) {
+      if (!r.duty_date || !r.incident_date) continue
+      const month = r.duty_date.slice(0, 7)
+      if (month !== phtDateOf(r.incident_date).slice(0, 7)) moved.set(r.uir_id, month)
+    }
+    return { moved, failed: false }
+  } catch (error) {
+    console.error('[uir-history] duty-day read failed', { guardId, error })
+    return { moved: new Map(), failed: true }
   }
 }
 
@@ -127,12 +155,25 @@ export function statusHistoryQuery(q: any, status: HistoryStatus) {
   return q
 }
 
-/** The month (PHT, on `incident_date`) and detachment filters. */
+/** The duty-month and detachment filters. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function filterHistoryQuery(q: any, f: Pick<HistoryFilters, 'month' | 'det'>) {
+export function filterHistoryQuery(q: any, f: Pick<HistoryFilters, 'month' | 'det'>, moved: DutyMoved) {
   if (f.month) {
     const { from, to } = monthBoundsPHT(f.month) // `to` is the first day of the NEXT month
-    q = q.gte('incident_date', phtDayBoundsUtc(from).gteUtc).lt('incident_date', phtDayBoundsUtc(to).gteUtc)
+    const gte = phtDayBoundsUtc(from).gteUtc
+    const lt = phtDayBoundsUtc(to).gteUtc
+    const out: string[] = [] // incident in this month, counted in the month before
+    const into: string[] = [] // incident in the next month, counted in this one
+    for (const [id, dutyMonth] of moved) {
+      if (dutyMonth === f.month) into.push(id)
+      else if (dutyMonth === shiftHistoryMonth(f.month, -1)) out.push(id)
+    }
+    if (out.length === 0 && into.length === 0) q = q.gte('incident_date', gte).lt('incident_date', lt)
+    else {
+      // A second `or` param: PostgREST ANDs it with the viewer's scope `or`, so it never widens the scope.
+      const incident = [`incident_date.gte.${gte}`, `incident_date.lt.${lt}`, ...(out.length > 0 ? [`id.not.in.(${out.join(',')})`] : [])]
+      q = q.or([`and(${incident.join(',')})`, ...(into.length > 0 ? [`id.in.(${into.join(',')})`] : [])].join(','))
+    }
   }
   if (f.det) q = q.eq('detachment_id', f.det)
   return q
@@ -144,10 +185,15 @@ export function isFiledLateRow(r: { incident_date: string | null; filed_at: stri
   return lateFilingMarker(r.incident_date, r.filed_at, r.created_at)?.kind === 'late'
 }
 
+/** The duty month of a row (YYYY-MM), or null without an incident date. */
+export function historyMonthOf(r: { id: string; incident_date: string | null }, moved: DutyMoved): string | null {
+  return r.incident_date ? moved.get(r.id) ?? phtDateOf(r.incident_date).slice(0, 7) : null
+}
+
 /** In-memory twin of `filterHistoryQuery`, for the lean read. */
-export function leanMatches(r: HistoryLeanRow, f: Pick<HistoryFilters, 'month' | 'det'>): boolean {
+export function leanMatches(r: HistoryLeanRow, f: Pick<HistoryFilters, 'month' | 'det'>, moved: DutyMoved): boolean {
   if (f.det && r.detachment_id !== f.det) return false
-  if (f.month && (!r.incident_date || phtDateOf(r.incident_date).slice(0, 7) !== f.month)) return false
+  if (f.month && historyMonthOf(r, moved) !== f.month) return false
   return true
 }
 

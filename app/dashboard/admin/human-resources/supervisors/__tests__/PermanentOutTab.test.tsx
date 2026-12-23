@@ -1,37 +1,50 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// The failures caught: (1) a failed head count / page read rendered the permanent-out record as empty or short with no warning;
+// The failures caught: (1) a failed read of the record rendered it as empty or short with no warning;
 // (2) paging on full_name alone repeats or drops people who share a name across pages (h17); (3) a failed allowance / assignment / status-audit
 // read rendered every row with blank Allowance / Position / Date out cells, which reads as "none received"; (4) the permanent-out trigger
 // deletes a person's assignments and employees.detachment_id is null, so Last Detachment / Position / Allowance all rendered blank although the
 // allowance record, employees.position and the closed employment episode still hold them.
-const orders: string[] = []
 const orderCalls: { table: string; col: string; ascending?: boolean; nullsFirst?: boolean }[] = []
 const state = {
-  countError: null as unknown, allowanceError: null as unknown, episodesError: null as unknown,
-  emp: {} as Record<string, unknown>, allowance: [] as unknown[], episodes: [] as unknown[],
+  employeesError: null as unknown, allowanceError: null as unknown, episodesError: null as unknown,
+  emp: {} as Record<string, unknown>, emps: null as Record<string, unknown>[] | null,
+  allowance: [] as unknown[], episodes: [] as unknown[],
 }
 const EMP = { id: 'e1', full_name: 'Synthetic Person', guard_code: 'G-1', status: 'resigned', detachment_id: null, detachments: null, position: null }
 const builder = (table: string) => {
-  let head = false
+  let window: [number, number] | null = null
+  let ids: string[] | null = null
   const b: Record<string, unknown> = {}
-  for (const m of ['select', 'in', 'range', 'not']) b[m] = (_a?: unknown, opts?: { head?: boolean }) => { if (opts?.head) head = true; return b }
+  for (const m of ['select', 'not']) b[m] = () => b
+  b.in = (col: string, values: string[]) => { if (col === 'employee_id') ids = values; return b }
+  b.range = (from: number, to: number) => { window = [from, to]; return b }
+  // Related rows belong to the requested people only, so a chunked read does not see the same fixture row once per chunk.
+  const forIds = (rows: unknown[]) => rows.filter((r) => !ids || ids.includes((r as { employee_id: string }).employee_id))
   b.order = (col: string, opts?: { ascending?: boolean; nullsFirst?: boolean }) => {
-    orders.push(col)
     orderCalls.push({ table, col, ascending: opts?.ascending, nullsFirst: opts?.nullsFirst })
     return b
   }
-  b.then = (resolve: (r: unknown) => unknown) =>
-    resolve(
-      head ? { count: state.countError ? null : 1, error: state.countError }
-      : table === 'employees' ? { data: [{ ...EMP, ...state.emp }], error: null }
-      : table === 'detachment_supervisor_allowance' && state.allowanceError ? { data: null, error: state.allowanceError }
-      : table === 'detachment_supervisor_allowance' ? { data: state.allowance, error: null }
-      : table === 'employee_employment_episodes' && state.episodesError ? { data: null, error: state.episodesError }
-      : table === 'employee_employment_episodes' ? { data: state.episodes, error: null }
-      : { data: [], error: null },
-    )
+  const result = (): { data: unknown[] | null; error: unknown } => {
+    if (table === 'employees') {
+      if (state.employeesError) return { data: null, error: state.employeesError }
+      return { data: state.emps ?? [{ ...EMP, ...state.emp }], error: null }
+    }
+    if (table === 'detachment_supervisor_allowance') {
+      if (state.allowanceError) return { data: null, error: state.allowanceError }
+      return { data: forIds(state.allowance), error: null }
+    }
+    if (table === 'employee_employment_episodes') {
+      if (state.episodesError) return { data: null, error: state.episodesError }
+      return { data: forIds(state.episodes), error: null }
+    }
+    return { data: [], error: null }
+  }
+  b.then = (resolve: (r: unknown) => unknown) => {
+    const r = result()
+    return resolve(r.data && window ? { ...r, data: r.data.slice(window[0], window[1] + 1) } : r)
+  }
   return b
 }
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (t: string) => builder(t) }) }))
@@ -42,9 +55,9 @@ import PermanentOutTab from '../PermanentOutTab'
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  orders.length = 0
   orderCalls.length = 0
-  state.countError = null
+  state.employeesError = null
+  state.emps = null
   state.allowanceError = null
   state.episodesError = null
   state.emp = {}
@@ -53,8 +66,8 @@ beforeEach(() => {
 })
 
 describe('PermanentOutTab', () => {
-  it('a failed head count shows the load-failed panel, not an empty record', async () => {
-    state.countError = { code: '57014' }
+  it('a failed read of the record shows the load-failed panel, not an empty record', async () => {
+    state.employeesError = { code: '57014' }
     const html = renderToStaticMarkup(await PermanentOutTab({ page: 1 }))
     expect(html).toContain('role="alert"')
   })
@@ -66,9 +79,16 @@ describe('PermanentOutTab', () => {
     expect(html).not.toContain('Synthetic Person')
   })
 
-  it('pages on full_name with a unique id tiebreak', async () => {
-    await PermanentOutTab({ page: 1 })
-    expect(orders.slice(0, 2)).toEqual(['full_name', 'id'])
+  it('people sharing a name neither repeat nor vanish across pages', async () => {
+    // 60 people with one name, handed over in reverse id order: only the id tiebreak makes the two pages a partition
+    state.emps = Array.from({ length: 60 }, (_, i) => ({ ...EMP, id: `e${i}`, full_name: 'Same Name', guard_code: `G-${String(i).padStart(3, '0')}` })).reverse()
+    const codes = async (page: number) => renderToStaticMarkup(await PermanentOutTab({ page })).match(/G-\d{3}/g) ?? []
+    const first = await codes(1)
+    state.emps = [...state.emps].reverse()
+    const second = await codes(2)
+    expect(first).toHaveLength(50)
+    expect(second).toHaveLength(10)
+    expect(new Set([...first, ...second]).size).toBe(60)
   })
 
   it('with no assignment and no employees.detachment_id, shows the latest allowance record\'s detachment, employees.position and that amount, ahead of a closed episode', async () => {

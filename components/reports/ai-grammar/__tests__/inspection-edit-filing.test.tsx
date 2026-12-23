@@ -38,7 +38,7 @@ const base = {
   uniform_hygiene_deviations: [], photo_url: null,
 }
 const props = (record: object) => ({
-  record: record as never, photoUrl: null, canEdit: true, detachments: [], initialGuards: [], kind: 'mcdo' as never, todayPht: '2026-11-04',
+  record: record as never, photoUrl: null, canEdit: true, detachments: [], kind: 'mcdo' as never, todayPht: '2026-11-04',
 })
 const clickEdit = () => fireEvent.click(screen.getByRole('button', { name: /^edit/i }))
 const save = () => fireEvent.click(screen.getByRole('button', { name: /save changes/i }))

@@ -9,7 +9,7 @@ import PhotoLightbox from '@/components/PhotoLightbox'
 import { scoreBand } from '@/lib/soundoff/inspection-links'
 import RatingInput from '@/components/reports/RatingInput'
 import DetachmentPicker from '@/components/reports/DetachmentPicker'
-import GuardPicker, { type GuardOption } from '@/components/reports/GuardPicker'
+import GuardPicker from '@/components/reports/GuardPicker'
 import DeviationPicker from '@/components/reports/DeviationPicker'
 import PhotoInput from '@/components/reports/PhotoInput'
 import { createClient as createBrowserClient } from '@/lib/supabase/client'
@@ -41,7 +41,6 @@ interface Props {
   canDelete?: boolean
   inspectionRef?: string
   detachments: { id: string; name: string; area: string | null }[]
-  initialGuards: GuardOption[]
   kind: InspectionKind
   shareLinkLive?: boolean
   /** Admin-tier viewer (isAdminRole, computed on the server): may change a dated visit's span or add dates to a legacy row. */
@@ -236,7 +235,7 @@ function DeviationsView({ deviations }: { deviations: UniformHygieneDeviation[] 
   )
 }
 
-export default function InspectionDetail({ record: r, photoUrl, canEdit, canDelete, inspectionRef, detachments, initialGuards, kind, shareLinkLive = false, isAdmin = false, todayPht }: Props) {
+export default function InspectionDetail({ record: r, photoUrl, canEdit, canDelete, inspectionRef, detachments, kind, shareLinkLive = false, isAdmin = false, todayPht }: Props) {
   const [isEditing, setIsEditing] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [timeSpent, setTimeSpent] = useState(String(r.time_spent_mins ?? ''))   // controlled so the visit span can cross-check it
@@ -255,8 +254,7 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
     }),
   })
 
-  // Edit-mode state — gates and dynamic guard pool.
-  const [guards] = useState<GuardOption[]>(initialGuards)
+  // Edit-mode state — gates.
   const [travelPathSigned, setTravelPathSigned] = useState(r.travel_path_signed)
   const [healthDeclarationRequired, setHealthDeclarationRequired] = useState(r.health_declaration_required)
   const [healthDeclarationDone, setHealthDeclarationDone] = useState(r.health_declaration_done)
@@ -293,9 +291,7 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
   const hasLocation = r.latitude != null && r.longitude != null
   const deviations = (r.uniform_hygiene_deviations ?? []) as UniformHygieneDeviation[]
 
-  // Guard pool is global (all McDo guards, set from initialGuards). Detachment
-  // changes don't refilter the pool — keeping handleDetachmentChange as a noop
-  // hook for parity with the new form's signature.
+  // Nothing on the edit form depends on the picked store; a noop hook for parity with the new form's signature.
   const handleDetachmentChange = useCallback((_id: string) => {
     void _id
   }, [])
@@ -623,7 +619,6 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
           <GuardPicker
             guardIdName="guard_id"
             guardNameName="guard_name"
-            guards={guards}
             defaultGuardId={r.guard_id}
             defaultGuardName={r.guard_name}
             required

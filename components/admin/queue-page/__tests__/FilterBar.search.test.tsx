@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, createEvent, cleanup, act } from '@testing-library/react'
+import type { ComponentProps } from 'react'
 import FilterBar from '@/components/admin/queue-page/FilterBar'
 import QueuePageShell from '@/components/admin/queue-page/QueuePageShell'
 import { RouterContext } from 'next/dist/shared/lib/router-context.shared-runtime'
@@ -182,7 +183,7 @@ describe('QueuePageShell: clearing the search chip cancels the pending search co
   const onClear = vi.fn()
   const onClearAll = vi.fn()
   const onSearchCommit = vi.fn()
-  function renderShell(linkChip = false) {
+  function renderShell(linkChip = false, extra: { sections?: ComponentProps<typeof QueuePageShell<Row>>['sections']; onClearFilters?: () => void } = {}) {
     const config: QueuePageConfig<Row> = {
       title: 'Test',
       statusTaxonomy: [{ id: 'pending', label: 'Pending', tone: 'pending' }],
@@ -215,6 +216,7 @@ describe('QueuePageShell: clearing the search chip cancels the pending search co
         onPillCommit={() => {}}
         onDetachmentCommit={() => {}}
         onPerPageCommit={() => {}}
+        {...extra}
       />
       </RouterContext.Provider>,
     )
@@ -259,5 +261,19 @@ describe('QueuePageShell: clearing the search chip cancels the pending search co
     expect(input().value).toBe('')
     await act(async () => { vi.advanceTimersByTime(600) })
     expect(onSearchCommit).not.toHaveBeenCalled()
+  })
+  // Failure caught: an empty section's "Clear filters" left the search being typed alive, so the debounce put q back onto the cleared URL.
+  it('an empty section\'s Clear filters clicked within the debounce drops the typed draft', async () => {
+    const onClearFilters = vi.fn()
+    renderShell(false, {
+      onClearFilters,
+      sections: [{ taxonomy: { id: 'pending', label: 'Pending', tone: 'pending' }, rows: [], totalRows: 0, page: 1, perPage: 25, prevHref: null, nextHref: null }],
+    })
+    fireEvent.change(input(), { target: { value: 'new' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(onClearFilters).toHaveBeenCalledTimes(1)
+    await act(async () => { vi.advanceTimersByTime(600) })
+    expect(onSearchCommit).not.toHaveBeenCalled()
+    expect(input().value).toBe('')
   })
 })

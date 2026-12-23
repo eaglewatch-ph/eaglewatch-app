@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => {
   const jar = new Map<string, string>()
-  const sets: { name: string; value: string }[] = []
+  const sets: { name: string; value: string; opts?: { httpOnly?: boolean } }[] = []
   return { filterCalls: [] as unknown[][], profileFilters: [] as unknown[][], profileSelects: [] as unknown[][], profileRows: [] as Array<Record<string, unknown>>, empRows: [] as Array<Record<string, unknown>>, tables: [] as string[], empFilters: [] as unknown[][], lastTable: '', chunkedReads: 0, jar, sets, callerId: 'admin-1', callerStatus: 'active', adminTouched: 0, claims: { sub: 'admin-1', session_id: 'sess-1' } as Record<string, unknown> | null }
 })
 
@@ -12,7 +12,7 @@ vi.mock('next/headers', () => ({
     getAll: () => [...h.jar].map(([name, value]) => ({ name, value })),
     get: (n: string) => (h.jar.has(n) ? { name: n, value: h.jar.get(n) } : undefined),
     has: (n: string) => h.jar.has(n),
-    set: (name: string, value: string) => { h.sets.push({ name, value }); h.jar.set(name, value) },
+    set: (name: string, value: string, opts?: { httpOnly?: boolean }) => { h.sets.push({ name, value, opts }); h.jar.set(name, value) },
     delete: (n: string) => { h.jar.delete(n) },
   }),
 }))
@@ -59,6 +59,8 @@ vi.mock('@/lib/supabase/chunked-in', () => ({ selectAllInChunks: async () => { h
 vi.mock('@/lib/impersonation/jwt', () => ({ signSupabaseJwt: async () => ({ accessToken: 'a', expiresAt: 1 }) }))
 vi.mock('@/lib/audit-log', async (orig) => ({ ...(await orig<object>()), logAuditEvent: async () => undefined }))
 
+import { createChunks } from '@supabase/ssr'
+import { authStorageKey, decodeSessionUser } from '@/lib/offline/session-cookie'
 import { startImpersonation, stopImpersonation, loadImpersonatableUsers } from '../impersonation-actions'
 
 const b64 = (n: number) => 'eyJhbGciOiJIUzI1NiJ9'.repeat(Math.ceil(n / 20)).slice(0, n)
@@ -109,6 +111,40 @@ describe('view-as backup cookie', () => {
     h.jar.set('eaglewatch_imp_backup.7', 'stale')
     await expect(startImpersonation('target-1')).rejects.toThrow('REDIRECT:/dashboard')
     expect(h.jar.has('eaglewatch_imp_backup.7')).toBe(false)
+  })
+})
+
+describe('Stop view-as leaves the admin signed in for the page too', () => {
+  // #409: the session cookies came back httpOnly, so the browser could not read them: the account menu lost the admin's name and badge,
+  // offline features closed and the browser Supabase client ran with no session until a token refresh rewrote the cookies.
+  it('the restored auth cookies are readable by the page and name the admin; the backup stays httpOnly', async () => {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL!
+    const key = authStorageKey(url)
+    const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+    const session = {
+      access_token: `${encode({ alg: 'none' })}.${encode({ sub: 'admin-1' })}.unsigned`,
+      refresh_token: 'synthetic',
+      user: { id: 'admin-1', user_metadata: { filler: 'x'.repeat(3000) } },
+    }
+    const chunks = createChunks(key, `base64-${encode(session)}`)
+    expect(chunks).toHaveLength(2)
+    h.jar.clear()
+    for (const c of chunks) h.jar.set(c.name, c.value)
+
+    await expect(startImpersonation('target-1')).rejects.toThrow('REDIRECT:/dashboard')
+    h.callerId = 'target-1'
+    await expect(stopImpersonation()).rejects.toThrow('REDIRECT:/dashboard/admin/settings?tab=super-admin')
+
+    // What document.cookie shows: every cookie except those last set httpOnly.
+    const visible = [...h.jar]
+      .filter(([name]) => h.sets.filter((s) => s.name === name).at(-1)?.opts?.httpOnly !== true)
+      .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
+      .join('; ')
+    expect(decodeSessionUser(visible, key)).toEqual({ kind: 'user', id: 'admin-1' })
+
+    const backup = h.sets.filter((s) => s.name.startsWith('eaglewatch_imp_backup'))
+    expect(backup.length).toBeGreaterThan(0)
+    expect(backup.every((s) => s.opts?.httpOnly === true)).toBe(true)
   })
 })
 

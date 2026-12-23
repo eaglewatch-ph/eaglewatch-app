@@ -136,6 +136,23 @@ describe('seedEmployeeCache', () => {
     expect(fetchEmployeesForCache).toHaveBeenCalledTimes(2)
     expect((await readAdmittedEmployees())[0]?.is_placeholder).toBe(false)
   })
+
+  // Failure caught: a failed roster read answers as an empty one, which passes the flag check and keeps the old roster throttled.
+  it('refreshes inside the throttle window when the roster read fails', async () => {
+    vi.mocked(fetchEmployeesForCache).mockResolvedValue([{ ...empRow('e1', 'Guard One', 'd1'), is_placeholder: undefined }])
+    await seedEmployeeCache(['d1'], { force: true })
+    const realGetAll = IDBObjectStore.prototype.getAll
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(function (this: IDBObjectStore, ...args) {
+      if (this.name === 'employees') throw new Error('read failed')
+      return realGetAll.apply(this, args)
+    })
+    try {
+      await seedEmployeeCache(['d1'], { force: false })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(fetchEmployeesForCache).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('refreshPickerCache', () => {

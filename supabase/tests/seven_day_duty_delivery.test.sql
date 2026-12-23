@@ -17,12 +17,12 @@
 --   GRANTS      the delivery routine or the helpers callable by anon / authenticated, or the private group routine by anyone.
 --   DAY 6       the SA not warned before a 7th-day duty (today's or last night's duty), warned twice, or warned about a guard who is not on a proven 6th day, was already
 --               asked for, or belongs to another client; the warning reaching a supervisor or another site's SA, or the SA of a site the latest duty was corrected away from
---               after the streak view's refresh.
+--               after the streak view's refresh, or a warning for a latest duty since corrected to another shift or to a day off.
 -- Users: 1 SA of A · 3 SA of A (assigned AFTER the event) · 4 approver · 5 admin who submits (primary on e5) · 10 admin, second login of e5 · 6 SA of A (moved to B before delivery) ·
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager · DAY 6: 2 SA of C · 9 supervisor of C
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(75);
+select plan(77);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -347,11 +347,11 @@ insert into public.detachments (id, name, area, city, client_id, start_date, dtr
 set local session_replication_role = replica;
 insert into public.employees (id, employee_type, status, user_id, linked_user_ids) values
   (pg_temp.e(2), 'sa', 'on_duty', pg_temp.u(2), '{}'), (pg_temp.e(9), 'supervisor', 'on_duty', pg_temp.u(9), '{}');
-insert into public.employees (id, employee_type, status, linked_user_ids, full_name) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[], 'Sample, Guard ' || n from generate_series(41, 50) n;
+insert into public.employees (id, employee_type, status, linked_user_ids, full_name) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[], 'Sample, Guard ' || n from generate_series(41, 52) n;
 -- guard, site, days ago of the latest duty, duty days, shift of the latest duty
 create temp table pg_temp.streak (g int, det int, ago int, days int, shift text);
 insert into pg_temp.streak values (41, 3, 0, 6, 'DS'), (42, 3, 1, 6, 'NS'), (43, 3, 1, 6, 'DS'), (44, 3, 0, 5, 'DS'), (45, 6, 0, 6, 'DS'),
-  (46, 3, 0, 6, 'DS'), (47, 3, 0, 6, 'DS'), (48, 4, 0, 6, 'DS'), (49, 5, 0, 6, 'DS'), (50, 3, 0, 6, 'DS');
+  (46, 3, 0, 6, 'DS'), (47, 3, 0, 6, 'DS'), (48, 4, 0, 6, 'DS'), (49, 5, 0, 6, 'DS'), (50, 3, 0, 6, 'DS'), (51, 3, 1, 6, 'NS'), (52, 3, 0, 6, 'DS');
 insert into public.dtr_entries (guard_id, detachment_id, work_date, status, shift)
 select pg_temp.e(s.g), pg_temp.d(s.det), (now() at time zone 'Asia/Manila')::date - o, 'present', s.shift from pg_temp.streak s, generate_series(s.ago, s.ago + s.days - 1) o;
 -- guard 41 has a filed rest day before the streak; the others are a filing gap (or, at site 6, unknown)
@@ -372,6 +372,9 @@ refresh materialized view public.v_dtr_consecutive_streaks;
 -- guard 50: today's duty is corrected from site C to site A after the refresh, so the view still says C
 set local session_replication_role = replica;
 update public.dtr_entries set detachment_id = pg_temp.d(1) where guard_id = pg_temp.e(50) and work_date = (now() at time zone 'Asia/Manila')::date;
+-- guard 51: last night's duty is corrected to a day shift · guard 52: today's duty is corrected to a day off (the shift is left as is, so only the status differs)
+update public.dtr_entries set shift = 'DS' where guard_id = pg_temp.e(51) and work_date = (now() at time zone 'Asia/Manila')::date - 1;
+update public.dtr_entries set status = 'day_off' where guard_id = pg_temp.e(52) and work_date = (now() at time zone 'Asia/Manila')::date;
 set local session_replication_role = origin;
 create function pg_temp.up() returns jsonb language sql as $$ select public.seven_day_notify_upcoming() $$;
 create function pg_temp.warned(p_g int) returns uuid[] language sql as $$
@@ -392,6 +395,8 @@ select is(pg_temp.warned(45), '{}'::uuid[], 'day 6: a streak whose start is unkn
 select is(pg_temp.warned(46), '{}'::uuid[], 'day 6: an advance request already on the books for that date makes no notice');
 select is(pg_temp.warned(48), '{}'::uuid[], 'day 6: a site of another client makes no notice');
 select is(pg_temp.warned(50), '{}'::uuid[], 'day 6: a latest duty corrected to another site after the view refresh makes no notice to the old site');
+select is(pg_temp.warned(51), '{}'::uuid[], 'day 6: a night duty corrected to a day shift after the view refresh makes no notice');
+select is(pg_temp.warned(52), '{}'::uuid[], 'day 6: a latest duty corrected to a day off after the view refresh makes no notice');
 select is((select payload - 'guard_id' from public.notifications where kind = 'seven_day.upcoming' and payload ->> 'guard_id' = pg_temp.e(41)::text),
           jsonb_build_object('event_id', 'upcoming:' || pg_temp.e(41) || ':' || ((now() at time zone 'Asia/Manila')::date + 1), 'guard_name', 'Sample, Guard 41', 'client_kind', 'mcdonalds',
                              'detachment_id', pg_temp.d(3), 'detachment_name', 'pgTAP SDD C', 'first_work_date', (now() at time zone 'Asia/Manila')::date + 1,

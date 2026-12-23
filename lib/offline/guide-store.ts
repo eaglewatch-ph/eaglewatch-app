@@ -26,6 +26,7 @@ import { isSignedOutLatched, sendNotice } from '@/lib/offline/notices'
 import {
   readAdmittedRecord,
   readCursor,
+  revokedCursor,
   runOrderedSeed,
   seedCursorKey,
   type SeedAnswer,
@@ -90,7 +91,7 @@ async function recordLostSession(sessionId: string, now: number): Promise<void> 
           }
           store.put({
             key: seedCursorKey(GUIDE_RESOURCE),
-            value: { nextSeq: cursor.nextSeq + 1, appliedSeq: cursor.nextSeq, revision: cursor.revision + 1 },
+            value: revokedCursor(cursor),
           })
           done(true)
         }

@@ -8,7 +8,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { BarChart, Bar, Cell, Rectangle, XAxis, YAxis, CartesianGrid, ReferenceLine } from 'recharts'
+import { BarChart, Bar, Cell, Rectangle, Text, XAxis, YAxis, CartesianGrid, ReferenceLine } from 'recharts'
 import { useIsMobile } from '@/lib/use-is-mobile'
 import {
   ChartContainer,
@@ -140,6 +140,61 @@ function ellipsize(label: string, maxChars: number): string {
   return `${label.slice(0, keep)}…${label.slice(-keep)}`
 }
 
+/** Axis text size: the design system's 12 px floor. */
+const TICK_PX = 12
+/** recharts wraps a label by its `style` size, never by `fontSize`, and needs the unit: a bare 12 is ignored (16 px). */
+const TICK_STYLE = { fontSize: `${TICK_PX}px` }
+
+/** A label's width in the page font at the tick size (the font recharts wraps by); 0 where there is no canvas. */
+function textWidth(text: string): number {
+  const ctx = document.createElement('canvas').getContext('2d')
+  if (!ctx) return 0
+  ctx.font = `${TICK_PX}px ${getComputedStyle(document.body).fontFamily}`
+  return ctx.measureText(text).width
+}
+
+/**
+ * Upright category label for the phone axis that names every bar (`forceAllTicks`). It wraps between words, on up to
+ * two lines, to its bar's slot. When any word of any label is wider than a slot, the whole axis steps instead: one
+ * line each, every other label one line lower, and shortened with an ellipsis only where it would meet a neighbour in
+ * its row or a chart edge.
+ */
+function SlotTick({ x, y, width = 0, visibleTicksCount = 1, index = 0, payload, fill, labelWidths, widestWord, marginRight }: {
+  x?: number | string
+  y?: number | string
+  width?: number | string
+  visibleTicksCount?: number
+  index?: number
+  payload?: { value?: string | number }
+  fill?: string
+  labelWidths: number[]
+  widestWord: number
+  marginRight: number
+}) {
+  const slot = Number(width) / Math.max(1, visibleTicksCount)
+  // 1px spare: recharts measures the same font in the DOM, not on a canvas.
+  const stepped = widestWord > slot - 4
+  let lineWidth = slot - 3
+  if (stepped) {
+    // Same-row neighbours are two slots away: a short one leaves this label more room.
+    const pair = slot * 2 - 2
+    const neighbour = Math.max(labelWidths[index - 2] ?? 0, labelWidths[index + 2] ?? 0)
+    const toRightEdge = (visibleTicksCount - index - 0.5) * slot + marginRight
+    lineWidth = Math.min(pair * 2 - Math.min(neighbour, pair), Number(x) * 2 - 2, toRightEdge * 2 - 2)
+  }
+  return (
+    <Text
+      x={x} y={Number(y) + (stepped && index % 2 === 1 ? TICK_PX + 2 : 0)}
+      width={lineWidth} maxLines={stepped ? 1 : 2}
+      textAnchor="middle" verticalAnchor="start"
+      fontSize={TICK_PX} style={TICK_STYLE} fill={fill}
+      className="recharts-cartesian-axis-tick-value"
+    >
+      {String(payload?.value ?? '')}
+    </Text>
+  )
+}
+
 /**
  * recharts hands a custom `shape` its own rect AND — unconditionally, with no `background`
  * prop needed on the <Bar> — a `background` rect: full plot height, and the bar's OWN width
@@ -263,6 +318,12 @@ export function HealthBarChart({
   // a pile-up: a 12-month series has more labels than a phone has room for at
   // any angle, and recharts' auto-skip is the right answer there.
   const forceAllTicks = isMobile && layout === 'horizontal' && rows.length <= 7
+  // What SlotTick needs to know about ALL the labels, so every tick reaches the same layout.
+  const tickLabels = forceAllTicks ? rows.map(r => String(r[xKey])) : []
+  const labelWidths = tickLabels.map(textWidth)
+  const widestWord = Math.max(0, ...tickLabels.flatMap(l => l.split(' ')).map(textWidth))
+  // A stepped last label sits on one line and may be wider than its slot: give it room to the right.
+  const marginRight = Math.min(40, Math.max(8, Math.ceil((labelWidths[labelWidths.length - 1] ?? 0) / 2) - 14))
   const router = useRouter()
   if (rows.length === 0) {
     return (
@@ -289,29 +350,28 @@ export function HealthBarChart({
         accessibilityLayer
         data={rows}
         layout={layout}
-        margin={{ left: layout === 'vertical' ? vertLeftMargin : 4, right: 8, top: 4, bottom: 4 }}
+        margin={{ left: layout === 'vertical' ? vertLeftMargin : 4, right: marginRight, top: 4, bottom: 4 }}
       >
         <CartesianGrid vertical={layout === 'horizontal'} horizontal={layout === 'vertical'} />
         {layout === 'horizontal' ? (
           <>
             <XAxis
               dataKey={xKey} tickLine={false} axisLine={false} tickMargin={4}
-              fontSize={forceAllTicks ? 10 : 11}
-              // Upright ticks, one line each, deliberately NOT angled. An
-              // angled `textAnchor="end"` label hangs to the LEFT of its own
-              // tick, so the first category runs off the chart ("AWOL
-              // (Permanent)" rendered as "WOL (Permanent)") and no fixed left
-              // margin fixes it for an arbitrary label. At ≤7 categories a
-              // 324px phone chart gives each band ≥45px, which fits every
-              // label this app plots once the font drops to 10px — the drop
-              // was recharts' auto-skip at 11px, not a lack of room.
-              {...(forceAllTicks ? { interval: 0 as const, height: 28 } : {})}
+              fontSize={TICK_PX}
+              // Upright ticks, deliberately NOT angled. An angled
+              // `textAnchor="end"` label hangs to the LEFT of its own tick, so
+              // the first category runs off the chart ("AWOL (Permanent)"
+              // rendered as "WOL (Permanent)") and no fixed left margin fixes
+              // it for an arbitrary label. The 36px holds two 12px lines: one label's, or one per stepped row.
+              {...(forceAllTicks
+                ? { interval: 0 as const, height: 36, tick: (t: object) => <SlotTick {...t} labelWidths={labelWidths} widestWord={widestWord} marginRight={marginRight} /> }
+                : {})}
             />
             <YAxis
               tickLine={false}
               axisLine={false}
               width={28}
-              fontSize={11}
+              fontSize={TICK_PX}
               // 4-digit counts overflow the 28px axis — compact to '3k'
               // (same convention as HealthLineChart).
               tickFormatter={(v: number) => (Math.abs(v) >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
@@ -319,18 +379,22 @@ export function HealthBarChart({
           </>
         ) : (
           <>
-            <XAxis type="number" tickLine={false} axisLine={false} fontSize={11} />
+            <XAxis type="number" tickLine={false} axisLine={false} fontSize={TICK_PX} />
             <YAxis
               dataKey={xKey}
               type="category"
               tickLine={false}
               axisLine={false}
               width={catWidth}
-              fontSize={11}
+              fontSize={TICK_PX}
+              tick={{ style: TICK_STYLE }}
+              // The default gap (5) drops every other name from a 22px row at
+              // 12px (Tenure Distribution: 5 bands in 150px).
+              minTickGap={2}
               // Ellipsis only when the caller sized the axis explicitly —
               // default-width consumers keep their exact previous rendering.
               tickFormatter={categoryWidth != null
-                ? (v: string) => ellipsize(String(v), Math.floor(catWidth / 6.5))
+                ? (v: string) => ellipsize(String(v), Math.floor(catWidth / 7))
                 : undefined}
             />
           </>
@@ -347,7 +411,7 @@ export function HealthBarChart({
               // within the plot area.
               position: 'insideTopRight',
               fill: 'hsl(var(--muted-foreground))',
-              fontSize: 10,
+              fontSize: TICK_PX,
             }}
           />
         )}

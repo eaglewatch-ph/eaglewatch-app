@@ -6,7 +6,7 @@
 // clear wipes it and the phone has no identity until the next 30-minute refresh.
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render } from '@testing-library/react'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import type { LocalSession } from '@/lib/offline/local-session'
 import { _resetOfflineDBForTests, idbClear, idbGet, idbPut, openOfflineDB } from '@/lib/offline/idb'
 
@@ -39,11 +39,17 @@ vi.mock('@/lib/offline/picker-cache', async () => {
   }
 })
 
+// The page warm-up starts after each seed and waits for the tidy too: left real, it outlives its test and arms a timer in the next.
+vi.mock('@/lib/offline/warm-shells', () => ({ warmColdOpenShells: async () => {} }))
+
 import OfflineDataOwner from '../OfflineDataOwner'
 import PickerCacheSeeder from '../PickerCacheSeeder'
-import { DATA_OWNER_META_KEY, readDataOwner } from '@/lib/offline/data-owner'
+import { DATA_OWNER_META_KEY, DATA_OWNER_SETTLE_CAP_MS, readDataOwner } from '@/lib/offline/data-owner'
 
-const settle = (ms = 200) => act(async () => { await new Promise((r) => setTimeout(r, ms)) })
+/** Waits for the seed itself: a fixed sleep fails on a busy CI machine, where IndexedDB can take longer (#343). */
+const seeded = () => waitFor(() => expect(m.events).toContain('seed'), { timeout: 4_000 })
+/** Did the seeder arm its wait-for-the-tidy timer? "No wait" is this, not how fast the machine was. */
+const armedTheWait = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.some(([, ms]) => ms === DATA_OWNER_SETTLE_CAP_MS)
 
 beforeEach(async () => {
   m.session = { kind: 'user', id: 'A' }
@@ -53,7 +59,7 @@ beforeEach(async () => {
   await openOfflineDB()
   await idbClear('meta')
 })
-afterEach(() => { cleanup() })
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('first run (no dataOwner)', () => {
   it("seeder's identity write happens after the tidy, and survives", async () => {
@@ -63,7 +69,7 @@ describe('first run (no dataOwner)', () => {
         <OfflineDataOwner />
       </>,
     )
-    await settle()
+    await seeded()
     expect(m.events).toEqual(['clear', 'seed'])
     expect(await idbGet('meta', 'identity')).toBeTruthy()
     expect(await readDataOwner()).toBe('A')
@@ -76,30 +82,37 @@ describe('first run (no dataOwner)', () => {
         <PickerCacheSeeder />
       </>,
     )
-    await settle()
+    await seeded()
     expect(m.events).toEqual(['clear', 'seed'])
     expect(await idbGet('meta', 'identity')).toBeTruthy()
   })
 
   it('already stamped for this user: seeds at once, no wait', async () => {
     await idbPut('meta', { key: DATA_OWNER_META_KEY, value: 'A' })
+    const timers = vi.spyOn(globalThis, 'setTimeout')
     render(<PickerCacheSeeder />)
-    await settle(30)
+    await seeded()
     expect(m.events).toEqual(['seed'])
+    expect(armedTheWait(timers)).toBe(false)
   })
 
   it('no tidy ever reports (stuck IndexedDB): seeds after the ~1 s cap, not before', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout')
     render(<PickerCacheSeeder />)
-    await settle(300)
+    // The timer is armed only after an IndexedDB read, which a busy machine can take a while over.
+    // Not the default timeout: waitFor's own 1 000 ms timer would pass for the cap's.
+    await waitFor(() => expect(armedTheWait(timers)).toBe(true), { timeout: 4_000 })
     expect(m.events).toEqual([]) // dataOwner is null and no tidy reports: still waiting
-    await settle(1_000)
+    await seeded()
     expect(m.events).toEqual(['seed'])
   })
 
   it('unknown / signed-out cookie: seeds without waiting (nothing to tidy)', async () => {
     m.session = { kind: 'unknown' }
+    const timers = vi.spyOn(globalThis, 'setTimeout')
     render(<PickerCacheSeeder />)
-    await settle(30)
+    await seeded()
     expect(m.events).toEqual(['seed'])
+    expect(armedTheWait(timers)).toBe(false)
   })
 })

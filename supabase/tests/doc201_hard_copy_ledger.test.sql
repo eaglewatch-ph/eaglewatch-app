@@ -26,7 +26,7 @@
 -- orders are asserted below (W9, W10, W11).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(203);
+select plan(209);
 
 -- ---- fixtures, created as the privileged connection ------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -57,6 +57,7 @@ insert into public.document_types (id, key, label, requires_expiry, hr_only) val
   ('d0c22600-0000-4000-8000-00000000a001', 'pgtap_hc_a', 'pgTAP HC A', true, false),
   ('d0c22600-0000-4000-8000-00000000a002', 'pgtap_hc_b', 'pgTAP HC B', true, false),
   ('d0c22600-0000-4000-8000-00000000a003', 'pgtap_hc_u', 'pgTAP HC U (undated)', false, false);
+update public.document_types set chase_hard_copy = true where key like 'pgtap%';  -- these stand for existing types, whose originals are chased
 
 create function pg_temp.eid(n int) returns uuid language sql immutable as
   $$ select ('d0c22600-0000-4000-9000-' || lpad(to_hex(n), 12, '0'))::uuid $$;
@@ -157,18 +158,18 @@ select ok(not has_function_privilege('anon', 'public.doc201_record_hard_copy(uui
   'S11. the writer is service_role only');
 select ok((select prosecdef and 'search_path=public' = any (proconfig) from pg_proc where oid = 'public.doc201_record_hard_copy(uuid,text,text,date,text,uuid,bigint,bigint,uuid,date,uuid)'::regprocedure),
   'S12. the writer is SECURITY DEFINER with a pinned search_path');
-select ok(has_function_privilege('authenticated', 'public.doc201_copy_status(date,uuid,uuid[],text,text,int,int)', 'EXECUTE')
+select ok(has_function_privilege('authenticated', 'public.doc201_copy_status(date,uuid,uuid[],text,text,int,int,boolean)', 'EXECUTE')
           and has_function_privilege('authenticated', 'public.doc201_copy_status_count(date,uuid,uuid[],text)', 'EXECUTE')
           and has_function_privilege('authenticated', 'public.doc201_hard_copy_missing_by_detachment(date)', 'EXECUTE')
-          and not has_function_privilege('anon', 'public.doc201_copy_status(date,uuid,uuid[],text,text,int,int)', 'EXECUTE')
+          and not has_function_privilege('anon', 'public.doc201_copy_status(date,uuid,uuid[],text,text,int,int,boolean)', 'EXECUTE')
           and not has_function_privilege('anon', 'public.doc201_copy_status_count(date,uuid,uuid[],text)', 'EXECUTE')
           and not has_function_privilege('anon', 'public.doc201_hard_copy_missing_by_detachment(date)', 'EXECUTE')
-          and not has_function_privilege('anon', 'public.doc201_copy_rows(date,uuid,uuid[],boolean)', 'EXECUTE'),
+          and not has_function_privilege('anon', 'public.doc201_copy_rows(date,uuid,uuid[],boolean,boolean)', 'EXECUTE'),
   'S13. the projection / count RPCs are open to authenticated, closed to anon');
-select ok((select not prosecdef from pg_proc where oid = 'public.doc201_copy_status(date,uuid,uuid[],text,text,int,int)'::regprocedure)
+select ok((select not prosecdef from pg_proc where oid = 'public.doc201_copy_status(date,uuid,uuid[],text,text,int,int,boolean)'::regprocedure)
           and (select not prosecdef from pg_proc where oid = 'public.doc201_copy_status_count(date,uuid,uuid[],text)'::regprocedure)
           and (select not prosecdef from pg_proc where oid = 'public.doc201_hard_copy_missing_by_detachment(date)'::regprocedure)
-          and (select not prosecdef from pg_proc where oid = 'public.doc201_copy_rows(date,uuid,uuid[],boolean)'::regprocedure),
+          and (select not prosecdef from pg_proc where oid = 'public.doc201_copy_rows(date,uuid,uuid[],boolean,boolean)'::regprocedure),
   'S14. the projection RPCs are SECURITY INVOKER (the caller''s RLS applies)');
 select ok(not has_function_privilege('authenticated', 'public.doc201_hard_copy_lock(uuid,text)', 'EXECUTE')
           and not has_function_privilege('anon', 'public.doc201_hard_copy_lock(uuid,text)', 'EXECUTE'), 'S15. the advisory-lock helper is not callable by sessions');
@@ -626,5 +627,29 @@ select lives_ok($$ delete from public.employees where id = 'd0c22600-0000-4000-9
 select is((select count(*) from public.doc201_hard_copy_receipts where employee_id = 'd0c22600-0000-4000-9000-000000000013'), (select n from n19), 'D3. the ledger rows survive the delete (no FK, no cascade)');
 select is((select count(*) from public.doc201_copy_rows('2026-11-09', null, array['d0c22600-0000-4000-9000-000000000013']::uuid[])), 0::bigint, 'D4. the projection has no rows for the deleted guard');
 
+-- ---- N. originals of new types are not chased (20270306102000) --------------------------------------------------------------------------
+-- Catches: every new 201 paper HR files turning into a "hard copy missing" line, or HR no longer being able to set a due date on one.
+reset role;
+insert into public.document_types (id, key, label, requires_expiry) values ('d0c22600-0000-4000-8000-00000000a0f1', 'pgtap_hc_new', 'pgTAP HC new', false);
+insert into public.document_types (id, key, label, requires_expiry, chase_hard_copy) values ('d0c22600-0000-4000-8000-00000000a0f2', 'pgtap_hc_old', 'pgTAP HC old', false, true);
+insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name)
+values ('d0c22600-0000-4000-9000-0000000f0001', 'guard', 'on_duty', 'd0c22600-0000-4000-8000-000000000004', 'pgtap', 'hc-new');
+insert into public.employee_document_records (employee_id, document_type_id, issue_date)
+select 'd0c22600-0000-4000-9000-0000000f0001', id, '2026-01-01' from public.document_types where key in ('pgtap_hc_new', 'pgtap_hc_old');
+create function pg_temp.nkeys(p_whole boolean) returns text language sql as
+  $$ select string_agg(doc_key, ',' order by doc_key) from public.doc201_copy_status(
+       (now() at time zone 'Asia/Manila')::date, null, array['d0c22600-0000-4000-9000-0000000f0001']::uuid[], null, null, 100, 0, p_whole) $$;
+create function pg_temp.ncount() returns bigint language sql as
+  $$ select public.doc201_copy_status_count((now() at time zone 'Asia/Manila')::date, null, array['d0c22600-0000-4000-9000-0000000f0001']::uuid[], 'hard_missing') $$;
+select is(pg_temp.nkeys(false), 'pgtap_hc_old', 'N1. a new type with no due date is left out; an existing type is listed');
+select is(pg_temp.ncount(), 1::bigint, 'N2. and is not counted as missing');
+select is(pg_temp.nkeys(true), 'pgtap_hc_new,pgtap_hc_old', 'N3. the whole-file read (profile panel) lists both');
+select is((select public.doc201_record_hard_copy_promise('d0c22600-0000-4000-9000-0000000f0001', 'pgtap_hc_new', 'will_submit',
+              (now() at time zone 'Asia/Manila')::date + 3, 'guard', 'd0c22600-0000-4000-9000-0000000f0001', null, r.generation, null,
+              (select id from public.profiles limit 1), (now() at time zone 'Asia/Manila')::date) ->> 'status'
+            from public.employee_document_records r
+           where r.employee_id = 'd0c22600-0000-4000-9000-0000000f0001' and r.document_type_id = 'd0c22600-0000-4000-8000-00000000a0f1'), 'ok', 'N4. HR sets a due date');
+select is(pg_temp.nkeys(false), 'pgtap_hc_new,pgtap_hc_old', 'N5. with a due date the new type is chased');
+select is(pg_temp.ncount(), 2::bigint, 'N6. and counted');
 select * from finish();
 rollback;

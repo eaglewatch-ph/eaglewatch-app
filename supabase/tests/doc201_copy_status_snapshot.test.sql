@@ -30,6 +30,7 @@ select pg_temp.did(n), 'pgTAP SN D' || n, 'NCR', 'Pgtap City', 'd0c23c00-0000-40
 insert into public.document_types (id, key, label, requires_expiry) values
   ('d0c23c00-0000-4000-8000-00000000a001', 'pgtap_sn_a', 'pgTAP SN A (dated)', true),
   ('d0c23c00-0000-4000-8000-00000000a002', 'pgtap_sn_u', 'pgTAP SN U (never expires)', false);
+update public.document_types set chase_hard_copy = true where key like 'pgtap%';  -- these stand for existing types, whose originals are chased
 create function pg_temp.ta() returns uuid language sql immutable as $$ select 'd0c23c00-0000-4000-8000-00000000a001'::uuid $$;
 create function pg_temp.tu() returns uuid language sql immutable as $$ select 'd0c23c00-0000-4000-8000-00000000a002'::uuid $$;
 
@@ -103,7 +104,7 @@ select ok(has_function_privilege('authenticated', 'public.doc201_copy_status_sna
 -- the shape: exactly doc201_copy_status's RETURNS TABLE columns
 create temp table cols as
   select a.n as name from pg_proc p, unnest(p.proargnames, p.proargmodes) as a(n, m)
-   where p.oid = 'public.doc201_copy_status(date,uuid,uuid[],text,text,int,int)'::regprocedure and a.m = 't';
+   where p.oid = 'public.doc201_copy_status(date,uuid,uuid[],text,text,int,int,boolean)'::regprocedure and a.m = 't';
 select is((select count(*) from cols), 40::bigint, 'K1. doc201_copy_status returns 40 columns (the contract CopyStatusRow mirrors)');
 select is((select count(*) from (select distinct jsonb_object_keys(e) k from jsonb_array_elements(public.doc201_copy_status_snapshot(pg_temp.asked(), null, null)) e) q),
           40::bigint, 'K2. every snapshot element carries exactly 40 keys ...');

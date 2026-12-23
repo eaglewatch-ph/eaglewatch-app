@@ -4,8 +4,16 @@
 -- Sorts BEFORE 20270306103000_doc201_full_201_catalog on purpose: that file's plain INSERTs take the new default, so its types are
 -- HR-only without naming the column.
 --
--- COLUMN. document_types.hr_only boolean NOT NULL: added with DEFAULT false (existing rows read false, no UPDATE), then the default
+-- COLUMN. document_types.hr_only boolean NOT NULL: added with DEFAULT false (existing rows read false), then the default
 -- becomes true, so a type created later is HR-only until it is opened.
+-- WRONG ORDER. If the catalog file ran first, its rows (sort_order 1010..2350; the types that exist today use 10..80 and 900) are
+-- set HR-only and not chased when the columns are first created. A re-run touches no row (a type opened since stays open).
+-- HARD COPIES (owner decision 2026-12-23): originals of the new types are not chased. document_types.chase_hard_copy (existing rows
+-- true, new rows false; independent of hr_only). doc201_copy_rows leaves such a paper out unless it has an active promise or
+-- collected mark; p_whole_file (also on doc201_copy_status) lists everything, for the employee profile and HR's due-date dialog.
+-- SUPERVISORS. For an hr_only type: no reminder notice goes to a supervisor (doc201_promise_notice_base) and a supervisor cannot be
+-- named as the promiser (doc201_record_hard_copy_promise).
+-- Functions are edited from their LIVE definition (each anchor found exactly once), grants restated on the two re-signed ones.
 -- TABLES with a document_type_id (records, scan history, hard-copy receipts, import events, renewal submissions): their permissive
 -- read policies stay byte for byte (drift tests compare them with edr_read). Each gets one RESTRICTIVE SELECT policy: admin tier,
 -- or the caller's own row (doc201_caller_employee_id), or a type in the hr_only = false set. IN over the open set, so an unknown or
@@ -18,7 +26,8 @@
 -- APP: service-role readers bypass RLS; the two that reach a supervisor (old-scan link, supervisor expiry digest) check hr_only
 -- themselves and treat a missing column as "no HR-only types", so the app works before this file is applied.
 -- LOCKS: brief ACCESS EXCLUSIVE on document_types, the five tables and the two policied tables: caps 2 s lock / 20 s transaction.
--- BACKOUT: drop the five *_hr_only_types policies; restore edr_audit_read and employee_documents_obj_select from
+-- BACKOUT: restore the four edited functions from their earlier definitions (drop the two p_whole_file signatures first);
+-- drop the five *_hr_only_types policies; restore edr_audit_read and employee_documents_obj_select from
 -- docs/rls/policies.snapshot.json at the parent commit. The column can stay (without the policies nothing reads it in the database).
 -- Proof: supabase/tests/doc_register_read_scope.test.sql.
 
@@ -29,12 +38,23 @@ DECLARE
   r          record;
   v_qual     text;
   v_old      constant text := $f$(dt.key = 'resignation_letter'::text)$f$;
+  v_first    boolean;
+  v_def      text;
+  v_comment  text;
 BEGIN
   PERFORM set_config('lock_timeout', '2s', true);
   PERFORM set_config('transaction_timeout', '20s', true);
 
+  v_first := NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'document_types' AND column_name = 'hr_only');
   ALTER TABLE public.document_types ADD COLUMN IF NOT EXISTS hr_only boolean NOT NULL DEFAULT false;
   ALTER TABLE public.document_types ALTER COLUMN hr_only SET DEFAULT true;
+  ALTER TABLE public.document_types ADD COLUMN IF NOT EXISTS chase_hard_copy boolean NOT NULL DEFAULT true;
+  ALTER TABLE public.document_types ALTER COLUMN chase_hard_copy SET DEFAULT false;
+  COMMENT ON COLUMN public.document_types.chase_hard_copy IS
+    'TRUE: a missing original of this type is chased (Hard Copies lists, counts, exports, Bring original). FALSE (the default for new types): listed there only while HR has a due date or a collected mark on it.';
+  IF v_first THEN
+    UPDATE public.document_types SET hr_only = true, chase_hard_copy = false WHERE sort_order BETWEEN 1010 AND 2350;
+  END IF;
   COMMENT ON COLUMN public.document_types.hr_only IS
     'TRUE: records, scans and history of this type are readable by HR / the admin tier only (and the guard''s own rows). New types default to TRUE; set FALSE to open a type to the in-scope supervisor and Security Assistant.';
 
@@ -76,7 +96,92 @@ BEGIN
     END IF;
   END LOOP;
 
+  -- the hard-copy projection and its paged reader gain p_whole_file (a new signature, so drop + recreate from the live definition)
+  IF to_regprocedure('public.doc201_copy_rows(date, uuid, uuid[], boolean, boolean)') IS NULL THEN
+    FOR r IN SELECT * FROM (VALUES
+        ('public.doc201_copy_rows(date, uuid, uuid[], boolean)',
+         'public.doc201_copy_rows(date, uuid, uuid[], boolean, boolean)',
+         'p_include_cancelled boolean DEFAULT false)',
+         'p_include_cancelled boolean DEFAULT false, p_whole_file boolean DEFAULT false)',
+         ') ap ON NOT x.has_receipt',
+         $b$) ap ON NOT x.has_receipt
+  WHERE p_whole_file OR ap.promise_id IS NOT NULL
+     OR NOT EXISTS (SELECT 1 FROM public.document_types ct WHERE ct.key = x.doc_key AND NOT ct.chase_hard_copy)$b$),
+        ('public.doc201_copy_status(date, uuid, uuid[], text, text, integer, integer)',
+         'public.doc201_copy_status(date, uuid, uuid[], text, text, integer, integer, boolean)',
+         'p_offset integer DEFAULT 0)',
+         'p_offset integer DEFAULT 0, p_whole_file boolean DEFAULT false)',
+         'doc201_copy_rows(p_today, p_detachment_id, p_employee_ids) r',
+         'doc201_copy_rows(p_today, p_detachment_id, p_employee_ids, false, p_whole_file) r')
+      ) AS t(sig, newsig, a1, b1, a2, b2)
+    LOOP
+      v_def := pg_get_functiondef(r.sig::regprocedure);
+      IF (length(v_def) - length(replace(v_def, r.a1, ''))) / length(r.a1) <> 1
+         OR (length(v_def) - length(replace(v_def, r.a2, ''))) / length(r.a2) <> 1 THEN
+        RAISE EXCEPTION 'doc201 hr-only types: anchor not found exactly once in %', r.sig;
+      END IF;
+      v_comment := obj_description(r.sig::regprocedure, 'pg_proc');
+      EXECUTE format('DROP FUNCTION %s', r.sig);
+      EXECUTE replace(replace(v_def, r.a1, r.b1), r.a2, r.b2);
+      EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon', r.newsig);
+      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated, service_role', r.newsig);
+      EXECUTE format('COMMENT ON FUNCTION %s IS %L', r.newsig,
+                     v_comment || ' p_whole_file also lists the types that are not chased (document_types.chase_hard_copy false) with no due date.');
+    END LOOP;
+  END IF;
+
+  -- hr_only types: no supervisor reminder, no supervisor promiser (same signatures, so grants stay)
+  FOR r IN SELECT * FROM (VALUES
+      ('public.doc201_promise_notice_base(date, uuid[])',
+       'r.promise_id, r.employee_id, r.detachment_id,',
+       'r.promise_id, r.employee_id, r.document_type_id, r.detachment_id,',
+       $a$ON pf.id = rt.user_id AND pf.status = 'active'$a$,
+       $b$ON pf.id = rt.user_id AND pf.status = 'active'
+   WHERE rt.recipient_role <> 'supervisor'
+      OR NOT EXISTS (SELECT 1 FROM pr p2 JOIN public.document_types ht ON ht.id = p2.document_type_id WHERE p2.promise_id = rt.promise_id AND ht.hr_only)$b$),
+      ('public.doc201_record_hard_copy_promise(uuid, text, text, date, text, uuid, uuid, uuid, uuid, uuid, date, uuid)',
+       'v_chk := public.doc201_hard_copy_check_promise(',
+       $b$IF p_promiser_role = 'supervisor' AND EXISTS (SELECT 1 FROM public.document_types ht WHERE ht.key = p_doc_key AND ht.hr_only) THEN
+    RETURN jsonb_build_object('status', 'forbidden_promiser', 'reason', 'hr_only_type', 'promise_id', NULL, 'ledger_id', NULL);
+  END IF;
+  v_chk := public.doc201_hard_copy_check_promise($b$,
+       NULL, NULL)
+    ) AS t(sig, a1, b1, a2, b2)
+  LOOP
+    v_def := pg_get_functiondef(r.sig::regprocedure);
+    IF position('ht.hr_only' IN v_def) = 0 THEN
+      IF (length(v_def) - length(replace(v_def, r.a1, ''))) / length(r.a1) <> 1
+         OR (r.a2 IS NOT NULL AND (length(v_def) - length(replace(v_def, r.a2, ''))) / length(r.a2) <> 1) THEN
+        RAISE EXCEPTION 'doc201 hr-only types: anchor not found exactly once in %', r.sig;
+      END IF;
+      v_def := replace(v_def, r.a1, r.b1);
+      IF r.a2 IS NOT NULL THEN v_def := replace(v_def, r.a2, r.b2); END IF;
+      EXECUTE v_def;
+    END IF;
+  END LOOP;
+
   -- postconditions, accumulated and raised once
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'document_types'
+                    AND column_name = 'chase_hard_copy' AND is_nullable = 'NO' AND column_default = 'false') THEN
+    v_problems := v_problems || 'document_types.chase_hard_copy is not NOT NULL DEFAULT false'::text;
+  END IF;
+  IF v_first AND EXISTS (SELECT 1 FROM public.document_types WHERE sort_order BETWEEN 1010 AND 2350 AND (NOT hr_only OR chase_hard_copy)) THEN
+    v_problems := v_problems || 'a catalog type present before this file is open or chased'::text;
+  END IF;
+  FOR r IN SELECT * FROM (VALUES
+      ('public.doc201_copy_rows(date, uuid, uuid[], boolean, boolean)', 'chase_hard_copy', true),
+      ('public.doc201_copy_status(date, uuid, uuid[], text, text, integer, integer, boolean)', 'p_whole_file', true),
+      ('public.doc201_promise_notice_base(date, uuid[])', 'ht.hr_only', false),
+      ('public.doc201_record_hard_copy_promise(uuid, text, text, date, text, uuid, uuid, uuid, uuid, uuid, date, uuid)', 'ht.hr_only', false)
+    ) AS t(sig, needle, session_exec)
+  LOOP
+    IF to_regprocedure(r.sig) IS NULL OR position(r.needle IN pg_get_functiondef(to_regprocedure(r.sig))) = 0 THEN
+      v_problems := v_problems || format('edit missing in %s', r.sig);
+    ELSIF has_function_privilege('anon', r.sig, 'EXECUTE') OR NOT has_function_privilege('service_role', r.sig, 'EXECUTE')
+       OR has_function_privilege('authenticated', r.sig, 'EXECUTE') <> r.session_exec THEN
+      v_problems := v_problems || format('grants changed on %s', r.sig);
+    END IF;
+  END LOOP;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'document_types'
                     AND column_name = 'hr_only' AND is_nullable = 'NO' AND column_default = 'true') THEN
     v_problems := v_problems || 'document_types.hr_only is not NOT NULL DEFAULT true'::text;

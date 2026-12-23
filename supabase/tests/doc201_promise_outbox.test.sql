@@ -65,6 +65,7 @@ insert into public.document_types (id, key, label, requires_expiry) values
   ('d0c22705-0000-4000-8000-00000000a001', 'pgtap_ob_a', 'pgTAP OB A', true),
   ('d0c22705-0000-4000-8000-00000000a002', 'pgtap_ob_b', 'pgTAP OB B', true),
   ('d0c22705-0000-4000-8000-00000000a003', 'pgtap_ob_c', 'pgTAP OB C', true);
+update public.document_types set chase_hard_copy = true where key like 'pgtap%';  -- these stand for existing types, whose originals are chased
 
 -- guards g1..g12 on D1 with an account each (g1 also a linked alternate), supervisors e101 (assigned), e102 (covering), e103 (coverage ended)
 insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name, user_id)
@@ -599,5 +600,27 @@ select throws_ok($$ select count(*) from public.doc201_hard_copy_promise_notices
 select throws_ok($$ select * from public.doc201_promise_notice_claim(5) $$, '42501', null, 'D14. anon cannot claim');
 reset role;
 
+-- ---- H. HR-only document types (20270306102000): no supervisor is told, or named --------------------------------------------------------
+-- Catches: the guard's name and an HR-only paper's label mailed to a supervisor; an existing type losing its supervisor escalation.
+reset role;
+insert into public.document_types (id, key, label, requires_expiry) values ('d0c22705-0000-4000-8000-00000000a0f1', 'pgtap_ob_hr', 'pgTAP OB HR', true);
+insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name, user_id)
+values (pg_temp.eid(200), 'guard', 'on_duty', pg_temp.did(1), 'pgtap', 'ob-hr', pg_temp.uid(8));
+select pg_temp.mk(200, t, '2030-01-01') from unnest(array['pgtap_ob_a', 'pgtap_ob_c', 'pgtap_ob_hr']) t;
+select pg_temp.setv('hr', pg_temp.prom(200, -1, typ => 'pgtap_ob_hr')::text);
+select pg_temp.setv('open', pg_temp.prom(200, -1, typ => 'pgtap_ob_a')::text);
+create function pg_temp.told(k text, r text) returns boolean language sql as
+  $$ select exists (select 1 from public.doc201_promise_notice_base(pg_temp.today()) b where b.promise_id = pg_temp.vu(k) and b.recipient_role = r) $$;
+select ok(not pg_temp.told('hr', 'supervisor'), 'H1. an overdue HR-only paper reaches no supervisor');
+select ok(pg_temp.told('open', 'supervisor'), 'H2. an existing type still escalates to the supervisors');
+select ok(pg_temp.told('hr', 'guard'), 'H3. the guard is still reminded of the HR-only paper');
+create function pg_temp.collect(k text) returns text language sql as
+  $$ select concat_ws(':', x ->> 'status', x ->> 'reason') from (
+       select public.doc201_record_hard_copy_promise(pg_temp.eid(200), k, 'collected', pg_temp.today() + 1, 'supervisor', null, pg_temp.uid(2),
+                r.generation, null, pg_temp.uid(1), pg_temp.today()) as x
+         from public.employee_document_records r join public.document_types dt on dt.id = r.document_type_id
+        where r.employee_id = pg_temp.eid(200) and dt.key = k) y $$;
+select is(pg_temp.collect('pgtap_ob_hr'), 'forbidden_promiser:hr_only_type', 'H4. a supervisor cannot be named for an HR-only paper');
+select is(pg_temp.collect('pgtap_ob_c'), 'ok', 'H5. the same supervisor can for an existing type');
 select * from finish();
 rollback;

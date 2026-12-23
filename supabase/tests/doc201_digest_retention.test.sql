@@ -38,6 +38,7 @@ select pg_temp.did(n), 'pgTAP DR D' || n, 'NCR', 'Pgtap City', 'd0c22710-0000-40
 insert into public.document_types (id, key, label, requires_expiry) values
   ('d0c22710-0000-4000-8000-00000000a001', 'pgtap_dr_a', 'pgTAP DR A', true),
   ('d0c22710-0000-4000-8000-00000000a002', 'pgtap_dr_b', 'pgTAP DR B', true);
+update public.document_types set chase_hard_copy = true where key like 'pgtap%';  -- these stand for existing types, whose originals are chased
 
 -- guards: 1..3 on D1, 4..5 on D2, 6 expired document on D1, 7 no detachment, 8 receipt on D1, 9 not yet due on D1, 10 pending lane on D2
 insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name)

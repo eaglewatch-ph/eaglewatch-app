@@ -22,6 +22,8 @@ const ALLOWED = new Set([
   'lib/uir/coverage-scope.ts',
   // the guard-day page: a window covering the day opens the covered site's UIRs view-only (the editor renders them read-only)
   'app/dashboard/reports/securityassistant/uir/guards/[guardId]/day/[date]/page.tsx',
+  // the Guard UIR History scope (covered sites in the table, counts and CSV): imported only by that page and its GET export route
+  'app/dashboard/reports/securityassistant/uir/guards/[guardId]/history/history-query.ts',
   // the missed-days calendars' scope resolver (reads only: by-day RPCs, the clients switch)
   'lib/uir/shortfall-scope.ts',
 ])

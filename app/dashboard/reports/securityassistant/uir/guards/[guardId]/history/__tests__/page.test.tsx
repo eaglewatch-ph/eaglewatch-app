@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import { buildSaScopeOr } from '@/lib/uir/queue-filters'
+import { scopeOrWithCovered } from '@/lib/uir/coverage-scope'
 
 const createClient = vi.hoisted(() => vi.fn())
 const requireSaOrAdminPage = vi.hoisted(() => vi.fn())
@@ -16,12 +17,14 @@ vi.mock('@/components/nav/breadcrumbs/BreadcrumbContext', () => ({ BreadcrumbNam
 vi.mock('@/components/reports/ReportStatusBadge', () => ({ default: () => null }))
 vi.mock('../GuardCoachingSection', () => ({ GuardCoachingSection: () => null }))
 // Calendar plumbing: the section scope, coverage windows, request clock and the by-day RPC are all controlled here.
-type UirCall = { kind: 'head' | 'lean' | 'list'; select: string; ops: Array<[string, ...unknown[]]> }
+type UirCall = { kind: 'head' | 'lean' | 'list' | 'sites'; select: string; ops: Array<[string, ...unknown[]]> }
 const h = vi.hoisted(() => ({
   nowMs: 0,
   tables: {} as Record<string, unknown[]>,
   scope: { ok: true as boolean, scope: { clientId: 'c1', isCatchAll: false, excludedClientIds: [] as string[], storeIds: ['st-own'], detachmentIds: ['det-own'], clientStoreIdsAll: ['st-own', 'st-all'], clientDetachmentIdsAll: ['det-own', 'det-cov', 'det-all'] } },
   windows: [] as Array<{ detachmentId: string; from: string; until: string }>,
+  windowsOk: true,
+  windowReads: 0,
   byDay: (_a: Record<string, unknown>): { data: unknown[] | null; error: unknown } => ({ data: [], error: null }),
   rpcs: [] as Array<Record<string, unknown>>,
   scopeCalls: [] as unknown[][],
@@ -34,7 +37,9 @@ vi.mock('@/lib/uir/scope', async (orig) => ({
   ...(await orig<typeof import('@/lib/uir/scope')>()),
   resolveClientUirScopeChecked: async (...a: unknown[]) => { h.scopeCalls.push(a); return h.scope },
 }))
-vi.mock('@/lib/coverage-windows', () => ({ loadViewerCoverageWindows: async () => ({ ok: true, windows: h.windows }) }))
+vi.mock('@/lib/coverage-windows', () => ({
+  loadViewerCoverageWindows: async () => { h.windowReads++; return h.windowsOk ? { ok: true, windows: h.windows } : { ok: false } },
+}))
 vi.mock('@/lib/datetime/request-now', () => ({
   getRequestNow: () => h.nowMs,
   getRequestTodayPHT: () => new Date(h.nowMs + 8 * 3600_000).toISOString().slice(0, 10),
@@ -53,7 +58,7 @@ function stubClient() {
       for (const m of ['eq', 'is', 'order', 'or', 'in', 'gte', 'lt']) b[m] = (...a: unknown[]) => { c.ops.push([m, ...a]); return b }
       b.select = (cols: string, opts?: { head?: boolean }) => {
         c.select = cols
-        c.kind = opts?.head ? 'head' : cols.includes('uir_ref') ? 'list' : 'lean'
+        c.kind = opts?.head ? 'head' : cols.includes('uir_ref') ? 'list' : cols === 'id, detachment_id' ? 'sites' : 'lean'
         return b
       }
       b.range = (from: number, to: number) => { c.ops.push(['range', from, to]); return Promise.resolve({ ...answer(), status: 200 }) }
@@ -90,7 +95,7 @@ beforeEach(() => {
   // An admin's scope is every store and detachment (all clients), read from these two tables.
   h.tables = { clients: [{ id: 'c1', name: 'McDonalds', uirs_required: true, uirs_required_since: null }], stores: [{ id: 'st-own' }, { id: 'st-all' }], detachments: [{ id: 'det-own' }, { id: 'det-all' }] }
   h.scope.scope.isCatchAll = false; h.scope.scope.excludedClientIds = []
-  h.scope.ok = true; h.windows = []; h.rpcs.length = 0; h.scopeCalls.length = 0
+  h.scope.ok = true; h.windows = []; h.windowsOk = true; h.windowReads = 0; h.rpcs.length = 0; h.scopeCalls.length = 0
   h.byDay = () => ({ data: [], error: null })
 })
 afterEach(cleanup)
@@ -406,5 +411,66 @@ describe('guard UIR history page — the UIR table', () => {
     expect(screen.getByRole('columnheader', { name: 'Incident Type' })).toBeTruthy()
     expect(screen.getAllByText('Trespassing')).toHaveLength(2)
     expect(screen.getByRole('link', { name: 'Show November 2026 UIRs in the table' }).getAttribute('href')).toBe('?section=mcdonalds&month=2026-11&status=late&uirMonth=2026-11#uirs')
+  })
+})
+
+describe('guard UIR history page — sites the viewer covers', () => {
+  const sa = { isAdmin: false, roles: [], headClientIds: [], ownStoreIds: ['st-own'], ownDetachmentIds: ['det-own'], userId: 'u1', storeIds: ['st-own'], detachmentIds: ['det-own'] }
+  const NOTICE = "Couldn't check the sites you cover, so their UIRs may be missing from the totals and the table. Reload to try again."
+  const cover = (detachmentId: string) => ({ detachmentId, from: '2026-09-01', until: '2026-12-31' })
+  /** `dets`: where the guard has UIRs the session can see (the read that narrows the covered ids). */
+  const answers = (dets: string[]) => (c: UirCall) =>
+    c.kind === 'head' ? { count: 3, error: null }
+    : c.kind === 'sites' ? { data: dets.map((d, i) => ({ id: row(i + 1).id, detachment_id: d })), error: null }
+    : { data: [row(1)], error: null }
+  const tableReads = () => h.uirCalls.filter((c) => c.kind !== 'sites')
+  const expectFilterOnAllReads = (filter: string) => {
+    expect(tableReads().map((c) => c.kind).sort()).toEqual(['head', 'head', 'head', 'head', 'lean', 'list'])
+    for (const c of tableReads()) expect(c.ops.filter((o) => o[0] === 'or')).toEqual([['or', filter]])
+  }
+
+  // MUTATION: scope the table with buildSaScopeOr alone -> the calendar shows a covered site's UIRs that the table and counts omit
+  it('ALLOW: a covered site the guard has a UIR at is in the filter of every count and list read', async () => {
+    requireSaOrAdminPage.mockResolvedValue(sa)
+    h.windows = [cover('det-cov')]
+    h.uir = answers(['det-own', 'det-cov'])
+    render(await call(GOOD))
+    expectFilterOnAllReads(scopeOrWithCovered(buildSaScopeOr(sa), ['det-cov']))
+    const sites = h.uirCalls.find((c) => c.kind === 'sites')!
+    expect(sites.ops).toContainEqual(['eq', 'guard_id', GOOD])
+    expect(sites.ops).toContainEqual(['is', 'deleted_at', null])
+    expect(screen.queryByText(NOTICE)).toBeNull()
+  })
+  // MUTATION: put every covered id in the filter -> an all-time cover of many sites builds a URL too long to send (h12);
+  // put every site of the guard in it -> the filter asks about sites the SA neither holds nor covers
+  it('DENY: a covered site without a UIR of this guard, and a site the SA neither holds nor covers, stay out of the filter', async () => {
+    requireSaOrAdminPage.mockResolvedValue(sa)
+    h.windows = [cover('det-cov'), cover('det-cov-empty')]
+    h.uir = answers(['det-own', 'det-cov', 'det-stranger'])
+    render(await call(GOOD))
+    expectFilterOnAllReads(scopeOrWithCovered(buildSaScopeOr(sa), ['det-cov']))
+  })
+  // MUTATION: resolve coverage for admins too -> a scope filter or an extra read narrows / slows the admin's unfiltered view
+  it('DENY: an admin triggers no coverage read and no site read, and no read carries a filter', async () => {
+    h.windows = [cover('det-cov')]
+    h.uir = answers(['det-cov'])
+    render(await call(GOOD))
+    expect(h.windowReads).toBe(0)
+    expect(h.uirCalls.some((c) => c.kind === 'sites' || c.ops.some((o) => o[0] === 'or'))).toBe(false)
+  })
+  // MUTATION: swallow either failed read -> the covered site's UIRs vanish and the page reads as complete; put the notice below the
+  // cards -> their partial totals read as complete
+  it.each(['coverage windows', 'guard sites'])('a failed %s read keeps the own scope and says covered sites may be missing', async (which) => {
+    requireSaOrAdminPage.mockResolvedValue(sa)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.windows = [cover('det-cov')]
+    h.windowsOk = which !== 'coverage windows'
+    const ok = answers(['det-cov'])
+    h.uir = (c) => (c.kind === 'sites' && which === 'guard sites' ? { data: null, error: { code: '57014' } } : ok(c))
+    render(await call(GOOD))
+    expectFilterOnAllReads(buildSaScopeOr(sa))
+    const notice = screen.getByText(NOTICE)
+    expect(notice.getAttribute('role')).toBe('status')
+    expect(notice.compareDocumentPosition(screen.getByRole('navigation', { name: 'UIR status' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })

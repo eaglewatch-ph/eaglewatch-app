@@ -12,7 +12,7 @@ import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { EMPLOYEE_TYPE_LABELS } from '@/lib/employees'
 import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import type { EmployeeStatus, EmployeeType } from '@/types/master-lists'
-import FilterBar from '../employees/list/FilterBar'
+import RosterFilterBar from './RosterFilterBar'
 import SupervisorsToolbar, { type SupervisorsSortKey } from './SupervisorsToolbar'
 import SupervisorColumnToggles from './SupervisorColumnToggles'
 import { PhoneNumber } from '@/components/PhoneNumber'
@@ -466,7 +466,7 @@ export default async function SupervisorsPage({
         status={params.status}
         permanentOutHref="/dashboard/admin/human-resources/supervisors?view=permanent_out"
       />
-      <FilterBar
+      <RosterFilterBar
         detachments={detOptionsTyped.map(({ id, name }) => ({ id, name }))}
         initial={{ det: params.det, code: params.code, status: params.status, q: params.q }}
         excludeStatuses={EMPLOYEE_INACTIVE_STATUSES}

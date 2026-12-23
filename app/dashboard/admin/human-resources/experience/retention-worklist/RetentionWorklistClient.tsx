@@ -3,7 +3,7 @@
 // Two views over one dataset, toggled locally (same posture as the backfill
 // worklist's kind switcher — `?scope=all` deep-links the initial view, but
 // switching never re-runs the server round-trip):
-//   High-churn sites — one section per seed site, its supervisors named, its
+//   Watched sites — one section per seed site, its supervisors named, its
 //   first-90-day guards listed highest-risk-first. Kept even when empty:
 //   "nothing to check right now" is part of the answer for a site on watch.
 //   All sites — the company-wide flat list (a new hire outside the seed sites
@@ -12,11 +12,17 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { Download } from 'lucide-react'
 import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
+import { Panel } from '@/components/ui/panel'
+import { StatusChip } from '@/components/ui/status-chip'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { employeeStatusText } from '@/lib/employees'
 import { AWOL_EXIT_REASON } from '@/lib/experience/awol90'
-import type { RetentionGuardRow } from '@/lib/experience/retention-worklist'
+import { EARLY_EXIT_DAYS } from '@/lib/experience/early-attrition'
+import { CHECK_IN_CRITICAL_DAYS, type RetentionGuardRow } from '@/lib/experience/retention-worklist'
 import type { RetentionSite } from './data'
 
 const PER_PAGE = 25
@@ -26,37 +32,29 @@ type Scope = 'high-churn' | 'all'
 
 const profileHref = (id: string) => `/dashboard/admin/human-resources/employees/${id}`
 
-function fmtDate(iso: string): string {
-  return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-PH', {
-    year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC',
-  })
-}
-
-function statusLabel(status: string): string {
-  return employeeStatusText(status)
-}
-
-function DayCell({ r }: { r: RetentionGuardRow }) {
-  // Criticality is carried by TEXT (the pill), not color alone — color-blind
-  // and screen-reader users must get the same per-row signal (WCAG 1.4.1);
-  // the red styling is reinforcement.
-  return (
-    <span className={r.critical ? 'font-semibold text-red-600' : 'font-medium text-gray-700'}>
-      Day {r.daysOnPost}
-      {r.critical && (
-        <span className="ml-1.5 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-700">critical</span>
-      )}
-    </span>
-  )
-}
+// Criticality is carried by TEXT and an icon (the chip), not color alone (WCAG 1.4.1).
+const criticalChip = (r: RetentionGuardRow) => (r.critical ? <StatusChip tone="danger">Critical</StatusChip> : null)
+const watchedChip = (r: RetentionGuardRow) => (r.highChurn ? <StatusChip tone="warning" icon="attention">Watched site</StatusChip> : null)
 
 /** Shared guard columns; the flat view appends site/supervisor columns. */
 const baseColumns: RTColumn<RetentionGuardRow>[] = [
-  { id: 'name', label: 'Name', card: 'primary', render: r => <Link href={profileHref(r.id)} className={cn('text-blue-600 hover:underline inline-flex items-center', TAP_MD)}>{r.name}</Link> },
-  { id: 'code', label: 'Code', render: r => r.code ?? '—' },
-  { id: 'status', label: 'Status', render: r => statusLabel(r.status) },
-  { id: 'hireDate', label: 'Hired', render: r => fmtDate(r.hireDate) },
-  { id: 'daysOnPost', label: 'Day of 90', align: 'right', render: r => <DayCell r={r} /> },
+  { id: 'name', label: 'Name', card: 'name', thClassName: 'min-w-44', render: r => <Link href={profileHref(r.id)} className={cn(TAP_MD, 'inline-flex min-w-0 items-center break-words font-medium text-link hover:underline md:inline')}>{r.name}</Link> },
+  { id: 'code', label: 'Code', card: 'code', tdClassName: 'whitespace-nowrap', render: r => r.code ?? '—', cardRender: r => r.code },
+  { id: 'status', label: 'Status', render: r => employeeStatusText(r.status) },
+  // cardLabel '': the card's fact line already says when they were hired.
+  { id: 'hireDate', label: 'Hired', cardLabel: '', render: r => <PhtDate ymd={r.hireDate} className="tabular-nums" /> },
+  {
+    id: 'daysOnPost', label: `Day of ${EARLY_EXIT_DAYS}`, align: 'right', card: 'fact',
+    render: r => (
+      <span className="inline-flex items-center justify-end gap-2 whitespace-nowrap font-medium tabular-nums">
+        Day {r.daysOnPost}
+        {criticalChip(r)}
+      </span>
+    ),
+    cardRender: r => <>Day {r.daysOnPost} of {EARLY_EXIT_DAYS} · hired <PhtDate ymd={r.hireDate} /></>,
+  },
+  // The Critical chip on the phone card's front (the table shows it beside the day).
+  { id: 'critical', label: 'Critical', card: 'chip', tableHidden: true, render: criticalChip },
   { id: 'window', label: 'Watch window', render: r => r.window },
 ]
 
@@ -65,25 +63,27 @@ const flatColumns: RTColumn<RetentionGuardRow>[] = [
   {
     id: 'detachment', label: 'Detachment',
     render: r => (
-      <span>
+      <span className="inline-flex flex-wrap items-center gap-2 break-words">
         {r.detachment}
-        {r.highChurn && (
-          <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">high churn</span>
-        )}
+        {watchedChip(r)}
       </span>
     ),
+    cardRender: r => <span className="break-words">{r.detachment}</span>,
   },
+  { id: 'watched', label: 'Watched site', card: 'chip', tableHidden: true, render: watchedChip },
   { id: 'client', label: 'Client', render: r => r.client ?? '—' },
   { id: 'supervisors', label: 'Supervisors', render: r => r.supervisors.length ? r.supervisors.join(', ') : '—' },
 ]
 
-function CsvLink({ href, what, children }: { href: string; what: string; children?: React.ReactNode }) {
+function CsvButton({ href, what, children }: { href: string; what: string; children: React.ReactNode }) {
   // Multiple CSV links per page — distinct accessible names (WCAG 2.4.4).
   return (
-    <a href={href} download aria-label={`Download ${what} CSV`}
-      className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50', TAP_MD)}>
-      <Download className="size-3.5" aria-hidden />{children ?? 'CSV'}
-    </a>
+    <Button asChild variant="outline" className={TAP_MD}>
+      {/* tap-ok: <Button asChild> merges TAP_MD onto this <a> via Radix Slot */}
+      <a href={href} download aria-label={`Download ${what} CSV`}>
+        <Download aria-hidden="true" />{children}
+      </a>
+    </Button>
   )
 }
 
@@ -98,37 +98,37 @@ function SiteSection({ site, trailing12From, today }: {
   })
   const critical = site.rows.filter(r => r.critical).length
   return (
-    <section aria-label={site.unit.label} className="rounded-lg border bg-white p-4">
-      <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-gray-800">{site.unit.label}</h3>
-          <p className="text-xs text-gray-500">
-            {site.client ? <>{site.client} · </> : null}
-            {site.supervisors.length > 0
-              ? <>Supervisor{site.supervisors.length === 1 ? '' : 's'}: {site.supervisors.join(', ')}</>
-              : <span className="text-amber-700">No active supervisor assigned</span>}
-          </p>
+    <section aria-label={site.unit.label}>
+      <Panel
+        as="div"
+        title={site.unit.label}
+        actions={
+          <Link href={`${EXPERIENCE_PATH}?${sp.toString()}`}
+            className={cn(TAP_MD, 'inline-flex items-center text-sm font-medium text-link hover:underline')}>
+            {site.unit.earlyAwol} early AWOL{site.unit.earlyAwol === 1 ? '' : 's'} · {site.unit.hires} hire{site.unit.hires === 1 ? '' : 's'} (12 mo)
+          </Link>
+        }
+      >
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+          {site.client ? <span className="break-words">{site.client}</span> : null}
+          {site.supervisors.length > 0
+            ? <span className="break-words">Supervisor{site.supervisors.length === 1 ? '' : 's'}: {site.supervisors.join(', ')}</span>
+            : <StatusChip tone="warning" icon="attention">No active supervisor assigned</StatusChip>}
         </div>
-        <Link href={`${EXPERIENCE_PATH}?${sp.toString()}`}
-          className={cn('shrink-0 text-xs font-medium text-blue-600 hover:underline inline-flex items-center', TAP_MD)}>
-          {site.unit.earlyAwol} early AWOL{site.unit.earlyAwol === 1 ? '' : 's'} · {site.unit.hires} hire{site.unit.hires === 1 ? '' : 's'} (12 mo)
-        </Link>
-      </div>
-      {site.rows.length > 0
-        ? (
-          <>
-            <p className="mb-2 text-xs text-gray-500">
-              {site.rows.length} guard{site.rows.length === 1 ? '' : 's'} in their first 90 days
-              {critical > 0 && <> — <span className="font-medium text-red-600">{critical} in the critical first 30</span></>}
-            </p>
-            <ResponsiveTable columns={baseColumns} rows={site.rows} rowKey={r => r.id} />
-          </>
-        )
-        : (
-          <p className="py-4 text-center text-sm text-gray-400">
-            No guards currently inside their first 90 days — nothing to check right now.
-          </p>
-        )}
+        {site.rows.length > 0
+          ? (
+            <>
+              <p className="mb-2 text-sm text-muted-foreground">
+                {site.rows.length} guard{site.rows.length === 1 ? '' : 's'} in their first {EARLY_EXIT_DAYS} days
+                {critical > 0 && <> — <span className="font-medium text-danger-fg">{critical} in the critical first {CHECK_IN_CRITICAL_DAYS}</span></>}
+              </p>
+              <ResponsiveTable columns={baseColumns} rows={site.rows} rowKey={r => r.id} cardVariant="list" />
+            </>
+          )
+          : (
+            <EmptyState kind="nothing-yet" message={`No guards currently inside their first ${EARLY_EXIT_DAYS} days — nothing to check right now.`} />
+          )}
+      </Panel>
     </section>
   )
 }
@@ -149,7 +149,7 @@ export function RetentionWorklistClient({ sites, rows, initialScope, trailing12F
   const slice = rows.slice((page - 1) * PER_PAGE, page * PER_PAGE)
 
   const SCOPES: { key: Scope; label: string; count: number }[] = [
-    { key: 'high-churn', label: 'High-churn sites', count: watched.length },
+    { key: 'high-churn', label: 'Watched sites', count: watched.length },
     { key: 'all', label: 'All sites', count: rows.length },
   ]
 
@@ -159,33 +159,27 @@ export function RetentionWorklistClient({ sites, rows, initialScope, trailing12F
         {/* Scope switcher — the worklist proper vs the company-wide net */}
         <div className="flex flex-wrap gap-2" role="group" aria-label="Worklist scope">
           {SCOPES.map(s => (
-            <button
+            <Button
               key={s.key}
               type="button"
+              size="sm"
+              variant={scope === s.key ? 'default' : 'outline'}
               aria-pressed={scope === s.key}
               onClick={() => { setScope(s.key); setPage(1) }}
-              className={cn(
-                `rounded-lg border px-3 py-2 text-left text-sm ${
-                  scope === s.key
-                    ? 'border-indigo-500 bg-indigo-50 text-indigo-800'
-                    : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
-                }`,
-                TAP_MD,
-              )}
+              className={TAP_MD}
             >
-              <span className="font-medium">{s.label}</span>
-              <span className="ml-2 text-xs text-gray-500">{s.count} guard{s.count === 1 ? '' : 's'}</span>
-            </button>
+              {s.label} · {s.count} guard{s.count === 1 ? '' : 's'}
+            </Button>
           ))}
         </div>
-        <div className="flex items-center gap-2">
-          {scope === 'high-churn' && <CsvLink href={`${EXPORT_BASE}?type=sites`} what="site summary">Sites CSV</CsvLink>}
-          <CsvLink
+        <div className="flex flex-wrap items-center gap-2">
+          {scope === 'high-churn' && <CsvButton href={`${EXPORT_BASE}?type=sites`} what="site summary">Sites CSV</CsvButton>}
+          <CsvButton
             href={scope === 'all' ? `${EXPORT_BASE}?scope=all` : EXPORT_BASE}
-            what={scope === 'all' ? 'all-sites guard list' : 'high-churn guard list'}
+            what={scope === 'all' ? 'all-sites guard list' : 'watched-sites guard list'}
           >
             Guards CSV
-          </CsvLink>
+          </CsvButton>
         </div>
       </div>
 
@@ -196,24 +190,25 @@ export function RetentionWorklistClient({ sites, rows, initialScope, trailing12F
               <SiteSection key={site.unit.id} site={site} trailing12From={trailing12From} today={today} />
             ))
             : (
-              <p className="rounded-lg border bg-white py-8 text-center text-sm text-gray-400">
-                No site has enough early AWOLs in the last 12 months to be on watch — switch to
-                &ldquo;All sites&rdquo; to see every guard in their first 90 days.
-              </p>
+              <Panel>
+                <EmptyState
+                  kind="nothing-yet"
+                  message={<>No site has enough early AWOLs in the last 12 months to be on watch — switch to
+                    &ldquo;All sites&rdquo; to see every guard in their first {EARLY_EXIT_DAYS} days.</>}
+                />
+              </Panel>
             )
         )
         : (
-          <div className="rounded-lg border bg-white p-4">
-            <ResponsiveTable columns={flatColumns} rows={slice} rowKey={r => r.id}
-              emptyState={<p className="py-6 text-center text-sm text-gray-400">No guards are currently inside their first 90 days.</p>} />
-            <div className="flex items-center justify-between px-1 pt-2 text-sm text-gray-600">
+          <div className="space-y-3">
+            <ResponsiveTable columns={flatColumns} rows={slice} rowKey={r => r.id} cardVariant="list"
+              emptyState={<EmptyState kind="nothing-yet" message={`No guards are currently inside their first ${EARLY_EXIT_DAYS} days.`} />} />
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm text-muted-foreground">
               <span>{rows.length} total</span>
               <span className="flex items-center gap-2">
-                <button disabled={page <= 1} onClick={() => setPage(page - 1)}
-                  className={cn('rounded border px-2 py-1 disabled:opacity-40', TAP_MD)}>Prev</button>
+                <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)} className={TAP_MD}>Prev</Button>
                 <span>Page {page} / {pages}</span>
-                <button disabled={page >= pages} onClick={() => setPage(page + 1)}
-                  className={cn('rounded border px-2 py-1 disabled:opacity-40', TAP_MD)}>Next</button>
+                <Button type="button" size="sm" variant="outline" disabled={page >= pages} onClick={() => setPage(page + 1)} className={TAP_MD}>Next</Button>
               </span>
             </div>
           </div>

@@ -5,6 +5,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { NOT_UNDATED_EXIT_OR_FILTER } from '@/lib/experience/constants'
 import {
   buildSubReasonWorklist, type SubReasonWorklist, type SubReasonWorklistEpisode,
@@ -46,40 +47,26 @@ export async function loadSubReasonWorklist(
   // read-only by design, so a "Record →" link would dead-end — demote those
   // rows to the unrecordable bucket instead of handing HR a broken task.
   const linkedIds = [...new Set(episodes.map(e => e.exit_movement_id).filter((v): v is string => v != null))]
-  const voidMovements = new Set<string>()
-  for (let i = 0; i < linkedIds.length; i += 50) {
-    const { data } = await (admin as any)
-      .from('guard_movement_reports')
-      .select('id, review_status')
-      .in('id', linkedIds.slice(i, i + 50))
-    for (const m of (data ?? []) as { id: string; review_status: string }[]) {
-      if (m.review_status === 'cancelled' || m.review_status === 'withdrawn') voidMovements.add(m.id)
-    }
-  }
+  const movements = await selectAllInChunks<{ id: string; review_status: string }>(linkedIds, chunk =>
+    (admin as any).from('guard_movement_reports').select('id, review_status').in('id', chunk),
+  )
+  const voidMovements = new Set(
+    movements.filter(m => m.review_status === 'cancelled' || m.review_status === 'withdrawn').map(m => m.id),
+  )
   const liveEpisodes = episodes.map(e =>
     e.exit_movement_id && voidMovements.has(e.exit_movement_id) ? { ...e, exit_movement_id: null } : e,
   )
 
-  const [detRes, guardMeta] = await Promise.all([
-    (admin as any).from('detachments').select('id, name'),
-    (async () => {
-      const meta = new Map<string, { name: string; code: string | null }>()
-      const ids = [...new Set(episodes.map(e => e.employee_id))]
-      const CHUNK = 40
-      const chunks: string[][] = []
-      for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK))
-      const results = await Promise.all(chunks.map(slice =>
-        (admin as any).from('employees').select('id, full_name, guard_code').in('id', slice),
-      ))
-      for (const { data } of results) {
-        for (const r of (data ?? []) as { id: string; full_name: string; guard_code: string | null }[]) {
-          meta.set(r.id, { name: r.full_name, code: r.guard_code })
-        }
-      }
-      return meta
-    })(),
+  // Every read throws on an error: a short one would show guards and sites as "Unknown", on screen and in the CSV.
+  const [detRows, guardRows] = await Promise.all([
+    fetchAllRows<{ id: string; name: string }>(() => (admin as any).from('detachments').select('id, name')),
+    selectAllInChunks<{ id: string; full_name: string; guard_code: string | null }>(
+      [...new Set(episodes.map(e => e.employee_id))],
+      chunk => (admin as any).from('employees').select('id, full_name, guard_code').in('id', chunk),
+    ),
   ])
-  const detNames = new Map(((detRes.data ?? []) as { id: string; name: string }[]).map(d => [d.id, d.name]))
+  const guardMeta = new Map(guardRows.map(r => [r.id, { name: r.full_name, code: r.guard_code }]))
+  const detNames = new Map(detRows.map(d => [d.id, d.name]))
 
   const name = (id: string) => guardMeta.get(id)?.name ?? 'Unknown'
   const code = (id: string) => guardMeta.get(id)?.code ?? null

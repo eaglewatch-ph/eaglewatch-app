@@ -1,4 +1,4 @@
--- Proof for the 7th-Day Duty notice delivery (migration 20270227100000_seven_day_duty_delivery.sql). Run by `supabase test db`. Everything rolls back; synthetic fixtures only.
+-- Proof for the 7th-Day Duty notice delivery (migrations 20270227100000_seven_day_duty_delivery.sql, 20270309100000_seven_day_upcoming_notice.sql). Run by `supabase test db`. Everything rolls back; synthetic fixtures only.
 --
 -- What each block catches (the production failure):
 --   BACKLOG     the first run flooding people with days-old events instead of skipping them.
@@ -15,11 +15,14 @@
 --               coverage that is revoked, or does not reach the work date, admitting a login the policy refuses.
 --   SAFEUPDATE  an UPDATE with no WHERE in the run: PostgREST sessions load `safeupdate`, so every cron run rolled back or returned HTTP 400 and nothing was ever delivered.
 --   GRANTS      the delivery routine or the helpers callable by anon / authenticated, or the private group routine by anyone.
+--   DAY 6       the SA not warned before a 7th-day duty (today's or last night's duty), warned twice, or warned about a guard who is not on a proven 6th day, was already
+--               asked for, or belongs to another client; the warning reaching a supervisor or another site's SA, or the SA of a site the latest duty was corrected away from
+--               after the streak view's refresh, or a warning for a latest duty since corrected to another shift or to a day off.
 -- Users: 1 SA of A · 3 SA of A (assigned AFTER the event) · 4 approver · 5 admin who submits (primary on e5) · 10 admin, second login of e5 · 6 SA of A (moved to B before delivery) ·
---        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager
+--        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager · DAY 6: 2 SA of C · 9 supervisor of C
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(58);
+select plan(77);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -330,6 +333,80 @@ select ok(not public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-0
 update public.profiles set roles = array['guard'] where id = pg_temp.u(8);
 select ok(not public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-03-05'), 'dated cover: valid coverage without the sa / supervisor role is not readable');
 update public.profiles set roles = array['sa', 'supervisor'] where id = pg_temp.u(8);
+
+-- ===== DAY 6: the notice before the 7th day ====================================================================================================
+-- sites: 3 covered client (SA 2, supervisor 9) · 4 another client · 5 covered client with no SA · 6 covered client with no DTR filing start (the rest rule cannot be judged)
+update public.profiles set roles = array['sa', 'supervisor'], status = 'active' where id = pg_temp.u(2);
+update public.profiles set roles = array['supervisor'], status = 'active' where id = pg_temp.u(9);
+insert into public.clients (id, name) values ('27300000-0000-4000-8000-0000000c0002', 'pgTAP SDD Other Client');
+insert into public.detachments (id, name, area, city, client_id, start_date, dtr_filing_start_date) values
+  (pg_temp.d(3), 'pgTAP SDD C', 'NCR', 'Pgtap City', '27300000-0000-4000-8000-0000000c0001', '2025-01-01', '2025-01-01'),
+  (pg_temp.d(4), 'pgTAP SDD D', 'NCR', 'Pgtap City', '27300000-0000-4000-8000-0000000c0002', '2025-01-01', '2025-01-01'),
+  (pg_temp.d(5), 'pgTAP SDD E', 'NCR', 'Pgtap City', '27300000-0000-4000-8000-0000000c0001', '2025-01-01', '2025-01-01'),
+  (pg_temp.d(6), 'pgTAP SDD F', 'NCR', 'Pgtap City', '27300000-0000-4000-8000-0000000c0001', '2025-01-01', null);
+set local session_replication_role = replica;
+insert into public.employees (id, employee_type, status, user_id, linked_user_ids) values
+  (pg_temp.e(2), 'sa', 'on_duty', pg_temp.u(2), '{}'), (pg_temp.e(9), 'supervisor', 'on_duty', pg_temp.u(9), '{}');
+insert into public.employees (id, employee_type, status, linked_user_ids, full_name) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[], 'Sample, Guard ' || n from generate_series(41, 52) n;
+-- guard, site, days ago of the latest duty, duty days, shift of the latest duty
+create temp table pg_temp.streak (g int, det int, ago int, days int, shift text);
+insert into pg_temp.streak values (41, 3, 0, 6, 'DS'), (42, 3, 1, 6, 'NS'), (43, 3, 1, 6, 'DS'), (44, 3, 0, 5, 'DS'), (45, 6, 0, 6, 'DS'),
+  (46, 3, 0, 6, 'DS'), (47, 3, 0, 6, 'DS'), (48, 4, 0, 6, 'DS'), (49, 5, 0, 6, 'DS'), (50, 3, 0, 6, 'DS'), (51, 3, 1, 6, 'NS'), (52, 3, 0, 6, 'DS');
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status, shift)
+select pg_temp.e(s.g), pg_temp.d(s.det), (now() at time zone 'Asia/Manila')::date - o, 'present', s.shift from pg_temp.streak s, generate_series(s.ago, s.ago + s.days - 1) o;
+-- guard 41 has a filed rest day before the streak; the others are a filing gap (or, at site 6, unknown)
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status) values (pg_temp.e(41), pg_temp.d(3), (now() at time zone 'Asia/Manila')::date - 6, 'day_off');
+set local session_replication_role = origin;
+insert into public.detachment_supervisors (detachment_id, employee_id, position) values
+  (pg_temp.d(3), pg_temp.e(2), 'Security Assistant'), (pg_temp.d(4), pg_temp.e(2), 'Security Assistant'), (pg_temp.d(6), pg_temp.e(2), 'Security Assistant'),
+  (pg_temp.d(3), pg_temp.e(9), 'Detachment Commander');
+-- guard 46: a returned advance request for the expected 7th day (the SA already asked) · guard 47: an expired one (it does not count)
+insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set, advance_request_id) values
+  (pg_temp.sub(9), 'emergency', 'a valid justification', pg_temp.u(2), pg_temp.e(2), array[pg_temp.e(2)], '27300000-0000-4000-8000-0000000f0046'),
+  (pg_temp.sub(10), 'emergency', 'a valid justification', pg_temp.u(2), pg_temp.e(2), array[pg_temp.e(2)], '27300000-0000-4000-8000-0000000f0047');
+insert into public.seven_day_advance_requests (id, guard_id, expected_date, expected_streak_start, detachment_id, client_kind, status, current_submission_id)
+select ('27300000-0000-4000-8000-0000000f00' || v.g)::uuid, pg_temp.e(v.g), (now() at time zone 'Asia/Manila')::date + 1, (now() at time zone 'Asia/Manila')::date - 5,
+       pg_temp.d(3), 'mcdonalds', v.st, pg_temp.sub(v.s)
+  from (values (46, 'returned', 9), (47, 'expired', 10)) v(g, st, s);
+refresh materialized view public.v_dtr_consecutive_streaks;
+-- guard 50: today's duty is corrected from site C to site A after the refresh, so the view still says C
+set local session_replication_role = replica;
+update public.dtr_entries set detachment_id = pg_temp.d(1) where guard_id = pg_temp.e(50) and work_date = (now() at time zone 'Asia/Manila')::date;
+-- guard 51: last night's duty is corrected to a day shift · guard 52: today's duty is corrected to a day off (the shift is left as is, so only the status differs)
+update public.dtr_entries set shift = 'DS' where guard_id = pg_temp.e(51) and work_date = (now() at time zone 'Asia/Manila')::date - 1;
+update public.dtr_entries set status = 'day_off' where guard_id = pg_temp.e(52) and work_date = (now() at time zone 'Asia/Manila')::date;
+set local session_replication_role = origin;
+create function pg_temp.up() returns jsonb language sql as $$ select public.seven_day_notify_upcoming() $$;
+create function pg_temp.warned(p_g int) returns uuid[] language sql as $$
+  select coalesce(array_agg(recipient_id order by recipient_id), '{}'::uuid[]) from public.notifications where kind = 'seven_day.upcoming' and payload ->> 'guard_id' = pg_temp.e(p_g)::text $$;
+
+select is(pg_temp.up(), '{"notices": 0, "guards": 0, "no_sa": 0}'::jsonb, 'day 6: nothing while the feature is not activated');
+update public.seven_day_control set activated_at = now(), floor = '2026-12-01' where id;
+update public.notification_registry set enabled = false where source = 'personal' and key = 'seven_day.upcoming';
+select is(pg_temp.up(), '{"notices": 0, "guards": 0, "no_sa": 0, "disabled": true}'::jsonb, 'day 6: nothing while the notice is switched off');
+update public.notification_registry set enabled = true where source = 'personal' and key = 'seven_day.upcoming';
+select is(pg_temp.up(), '{"notices": 3, "guards": 4, "no_sa": 1}'::jsonb, 'day 6: the run reports its notices, its guards and the guard whose site has no SA');
+select is(pg_temp.warned(41), array[pg_temp.u(2)], 'day 6: today''s duty reaches the site SA only, not the supervisor nor another site''s SA');
+select is(pg_temp.warned(42), array[pg_temp.u(2)], 'day 6: a night duty dated yesterday is still running and is included');
+select is(pg_temp.warned(47), array[pg_temp.u(2)], 'day 6: an expired advance request does not silence the notice');
+select is(pg_temp.warned(43), '{}'::uuid[], 'day 6: a day-shift row from yesterday is not included');
+select is(pg_temp.warned(44), '{}'::uuid[], 'day 6: a 5th day makes no notice');
+select is(pg_temp.warned(45), '{}'::uuid[], 'day 6: a streak whose start is unknown makes no notice');
+select is(pg_temp.warned(46), '{}'::uuid[], 'day 6: an advance request already on the books for that date makes no notice');
+select is(pg_temp.warned(48), '{}'::uuid[], 'day 6: a site of another client makes no notice');
+select is(pg_temp.warned(50), '{}'::uuid[], 'day 6: a latest duty corrected to another site after the view refresh makes no notice to the old site');
+select is(pg_temp.warned(51), '{}'::uuid[], 'day 6: a night duty corrected to a day shift after the view refresh makes no notice');
+select is(pg_temp.warned(52), '{}'::uuid[], 'day 6: a latest duty corrected to a day off after the view refresh makes no notice');
+select is((select payload - 'guard_id' from public.notifications where kind = 'seven_day.upcoming' and payload ->> 'guard_id' = pg_temp.e(41)::text),
+          jsonb_build_object('event_id', 'upcoming:' || pg_temp.e(41) || ':' || ((now() at time zone 'Asia/Manila')::date + 1), 'guard_name', 'Sample, Guard 41', 'client_kind', 'mcdonalds',
+                             'detachment_id', pg_temp.d(3), 'detachment_name', 'pgTAP SDD C', 'first_work_date', (now() at time zone 'Asia/Manila')::date + 1,
+                             'last_work_date', (now() at time zone 'Asia/Manila')::date + 1, 'day_count', 1),
+          'day 6: the notice names the guard, the site and the expected 7th day');
+select is((pg_temp.up() ->> 'notices')::int, 0, 'day 6: the next run adds nothing');
+select is((select count(*)::int from public.notifications where kind = 'seven_day.upcoming'), 3, 'day 6: still one notice per guard after two runs');
+select ok(not has_function_privilege('anon', 'public.seven_day_notify_upcoming()', 'execute') and not has_function_privilege('authenticated', 'public.seven_day_notify_upcoming()', 'execute'),
+          'grants: anon and authenticated cannot run the day-6 notices');
+select ok(has_function_privilege('service_role', 'public.seven_day_notify_upcoming()', 'execute'), 'grants: service_role can run the day-6 notices');
 
 -- ===== GRANTS ================================================================================================================================
 select ok(not has_function_privilege('anon', 'public.seven_day_deliver(int)', 'execute') and not has_function_privilege('authenticated', 'public.seven_day_deliver(int)', 'execute'),

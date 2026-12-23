@@ -11,7 +11,8 @@
 // is "until blocked" or "until finished", bounded, and a race that did not happen fails the arm ("race did not happen").
 // The world is a minimal fixture with the REAL triggers that matter: the SA-uniqueness trigger (20260504120000),
 // store_groups_lock_first and its three bindings (20261005120000: detachments are not modelled, employees.employee_type and
-// detachment_supervisors are), the real history table (20260604140000), and the offboarding trigger body as on prod. The function under
+// detachment_supervisors are), the real history table (20260604140000), and the offboarding trigger body as 20270309100000 leaves it (it saves what
+// it deletes, so it also reads detachments and the allowance rows and takes a key-share lock on the detachment). The function under
 // test is the REAL migration text: the ORIGINAL migration (20261112100000: operational_roles_for_employee_type and the direction CHECK widening it
 // creates besides the function) followed by the LIVE definition (20270124130000), which replaces the function. Every control mutates the LIVE text
 // only. A sql-arms spec may only readFileSync (scripts/lib/sql-arms-completeness.mjs fails closed on readdirSync), so the live file is named here:
@@ -54,6 +55,7 @@ const HIST_MIG = fs.readFileSync('supabase/migrations/20260604140000_employee_cl
 const SA_MIG = 'supabase/migrations/20260504120000_demand_section.sql'
 const SG_MIG = 'supabase/migrations/20261005120000_store_group_names_schema.sql'
 const OFFBOARD_MIG = fs.readFileSync('supabase/migrations/20260722160000_clear_supervisor_assignment_on_permanent_out.sql', 'utf8')
+const EXIT_MIG = fs.readFileSync('supabase/migrations/20270309100000_supervisor_exit_snapshots.sql', 'utf8')
 
 const sliceFile = (file, from, to) => {
   const ls = fs.readFileSync(file, 'utf8').split('\n')
@@ -124,8 +126,14 @@ ${saUniqueness}
 ${lockFirst}
 CREATE TRIGGER store_groups_lock_emp BEFORE UPDATE OF employee_type ON public.employees FOR EACH STATEMENT EXECUTE FUNCTION public.store_groups_lock_first();
 CREATE TRIGGER store_groups_lock_sup BEFORE INSERT OR UPDATE OR DELETE ON public.detachment_supervisors FOR EACH STATEMENT EXECUTE FUNCTION public.store_groups_lock_first();
--- the offboarding trigger as on prod: a permanent-out status deletes the person's slots
+-- the offboarding trigger: a permanent-out status deletes the person's slots and saves them (20270309100000 replaces the function)
 ${OFFBOARD_MIG}
+-- what 20270309100000 reads, and the two helpers its read policy names (the policy is not under test here)
+CREATE TABLE public.detachment_supervisor_allowance (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), detachment_id uuid NOT NULL,
+  employee_id uuid NOT NULL, client_subsidized text, agency_subsidized text, effective_from date NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+CREATE FUNCTION public.is_active_user() RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false';
+CREATE FUNCTION public.is_admin_tier() RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false';
+${EXIT_MIG}
 -- Mimic Supabase: functions created in public are born executable by every API role; the migration's REVOKEs must undo it.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
 
@@ -360,6 +368,7 @@ export default {
       check: `
 ${assert(`to_regprocedure('public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)') IS NOT NULL`, 'smoke: the function must exist')}
 ${assert(`(SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)')) LIKE '%#3153%'`, 'smoke: the loaded body must be the live (profiles-first) definition')}
+${assert(`(SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('public.clear_supervisor_assignment_on_permanent_out()')) LIKE '%supervisor_exit_snapshots%'`, 'smoke: the offboarding trigger must be the one that saves the exit')}
 ${assert(`NOT has_function_privilege('authenticated', 'public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)', 'EXECUTE') AND has_function_privilege('service_role', 'public.reclassify_employee(uuid,text,text,text,uuid,uuid[],uuid,text,uuid)', 'EXECUTE')`, 'smoke: service_role only')}
 INSERT INTO public.employees (id, employee_type) VALUES (fx.e(900), 'sa');
 INSERT INTO public.employee_classification_changes (employee_id, from_type, to_type, direction) VALUES (fx.e(900), 'sa', 'supervisor', 'lateral');`,
@@ -468,7 +477,8 @@ ${assert(`(${out('off')} = '40P01')::int + (${out('rpc')} = '40P01')::int = 1`, 
 ${assert(`(${out('off')} = 'ok') OR (${out('rpc')} = 'ok')`, 'offboarding: the other session must commit')}
 ${assert(`CASE WHEN ${out('off')} = 'ok' THEN fx.estatus(9) = 'resigned' AND fx.nslots(9) = 0 AND fx.etype(9) = 'sa' AND fx.nhist(9) = 0
               ELSE fx.estatus(9) = 'on_duty' AND fx.nslots(9) = 0 AND fx.etype(9) = 'guard' AND fx.nhist(9) = 1 END`,
-        'offboarding: the survivor alone must have committed: separated => no slot and no history; reclassified => guard, no slot, one demote row')}`,
+        'offboarding: the survivor alone must have committed: separated => no slot and no history; reclassified => guard, no slot, one demote row')}
+${assert(`(SELECT count(*) FROM public.supervisor_exit_snapshots WHERE employee_id = fx.e(9)) = (${out('off')} = 'ok')::int`, 'offboarding: the exit is saved exactly when the offboarding committed')}`,
       expect: 'pass' },
     { name: '4. OFFBOARDING CONTROL: with store groups off there is no advisory lock and the same schedule has no cycle (nothing dies)',
       setup: `UPDATE public.clients SET gapless_store_groups = false;\n${barrierTrigger}`,

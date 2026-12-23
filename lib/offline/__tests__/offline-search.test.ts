@@ -152,6 +152,23 @@ describe('searchEmployeesOffline', () => {
     expect((await searchEmployeesOffline('G-', { limit: 1 })).length).toBe(1)
   })
 
+  // #314. Catches: a typed offline search offering a training-only (office staff) identity that the online search never returns.
+  it('never offers office staff to a name, guard-code or previous-code search, whatever the status options say', async () => {
+    await idbBulkPut('employees', [
+      emp({ id: 'e8', full_name: 'Twin, Olive', guard_code: 'T-700', previous_guard_codes: ['OLD-70'], status: 'office_staff' }),
+      emp({ id: 'e9', full_name: 'Twin, Oscar', guard_code: 'T-701', previous_guard_codes: ['OLD-71'] }),
+    ])
+    for (const opts of [{}, { activeOnly: false }]) {
+      expect((await searchEmployeesOffline('twin', opts)).map((x) => x.id)).toEqual(['e9'])
+      expect((await searchEmployeesOffline('T-70', opts)).map((x) => x.id)).toEqual(['e9'])
+      expect(await searchEmployeesOffline('OLD-70', opts)).toEqual([])
+      expect((await searchEmployeesOffline('OLD-71', opts)).map((x) => x.id)).toEqual(['e9'])
+    }
+    for (const q of ['twin', 'T-70', 'OLD-70']) {
+      expect(await searchEmployeesOffline(q, { statusIn: ['office_staff'] })).toEqual([])
+    }
+  })
+
   // #310. Catches: the "Recently filed for" chips vanishing offline (an empty query returned nothing), or showing a recent that the
   // picker's own filters (type, status, detachment, the office-staff exclusion) would refuse.
   describe('id lookup (empty query + ids)', () => {

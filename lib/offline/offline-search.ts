@@ -108,6 +108,8 @@ export async function readAdmittedEmployees(): Promise<CachedEmployee[]> {
 
 /** Status + type + detachment filters — mirrors applyFilters in lib/employee-search.ts. */
 function isEligibleEmployee(r: CachedEmployee, opts: EmployeeSearchOpts): boolean {
+  // Training-only identities (office staff) never appear in any picker, whatever activeOnly or statusIn say.
+  if (r.status && (EMPLOYEE_TRAINING_ONLY_STATUSES as readonly string[]).includes(r.status)) return false
   if (opts.statusIn && opts.statusIn.length > 0) {
     if (!r.status || !opts.statusIn.includes(r.status)) return false
   } else if (opts.activeOnly !== false) {
@@ -127,14 +129,12 @@ export async function searchEmployeesOffline(
   const trimmed = q.trim()
   // The picker's "Recently filed for" check (#310): an empty query with ids is an id lookup under the same filters, as online. The saved roster
   // is already the signed-in user's own slice (a supervisor's detachments), so the online supervisor scope needs no extra rule here.
-  // The online lookup also never returns training-only identities (office staff) to any picker.
   if (trimmed.length === 0 && opts.ids && opts.ids.length > 0) {
     const byId = new Map((await readAdmittedEmployees()).map((r) => [r.id, r]))
     const out: CachedEmployee[] = []
     for (const id of opts.ids) {
       const r = byId.get(id)
       if (!r || out.includes(r)) continue
-      if (r.status && (EMPLOYEE_TRAINING_ONLY_STATUSES as readonly string[]).includes(r.status)) continue
       if (isEligibleEmployee(r, opts)) out.push(r)
     }
     return out.slice(0, opts.limit ?? opts.ids.length).map(stripEmployee)

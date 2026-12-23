@@ -219,13 +219,18 @@ describe('BackfillWorklistClient Enter dates — what the box says about the exi
     expect(within(box).queryByText(hidden)).toBeNull()
   })
 
-  // Catches: a Save that can never succeed (validateExitStartDate refuses every exit with no exit date).
-  it('no date: Save stays disabled even with a start date typed', async () => {
+  // Catches: a form that can never be saved (validateExitStartDate refuses every exit with no exit date) being offered to HR.
+  it('no date: the box has no Start date, Note or Save, only Close', async () => {
     renderList([noDateRow])
     fireEvent.click(screen.getByRole('button', { name: /Exits with no start date/ }))
     const box = await openDates('No Date Exit')
-    fireEvent.change(within(box).getByLabelText('Start date'), { target: { value: '2020-01-01' } })
-    expect(saveBtn()).toBeDisabled()
+    expect(within(box).queryByLabelText('Start date')).toBeNull()
+    expect(within(box).queryByLabelText('Note (optional)')).toBeNull()
+    expect(within(box).queryByRole('button', { name: 'Save' })).toBeNull()
+    // The footer's button: the dialog's X is also named "Close".
+    const footer = box.querySelector<HTMLElement>('[data-slot="dialog-footer"]')!
+    fireEvent.click(within(footer).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })
 

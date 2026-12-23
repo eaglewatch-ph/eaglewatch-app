@@ -416,7 +416,7 @@ describe('guard UIR history page — the UIR table', () => {
 
 describe('guard UIR history page — sites the viewer covers', () => {
   const sa = { isAdmin: false, roles: [], headClientIds: [], ownStoreIds: ['st-own'], ownDetachmentIds: ['det-own'], userId: 'u1', storeIds: ['st-own'], detachmentIds: ['det-own'] }
-  const NOTICE = "Couldn't check the sites you cover, so their UIRs may be missing here. Reload to try again."
+  const NOTICE = "Couldn't check the sites you cover, so their UIRs may be missing from the totals and the table. Reload to try again."
   const cover = (detachmentId: string) => ({ detachmentId, from: '2026-09-01', until: '2026-12-31' })
   /** `dets`: where the guard has UIRs the session can see (the read that narrows the covered ids). */
   const answers = (dets: string[]) => (c: UirCall) =>
@@ -458,7 +458,8 @@ describe('guard UIR history page — sites the viewer covers', () => {
     expect(h.windowReads).toBe(0)
     expect(h.uirCalls.some((c) => c.kind === 'sites' || c.ops.some((o) => o[0] === 'or'))).toBe(false)
   })
-  // MUTATION: swallow either failed read -> the covered site's UIRs vanish and the page reads as complete
+  // MUTATION: swallow either failed read -> the covered site's UIRs vanish and the page reads as complete; put the notice below the
+  // cards -> their partial totals read as complete
   it.each(['coverage windows', 'guard sites'])('a failed %s read keeps the own scope and says covered sites may be missing', async (which) => {
     requireSaOrAdminPage.mockResolvedValue(sa)
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -468,6 +469,8 @@ describe('guard UIR history page — sites the viewer covers', () => {
     h.uir = (c) => (c.kind === 'sites' && which === 'guard sites' ? { data: null, error: { code: '57014' } } : ok(c))
     render(await call(GOOD))
     expectFilterOnAllReads(buildSaScopeOr(sa))
-    expect(screen.getByText(NOTICE).getAttribute('role')).toBe('status')
+    const notice = screen.getByText(NOTICE)
+    expect(notice.getAttribute('role')).toBe('status')
+    expect(notice.compareDocumentPosition(screen.getByRole('navigation', { name: 'UIR status' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })

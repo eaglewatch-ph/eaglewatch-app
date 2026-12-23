@@ -49,7 +49,7 @@ const monthName = (month: string) => `${MONTH_NAMES[Number(month.slice(5, 7)) - 
 const LIST_FAILED_TEXT = "Couldn't load this guard's UIRs. Try again."
 const GUARD_FAILED_TEXT = "Couldn't load this guard. Try again."
 const CALENDAR_FAILED_TEXT = "Couldn't load this month's calendar. Try again."
-const COVERAGE_FAILED_TEXT = "Couldn't check the sites you cover, so their UIRs may be missing here. Reload to try again."
+const COVERAGE_FAILED_TEXT = "Couldn't check the sites you cover, so their UIRs may be missing from the totals and the table. Reload to try again."
 const CALENDAR_LEGEND = '✓ 2+ UIRs · 1 = one UIR · 0 = none · blank = no duty or not counted yet'
 
 type CalendarState =
@@ -247,6 +247,9 @@ export default async function GuardUirHistoryPage({
         <BackLink href="/dashboard/reports/securityassistant/uir/compliance">Back to Compliance</BackLink>
       </div>
 
+      {/* Above the cards: partial totals must not read as complete */}
+      {coverageFailed && <p role="status" className="text-sm text-warning-fg">{COVERAGE_FAILED_TEXT}</p>}
+
       {/* Summary stats: each card is also the status filter of the table below */}
       <nav aria-label="UIR status" className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         {stats.map((s, i) => (
@@ -338,8 +341,6 @@ export default async function GuardUirHistoryPage({
             <ExportCsvButton exportPath={exportPath} />
           </Suspense>
         </div>
-
-        {coverageFailed && <p role="status" className="text-sm text-warning-fg">{COVERAGE_FAILED_TEXT}</p>}
 
         {listFailed ? (
           <p role="alert" className="rounded-xl border bg-card p-4 text-sm text-danger-fg">{LIST_FAILED_TEXT}</p>

@@ -13,6 +13,8 @@ type DefineCronInput = {
   defaultFailStreak?: number
   /** See BaseCron.degradedDrillHref. */
   degradedDrillHref?: string
+  /** See BaseCron.degradedGivenUpHref. */
+  degradedGivenUpHref?: string
   /** See BaseCron.backlog. */
   backlog?: BacklogKind
 }
@@ -54,6 +56,7 @@ export function defineHeartbeatCron(input: DefineCronInput): HeartbeatCron {
     durationBaselineKey: `${ns}.duration_baseline_ms`,
     ...watchdogKeys(input.key),
     degradedDrillHref: input.degradedDrillHref,
+    degradedGivenUpHref: input.degradedGivenUpHref,
     backlog: input.backlog,
     defaultStaleHours: input.defaultStaleHours ?? DEFAULT_STALE_HOURS,
     defaultFailStreak: input.defaultFailStreak ?? DEFAULT_FAIL_STREAK,
@@ -78,6 +81,7 @@ export function definePgCron(input: DefineCronInput & { jobName?: string; runRes
     ...((input.runResult || input.backlog) && input.runResultText ? { runResultText: input.runResultText } : {}),
     ...watchdogKeys(input.key),
     degradedDrillHref: input.degradedDrillHref,
+    degradedGivenUpHref: input.degradedGivenUpHref,
     backlog: input.backlog,
     defaultStaleHours: input.defaultStaleHours ?? DEFAULT_STALE_HOURS,
     defaultFailStreak: input.defaultFailStreak ?? DEFAULT_FAIL_STREAK,
@@ -208,6 +212,7 @@ export const processNotificationEmails = defineHeartbeatCron({
   // Degraded = some sends failed (retried next run). Pump emails log with
   // source='personal'; kind varies per row, so source+status is the filter.
   degradedDrillHref: '/dashboard/admin/notifications/email-log?source=personal&status=failed',
+  degradedGivenUpHref: '/dashboard/admin/notifications/email-log?source=personal&status=suppressed&reason=given_up',
 })
 
 /** Retry queue for per-recipient notifier emails whose own send failed while another recipient of the same blast was accepted (every 15 min;
@@ -564,6 +569,7 @@ export const sevenDayDeliver = defineHeartbeatCron({
   defaultStaleHours: 3,
   defaultFailStreak: 3,
   degradedDrillHref: '/dashboard/admin/notifications/email-log?source=personal&status=failed',
+  degradedGivenUpHref: '/dashboard/admin/notifications/email-log?source=personal&status=suppressed&reason=given_up',
 })
 
 /** Nightly DAR roster snapshot (pg_cron, daily 00:30 PHT). */

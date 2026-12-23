@@ -296,10 +296,19 @@ export default async function CronHealthPage({
                   </td>
                   <td className="px-3 py-2 text-xs text-gray-700">
                     {r.detail}
-                    {r.verdict === 'degraded' && r.cron.degradedDrillHref ? (
-                      <Link href={r.cron.degradedDrillHref} className={cn(TAP_MD, 'inline-flex items-center md:inline ml-1 text-blue-600 hover:underline whitespace-nowrap')}>
-                        View failed sends →
-                      </Link>
+                    {r.verdict === 'degraded' && (r.cron.degradedDrillHref || r.cron.degradedGivenUpHref) ? (
+                      <span className="ml-1 inline-flex flex-wrap items-center gap-2 align-middle">
+                        {r.cron.degradedDrillHref ? (
+                          <Link href={r.cron.degradedDrillHref} className={cn(TAP_MD, 'inline-flex items-center md:inline text-blue-600 hover:underline whitespace-nowrap')}>
+                            View failed sends →
+                          </Link>
+                        ) : null}
+                        {r.cron.degradedGivenUpHref ? (
+                          <Link href={r.cron.degradedGivenUpHref} className={cn(TAP_MD, 'inline-flex items-center md:inline text-blue-600 hover:underline whitespace-nowrap')}>
+                            View given-up emails →
+                          </Link>
+                        ) : null}
+                      </span>
                     ) : null}
                   </td>
                 </tr>

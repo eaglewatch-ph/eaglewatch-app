@@ -29,7 +29,8 @@ export type CachedEmployee = EmployeeSearchResult & {
   name_lc: string
   employee_type: string | null
   previous_guard_codes: string[] | null
-  /** OPTIONAL: a cache seeded before this shipped has no such field. */
+  /** OPTIONAL: a cache seeded before this shipped has no such field. Searches that exclude placeholders
+   *  drop such a row, and the seeder refreshes that roster without waiting out its throttle. */
   is_placeholder?: boolean
 }
 

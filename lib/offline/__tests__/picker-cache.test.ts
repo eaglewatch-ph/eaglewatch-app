@@ -49,7 +49,7 @@ const det = (id: string, name: string) => ({
 const empRow = (id: string, name: string, detId: string) => ({
   id, full_name: name, name_lc: name.toLowerCase(), position: null, guard_code: null,
   status: 'on_duty', photo_url: null, detachment_id: detId, detachment_name: null,
-  employee_type: 'guard', previous_guard_codes: null,
+  employee_type: 'guard', previous_guard_codes: null, is_placeholder: false,
 })
 
 beforeEach(async () => {
@@ -124,6 +124,17 @@ describe('seedEmployeeCache', () => {
     await seedEmployeeCache(['d1'], { force: true })
     await seedEmployeeCache(['d1'], { force: false })
     expect(fetchEmployeesForCache).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: a roster saved before `is_placeholder` was cached stays inside the throttle, so the
+  // placeholder-excluding offline search offers nobody until the next reconnect.
+  it('refreshes a roster cached without is_placeholder even inside the throttle window', async () => {
+    vi.mocked(fetchEmployeesForCache).mockResolvedValueOnce([{ ...empRow('e1', 'Guard One', 'd1'), is_placeholder: undefined }])
+    await seedEmployeeCache(['d1'], { force: true })
+    vi.mocked(fetchEmployeesForCache).mockResolvedValue([empRow('e1', 'Guard One', 'd1')])
+    await seedEmployeeCache(['d1'], { force: false })
+    expect(fetchEmployeesForCache).toHaveBeenCalledTimes(2)
+    expect((await readAdmittedEmployees())[0]?.is_placeholder).toBe(false)
   })
 })
 

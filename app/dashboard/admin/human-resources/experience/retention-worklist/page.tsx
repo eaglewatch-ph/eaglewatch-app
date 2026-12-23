@@ -15,6 +15,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { ExperienceReadError } from '@/lib/experience/read-error'
+import { FetchAllRowsError } from '@/lib/dashboard/fetch-all-rows'
 import { HIGH_CHURN_MIN_EARLY_AWOL } from '@/lib/experience/awol90'
 import { EARLY_EXIT_DAYS } from '@/lib/experience/early-attrition'
 import { CHECK_IN_CRITICAL_DAYS } from '@/lib/experience/retention-worklist'
@@ -49,8 +50,8 @@ export default async function RetentionWorklistPage({
   const params = await searchParams
   const admin = createAdminClient()
   const d = await loadRetentionWorklist(admin).catch((e: unknown) => {
-    // Only an experience read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
-    if (e instanceof ExperienceReadError) return null
+    // Only a read error (the experience reads and this list's own paged ones) becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    if (e instanceof ExperienceReadError || e instanceof FetchAllRowsError) return null
     throw e
   })
   // The back link keeps its target (the page that seeds this list), only its look changes.

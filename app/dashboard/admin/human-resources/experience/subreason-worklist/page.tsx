@@ -12,6 +12,11 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { ExperienceReadError } from '@/lib/experience/read-error'
+import { FetchAllRowsError } from '@/lib/dashboard/fetch-all-rows'
 import { exitReasonLabel } from '@/lib/experience/constants'
 import { loadSubReasonWorklist } from './data'
 
@@ -41,21 +46,38 @@ function AgePill({ days }: { days: number }) {
 export default async function SubReasonWorklistPage() {
   await requireAdminSection('human-resources')
   const admin = createAdminClient()
-  const d = await loadSubReasonWorklist(admin)
+  const d = await loadSubReasonWorklist(admin).catch((e: unknown) => {
+    // Only a read error becomes the "Couldn't load" panel; anything else (a redirect, a bug) keeps propagating.
+    if (e instanceof ExperienceReadError || e instanceof FetchAllRowsError) return null
+    throw e
+  })
+  const backLink = (
+    <Button asChild variant="outline" className={TAP_MD}>
+      {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
+      <Link href={EXPERIENCE_PATH}>Back to Experience</Link>
+    </Button>
+  )
+
+  if (!d) {
+    return (
+      <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
+        <PageHeading title="Exits with no sub-reason" secondary={backLink} />
+        <LoadFailedAlert what="the list of exits" />
+      </div>
+    )
+  }
 
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
-      <header className="space-y-1">
-        <Link href={EXPERIENCE_PATH} className={cn('text-sm text-gray-500 hover:text-gray-700 inline-flex items-center', TAP_MD)}>
-          ← Experience
-        </Link>
-        <h1 className="text-2xl font-bold">Exit sub-reason capture</h1>
-        <p className="text-sm text-gray-500">
+      <PageHeading
+        title="Exits with no sub-reason"
+        caption={<>
           Exits from the last 12 months with no recorded sub-reason. Open the movement, pick the
           sub-reason the exit interview surfaced, and Save — it flows into the Experience
           page&rsquo;s &ldquo;Why they left&rdquo; analytics automatically.
-        </p>
-      </header>
+        </>}
+        secondary={backLink}
+      />
 
       <div className="rounded-lg border bg-white p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

@@ -40,6 +40,8 @@ export type EmployeeSearchOpts = {
   // Restrict to specific employee_type values (e.g. ['sa', 'supervisor']).
   // Undefined = no filter.
   employeeTypes?: string[]
+  // Leave out provisional placeholder rows (employees.is_placeholder), whose id can later be claimed for another person.
+  excludePlaceholders?: boolean
   // Restrict to a single detachment (employees.detachment_id). Undefined = no filter.
   detachmentId?: string
   // Restrict to these employee ids (#3013: revalidating the picker's "Recently filed for" chips against the live filters). With ids and an empty
@@ -176,6 +178,9 @@ async function searchEmployeesIn(
     }
     if (opts.employeeTypes && opts.employeeTypes.length > 0) {
       q = q.in('employee_type', opts.employeeTypes)
+    }
+    if (opts.excludePlaceholders) {
+      q = q.eq('is_placeholder', false)
     }
     if (opts.detachmentId) {
       q = q.eq('detachment_id', opts.detachmentId)

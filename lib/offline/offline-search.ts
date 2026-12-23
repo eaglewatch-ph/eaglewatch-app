@@ -119,6 +119,8 @@ function isEligibleEmployee(r: CachedEmployee, opts: EmployeeSearchOpts): boolea
     if (!r.employee_type || !opts.employeeTypes.includes(r.employee_type)) return false
   }
   if (opts.detachmentId && r.detachment_id !== opts.detachmentId) return false
+  // A row saved before the flag was cached has no field: it counts as not a placeholder.
+  if (opts.excludePlaceholders && r.is_placeholder) return false
   return true
 }
 

@@ -110,7 +110,7 @@ describe('GuardPicker on an inspection form', () => {
     const { container } = render(ui({ onPick }))
     type('Zamora')
     await searched()
-    expect(searchEmployees).toHaveBeenCalledWith('Zamora', { employeeTypes: ['guard'] })
+    expect(searchEmployees).toHaveBeenCalledWith('Zamora', { employeeTypes: ['guard'], excludePlaceholders: true })
     fireEvent.click(screen.getByText('Zamora, Gina'))
     expect(hidden(container, 'guard_id')).toBe('g9')
     expect(hidden(container, 'guard_name')).toBe('Zamora, Gina')

@@ -3,7 +3,7 @@
 import EmployeePicker from '@/components/pickers/EmployeePicker'
 
 // Module-level: EmployeePicker searches again whenever this object's identity changes.
-const GUARD_SEARCH = { employeeTypes: ['guard'] }
+const GUARD_SEARCH = { employeeTypes: ['guard'], excludePlaceholders: true }
 
 interface Props {
   /** Hidden input name for the picked guard's UUID. Empty when free-text. */

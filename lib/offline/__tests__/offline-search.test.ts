@@ -171,6 +171,20 @@ describe('searchEmployeesOffline', () => {
 
   // #310. Catches: the "Recently filed for" chips vanishing offline (an empty query returned nothing), or showing a recent that the
   // picker's own filters (type, status, detachment, the office-staff exclusion) would refuse.
+  // Failure caught: a provisional placeholder is offered offline as the inspected guard, or a roster cached before the flag existed offers nobody.
+  it('excludePlaceholders drops placeholder rows and keeps rows cached without the flag', async () => {
+    await idbClear('employees')
+    await idbBulkPut('employees', [
+      emp({ id: 'p1', full_name: 'Holder, Real', is_placeholder: false }),
+      emp({ id: 'p2', full_name: 'Holder, Older' }),
+      emp({ id: 'p3', full_name: 'Holder, Provisional', is_placeholder: true }),
+    ])
+    await idbPut('meta', { key: 'employeesOwner', value: 'A' })
+    expect((await searchEmployeesOffline('Holder', { excludePlaceholders: true })).map((r) => r.id)).toEqual(['p2', 'p1'])
+    expect((await searchEmployeesOffline('', { ids: ['p3', 'p1'], excludePlaceholders: true })).map((r) => r.id)).toEqual(['p1'])
+    expect((await searchEmployeesOffline('Holder')).map((r) => r.id)).toEqual(['p2', 'p3', 'p1'])
+  })
+
   describe('id lookup (empty query + ids)', () => {
     const ids = ['e4', 'e1', 'e3', 'e5', 'missing']
 

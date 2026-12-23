@@ -3,11 +3,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // The REAL run cadences (createDigestRunCadence + its release rule) run over a stubbed registry/claim; only the I/O edges are mocked.
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/datetime/pht', async (orig) => ({ ...(await orig<typeof import('@/lib/datetime/pht')>()), todayPHT: () => '2026-10-12' }))
+const hrOnlyRead = vi.fn()
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
-    from: () => {
-      // detachments name read and the threshold stamp both resolve through this chain.
-      const q: Record<string, unknown> = { then: (res: (v: unknown) => unknown) => res({ data: [{ id: 'd1', name: 'Alpha' }], error: null }) }
+    from: (table: string) => {
+      // detachments name read and the threshold stamp both resolve through this chain; document_types is the HR-only read.
+      const q: Record<string, unknown> = { then: (res: (v: unknown) => unknown) => res(table === 'document_types' ? hrOnlyRead() : { data: [{ id: 'd1', name: 'Alpha' }], error: null }) }
       for (const m of ['select', 'in', 'update', 'eq']) q[m] = () => q
       return q
     },
@@ -43,6 +44,7 @@ beforeEach(() => {
   notifyAdmins.mockResolvedValue({ emailSent: true })
   notifySupervisors.mockResolvedValue({ emailSent: true })
   fetchAllRows.mockResolvedValue([expiredRecord])
+  hrOnlyRead.mockReturnValue({ data: [], error: null })
 })
 
 describe('runDocumentReminderSweep: the email cadence slots (#1996) and provider keys (#1995)', () => {
@@ -76,5 +78,38 @@ describe('runDocumentReminderSweep: the email cadence slots (#1996) and provider
     await runDocumentReminderSweep()
     expect(notifyAdmins.mock.calls[0][0].idempotencyBase).toBe('document.expiry_digest:2026-10-12')
     expect(notifySupervisors.mock.calls[0][0].idempotencyBase).toBe('document.expiry_digest:2026-10-12:d1')
+  })
+})
+
+describe('runDocumentReminderSweep: HR-only document types (20270306102000)', () => {
+  const hrRecord = {
+    ...expiredRecord, id: 'r2', document_type_id: 'hr-type',
+    document_types: { reminder_days: [60, 30, 7], label: 'Synthetic HR paper', key: 'synthetic_hr' },
+  }
+  it('an HR-only line reaches the admin digest but never a supervisor digest', async () => {
+    hrOnlyRead.mockReturnValue({ data: [{ id: 'hr-type' }], error: null })
+    fetchAllRows.mockResolvedValue([expiredRecord, hrRecord])
+    await runDocumentReminderSweep()
+    expect(notifyAdmins.mock.calls[0][0].body).toContain('Synthetic HR paper')
+    expect(notifySupervisors).toHaveBeenCalledTimes(1)
+    expect(notifySupervisors.mock.calls[0][0].body).toContain('NBI clearance')
+    expect(notifySupervisors.mock.calls[0][0].body).not.toContain('Synthetic HR paper')
+  })
+  it('a detachment with only HR-only lines gets no supervisor digest', async () => {
+    hrOnlyRead.mockReturnValue({ data: [{ id: 'hr-type' }], error: null })
+    fetchAllRows.mockResolvedValue([hrRecord])
+    await runDocumentReminderSweep()
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifySupervisors).not.toHaveBeenCalled()
+  })
+  it('before the hr_only column exists the digests go out as before; any other failed read sends nothing', async () => {
+    hrOnlyRead.mockReturnValue({ data: null, error: { code: '42703' } })
+    await runDocumentReminderSweep()
+    expect(notifySupervisors).toHaveBeenCalledTimes(1)
+    vi.clearAllMocks()
+    hrOnlyRead.mockReturnValue({ data: null, error: { code: '57014' } })
+    await expect(runDocumentReminderSweep()).rejects.toMatchObject({ code: '57014' })
+    expect(notifyAdmins).not.toHaveBeenCalled()
+    expect(notifySupervisors).not.toHaveBeenCalled()
   })
 })

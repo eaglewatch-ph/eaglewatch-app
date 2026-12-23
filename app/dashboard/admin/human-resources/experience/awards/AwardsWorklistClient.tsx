@@ -539,7 +539,7 @@ export function AwardsWorklistClient({
       return (
         <Button asChild variant="outline" className={TAP_MD}>
           <a href={certificateHref(r.awardId)} target="_blank" rel="noopener noreferrer" className={cn('inline-flex items-center', TAP_MD)}
-            aria-label={`Print milestone certificate for ${r.name} — opens a PDF in a new tab`}>
+            aria-label={`Print certificate for ${r.name} — opens a PDF in a new tab`}>
             <Award aria-hidden="true" /> Print certificate
           </a>
         </Button>

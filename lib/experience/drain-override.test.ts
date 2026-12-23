@@ -17,7 +17,7 @@ describe('validateDrainOverride', () => {
     const r = validateDrainOverride({ warn: -90, danger: 10 })
     expect(r).toEqual({ ok: false, error: 'The serious level must be below zero (years lost in 30 days).' })
   })
-  it('rejects danger weaker than warn (would silently disable the danger alert)', () => {
+  it('rejects danger weaker than warn (would silently disable the warning alert)', () => {
     const r = validateDrainOverride({ warn: -90, danger: -50 })
     expect(r.ok).toBe(false)
   })

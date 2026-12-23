@@ -9,9 +9,9 @@ export type DrainOverrideValidation = { ok: true } | { ok: false; error: string 
 
 /** Both values must be negative, and danger must be STRICTLY more negative
  *  than warn — a danger threshold weaker than (or equal to) warn would
- *  silently disable the danger alert (experienceDrainSeverity checks
- *  `net < danger` after `net < warn`; danger >= warn means that branch can
- *  never fire before warn already did, or fires at the same instant). */
+ *  silently disable the warn alert (experienceDrainSeverity checks
+ *  `net < danger` first, then `net < warn`; with danger >= warn every value
+ *  below warn is already danger, so warn never shows). */
 export function validateDrainOverride(input: DrainOverrideInput): DrainOverrideValidation {
   const { warn, danger } = input
   if (!Number.isFinite(warn) || !Number.isFinite(danger)) {
@@ -26,7 +26,7 @@ export function validateDrainOverride(input: DrainOverrideInput): DrainOverrideV
   if (danger >= warn) {
     return {
       ok: false,
-      error: 'The serious level must be lower than the warning level, otherwise the serious alert would never turn on.',
+      error: 'The serious level must be lower than the warning level, otherwise the warning alert would never turn on.',
     }
   }
   return { ok: true }

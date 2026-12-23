@@ -17,7 +17,7 @@ export interface AwardCertificateLinkProps {
 
 export function AwardCertificateLink({ awardId, subjectName }: AwardCertificateLinkProps) {
   const href = `/dashboard/admin/human-resources/experience/awards/certificate?award=${encodeURIComponent(awardId)}`
-  const aria = `Print milestone certificate${subjectName ? ` for ${subjectName}` : ''} — opens a PDF in a new tab`
+  const aria = `Print certificate${subjectName ? ` for ${subjectName}` : ''} — opens a PDF in a new tab`
   return (
     <Button asChild variant="outline" className={TAP_MD}>
       <a href={href} target="_blank" rel="noopener noreferrer" aria-label={aria} className={cn('inline-flex items-center', TAP_MD)}>

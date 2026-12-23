@@ -135,7 +135,7 @@ describe('DrainCalibrationClient handleSave — one render per click', () => {
     renderClient()
     fireEvent.change(document.getElementById('drain-warn')!, { target: { value: '5' } })
     fireEvent.click(saveBtn())
-    await screen.findAllByText(/Warn threshold must be negative/)
+    await screen.findAllByText(/The warning level must be below zero/)
     expect(setOverride).not.toHaveBeenCalled()
     expect(refresh).not.toHaveBeenCalled()
   })

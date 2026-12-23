@@ -1,7 +1,8 @@
 // app/dashboard/admin/human-resources/experience/tiers.ts
-// Shared milestone-tier badge metadata — single source of truth for
-// MilestoneCard, AwardsWorklistClient's tier filter/badge/column, and the
-// profile's Service awards card.
+// Shared milestone-tier metadata — single source of truth for MilestoneCard,
+// AwardsWorklistClient's tier filter/column, and the profile's Service awards
+// card. Only MilestoneCard uses the `badge` colors; the worklist and the profile
+// card show the tier as a neutral StatusChip.
 // MilestoneCard additionally needs a `dot` class for its list-item marker
 // (a different list layout) — it maps over this array to add that locally
 // rather than duplicating the badge colors.

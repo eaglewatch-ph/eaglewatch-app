@@ -11,13 +11,13 @@ describe('validateDrainOverride', () => {
   })
   it('rejects a non-negative warn', () => {
     const r = validateDrainOverride({ warn: 0, danger: -180 })
-    expect(r).toEqual({ ok: false, error: 'Warn threshold must be negative (net-years lost per 30 days).' })
+    expect(r).toEqual({ ok: false, error: 'The warning level must be below zero (years lost in 30 days).' })
   })
   it('rejects a non-negative danger', () => {
     const r = validateDrainOverride({ warn: -90, danger: 10 })
-    expect(r).toEqual({ ok: false, error: 'Danger threshold must be negative (net-years lost per 30 days).' })
+    expect(r).toEqual({ ok: false, error: 'The serious level must be below zero (years lost in 30 days).' })
   })
-  it('rejects danger weaker than warn (would silently disable the danger alert)', () => {
+  it('rejects danger weaker than warn (would silently disable the warning alert)', () => {
     const r = validateDrainOverride({ warn: -90, danger: -50 })
     expect(r.ok).toBe(false)
   })

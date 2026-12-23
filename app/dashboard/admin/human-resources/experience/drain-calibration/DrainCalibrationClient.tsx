@@ -191,7 +191,7 @@ export function DrainCalibrationClient({
       <Panel title="Manual override">
         <p className="mb-3 text-xs text-muted-foreground">
           Set the alert levels yourself. Both must be negative, and the serious level must be lower than the warning level,
-          otherwise the serious alert would never turn on.
+          otherwise the warning alert would never turn on.
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1">

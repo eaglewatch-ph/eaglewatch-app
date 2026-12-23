@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/datetime/pht', async (orig) => ({ ...(await orig<typeof import('@/lib/datetime/pht')>()), todayPHT: () => '2026-10-12' }))
 const hrOnlyRead = vi.fn()
+const inserted = vi.fn()
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     from: (table: string) => {
@@ -17,6 +18,7 @@ vi.mock('@/lib/supabase/admin', () => ({
       }
       const q: Record<string, unknown> = { table, then: (res: (v: unknown) => unknown) => res(answer()) }
       for (const m of ['select', 'in', 'update', 'eq', 'not', 'is', 'order']) q[m] = () => q
+      q.insert = (rows: unknown) => { inserted(table, rows); return q }
       q.range = (a: number, b: number) => { from = a; to = Math.min(b, a + 999); return q }
       return q
     },
@@ -28,7 +30,9 @@ vi.mock('@/lib/dashboard/fetch-all-rows', async (orig) => {
   const real = await orig<typeof import('@/lib/dashboard/fetch-all-rows')>()
   return { fetchAllRows: (build: () => { table: string }) => (build().table === 'document_types' ? real.fetchAllRows(build) : fetchAllRows(build)) }
 })
-vi.mock('@/lib/notifications/dispatch', () => ({ isKindDisabled: async () => true, resolveDispatch: vi.fn() }))
+const isKindDisabled = vi.fn()
+const resolveDispatch = vi.fn()
+vi.mock('@/lib/notifications/dispatch', () => ({ isKindDisabled: (...a: unknown[]) => isKindDisabled(...a), resolveDispatch: (...a: unknown[]) => resolveDispatch(...a) }))
 const notifyAdmins = vi.fn()
 vi.mock('@/lib/notifications/admin-notify', () => ({ notifyAdmins: (...a: unknown[]) => notifyAdmins(...a) }))
 const notifySupervisors = vi.fn()
@@ -52,6 +56,7 @@ const expiredRecord = {
 beforeEach(() => {
   vi.clearAllMocks()
   claim.mockResolvedValue(true)
+  isKindDisabled.mockResolvedValue(true)
   release.mockResolvedValue(undefined)
   notifyAdmins.mockResolvedValue({ emailSent: true })
   notifySupervisors.mockResolvedValue({ emailSent: true })
@@ -119,6 +124,19 @@ describe('runDocumentReminderSweep: HR-only document types (20270306102000)', ()
     await runDocumentReminderSweep()
     expect(notifyAdmins).toHaveBeenCalledTimes(1)
     expect(notifySupervisors).not.toHaveBeenCalled()
+  })
+  // Failure caught: Settings adds the detachment's supervisors to the guard's own notice, and they are told of an HR-only paper by name.
+  it('the guard\'s own notice of an HR-only paper goes to the guard only, whoever Settings adds; an existing type follows Settings', async () => {
+    hrOnlyRead.mockReturnValue({ data: [{ id: 'hr-type' }], error: null })
+    isKindDisabled.mockResolvedValue(false)
+    resolveDispatch.mockResolvedValue({ mode: 'registry', recipientIds: ['guard-user', 'supervisor-user'] })
+    const employees = { ...expiredRecord.employees, user_id: 'guard-user' }
+    fetchAllRows.mockResolvedValue([{ ...expiredRecord, employees }, { ...hrRecord, employees }])
+    expect(await runDocumentReminderSweep()).toMatchObject({ fired: 2, errors: 0 })
+    const told = (recordId: string) => inserted.mock.calls.flatMap(([, rows]) => rows as Array<{ recipient_user_id: string; payload: { record_id: string } }>)
+      .filter((x) => x.payload.record_id === recordId).map((x) => x.recipient_user_id)
+    expect(told('r1')).toEqual(['guard-user', 'supervisor-user'])
+    expect(told('r2')).toEqual(['guard-user'])
   })
   it('before the hr_only column exists the digests go out as before; any other failed read sends nothing', async () => {
     hrOnlyRead.mockReturnValue({ data: null, error: { code: '42703' } })

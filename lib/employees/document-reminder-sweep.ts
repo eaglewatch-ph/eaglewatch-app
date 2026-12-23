@@ -255,7 +255,9 @@ export async function runDocumentReminderSweep(): Promise<SweepResult> {
       // 'skip' is a dispatch-contract backstop: the isPersonalDisabled gate at
       // the call site already owns "disabled" (same cached meta read).
       if (dispatch.mode === 'skip') return
-      const recipientIds = dispatch.mode === 'registry' ? dispatch.recipientIds : allIds
+      const routed = dispatch.mode === 'registry' ? dispatch.recipientIds : allIds
+      // An HR-only paper is named to the guard only, even when Settings adds the detachment's supervisors (or anyone else) to this notice.
+      const recipientIds = meta.hrOnly ? routed.filter((id) => allIds.includes(id)) : routed
       if (recipientIds.length === 0) return
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await (admin as any).from('supervisor_notifications').insert(

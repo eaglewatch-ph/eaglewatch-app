@@ -27,7 +27,8 @@
 -- refused; a re-run finds the edit and leaves it). In the audit policy the hr_only arm skips the caller's own rows, so the guard's
 -- self arm still works (the letter arm is unchanged: admin tier only). Scans have no self arm. No restrictive policy on
 -- storage.objects: it would apply to every bucket.
--- APP: service-role readers bypass RLS; the two that reach a supervisor (old-scan link, supervisor expiry digest) check hr_only
+-- APP: service-role readers bypass RLS; the three that can reach a supervisor (old-scan link, supervisor expiry digest, and the
+-- guard's own expiry notice when Settings adds supervisors to it) check hr_only
 -- themselves and treat a missing column as "no HR-only types", so the app works before this file is applied.
 -- LOCKS: brief ACCESS EXCLUSIVE on document_types, the five tables and the two policied tables: caps 2 s lock / 20 s transaction.
 -- BACKOUT: DROP TRIGGER zz_edr_hr_only_scan_folder ON public.employee_document_records; DROP FUNCTION

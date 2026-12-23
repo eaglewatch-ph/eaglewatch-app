@@ -9,7 +9,7 @@
 --   COUNT     a badge counting work the viewer cannot act on (view-only admin, coverer, supervisor-only).
 --   ACTIVATE  activation closing the legacy path with no payroll data (replay), or with no covering period, or moving the floor on a second call; reachable by a session.
 --   GRANTS    a read routine executable by anon / PUBLIC; a DEFINER read bypassing RLS; an unpinned search_path.
---   REGISTRY  a notifiable event kind without a (disabled, in-app only) registry row.
+--   REGISTRY  a notifiable event kind without an (enabled, in-app only, personal source) registry row.
 -- Users: 1 SA of A · 2 SA of B · 3 supervisor-only of A · 4 coverer of A (01-10..12) · 5 admin (view + edit) · 6 read-restricted admin · 7 view-only admin · 8 unclassified admin ·
 --        9 read-restricted admin who is also sa + supervisor at A · 10 inactive SA · 11 guard · 12 department_manager. Sites A, B (McDonalds), P (Planet Sports).
 -- Duties: 01 A 01-10 approved (old link at B) · 02 B 01-10 for_approval (old link at A) · 03 P 01-11 pending · 04 A 01-20 for_approval · 05 A 01-25 pending 3 days (overdue) · 11..13 guard 23 (current month) and 14, 15 guard 24 (previous month), both at P.

@@ -5,7 +5,7 @@
 --   registry row                  `personal` / `seven_day.upcoming`: enabled, in-app only (an admin can turn email on per notice in Settings).
 --
 -- Who is told about: a current streak of exactly 6 duty days whose start is observed (the rest rule), on a site of a covered client, whose latest duty is today (PHT), or was
--- yesterday on any shift but a day shift, and for whose expected 7th day no advance request is open or decided.
+-- yesterday on any shift but a day shift, and for whose expected 7th day no advance request is open or decided. That latest duty must still be live at the same site.
 -- Recipients: the SAs of the guard's site only (seven_day_site_sa_logins, the audience of `seven_day.created`). Not supervisors, not approvers.
 -- Once per guard per streak: event_id = 'upcoming:<guard>:<expected 7th day>' under the existing (recipient_id, event_id) unique index, so a re-run adds nothing.
 --
@@ -45,6 +45,9 @@ begin
        -- a night duty dated yesterday is still running past midnight; a day-shift row from yesterday is too late for this notice
        and (s.latest_work_date = v_today or (s.latest_work_date = v_today - 1 and s.shift is distinct from 'DS'))
        and public.seven_day_client_kind(s.detachment_id) is not null
+       -- the streak view lags up to 5 minutes: the latest duty must still be live at this site and shift. If it was corrected since, say nothing now; a run after the refresh tells the right site
+       and exists (select 1 from public.dtr_entries t where t.guard_id = s.guard_id and t.work_date = s.latest_work_date
+                      and t.status = 'present' and t.detachment_id = s.detachment_id and t.shift is not distinct from s.shift)
        -- any request still on the books for that day (waiting, returned or decided) means the SA already asked
        and not exists (select 1 from public.seven_day_advance_requests a
                         where a.guard_id = s.guard_id and a.expected_date = s.latest_work_date + 1 and a.status not in ('expired', 'used'))

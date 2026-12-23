@@ -16,6 +16,8 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const BUCKET = 'employee-documents'
+// Every chosen scan is held in memory at once, so the total is capped (40 files of 10 MB would be 400 MB).
+const MAX_INPUT_BYTES = 100 * 1024 * 1024
 const text = (msg: string, status: number) => new NextResponse(msg, { status, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'private, no-store' } })
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -36,14 +38,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   const admin = createAdminClient()
   const { data: rows, error } = await admin.from('employee_document_records')
-    .select('id, employee_id, document_type_id, file_path, mime_type, document_types!document_type_id(key, label, sort_order)')
+    .select('id, employee_id, document_type_id, file_path, mime_type, file_size, document_types!document_type_id(key, label, sort_order)')
     .in('id', ids)
   if (error) {
     console.error('[documents] combined-pdf records read failed', { error })
     return text('Could not build the PDF — try again.', 500)
   }
   // Any id that is not this employee's record is refused whole: never a partial pack with a stranger's file in it.
-  const records = (rows ?? []) as unknown as Array<{ id: string; employee_id: string; file_path: string | null; mime_type: string | null; document_types: { key: string; label: string; sort_order: number } | null }>
+  const records = (rows ?? []) as unknown as Array<{ id: string; employee_id: string; file_path: string | null; mime_type: string | null; file_size: number | null; document_types: { key: string; label: string; sort_order: number } | null }>
   if (records.length !== ids.length || records.some((r) => r.employee_id !== employeeId)) return text('Invalid selection.', 400)
 
   const { data: emp, error: empError } = await admin.from('employees').select('guard_code').eq('id', employeeId).maybeSingle()
@@ -56,11 +58,17 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   records.sort((a, b) => (a.document_types?.sort_order ?? 0) - (b.document_types?.sort_order ?? 0) || a.id.localeCompare(b.id))
   const items: CombinedPdfItem[] = []
   const unreadable: CombinedPdfSkipped[] = []
+  let inputBytes = 0
   for (const r of records) {
     const label = r.document_types?.label ?? 'Document'
     if (!r.file_path || !isEmployeeDocumentPath(r.file_path, employeeId)) { unreadable.push({ label, reason: 'No file attached' }); continue }
+    const overBudget = { label, reason: 'Total size limit reached: download it on its own' }
+    // The stored size first (no download), then the real one: older rows have none.
+    if (inputBytes + (r.file_size ?? 0) > MAX_INPUT_BYTES) { unreadable.push(overBudget); continue }
     const { data: blob, error: dlError } = await admin.storage.from(BUCKET).download(r.file_path)
     if (dlError || !blob) { unreadable.push({ label, reason: 'File not available' }); continue }
+    if (inputBytes + blob.size > MAX_INPUT_BYTES) { unreadable.push(overBudget); continue }
+    inputBytes += blob.size
     items.push({ label, mimeType: r.mime_type, bytes: new Uint8Array(await blob.arrayBuffer()) })
   }
 
@@ -82,7 +90,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     metadata: { employee_id: employeeId, record_ids: ids, type_keys: records.map((r) => r.document_types?.key ?? null), included: built.included.length, skipped: built.skipped.length },
   }).catch(() => {})
 
-  return new NextResponse(new Uint8Array(built.bytes), {
+  // Streamed: a buffered function response is capped at about 4.5 MB on Vercel, and a pack of scans is larger.
+  return new NextResponse(new Blob([new Uint8Array(built.bytes)]).stream(), {
     status: 200,
     headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="201-files.pdf"', 'Cache-Control': 'private, no-store' },
   })

@@ -5,6 +5,14 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 
 export const COMBINED_PDF_MAX_FILES = 40
+// pdf-lib decodes every pixel of a PNG (JPEG data is embedded as is), so a huge one is refused from its header.
+const MAX_PNG_PIXELS = 40_000_000
+/** Width x height from the IHDR chunk (bytes 16 to 23); 0 when too short to be a PNG. */
+const pngPixels = (b: Uint8Array) => {
+  if (b.length < 24) return 0
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength)
+  return v.getUint32(16) * v.getUint32(20)
+}
 
 export type CombinedPdfItem = { label: string; mimeType: string | null; bytes: Uint8Array }
 export type CombinedPdfSkipped = { label: string; reason: string }
@@ -33,6 +41,9 @@ export async function buildCombinedPdf(input: {
       if (it.mimeType === 'application/pdf') {
         const src = await PDFDocument.load(it.bytes)
         for (const p of await body.copyPages(src, src.getPageIndices())) body.addPage(p)
+      } else if (it.mimeType === 'image/png' && pngPixels(it.bytes) > MAX_PNG_PIXELS) {
+        skipped.push({ label: it.label, reason: 'Image too large to merge' })
+        continue
       } else if (it.mimeType === 'image/jpeg' || it.mimeType === 'image/png') {
         const img = it.mimeType === 'image/png' ? await body.embedPng(it.bytes) : await body.embedJpg(it.bytes)
         const scale = Math.min((PAGE_W - 2 * MARGIN) / img.width, (PAGE_H - 2 * MARGIN) / img.height, 1)
@@ -71,7 +82,12 @@ export async function buildCombinedPdf(input: {
   if (skipped.length > 0) {
     line('')
     line(`Skipped (${skipped.length})`, { bold: true })
-    for (const s of skipped) line(`- ${s.label}: ${s.reason}`)
+    for (const s of skipped) {
+      const text = `- ${s.label}: ${s.reason}`
+      // a long document name must not push the reason off the line
+      if (text.length <= 95) line(text)
+      else { line(`- ${s.label}:`); line(`  ${s.reason}`) }
+    }
   }
   if (body.getPageCount() > 0) for (const p of await out.copyPages(body, body.getPageIndices())) out.addPage(p)
   return { bytes: await out.save(), included, skipped }

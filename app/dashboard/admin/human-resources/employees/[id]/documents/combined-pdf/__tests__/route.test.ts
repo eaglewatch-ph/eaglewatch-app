@@ -8,7 +8,7 @@ const REC_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const REC_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const REC_X = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 
-const state = vi.hoisted(() => ({ canView: true, rows: [] as unknown[], files: {} as Record<string, Uint8Array>, audit: vi.fn() }))
+const state = vi.hoisted(() => ({ canView: true, rows: [] as unknown[], files: {} as Record<string, Uint8Array>, downloads: [] as string[], audit: vi.fn() }))
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => {}, getAuthUser: async () => ({ id: 'user-1' }) }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canViewSection: () => state.canView }))
@@ -22,7 +22,7 @@ vi.mock('@/lib/supabase/admin', () => ({
         eq: () => ({ maybeSingle: async () => ({ data: table === 'employees' ? { guard_code: 'G-001' } : null, error: null }) }),
       }),
     }),
-    storage: { from: () => ({ download: async (p: string) => ({ data: new Blob([state.files[p] as BlobPart]), error: null }) }) },
+    storage: { from: () => ({ download: async (p: string) => { state.downloads.push(p); return { data: new Blob([state.files[p] as BlobPart]), error: null } } }) },
   }),
 }))
 
@@ -41,6 +41,7 @@ const call = (ids: string[]) => GET(new NextRequest(`http://localhost/x?ids=${id
 describe('201 Files combined PDF route', () => {
   beforeEach(async () => {
     state.canView = true
+    state.downloads = []
     state.audit.mockReset()
     const pdf = await onePagePdf()
     state.files = { [`${EMP}/${REC_A}.pdf`]: pdf, [`${EMP}/${REC_B}.pdf`]: pdf, [`${OTHER_EMP}/${REC_X}.pdf`]: pdf }
@@ -77,5 +78,31 @@ describe('201 Files combined PDF route', () => {
     const res = await call([REC_A])
     expect(res.status).toBe(403)
     expect(state.audit).not.toHaveBeenCalled()
+  })
+
+  // Failure caught: 40 large scans are all pulled into memory at once and the function dies.
+  it('leaves out, without downloading, a file that would pass the total size limit', async () => {
+    // the first file's real bytes already count, so a second one stored at the whole budget cannot fit
+    state.rows = [row(REC_A, EMP, 'Bio-Data', 10), { ...row(REC_B, EMP, 'TIN', 20), file_size: 100 * 1024 * 1024 }]
+    const res = await call([REC_A, REC_B])
+    expect(res.status).toBe(200)
+    expect(state.downloads).toEqual([`${EMP}/${REC_A}.pdf`])
+    expect(state.audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ included: 1, skipped: 1 }) }))
+  })
+
+  // Failure caught: a small PNG file with enormous dimensions is decoded pixel by pixel and exhausts memory.
+  it('skips a PNG over the pixel limit before it is decoded', async () => {
+    const header = new Uint8Array(33)
+    const view = new DataView(header.buffer)
+    view.setUint32(16, 10000)
+    view.setUint32(20, 5000)
+    state.files[`${EMP}/${REC_A}.pdf`] = header
+    state.rows = [{ ...row(REC_A, EMP, 'Bio-Data', 10), mime_type: 'image/png' }]
+    const decode = vi.spyOn(PDFDocument.prototype, 'embedPng')
+    const res = await call([REC_A])
+    expect(res.status).toBe(200)
+    expect(decode).not.toHaveBeenCalled()
+    expect(state.audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ included: 0, skipped: 1 }) }))
+    decode.mockRestore()
   })
 })

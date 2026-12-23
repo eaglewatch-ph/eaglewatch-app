@@ -6,11 +6,12 @@
 --          expired / revoked coverage; a malformed scan name (flat or without a document folder); a supervisor with an SA link -> deleting a same-client scan;
 --          a letter audit row / letter scan -> everyone but the admin tier; a guard -> scans (no self SELECT on storage); a name that maps to no guard -> admin only
 --   #2985: a 60-day grant inserts, a 61-day one is refused; the one-time sweep (re-run here) revokes a non-admin grant whose granter has no standing supervisor link (access gone); an admin-made grant and still-linked grants stay
+--   HR-only types (20270306102000): in-scope supervisor / SA -> nothing on any surface; admin tier and the guard's own rows -> yes; existing types unchanged
 --   allow: admin tier all; supervisor of A -> A; SA assigned to A1 -> A and A2 (same client); guard -> own rows; a lone alias login -> its employee's scope;
 --          covering supervisor -> the covered detachment; an sa-role account with a plain link -> that detachment
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(106);
+select plan(117);
 -- deletes the matching scans as the caller (the delete section at the end runs as a supervisor)
 create function pg_temp.del_scans(p_like text) returns bigint language plpgsql as $f$
 declare n bigint;
@@ -101,7 +102,8 @@ insert into public.dar_supervisor_coverage (detachment_id, covering_employee_id,
   ('d0c2e000-0000-4000-8000-000000000001', 'd0c2e000-0000-4000-9000-000000000014', (now() at time zone 'Asia/Manila')::date - 3, (now() at time zone 'Asia/Manila')::date + 3, now()),
   ('d0c2e000-0000-4000-8000-000000000001', 'd0c2e000-0000-4000-9000-000000000014', (now() at time zone 'Asia/Manila')::date - 3, (now() at time zone 'Asia/Manila')::date - 1, null);
 
-insert into public.document_types (id, key, label, requires_expiry) values ('d0c2e000-0000-4000-8000-00000000a001', 'pgtap_drs', 'pgTAP DRS', true);
+-- pgtap_drs stands for an existing type (open to the in-scope supervisor): a new type is HR-only unless said otherwise
+insert into public.document_types (id, key, label, requires_expiry, hr_only) values ('d0c2e000-0000-4000-8000-00000000a001', 'pgtap_drs', 'pgTAP DRS', true, false);
 create temp table drs_ids as select id as letter from public.document_types where key = 'resignation_letter';
 grant select on drs_ids to authenticated;
 
@@ -131,10 +133,11 @@ select 'employee-documents', n from (values
 insert into storage.objects (bucket_id, name) select 'employee-documents', 'd0c2e000-0000-4000-9000-000000000005/' || letter || '/L.pdf' from drs_ids;
 
 -- ---- S. structure: the nine register policies carry one predicate (table name aside) and none is open ------------------------------
+-- (permissive only: the HR-only types add a RESTRICTIVE policy beside some of them, proven by behaviour in section H)
 select is((select count(distinct replace(replace(qual, t.tbl, 'T'), 'employee_id', 'C')) from pg_policies p join (values
     ('employee_document_records'), ('doc201_scan_history'), ('doc201_hard_copy_receipts'), ('doc201_license_changes'), ('doc201_license_scan_proofs'),
     ('doc201_license_versions'), ('doc201_renewal_submissions'), ('employee_document_events')) t(tbl) on p.tablename = t.tbl
-  where p.schemaname = 'public' and p.cmd = 'SELECT'), 1::bigint, 'S1. the eight employee-keyed policies are one predicate, so no copy drifts');
+  where p.schemaname = 'public' and p.cmd = 'SELECT' and p.permissive = 'PERMISSIVE'), 1::bigint, 'S1. the eight employee-keyed policies are one predicate, so no copy drifts');
 select is((select count(*) from pg_policies where schemaname = 'public' and cmd = 'SELECT' and qual = 'true'
             and tablename in ('employee_document_records', 'employee_document_records_audit', 'doc201_scan_history', 'doc201_hard_copy_receipts', 'doc201_license_changes',
                               'doc201_license_scan_proofs', 'doc201_license_versions', 'doc201_renewal_submissions', 'employee_document_events')),
@@ -343,6 +346,65 @@ select is(public.renewal_scan_claim_free('renewals/d0c2e000-0000-4000-9000-00000
 select is(public.renewal_scan_claim_free('renewals/d0c2e000-0000-4000-9000-000000000005/pgtap_drs/free.pdf'), false, 'and the same false on an unreferenced path');
 select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000001","role":"authenticated"}', true);
 select is((select count(*) from storage.objects where bucket_id = 'employee-documents' and name like '%/U.pdf'), 1::bigint, 'the admin tier reads it');
+
+-- ---- H. HR-only document types (20270306102000) --------------------------------------------------------------------------------------
+-- Guard A (A1) gets one row per surface for a catalog type (diploma, HR-only) and for an existing type (nbi_clearance). Catches: an
+-- in-scope supervisor / SA reading a new HR paper, or the narrowing taking an existing paper (or the guard's / HR's own access) away.
+reset role;
+select is((select string_agg(key || '=' || hr_only, ',' order by key) from public.document_types
+            where key in ('diploma', 'nbi_clearance', 'resignation_letter', 'security_license')),
+  'diploma=true,nbi_clearance=false,resignation_letter=false,security_license=false',
+  'H1. a catalog type is HR-only, the existing types are not');
+insert into public.document_types (key, label) values ('pgtap_drs_new', 'pgTAP DRS new');
+select is((select hr_only from public.document_types where key = 'pgtap_drs_new'), true, 'H2. a type created without saying so is HR-only');
+create temp table drs_h as select key, id from public.document_types where key in ('diploma', 'nbi_clearance');
+insert into drs_h values ('unknown', 'd0c2e000-0000-4000-8000-00000000dead');
+grant select on drs_h to authenticated;
+insert into public.employee_document_records (employee_id, document_type_id, issue_date, file_path, file_name, file_size, mime_type)
+select 'd0c2e000-0000-4000-9000-000000000005', id, '2026-01-01', 'drs/hr-' || key, 'f.pdf', 10, 'application/pdf' from drs_h where key <> 'unknown';
+-- the history table has no FK to the types, so it also carries the "unknown type" row
+insert into public.doc201_scan_history (employee_id, document_type_id, file_path, reason)
+select 'd0c2e000-0000-4000-9000-000000000005', id, 'drs/hrh-' || key, 'replaced' from drs_h;
+insert into public.doc201_hard_copy_receipts (employee_id, document_type_id, doc_key, for_generation, action, received_on, recorded_by)
+select 'd0c2e000-0000-4000-9000-000000000005', id, key, gen_random_uuid(), 'received', '2026-06-01', 'd0c2e000-0000-4000-b000-000000000001' from drs_h where key <> 'unknown'
+union all select 'd0c2e000-0000-4000-9000-000000000005'::uuid, null::uuid, 'lesc', gen_random_uuid(), 'received', '2026-06-01'::date, 'd0c2e000-0000-4000-b000-000000000001'::uuid;
+insert into public.employee_document_events (batch_id, employee_id, document_type_id, kind, new_expiry)
+select 'd0c2e000-0000-4000-8000-0000000000b1', 'd0c2e000-0000-4000-9000-000000000005', id, 'renewed', '2028-06-01' from drs_h where key <> 'unknown';
+insert into public.doc201_renewal_submissions (employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by)
+select 'd0c2e000-0000-4000-9000-000000000005', id, 'd0c2e000-0000-4000-8000-000000000001', 'rejected', '2031-01-01', 'renewals/pgtap-drs-hr-' || key, 'd0c2e000-0000-4000-b000-000000000001'
+  from drs_h where key <> 'unknown';
+insert into storage.objects (bucket_id, name)
+select 'employee-documents', 'd0c2e000-0000-4000-9000-000000000005/' || id || '/H.pdf' from drs_h where key <> 'unknown';
+-- the surfaces on which the caller reads guard A's rows of one type
+create function pg_temp.hr_seen(p_key text) returns text language sql as $f$
+  with t as (select id from drs_h where key = p_key),
+       g as (select 'd0c2e000-0000-4000-9000-000000000005'::uuid as e)
+  select concat_ws(',',
+    case when exists (select 1 from public.employee_document_records x, t, g where x.employee_id = g.e and x.document_type_id = t.id) then 'record' end,
+    case when exists (select 1 from public.employee_document_records_audit x, t, g where x.employee_id = g.e and x.new_row->>'document_type_id' = t.id::text) then 'audit' end,
+    case when exists (select 1 from public.doc201_scan_history x, t, g where x.employee_id = g.e and x.document_type_id = t.id) then 'history' end,
+    case when exists (select 1 from public.doc201_hard_copy_receipts x, t, g where x.employee_id = g.e and x.document_type_id = t.id) then 'receipt' end,
+    case when exists (select 1 from public.employee_document_events x, t, g where x.employee_id = g.e and x.document_type_id = t.id) then 'event' end,
+    case when exists (select 1 from public.doc201_renewal_submissions x, t, g where x.employee_id = g.e and x.document_type_id = t.id) then 'submission' end,
+    case when exists (select 1 from storage.objects x, t, g where x.bucket_id = 'employee-documents' and x.name = g.e || '/' || t.id || '/H.pdf') then 'scan' end)
+$f$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000002","role":"authenticated"}', true);
+select is(pg_temp.hr_seen('diploma'), '', 'H3. in-scope supervisor: nothing of an HR-only type');
+select is(pg_temp.hr_seen('nbi_clearance'), 'record,audit,history,receipt,event,submission,scan', 'H4. in-scope supervisor: an existing type as before');
+select is(pg_temp.hr_seen('unknown'), '', 'H5. in-scope supervisor: a row whose type is not in the table is denied');
+select is((select count(*) from public.doc201_hard_copy_receipts where employee_id = 'd0c2e000-0000-4000-9000-000000000005' and doc_key = 'lesc'),
+  1::bigint, 'H6. in-scope supervisor: a row with no type (the licence receipt) as before');
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000004","role":"authenticated"}', true);
+select is(pg_temp.hr_seen('diploma'), '', 'H7. in-scope Security Assistant: nothing of an HR-only type');
+select is(pg_temp.hr_seen('nbi_clearance'), 'record,audit,history,receipt,event,submission,scan', 'H8. in-scope Security Assistant: an existing type as before');
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000001","role":"authenticated"}', true);
+select is(pg_temp.hr_seen('diploma'), 'record,audit,history,receipt,event,submission,scan', 'H9. admin tier: every surface of an HR-only type');
+select is(pg_temp.hr_seen('unknown'), 'history', 'H10. admin tier: the unknown-type row');
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000005","role":"authenticated"}', true);
+select is(pg_temp.hr_seen('diploma'), 'record,audit,history,receipt,event,submission', 'H11. the guard still reads their own rows of an HR-only type (no self SELECT on scans, as before)');
+reset role;
+set local role authenticated;
 
 -- ---- #2985 (20270120100300): a grant spans at most 60 days; the one-time sweep revokes non-admin grants whose granter no longer supervises the site ----
 -- Cap. Catches: a 61+ day grant (a standing window over a site's UIRs, alerts and guard documents) inserting through the admin path.

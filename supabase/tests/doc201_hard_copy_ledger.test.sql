@@ -52,10 +52,11 @@ insert into public.detachments (id, name, area, city, client_id, start_date) val
   ('d0c22600-0000-4000-8000-000000000002', 'pgTAP HC D2', 'NCR', 'Pgtap City', 'd0c22600-0000-4000-8000-0000000000d1', '2025-01-01'),
   ('d0c22600-0000-4000-8000-000000000003', 'pgTAP HC D3', 'NCR', 'Pgtap City', 'd0c22600-0000-4000-8000-0000000000d1', '2025-01-01'),
   ('d0c22600-0000-4000-8000-000000000004', 'pgTAP HC D4', 'NCR', 'Pgtap City', 'd0c22600-0000-4000-8000-0000000000d1', '2025-01-01');
-insert into public.document_types (id, key, label, requires_expiry) values
-  ('d0c22600-0000-4000-8000-00000000a001', 'pgtap_hc_a', 'pgTAP HC A', true),
-  ('d0c22600-0000-4000-8000-00000000a002', 'pgtap_hc_b', 'pgTAP HC B', true),
-  ('d0c22600-0000-4000-8000-00000000a003', 'pgtap_hc_u', 'pgTAP HC U (undated)', false);
+-- these stand for existing types, open to the in-scope supervisor: a new type is HR-only unless said otherwise
+insert into public.document_types (id, key, label, requires_expiry, hr_only) values
+  ('d0c22600-0000-4000-8000-00000000a001', 'pgtap_hc_a', 'pgTAP HC A', true, false),
+  ('d0c22600-0000-4000-8000-00000000a002', 'pgtap_hc_b', 'pgTAP HC B', true, false),
+  ('d0c22600-0000-4000-8000-00000000a003', 'pgtap_hc_u', 'pgTAP HC U (undated)', false, false);
 
 create function pg_temp.eid(n int) returns uuid language sql immutable as
   $$ select ('d0c22600-0000-4000-9000-' || lpad(to_hex(n), 12, '0'))::uuid $$;
@@ -130,11 +131,12 @@ end $$;
 
 -- ---- S. structure and privileges ------------------------------------------------------------------------------------
 select is((select relrowsecurity from pg_class where oid = 'public.doc201_hard_copy_receipts'::regclass), true, 'S1. RLS is enabled on the ledger');
-select is((select count(*)::int from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts'), 1, 'S2. exactly one policy');
-select is((select cmd from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts'), 'SELECT', 'S3. the policy is a SELECT policy');
-select ok((select qual like '%is_admin_tier%' and qual not like '%''admin''%' from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts'),
+select is((select string_agg(policyname || ':' || permissive, ',' order by policyname) from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts'),
+          'doc201_hard_copy_receipts_hr_only_types:RESTRICTIVE,doc201_hard_copy_receipts_read:PERMISSIVE', 'S2. exactly the read policy and the restrictive HR-only narrowing');
+select is((select cmd from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts' and policyname = 'doc201_hard_copy_receipts_read'), 'SELECT', 'S3. the policy is a SELECT policy');
+select ok((select qual like '%is_admin_tier%' and qual not like '%''admin''%' from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts' and policyname = 'doc201_hard_copy_receipts_read'),
   'S4. the policy gates on is_admin_tier, never the literal admin array');
-select is((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts'),
+select is((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts' and policyname = 'doc201_hard_copy_receipts_read'),
           (select replace(qual, 'employee_document_records.employee_id', 'doc201_hard_copy_receipts.employee_id') from pg_policies where schemaname = 'public' and tablename = 'employee_document_records' and policyname = 'edr_read'),
           'S5. the policy predicate is exactly edr_read''s (modulo the table name)');
 select ok(not has_table_privilege('anon', 'public.doc201_hard_copy_receipts', 'SELECT')
@@ -517,7 +519,7 @@ select is((select array_agg(soft_state) from public.doc201_copy_status('2026-11-
 -- more than 1,000 rows: 130 guards x (9 catalog types + licence) = 1,300 rows in D3
 insert into public.employee_document_records (employee_id, document_type_id, issue_date, expiry_date)
 select pg_temp.eid(n), dt.id, '2026-01-01', '2027-01-01'
-  from generate_series(101, 230) n cross join public.document_types dt where dt.key <> 'security_license' and dt.key not like 'pgtap%' and dt.key <> 'resignation_letter';
+  from generate_series(101, 230) n cross join public.document_types dt where dt.key <> 'security_license' and dt.key not like 'pgtap%' and dt.key <> 'resignation_letter' and not dt.hr_only;  -- the existing types, not the HR-only catalog
 update public.employees set license_expiry_date = '2027-06-06' where id between pg_temp.eid(101) and pg_temp.eid(230);
 select is((select count(*) from public.doc201_copy_rows('2026-11-09', pg_temp.did(3))), 1300::bigint, 'P7a. the bulk fixture projects 1,300 rows');
 select is(public.doc201_copy_status_count('2026-11-09', pg_temp.did(3)), 1300::bigint, 'P7c. the count RPC equals the row count above 1,000');

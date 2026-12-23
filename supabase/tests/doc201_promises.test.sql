@@ -52,9 +52,10 @@ update public.profiles set roles = array['guard'], status = 'active', full_name 
 insert into public.clients (id, name) values ('d0c22700-0000-4000-8000-0000000000d1', 'pgTAP PM Client');
 insert into public.detachments (id, name, area, city, client_id, start_date)
 select pg_temp.did(n), 'pgTAP PM D' || n, 'NCR', 'Pgtap City', 'd0c22700-0000-4000-8000-0000000000d1', '2025-01-01' from generate_series(1, 3) n;
-insert into public.document_types (id, key, label, requires_expiry) values
-  ('d0c22700-0000-4000-8000-00000000a001', 'pgtap_pm_a', 'pgTAP PM A', true),
-  ('d0c22700-0000-4000-8000-00000000a002', 'pgtap_pm_b', 'pgTAP PM B', true);
+-- these stand for existing types, open to the in-scope supervisor: a new type is HR-only unless said otherwise
+insert into public.document_types (id, key, label, requires_expiry, hr_only) values
+  ('d0c22700-0000-4000-8000-00000000a001', 'pgtap_pm_a', 'pgTAP PM A', true, false),
+  ('d0c22700-0000-4000-8000-00000000a002', 'pgtap_pm_b', 'pgTAP PM B', true, false);
 create function pg_temp.ta() returns uuid language sql immutable as $$ select 'd0c22700-0000-4000-8000-00000000a001'::uuid $$;
 create function pg_temp.tb() returns uuid language sql immutable as $$ select 'd0c22700-0000-4000-8000-00000000a002'::uuid $$;
 create function pg_temp.tl() returns uuid language sql stable as $$ select id from public.document_types where key = 'security_license' $$;
@@ -141,8 +142,9 @@ select ok(has_function_privilege('authenticated', 'public.doc201_hard_copy_count
   'S5. the counts RPC is an INVOKER function open to sessions, never to anon');
 select is((select count(*)::int from information_schema.columns where table_schema = 'public' and table_name = 'doc201_renewal_submissions'
             and column_name like 'hard\_copy\_%'), 9, 'S6. the submission carries the nine promise columns');
-select is((select count(*)::int from pg_policies where schemaname = 'public' and tablename = 'doc201_renewal_submissions'), 1,
-  'S7. no policy was added to the submissions table (its single read policy is unchanged)');
+select is((select string_agg(policyname || ':' || permissive, ',' order by policyname) from pg_policies where schemaname = 'public' and tablename = 'doc201_renewal_submissions'),
+  'doc201_renewal_submissions_hr_only_types:RESTRICTIVE,doc201_renewal_submissions_read:PERMISSIVE',
+  'S7. the submissions table has its read policy and the restrictive HR-only narrowing, nothing that widens it');
 
 -- ---- K. constraints ----------------------------------------------------------------------------------------------------
 select pg_temp.sub(90, 11, pg_temp.ta());   -- a scratch pending submission for the CHECK tests (pending: uq_drs_pending is per guard x type)

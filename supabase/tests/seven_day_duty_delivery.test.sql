@@ -11,13 +11,15 @@
 --   SCOPE       a decision, a site correction or a void telling a login about days at a site it cannot read (names, dates, case link); a notice about a reason already decided, an overdue
 --               notice about an earlier waiting period, a voided notice describing days that were never decided, an advance application claiming a decision that does not exist.
 --   REPEAT      the discipline audience (admin or manager classification `discipline`) missing, or a non-discipline admin included.
+--   DATED COVER an SA who lost the permanent site but holds valid dated coverage for the work date getting no decision notice (the read policy admits it, the helper did not);
+--               coverage that is revoked, or does not reach the work date, admitting a login the policy refuses.
 --   SAFEUPDATE  an UPDATE with no WHERE in the run: PostgREST sessions load `safeupdate`, so every cron run rolled back or returned HTTP 400 and nothing was ever delivered.
 --   GRANTS      the delivery routine or the helpers callable by anon / authenticated, or the private group routine by anyone.
 -- Users: 1 SA of A · 3 SA of A (assigned AFTER the event) · 4 approver · 5 admin who submits (primary on e5) · 10 admin, second login of e5 · 6 SA of A (moved to B before delivery) ·
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(52);
+select plan(58);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -210,6 +212,8 @@ select is(pg_temp.rec('seven_day.approved', pg_temp.first_after('scope')), array
 select is((select payload ->> 'duty_id' from public.notifications where kind = 'seven_day.approved' and recipient_id = pg_temp.u(3)), pg_temp.dut(14)::text, 'scope: the site A submitter is linked to the site A day only');
 select is((select (payload ->> 'detachment_name') || '/' || (payload ->> 'day_count') || '/' || (payload ->> 'first_work_date') from public.notifications where kind = 'seven_day.approved' and recipient_id = pg_temp.u(8)),
           'pgTAP SDD B/1/2027-02-02', 'scope: the site B submitter reads site B, one day and its own date, nothing of site A');
+select is((select payload -> 'work_dates' from public.notifications where kind = 'seven_day.approved' and recipient_id = pg_temp.u(8)), '["2027-02-02"]'::jsonb,
+          'scope: the notice lists the exact decided work dates, for the email recheck');
 
 -- one decide call over two sites for ONE reader who can read both: a notice per site, never one notice naming the first site over days of two (the email recheck is per site)
 insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set) values
@@ -312,6 +316,20 @@ select pg_temp.run();
 select is((select coalesce(array_agg(n.recipient_id order by n.recipient_id), '{}'::uuid[]) from public.notifications n
             where n.kind = 'seven_day.advance_resubmitted' and n.payload ->> 'event_id' = pg_temp.first_after('adv2')::text and n.recipient_id in (select pg_temp.u(i) from generate_series(1, 11) i)),
           array[pg_temp.u(4)]::uuid[], 'advance resubmitted twice: the approvers are told for the current submission, minus its own submitter and their second login');
+
+-- ===== DATED COVER ===========================================================================================================================
+-- user 8 is an SA of site B only: no permanent scope at A. Coverage rows are added here, after every delivery block above, so they cannot change an earlier result.
+insert into public.dar_supervisor_coverage (detachment_id, covering_employee_id, covering_from, covering_until, revoked_at) values
+  (pg_temp.d(1), pg_temp.e(8), '2027-03-01', '2027-03-10', null),
+  (pg_temp.d(1), pg_temp.e(8), '2027-04-01', '2027-04-10', now());
+select ok(not public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-02-20'), 'dated cover: no permanent site and no coverage on the work date, not readable');
+select ok(public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-03-05'), 'dated cover: valid coverage on the work date makes the site readable');
+select ok(not public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-03-11'), 'dated cover: a work date after the coverage window is not readable');
+select ok(not public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-04-05'), 'dated cover: revoked coverage does not make the site readable');
+-- the role gate on the coverage arm: a login demoted to guard keeps its coverage row but not the right to read
+update public.profiles set roles = array['guard'] where id = pg_temp.u(8);
+select ok(not public.seven_day_user_can_read(pg_temp.u(8), pg_temp.d(1), '2027-03-05'), 'dated cover: valid coverage without the sa / supervisor role is not readable');
+update public.profiles set roles = array['sa', 'supervisor'] where id = pg_temp.u(8);
 
 -- ===== GRANTS ================================================================================================================================
 select ok(not has_function_privilege('anon', 'public.seven_day_deliver(int)', 'execute') and not has_function_privilege('authenticated', 'public.seven_day_deliver(int)', 'execute'),

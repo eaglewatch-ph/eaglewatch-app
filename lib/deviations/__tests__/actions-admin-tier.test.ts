@@ -2,18 +2,38 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-// The deviation write actions admit the ADMIN TIER (admin / super_admin /
+// The reason / For Discipline actions admit the ADMIN TIER (admin / super_admin /
 // department_manager) or the sa / supervisor role. Every profile below omits
 // the injected 'admin' role, so a site that reverts to roles.includes('admin')
 // refuses the DM-only / Super-only case and these tests go red.
+// approveDeviation is narrower (owner 2026-12-21): the admin tier holding view + edit on reports-sa only, and a denial throws.
 
 let roles: string[] = []
+// Restriction keys ('classification:section:action') of the admin matrix; the one classification below is 'deployment'.
+let restrictions: string[] = []
 const rpc = vi.fn()
 const revalidatePath = vi.hoisted(() => vi.fn())
 
 vi.mock('next/cache', () => ({ revalidatePath }))
 vi.mock('@/lib/auth', () => ({ getAuthUser: async () => ({ id: 'user-1' }) }))
 vi.mock('@/lib/settings/get-display-prefs', () => ({ getCurrentUserRoles: async () => roles }))
+vi.mock('@/lib/admin-rbac/access', async (orig) => {
+  const actual = await orig<typeof import('@/lib/admin-rbac/access')>()
+  return {
+    ...actual,
+    getAdminAccess: async () => ({
+      userId: 'user-1',
+      roles,
+      isActive: true,
+      isSuperAdmin: roles.includes('super_admin'),
+      isDepartmentManager: roles.includes('department_manager'),
+      isAdmin: roles.some((r) => ['admin', 'super_admin', 'department_manager'].includes(r)),
+      classifications: ['deployment'],
+      managerClassifications: [],
+      restrictions: new Set(restrictions),
+    }),
+  }
+})
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({ rpc: (...a: unknown[]) => rpc(...a) }),
 }))
@@ -32,7 +52,7 @@ const calls: Array<[string, (() => Promise<{ ok: true } | { error: string }>)]> 
 const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
 beforeEach(() => {
-  rpc.mockReset(); rpc.mockResolvedValue(RPC_OK); revalidatePath.mockClear(); roles = []
+  rpc.mockReset(); rpc.mockResolvedValue(RPC_OK); revalidatePath.mockClear(); roles = []; restrictions = []
   consoleError.mockClear()
 })
 
@@ -46,20 +66,43 @@ describe.each(calls)('%s — admin tier', (_name, call) => {
 
   it.each([[['guard']], [[]], [['discipline_officer']]])('refuses %j', async (r) => {
     roles = r
-    expect(await call()).toHaveProperty('error')
+    // approveDeviation throws a denial; the other two return an error result.
+    const out = await call().catch((e: unknown) => ({ error: String(e) }))
+    expect(out).toHaveProperty('error')
     expect(rpc).not.toHaveBeenCalled()
   })
 })
 
-describe('approveDeviation — role set differs from the other two', () => {
-  it('admits supervisor', async () => {
-    roles = ['supervisor']
+describe('approveDeviation — admin tier with view + edit on reports-sa only', () => {
+  // Catches: an SA or supervisor approving a deviation (their own justification included) through the server action.
+  it.each([['supervisor'], ['sa']])('throws for a %s and never reaches the database', async (r) => {
+    roles = [r]
+    await expect(approveDeviation(payload, 'ok')).rejects.toThrow(/Forbidden/)
+    expect(rpc).not.toHaveBeenCalled()
+  })
+  it('throws for an SA who also holds supervisor', async () => {
+    roles = ['sa', 'supervisor']
+    await expect(approveDeviation(payload, 'ok')).rejects.toThrow(/Forbidden/)
+    expect(rpc).not.toHaveBeenCalled()
+  })
+  // Catches: a read-only or write-restricted admin classification approving.
+  it.each([['deployment:reports-sa:write'], ['deployment:reports-sa:all'], ['deployment:reports-sa:read']])(
+    'throws for a plain admin restricted by %s',
+    async (key) => {
+      roles = ['admin']
+      restrictions = [key]
+      await expect(approveDeviation(payload, 'ok')).rejects.toThrow(/Forbidden/)
+      expect(rpc).not.toHaveBeenCalled()
+    },
+  )
+  it('admits a plain admin whose classification has no reports-sa restriction', async () => {
+    roles = ['admin']
+    restrictions = ['deployment:payroll:write']
     expect(await approveDeviation(payload, 'ok')).toEqual({ ok: true })
   })
-  it('refuses an SA who is neither tier nor supervisor', async () => {
-    roles = ['sa']
-    expect(await approveDeviation(payload, 'ok')).toEqual({ error: 'Only admins/supervisors can approve.' })
-    expect(rpc).not.toHaveBeenCalled()
+  it('asks for the reason after the gate', async () => {
+    roles = ['admin']
+    expect(await approveDeviation(payload, '   ')).toEqual({ error: 'Approval reason is required.' })
   })
 })
 
@@ -77,7 +120,7 @@ describe('record_deviation_action RPC call', () => {
     ['markForDiscipline', () => markForDiscipline(payload), 'for_discipline', null],
     ['approveDeviation', () => approveDeviation(payload, ' ok '), 'approved', 'ok'],
   ] as const)('%s sends key / detachment / rowDate / guard / clientKind and the trimmed reason', async (_n, call, actionType, reason) => {
-    roles = ['supervisor']
+    roles = ['admin']
     expect(await call()).toEqual({ ok: true })
     expect(rpc).toHaveBeenCalledTimes(1)
     expect(rpc).toHaveBeenCalledWith('record_deviation_action', {
@@ -132,7 +175,7 @@ describe('error mapping — by code, never the raw message', () => {
     [undefined, 'Could not save. Try again.'],
   ]
   it.each(cases)('code %s', async (code, message) => {
-    roles = ['supervisor']
+    roles = ['admin']
     for (const call of [
       () => recordDeviationReason(payload, 'x'),
       () => markForDiscipline(payload),

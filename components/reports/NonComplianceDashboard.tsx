@@ -121,9 +121,9 @@ interface Props {
   saOptions: { id: string; name: string }[]
   detachments: { id: string; name: string }[]
   isAdmin: boolean
-  /** Shows the Approve… action. approveDeviation admits the admin tier (isAdminRole) or the
-   *  supervisor role; unlike isAdmin (read scope: SA filter) it must not admit an SA who is
-   *  neither. Required, with no default, so every caller has to decide. */
+  /** Shows the Approve… action. approveDeviation admits only the admin tier holding view + edit on reports-sa
+   *  (canApproveDeviation; owner 2026-12-21), never an SA or supervisor; unlike isAdmin (read scope: SA filter) it
+   *  is the approver rule. Required, with no default, so every caller has to decide. */
   canApprove: boolean
   /** Detachments whose rows get the Action menu (reason / For Discipline / Approve): the viewer's own-site WRITE scope, the same
    *  set the record_deviation_action RPC enforces. `null` = every detachment (admin tier). `[]` = none (also the fail-closed

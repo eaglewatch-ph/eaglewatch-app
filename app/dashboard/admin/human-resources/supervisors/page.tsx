@@ -66,7 +66,7 @@ interface ProfileLite {
 }
 
 /** Everything the Roster tab and the heading show. Throws when any read does not come back: a partial roster would look complete. */
-async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, params: SearchParams) {
+async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, params: SearchParams, view: string) {
   // Detachments for the filter dropdown — terminated detachments are hidden.
   // City + area both pulled so we can populate the city filter, resolve
   // city-scoped employee filtering via detachment_id, and bucket rows
@@ -494,7 +494,7 @@ export default async function SupervisorsPage({
 
   // The roster also feeds the heading on every tab, so a load problem is caught here: only the Roster tab shows it.
   const [roster, permanentOut] = await Promise.all([
-    loadRoster(supabase, params).catch((e: unknown) => {
+    loadRoster(supabase, params, view).catch((e: unknown) => {
       unstable_rethrow(e)
       console.error('[supervisors] could not read the roster', { error: e })
       return null

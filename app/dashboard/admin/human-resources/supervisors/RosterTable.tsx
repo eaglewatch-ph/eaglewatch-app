@@ -196,7 +196,8 @@ function HeaderCell({ children, rowSpan = 2, className, title }: { children: Rea
 
 function RosterGrid({ rows }: { rows: RosterRow[] }) {
   const clusterSpans = spans(rows, (r) => r.clusterKey)
-  const citySpans = spans(rows, (r) => r.city)
+  // Per region: the same city name (or none) at the end of one region and the start of the next must not span the region row between them.
+  const citySpans = spans(rows, (r) => `${r.section}|${r.city}`)
   return (
     <ScrollHintRow className="max-h-[75dvh] overflow-y-auto overscroll-contain rounded-lg border bg-card">
       <table className="w-full text-sm">

@@ -27,9 +27,10 @@ export const COPY_STATUS_PAGE = 100
 export const COPY_STATUS_EXPORT_PAGE = 1000
 
 export async function loadCopyStatus(
-  supabase: any, args: CopyStatusArgs & { limit?: number; offset?: number },
+  // wholeFile: one guard's whole file, the types whose originals are not chased included (the profile card, HR's due-date dialog).
+  supabase: any, args: CopyStatusArgs & { limit?: number; offset?: number; wholeFile?: boolean },
 ): Promise<CopyStatusRow[]> {
-  const { data, error } = await supabase.rpc('doc201_copy_status', {
+  const params = {
     p_today: args.today,
     p_detachment_id: args.detachmentId ?? null,
     p_employee_ids: args.employeeIds ?? null,
@@ -37,7 +38,10 @@ export async function loadCopyStatus(
     p_sort: args.sort ?? null,
     p_limit: args.limit ?? COPY_STATUS_PAGE,
     p_offset: args.offset ?? 0,
-  })
+  }
+  let { data, error } = await supabase.rpc('doc201_copy_status', args.wholeFile ? { ...params, p_whole_file: true } : params)
+  // before 20270306102000 there is no p_whole_file (PGRST202) and nothing is left out
+  if (args.wholeFile && error?.code === 'PGRST202') ({ data, error } = await supabase.rpc('doc201_copy_status', params))
   if (error) throw error
   return (data ?? []) as CopyStatusRow[]
 }

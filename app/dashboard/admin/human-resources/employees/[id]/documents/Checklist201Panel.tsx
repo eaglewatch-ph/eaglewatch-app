@@ -25,7 +25,7 @@ import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { SIGNED_OUT_NOTE, isSignedOutRejection } from '@/lib/auth/signed-out'
 import { openPendingTab } from '@/lib/ui/new-tab-fallback'
 import { TAP_MD, TAP_SLOP_FIXED_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -94,11 +94,20 @@ export default function Checklist201Panel({
     return next
   })
 
+  // Only ticks whose row still has a file: a record deleted or cleared since it was ticked has no box left to untick.
+  const tickableIds = new Set(withFile([...checklist.expiring, ...checklist.nonExpiring]).map((r) => r.record!.id))
+  const chosen = [...selected].filter((id) => tickableIds.has(id))
+
   const downloadSelected = async () => {
     setError(null)
     setDownloading(true)
     try {
-      const res = await fetch(`/dashboard/admin/human-resources/employees/${employeeId}/documents/combined-pdf?ids=${[...selected].join(',')}`)
+      const res = await fetch(`/dashboard/admin/human-resources/employees/${employeeId}/documents/combined-pdf?ids=${chosen.join(',')}`)
+      // An expired session: the route's 401, or the login page a redirect was followed to (which answers 200).
+      if (res.status === 401 || res.redirected || (res.ok && !res.headers.get('Content-Type')?.startsWith('application/pdf'))) {
+        setError(SIGNED_OUT_NOTE)
+        return
+      }
       if (!res.ok) {
         setError(res.status === 429 ? 'Too many downloads — wait a minute and try again.' : res.status === 403 ? 'You do not have access to these documents.' : 'Could not build the PDF — try again.')
         return
@@ -130,6 +139,7 @@ export default function Checklist201Panel({
       <span className="min-w-0 break-words">
         <span className="font-medium text-foreground">{r.type.label}</span>
         {r.record && !r.hasFile && <span className="block text-xs text-muted-foreground">Recorded without a scan</span>}
+        {r.oldScan && <span className="block text-xs text-warning-fg">Older scan: the details changed after it was uploaded</span>}
         {showMissing && r.status === 'not_on_file' && <span className="mt-1 block"><StatusChip tone="info">Not on file</StatusChip></span>}
       </span>
     </span>
@@ -204,15 +214,15 @@ export default function Checklist201Panel({
       <Panel
         title="201 Files"
         actions={(
-          <Button type="button" size="sm" className={TAP_MD} disabled={selected.size === 0 || selected.size > COMBINED_PDF_MAX_FILES || downloading} onClick={() => void downloadSelected()}>
-            {downloading ? 'Building PDF…' : `Download selected as one PDF${selected.size > 0 ? ` (${selected.size})` : ''}`}
+          <Button type="button" size="sm" className={TAP_MD} disabled={chosen.length === 0 || chosen.length > COMBINED_PDF_MAX_FILES || downloading} onClick={() => void downloadSelected()}>
+            {downloading ? 'Building PDF…' : `Download selected as one PDF${chosen.length > 0 ? ` (${chosen.length})` : ''}`}
           </Button>
         )}
       >
         <p className="text-sm text-muted-foreground" data-testid="checklist-201-counts">
           {counts.onFile} of {counts.total} on file · {counts.expired} expired · {counts.dueThisMonth} due this month
         </p>
-        {selected.size > COMBINED_PDF_MAX_FILES && (
+        {chosen.length > COMBINED_PDF_MAX_FILES && (
           <p className="mt-2 text-sm text-warning-fg" role="status">Choose at most {COMBINED_PDF_MAX_FILES} files for one PDF.</p>
         )}
         {error && <p className="mt-2 text-sm text-danger-fg" role="alert">{error}</p>}
@@ -249,7 +259,7 @@ export default function Checklist201Panel({
             <div className="space-y-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
                 <span className="min-w-0 break-words">
-                  <span className="font-medium text-foreground">Current</span>
+                  <span className="font-medium text-foreground">{versionsRow.oldScan ? 'Latest scan (older than the current details)' : 'Current'}</span>
                   {versionsRow.record?.file_name ? ` · ${versionsRow.record.file_name}` : ''}
                   {versionsRow.expiryDate && <> · expiry <PhtDate ymd={versionsRow.expiryDate} /></>}
                 </span>

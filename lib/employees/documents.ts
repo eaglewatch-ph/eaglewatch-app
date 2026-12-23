@@ -64,6 +64,9 @@ export type DocumentRecord = {
    * (`expectedGeneration`): a write made on a stale view is refused `stale`. Absent = the loader could not supply it (no check).
    */
   generation?: string | null
+  /** The record generation / licence token the attached scan was made for (null = unverified). Differing from the current one = an older scan. */
+  file_generation?: string | null
+  file_license_generation?: string | null
   /** A resignation letter only: the filing the loader saw (a rehire + re-save mints a new one without moving the generation); a letter attach sends it back. */
   filing_id?: string | null
   /** A resignation letter only: false = its filing is not live (from a previous employment, or after an exit), true = live, absent = not a letter / unknown. */
@@ -101,7 +104,7 @@ export async function listEmployeeDocuments(employeeId: string): Promise<Documen
   const supabase = await createClient()
   const { data, error } = await (supabase as any)
     .from('employee_document_records')
-    .select('id, employee_id, document_type_id, document_number, issue_date, expiry_date, file_path, file_name, file_size, mime_type, remarks, pending_renewal_id, generation, filing_id')
+    .select('id, employee_id, document_type_id, document_number, issue_date, expiry_date, file_path, file_name, file_size, mime_type, remarks, pending_renewal_id, generation, filing_id, file_generation, file_license_generation')
     .eq('employee_id', employeeId)
   if (error) throw error
   return withLetterLiveness(supabase, (data ?? []) as DocumentRecord[])
@@ -143,6 +146,7 @@ const LETTER_GUARD_LEFT_NO_SCAN = "This guard has already left, so a scan can't 
 const LETTER_NO_TYPE_CHANGE = "A resignation letter can't be changed into another type, and no other document can be changed into one — delete the letter and file it again."
 const LETTER_NO_TYPE_CHANGE_IN = 'Leave this document as it is and file a separate resignation letter.'
 const LETTER_BAD_FOLDER = 'Invalid file location.'
+const HR_ONLY_TYPE_CHANGE = "This scan can't move between an HR-only type and another type — attach the scan again while changing the type, or delete the record and file it again."
 const RECORD_CHANGED_SINCE_OPEN = 'This record changed since you opened it. Refresh and try again.'
 const LAST_DAY_REQUIRED = 'Enter the last working day.'
 const RESIGNATION_NOT_ON = "Resignation letters aren't switched on yet."
@@ -279,6 +283,21 @@ async function typeKeysOf(admin: any, ids: string[]): Promise<Map<string, string
 }
 
 /**
+ * Which of these types are HR-only (20270306102000), or null when unreadable. A database without the column (42703) has none.
+ * The scan of an HR-only type is hidden from supervisors by its FOLDER (the type id), so it must live in that type's own folder.
+ */
+async function hrOnlyOf(admin: any, ids: string[]): Promise<Set<string> | null> {
+  try {
+    const { data, error } = await admin.from('document_types').select('id, hr_only').in('id', ids)
+    if (error && error.code !== '42703') throw error
+    return new Set((error ? [] : (data ?? [])).filter((t: any) => t.hr_only === true).map((t: any) => t.id as string))
+  } catch (error) {
+    console.error('[doc201] hr-only types', { error })
+    return null
+  }
+}
+
+/**
  * Create or edit a document record (the write goes through `doc201_manual_record_write`, one transaction with its
  * history rows).
  *
@@ -382,7 +401,9 @@ export async function upsertDocumentRecord(input: {
     const resolved = keys ? [...keys.entries()][0] : undefined
     if (!resolved) return { ok: false, error: saveFailure.refused }
     const [canonicalTypeId, typeKey] = resolved
-    if (typeKey === RESIGNATION_LETTER_DOC_KEY && !isPathUnderScope(input.filePath, `${input.employeeId}/${canonicalTypeId}`)) {
+    const hrOnly = await hrOnlyOf(admin, [canonicalTypeId])
+    if (!hrOnly) return { ok: false, error: saveFailure.refused }
+    if ((typeKey === RESIGNATION_LETTER_DOC_KEY || hrOnly.has(canonicalTypeId)) && !isPathUnderScope(input.filePath, `${input.employeeId}/${canonicalTypeId}`)) {
       return { ok: false, error: LETTER_BAD_FOLDER }
     }
   }
@@ -434,7 +455,7 @@ export async function upsertDocumentRecord(input: {
     // never ones inferred from a read that someone else has since outdated.
     let saved: ManualWriteResult['row'] = null
     for (let attempt = 0; attempt < 2 && !saved; attempt++) {
-      const prevColumns = (hasOriginalIssue ? 'expiry_date, issue_date, employee_id, document_type_id, pending_renewal_id' : 'expiry_date, employee_id, document_type_id, pending_renewal_id')
+      const prevColumns = (hasOriginalIssue ? 'expiry_date, issue_date, employee_id, document_type_id, pending_renewal_id, file_path' : 'expiry_date, employee_id, document_type_id, pending_renewal_id, file_path')
         + (expectedGen ? ', generation' : '')
       const { data: prev, error: readError, status: readStatus } = await (admin as any)
         .from('employee_document_records').select(prevColumns)
@@ -458,6 +479,12 @@ export async function upsertDocumentRecord(input: {
         // A letter's scan lives in the letter-only folder (admin-tier reads it): a record never changes type to or from the letter.
         if (keys.get(prev.document_type_id) === RESIGNATION_LETTER_DOC_KEY) return { ok: false, error: LETTER_NO_TYPE_CHANGE }
         if (keys.get(input.documentTypeId) === RESIGNATION_LETTER_DOC_KEY) return { ok: false, error: LETTER_NO_TYPE_CHANGE_IN }
+        // A kept scan stays in the old type's folder, which is what storage reads: it never crosses the HR-only boundary.
+        if (prev.file_path && (input.filePath === undefined || input.filePath === prev.file_path)) {
+          const hrOnly = await hrOnlyOf(admin, [prev.document_type_id, input.documentTypeId])
+          if (!hrOnly) return { ok: false, error: saveFailure.refused }
+          if (hrOnly.has(prev.document_type_id) !== hrOnly.has(input.documentTypeId.toLowerCase())) return { ok: false, error: HR_ONLY_TYPE_CHANGE }
+        }
       }
 
       // The expiry actually written, decided per attempt from the FRESH read. With `originalExpiry`: an unedited expiry
@@ -682,6 +709,11 @@ export async function attachDocumentFile(input: {
   const { data: letterType, error: letterTypeError } = await (admin as any).from('document_types').select('id').eq('key', RESIGNATION_LETTER_DOC_KEY).maybeSingle()
   if (letterTypeError) return { ok: false, error: 'Could not attach the file — try again.' }
   const isLetter = !!letterType?.id && letterType.id === rec.document_type_id
+  if (!isLetter) {
+    const hrOnly = await hrOnlyOf(admin, [rec.document_type_id])
+    if (!hrOnly) return { ok: false, error: 'Could not attach the file — try again.' }
+    if (hrOnly.has(rec.document_type_id) && !isPathUnderScope(input.filePath, `${input.employeeId}/${rec.document_type_id}`)) return { ok: false, error: LETTER_BAD_FOLDER }
+  }
   if (isLetter) {
     if (!isPathUnderScope(input.filePath, `${input.employeeId}/${rec.document_type_id}`)) return { ok: false, error: LETTER_BAD_FOLDER }
     const [seen] = await withLetterLiveness(admin, [{ id: rec.id, employee_id: rec.employee_id, document_type_id: rec.document_type_id } as DocumentRecord])

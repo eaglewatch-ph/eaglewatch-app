@@ -8,9 +8,12 @@ const REC_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const REC_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const REC_X = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 
-const state = vi.hoisted(() => ({ canView: true, rows: [] as unknown[], files: {} as Record<string, Uint8Array>, downloads: [] as string[], audit: vi.fn() }))
+const state = vi.hoisted(() => ({ signedOut: false, canView: true, rows: [] as unknown[], files: {} as Record<string, Uint8Array>, downloads: [] as string[], audit: vi.fn() }))
 
-vi.mock('@/lib/auth', () => ({ requireAdmin: async () => {}, getAuthUser: async () => ({ id: 'user-1' }) }))
+vi.mock('@/lib/auth', () => ({
+  requireAdmin: async () => { if (state.signedOut) throw new Error('NEXT_REDIRECT') },
+  getAuthUser: async () => (state.signedOut ? null : { id: 'user-1' }),
+}))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canViewSection: () => state.canView }))
 vi.mock('@/lib/rate-limit/wrap', () => ({ gate: async () => ({ allowed: true }) }))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: (i: unknown) => { state.audit(i); return Promise.resolve() } }))
@@ -36,11 +39,21 @@ async function onePagePdf() {
 const row = (id: string, employee_id: string, label: string, sort: number) => ({
   id, employee_id, file_path: `${employee_id}/${id}.pdf`, mime_type: 'application/pdf', document_types: { key: label, label, sort_order: sort },
 })
+/** Signature + IHDR only: enough for the size check, not a decodable image. */
+function pngHeader(w: number, h: number) {
+  const b = new Uint8Array(33)
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+  const view = new DataView(b.buffer)
+  view.setUint32(16, w)
+  view.setUint32(20, h)
+  return b
+}
 const call = (ids: string[]) => GET(new NextRequest(`http://localhost/x?ids=${ids.join(',')}`), { params: Promise.resolve({ id: EMP }) })
 
 describe('201 Files combined PDF route', () => {
   beforeEach(async () => {
     state.canView = true
+    state.signedOut = false
     state.downloads = []
     state.audit.mockReset()
     const pdf = await onePagePdf()
@@ -92,11 +105,7 @@ describe('201 Files combined PDF route', () => {
 
   // Failure caught: a small PNG file with enormous dimensions is decoded pixel by pixel and exhausts memory.
   it('skips a PNG over the pixel limit before it is decoded', async () => {
-    const header = new Uint8Array(33)
-    const view = new DataView(header.buffer)
-    view.setUint32(16, 10000)
-    view.setUint32(20, 5000)
-    state.files[`${EMP}/${REC_A}.pdf`] = header
+    state.files[`${EMP}/${REC_A}.pdf`] = pngHeader(10000, 5000)
     state.rows = [{ ...row(REC_A, EMP, 'Bio-Data', 10), mime_type: 'image/png' }]
     const decode = vi.spyOn(PDFDocument.prototype, 'embedPng')
     const res = await call([REC_A])
@@ -104,5 +113,26 @@ describe('201 Files combined PDF route', () => {
     expect(decode).not.toHaveBeenCalled()
     expect(state.audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ included: 0, skipped: 1 }) }))
     decode.mockRestore()
+  })
+
+  // Failure caught: several PNGs, each under the limit, are all decoded and together exhaust memory.
+  it('counts the PNG pixel limit across the whole pack, and never decodes a file that is not a PNG', async () => {
+    state.files[`${EMP}/${REC_A}.pdf`] = pngHeader(5000, 5000)
+    state.files[`${EMP}/${REC_B}.pdf`] = pngHeader(5000, 5000)
+    state.rows = [{ ...row(REC_A, EMP, 'Bio-Data', 10), mime_type: 'image/png' }, { ...row(REC_B, EMP, 'TIN', 20), mime_type: 'image/png' }]
+    const decode = vi.spyOn(PDFDocument.prototype, 'embedPng').mockRejectedValue(new Error('stub'))
+    await call([REC_A, REC_B])
+    expect(decode).toHaveBeenCalledTimes(1)
+    decode.mockClear()
+    state.files[`${EMP}/${REC_A}.pdf`] = new Uint8Array(33)
+    await call([REC_A])
+    expect(decode).not.toHaveBeenCalled()
+    decode.mockRestore()
+  })
+
+  // Failure caught: an expired session is redirected to the login page, which the tab then saves as the PDF.
+  it('answers 401, not a redirect, when signed out', async () => {
+    state.signedOut = true
+    expect((await call([REC_A])).status).toBe(401)
   })
 })

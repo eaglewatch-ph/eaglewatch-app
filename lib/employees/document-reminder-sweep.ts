@@ -209,9 +209,11 @@ export async function runDocumentReminderSweep(): Promise<SweepResult> {
       // A separate read, so the sweep works before 20270306102000 is applied (42703: no column yet, so no HR-only type). Any other
       // failure aborts the run with nothing stamped rather than mail an HR-only line to supervisors.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data: hrOnly, error: hrOnlyError } = await (admin as any).from('document_types').select('id').eq('hr_only', true)
-      if (hrOnlyError && hrOnlyError.code !== '42703') throw hrOnlyError
-      return toSweepRecords(data, INACTIVE, new Set(((hrOnly ?? []) as Array<{ id: string }>).map((t) => t.id)))
+      // Paged: a type left off a capped page would reach the supervisors.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const hrOnly = await fetchAllRows<{ id: string }>(() => (admin as any).from('document_types').select('id').eq('hr_only', true))
+        .catch((error) => { if (error?.code !== '42703') throw error; return [] as Array<{ id: string }> })
+      return toSweepRecords(data, INACTIVE, new Set(hrOnly.map((t) => t.id)))
     },
     detachmentNames: async (ids) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

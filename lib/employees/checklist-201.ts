@@ -21,6 +21,8 @@ export type ChecklistRow = {
   record: DocumentRecord | null
   /** A scan is attached to the record: only then can it be viewed or ticked for the combined PDF. */
   hasFile: boolean
+  /** The attached scan was made for an earlier version of the details (the copy status' "old"). */
+  oldScan: boolean
   status: ChecklistStatus
   /** The date the status is read from: the record's expiry (for the Security License the employee's licence date when the record has none). */
   expiryDate: string | null
@@ -53,6 +55,22 @@ export type ChecklistFacts = {
   isSupervisor: boolean
   /** employees.license_expiry_date: the Security License row reads it when its record has no date. */
   licenseExpiry?: string | null
+  /** employees.license_generation; undefined = unknown (a Security License scan is then never called old). */
+  licenseGeneration?: string | null
+}
+
+/**
+ * The copy status' soft_state 'old' (doc201_copy_rows): a scan stamped for another version than the current one. An unstamped scan is
+ * "unverified", not old. The Security License is stamped with the licence token, every other type with the record's generation.
+ */
+export function isOldScan(
+  r: Pick<DocumentRecord, 'file_path' | 'generation' | 'file_generation' | 'file_license_generation'>,
+  isLicense: boolean,
+  licenseGeneration: string | null | undefined,
+): boolean {
+  if (!r.file_path) return false
+  if (isLicense) return !!r.file_license_generation && licenseGeneration !== undefined && r.file_license_generation !== licenseGeneration
+  return !!r.file_generation && !!r.generation && r.file_generation !== r.generation
 }
 
 const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`
@@ -100,8 +118,12 @@ export function buildChecklist201(
       ? (record?.expiry_date ?? (t.key === SECURITY_LICENSE_DOC_KEY ? (facts.licenseExpiry ?? null) : null))
       : null
     const hasRecord = record !== null || (t.requires_expiry && t.key === SECURITY_LICENSE_DOC_KEY && expiryDate !== null)
-    const s = hasRecord ? checklistStatus(expiryDate, today) : { status: 'not_on_file' as const, daysLeft: null, text: 'Not on file' }
-    const row: ChecklistRow = { type: t, record, hasFile: !!record?.file_path, status: s.status, expiryDate, daysLeft: s.daysLeft, statusText: s.text }
+    // A renewal submitted for a paper with no record yet leaves a placeholder (no date): a claim HR has not reviewed, not a held document.
+    const stub = t.requires_expiry && !!record?.pending_renewal_id && expiryDate === null
+    const s = stub ? { status: 'not_on_file' as const, daysLeft: null, text: 'Renewal awaiting review' }
+      : hasRecord ? checklistStatus(expiryDate, today) : { status: 'not_on_file' as const, daysLeft: null, text: 'Not on file' }
+    const oldScan = record !== null && isOldScan(record, t.key === SECURITY_LICENSE_DOC_KEY, facts.licenseGeneration)
+    const row: ChecklistRow = { type: t, record, hasFile: !!record?.file_path, oldScan, status: s.status, expiryDate, daysLeft: s.daysLeft, statusText: s.text }
     ;(t.requires_expiry ? expiring : nonExpiring).push(row)
   }
 

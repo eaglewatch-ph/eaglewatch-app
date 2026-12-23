@@ -35,8 +35,9 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   // History events also carry the Security License type (import / hand edits), which the record map does not know.
   const eventTypeMapPromise = getDoc201EventTypeMap(supabase)
   eventTypeMapPromise.catch(() => {})
-  const [types, records, audit, gate, empRead, licenseHistory, isSupervisor] = await Promise.all([
-    listDocumentTypes(),
+  const [allTypes, records, audit, gate, empRead, licenseHistory, isSupervisor] = await Promise.all([
+    // Inactive types too: "Other records" names them.
+    listDocumentTypes({ includeInactive: true }),
     // listEmployeeDocuments throws on a read error (Expiring Files relies on that): catch it here so a bad read shows an alert in this tab, not the admin error page.
     listEmployeeDocuments(employeeId).catch((error) => {
       console.error('[documents] listEmployeeDocuments', { error })
@@ -48,6 +49,8 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
     getLicenseHistory(employeeId),
     getIsSupervisor(supabase, employeeId),
   ])
+
+  const types = allTypes.filter((t) => t.is_active !== false)
 
   // A failed employee read is not "not a guard": the 201 panels are replaced by an alert instead of silently vanishing.
   const empReadFailed = empRead === EMPLOYEE_LITE_READ_ERROR
@@ -113,7 +116,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   if (isGuard && emp) {
     try {
       const admin = createAdminClient()
-      const rows = await loadCopyStatus(supabase, { today, employeeIds: [emp.id], limit: 100 })
+      const rows = await loadCopyStatus(supabase, { today, employeeIds: [emp.id], limit: 100, wholeFile: true })
       const labels = new Map(rows.map((r) => [r.doc_key, r.doc_label ?? r.doc_key]))
       const typeById = new Map(types.map((t) => [t.id, t]))
       const [ledger, scans, deliveryMap, mismatchMap] = await Promise.all([
@@ -138,7 +141,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   const licenseType = types.find((t) => t.key === 'security_license')
 
   // The 201 Files checklist: every applicable type, plus the earlier versions of each scan (already loaded for a guard's copy card; read here otherwise).
-  const checklist = records === null ? null : buildChecklist201(types, records, { isSupervisor, licenseExpiry: emp?.licenseExpiryDate ?? null }, today)
+  const checklist = records === null ? null : buildChecklist201(allTypes, records, { isSupervisor, licenseExpiry: emp?.licenseExpiryDate ?? null, licenseGeneration: emp ? (emp.licenseGeneration ?? null) : undefined }, today)
   let versionScans: ScanHistoryEntry[] | null = copy?.scans ?? null
   if (!copy && records !== null) {
     try {

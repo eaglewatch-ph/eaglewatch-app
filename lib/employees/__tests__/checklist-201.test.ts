@@ -74,4 +74,21 @@ describe('buildChecklist201', () => {
     const c = buildChecklist201(types, [], { isSupervisor: false, licenseExpiry: '2027-03-01' }, TODAY)
     expect(c.expiring[0]).toMatchObject({ status: 'expired', record: null })
   })
+
+  // Failure caught: a renewal HR has not reviewed (a placeholder record with no date) reads "On file" and is counted.
+  it('does not count a renewal awaiting review as on file', () => {
+    const c = buildChecklist201([type('nbi')], [rec('nbi', { pending_renewal_id: 'sub-1' })], guard, TODAY)
+    expect(c.expiring[0]).toMatchObject({ status: 'not_on_file', statusText: 'Renewal awaiting review' })
+    expect(c.counts.onFile).toBe(0)
+  })
+
+  // Failure caught: the dates are changed without a new file and the old scan is presented as the current document.
+  it('marks a scan made for an earlier version as old, an unstamped or current one not', () => {
+    const types = [type('a'), type('b'), type('c'), type('security_license')]
+    const c = buildChecklist201(types, [
+      rec('a', { generation: 'g2', file_generation: 'g1' }), rec('b', { generation: 'g2', file_generation: 'g2' }), rec('c', { generation: 'g2' }),
+      rec('security_license', { file_license_generation: 'l1' }),
+    ], { isSupervisor: false, licenseGeneration: 'l2' }, TODAY)
+    expect(c.expiring.map((r) => r.oldScan)).toEqual([true, false, false, true])
+  })
 })

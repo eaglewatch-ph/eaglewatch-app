@@ -9,6 +9,7 @@ const FILING = '33333333-3333-4333-8333-333333333333'
 const LESC_TYPE = 'type-lesc'
 
 const h = vi.hoisted(() => ({
+  hrOnlyIds: [] as string[],
   removeSpy: vi.fn(),
   updates: [] as Array<{ table: string; patch: Record<string, unknown>; eqs: Array<[string, unknown]> }>,
   rpcs: [] as Array<{ fn: string; p: any }>,
@@ -63,7 +64,7 @@ function makeClient() {
       }
       q.maybeSingle = async () => ({ data: readRow(), error: null })
       q.then = (resolve: (v: unknown) => unknown) => resolve(table === 'document_types' && rec.ins
-        ? { data: TYPE_ROWS.filter((t) => rec.ins!.map((x) => x.toLowerCase()).includes(t.id)), error: null }
+        ? { data: TYPE_ROWS.filter((t) => rec.ins!.map((x) => x.toLowerCase()).includes(t.id)).map((t) => ({ ...t, hr_only: h.hrOnlyIds.includes(t.id) })), error: null }
         : mode === 'update' ? (h.updateError ? { data: null, error: h.updateError, status: 400 } : { data: h.matchedRows, error: null, status: 200 }) : { data: [readRow()], error: null })
       return q
     },
@@ -90,7 +91,7 @@ const lesc = (o: Partial<Parameters<typeof uploadLicenseScan>[0]> = {}) => uploa
 })
 
 beforeEach(() => {
-  h.removeSpy.mockReset(); h.updates = []; h.rpcs = []
+  h.removeSpy.mockReset(); h.updates = []; h.rpcs = []; h.hrOnlyIds = []
   h.matchedRows = [{ id: 'rec-1' }]; h.prevGeneration = GEN; h.prevTypeId = 't1'; h.licenseGen = GEN; h.licenseExpiry = '2027-03-01'
   h.lescRecord = { id: 'rec-lesc' }
   h.updateError = null; h.filingEpoch = 0; h.empStatus = 'on_duty'; h.epoch = 0; h.livenessReadFails = false
@@ -466,5 +467,26 @@ describe('upsertDocumentRecord — seen_license_generation (manual hand-save pro
     h.lescRecord = null as unknown as { id: string }; h.licenseGen = null; h.licenseExpiry = null
     await uploadLicenseScan({ employeeId: 'emp-1', ...file, expectedLicenseGeneration: null, expectedLicenseExpiry: null, expiryDate: '2028-01-01' })
     expect(sent().seen_license_generation).toBeNull()
+  })
+})
+
+describe('HR-only document types: the scan stays in the type\'s own folder', () => {
+  const retype = (documentTypeId: string) => upsertDocumentRecord({ id: 'rec-1', employeeId: 'emp-1', documentTypeId, documentNumber: null, issueDate: null, expiryDate: null, remarks: null })
+
+  // Failure caught: an open type's scan is retyped to an HR-only one and stays in the folder a supervisor can still read.
+  it('refuses a type change across the HR-only boundary that keeps the scan, and allows one between open types', async () => {
+    h.hrOnlyIds = ['t2']
+    expect(await retype('t2')).toMatchObject({ ok: false, error: expect.stringContaining('HR-only') })
+    expect(h.rpcs).toEqual([])
+    h.hrOnlyIds = []
+    expect((await retype('t2')).ok).toBe(true)
+  })
+
+  // Failure caught: a file for an HR-only record attached from outside the type's folder is readable by supervisors.
+  it('takes an HR-only record\'s scan only from its own folder', async () => {
+    h.hrOnlyIds = ['t1']
+    expect(await attach(GEN)).toMatchObject({ ok: false, error: 'Invalid file location.' })
+    expect(h.updates).toEqual([])
+    expect((await attachDocumentFile({ id: 'rec-1', employeeId: 'emp-1', ...file, filePath: 'emp-1/t1/new.pdf', expectedGeneration: GEN })).ok).toBe(true)
   })
 })

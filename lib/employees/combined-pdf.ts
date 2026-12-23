@@ -5,16 +5,19 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 
 export const COMBINED_PDF_MAX_FILES = 40
-// pdf-lib decodes every pixel of a PNG (JPEG data is embedded as is), so a huge one is refused from its header.
+// pdf-lib decodes every pixel of a PNG (JPEG data is embedded as is), so the pixels of one pack are capped, read from each header.
 const MAX_PNG_PIXELS = 40_000_000
-/** Width x height from the IHDR chunk (bytes 16 to 23); 0 when too short to be a PNG. */
+// signature, then the first chunk: length 13, type IHDR
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]
+/** Width x height from the IHDR chunk (bytes 16 to 23); null when the file does not start like a PNG. */
 const pngPixels = (b: Uint8Array) => {
-  if (b.length < 24) return 0
+  if (b.length < 24 || PNG_HEAD.some((x, i) => b[i] !== x)) return null
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength)
   return v.getUint32(16) * v.getUint32(20)
 }
 
-export type CombinedPdfItem = { label: string; mimeType: string | null; bytes: Uint8Array }
+/** `note`: a plain warning printed beside the label on the cover. */
+export type CombinedPdfItem = { label: string; mimeType: string | null; bytes: Uint8Array; note?: string }
 export type CombinedPdfSkipped = { label: string; reason: string }
 
 // Standard fonts draw WinAnsi only: anything else would throw mid-document.
@@ -34,17 +37,25 @@ export async function buildCombinedPdf(input: {
 }): Promise<{ bytes: Uint8Array; included: string[]; skipped: CombinedPdfSkipped[] }> {
   const body = await PDFDocument.create()
   const included: string[] = []
+  const notes = new Map<number, string>()
   const skipped: CombinedPdfSkipped[] = [...(input.unreadable ?? [])]
 
+  let pngTotal = 0
   for (const it of input.items) {
     try {
       if (it.mimeType === 'application/pdf') {
         const src = await PDFDocument.load(it.bytes)
         for (const p of await body.copyPages(src, src.getPageIndices())) body.addPage(p)
-      } else if (it.mimeType === 'image/png' && pngPixels(it.bytes) > MAX_PNG_PIXELS) {
-        skipped.push({ label: it.label, reason: 'Image too large to merge' })
-        continue
       } else if (it.mimeType === 'image/jpeg' || it.mimeType === 'image/png') {
+        if (it.mimeType === 'image/png') {
+          const pixels = pngPixels(it.bytes)
+          if (pixels === null) throw new Error('not a PNG')
+          if (pngTotal + pixels > MAX_PNG_PIXELS) {
+            skipped.push({ label: it.label, reason: 'Image too large to merge' })
+            continue
+          }
+          pngTotal += pixels
+        }
         const img = it.mimeType === 'image/png' ? await body.embedPng(it.bytes) : await body.embedJpg(it.bytes)
         const scale = Math.min((PAGE_W - 2 * MARGIN) / img.width, (PAGE_H - 2 * MARGIN) / img.height, 1)
         const w = img.width * scale
@@ -56,6 +67,7 @@ export async function buildCombinedPdf(input: {
         continue
       }
       included.push(it.label)
+      if (it.note) notes.set(included.length - 1, it.note)
     } catch {
       skipped.push({ label: it.label, reason: 'File could not be read' })
     }
@@ -77,17 +89,18 @@ export async function buildCombinedPdf(input: {
   line(`Generated: ${input.generatedAtText}`)
   line('')
   line(`Included (${included.length})`, { bold: true })
-  for (const l of included) line(`- ${l}`)
+  // a long document name must not push the reason or warning off the line
+  const entry = (label: string, detail: string) => {
+    const text = `- ${label}: ${detail}`
+    if (text.length <= 95) line(text)
+    else { line(`- ${label}:`); line(`  ${detail}`) }
+  }
+  included.forEach((l, i) => { const note = notes.get(i); if (note) entry(l, note); else line(`- ${l}`) })
   if (included.length === 0) line('Nothing could be included.')
   if (skipped.length > 0) {
     line('')
     line(`Skipped (${skipped.length})`, { bold: true })
-    for (const s of skipped) {
-      const text = `- ${s.label}: ${s.reason}`
-      // a long document name must not push the reason off the line
-      if (text.length <= 95) line(text)
-      else { line(`- ${s.label}:`); line(`  ${s.reason}`) }
-    }
+    for (const s of skipped) entry(s.label, s.reason)
   }
   if (body.getPageCount() > 0) for (const p of await out.copyPages(body, body.getPageIndices())) out.addPage(p)
   return { bytes: await out.save(), included, skipped }

@@ -11,21 +11,30 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { Download } from 'lucide-react'
 import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import type { AwolGuardRow } from '@/lib/experience/awol90'
+import { EARLY_EXIT_DAYS } from '@/lib/experience/early-attrition'
 
 const PER_PAGE = 25
 const EXPORT_HREF = '/dashboard/admin/human-resources/experience/awol-90d/export?type=guards'
 const profileHref = (id: string) => `/dashboard/admin/human-resources/employees/${id}`
 
 const columns: RTColumn<AwolGuardRow>[] = [
-  { id: 'name', label: 'Name', card: 'primary', render: r => <Link href={profileHref(r.id)} className={cn('text-blue-600 hover:underline inline-flex items-center', TAP_MD)}>{r.name}</Link> },
-  { id: 'code', label: 'Code', render: r => r.code ?? '—' },
-  { id: 'hireDate', label: 'Hired', render: r => r.hireDate },
-  { id: 'exitDate', label: 'AWOL', render: r => r.exitDate },
-  { id: 'daysToAwol', label: 'Days on post', align: 'right', render: r => <span className="font-semibold text-red-600">{r.daysToAwol}</span> },
-  { id: 'detachment', label: 'Detachment', render: r => r.detachment },
+  { id: 'name', label: 'Name', card: 'name', thClassName: 'min-w-44', render: r => <Link href={profileHref(r.id)} className={cn(TAP_MD, 'inline-flex min-w-0 items-center break-words font-medium text-link hover:underline md:inline')}>{r.name}</Link> },
+  { id: 'code', label: 'Code', card: 'code', render: r => r.code ?? '—', cardRender: r => r.code },
+  { id: 'hireDate', label: 'Hired', render: r => <PhtDate ymd={r.hireDate} className="tabular-nums" /> },
+  {
+    id: 'exitDate', label: 'AWOL', card: 'fact',
+    render: r => <PhtDate ymd={r.exitDate} className="tabular-nums" />,
+    cardRender: r => <>AWOL on <PhtDate ymd={r.exitDate} /> · {r.daysToAwol} day{r.daysToAwol === 1 ? '' : 's'} on post</>,
+  },
+  // cardLabel '': the card's fact line already says it.
+  { id: 'daysToAwol', label: 'Days on post', cardLabel: '', align: 'right', render: r => <span className="font-semibold tabular-nums">{r.daysToAwol}</span> },
+  { id: 'detachment', label: 'Detachment', render: r => <span className="break-words">{r.detachment}</span> },
   { id: 'client', label: 'Client', render: r => r.client ?? '—' },
 ]
 
@@ -36,26 +45,29 @@ export function Awol90Table({ rows }: { rows: AwolGuardRow[] }) {
   const slice = rows.slice((page - 1) * PER_PAGE, page * PER_PAGE)
 
   return (
-    <div className="rounded-lg border bg-white p-4">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-gray-800">Early AWOLs — every guard ({rows.length})</h2>
-        <a href={EXPORT_HREF} download
-          className={cn('inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50', TAP_MD)}>
-          <Download className="size-3.5" aria-hidden />Export CSV
-        </a>
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">Early AWOLs — every guard ({rows.length})</h2>
+        <Button asChild variant="outline" className={TAP_MD}>
+          {/* tap-ok: <Button asChild> merges TAP_MD onto this <a> via Radix Slot */}
+          <a href={EXPORT_HREF} download><Download aria-hidden="true" />Export CSV</a>
+        </Button>
       </div>
-      <ResponsiveTable columns={columns} rows={slice} rowKey={r => r.id}
-        emptyState={<p className="py-6 text-center text-sm text-gray-400">No permanent AWOLs inside the first 90 days in the last 12 months.</p>} />
-      <div className="flex items-center justify-between px-1 pt-2 text-sm text-gray-600">
+      <ResponsiveTable
+        columns={columns}
+        rows={slice}
+        rowKey={r => r.id}
+        cardVariant="list"
+        emptyState={<EmptyState kind="nothing-yet" message={`No permanent AWOLs inside the first ${EARLY_EXIT_DAYS} days in the last 12 months.`} />}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm text-muted-foreground">
         <span>{rows.length} total</span>
         <span className="flex items-center gap-2">
-          <button disabled={page <= 1} onClick={() => setPage(page - 1)}
-            className={cn('rounded border px-2 py-1 disabled:opacity-40', TAP_MD)}>Prev</button>
+          <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)} className={TAP_MD}>Prev</Button>
           <span>Page {page} / {pages}</span>
-          <button disabled={page >= pages} onClick={() => setPage(page + 1)}
-            className={cn('rounded border px-2 py-1 disabled:opacity-40', TAP_MD)}>Next</button>
+          <Button type="button" size="sm" variant="outline" disabled={page >= pages} onClick={() => setPage(page + 1)} className={TAP_MD}>Next</Button>
         </span>
       </div>
-    </div>
+    </section>
   )
 }

@@ -12,7 +12,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(186);
+select plan(188);
 
 -- ---- fixtures (privileged connection) -------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -700,7 +700,7 @@ select is((select has_provenance from public.licence_posting_report(null) where 
 select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(403)), false, 'report (#303 R1-B2): a drifted loan the nightly return closed (returned_at stamped, guard still borrowed) still has no provenance');
 
 -- #341: a drifted loan (return store != ledger prior store D2, like 401/403) whose return store has since CLOSED. gm_return_borrowed can only finish that return as a closed-store unassign (store NULL) and the nightly return
--- takes it as not_moved, so neither needs proof: the report must not list the guard as missing provenance. Catches a false Anomalies entry for a loan whose home store closed. 405 = the same drift with the return store still open
+-- takes it as not_moved, so neither needs proof: the report must not list the guard as missing provenance. The report reads the closed store inline (one snapshot); the parity assertions below catch it and gm_closed_store_conflict drifting apart. Catches a false Anomalies entry for a loan whose home store closed. 405 = the same drift with the return store still open
 -- (the return writes that store, the reversal proof compares it to D2): still no provenance.
 -- (D4 closed and D5 open are created with the fixtures above: a terminated store can only be inserted before a session claim is set)
 select pg_temp.mk(404, 'guard', 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000002', pg_temp.d(100));   -- drifted loan, return store D4 closed
@@ -718,6 +718,8 @@ update public.guard_movement_reports set prior_detachment_id = 'd5d5d5d5-0000-40
 update public.employees set license_expiry_date = pg_temp.d(-5) where id in (pg_temp.g(404), pg_temp.g(405));
 select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(404)), true, 'report (#341): a drifted loan whose return store has closed returns to no store, needs no proof, so the guard is not missing provenance');
 select is((select has_provenance from public.licence_posting_report(null) where employee_id = pg_temp.g(405)), false, 'report (#341): the same drift with the return store still open stays missing provenance');
+select is((select public.gm_closed_store_conflict('borrowed', 'd5d5d5d5-0000-4000-8000-000000000003', 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000004', false) is not null), true, 'report (#341) parity: the shared closed-store rule says the closed return store D4 conflicts, as the report treats it');
+select is((select public.gm_closed_store_conflict('borrowed', 'd5d5d5d5-0000-4000-8000-000000000003', 'on_duty', 'd5d5d5d5-0000-4000-8000-000000000005', false) is not null), false, 'report (#341) parity: the shared closed-store rule says the open return store D5 does not conflict, as the report treats it');
 
 select * from finish();
 rollback;

@@ -13,7 +13,7 @@
 --          covering supervisor -> the covered detachment; an sa-role account with a plain link -> that detachment
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(131);
+select plan(132);
 -- deletes the matching scans as the caller (the delete section at the end runs as a supervisor)
 create function pg_temp.del_scans(p_like text) returns bigint language plpgsql as $f$
 declare n bigint;
@@ -359,6 +359,10 @@ select is((select string_agg(key || '=' || hr_only, ',' order by key) from publi
   'H1. a catalog type is HR-only, the existing types are not');
 select is((select string_agg(key || '=' || chase_hard_copy, ',' order by key) from public.document_types where key in ('diploma', 'nbi_clearance')),
   'diploma=false,nbi_clearance=true', 'H1b. originals of a catalog type are not chased, of an existing type still are');
+-- Catches: part of the catalog left open or chased, whichever of the two migrations ran first.
+select is((select count(*) filter (where hr_only and not chase_hard_copy) || ' of ' || count(*) from public.document_types
+            where created_at = (select created_at from public.document_types where key = 'diploma')),
+  '47 of 47', 'H1c. every catalog type is HR-only and not chased');
 insert into public.document_types (key, label) values ('pgtap_drs_new', 'pgTAP DRS new');
 select is((select hr_only from public.document_types where key = 'pgtap_drs_new'), true, 'H2. a type created without saying so is HR-only');
 create temp table drs_h as select key, id from public.document_types where key in ('diploma', 'nbi_clearance');

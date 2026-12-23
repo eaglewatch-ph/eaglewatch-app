@@ -4,7 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import PermanentOutFilterBar from '../PermanentOutFilterBar'
 
-const nav = vi.hoisted(() => ({ writeParams: vi.fn(), query: '' }))
+// Like the real writer: each write builds on the latest one still in flight, else on the URL.
+const nav = vi.hoisted(() => {
+  const state = { query: '', latest: '', writes: [] as string[], writeParams: vi.fn() }
+  state.writeParams.mockImplementation((mutate: (sp: URLSearchParams) => void) => {
+    const sp = new URLSearchParams(state.latest)
+    mutate(sp)
+    state.latest = sp.toString()
+    state.writes.push(state.latest)
+  })
+  return state
+})
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(nav.query) }))
 vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: nav.writeParams }) }))
 
@@ -14,18 +24,14 @@ const control = (label: string) => screen.getByLabelText(label) as HTMLInputElem
 const type = (value: string) => fireEvent.change(control('Search'), { target: { value } })
 const wait = () => act(() => { vi.advanceTimersByTime(1000) })
 /** The query the nth write asked for. */
-const written = (n: number) => {
-  const sp = new URLSearchParams(nav.query)
-  ;(nav.writeParams.mock.calls[n][0] as (sp: URLSearchParams) => void)(sp)
-  return sp
-}
+const written = (n: number) => new URLSearchParams(nav.writes[n])
 const mount = (query: string) => {
-  nav.query = query
+  nav.query = nav.latest = query
   const view = render(<PermanentOutFilterBar />)
-  return (next: string) => { nav.query = next; view.rerender(<PermanentOutFilterBar />) }
+  return (next: string) => { nav.query = nav.latest = next; view.rerender(<PermanentOutFilterBar />) }
 }
 
-beforeEach(() => { vi.useFakeTimers(); nav.writeParams.mockClear() })
+beforeEach(() => { vi.useFakeTimers(); nav.writeParams.mockClear(); nav.writes.length = 0 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
 describe('PermanentOutFilterBar and the URL', () => {
@@ -71,5 +77,42 @@ describe('PermanentOutFilterBar and the URL', () => {
     wait()
     expect(written(2).get('q')).toBe('anab')
     expect(written(2).get('status')).toBe(STATUS)
+  })
+
+  // Back from page 2 changes only the page number: a search still waiting would push the user off the page just restored.
+  it('drops the pending search when Back only removes the page number', () => {
+    const go = mount(`${BASE}&q=old`)
+    go(`${BASE}&q=old&page=2`)
+    type('typed')
+    go(`${BASE}&q=old`)
+    wait()
+    expect(control('Search').value).toBe('old')
+    expect(nav.writeParams).not.toHaveBeenCalled()
+  })
+
+  // A URL the bar wrote once is not its echo for ever: Back to it later is the user moving.
+  it('treats Back to a URL it wrote earlier as an outside change', () => {
+    const go = mount(BASE)
+    fireEvent.change(control('Status'), { target: { value: STATUS } })
+    const picked = written(0).toString()
+    go(picked)
+    go(`${picked}&page=2`)
+    type('typed')
+    go(picked)
+    wait()
+    expect(control('Search').value).toBe('')
+    expect(nav.writeParams).toHaveBeenCalledTimes(1)
+  })
+
+  // The first of two quick picks can land after the second was made: it must not undo the second one.
+  it('keeps a newer pick when an older write lands first', () => {
+    const go = mount(BASE)
+    fireEvent.change(control('Status'), { target: { value: STATUS } })
+    fireEvent.change(control('Sort'), { target: { value: 'name' } })
+    go(written(0).toString())
+    expect(control('Sort').value).toBe('name')
+    go(written(1).toString())
+    expect(control('Status').value).toBe(STATUS)
+    expect(control('Sort').value).toBe('name')
   })
 })

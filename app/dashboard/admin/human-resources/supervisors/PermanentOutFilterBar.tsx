@@ -1,6 +1,6 @@
 'use client'
 import { useSearchParams } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -24,30 +24,38 @@ export default function PermanentOutFilterBar() {
   const urlSort = sp.get('sort') === 'name' ? 'name' : ''
   const [status, setStatus] = useState<string>(urlStatus)
   const [sort, setSort] = useState(urlSort)
+  const url = sp.toString()
+  const written = useRef<string[]>([]) // queries this bar wrote that have not landed yet, oldest first
 
   function push(next: Filters) {
     writeParams((params) => {
+      const before = params.toString()
       params.set('view', 'permanent_out')
       for (const [k, v] of Object.entries(next)) {
         if (v.trim()) params.set(k, v.trim()); else params.delete(k)
       }
       params.delete('page') // any filter change resets to page 1
+      if (params.toString() !== before) written.current.push(params.toString()) // an unchanged query never lands
     }, { push: true })
   }
 
   const search = useUrlDraft(urlQ, (q) => push({ q, status, sort }), { debounceMs: 400 })
 
-  // Follow Back and the tab link. Our own writes come back with these same selects and no page; anything else came from
-  // outside, so a search still waiting is stale (the hook alone only notices when q itself changed).
+  // Follow Back and the tab link. A URL this bar did not write came from outside, so a search still waiting is stale. Its
+  // own write landing changes nothing here (newer typing and picks stay), and drops it and every older one from the list.
   useEffect(() => {
-    if (urlStatus !== status || urlSort !== sort || sp.has('page')) {
-      search.markCommitted(urlQ)
-      search.setDraft(urlQ)
+    const own = written.current.indexOf(url)
+    if (own >= 0) {
+      written.current.splice(0, own + 1)
+      return
     }
+    written.current = []
+    search.markCommitted(urlQ)
+    search.setDraft(urlQ)
     setStatus(urlStatus)
     setSort(urlSort)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- URL changes only: a fresh pick must not be reverted before it lands
-  }, [sp.toString()])
+  }, [url])
 
   function change(update: Partial<Filters>) {
     const next = { q: search.draft, status, sort, ...update }

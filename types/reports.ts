@@ -415,6 +415,8 @@ export interface GuardUIR {
   latitude: number | null
   longitude: number | null
   created_at: string
+  /** The guard's Submit tap (null on older rows: fall back to created_at). */
+  filed_at?: string | null
   // New columns from migration 042:
   revision_count: number
   revised_at: string | null

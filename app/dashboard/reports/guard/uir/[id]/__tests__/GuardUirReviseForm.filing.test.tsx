@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 
 const resubmitGuardUIR = vi.hoisted(() => vi.fn())
@@ -248,6 +248,49 @@ describe('GuardUirReviseForm — filing step', () => {
     expect(textarea('when_text')).toBeDisabled()                               // and the lock did follow
     fetchFilingCheck.mockResolvedValue({ status: 'ready', items: [] })
     await act(async () => { resolveKinds(new Set(['uir'])) })
+    await waitFor(() => expect(resubmitGuardUIR).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('GuardUirReviseForm — the wrong-day question compares with the first filing, not now (#395)', () => {
+  // The report's incident is 2026-10-01 10:00 Manila. The revision happens days later.
+  const view = (filedAt: string) => render(<GuardUirReviseForm uir={{ ...(UIR as object), filed_at: filedAt, created_at: filedAt } as never} userId="u1" />)
+  const sent = () => (resubmitGuardUIR.mock.calls[0][2] as FormData).get('incident_date')
+  const question = () => screen.queryByRole('group', { name: 'Is the date right?' })
+  let now: ReturnType<typeof vi.spyOn> | undefined
+  afterEach(() => { now?.mockRestore(); now = undefined })
+
+  it('a report first filed 24 h after its typed time is questioned, and the change is what gets saved', async () => {
+    // failure caught: a wrong day surviving the revision because nothing (or only "now") was compared
+    now = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 9, 5, 2))
+    view('2026-10-02T02:05:00Z')
+    submit(); await flush()
+    expect(question()).not.toBeNull()
+    expect(screen.getByText(/about 24 hours before you filed this report/)).toBeInTheDocument()
+    expect(document.querySelector('form')!.className).toContain('hidden')
+    expect(resubmitGuardUIR).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /^Change to Oct 2, 2026/ }))
+    await waitFor(() => expect(resubmitGuardUIR).toHaveBeenCalledTimes(1))
+    expect(sent()).toBe('2026-10-02T10:00')
+    expect((document.querySelector('#incident_date_day') as HTMLInputElement).value).toBe('2026-10-02')
+  })
+
+  it('a report filed on time is not questioned when it is revised a day later', async () => {
+    // failure caught: comparing with "now", which would push a correct date forward a day on every next-day revision
+    now = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 9, 2, 2))
+    view('2026-10-01T02:30:00Z')
+    submit(); await flush()
+    expect(question()).toBeNull()
+    await waitFor(() => expect(resubmitGuardUIR).toHaveBeenCalledTimes(1))
+    expect(sent()).toBe('2026-10-01T10:00')
+  })
+
+  it('a cleared time field is not questioned', async () => {
+    // failure caught: asking about a 00:00 the guard never typed (and offering to save it on the next day)
+    view('2026-10-02T00:00:00+08:00')
+    fireEvent.change(document.querySelector('input[type="time"]')!, { target: { value: '' } })
+    submit(); await flush()
+    expect(question()).toBeNull()
     await waitFor(() => expect(resubmitGuardUIR).toHaveBeenCalledTimes(1))
   })
 })

@@ -10,11 +10,14 @@ import type { FilingContext } from '@/lib/ai-grammar/filing'
 import type { FilingHostSegment } from '@/lib/ai-grammar/filing-normalise'
 import { fileWithReview, type FilingReview } from './useFilingReview'
 
-export function useFilingFormAction({ filing, formAction, pending, buildInput }: {
+export function useFilingFormAction({ filing, formAction, pending, buildInput, beforeReview }: {
   filing: FilingReview
   formAction: (fd: FormData) => void
   pending: boolean
   buildInput: (fd: FormData) => { context: FilingContext; segments: FilingHostSegment[] }
+  /** A host's own question, asked on the captured `fd` before the wording review; it may rewrite `fd`. 'cancelled' stops the
+   *  submit, 'busy' means an earlier submit still owns it. A throw counts as 'proceed': it never blocks a save. */
+  beforeReview?: (fd: FormData) => Promise<Awaited<ReturnType<typeof fileWithReview>>>
 }): {
   onSubmit: (e: React.FormEvent<HTMLFormElement>) => Promise<void>
   busy: boolean
@@ -31,6 +34,12 @@ export function useFilingFormAction({ filing, formAction, pending, buildInput }:
     if (busy) return
     const fd = new FormData(e.currentTarget)
     setFilingBusy(true)
+    if (beforeReview) {
+      let before: Awaited<ReturnType<typeof fileWithReview>> = 'proceed'
+      try { before = await beforeReview(fd) } catch { /* never blocks a save */ }
+      if (before === 'busy') return
+      if (before === 'cancelled') { setFilingBusy(false); return }
+    }
     let status: Awaited<ReturnType<typeof fileWithReview>>
     try {
       const input = buildInput(fd)
@@ -47,7 +56,7 @@ export function useFilingFormAction({ filing, formAction, pending, buildInput }:
     } finally {
       setFilingBusy(false)                        // after the dispatch, so `pending` takes over without a gap; never left stuck
     }
-  }, [busy, filing, formAction, buildInput])
+  }, [busy, filing, formAction, buildInput, beforeReview])
 
   return { onSubmit, busy, filingBusy }
 }

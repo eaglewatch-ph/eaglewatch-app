@@ -217,7 +217,7 @@ export default function GuardUirNewForm({ detachments, defaultDetachmentId, user
       {/* Hidden while busy: Discard sits outside the locked fieldset and would wipe the draft mid-save. */}
       {restoredAt !== null && !busy && !filing.active && <RestoredDraftBanner savedAt={restoredAt} onDiscard={discard} />}
 
-      <form ref={formRef} onSubmit={handleSubmit} className={cn('space-y-6', (filing.active || dateQuestion.active) && 'hidden')}>
+      <form ref={formRef} onSubmit={handleSubmit} className={cn('space-y-6', dateQuestion.active && 'hidden', filing.active && 'hidden')}>
         {/* Every field is locked from Submit until the save finishes (kinds read, check, review, action): the payload is the
             snapshot taken at Submit, so anything typed afterwards would be dropped. The submit bar sits outside the fieldset, so
             native validation still runs at click time; a failed save unlocks it. */}

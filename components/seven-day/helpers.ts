@@ -70,7 +70,7 @@ export function guardLabel(g: { guard_last_name?: string | null; guard_first_nam
 
 /** What a finished write tells the queue, so it can paint the new status and version before the page re-reads (h22). */
 export type WriteDone =
-  | { kind: 'days'; rows: { id: string; status: SevenDayStatus; version: number }[] }
+  | { kind: 'days'; rows: { id: string; status: SevenDayStatus; version: number; day?: SevenDayDay | null }[] }
   | { kind: 'advance'; row: { id: string; status: SevenDayAdvanceStatus; version: number }; guardId: string }
 
 export const ADVANCE_STATUS_LABELS: Record<SevenDayAdvanceStatus, string> = {

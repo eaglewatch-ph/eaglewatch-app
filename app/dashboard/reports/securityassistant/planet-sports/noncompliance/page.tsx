@@ -13,6 +13,8 @@ import { loadWritableDetachmentIds } from '../../_shared/noncompliance-write-sco
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
 import { isAdminRole } from '@/lib/roles'
+import { getAdminAccess } from '@/lib/admin-rbac/access'
+import { canApproveDeviation } from '@/lib/deviations/approve-rights'
 import { getHeadClientIds } from '@/lib/sa-scope/head'
 
 export const metadata = { title: 'Planet Sports Non-compliance' }
@@ -88,8 +90,8 @@ export default async function NonCompliancePage({
         detachments={result.detachments}
         // The SA dropdown is a read-scope control: only the admin tier or a head of this client (the loader's answer), not every supervisor / SA.
         isAdmin={result.canFilterBySa}
-        // Approve… is a write: approveDeviation checks the admin tier or the supervisor role.
-        canApprove={isAdminRole(roles) || roles.includes('supervisor')}
+        // Approve… is a write: approveDeviation admits only the admin tier with view + edit on reports-sa (not an SA or supervisor).
+        canApprove={canApproveDeviation(await getAdminAccess())}
         writableDetachmentIds={writableDetachmentIds}
         currentSaFilter={result.currentSaFilter}
         currentDetachment={params.detachment ?? ''}

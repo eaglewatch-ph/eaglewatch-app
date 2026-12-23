@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findUniqueNameMatch, lastNameGuesses, lastNameTerm, lookupPendingNameMatches, normalizeName, unlinkedOfficeNameInputs } from '../name-match'
+import { findUniqueNameMatch, lastNameGuesses, lastNameTerm, lookupOfficeNameMatches, lookupPendingNameMatches, normalizeName, unlinkedOfficeNameInputs } from '../name-match'
 
 const emp = (id: string, first_name: string, last_name: string) => ({ id, first_name, last_name })
 
@@ -205,5 +205,127 @@ describe('unlinkedOfficeNameInputs', () => {
       { id: 'one-word', ...base, last_name: '' },
     ], new Set(['linked']))
     expect(out).toEqual([{ id: 'office', name: 'Juan Dela Cruz' }])
+  })
+})
+
+describe('lookupOfficeNameMatches', () => {
+  type ORow = { id: string; first_name: string; last_name: string; status?: string; user_id?: string | null; linked_user_ids?: Array<string | null> }
+  function fake(rows: ORow[]) {
+    const calls: Array<{ ors: string[]; filters: string[] }> = []
+    const client = {
+      from: () => {
+        const call = { ors: [] as string[], filters: [] as string[] }
+        calls.push(call)
+        const q: any = {
+          select: () => q,
+          is: (c: string, v: unknown) => (call.filters.push(`is ${c} ${v}`), q),
+          eq: (c: string, v: unknown) => (call.filters.push(`eq ${c} ${v}`), q),
+          not: (c: string, op: string, v: string) => (call.filters.push(`not ${c} ${op} ${v}`), q),
+          or: (s: string) => (call.ors.push(s), q),
+          order: () => q,
+          range: (from: number, to: number) => (q._r = [from, to], q),
+          then: (res: (v: unknown) => unknown) => {
+            // The status exclusion is applied as the database would, so a row the query leaves out is never counted.
+            const out = call.filters.find((x) => x.startsWith('not status in (')) ?? ''
+            const excluded = out.slice(out.indexOf('(') + 1, -1).split(',')
+            const [from, to] = q._r ?? [0, 999]
+            return res({ data: rows.filter((r) => !excluded.includes(r.status ?? '')).slice(from, to + 1), error: null })
+          },
+        }
+        return q
+      },
+    }
+    return { client, calls }
+  }
+  const U1 = '11111111-1111-1111-1111-111111111111'
+  const U2 = '22222222-2222-2222-2222-222222222222'
+
+  // Catches: the office lookup reusing the linkable-only pool, so a guard with a login or a resigned guard who ticks "head office" never gets a hint;
+  // and, the other way, the wide pool also admitting placeholders, or leaving out office_staff records so they are never counted as namesakes.
+  it('asks for a wide pool: no login filter, no status exclusion, still no placeholders', async () => {
+    const f = fake([])
+    await lookupOfficeNameMatches(f.client, [{ id: 'p1', name: 'Juan Dela Cruz' }])
+    expect(f.calls).toHaveLength(1)
+    const filters = f.calls[0].filters
+    expect(filters).not.toContain('is user_id null')
+    expect(filters).toContain('eq is_placeholder false')
+    const excluded = filters.find((x) => x.startsWith('not status in')) ?? ''
+    expect(excluded).not.toContain('office_staff')
+    for (const s of ['dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased']) expect(excluded).not.toContain(s)
+  })
+
+  // Catches: a guard with a primary or alias login, or one who has resigned, being left as "no match", or their login count being wrong (a primary
+  // and the same id as alias counted twice; a {NULL} alias counted at all).
+  it('hints a guard who already has a login or has left, with the distinct login count', async () => {
+    const withLogin = fake([{ id: 'e1', first_name: 'Juan', last_name: 'Dela Cruz', status: 'on_duty', user_id: U1, linked_user_ids: [U1, U2, null] }])
+    const a = await lookupOfficeNameMatches(withLogin.client, [{ id: 'p1', name: 'Juan Dela Cruz' }])
+    expect(a.matches.get('p1')).toMatchObject({ id: 'e1', linked_login_count: 2 })
+    const resigned = fake([{ id: 'e2', first_name: 'Ana', last_name: 'Reyes', status: 'resigned', user_id: null, linked_user_ids: [null] }])
+    const b = await lookupOfficeNameMatches(resigned.client, [{ id: 'p2', name: 'Ana Reyes' }])
+    expect(b.matches.get('p2')).toMatchObject({ id: 'e2', status: 'resigned', linked_login_count: 0 })
+  })
+
+  // Catches: the wider pool turning a hint that fires today into "no hint" (or into the wrong employee) because a resigned or logged-in namesake now
+  // makes the name look ambiguous.
+  it('an active login-free guard still wins over a resigned namesake', async () => {
+    const f = fake([
+      { id: 'old', first_name: 'Juan', last_name: 'Dela Cruz', status: 'resigned' },
+      { id: 'now', first_name: 'Juan', last_name: 'Dela Cruz', status: 'on_duty', user_id: null, linked_user_ids: [] },
+      { id: 'logged', first_name: 'Juan', last_name: 'Dela Cruz', status: 'on_duty', user_id: U1 },
+    ])
+    const r = await lookupOfficeNameMatches(f.client, [{ id: 'p1', name: 'Juan Dela Cruz' }])
+    expect(r.matches.get('p1')).toMatchObject({ id: 'now', linked_login_count: 0 })
+  })
+
+  // Catches: the hint reading as a clean match when the wide pool holds other employees with the same name (one with a login, one who has left), so
+  // the admin trusts a guard who may not be the person; and a lone match wrongly reporting namesakes.
+  it('counts the other wide-pool employees with the same name; a lone match has none', async () => {
+    const f = fake([
+      { id: 'now', first_name: 'Juan', last_name: 'Dela Cruz', status: 'on_duty', user_id: null, linked_user_ids: [] },
+      { id: 'logged', first_name: 'Juan', last_name: 'Dela Cruz', status: 'on_duty', user_id: U1 },
+      { id: 'old', first_name: 'Juan', last_name: 'Dela Cruz', status: 'resigned' },
+      { id: 'other', first_name: 'Pedro', last_name: 'Dela Cruz', status: 'on_duty' },
+      { id: 'solo', first_name: 'Ana', last_name: 'Reyes', status: 'on_duty', user_id: null },
+    ])
+    const r = await lookupOfficeNameMatches(f.client, [{ id: 'p1', name: 'Juan Dela Cruz' }, { id: 'p2', name: 'Ana Reyes' }])
+    expect(r.matches.get('p1')).toMatchObject({ id: 'now', namesake_count: 2 })
+    expect(r.matches.get('p2')).toMatchObject({ id: 'solo', namesake_count: 0 })
+  })
+
+  // Catches: guessing between two wide-pool namesakes when no login-free active guard matches (a coin flip the admin would trust).
+  it('two wide-pool namesakes and no narrow match give no hint', async () => {
+    const f = fake([
+      { id: 'a', first_name: 'Ana', last_name: 'Reyes', status: 'resigned' },
+      { id: 'b', first_name: 'Ana', last_name: 'Reyes', status: 'on_duty', user_id: U1 },
+    ])
+    const r = await lookupOfficeNameMatches(f.client, [{ id: 'p1', name: 'Ana Reyes' }])
+    expect(r.matches.has('p1')).toBe(false)
+    expect(r.unavailable).toBe(false)
+  })
+
+  // Catches: a sign-up who really is head-office personnel with their own record getting a clean guard hint, with no warning that the name also
+  // fits that office record.
+  it('counts an office_staff record of the same name as a namesake of the guard hint', async () => {
+    const f = fake([
+      { id: 'guard', first_name: 'Juan', last_name: 'Dela Cruz', status: 'on_duty', user_id: null, linked_user_ids: [] },
+      { id: 'office', first_name: 'Juan', last_name: 'Dela Cruz', status: 'office_staff', user_id: null, linked_user_ids: [] },
+    ])
+    const r = await lookupOfficeNameMatches(f.client, [{ id: 'p1', name: 'Juan Dela Cruz' }])
+    expect(r.matches.get('p1')).toMatchObject({ id: 'guard', namesake_count: 1 })
+  })
+
+  // Catches: an office_staff record being suggested as the guard the sign-up might be, alone or by winning the login-free try over a guard who
+  // already has a login.
+  it('never hints an office_staff record, alone or beside a guard with a login', async () => {
+    const alone = fake([{ id: 'office', first_name: 'Ana', last_name: 'Reyes', status: 'office_staff', user_id: null, linked_user_ids: [] }])
+    const a = await lookupOfficeNameMatches(alone.client, [{ id: 'p1', name: 'Ana Reyes' }])
+    expect(a.matches.has('p1')).toBe(false)
+    expect(a.unavailable).toBe(false)
+    const both = fake([
+      { id: 'guard', first_name: 'Juan', last_name: 'Dela Cruz', status: 'on_duty', user_id: U1 },
+      { id: 'office', first_name: 'Juan', last_name: 'Dela Cruz', status: 'office_staff', user_id: null, linked_user_ids: [] },
+    ])
+    const b = await lookupOfficeNameMatches(both.client, [{ id: 'p2', name: 'Juan Dela Cruz' }])
+    expect(b.matches.get('p2')).toMatchObject({ id: 'guard', namesake_count: 1 })
   })
 })

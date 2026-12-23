@@ -5,7 +5,7 @@ import { notFound } from 'next/navigation'
 import { getAdminContext } from '@/lib/auth'
 import { getAdminAccess } from '@/lib/admin-rbac/access'
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
-import { phtDayBoundsUtc } from '@/lib/datetime/pht'
+import { applyEmailLogFilters, parseEmailLogFilters } from '@/lib/notifications/email-log-filters'
 import SettingsSectionTabs from '../../settings/SettingsSectionTabs'
 import EmailLogFilters from './EmailLogFilters'
 import EmailLogTableClient, { type EmailLogRow } from './EmailLogTableClient'
@@ -40,16 +40,10 @@ export default async function EmailLogPage({ searchParams }: {
   }
 
   const params = await searchParams
-  const status    = params.status?.trim()    || ''
-  const source    = params.source?.trim()     || ''
-  const kind      = params.kind?.trim()       || ''
-  // Comma-separated so the Settings "held in 24h" badge can link to exactly
-  // what it counts (throttled,fanout_cap,daily_reserve) without matching paused/no_address.
-  const reason    = params.reason?.trim()     || ''
-  const reasons   = reason ? reason.split(',').map((r) => r.trim()).filter(Boolean) : []
-  const recipient = params.recipient?.trim()  || ''
-  const from      = params.from               || ''
-  const to        = params.to                 || ''
+  // Shared with the CSV export so the two cannot drift. `reason` is comma-separated so the Settings
+  // "held in 24h" badge can link to exactly what it counts (throttled,fanout_cap,daily_reserve).
+  const filters = parseEmailLogFilters((k) => params[k as keyof typeof params])
+  const { status, source, kind, reason, recipient, from, to } = filters
   const page      = Math.max(1, parseInt(params.page ?? '1', 10) || 1)
   const offset    = (page - 1) * PAGE_SIZE
 
@@ -60,13 +54,7 @@ export default async function EmailLogPage({ searchParams }: {
     .select('*', { count: 'exact' })
     .order('created_at', { ascending: false })
 
-  if (status)    query = query.eq('status', status)
-  if (source)    query = query.eq('source', source)
-  if (kind)      query = query.eq('kind', kind)
-  if (reasons.length > 0) query = query.in('reason', reasons)
-  if (recipient) query = query.ilike('to_email', `%${recipient}%`)
-  if (from)      query = query.gte('created_at', phtDayBoundsUtc(from).gteUtc)
-  if (to)        query = query.lte('created_at', phtDayBoundsUtc(to).lteUtc)
+  query = applyEmailLogFilters(query, filters)
   query = query.range(offset, offset + PAGE_SIZE - 1)
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

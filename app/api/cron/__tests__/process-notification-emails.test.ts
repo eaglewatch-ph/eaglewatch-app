@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The outbox email cron (#265): how a failing send is recorded and which rows a run reads. The notifications table is an in-memory fake that honours the filters and the order the route sends.
 
 type Row = { id: string; recipient_id: string; kind: string; email_attempts: number; email_retry_at: string | null; stamped?: boolean }
-const h = vi.hoisted(() => ({ sendEmail: vi.fn(), logEmailSend: vi.fn(), rows: [] as unknown[], reads: [] as string[][], claims: [] as { id: string; from: string | null; to: string | null }[], afterRead: null as (() => void) | null, kindsOff: [] as string[], registryDown: false }))
+const h = vi.hoisted(() => ({ sendEmail: vi.fn(), logEmailSend: vi.fn(), rows: [] as unknown[], reads: [] as string[][], claims: [] as { id: string; from: string | null; to: string | null }[], afterRead: null as (() => void) | null, kindsOff: [] as string[], registryDown: false, metaCalls: [] as [string, string][] }))
 const rows = () => h.rows as Row[]
 
 vi.mock('server-only', () => ({}))
@@ -11,15 +11,15 @@ vi.mock('@/lib/cron-health/with-cron-health', () => ({ withCronHealth: (_cron: u
 vi.mock('@/lib/cron-health/registry', () => ({ processNotificationEmails: { key: 'process-notification-emails' } }))
 vi.mock('@/lib/notifications/email', () => ({ sendEmail: h.sendEmail }))
 vi.mock('@/lib/notifications/email-log', () => ({ logEmailSend: h.logEmailSend }))
-// like the real helper: with the strict resolver a failed registry read rejects; with the default one it falls back to an empty registry, where every kind is in_app only (email off)
-vi.mock('@/lib/notifications/emailable-kinds', () => ({
-  emailableKindsForRows: async (kinds: string[], resolve?: (k: string) => Promise<unknown>) => {
-    if (resolve) for (const k of kinds) await resolve(k)
-    else if (h.registryDown) return new Set<string>()
-    return new Set(kinds.filter((k) => !h.kindsOff.includes(k)))
+// The real emailableKindsForRows runs; only the registry read under it is faked. Meta is shaped like a seeded registry row: these kinds email on the 'personal' source, and a lookup under any other source finds no email channel.
+vi.mock('@/lib/notifications/registry', () => ({
+  getNotificationMetaStrict: async (source: string, kind: string) => {
+    h.metaCalls.push([source, kind])
+    if (h.registryDown) throw new Error('registry read failed')
+    const email = source === 'personal' && !h.kindsOff.includes(kind)
+    return { enabled: true, channels: email ? ['in_app', 'email'] : ['in_app'] }
   },
 }))
-vi.mock('@/lib/notifications/registry', () => ({ getNotificationMetaStrict: async () => { if (h.registryDown) throw new Error('registry read failed'); return {} } }))
 vi.mock('@/lib/notifications/templates', () => ({ buildEmailContent: () => ({ subject: 's', html: '<p>h</p>' }) }))
 
 const request = { id: 'q-1', request_type: 'leave', start_date: '2027-03-01', end_date: '2027-03-02', status: 'approved', employees: { full_name: 'Test Guard' }, detachments: { name: 'Test Site' } }
@@ -89,6 +89,7 @@ beforeEach(() => {
   h.afterRead = null
   h.kindsOff = []
   h.registryDown = false
+  h.metaCalls = []
   vi.clearAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'true')
@@ -248,6 +249,15 @@ describe('process-notification-emails cron: a parked row does not outlive an ema
 })
 
 describe('process-notification-emails cron: an outage is not an email switch-off', () => {
+  // failure caught: the route reading the registry under a non-personal source: the real helper then finds no email channel and stamps valid queued emails as skipped
+  it('asks the registry about its two kinds under the personal source', async () => {
+    h.rows = [row('n1')]
+    const out = await run()
+    expect(h.metaCalls).toEqual([['personal', 'request_materialized'], ['personal', 'request_auto_returned']])
+    expect(out).toMatchObject({ sent: 1 })
+    expect(rows()[0].stamped).toBe(true)
+  })
+
   // failure caught: a failed registry read looking like "email off for every kind", so the whole backlog (parked retries included) is stamped sent and can never be delivered
   it('a failed registry read stamps nothing', async () => {
     h.registryDown = true

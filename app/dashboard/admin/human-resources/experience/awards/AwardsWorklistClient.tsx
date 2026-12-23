@@ -34,7 +34,7 @@ import { SIGNED_OUT_NOTE, isSignedOutRejection } from '@/lib/auth/signed-out'
 const PER_PAGE = 25
 const MAX_NOTE_LEN = 500
 const profileHref = (id: string) => `/dashboard/admin/human-resources/employees/${id}`
-// The same PDF route AwardCertificateLink opens (that component keeps its indigo pill for the profile card).
+// The same PDF route AwardCertificateLink opens (the profile card's Print certificate button).
 const certificateHref = (awardId: string) =>
   `/dashboard/admin/human-resources/experience/awards/certificate?award=${encodeURIComponent(awardId)}`
 
@@ -539,7 +539,7 @@ export function AwardsWorklistClient({
       return (
         <Button asChild variant="outline" className={TAP_MD}>
           <a href={certificateHref(r.awardId)} target="_blank" rel="noopener noreferrer" className={cn('inline-flex items-center', TAP_MD)}
-            aria-label={`Print milestone certificate for ${r.name} — opens a PDF in a new tab`}>
+            aria-label={`Print certificate for ${r.name} — opens a PDF in a new tab`}>
             <Award aria-hidden="true" /> Print certificate
           </a>
         </Button>

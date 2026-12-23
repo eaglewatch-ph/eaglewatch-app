@@ -363,11 +363,11 @@ select is((select hard_copy_promiser_role || '/' || hard_copy_promise_kind from 
 select is((select (array_agg(column_name::text order by ordinal_position))[25] from information_schema.columns where table_schema = 'public' and table_name = 'v_doc201_renewal_submissions'),
           'issue_date', 'L27d. the existing columns keep their order (issue_date is still 25th, the promise columns follow)');
 select ok((select coalesce(reloptions, '{}') @> array['security_invoker=true'] from pg_class where oid = 'public.v_doc201_renewal_submissions'::regclass), 'L27e. the view is still security_invoker');
--- 20270202100000: the two trailing columns (the History expiry sort key and the stale-claim marker)
+-- 20270202100000 + 20270227100200: the three trailing columns (the History expiry sort key, the stale-claim marker, the row revision)
 select is((select recorded_expiry from public.v_doc201_renewal_submissions where id = pg_temp.sid(2)),
           (select coalesce(approved_expiry, proposed_expiry) from public.doc201_renewal_submissions where id = pg_temp.sid(2)), 'L27e2. recorded_expiry is approved_expiry, else proposed_expiry');
 select is((select array_agg(column_name::text order by ordinal_position) from information_schema.columns where table_schema = 'public' and table_name = 'v_doc201_renewal_submissions' and ordinal_position > 31),
-          array['recorded_expiry', 'claim_id'], 'L27e3. recorded_expiry and claim_id are appended after the promise columns');
+          array['recorded_expiry', 'claim_id', 'rev'], 'L27e3. recorded_expiry, claim_id and rev are appended after the promise columns');
 -- accountable = promiser: a DATE change by someone else names the promiser already on the row and keeps them (role, ids, so the reminders keep routing)
 select is(public.doc201_set_submission_promise(pg_temp.sid(2), 'will_submit', pg_temp.today() + 5, 'hr', null, pg_temp.uid(1), pg_temp.uid(1), pg_temp.today()) ->> 'status',
           'ok', 'L27f. HR (user 1) promises on the submission row');

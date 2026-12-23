@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   takeoverErr: { current: null as any },
   // when not undefined, what the reload shows after a take-over update (null = row not readable)
   reloadAfterHit: { current: undefined as any },
+  // the claim misses because the row's rev moved on, while the row is still pending (a promise edit, a detachment merge, a reopen)
+  revMiss: { current: false },
   filters: [] as any[],
   subUpdates: [] as any[],
   apply: vi.fn(),
@@ -77,12 +79,16 @@ vi.mock('@/lib/supabase/admin', () => ({
             for (const n of ['eq', 'lt']) u[n] = (...a: unknown[]) => { mocks.filters.push([n, ...a]); return u }
             u.select = () => u
             u.maybeSingle = async () => {
-              if (patch.status !== 'pending') return { data: mocks.claim.current, error: null }
+              if (patch.status !== 'pending') {
+                // a lost claim = someone decided the row meanwhile (a rev miss on a still-pending row: revMiss)
+                if (!mocks.claim.current && !mocks.revMiss.current) mocks.sub.current = { ...mocks.sub.current, status: 'approved' }
+                return { data: mocks.claim.current, error: null }
+              }
               if (mocks.takeoverErr.current) {
                 if (mocks.reloadAfterHit.current !== undefined) mocks.sub.current = mocks.reloadAfterHit.current
                 return { data: null, error: mocks.takeoverErr.current }
               }
-              if (mocks.takeover.current) mocks.sub.current = mocks.reloadAfterHit.current !== undefined ? mocks.reloadAfterHit.current : { ...mocks.sub.current, status: 'pending', claim_id: null }
+              if (mocks.takeover.current) mocks.sub.current = mocks.reloadAfterHit.current !== undefined ? mocks.reloadAfterHit.current : { ...mocks.sub.current, status: 'pending', claim_id: null, rev: Number(mocks.sub.current.rev) + 1 } // the rev trigger: one bump per UPDATE
               else if (mocks.consumedOnMiss.current) mocks.sub.current = { ...mocks.sub.current, claim_id: null }
               return { data: mocks.takeover.current, error: null }
             }
@@ -120,42 +126,90 @@ beforeEach(() => {
   mocks.takeoverErr.current = null
   mocks.reloadAfterHit.current = undefined
   mocks.filters.length = 0
+  mocks.revMiss.current = false
   mocks.apply.mockReset()
   mocks.sub.current = {
-    id: 'sub-1', status: 'pending', employee_id: 'emp-1', document_type_id: 'type-A', detachment_id: null,
+    id: '5ab00000-0000-4000-8000-0000000000a1', status: 'pending', rev: 4, employee_id: 'emp-1', document_type_id: 'type-A', detachment_id: null,
     submitted_by: 'u2', submitted_at: '2026-11-01T00:00:00Z', proposed_expiry: addDaysPHT(todayPHT(), 200),
     issue_date: null, document_number: null, file_path: 'renewals/emp-1/x.pdf', file_name: 'x.pdf', file_size: 1, mime_type: 'application/pdf',
     document_types: { key: 'medical_cert', label: 'Medical', reminder_days: [60, 30, 7] },
     employees: { full_name: 'Juan', user_id: null, linked_user_ids: [] },
   }
-  mocks.rec.current = { id: 'rec-1', expiry_date: null, file_path: null, pending_renewal_id: 'sub-1' }
+  mocks.rec.current = { id: 'rec-1', expiry_date: null, file_path: null, pending_renewal_id: '5ab00000-0000-4000-8000-0000000000a1' }
 })
 
 describe('approve marker guard', () => {
   it('marker points at another submission: refused, no claim written', async () => {
-    mocks.rec.current = { ...mocks.rec.current, pending_renewal_id: 'sub-other' }
-    expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(REFUSED)
+    mocks.rec.current = { ...mocks.rec.current, pending_renewal_id: '5ab00000-0000-4000-8000-0000000000a3' }
+    expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(REFUSED)
     expect(mocks.subUpdates).toEqual([])
     expect(mocks.apply).not.toHaveBeenCalled()
   })
 
   it('marker is null: refused, no claim written', async () => {
     mocks.rec.current = { ...mocks.rec.current, pending_renewal_id: null }
-    expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(REFUSED)
+    expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(REFUSED)
     expect(mocks.subUpdates).toEqual([])
   })
 
   it('no record at the (employee, type): refused, no claim written', async () => {
     mocks.rec.current = null
-    expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(REFUSED)
+    expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(REFUSED)
     expect(mocks.subUpdates).toEqual([])
   })
 
   it('matching marker: proceeds to the claim (existing behaviour)', async () => {
     // the mocked claim reports 0 rows, so the call ends with the already-decided error AFTER attempting the claim
-    expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(DECIDED)
+    expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(DECIDED)
     expect(mocks.subUpdates).toHaveLength(1)
     expect(mocks.subUpdates[0]).toMatchObject({ status: 'approved' })
+  })
+
+  // R3 residual: an approver paused after verifying the marker, the row was rejected + cleared + reopened (rev moved on), and the
+  // paused claim (id + status only) then landed on the reopened row, whose marker was not yet re-stamped. The claim is bound to the revision
+  // the approver loaded, so it misses instead.
+  describe('the claim is bound to the loaded revision', () => {
+    const CHANGED = { error: 'This renewal changed since you opened it — refresh and try again.' }
+
+    it('the plain claim carries the rev the submission was loaded at', async () => {
+      mocks.claim.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      mocks.apply.mockResolvedValue({ error: null, status: 200 })
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ ok: true, outcome: 'approved' })
+      expect(mocks.filters).toEqual(expect.arrayContaining([['eq', 'id', '5ab00000-0000-4000-8000-0000000000a1'], ['eq', 'status', 'pending'], ['eq', 'rev', 4]]))
+    })
+
+    it('a claim that misses on a STILL-PENDING row (the rev moved) says it changed: not "already decided", nothing copied or applied', async () => {
+      mocks.revMiss.current = true
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(CHANGED)
+      expect(mocks.copy).not.toHaveBeenCalled()
+      expect(mocks.apply).not.toHaveBeenCalled()
+    })
+
+    it('a claim that misses because the row was decided keeps the already-decided answer', async () => {
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(DECIDED)
+    })
+
+    // R1-B2: the reviewer opened the panel at rev 3; the row was rejected and reopened elsewhere (now rev 4, pending again) before they clicked Approve.
+    // Failure caught: the action loaded rev 4 itself and approved it, so the reviewer signed off on a row they never saw in this state.
+    it('an approval whose DISPLAYED rev is stale is refused before any claim, copy or apply', async () => {
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1', expectedRev: 3 })).toEqual(CHANGED)
+      expect(mocks.subUpdates).toEqual([])
+      expect(mocks.copy).not.toHaveBeenCalled()
+      expect(mocks.apply).not.toHaveBeenCalled()
+    })
+
+    it('the bulk approval refuses a row whose displayed rev is stale, per row, and a non-integer rev fails closed', async () => {
+      const id = '5ab00000-0000-4000-8000-0000000000a1'
+      const res = await bulkApproveRenewals({ submissionIds: [id], expectedRevs: [{ id, rev: 3 }] })
+      expect(res).toMatchObject({ ok: true, approved: 0, failed: [{ submissionId: id, error: CHANGED.error }] })
+      expect(await approveRenewal({ submissionId: id, expectedRev: '4' as unknown as number })).toEqual(CHANGED)
+      expect(mocks.subUpdates).toEqual([])
+    })
+
+    it('the displayed rev that still matches goes on to the claim', async () => {
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1', expectedRev: 4 })).toEqual(DECIDED)
+      expect(mocks.subUpdates).toHaveLength(1)
+    })
   })
 
   // doc201_apply_renewal can COMMIT (record written, marker cleared, 'renewed' event inserted with this
@@ -169,8 +223,8 @@ describe('approve marker guard', () => {
     })
 
     it('closes the submission as approved without copying the scan or calling the RPC again', async () => {
-      mocks.claim.current = { id: 'sub-1' }
-      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual({ ok: true, outcome: 'approved' })
+      mocks.claim.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ ok: true, outcome: 'approved' })
       expect(mocks.subUpdates).toHaveLength(1)
       expect(mocks.subUpdates[0]).toMatchObject({ status: 'approved', approved_expiry: NEW_EXPIRY, decided_by: 'u1' })
       expect(mocks.copy).not.toHaveBeenCalled()
@@ -180,7 +234,7 @@ describe('approve marker guard', () => {
 
     it('the claim misses (decided meanwhile): already-decided error', async () => {
       mocks.claim.current = null
-      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(DECIDED)
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(DECIDED)
       expect(mocks.subUpdates).toHaveLength(1)
       expect(mocks.copy).not.toHaveBeenCalled()
       expect(mocks.apply).not.toHaveBeenCalled()
@@ -188,15 +242,15 @@ describe('approve marker guard', () => {
 
     it('marker is gone and NO event exists for this submission: still refused, no claim', async () => {
       mocks.event.current = null
-      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(REFUSED)
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(REFUSED)
       expect(mocks.subUpdates).toEqual([])
       expect(mocks.apply).not.toHaveBeenCalled()
     })
 
     it('no record at all but an event for this submission: still closes it as approved', async () => {
       mocks.rec.current = null
-      mocks.claim.current = { id: 'sub-1' }
-      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual({ ok: true, outcome: 'approved' })
+      mocks.claim.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ ok: true, outcome: 'approved' })
       expect(mocks.subUpdates[0]).toMatchObject({ status: 'approved' })
     })
   })
@@ -211,10 +265,10 @@ describe('approve marker guard', () => {
 
     it('approve on a stale claimed row takes it over, then claims and applies it', async () => {
       mocks.sub.current = claimedRow(minutesAgo(10))
-      mocks.takeover.current = { id: 'sub-1' }
-      mocks.claim.current = { id: 'sub-1' }
+      mocks.takeover.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      mocks.claim.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
       mocks.apply.mockResolvedValue({ error: null, status: 200 })
-      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual({ ok: true, outcome: 'approved' })
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ ok: true, outcome: 'approved' })
       expect(mocks.subUpdates[0]).toMatchObject({ status: 'pending', claim_id: null, approved_expiry: null, decided_by: null, decided_at: null })
       expect(mocks.subUpdates[1]).toMatchObject({ status: 'approved' })
       // the swap is bound to the stale claim and its age, so it can never undo a newer attempt's claim
@@ -222,10 +276,22 @@ describe('approve marker guard', () => {
       expect(mocks.apply).toHaveBeenCalledTimes(1)
     })
 
+    // R3-B3: the stuck row (rev 4) was taken over (rev 5) and, before the reload, rejected and reopened elsewhere (now pending at rev 6).
+    // Failure caught: the reload accepted ANY pending row, so the approver claimed a revision nobody reviewed.
+    it('the reload after the take-over shows a pending row at a revision the swap did not produce: changed since opened, no claim, no apply', async () => {
+      mocks.sub.current = claimedRow(minutesAgo(10))
+      mocks.takeover.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      mocks.reloadAfterHit.current = { ...claimedRow(minutesAgo(10)), status: 'pending', claim_id: null, rev: 6 }
+      mocks.claim.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ error: 'This renewal changed since you opened it — refresh and try again.' })
+      expect(mocks.subUpdates).toHaveLength(1) // the take-over swap only
+      expect(mocks.apply).not.toHaveBeenCalled()
+    })
+
     it('approve on a FRESH claimed row is refused: an apply may still be running, nothing is taken over', async () => {
       mocks.sub.current = claimedRow(minutesAgo(1))
-      mocks.takeover.current = { id: 'sub-1' }
-      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(DECIDED)
+      mocks.takeover.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(DECIDED)
       expect(mocks.subUpdates).toEqual([])
       expect(mocks.apply).not.toHaveBeenCalled()
     })
@@ -234,7 +300,7 @@ describe('approve marker guard', () => {
       mocks.sub.current = claimedRow(minutesAgo(10))
       mocks.takeover.current = null
       mocks.consumedOnMiss.current = true
-      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(DECIDED)
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(DECIDED)
       expect(mocks.subUpdates).toHaveLength(1)
       expect(mocks.apply).not.toHaveBeenCalled()
     })
@@ -244,8 +310,8 @@ describe('approve marker guard', () => {
       mocks.sub.current = claimedRow(minutesAgo(10))
       mocks.takeover.current = null
       const retry = { error: 'Could not reopen this stuck renewal. Please retry.' }
-      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual(retry)
-      expect(await rejectRenewal({ submissionId: 'sub-1', reason: 'Blurry scan' })).toEqual(retry)
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual(retry)
+      expect(await rejectRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1', reason: 'Blurry scan' })).toEqual(retry)
       expect(mocks.apply).not.toHaveBeenCalled()
     })
 
@@ -253,10 +319,10 @@ describe('approve marker guard', () => {
     it('a take-over that committed writes an audit event naming the previous decider and the actor; one that missed writes none', async () => {
       const decidedAt = minutesAgo(10)
       mocks.sub.current = claimedRow(decidedAt)
-      mocks.takeover.current = { id: 'sub-1' }
-      await approveRenewal({ submissionId: 'sub-1' }) // ends at the lost claim; the take-over already happened
+      mocks.takeover.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' }) // ends at the lost claim; the take-over already happened
       expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
-        action: 'doc201_renewal.take_over_stale_claim', resourceType: 'doc201_renewal_submissions', resourceId: 'sub-1',
+        action: 'doc201_renewal.take_over_stale_claim', resourceType: 'doc201_renewal_submissions', resourceId: '5ab00000-0000-4000-8000-0000000000a1',
         metadata: { claimId: 'claim-old', takenOverBy: 'u1', previousDecidedBy: 'u9', previousDecidedAt: decidedAt },
       }))
 
@@ -264,7 +330,7 @@ describe('approve marker guard', () => {
       mocks.sub.current = claimedRow(minutesAgo(10))
       mocks.takeover.current = null
       mocks.consumedOnMiss.current = true // the apply committed first: the swap missed
-      await approveRenewal({ submissionId: 'sub-1' })
+      await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })
       expect(logAuditEvent).not.toHaveBeenCalled()
     })
 
@@ -276,7 +342,7 @@ describe('approve marker guard', () => {
       mocks.takeoverErr.current = { message: 'connection reset' }
       // another reviewer's take-over committed meanwhile: the reload shows the row pending
       mocks.reloadAfterHit.current = { ...mocks.sub.current, status: 'pending', claim_id: null, decided_by: null, decided_at: null }
-      await approveRenewal({ submissionId: 'sub-1' })
+      await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })
       const credited = vi.mocked(logAuditEvent).mock.calls.filter(([e]) => (e as any).metadata?.takenOverBy === 'u1')
       expect(credited).toEqual([])
     })
@@ -286,22 +352,22 @@ describe('approve marker guard', () => {
     it('R1-B3: the take-over committed but the reload returns nothing: the audit event naming the previous decider is still written once', async () => {
       const decidedAt = minutesAgo(10)
       mocks.sub.current = claimedRow(decidedAt)
-      mocks.takeover.current = { id: 'sub-1' }
+      mocks.takeover.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
       mocks.reloadAfterHit.current = null
-      await approveRenewal({ submissionId: 'sub-1' })
+      await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })
       expect(logAuditEvent).toHaveBeenCalledTimes(1)
       expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
-        action: 'doc201_renewal.take_over_stale_claim', resourceId: 'sub-1',
+        action: 'doc201_renewal.take_over_stale_claim', resourceId: '5ab00000-0000-4000-8000-0000000000a1',
         metadata: { claimId: 'claim-old', takenOverBy: 'u1', previousDecidedBy: 'u9', previousDecidedAt: decidedAt },
       }))
     })
 
     it('reject on a stale claimed row takes it over, then rejects it', async () => {
       mocks.sub.current = claimedRow(minutesAgo(10))
-      mocks.takeover.current = { id: 'sub-1' }
-      mocks.claim.current = { id: 'sub-1' }
+      mocks.takeover.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
+      mocks.claim.current = { id: '5ab00000-0000-4000-8000-0000000000a1' }
       mocks.apply.mockResolvedValue({ error: null }) // the marker cleanup rpc
-      expect(await rejectRenewal({ submissionId: 'sub-1', reason: 'Blurry scan' })).toEqual({ ok: true, outcome: 'rejected' })
+      expect(await rejectRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1', reason: 'Blurry scan' })).toEqual({ ok: true, outcome: 'rejected' })
       expect(mocks.subUpdates[0]).toMatchObject({ status: 'pending', claim_id: null })
       expect(mocks.subUpdates[1]).toMatchObject({ status: 'rejected', rejected_reason: 'Blurry scan' })
     })
@@ -312,7 +378,7 @@ describe('approve marker guard', () => {
   describe('read failures are retryable, not refusals', () => {
     it('the records read fails: retry error, no claim, no RPC, no events lookup', async () => {
       mocks.recErr.current = { message: 'connection reset' }
-      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual({ error: 'Could not verify the document. Please retry.' })
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ error: 'Could not verify the document. Please retry.' })
       expect(mocks.subUpdates).toEqual([])
       expect(mocks.apply).not.toHaveBeenCalled()
       expect(mocks.copy).not.toHaveBeenCalled()
@@ -323,7 +389,7 @@ describe('approve marker guard', () => {
       mocks.rec.current = { ...mocks.rec.current, pending_renewal_id: null }
       mocks.event.current = { id: 'ev-1', kind: 'renewed', new_expiry: addDaysPHT(todayPHT(), 365) }
       mocks.eventErr.current = { message: 'connection reset' }
-      expect(await approveRenewal({ submissionId: 'sub-1' })).toEqual({ error: 'Could not verify the renewal. Please retry.' })
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1' })).toEqual({ error: 'Could not verify the renewal. Please retry.' })
       expect(mocks.subUpdates).toEqual([])
       expect(mocks.apply).not.toHaveBeenCalled()
       expect(mocks.copy).not.toHaveBeenCalled()
@@ -333,7 +399,7 @@ describe('approve marker guard', () => {
       mocks.sub.current = { ...mocks.sub.current, document_types: { key: 'security_license', label: 'LESC', reminder_days: [60, 30, 7] } }
       mocks.empErr.current = { message: 'connection reset' }
       const addressCheck = { kind: 'matches' as const, expected: { street: 'Old Sample St', barangay: 'Old Brgy', city: 'Sample City', province: null }, scanChecked: true }
-      expect(await approveRenewal({ submissionId: 'sub-1', addressCheck })).toEqual({ error: 'Could not verify the licence expiry. Please retry.' })
+      expect(await approveRenewal({ submissionId: '5ab00000-0000-4000-8000-0000000000a1', addressCheck })).toEqual({ error: 'Could not verify the licence expiry. Please retry.' })
       expect(mocks.tablesRead).toContain('employees')
       expect(mocks.subUpdates).toEqual([])
       expect(mocks.apply).not.toHaveBeenCalled()
@@ -342,9 +408,9 @@ describe('approve marker guard', () => {
   })
 
   it('bulk approve goes through the same guard and reports the refusal per submission', async () => {
-    mocks.rec.current = { ...mocks.rec.current, pending_renewal_id: 'sub-other' }
-    expect(await bulkApproveRenewals({ submissionIds: ['sub-1'] })).toEqual({
-      ok: true, approved: 0, alreadyCurrent: 0, needSingleApproval: 0, failed: [{ submissionId: 'sub-1', error: REFUSED.error }],
+    mocks.rec.current = { ...mocks.rec.current, pending_renewal_id: '5ab00000-0000-4000-8000-0000000000a3' }
+    expect(await bulkApproveRenewals({ submissionIds: ['5ab00000-0000-4000-8000-0000000000a1'] })).toEqual({
+      ok: true, approved: 0, alreadyCurrent: 0, needSingleApproval: 0, failed: [{ submissionId: '5ab00000-0000-4000-8000-0000000000a1', error: REFUSED.error }],
     })
     expect(mocks.subUpdates).toEqual([])
   })

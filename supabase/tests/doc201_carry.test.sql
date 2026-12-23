@@ -145,9 +145,9 @@ select ok(not has_function_privilege('anon', 'public.doc201_carry_rows(uuid,uuid
           and not has_function_privilege('authenticated', 'public.doc201_carry_on_close(uuid,date,date)', 'EXECUTE')
           and not has_function_privilege('service_role', 'public.doc201_carry_on_close(uuid,date,date)', 'EXECUTE'),
   'S1. the two internal carry helpers have no EXECUTE for any session role or the service role');
-select ok(not has_function_privilege('anon', 'public.doc201_close_submission_already_current(uuid,uuid,date,date)', 'EXECUTE')
-          and not has_function_privilege('authenticated', 'public.doc201_close_submission_already_current(uuid,uuid,date,date)', 'EXECUTE')
-          and has_function_privilege('service_role', 'public.doc201_close_submission_already_current(uuid,uuid,date,date)', 'EXECUTE')
+select ok(not has_function_privilege('anon', 'public.doc201_close_submission_already_current(uuid,uuid,date,date,bigint)', 'EXECUTE')
+          and not has_function_privilege('authenticated', 'public.doc201_close_submission_already_current(uuid,uuid,date,date,bigint)', 'EXECUTE')
+          and has_function_privilege('service_role', 'public.doc201_close_submission_already_current(uuid,uuid,date,date,bigint)', 'EXECUTE')
           and not has_function_privilege('authenticated', 'public.doc201_resolve_promise_mismatch(bigint,text,uuid)', 'EXECUTE')
           and has_function_privilege('service_role', 'public.doc201_resolve_promise_mismatch(bigint,text,uuid)', 'EXECUTE')
           and not has_function_privilege('authenticated', 'public.doc201_carry_to_resubmission(uuid,uuid,uuid)', 'EXECUTE')
@@ -156,7 +156,7 @@ select ok(not has_function_privilege('anon', 'public.doc201_close_submission_alr
   'S2. already_current, Keep / Cancel and carry-to-resubmission are service-role only');
 select ok((select bool_and(prosecdef and proconfig @> array['search_path=public']) from pg_proc
             where oid in ('public.doc201_carry_rows(uuid,uuid,uuid,boolean)'::regprocedure, 'public.doc201_carry_on_close(uuid,date,date)'::regprocedure,
-                          'public.doc201_close_submission_already_current(uuid,uuid,date,date)'::regprocedure,
+                          'public.doc201_close_submission_already_current(uuid,uuid,date,date,bigint)'::regprocedure,
                           'public.doc201_resolve_promise_mismatch(bigint,text,uuid)'::regprocedure,
                           'public.doc201_carry_to_resubmission(uuid,uuid,uuid)'::regprocedure,
                           'public.doc201_apply_import_writes(jsonb)'::regprocedure)),

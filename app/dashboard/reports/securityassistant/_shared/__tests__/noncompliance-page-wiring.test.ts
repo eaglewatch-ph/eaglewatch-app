@@ -7,11 +7,30 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // The real canOpenSoundoffInspection runs; only the roles source is mocked.
 
 let viewerRoles: string[] = []
+// Restriction keys ('classification:section:action') of the admin matrix the page's approver check reads; the one classification is 'deployment'.
+let restrictions: string[] = []
 
 const rpc = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ rpc })) }))
 // The SA pages now call requireSectionViewPage; this file is about the page wiring, not the gate.
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionViewPage: vi.fn(async () => ({ isAdmin: false, roles: [] })) }))
+vi.mock('@/lib/admin-rbac/access', async (orig) => {
+  const actual = await orig<typeof import('@/lib/admin-rbac/access')>()
+  return {
+    ...actual,
+    getAdminAccess: async () => ({
+      userId: 'u-viewer',
+      roles: viewerRoles,
+      isActive: true,
+      isSuperAdmin: viewerRoles.includes('super_admin'),
+      isDepartmentManager: viewerRoles.includes('department_manager'),
+      isAdmin: viewerRoles.some((r) => ['admin', 'super_admin', 'department_manager'].includes(r)),
+      classifications: ['deployment'],
+      managerClassifications: [],
+      restrictions: new Set(restrictions),
+    }),
+  }
+})
 vi.mock('@/lib/auth', () => ({ getAuthUser: vi.fn(async () => ({ id: 'u-viewer' })) }))
 vi.mock('@/lib/settings/get-display-prefs', () => ({
   getCurrentUserRoles: vi.fn(async () => viewerRoles),
@@ -51,6 +70,7 @@ const DEFAULT_RESULT = {
 
 beforeEach(() => {
   viewerRoles = []
+  restrictions = []
   getHeadClientIds.mockClear()
   rpc.mockReset()
   rpc.mockResolvedValue({ data: ['d-own'], error: null })
@@ -102,6 +122,22 @@ describe.each(PAGES)('%s non-compliance page', (_name, Page, clientKind) => {
       expect(await flagFor([role])).toBe(true)
     },
   )
+
+  // Owner decision 2026-12-21: Approve… shows only for the admin tier holding view + edit on reports-sa. Catches an SA / supervisor
+  // (or a write-restricted admin) being offered Approve… on the page.
+  it.each([
+    [['supervisor'], [], false],
+    [['guard', 'supervisor', 'sa'], [], false],
+    [['admin'], ['deployment:reports-sa:write'], false],
+    [['admin'], [], true],
+    [['department_manager'], [], true],
+  ] as const)('canApprove for roles %j with restrictions %j is %s', async (roles, restricted, expected) => {
+    viewerRoles = [...roles]
+    restrictions = [...restricted]
+    const tree = await Page({ searchParams: Promise.resolve({}) })
+    const el = findElement(tree, Dashboard) as { props?: { canApprove?: boolean } } | null
+    expect(el?.props?.canApprove).toBe(expected)
+  })
 
   it('reads q and passes it to the loader as the search; hands the dashboard the summary, pages, allStart, search and client kind', async () => {
     viewerRoles = ['admin']

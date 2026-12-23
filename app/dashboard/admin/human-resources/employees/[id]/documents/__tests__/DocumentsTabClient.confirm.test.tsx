@@ -55,6 +55,24 @@ beforeEach(() => {
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
 describe('DocumentsTabClient delete confirmation', () => {
+  // Catches: Delete offered on a record marked by a pending / approved renewal (the server refuses it), or hidden on a STALE marker (rejected / withdrawn)
+  // where the record may be deleted.
+  it('no Delete for a record marked by a pending or approved renewal, with the reason; a stale marker and an unmarked record keep it', () => {
+    const marked = [
+      { ...rec('r1', 't1', 'P-111'), pending_renewal_id: 's1', pending_renewal_status: 'pending' },
+      { ...rec('r2', 't2', 'N-222'), pending_renewal_id: 's2', pending_renewal_status: 'rejected' },
+      { ...rec('r3', 't2', 'N-333'), pending_renewal_id: 's3', pending_renewal_status: 'approved' },
+      rec('r4', 't1', 'P-444'),
+    ]
+    render(<DocumentsTabClient employeeId="e1" today="2026-10-07" documentTypes={types as never} records={marked as never} audit={[]} canEdit />)
+    const HINT = 'A renewal for this document is awaiting review — approve or reject it before deleting the document.'
+    for (const num of ['P-111', 'N-333']) {
+      expect(within(rowOf(num)).queryByRole('button', { name: 'Delete' })).toBeNull()
+      expect(within(rowOf(num)).getByText(HINT)).toBeTruthy()
+    }
+    for (const num of ['N-222', 'P-444']) expect(within(rowOf(num)).getByRole('button', { name: 'Delete' })).toBeTruthy()
+  })
+
   it('a Security License record says the licence expiry stays as is; other types do not', async () => {
     const withLesc = [...types, { ...types[0], id: 't3', key: 'security_license', label: 'Security License' }]
     const lescRecords = [rec('r1', 't1', 'P-111'), rec('r3', 't3', 'L-333')]

@@ -20,7 +20,7 @@
 --   W  waiting / labels / recovery read: a provisional, decided, rejected or abandoned row listed; an address column in a list payload.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(202);
+select plan(220);
 
 -- ---- fixtures: a real (non-pg_temp) schema so the helpers stay callable under set local role ------------------------------
 create schema f5t;
@@ -139,8 +139,8 @@ select ok(has_table_privilege('service_role', 'public.doc201_renewal_address_app
       and has_table_privilege('service_role', 'public.doc201_renewal_attempt_cancel', 'SELECT') and has_table_privilege('service_role', 'public.doc201_renewal_attempt_cancel', 'INSERT')
       and has_table_privilege('service_role', 'public.doc201_renewal_attempt_cancel', 'DELETE'),
   'S5. ALLOW: service_role holds SELECT / INSERT / UPDATE / DELETE on the check table and SELECT / INSERT / DELETE on the tombstones (one by one)');
-select ok(not has_schema_privilege('anon', 'doc201_private', 'USAGE') and not has_schema_privilege('authenticated', 'doc201_private', 'USAGE')
-      and not has_schema_privilege('public', 'doc201_private', 'USAGE') and has_schema_privilege('service_role', 'doc201_private', 'USAGE'),
+select ok(not exists (select 1 from unnest(array['anon', 'authenticated', 'public']) r where has_schema_privilege(r, 'doc201_private', 'USAGE'))
+      and has_schema_privilege('service_role', 'doc201_private', 'USAGE'),
   'S6. doc201_private: USAGE for service_role only (a session role could otherwise call the store as a standalone recorder)');
 select is((select count(*) from unnest(string_to_array(current_setting('pgrst.db_schemas', true), ',')) s where s = 'doc201_private'), 0::bigint,
   'S7. the private schema is not an API schema (no pgrst.db_schemas entry)');
@@ -336,7 +336,7 @@ select ok((select a.metadata ?& array['submissionId', 'employeeId', 'check', 'vi
              from public.audit_log a where a.action = 'doc201_renewal.address_check' and a.resource_id = f5t.sid(10)::text),
   'P6. the audit row carries submissionId, employeeId, check, viaBulk and NO address text; actor email is the lowercased profiles.email, role admin');
 select ok(f5t.waits(10) and exists (select 1 from public.doc201_renewal_address_waiting_among(array[f5t.sid(10)])), 'P7. a published, undecided correction is now waiting (the one rule, both reads)');
--- failed copy: the app reverts through #7
+-- unsuccessful copy: the app reverts through #7
 select f5t.sub(11);
 select f5t.claim(11, 11, f5t.c(11));
 select is(f5t.revert(11, 11), 'reverted', 'P8. failed copy: the revert answers reverted');
@@ -502,7 +502,7 @@ select ok((select s.status = 'confirmed_by_import' and s.decided_by = f5t.uid(1)
 select is(f5t.close(32, 32, f5t.c(32)) ->> 'replay', 'true', 'Q6. an identical redelivery of the close is ok + replay');
 select is(f5t.rows(32) || '/' || f5t.audits(32), '1/1', 'Q6b. ... with no second row or audit row');
 -- f5t.close sends two DISTINCT dates (effective 2031-01-02, current 2031-01-01 = the record's expiry), so swapping the two stored columns fails Q6/Q6e/Q6f
--- the retry is the SAME attempt, actor and check but a different hard-copy date: the original close passed both dates to doc201_carry_on_close, so a changed one
+-- the retry is the SAME attempt, actor and check but a different hard-copy date: the original close sent both dates to doc201_carry_on_close, so a changed one
 -- describes another decision and must not be reported as the one that was recorded
 select is(public.doc201_close_already_current_checked(f5t.sid(32), f5t.uid(1), f5t.cid(32), '2031-01-03'::date, '2031-01-01'::date, f5t.c(32)) ->> 'status', 'already_decided',
   'Q6e. the same close retried with a changed effective expiry is already_decided, not a replay');
@@ -609,6 +609,74 @@ select is((select (select array_agg(submission_id) from public.doc201_renewal_ad
 select is((select w.submission_id from public.doc201_renewal_address_waiting(1, 0) w), f5t.sid(52), 'W9c. the newest decision (decided_at DESC) comes first across both sources');
 select is((select count(*) from public.doc201_renewal_address_waiting_among(array[f5t.sid(10), f5t.sid(51), f5t.sid(47), f5t.sid(30)])), 2::bigint,
   'W10. waiting_among filters the same rule: the correction (10) and the proposal (51), not the provisional (47) or the matches (30)');
+reset role;
+
+-- ---- X. marker leftovers (20270227100200): the widened uq_drs_pending and the claim's expected_rev ---------------------------------
+-- Failures caught: (1) a second submission admitted beside one that is mid-approval (approved + claim_id): the first's apply then wiped the second's
+-- marker, or its revert after an unsuccessful copy collided with the second and stayed approved; (2) an approver paused on a loaded revision claiming a row that was
+-- since rejected + reopened, or edited (rev moved), and then answering "already decided" or, worse, claiming it unfenced; a present-but-malformed
+-- expected_rev falling through to an unfenced claim.
+insert into public.employees (id, employee_type, status, first_name, last_name, street, barangay, city, province)
+select f5t.eid(n), 'guard', 'on_duty', 'pgtap', 'f5-' || n, 'pgtap ' || n || ' Old St', 'Old Brgy ' || n, 'Pgtap Old City', 'Old Prov' from generate_series(61, 68) n;
+create function f5t.dup(n int, dup int) returns void language sql as $$
+  insert into public.doc201_renewal_submissions (id, employee_id, document_type_id, status, proposed_expiry, file_path, submitted_by)
+  values (f5t.sid(dup), f5t.eid(n), f5t.ta(), 'pending', '2031-01-01', 'renewals/pgtap-f5-dup-' || dup, f5t.uid(1)) $$;
+create function f5t.rv(n int) returns bigint language sql as $$ select rev from public.doc201_renewal_submissions where id = f5t.sid(n) $$;
+create function f5t.live(n int) returns bigint language sql as $$
+  select count(*) from public.doc201_renewal_submissions where employee_id = f5t.eid(n) and document_type_id = f5t.ta()
+     and (status = 'pending' or (status = 'approved' and claim_id is not null)) $$;
+
+-- X1 deny: A approved + claim_id set, then B pending for the same (employee, type)
+select f5t.sub(61);
+set local role service_role;
+select is(f5t.claim(61, 61, f5t.m(61)) ->> 'status', 'ok', 'X1. fixture: A is claimed (approved, claim_id set)');
+reset role;
+select throws_ok($q$ select f5t.dup(61, 71) $q$, '23505', null, 'X1b. deny: a second PENDING submission for the pair while A holds a live claim is refused (uq_drs_pending)');
+select is(f5t.st(61) || '/' || f5t.live(61), 'approved/' || f5t.cid(61) || '/' || f5t.uid(1) || '/1', 'X1c. ... A keeps its claim and is the only live row of the pair');
+-- X2 allow: A's claim consumed by its apply (claim_id NULL, applied_claim_id set): the slot is free
+select f5t.sub(62);
+set local role service_role;
+select f5t.claim(62, 62, f5t.m(62));
+reset role;
+update public.doc201_renewal_submissions set claim_id = null, applied_claim_id = f5t.cid(62) where id = f5t.sid(62);
+select lives_ok($q$ select f5t.dup(62, 72) $q$, 'X2. allow: once A''s claim is consumed (applied), a new pending submission for the pair is admitted');
+-- X3 allow: A claimed, the copy fails, A is reverted to pending: the revert keeps its slot and has no B to collide with
+select f5t.sub(63);
+set local role service_role;
+select f5t.claim(63, 63, f5t.m(63));
+select is(f5t.revert(63, 63), 'reverted', 'X3. allow: the revert after an unsuccessful copy of a claimed A succeeds');
+reset role;
+select is(f5t.st(63) || '/' || f5t.live(63), 'pending/-/-/1', 'X3b. ... A is pending again and still the only live row of the pair');
+
+-- expected_rev: stale refuses (and changes nothing), current claims, absent = today's behaviour (C1 above), malformed fails closed
+select f5t.sub(64);
+set local role service_role;
+select is(f5t.claim(64, 64, f5t.m(64) || jsonb_build_object('expected_rev', 99)) ->> 'status', 'rev_changed', 'X4. a STALE expected_rev on a pending submission answers rev_changed (not already_decided)');
+select is(f5t.st(64) || '/' || f5t.rows(64) || '/' || f5t.audits(64), 'pending/-/-/0/0', 'X4b. ... nothing changed: still pending, no check row, no audit');
+select is(f5t.claim(64, 64, f5t.m(64) || jsonb_build_object('expected_rev', f5t.rv(64))) ->> 'status', 'ok', 'X5. the CURRENT expected_rev claims');
+reset role;
+-- an edit (promise, detachment merge) bumps rev while the approver is looking at the old version
+select f5t.sub(65);
+update public.doc201_renewal_submissions set updated_at = now() where id = f5t.sid(65);
+select is(f5t.rv(65), 2::bigint, 'X6. fixture: an edit moved rev 1 -> 2');
+set local role service_role;
+select is(f5t.claim(65, 65, f5t.m(65) || jsonb_build_object('expected_rev', 1)) ->> 'status', 'rev_changed', 'X6b. the approver who loaded rev 1 is refused with rev_changed after the edit');
+select is(f5t.claim(65, 65, f5t.m(65) || jsonb_build_object('expected_rev', 2)) ->> 'status', 'ok', 'X6c. ... and the one who loaded rev 2 claims');
+reset role;
+-- a row that is no longer pending keeps the old answer
+select f5t.sub(66);
+update public.doc201_renewal_submissions set status = 'rejected', decided_by = f5t.uid(3), decided_at = now() where id = f5t.sid(66);
+set local role service_role;
+select is(f5t.claim(66, 66, f5t.m(66) || jsonb_build_object('expected_rev', 1)) ->> 'status', 'already_decided', 'X7. a decided row answers already_decided, not rev_changed');
+reset role;
+-- malformed expected_rev: fail closed
+select f5t.sub(67);
+set local role service_role;
+select throws_ok(format($q$ select f5t.claim(67, 67, %L::jsonb) $q$, f5t.m(67) || jsonb_build_object('expected_rev', 1.5)), '22023', 'doc201_claim_bad_expected_rev', 'X8. deny: a fractional expected_rev fails closed (22023)');
+select throws_ok(format($q$ select f5t.claim(67, 67, %L::jsonb) $q$, f5t.m(67) || jsonb_build_object('expected_rev', '1'::text)), '22023', 'doc201_claim_bad_expected_rev', 'X8b. deny: a string expected_rev fails closed');
+select throws_ok(format($q$ select f5t.claim(67, 67, %L::jsonb) $q$, f5t.m(67) || jsonb_build_object('expected_rev', null::text)), '22023', 'doc201_claim_bad_expected_rev', 'X8c. deny: a JSON null expected_rev fails closed (never an unfenced claim)');
+select throws_ok(format($q$ select f5t.claim(67, 67, %L::jsonb) $q$, f5t.m(67) || jsonb_build_object('expected_rev', 0)), '22023', 'doc201_claim_bad_expected_rev', 'X8d. deny: expected_rev 0 fails closed');
+select is(f5t.st(67) || '/' || f5t.rows(67), 'pending/-/-/0', 'X8e. ... the submission stays pending with no check row after the refusals');
 reset role;
 
 select * from finish();

@@ -111,6 +111,13 @@ export type RenewalQueueRow = {
    * approve sends it back so a checked tick is refused when HR edited the address after the reviewer's page loaded. `null` = none (or the read failed).
    */
   addressStamp: string | null
+  /**
+   * The submission's row revision (`doc201_renewal_submissions.rev`), read in the SAME statement as every other field of the row (it is a column of
+   * v_doc201_renewal_submissions), so it identifies the data the reviewer is shown. Approve sends it back (`expectedRev`) so a renewal that was rejected
+   * and reopened, or otherwise changed, after the reviewer opened it is refused instead of approved.
+   * `null` = the view did not return a valid revision: the client refuses to approve such a waiting row until the page is refreshed.
+   */
+  rev: number | null
 }
 
 export type RenewalApproverCheck = {
@@ -184,6 +191,7 @@ function mapRow(r: any, nameByUserId: Map<string, string>, today: string, nowMs:
     address: null,
     approverCheck: null,
     addressStamp: null,
+    rev: Number.isSafeInteger(Number(r.rev)) && Number(r.rev) > 0 ? Number(r.rev) : null,
   }
 }
 
@@ -240,7 +248,7 @@ const SELECT = `id, employee_id, old_expiry, proposed_expiry, approved_expiry, i
   mime_type, submitted_at, submitted_by, status, rejected_reason, decided_at, decided_by,
   employee_name, guard_code, employee_user_id, employee_linked_user_ids,
   detachment_name, document_label, document_key,
-  hard_copy_promised_by, hard_copy_promise_kind, hard_copy_collected_on, hard_copy_promiser_role, recorded_expiry, claim_id`
+  hard_copy_promised_by, hard_copy_promise_kind, hard_copy_collected_on, hard_copy_promiser_role, recorded_expiry, claim_id, rev`
 
 // Submitter + decider name resolution now lives in `lib/employees/user-names`
 // so the supervisors-portal reader (which names the deciding admin on rejected

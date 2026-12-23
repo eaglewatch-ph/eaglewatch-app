@@ -9,8 +9,7 @@ import { MilestoneTierList } from './MilestoneTierList'
 import { MILESTONE_TIERS } from './tiers'
 
 // Dot marker color per tier — kept local to this list layout (the shared
-// MILESTONE_TIERS only carries the badge, used by both this card and the
-// Awards worklist filter/column).
+// MILESTONE_TIERS only carries the badge colors, which only this card uses).
 const DOT_BY_YEARS: Record<number, string> = {
   30: 'bg-indigo-500', 25: 'bg-violet-500', 20: 'bg-rose-500', 15: 'bg-orange-500',
   10: 'bg-amber-500', 5: 'bg-emerald-500', 1: 'bg-sky-500',

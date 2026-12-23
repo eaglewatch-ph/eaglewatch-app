@@ -151,12 +151,14 @@ const RECORD_CHANGED_SINCE_OPEN = 'This record changed since you opened it. Refr
 const LAST_DAY_REQUIRED = 'Enter the last working day.'
 const RESIGNATION_NOT_ON = "Resignation letters aren't switched on yet."
 const TRY_AGAIN_MINUTE = 'Try again in a minute.'
+const HR_ONLY_SCAN_FOLDER = "This document's type changed while you were saving — reload and try again."
 
 /**
  * The refusals the database raises for a resignation letter (matched on code AND exact message, never logged by message). null = not one.
  * resignation_last_day_required: a letter without a last working day. resignation_type_inactive: the type is not switched on.
  * resignation_type_change_forbidden: a record changed type to or from the letter (a change the app already refuses up front; this is the race).
  * resignation_letter_not_live: a scan written onto a letter whose filing ended (an exit) before the write.
+ * hr_only_scan_folder (not a letter): an HR-only record would keep a scan outside its type's own folder (a type change and an attach raced).
  */
 function resignationRefusal(error: any, status: number | undefined, creating = false): string | null {
   if (error?.code !== '22023' || !isDefiniteRefusal(error, status)) return null
@@ -164,12 +166,17 @@ function resignationRefusal(error: any, status: number | undefined, creating = f
   if (error.message === 'resignation_type_inactive') return RESIGNATION_NOT_ON
   if (error.message === 'resignation_type_change_forbidden') return LETTER_NO_TYPE_CHANGE
   if (error.message === 'resignation_letter_not_live') return creating ? LETTER_GUARD_LEFT_NO_SCAN : LETTER_CHANGED_SINCE_OPEN   // a create has no dialog to reload: the scan is the cause
+  if (error.message === 'hr_only_scan_folder') return HR_ONLY_SCAN_FOLDER
   return null
 }
 
-/** The database's own liveness refusal of a scan written onto a letter an exit just ended (same lock as the exit): definite, nothing written. */
+/**
+ * The database's own refusal of a file write: a scan onto a letter an exit just ended (same lock as the exit), or outside an HR-only record's
+ * folder. Definite, nothing written; the row the caller holds is out of date.
+ */
 function attachLetterRefusal(error: any, status: number | undefined): { ok: false; error: string; stale: true } | null {
-  return resignationRefusal(error, status) === LETTER_CHANGED_SINCE_OPEN ? { ok: false, error: LETTER_CHANGED_SINCE_OPEN, stale: true } : null
+  const text = resignationRefusal(error, status)
+  return text === LETTER_CHANGED_SINCE_OPEN || text === HR_ONLY_SCAN_FOLDER ? { ok: false, error: text, stale: true } : null
 }
 
 /**
@@ -373,6 +380,9 @@ export async function upsertDocumentRecord(input: {
   const limit = await gate('default_server_action', `user:${userId}`, { userId, resourceType: 'employee_document_records' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'default_server_action').message }
   if (!input.employeeId || !input.documentTypeId) return { ok: false, error: 'Employee and document type are required.' }
+  // One spelling from here on: the id is compared as text (licence, letter, HR-only), and Postgres also reads a hyphenless or upper-case one.
+  if (!UUID_RE.test(input.documentTypeId)) return { ok: false, error: 'The document type is not valid — reload and try again.' }
+  input = { ...input, documentTypeId: input.documentTypeId.toLowerCase() }
   const expectedGen = typeof input.expectedGeneration === 'string' ? input.expectedGeneration : null
   if (expectedGen !== null && !UUID_RE.test(expectedGen)) return { ok: false, error: 'The document version is not valid — reload and try again.' }
   const seenLicenseGen = input.seenLicenseGeneration
@@ -396,8 +406,7 @@ export async function upsertDocumentRecord(input: {
   // supervisors. Decided here for every letter write (create, edit, bulk), whatever the dialog sent.
   if (input.filePath) {
     const keys = await typeKeysOf(admin, [input.documentTypeId])
-    // one id asked, one row back: the map is keyed by the CANONICAL id Postgres returns (an upper-case spelling of the letter type id still
-    // resolves to the letter row), so the key and the folder come from the returned row, and a type that does not resolve is refused
+    // one id asked, one row back: the key and the folder come from the returned row, and a type that does not resolve is refused
     const resolved = keys ? [...keys.entries()][0] : undefined
     if (!resolved) return { ok: false, error: saveFailure.refused }
     const [canonicalTypeId, typeKey] = resolved
@@ -479,11 +488,12 @@ export async function upsertDocumentRecord(input: {
         // A letter's scan lives in the letter-only folder (admin-tier reads it): a record never changes type to or from the letter.
         if (keys.get(prev.document_type_id) === RESIGNATION_LETTER_DOC_KEY) return { ok: false, error: LETTER_NO_TYPE_CHANGE }
         if (keys.get(input.documentTypeId) === RESIGNATION_LETTER_DOC_KEY) return { ok: false, error: LETTER_NO_TYPE_CHANGE_IN }
-        // A kept scan stays in the old type's folder, which is what storage reads: it never crosses the HR-only boundary.
+        // A kept scan stays in the old type's folder, which is what storage reads: it never crosses the HR-only boundary, and an HR-only
+        // record takes a scan from its own folder only (the database refuses anything else), so it is not kept between two HR-only types.
         if (prev.file_path && (input.filePath === undefined || input.filePath === prev.file_path)) {
           const hrOnly = await hrOnlyOf(admin, [prev.document_type_id, input.documentTypeId])
           if (!hrOnly) return { ok: false, error: saveFailure.refused }
-          if (hrOnly.has(prev.document_type_id) !== hrOnly.has(input.documentTypeId.toLowerCase())) return { ok: false, error: HR_ONLY_TYPE_CHANGE }
+          if (hrOnly.has(prev.document_type_id) || hrOnly.has(input.documentTypeId)) return { ok: false, error: HR_ONLY_TYPE_CHANGE }
         }
       }
 

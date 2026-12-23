@@ -25,7 +25,7 @@ const profileHref = (id: string) => `/dashboard/admin/human-resources/employees/
 
 const columns: RTColumn<AwolGuardRow>[] = [
   { id: 'name', label: 'Name', card: 'name', thClassName: 'min-w-44', render: r => <Link href={profileHref(r.id)} className={cn(TAP_MD, 'inline-flex min-w-0 items-center break-words font-medium text-link hover:underline md:inline')}>{r.name}</Link> },
-  { id: 'code', label: 'Code', card: 'code', render: r => r.code ?? '—', cardRender: r => r.code },
+  { id: 'code', label: 'Code', card: 'code', tdClassName: 'whitespace-nowrap', render: r => r.code ?? '—', cardRender: r => r.code },
   { id: 'hireDate', label: 'Hired', render: r => <PhtDate ymd={r.hireDate} className="tabular-nums" /> },
   {
     id: 'exitDate', label: 'AWOL', card: 'fact',

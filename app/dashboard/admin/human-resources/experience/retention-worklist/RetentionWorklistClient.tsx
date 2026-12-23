@@ -39,14 +39,14 @@ const watchedChip = (r: RetentionGuardRow) => (r.highChurn ? <StatusChip tone="w
 /** Shared guard columns; the flat view appends site/supervisor columns. */
 const baseColumns: RTColumn<RetentionGuardRow>[] = [
   { id: 'name', label: 'Name', card: 'name', thClassName: 'min-w-44', render: r => <Link href={profileHref(r.id)} className={cn(TAP_MD, 'inline-flex min-w-0 items-center break-words font-medium text-link hover:underline md:inline')}>{r.name}</Link> },
-  { id: 'code', label: 'Code', card: 'code', render: r => r.code ?? '—', cardRender: r => r.code },
+  { id: 'code', label: 'Code', card: 'code', tdClassName: 'whitespace-nowrap', render: r => r.code ?? '—', cardRender: r => r.code },
   { id: 'status', label: 'Status', render: r => employeeStatusText(r.status) },
   // cardLabel '': the card's fact line already says when they were hired.
   { id: 'hireDate', label: 'Hired', cardLabel: '', render: r => <PhtDate ymd={r.hireDate} className="tabular-nums" /> },
   {
     id: 'daysOnPost', label: `Day of ${EARLY_EXIT_DAYS}`, align: 'right', card: 'fact',
     render: r => (
-      <span className="inline-flex flex-wrap items-center justify-end gap-2 font-medium tabular-nums">
+      <span className="inline-flex items-center justify-end gap-2 whitespace-nowrap font-medium tabular-nums">
         Day {r.daysOnPost}
         {criticalChip(r)}
       </span>
@@ -109,8 +109,8 @@ function SiteSection({ site, trailing12From, today }: {
           </Link>
         }
       >
-        <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-          {site.client ? <span className="break-words">{site.client} ·</span> : null}
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+          {site.client ? <span className="break-words">{site.client}</span> : null}
           {site.supervisors.length > 0
             ? <span className="break-words">Supervisor{site.supervisors.length === 1 ? '' : 's'}: {site.supervisors.join(', ')}</span>
             : <StatusChip tone="warning" icon="attention">No active supervisor assigned</StatusChip>}

@@ -24,7 +24,7 @@ const profileHref = (id: string) => `/dashboard/admin/human-resources/employees/
 function ageChip(r: SubReasonWorklistRow) {
   const days = r.daysSinceExit
   return (
-    <StatusChip tone={days <= 14 ? 'info' : days <= 45 ? 'warning' : 'neutral'}>
+    <StatusChip className="whitespace-nowrap" tone={days <= 14 ? 'info' : days <= 45 ? 'warning' : 'neutral'}>
       {days === 0 ? 'Today' : `${days.toLocaleString('en-US')} day${days === 1 ? '' : 's'} ago`}
     </StatusChip>
   )
@@ -50,7 +50,7 @@ function recordButton(r: SubReasonWorklistRow) {
 
 const columns: RTColumn<SubReasonWorklistRow>[] = [
   { id: 'name', label: 'Guard', card: 'name', thClassName: 'min-w-44', render: r => <Link href={profileHref(r.employeeId)} className={cn(TAP_MD, 'inline-flex min-w-0 items-center break-words font-medium text-link hover:underline md:inline')}>{r.name}</Link> },
-  { id: 'code', label: 'Code', card: 'code', render: r => r.code ?? '—', cardRender: r => r.code },
+  { id: 'code', label: 'Code', card: 'code', tdClassName: 'whitespace-nowrap', render: r => r.code ?? '—', cardRender: r => r.code },
   {
     id: 'exitDate', label: 'Exit date', card: 'fact',
     render: r => <PhtDate ymd={r.exitDate} className="tabular-nums" />,

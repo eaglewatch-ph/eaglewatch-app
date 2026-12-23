@@ -7,9 +7,10 @@
 -- COLUMN. document_types.hr_only boolean NOT NULL: added with DEFAULT false (existing rows read false), then the default
 -- becomes true, so a type created later is HR-only until it is opened.
 -- WRONG ORDER. If the catalog file ran first, the rows it inserted are set HR-only and not chased when the columns are first
--- created. They are told apart from every other type by the created_at they share with its 'pltc_certificate' row (one INSERT,
--- so one now()), within its sort_order 1010..2350. No such row (the normal order) = nothing is touched. A re-run touches no row
--- (a type opened since stays open).
+-- created. They are one INSERT, so they share one created_at: the largest group sharing a created_at within its sort_order
+-- 1010..2350, taken only at 20 rows or more (types made by hand never share a timestamp like that), whatever keys existed before.
+-- No such group (the normal order) = nothing is touched. The first run is refused if any group of 2 or more there still has an
+-- open or chased row. A re-run touches no row (a type opened since stays open).
 -- HARD COPIES (owner decision 2026-12-23): originals of the new types are not chased. document_types.chase_hard_copy (existing rows
 -- true, new rows false; independent of hr_only). doc201_copy_rows leaves such a paper out unless it has an active promise or
 -- collected mark; p_whole_file (also on doc201_copy_status) lists everything, for the employee profile and HR's due-date dialog.
@@ -65,7 +66,8 @@ BEGIN
   IF v_first THEN
     UPDATE public.document_types SET hr_only = true, chase_hard_copy = false
      WHERE sort_order BETWEEN 1010 AND 2350
-       AND created_at = (SELECT c.created_at FROM public.document_types c WHERE c.key = 'pltc_certificate');
+       AND created_at = (SELECT c.created_at FROM public.document_types c WHERE c.sort_order BETWEEN 1010 AND 2350
+                          GROUP BY c.created_at HAVING count(*) >= 20 ORDER BY count(*) DESC LIMIT 1);
   END IF;
   COMMENT ON COLUMN public.document_types.hr_only IS
     'TRUE: records, scans and history of this type are readable by HR / the admin tier only (and the guard''s own rows). New types default to TRUE; set FALSE to open a type to the in-scope supervisor and Security Assistant.';
@@ -203,10 +205,9 @@ BEGIN
                     AND column_name = 'chase_hard_copy' AND is_nullable = 'NO' AND column_default = 'false') THEN
     v_problems := v_problems || 'document_types.chase_hard_copy is not NOT NULL DEFAULT false'::text;
   END IF;
-  IF v_first AND EXISTS (SELECT 1 FROM public.document_types
-                          WHERE sort_order BETWEEN 1010 AND 2350
-                            AND created_at = (SELECT c.created_at FROM public.document_types c WHERE c.key = 'pltc_certificate')
-                            AND (NOT hr_only OR chase_hard_copy)) THEN
+  -- independent of the UPDATE's choice of group: rows made together must all be HR-only and not chased
+  IF v_first AND EXISTS (SELECT 1 FROM public.document_types WHERE sort_order BETWEEN 1010 AND 2350
+                          GROUP BY created_at HAVING count(*) >= 2 AND bool_or(NOT hr_only OR chase_hard_copy)) THEN
     v_problems := v_problems || 'a catalog type present before this file is open or chased'::text;
   END IF;
   FOR r IN SELECT * FROM (VALUES

@@ -55,7 +55,7 @@ export default function Doc201ProfilePanel({
   return (
     <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
       <header className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-3 flex-wrap">
-        <h2 className="text-sm font-semibold text-gray-800">201 Files</h2>
+        <h2 className="text-sm font-semibold text-gray-800">Dates from HR&apos;s 201 list</h2>
         <span className="text-xs text-gray-500">
           {dataAsOfLabel
             ? `From the 201-list import · ${dataAsOfLabel}`

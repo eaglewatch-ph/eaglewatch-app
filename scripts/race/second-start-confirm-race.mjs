@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // EW #313: a confirmation that commits while a guard's second own Start is in flight is kept, and the Start is refused with day_already_ended.
 //
-// WHY THIS EXISTS. pgTAP runs in one transaction, so it cannot show a commit landing between the refusal check and the erase. Two psql sessions can: A confirms the guard's DTR cell and holds the
-// transaction ~4 s; B (the guard's session, with the replace-day confirmation header) files the second Start meanwhile. guard_soundoffs_replace_day must WAIT for A and then read the confirmation.
+// WHY THIS EXISTS. pgTAP runs in one transaction, so it cannot show a commit landing between the refusal check and the erase. Two psql sessions can: A confirms the guard's DTR cell and stays in that
+// transaction; B (the guard's session, with the replace-day confirmation header) then files the second Start. guard_soundoffs_replace_day must WAIT for A and then read the confirmation. The script sends
+// A's commit only after pg_blocking_pids shows B blocked by A (waiting at most ~20 s): elapsed time would also count a B that merely started late and read an already committed confirmation.
 // A check made without locks sees the cell unconfirmed, erases the day, and the rebuild deletes the confirmed cell.
-//   1 race     A confirms while B is in flight -> B waits for A, then day_already_ended, the cell still confirmed, End and Start still live
+//   1 race     A confirms while B is in flight -> B is seen blocked by A, then day_already_ended, the cell still confirmed, End and Start still live
 //   2 control  no confirmation, same call -> the Start is accepted and the earlier Start and End are soft-deleted (proves the arm can pass)
 //
 // Not a vitest file and nothing runs it in CI. Needs a PRIVATE local stack (the dedicated eaglewatch-pipeline one) that carries the isolated-stack marker of lib/race-guard.mjs; `supabase db reset` removes it, so mark it again with:
@@ -43,23 +44,31 @@ function session(sql, onOut = () => {}) {
   let err = ''
   child.stdout.on('data', onOut)
   child.stderr.on('data', (d) => { err += d })
+  child.stdin.on('error', () => {}) // a session that already exited: its status and stderr say why
   const done = new Promise((res) => child.on('close', (status) => res({ status, err })))
-  child.stdin.end(sql)
-  return done
+  child.stdin.write(`${sql}\n`)
+  return { done, end: (tail) => child.stdin.end(tail) }
 }
 
-// session A: confirm the guard's cell, report it (the row locks are held from here), hold the transaction, commit. Resolves once A has reported; `done` resolves at exit.
-async function holdConfirmation(n, seconds) {
+// session A: confirm the guard's cell and report its backend pid (the row locks are held from here), then stay in the transaction until `release` sends the commit. Resolves once A has reported.
+async function holdConfirmation(n) {
   let out = ''
   let reported
   const locked = new Promise((res) => { reported = res })
-  const done = session(`begin;
+  const a = session(`begin;
     update public.dtr_entries set confirmed_at = now(), confirmed_by = '${USER(n)}' where guard_id = '${GUARD(n)}';
-    select 'locked';
-    select pg_sleep(${seconds});
-    commit;`, (d) => { out += d; if (out.includes('locked')) reported() })
-  await Promise.race([locked, done.then(({ status, err }) => { if (!out.includes('locked')) throw new Error(`the confirmation session ended before locking (exit ${status}): ${err.trim().slice(0, 500)}`) })])
-  return { done }
+    select 'locked ' || pg_backend_pid();`, (d) => { out += d; const m = /locked (\d+)\n/.exec(out); if (m) reported(Number(m[1])) })
+  const pid = await Promise.race([locked, a.done.then(({ status, err }) => { throw new Error(`the confirmation session ended before locking (exit ${status}): ${err.trim().slice(0, 500)}`) })])
+  return { pid, release: () => { a.end('commit;\n'); return a.done } }
+}
+// true once this run's B session is seen blocked by backend `pid`; false when B exits first or after 20 s
+const B_NAME = `race-b-${RUN}`
+async function seenBlockedBy(pid, exited) {
+  for (const until = Date.now() + 20000; Date.now() < until && !exited();) {
+    if (psql(`select count(*) from pg_stat_activity where application_name = '${B_NAME}' and ${pid} = any(pg_blocking_pids(pid));`) !== '0') return true
+    await new Promise((res) => setTimeout(res, 100))
+  }
+  return false
 }
 
 // The PRIMARY gate, before any write: the database must carry the isolated-stack marker of a stack that is not the shared one.
@@ -86,12 +95,17 @@ function seed(n) {
   return psql(`select e.id || ',' || s.id || '@' || md5(coalesce(e.hours_rendered::text, '') || '|' || coalesce(extract(epoch from e.updated_at)::text, ''))
     from public.guard_soundoffs e join public.guard_soundoffs s on s.guard_id = e.guard_id and s.type = 'start' where e.guard_id = '${GUARD(n)}' and e.type = 'end';`)
 }
-const secondStart = (n, token) => session(`begin;
+function secondStart(n, token) {
+  const b = session(`set application_name = '${B_NAME}';
+  begin;
   select set_config('request.jwt.claims', '{"sub":"${USER(n)}","role":"authenticated"}', true);
   select set_config('request.headers', '{"x-ew-replace-day":"${token}"}', true);
   set local role authenticated;
   insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, shift, type, submitted_at) values ('${GUARD(n)}', '${USER(n)}', '${DET}', 'DS', 'start', now());
   commit;`)
+  b.end()
+  return b.done
+}
 // confirmed cells | live sound-off types | soft-deleted sound-off types
 const state = (n) => psql(`select (select count(*) from public.dtr_entries where guard_id = '${GUARD(n)}' and confirmed_at is not null) || '|'
   || (select coalesce(string_agg(type, ',' order by submitted_at) filter (where deleted_at is null), '') || '|'
@@ -104,15 +118,20 @@ try {
   psql(`insert into public.detachments (id, name, area, city, start_date) values ('${DET}', 'Race Detachment ${RUN}', 'NCR', 'Race City', '2025-01-01');`)
 
   const token = seed(1)
-  const confirm = await holdConfirmation(1, 4)
-  const startedAt = Date.now()
-  const b = await secondStart(1, token)
-  const waitedMs = Date.now() - startedAt
-  const a = await confirm.done
+  const confirm = await holdConfirmation(1)
+  let blocked = false, second, a, b
+  try {
+    let exited = false
+    second = secondStart(1, token).finally(() => { exited = true })
+    blocked = await seenBlockedBy(confirm.pid, () => exited)
+  } finally { // also on a throw: commit A and let both sessions end before the cleanup
+    a = await confirm.release()
+    b = await second
+  }
   if (a.status !== 0) throw new Error(`the confirmation session failed: ${a.err.trim().slice(0, 500)}`)
   const after = state(1)
-  report('race', b.status !== 0 && b.err.includes('day_already_ended') && after === '1|start,end|' && waitedMs >= 2000,
-    `second Start ${b.status === 0 ? 'accepted' : `refused (${b.err.trim().split('\n')[0].replace(/^.*ERROR:\s*/, '')})`} after waiting ${waitedMs} ms; confirmed|live|deleted = ${after} (want 1|start,end|)`)
+  report('race', blocked && b.status !== 0 && b.err.includes('day_already_ended') && after === '1|start,end|',
+    `second Start ${blocked ? 'seen blocked by the confirmation' : 'NEVER seen blocked by the confirmation'}, then ${b.status === 0 ? 'accepted' : `refused (${b.err.trim().split('\n')[0].replace(/^.*ERROR:\s*/, '')})`}; confirmed|live|deleted = ${after} (want 1|start,end|)`)
 
   const c = await secondStart(2, seed(2))
   const replaced = state(2)

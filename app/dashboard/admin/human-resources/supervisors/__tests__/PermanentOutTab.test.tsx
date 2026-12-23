@@ -9,7 +9,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // who matches by an old guard code or a post name, or lets everyone through; (6) people with no date out crowd the top of "newest first";
 // (7) someone with no status row shows no date although employment history has one, or shows an old stint's end while a later one is open;
 // (8) a post they held besides the last one is not listed (its assignment row is deleted on the way out), or shows another post's rate;
-// (9) the CSV export reads the record for someone without HR access, or stops at the tab's first 50 people.
+// (9) the CSV export reads the record for someone without HR access, or stops at the tab's first 50 people;
+// (10) Excel shows the export's ₱ as garbage and treats its allowance columns as text, so they cannot be added up.
 const orderCalls: { table: string; col: string; ascending?: boolean; nullsFirst?: boolean }[] = []
 const state = {
   employeesError: null as unknown, allowanceError: null as unknown, episodesError: null as unknown,
@@ -231,5 +232,15 @@ describe('PermanentOutTab', () => {
     const lines = (await (await exportCsv('?view=permanent_out&page=2&q=match')).text()).split('\r\n')
     expect(lines).toHaveLength(56)
     expect(lines.slice(1).every((l) => l.startsWith('Match '))).toBe(true)
+  })
+
+  it('the export opens in Excel with a readable ₱ and allowances it can add up', async () => {
+    state.allowance = [
+      { employee_id: 'e1', detachment_id: 'd-old', client_subsidized: '900', agency_subsidized: null, detachments: { name: 'Older Post' } },
+      { employee_id: 'e1', detachment_id: 'd-new', client_subsidized: '2,500', agency_subsidized: 'per memo', detachments: { name: 'Latest Post' } },
+    ]
+    const bytes = new Uint8Array(await (await exportCsv()).arrayBuffer())
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]) // text() drops the marker, so check the bytes
+    expect(new TextDecoder().decode(bytes)).toContain(',Latest Post,,2500,per memo,Older Post: ₱900 client,')
   })
 })

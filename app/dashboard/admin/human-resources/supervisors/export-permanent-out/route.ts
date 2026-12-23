@@ -15,9 +15,11 @@ import { createClient } from '@/lib/supabase/server'
 
 export const dynamic = 'force-dynamic'
 
+/** A plain number, so a spreadsheet can add the column up; stored text that is not an amount passes through. */
 const rate = (stored: string | null) => {
-  const amount = formatAllowance(stored)
-  return amount === '—' ? '' : amount
+  if (formatAllowance(stored) === '—') return ''
+  const amount = Number(stored!.replace(/[,\s]/g, ''))
+  return Number.isFinite(amount) ? amount : stored!.trim()
 }
 
 const DATE_SOURCE = { status_change: 'Status change', employment_history: 'Employment history' } as const
@@ -43,7 +45,8 @@ export async function GET(req: NextRequest) {
   const query = parsePermanentOutQuery(Object.fromEntries(req.nextUrl.searchParams))
   try {
     const rows = filterAndSortPermanentOut(await loadPermanentOut(await createClient()), query)
-    return csvResponse(`permanent-out-${todayPHT()}.csv`, toCsv(COLUMNS, rows))
+    // BOM: without it Excel misreads the ₱ in Other Posts and the ñ in names (as api/export/ci-stats does).
+    return csvResponse(`permanent-out-${todayPHT()}.csv`, '﻿' + toCsv(COLUMNS, rows))
   } catch (error) {
     console.error('[permanent-out] export failed', { error })
     return new Response('Export failed. Please try again.', { status: 500 })

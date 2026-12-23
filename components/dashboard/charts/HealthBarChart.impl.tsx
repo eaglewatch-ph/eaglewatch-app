@@ -8,7 +8,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { BarChart, Bar, Cell, Rectangle, XAxis, YAxis, CartesianGrid, ReferenceLine } from 'recharts'
+import { BarChart, Bar, Cell, Rectangle, Text, XAxis, YAxis, CartesianGrid, ReferenceLine } from 'recharts'
 import { useIsMobile } from '@/lib/use-is-mobile'
 import {
   ChartContainer,
@@ -140,6 +140,39 @@ function ellipsize(label: string, maxChars: number): string {
   return `${label.slice(0, keep)}…${label.slice(-keep)}`
 }
 
+/** Axis text size: the design system's 12 px floor. */
+const TICK_PX = 12
+/** recharts wraps a label by its `style` size, never by `fontSize`, and needs the unit: a bare 12 is ignored (16 px). */
+const TICK_STYLE = { fontSize: `${TICK_PX}px` }
+
+/**
+ * Upright category label for the phone axis that names every bar (`forceAllTicks`). It wraps between words to its
+ * bar's slot; when `stepped`, every other label sits one line lower and so has two slots to itself.
+ */
+function SlotTick({ x, y, width = 0, visibleTicksCount = 1, index = 0, payload, fill, stepped }: {
+  x?: number | string
+  y?: number | string
+  width?: number | string
+  visibleTicksCount?: number
+  index?: number
+  payload?: { value?: string | number }
+  fill?: string
+  stepped: boolean
+}) {
+  const slot = Number(width) / Math.max(1, visibleTicksCount)
+  return (
+    <Text
+      x={x} y={Number(y) + (stepped && index % 2 === 1 ? TICK_PX + 2 : 0)}
+      width={stepped ? slot * 2 - 6 : slot - 3}
+      textAnchor="middle" verticalAnchor="start"
+      fontSize={TICK_PX} style={TICK_STYLE} fill={fill}
+      className="recharts-cartesian-axis-tick-value"
+    >
+      {String(payload?.value ?? '')}
+    </Text>
+  )
+}
+
 /**
  * recharts hands a custom `shape` its own rect AND — unconditionally, with no `background`
  * prop needed on the <Bar> — a `background` rect: full plot height, and the bar's OWN width
@@ -263,6 +296,9 @@ export function HealthBarChart({
   // a pile-up: a 12-month series has more labels than a phone has room for at
   // any angle, and recharts' auto-skip is the right answer there.
   const forceAllTicks = isMobile && layout === 'horizontal' && rows.length <= 7
+  // Every label's first word shares the top line. With 6 or 7 categories a phone slot is ~41–50px, so names of 8+
+  // letters ("Pampanga", "Zambales") would run into each other there: alternate labels then step down a line.
+  const stepTicks = forceAllTicks && rows.length > 5 && rows.some(r => String(r[xKey]).split(' ')[0].length >= 8)
   const router = useRouter()
   if (rows.length === 0) {
     return (
@@ -289,29 +325,29 @@ export function HealthBarChart({
         accessibilityLayer
         data={rows}
         layout={layout}
-        margin={{ left: layout === 'vertical' ? vertLeftMargin : 4, right: 8, top: 4, bottom: 4 }}
+        // 12 when stepped: a long last label ("Nueva Ecija") is wider than its own slot.
+        margin={{ left: layout === 'vertical' ? vertLeftMargin : 4, right: stepTicks ? 12 : 8, top: 4, bottom: 4 }}
       >
         <CartesianGrid vertical={layout === 'horizontal'} horizontal={layout === 'vertical'} />
         {layout === 'horizontal' ? (
           <>
             <XAxis
               dataKey={xKey} tickLine={false} axisLine={false} tickMargin={4}
-              fontSize={forceAllTicks ? 10 : 11}
-              // Upright ticks, one line each, deliberately NOT angled. An
-              // angled `textAnchor="end"` label hangs to the LEFT of its own
-              // tick, so the first category runs off the chart ("AWOL
-              // (Permanent)" rendered as "WOL (Permanent)") and no fixed left
-              // margin fixes it for an arbitrary label. At ≤7 categories a
-              // 324px phone chart gives each band ≥45px, which fits every
-              // label this app plots once the font drops to 10px — the drop
-              // was recharts' auto-skip at 11px, not a lack of room.
-              {...(forceAllTicks ? { interval: 0 as const, height: 28 } : {})}
+              fontSize={TICK_PX}
+              // Upright ticks, deliberately NOT angled. An angled
+              // `textAnchor="end"` label hangs to the LEFT of its own tick, so
+              // the first category runs off the chart ("AWOL (Permanent)"
+              // rendered as "WOL (Permanent)") and no fixed left margin fixes
+              // it for an arbitrary label. The 36px holds two 12px lines.
+              {...(forceAllTicks
+                ? { interval: 0 as const, height: 36, tick: (t: object) => <SlotTick {...t} stepped={stepTicks} /> }
+                : {})}
             />
             <YAxis
               tickLine={false}
               axisLine={false}
               width={28}
-              fontSize={11}
+              fontSize={TICK_PX}
               // 4-digit counts overflow the 28px axis — compact to '3k'
               // (same convention as HealthLineChart).
               tickFormatter={(v: number) => (Math.abs(v) >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
@@ -319,18 +355,22 @@ export function HealthBarChart({
           </>
         ) : (
           <>
-            <XAxis type="number" tickLine={false} axisLine={false} fontSize={11} />
+            <XAxis type="number" tickLine={false} axisLine={false} fontSize={TICK_PX} />
             <YAxis
               dataKey={xKey}
               type="category"
               tickLine={false}
               axisLine={false}
               width={catWidth}
-              fontSize={11}
+              fontSize={TICK_PX}
+              tick={{ style: TICK_STYLE }}
+              // The default gap (5) drops every other name from a 22px row at
+              // 12px (Tenure Distribution: 5 bands in 150px).
+              minTickGap={2}
               // Ellipsis only when the caller sized the axis explicitly —
               // default-width consumers keep their exact previous rendering.
               tickFormatter={categoryWidth != null
-                ? (v: string) => ellipsize(String(v), Math.floor(catWidth / 6.5))
+                ? (v: string) => ellipsize(String(v), Math.floor(catWidth / 7))
                 : undefined}
             />
           </>
@@ -347,7 +387,7 @@ export function HealthBarChart({
               // within the plot area.
               position: 'insideTopRight',
               fill: 'hsl(var(--muted-foreground))',
-              fontSize: 10,
+              fontSize: TICK_PX,
             }}
           />
         )}

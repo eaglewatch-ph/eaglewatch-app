@@ -20,7 +20,7 @@ const HINT: Record<GuardLang, string> = {
 /** The line under the date field; the host points the field's aria-describedby at `id`. */
 export function IncidentDateHint({ id }: { id: string }) {
   const lang = useGuardLang()
-  return <p id={id} className="mt-1 text-xs text-gray-500">{HINT[lang]}</p>
+  return <p id={id} className="mt-1 text-xs text-muted-foreground">{HINT[lang]}</p>
 }
 
 /** `new`: compared with the Submit tap. `edit`: compared with when the report was first filed. */

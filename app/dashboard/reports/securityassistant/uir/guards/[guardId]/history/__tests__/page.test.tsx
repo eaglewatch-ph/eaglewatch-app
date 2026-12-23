@@ -379,6 +379,24 @@ describe('guard UIR history page — the UIR table', () => {
     render(await call(GOOD, { status: 'nope', uirMonth: '2026-13', det: "x' or 1=1" }))
     expect(listCall()!.ops.some((o) => ['gte', 'lt'].includes(String(o[0])) || o[1] === 'detachment_id' || o[1] === 'review_status')).toBe(false)
   })
+  // MUTATION: drop the form's key -> after Clear filters / Show month (soft navigations) the selects keep their old value and the next Apply restores a cleared filter
+  it('R1-B1: the filter selects follow the URL on a soft navigation (same mounted form, new filters)', async () => {
+    const det = '9a1b6c1e-8d4a-4b7e-9c10-2a5d7e9f0b99'
+    h.uir = (c) => (c.kind === 'head' ? { count: 1, error: null } : { data: [row(1, { detachment_id: det })], error: null })
+    const { rerender } = render(await call(GOOD, { uirMonth: '2026-11', det }))
+    const selects = () => [screen.getByLabelText('Month'), screen.getByLabelText('Detachment')] as HTMLSelectElement[]
+    expect(selects().map((s) => s.value)).toEqual(['2026-11', det])
+    rerender(await call(GOOD, {}))
+    expect(selects().map((s) => s.value)).toEqual(['', ''])
+  })
+  // MUTATION: build detOptions from the lean read only -> a failed lean read shows "All detachments" while the list is still filtered, and Apply drops the filter
+  it('R1-B3: the active detachment stays selected when the lean read failed', async () => {
+    const det = '9a1b6c1e-8d4a-4b7e-9c10-2a5d7e9f0b99'
+    h.uir = (c) => (c.kind === 'head' ? { count: 1, error: null } : c.kind === 'lean' ? { data: null, error: { code: '57014' } } : { data: [row(1)], error: null })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(await call(GOOD, { det }))
+    expect((screen.getByLabelText('Detachment') as HTMLSelectElement).value).toBe(det)
+  })
   it('?status=late pages the late rows by their ids; the incident type column shows; the calendar links the month into the table', async () => {
     const late = (n: number) => ({ ...row(n), filed_at: '2026-11-09T04:00:00+00:00', created_at: '2026-11-09T04:00:00+00:00' })
     h.uir = (c) => (c.kind === 'lean' ? { data: [late(1), row(2), late(3)], error: null } : c.kind === 'list' ? { data: [late(1), late(3)], error: null } : { count: 9, error: null })

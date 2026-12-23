@@ -203,8 +203,10 @@ export default async function GuardUirHistoryPage({
     ...(lean ?? []).flatMap((r) => (r.incident_date ? [phtDateOf(r.incident_date).slice(0, 7)] : [])),
     ...(filters.month ? [filters.month] : []),
   ])).sort().reverse()
-  const detOptions = Array.from(new Map((lean ?? []).flatMap((r) => (r.detachment_id ? [[r.detachment_id, r.detachments?.name ?? 'Unnamed detachment'] as const] : []))))
-    .sort((a, b) => a[1].localeCompare(b[1]))
+  const detMap = new Map((lean ?? []).flatMap((r) => (r.detachment_id ? [[r.detachment_id, r.detachments?.name ?? 'Unnamed detachment'] as const] : [])))
+  // Like the month picker: the active detachment stays an option even when the lean read failed or it has no in-scope rows.
+  if (filters.det && !detMap.has(filters.det)) detMap.set(filters.det, 'Selected detachment')
+  const detOptions = Array.from(detMap).sort((a, b) => a[1].localeCompare(b[1]))
   const filtersActive = filters.status !== 'all' || filters.month !== null || filters.det !== null
 
   const stats: { status: HistoryStatus; label: string; color: string }[] = [
@@ -305,7 +307,7 @@ export default async function GuardUirHistoryPage({
       <section id="uirs" aria-label="UIRs" className="space-y-3 scroll-mt-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           {/* A plain GET form: the status and the calendar's section / month ride along as hidden fields, the page is dropped. */}
-          <form method="get" action={`/dashboard/reports/securityassistant/uir/guards/${guardId}/history#uirs`} aria-label="Filter UIRs" className="flex flex-wrap items-end gap-2">
+          <form key={`${filters.month ?? ''}|${filters.det ?? ''}`} method="get" action={`/dashboard/reports/securityassistant/uir/guards/${guardId}/history#uirs`} aria-label="Filter UIRs" className="flex flex-wrap items-end gap-2">
             <input type="hidden" name="section" value={sectionKey} />
             <input type="hidden" name="month" value={month} />
             {filters.status !== 'all' && <input type="hidden" name="status" value={filters.status} />}

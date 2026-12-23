@@ -1,7 +1,9 @@
-import { Fragment } from 'react'
 import Link from 'next/link'
-import { BackLink } from '@/components/nav/BackLink'
-import { cn } from '@/lib/utils'
+import { unstable_rethrow } from 'next/navigation'
+import { Button } from '@/components/ui/button'
+import { LinkTabs } from '@/components/ui/link-tabs'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { PageHeading } from '@/components/ui/page-heading'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
@@ -10,13 +12,11 @@ import { requireAdmin } from '@/lib/auth'
 import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { EMPLOYEE_TYPE_LABELS } from '@/lib/employees'
-import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import type { EmployeeStatus, EmployeeType } from '@/types/master-lists'
 import RosterFilterBar from './RosterFilterBar'
 import SupervisorsToolbar, { type SupervisorsSortKey } from './SupervisorsToolbar'
-import SupervisorColumnToggles from './SupervisorColumnToggles'
-import { PhoneNumber } from '@/components/PhoneNumber'
-import SupervisorRowActions, { type ClusterDetachment } from './SupervisorRowActions'
+import RosterTable, { type RosterAllowance, type RosterRow } from './RosterTable'
+import type { ClusterDetachment } from './SupervisorRowActions'
 import PromotionsTab from './PromotionsTab'
 import PermanentOutTab from './PermanentOutTab'
 import PermanentOutBookmarkNotice from '../PermanentOutBookmarkNotice'
@@ -31,8 +31,6 @@ import { loadSupportRates } from '@/lib/allowance/support-rates-server'
 import { loadPoolScope } from '@/lib/allowance/pool-scope-loader'
 import type { ScopedAllowance } from '@/lib/allowance/pool-scope'
 import { dcByDetachment, rosterClusterKey } from '@/lib/allowance/roster-clusters'
-import DerivedCell from '@/app/dashboard/admin/clients/detachments/[id]/supervisors-tab/DerivedCell'
-import AllowanceStatusBadge from '@/components/admin/AllowanceStatusBadge'
 import { classifyAllowanceStatus, standardToNumber } from '@/lib/allowance/status-rule'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { parseDirectionFilter } from '@/lib/employees/reclassify-pure'
@@ -41,15 +39,8 @@ export const metadata = { title: 'Supervisors' }
 
 
 const VALID_SORTS: SupervisorsSortKey[] = ['asc', 'desc']
-// Section headers shown above each block, ordered top-to-bottom.
+// Region blocks of the roster, ordered top-to-bottom.
 const SECTION_ORDER: DemandSection[] = ['NCR', 'Luzon', 'Visayas', 'Mindanao']
-const SECTION_LABELS: Record<DemandSection, string> = {
-  'NCR':      'NCR',
-  'Luzon':    'LUZON',
-  'Visayas':  'VISAYAS',
-  'Mindanao': 'MINDANAO',
-}
-
 interface SearchParams {
   status?: EmployeeStatus
   det?: string
@@ -74,29 +65,8 @@ interface ProfileLite {
   promotion_order_date: string | null
 }
 
-export default async function SupervisorsPage({
-  searchParams,
-}: {
-  searchParams: Promise<SearchParams>
-}) {
-  await requireAdmin()
-  await requireAdminSection('human-resources')
-  const params = await searchParams
-  const supabase = await createClient()
-
-  // Tab switch: Roster (default) | Promotions history. The Promotions tab
-  // reads from employee_classification_changes via PromotionsTab; the roster
-  // JSX below is rendered unchanged when not on the Promotions tab.
-  // `dir` is already used at function-body scope (sort direction), so the
-  // promotions filter param is read as `promotionDir`.
-  const view =
-    params.view === 'promotions' ? 'promotions'
-    : params.view === 'permanent_out' ? 'permanent_out'
-    : params.view === 'allowance' ? 'allowance'
-    : 'roster'
-  const promotionDir = parseDirectionFilter(params.dir)
-  const page = Number(params.page) || 1
-
+/** Everything the Roster tab and the heading show. Throws on any failed read: a partial roster would look complete. */
+async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, params: SearchParams) {
   // Detachments for the filter dropdown — terminated detachments are hidden.
   // City + area both pulled so we can populate the city filter, resolve
   // city-scoped employee filtering via detachment_id, and bucket rows
@@ -163,19 +133,18 @@ export default async function SupervisorsPage({
   // Compute Detachment Commander per detachment from an UNFILTERED query
   // so clusters form correctly even when filters are active. Run alongside
   // the supervisor-profile fetch — both feed render but don't depend on
-  // each other. Profiles are fetched unconditionally now: the column
-  // groups are toggled client-side via CSS, so the data must always be
-  // in the HTML payload to avoid a server round-trip per toggle.
+  // each other.
   const [
-    { data: profileRows },
+    profileRows,
     trainingRows,
     tiers,
     supportRates,
-    { count: permanentOutCount },
   ] = await Promise.all([
-    (supabase as any)
+    // Paged + throws on a failed read (the table has no `id`, so the tiebreak is its key): an ignored error showed every licence and
+    // screening cell as "nothing on file".
+    fetchAllRows<ProfileLite & { employee_id: string }>(() => (supabase as any)
       .from('supervisor_profiles')
-      .select(`employee_id, license_type, screening_start_date, screening_date, start_date, promotion_order_date`),
+      .select(`employee_id, license_type, screening_start_date, screening_date, start_date, promotion_order_date`), 1000, { tiebreak: 'employee_id' }),
     // Training entries are free-form — table shows a count badge. Paged (1,000-row cap, h18): an unpaged read under-counted past 1,000
     // entries; a failed page throws rather than showing short counts.
     fetchAllRows<{ employee_id: string }>(() => (supabase as any)
@@ -185,15 +154,9 @@ export default async function SupervisorsPage({
     loadActiveTiers(today),
     // House rates for support roles (Safety Marshal / CCTV).
     loadSupportRates(),
-    // Count for the Permanent Out tab badge (cheap head count).
-    (supabase as any)
-      .from('employees')
-      .select('id', { count: 'exact', head: true })
-      .in('employee_type', ['supervisor', 'sa'])
-      .in('status', [...EMPLOYEE_INACTIVE_STATUSES]),
   ])
   const profileByEmpId = new Map<string, ProfileLite>()
-  for (const p of (profileRows ?? []) as (ProfileLite & { employee_id: string })[]) {
+  for (const p of profileRows) {
     profileByEmpId.set(p.employee_id, p)
   }
   const trainingCountByEmpId = new Map<string, number>()
@@ -298,7 +261,6 @@ export default async function SupervisorsPage({
     ? await fetchAllRows<any>(() => assignmentsQuery())
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     : await selectAllInChunks<any>(detIdsForCity, (chunk) => assignmentsQuery().in('detachment_id', chunk))
-  const rosterTotal = assignments.length
   // Keep assignment visibility under the session's RLS; enrich only those
   // employees through the authorized lookup for protected contact details.
   const contactByEmployee = await loadEmployeePii(
@@ -330,7 +292,10 @@ export default async function SupervisorsPage({
   // ("Supervisor", "Safety Marshal") slot in correctly for both the
   // highest-rank-per-cluster pick and the in-cluster sort.
   const _rawAssignments = (assignments ?? []) as any[]
-  const distinctSupervisorCount = new Set(_rawAssignments.map((a) => a.employee_id)).size
+  // The heading counts what the table can show: an assignment whose detachment is not in the list (terminated) is not placed.
+  const placedAssignments = _rawAssignments.filter((a) => detachmentMap.has(a.detachment_id))
+  const rosterTotal = placedAssignments.length
+  const distinctSupervisorCount = new Set(placedAssignments.map((a) => a.employee_id)).size
   const rowMap = new Map<string, SupervisorRow>()
   for (const a of _rawAssignments) {
     const det = detachmentMap.get(a.detachment_id)
@@ -396,63 +361,179 @@ export default async function SupervisorsPage({
     return (a.full_name ?? '').localeCompare(b.full_name ?? '')
   })
 
-  // Total visible columns = base (8) + every extra column. The
-  // SupervisorColumnToggles client component hides groups via CSS without
-  // changing HTML, so colSpan only needs to count the cells that exist
-  // in the markup. License (2) + Screening (4: Scr.Start, Scr.Date, Start Date,
-  // Promo.Order) + Allowance (5) + Training (1, count) = 12 extra; 8 + 12 = 20.
-  const totalColCount = 20
+  // Everything a row shows, as plain data for the client table.
+  const text = (v: string | null | undefined): string | null => (v && v.trim() ? v : null)
+  const rows = rosterRows.map((r): RosterRow => {
+    const cluster = clusterMap.get(r.cluster_key)
+    const detachments = (cluster?.detachmentIds ?? []).map((detId): ClusterDetachment => {
+      const det = detachmentMap.get(detId)
+      return {
+        id: detId,
+        name: det?.name ?? '—',
+        contact_number: det?.contact_number ?? null,
+        address_1: det?.address_1 ?? null,
+        address_2: det?.address_2 ?? null,
+        city: det?.city ?? null,
+        uniform_type: det?.uniform_type ?? null,
+        duty_ds_start: det?.duty_ds_start ?? null,
+      }
+    })
+    const p = profileByEmpId.get(r.employee_id)
+    const startDate = text(p?.start_date)
 
-  // Semantic color tokens for position pills (skill UI/UX rules). Status uses
-  // the shared EmployeeStatusPill.
-  const positionPillCls = (p: string | undefined): string => {
-    if (!p) return 'bg-slate-50 text-slate-500 ring-1 ring-slate-200'
-    const norm = p.trim().toLowerCase()
-    // Three primary supervisor roles, each visually distinct.
-    if (norm === 'detachment commander')           return 'bg-blue-100 text-blue-800 ring-1 ring-blue-300'
-    if (norm === 'assistant detachment commander') return 'bg-violet-100 text-violet-700 ring-1 ring-violet-200'
-    if (norm === 'supervisor reliever')            return 'bg-amber-100 text-amber-800 ring-1 ring-amber-300'
-    // Plain "Supervisor" — teal, between the primary three and the legacy tones.
-    if (norm === 'supervisor')                     return 'bg-teal-100 text-teal-800 ring-1 ring-teal-300'
-    // Support roles — warm/cool pair, deliberately outside the supervisory
-    // palette above so they read as a different KIND of assignment at a glance.
-    if (norm === 'safety marshal')                 return 'bg-orange-100 text-orange-800 ring-1 ring-orange-300'
-    if (norm === 'cctv')                           return 'bg-sky-100 text-sky-800 ring-1 ring-sky-300'
-    // Secondary positions kept on cooler tones so they don't compete with the
-    // primary three above.
-    if (/field supervisor/i.test(p))               return 'bg-teal-100 text-teal-700 ring-1 ring-teal-200'
-    if (/roving/i.test(p))                         return 'bg-cyan-100 text-cyan-700 ring-1 ring-cyan-200'
-    if (/operations/i.test(p))                     return 'bg-indigo-100 text-indigo-700 ring-1 ring-indigo-200'
-    return 'bg-slate-100 text-slate-700 ring-1 ring-slate-200'
+    const { anchorDetId, computed } = computeFor(cluster?.detachmentIds ?? [], r.employee_id)
+    const stored = anchorDetId ? allowanceByKey.get(`${anchorDetId}:${r.employee_id}`) : null
+    const pooledMain = computed.pool?.kind === 'main-pooled' ? computed.pool : null
+    const badgeStatus = classifyAllowanceStatus(computed.excess_lacking, standardToNumber(computed.standard))
+    const health = ((): RosterAllowance['health'] => {
+      if (badgeStatus === 'gray') {
+        if (computed.excess_lacking === null) return { tone: null, label: 'No data', title: 'Allowance health: no data yet (fill Client/Agency to grade)' }
+        if (computed.standard === 'Pro-Rated') return { tone: null, label: 'Not graded', title: 'Allowance health: Pro-Rated row, not graded' }
+        return { tone: null, label: 'Not graded', title: 'Allowance health: standard not available' }
+      }
+      const stdNum = standardToNumber(computed.standard)
+      const pct = computed.excess_lacking !== null && stdNum
+        ? `${Math.round(Math.abs(computed.excess_lacking) / stdNum * 100)}%`
+        : ''
+      const labels = { green: 'Healthy', yellow: 'Watch', red: 'Off-target' } as const
+      const tones = { green: 'success', yellow: 'warning', red: 'danger' } as const
+      return {
+        tone: tones[badgeStatus],
+        label: badgeStatus === 'green' ? labels.green : `${labels[badgeStatus]} ${pct}`,
+        title: `Allowance health: ${labels[badgeStatus]} (${pct} off standard)`,
+      }
+    })()
+    const excess = computed.excess_lacking
+    const allowance: RosterAllowance = {
+      standard: computed.standard !== null ? formatAllowance(computed.standard) : null,
+      client: pooledMain
+        ? (pooledMain.actual_client !== null ? formatAllowance(String(pooledMain.actual_client)) : null)
+        : stored?.client_subsidized ? formatAllowance(stored.client_subsidized) : null,
+      agency: pooledMain
+        ? (pooledMain.actual_agency !== null ? formatAllowance(String(pooledMain.actual_agency)) : null)
+        : stored?.agency_subsidized ? formatAllowance(stored.agency_subsidized) : null,
+      total: computed.total_actual !== null ? formatAllowance(String(computed.total_actual)) : null,
+      excess: excess === null ? null : {
+        sign: excess < 0 ? -1 : excess > 0 ? 1 : 0,
+        text: excess < 0 ? `Lacking ${formatAllowance(String(-excess))}`
+          : excess > 0 ? `Excess ${formatAllowance(String(excess))}`
+          : formatAllowance(String(excess)),
+      },
+      health,
+      standardNote: pooledMain ? `Standard for the whole pool of ${cluster?.name ?? '—'}` : null,
+      totalNote: pooledMain ? `Client + Agency (includes ${formatAllowance(String(pooledMain.included_total))} recorded on sub-detachments)` : null,
+    }
+
+    return {
+      id: r.id,
+      employeeId: r.employee_id,
+      name: r.full_name,
+      code: r.guard_code,
+      typeLabel: EMPLOYEE_TYPE_LABELS[r.employee_type],
+      status: r.status,
+      noticeNumber: r.awol_notice_sequence ?? null,
+      nonConfirming: r.is_non_confirming,
+      contact: r.contact_number,
+      position: r.position,
+      support: isSupportRow(r.position),
+      section: cluster ? sectionForCluster_(cluster) : 'Visayas',
+      city: cluster?.city ?? '',
+      clusterKey: r.cluster_key,
+      detachments,
+      siteContacts: cluster?.contactNumbers ?? [],
+      licenseType: text(p?.license_type),
+      licenseExpiry: text(r.license_expiry_date),
+      screeningStart: text(p?.screening_start_date),
+      screeningDate: text(p?.screening_date),
+      startDate,
+      tenure: startDate ? formatTenure(startDate, today) : null,
+      promotionOrder: text(p?.promotion_order_date),
+      trainings: trainingCountByEmpId.get(r.employee_id) ?? 0,
+      allowance,
+    }
+  })
+
+  return {
+    detachments: detOptionsTyped.map(({ id, name }) => ({ id, name })),
+    cities: allCities,
+    supervisorCount: distinctSupervisorCount,
+    assignmentCount: rosterTotal,
+    allRoleCount: rosterRowsRaw.length,
+    supervisoryCount,
+    supportCount,
+    sort,
+    kind,
+    rows,
   }
+}
+
+export default async function SupervisorsPage({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParams>
+}) {
+  await requireAdmin()
+  await requireAdminSection('human-resources')
+  const params = await searchParams
+  const supabase = await createClient()
+
+  // Tab switch: Roster (default) | Promotions history. The Promotions tab
+  // reads from employee_classification_changes via PromotionsTab; the roster
+  // JSX below renders only on the Roster tab.
+  // `dir` is already used at function-body scope (sort direction), so the
+  // promotions filter param is read as `promotionDir`.
+  const view =
+    params.view === 'promotions' ? 'promotions'
+    : params.view === 'permanent_out' ? 'permanent_out'
+    : params.view === 'allowance' ? 'allowance'
+    : 'roster'
+  const promotionDir = parseDirectionFilter(params.dir)
+  const page = Number(params.page) || 1
+
+  // The roster also feeds the heading on every tab, so a failed read is caught here: only the Roster tab shows the problem.
+  const [roster, permanentOut] = await Promise.all([
+    loadRoster(supabase, params).catch((e: unknown) => {
+      unstable_rethrow(e)
+      console.error('[supervisors] could not read the roster', { error: e })
+      return null
+    }),
+    // Count for the Permanent Out tab badge (cheap head count).
+    (supabase as any)
+      .from('employees')
+      .select('id', { count: 'exact', head: true })
+      .in('employee_type', ['supervisor', 'sa'])
+      .in('status', [...EMPLOYEE_INACTIVE_STATUSES]),
+  ])
+  if (permanentOut.error) console.error('[supervisors] could not count the permanent-out records', { error: permanentOut.error })
+  const permanentOutCount: number = permanentOut.error ? 0 : (permanentOut.count ?? 0)
 
   return (
-    <div className="p-6">
-      <div className="flex items-start justify-between mb-4 gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Supervisors</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            {distinctSupervisorCount.toLocaleString()} supervisor{distinctSupervisorCount !== 1 ? 's' : ''}
-            {' · '}
-            {(rosterTotal ?? 0).toLocaleString()} assignment{(rosterTotal ?? 0) !== 1 ? 's' : ''}
-          </p>
-        </div>
-        <BackLink href="/dashboard/admin/human-resources/employees">Back to Employees dashboard</BackLink>
-      </div>
+    <div className="p-4 md:p-6">
+      <PageHeading
+        className="mb-4"
+        title="Supervisors"
+        caption={roster
+          ? `${roster.supervisorCount.toLocaleString()} supervisor${roster.supervisorCount !== 1 ? 's' : ''} · ${roster.assignmentCount.toLocaleString()} assignment${roster.assignmentCount !== 1 ? 's' : ''}`
+          : undefined}
+        secondary={
+          <Button asChild variant="outline" className={TAP_MD}>
+            {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
+            <Link href="/dashboard/admin/human-resources/employees">Back to Employees dashboard</Link>
+          </Button>
+        }
+      />
 
-      <nav className="flex gap-4 border-b border-gray-200 mb-4 text-sm">
-        <Link href="/dashboard/admin/human-resources/supervisors" className={cn(TAP_MD, 'inline-flex items-center', view === 'roster' ? 'pb-2 border-b-2 border-blue-600 font-medium' : 'pb-2 text-gray-500')}>Roster</Link>
-        <Link href="/dashboard/admin/human-resources/supervisors?view=promotions" className={cn(TAP_MD, 'inline-flex items-center', view === 'promotions' ? 'pb-2 border-b-2 border-blue-600 font-medium' : 'pb-2 text-gray-500')}>Promotions</Link>
-        <Link href="/dashboard/admin/human-resources/supervisors?view=permanent_out" className={cn(TAP_MD, 'inline-flex items-center', view === 'permanent_out' ? 'pb-2 border-b-2 border-blue-600 font-medium' : 'pb-2 text-gray-500')}>
-          Permanent Out
-          {(permanentOutCount ?? 0) > 0 && (
-            <span className="ml-1.5 inline-flex items-center rounded-full bg-slate-100 text-slate-600 text-[11px] font-semibold px-1.5 py-0.5 tabular-nums">
-              {permanentOutCount}
-            </span>
-          )}
-        </Link>
-        <Link href="/dashboard/admin/human-resources/supervisors?view=allowance" className={cn(TAP_MD, 'inline-flex items-center', view === 'allowance' ? 'pb-2 border-b-2 border-blue-600 font-medium' : 'pb-2 text-gray-500')}>Allowance</Link>
-      </nav>
+      <LinkTabs
+        className="mb-4"
+        label="Supervisors views"
+        current={view}
+        items={[
+          { id: 'roster', label: 'Roster', href: '/dashboard/admin/human-resources/supervisors' },
+          { id: 'promotions', label: 'Promotions', href: '/dashboard/admin/human-resources/supervisors?view=promotions' },
+          { id: 'permanent_out', label: permanentOutCount > 0 ? `Permanent Out (${permanentOutCount})` : 'Permanent Out', href: '/dashboard/admin/human-resources/supervisors?view=permanent_out' },
+          { id: 'allowance', label: 'Allowance', href: '/dashboard/admin/human-resources/supervisors?view=allowance' },
+        ]}
+      />
 
       {view === 'permanent_out' ? (
         <PermanentOutTab page={page} />
@@ -460,6 +541,8 @@ export default async function SupervisorsPage({
         <PromotionsTab page={page} direction={promotionDir} from={params.from} to={params.to} q={params.q} />
       ) : view === 'allowance' ? (
         <AllowanceTab searchParams={params as Record<string, string | string[] | undefined>} />
+      ) : !roster ? (
+        <LoadFailedAlert what="the supervisors roster" />
       ) : (
       <>
       <PermanentOutBookmarkNotice
@@ -467,326 +550,47 @@ export default async function SupervisorsPage({
         permanentOutHref="/dashboard/admin/human-resources/supervisors?view=permanent_out"
       />
       <RosterFilterBar
-        detachments={detOptionsTyped.map(({ id, name }) => ({ id, name }))}
+        detachments={roster.detachments}
         initial={{ det: params.det, code: params.code, status: params.status, q: params.q }}
         excludeStatuses={EMPLOYEE_INACTIVE_STATUSES}
       />
 
       {/* Role kind. Support roles are assigned to detachments but are not in
           the chain of command, so they'd otherwise read as commanders. */}
-      <div className="flex items-center gap-1 mb-3" role="group" aria-label="Filter by role kind">
+      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Filter by role kind">
         {([
-          { key: null,           label: 'All roles',   count: rosterRowsRaw.length },
-          { key: 'supervisory',  label: 'Supervisory', count: supervisoryCount },
-          { key: 'support',      label: 'Support',     count: supportCount },
+          { key: null,           label: 'All roles',   count: roster.allRoleCount },
+          { key: 'supervisory',  label: 'Supervisory', count: roster.supervisoryCount },
+          { key: 'support',      label: 'Support',     count: roster.supportCount },
         ] as const).map((opt) => {
-          const active = kind === opt.key
+          const active = roster.kind === opt.key
           const qs = new URLSearchParams(
             Object.entries(params).filter(([k, v]) => k !== 'kind' && k !== 'page' && typeof v === 'string') as [string, string][],
           )
           if (opt.key) qs.set('kind', opt.key)
           const href = `/dashboard/admin/human-resources/supervisors${qs.toString() ? `?${qs}` : ''}`
           return (
-            <Link
-              key={opt.label}
-              href={href}
-              aria-current={active ? 'true' : undefined}
-              className={cn(TAP_MD, `inline-flex items-center text-xs font-medium px-2.5 py-1 rounded-full transition-colors ${
-                active
-                  ? 'bg-slate-800 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`)}
-            >
-              {opt.label}
-              <span className="ml-1.5 tabular-nums opacity-70">{opt.count.toLocaleString()}</span>
-            </Link>
+            <Button key={opt.label} asChild size="sm" variant={active ? 'default' : 'outline'} className={TAP_MD}>
+              {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
+              <Link href={href} aria-current={active ? 'true' : undefined}>
+                {opt.label}
+                <span className="tabular-nums">{opt.count.toLocaleString()}</span>
+              </Link>
+            </Button>
           )
         })}
       </div>
       <SupervisorsToolbar
-        cities={allCities}
-        initial={{ city: params.city, sort }}
+        cities={roster.cities}
+        initial={{ city: params.city, sort: roster.sort }}
       />
-      <SupervisorColumnToggles />
 
-      <div className="mt-3 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-auto overscroll-contain max-h-[calc(100dvh-220px)]">
-          <table className="w-full text-sm">
-            <thead className="text-[11px] uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">City</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Detachment</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Code</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold">Name</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Position</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Status</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap">Contact</th>
-                <th data-col-group="license"   className="sticky top-0 z-30 bg-amber-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap text-amber-800">Lic. Type</th>
-                <th data-col-group="license"   className="sticky top-0 z-30 bg-amber-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap text-amber-800">Lic. Expiry</th>
-                <th data-col-group="screening" className="sticky top-0 z-30 bg-emerald-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap text-emerald-800">Scr. Start</th>
-                <th data-col-group="screening" className="sticky top-0 z-30 bg-emerald-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap text-emerald-800">Scr. Date</th>
-                <th data-col-group="screening" className="sticky top-0 z-30 bg-emerald-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap text-emerald-800">Start Date</th>
-                <th data-col-group="screening" className="sticky top-0 z-30 bg-emerald-50 border-b border-slate-200 text-left px-3 py-2 font-semibold whitespace-nowrap text-emerald-800">Promo. Order</th>
-                <th data-col-group="allowance" className="sticky top-0 z-30 bg-sky-50 border-b border-slate-200 text-right px-3 py-2 font-semibold whitespace-nowrap text-sky-800">Standard</th>
-                <th data-col-group="allowance" className="sticky top-0 z-30 bg-sky-50 border-b border-slate-200 text-right px-3 py-2 font-semibold whitespace-nowrap text-sky-800">Client Sub.</th>
-                <th data-col-group="allowance" className="sticky top-0 z-30 bg-sky-50 border-b border-slate-200 text-right px-3 py-2 font-semibold whitespace-nowrap text-sky-800">Agency Sub.</th>
-                <th data-col-group="allowance" className="sticky top-0 z-30 bg-sky-50 border-b border-slate-200 text-right px-3 py-2 font-semibold whitespace-nowrap text-sky-800">Total Actual</th>
-                <th data-col-group="allowance" className="sticky top-0 z-30 bg-sky-50 border-b border-slate-200 text-right px-3 py-2 font-semibold whitespace-nowrap text-sky-800">Excess / Lacking</th>
-                <th data-col-group="training"  className="sticky top-0 z-30 bg-violet-50 border-b border-slate-200 text-right px-3 py-2 font-semibold whitespace-nowrap text-violet-800">Trainings</th>
-                <th className="sticky top-0 z-30 bg-slate-50 border-b border-slate-200 text-right px-3 py-2 font-semibold whitespace-nowrap w-px">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(() => {
-                // Compute rowSpans by cluster (group of detachments sharing
-                // a Detachment Commander) and by city (group of clusters
-                // sharing a city).
-                const clusterSpans = new Map<number, number>()
-                const citySpans = new Map<number, number>()
-                let i = 0
-                while (i < rosterRows.length) {
-                  let j = i + 1
-                  while (j < rosterRows.length && rosterRows[j].cluster_key === rosterRows[i].cluster_key) j++
-                  clusterSpans.set(i, j - i)
-                  i = j
-                }
-                i = 0
-                while (i < rosterRows.length) {
-                  const c = clusterMap.get(rosterRows[i].cluster_key)
-                  const cityVal = c?.city ?? ''
-                  let j = i + 1
-                  while (j < rosterRows.length && (clusterMap.get(rosterRows[j].cluster_key)?.city ?? '') === cityVal) j++
-                  citySpans.set(i, j - i)
-                  i = j
-                }
-
-                return rosterRows.map((r, idx) => {
-                  const cluster = clusterMap.get(r.cluster_key)
-                  const isClusterStart = clusterSpans.has(idx)
-                  const isCityStart = citySpans.has(idx)
-                  const prev = idx > 0 ? rosterRows[idx - 1] : null
-                  const prevCluster = prev ? clusterMap.get(prev.cluster_key) : null
-                  const sectionNow = cluster ? sectionForCluster_(cluster) : 'Visayas' as DemandSection
-                  const sectionPrev = prevCluster ? sectionForCluster_(prevCluster) : null
-                  const isSectionStart = sectionNow !== sectionPrev
-                  const rowBorder = isClusterStart ? 'border-t-2 border-slate-200' : 'border-t border-slate-100'
-                  const groupBg = isClusterStart ? '' : 'bg-slate-50/40'
-                  const position = r.position ?? undefined
-                  return (
-                    <Fragment key={r.id}>
-                    {isSectionStart && (
-                      <tr>
-                        <td
-                          colSpan={totalColCount}
-                          className="sticky top-[38px] z-20 bg-slate-100 border-y-2 border-slate-300 px-4 py-1.5 text-[11px] font-bold uppercase tracking-widest text-slate-700"
-                        >
-                          {SECTION_LABELS[sectionNow]}
-                        </td>
-                      </tr>
-                    )}
-                    <tr className={`${rowBorder} ${groupBg} hover:bg-blue-50/40 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_36px]`}>
-                      {isCityStart && (
-                        <td
-                          rowSpan={citySpans.get(idx)}
-                          className="px-3 py-1.5 align-middle text-slate-800 font-bold whitespace-nowrap bg-slate-50 border-r border-slate-200"
-                        >
-                          {cluster?.city || '—'}
-                        </td>
-                      )}
-                      {isClusterStart && (
-                        <td
-                          rowSpan={clusterSpans.get(idx)}
-                          className="px-3 py-1.5 align-middle bg-white border-r border-slate-100 max-w-[12rem]"
-                        >
-                          <div className="flex flex-col gap-0.5">
-                            {(cluster?.detachmentIds ?? []).map((detId) => {
-                              const det = detachmentMap.get(detId)
-                              if (!det) return null
-                              return (
-                                <Link
-                                  key={detId}
-                                  href={`/dashboard/admin/clients/detachments/${detId}`}
-                                  className={cn(TAP_MD, 'inline-flex items-center font-semibold text-blue-700 hover:text-blue-900 hover:underline transition-colors text-[13px] leading-tight')}
-                                >
-                                  {det.name}
-                                </Link>
-                              )
-                            })}
-                            {(cluster?.contactNumbers ?? []).length > 0 && (
-                              <div className="mt-1 text-[11px] text-slate-500 leading-tight space-y-0.5">
-                                {(cluster?.contactNumbers ?? []).map((c, i) => (
-                                  <div key={i} className="flex items-center gap-1">
-                                    <span aria-hidden className="text-slate-400">☎</span>
-                                    <span className="tabular-nums">{c}</span>
-                                    <span className="sr-only">Site contact number</span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      )}
-                      <td className="px-3 py-1.5 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap" translate="no">
-                        {r.guard_code ?? <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="px-3 py-1.5 text-slate-900">
-                        <Link
-                          href={`/dashboard/admin/human-resources/employees/${r.employee_id}`}
-                          className={cn(TAP_MD, 'inline-flex items-center font-medium text-slate-900 hover:text-blue-700 hover:underline transition-colors')}
-                        >
-                          {r.full_name ?? '—'}
-                        </Link>
-                        {r.is_non_confirming && (
-                          <span className="ml-2 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800 ring-1 ring-amber-200">
-                            Non-Confirming
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-1.5 whitespace-nowrap">
-                        {position ? (
-                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${positionPillCls(position)}`}>
-                            {position}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300 text-xs">{EMPLOYEE_TYPE_LABELS[r.employee_type]}</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-1.5 whitespace-nowrap">
-                        <EmployeeStatusPill status={r.status} noticeSequence={r.awol_notice_sequence ?? undefined} />
-                      </td>
-                      <td className="px-3 py-1.5 text-slate-600 text-xs tabular-nums whitespace-nowrap">
-                        <PhoneNumber value={r.contact_number} />
-                      </td>
-                      {(() => {
-                        const p = profileByEmpId.get(r.employee_id)
-                        const dash = <span className="text-slate-300">—</span>
-                        const txt = (v: string | null | undefined) => v && v.trim() ? v : dash
-                        return (
-                          <>
-                            <td data-col-group="license"   className="px-3 py-1.5 text-xs text-slate-700 whitespace-nowrap bg-amber-50/40">{txt(p?.license_type)}</td>
-                            <td data-col-group="license"   className="px-3 py-1.5 text-xs text-slate-700 whitespace-nowrap bg-amber-50/40 tabular-nums">{txt(r.license_expiry_date)}</td>
-                            <td data-col-group="screening" className="px-3 py-1.5 text-xs text-slate-700 whitespace-nowrap bg-emerald-50/40 tabular-nums">{txt(p?.screening_start_date)}</td>
-                            <td data-col-group="screening" className="px-3 py-1.5 text-xs text-slate-700 whitespace-nowrap bg-emerald-50/40 tabular-nums">{txt(p?.screening_date)}</td>
-                            <td data-col-group="screening" className="px-3 py-1.5 text-xs text-slate-700 whitespace-nowrap bg-emerald-50/40 tabular-nums">
-                              {(() => {
-                                const sd = p?.start_date
-                                if (!sd || !sd.trim()) return dash
-                                const t = formatTenure(sd, today)
-                                return <span>{sd}{t ? <span className="text-slate-400"> · {t}</span> : null}</span>
-                              })()}
-                            </td>
-                            <td data-col-group="screening" className="px-3 py-1.5 text-xs text-slate-700 whitespace-nowrap bg-emerald-50/40 tabular-nums">{txt(p?.promotion_order_date)}</td>
-                          </>
-                        )
-                      })()}
-                      {(() => {
-                        const cluster = clusterMap.get(r.cluster_key)
-                        const { anchorDetId, computed } = computeFor(cluster?.detachmentIds ?? [], r.employee_id)
-                        const stored = anchorDetId ? allowanceByKey.get(`${anchorDetId}:${r.employee_id}`) : null
-                        const pooledMain = computed.pool?.kind === 'main-pooled' ? computed.pool : null
-                        const badgeStatus = classifyAllowanceStatus(computed.excess_lacking, standardToNumber(computed.standard))
-                        const badgeTooltip = (() => {
-                          if (badgeStatus === 'gray') {
-                            if (computed.excess_lacking === null) return 'Allowance health: no data yet (fill Client/Agency to grade)'
-                            if (computed.standard === 'Pro-Rated') return 'Allowance health: Pro-Rated row, not graded'
-                            return 'Allowance health: standard not available'
-                          }
-                          const stdNum = standardToNumber(computed.standard)
-                          const pct = computed.excess_lacking !== null && stdNum
-                            ? `${Math.round(Math.abs(computed.excess_lacking) / stdNum * 100)}%`
-                            : ''
-                          const labels = { green: 'Healthy', yellow: 'Watch', red: 'Off-target' } as const
-                          return `Allowance health: ${labels[badgeStatus]} (${pct} off standard)`
-                        })()
-                        return (
-                          <>
-                            <td data-col-group="allowance" className="px-3 py-1.5 text-xs whitespace-nowrap bg-sky-50/40 tabular-nums text-right">
-                              <span className="inline-flex flex-nowrap items-center gap-1.5 justify-end">
-                                <AllowanceStatusBadge status={badgeStatus} tooltip={badgeTooltip} />
-                                {computed.standard !== null ? (
-                                  <DerivedCell
-                                    display={<span className="text-slate-900 font-semibold">{formatAllowance(computed.standard)}</span>}
-                                    tooltip={pooledMain ? `Standard for the whole pool of ${cluster?.name ?? '—'}` : `Standard for ${cluster?.name ?? '—'}`}
-                                  />
-                                ) : <span className="text-slate-400">—</span>}
-                              </span>
-                            </td>
-                            <td data-col-group="allowance" className="px-3 py-1.5 text-xs text-slate-700 whitespace-nowrap bg-sky-50/40 tabular-nums text-right">
-                              {pooledMain
-                                ? (pooledMain.actual_client !== null ? formatAllowance(String(pooledMain.actual_client)) : <span className="text-slate-400">—</span>)
-                                : stored?.client_subsidized ? formatAllowance(stored.client_subsidized) : <span className="text-slate-400">—</span>}
-                            </td>
-                            <td data-col-group="allowance" className="px-3 py-1.5 text-xs text-slate-700 whitespace-nowrap bg-sky-50/40 tabular-nums text-right">
-                              {pooledMain
-                                ? (pooledMain.actual_agency !== null ? formatAllowance(String(pooledMain.actual_agency)) : <span className="text-slate-400">—</span>)
-                                : stored?.agency_subsidized ? formatAllowance(stored.agency_subsidized) : <span className="text-slate-400">—</span>}
-                            </td>
-                            <td data-col-group="allowance" className="px-3 py-1.5 text-xs text-slate-900 font-semibold whitespace-nowrap bg-sky-50/40 tabular-nums text-right">
-                              {computed.total_actual !== null ? (
-                                <DerivedCell
-                                  display={<span>{formatAllowance(String(computed.total_actual))}</span>}
-                                  tooltip={pooledMain ? `Client + Agency (includes ${formatAllowance(String(pooledMain.included_total))} recorded on sub-detachments)` : 'Client + Agency'}
-                                />
-                              ) : <span className="text-slate-400">—</span>}
-                            </td>
-                            <td data-col-group="allowance" className={`px-3 py-1.5 text-xs whitespace-nowrap bg-sky-50/40 tabular-nums text-right font-semibold ${
-                              computed.excess_lacking === null ? 'text-slate-400' :
-                              computed.excess_lacking < 0 ? 'text-red-600' :
-                              computed.excess_lacking > 0 ? 'text-green-600' :
-                              'text-slate-700'
-                            }`}>
-                              {computed.excess_lacking !== null ? (
-                                <DerivedCell
-                                  display={<span>{formatAllowance(String(computed.excess_lacking))}</span>}
-                                  tooltip="Total Actual − Standard"
-                                />
-                              ) : '—'}
-                            </td>
-                            <td data-col-group="training"  className="px-3 py-1.5 text-xs text-slate-700 whitespace-nowrap bg-violet-50/40 tabular-nums text-right">{trainingCountByEmpId.get(r.employee_id) ?? <span className="text-slate-300">0</span>}</td>
-                          </>
-                        )
-                      })()}
-                      <td className="px-3 py-1.5 text-right whitespace-nowrap">
-                        <SupervisorRowActions
-                          employeeId={r.employee_id}
-                          supervisorName={r.full_name}
-                          supervisorContact={r.contact_number}
-                          cluster={(cluster?.detachmentIds ?? []).map((detId): ClusterDetachment => {
-                            const det = detachmentMap.get(detId)
-                            return {
-                              id: detId,
-                              name: det?.name ?? '—',
-                              contact_number: det?.contact_number ?? null,
-                              address_1: det?.address_1 ?? null,
-                              address_2: det?.address_2 ?? null,
-                              city: det?.city ?? null,
-                              uniform_type: det?.uniform_type ?? null,
-                              duty_ds_start: det?.duty_ds_start ?? null,
-                            }
-                          })}
-                        />
-                      </td>
-                    </tr>
-                    </Fragment>
-                  )
-                })
-              })()}
-              {rosterRows.length === 0 && (
-                <tr>
-                  <td colSpan={totalColCount} className="px-4 py-12 text-center text-slate-400 text-sm">
-                    No supervisors match the current filters.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+      <div className="mt-3">
+        <RosterTable
+          rows={roster.rows}
+          hasFilters={!!(params.det || params.code || params.status || params.q || params.city || roster.kind)}
+        />
       </div>
-
-      <p className="mt-3 text-xs text-slate-500">
-        {distinctSupervisorCount.toLocaleString()} supervisor{distinctSupervisorCount !== 1 ? 's' : ''} ·{' '}
-        {(rosterTotal ?? 0).toLocaleString()} detachment assignment{(rosterTotal ?? 0) !== 1 ? 's' : ''}
-      </p>
       </>
       )}
     </div>

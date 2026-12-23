@@ -11,17 +11,14 @@ vi.mock('@/lib/cron-health/with-cron-health', () => ({ withCronHealth: (_cron: u
 vi.mock('@/lib/cron-health/registry', () => ({ processNotificationEmails: { key: 'process-notification-emails' } }))
 vi.mock('@/lib/notifications/email', () => ({ sendEmail: h.sendEmail }))
 vi.mock('@/lib/notifications/email-log', () => ({ logEmailSend: h.logEmailSend }))
-// The REAL emailableKindsForRows runs; only the registry read is faked, with realistic { enabled, channels } rows. The 'personal' source is the one these notifications are
-// registered under: any other source reads as an unregistered kind (in-app only, email off), so a route that resolves the wrong source suppresses and stamps the queue.
-// A failed registry read (registryDown) rejects, like the strict resolver; the default (non-strict) resolver falls back to an empty registry where every kind is in-app only.
+// The real emailableKindsForRows runs; only the registry read under it is faked. Meta is shaped like a seeded registry row: these kinds email on the 'personal' source, and a lookup under any other source finds no email channel.
 vi.mock('@/lib/notifications/registry', () => ({
-  getNotificationMetaStrict: async (source: string, key: string) => {
-    h.metaCalls.push([source, key])
+  getNotificationMetaStrict: async (source: string, kind: string) => {
+    h.metaCalls.push([source, kind])
     if (h.registryDown) throw new Error('registry read failed')
-    if (source !== 'personal') return { enabled: true, channels: ['in_app'] }
-    return h.kindsOff.includes(key) ? { enabled: true, channels: ['in_app'] } : { enabled: true, channels: ['in_app', 'email'] }
+    const email = source === 'personal' && !h.kindsOff.includes(kind)
+    return { enabled: true, channels: email ? ['in_app', 'email'] : ['in_app'] }
   },
-  getNotificationMeta: async () => ({ enabled: true, channels: ['in_app'] }),
 }))
 vi.mock('@/lib/notifications/templates', () => ({ buildEmailContent: () => ({ subject: 's', html: '<p>h</p>' }) }))
 
@@ -228,18 +225,6 @@ describe('process-notification-emails cron: a row is claimed before its email is
   })
 })
 
-describe('process-notification-emails cron: the registry is read for the right source', () => {
-  // failure caught: the route resolving the wrong source (e.g. admin): the real helper then sees email off, suppresses and permanently stamps valid queued emails, and nothing is sent
-  it('asks the registry about both cron kinds under the personal source, and sends the queued email', async () => {
-    h.rows = [row('n1')]
-    const out = await run()
-    expect(h.metaCalls).toEqual([['personal', 'request_materialized'], ['personal', 'request_auto_returned']])
-    expect(rows()[0].stamped).toBe(true)
-    expect(h.sendEmail).toHaveBeenCalledTimes(1)
-    expect(out).toMatchObject({ sent: 1, failed: 0 })
-  })
-})
-
 describe('process-notification-emails cron: a parked row does not outlive an email switch-off', () => {
   // failure caught: the due-time filter running before the suppression stamps, so a row parked for a retry is not stamped while email is off and goes out when it is switched back on
   it('stamps a parked row of a kind whose email is off, and sends it never after the kind is switched back on', async () => {
@@ -264,6 +249,15 @@ describe('process-notification-emails cron: a parked row does not outlive an ema
 })
 
 describe('process-notification-emails cron: an outage is not an email switch-off', () => {
+  // failure caught: the route reading the registry under a non-personal source: the real helper then finds no email channel and stamps valid queued emails as skipped
+  it('asks the registry about its two kinds under the personal source', async () => {
+    h.rows = [row('n1')]
+    const out = await run()
+    expect(h.metaCalls).toEqual([['personal', 'request_materialized'], ['personal', 'request_auto_returned']])
+    expect(out).toMatchObject({ sent: 1 })
+    expect(rows()[0].stamped).toBe(true)
+  })
+
   // failure caught: a failed registry read looking like "email off for every kind", so the whole backlog (parked retries included) is stamped sent and can never be delivered
   it('a failed registry read stamps nothing', async () => {
     h.registryDown = true

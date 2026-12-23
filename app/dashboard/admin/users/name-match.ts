@@ -65,10 +65,15 @@ function matchesName(t: string[], c: NameCandidate): boolean {
 
 /** The one candidate whose name fits the Google name; none or several (two people with the same name) give null: no guessing. */
 export function findUniqueNameMatch<C extends NameCandidate>(googleName: string | null | undefined, candidates: readonly C[]): C | null {
-  const t = googleTokens(googleName)
-  if (t.length < 2) return null
-  const hits = candidates.filter((c) => matchesName(t, c))
+  const hits = findNameMatches(googleName, candidates)
   return hits.length === 1 ? hits[0] : null
+}
+
+/** Every candidate whose name fits the Google name (a one-word name fits none). */
+export function findNameMatches<C extends NameCandidate>(googleName: string | null | undefined, candidates: readonly C[]): C[] {
+  const t = googleTokens(googleName)
+  if (t.length < 2) return []
+  return candidates.filter((c) => matchesName(t, c))
 }
 
 // One quoted PostgREST imatch (case-insensitive regex) term. PostgREST cannot strip accents or punctuation, but matchesName compares the NORMALISED
@@ -199,8 +204,9 @@ export async function lookupPendingNameMatches(
   }
 }
 
-/** An office-staff hint's employee, with how many distinct real logins (primary + real aliases) it already has. */
-export type OfficeNameMatch = MatchEmployeeRow & { linked_login_count: number }
+/** An office-staff hint's employee, with how many distinct real logins (primary + real aliases) it already has, and how many OTHER employees in the
+ *  wide pool fit a similar name (the real person may be one of them). */
+export type OfficeNameMatch = MatchEmployeeRow & { linked_login_count: number; namesake_count: number }
 
 const loginCount = (r: MatchEmployeeRow): number => new Set([r.user_id, ...(r.linked_user_ids ?? [])].filter((x): x is string => !!x)).size
 
@@ -223,7 +229,11 @@ export async function lookupOfficeNameMatches(
       // Withheld guesses (over-long name): the pool is partial for it, so no suggestion, same as the Pending lookup.
       if (lastNameGuesses(p.name).length === 0) continue
       const hit = findUniqueNameMatch(p.name, narrow) ?? findUniqueNameMatch(p.name, wide)
-      if (hit) matches.set(p.id, { ...hit, linked_login_count: loginCount(hit) })
+      if (hit) {
+        const namesakes = new Set(findNameMatches(p.name, wide).map((r) => r.id))
+        namesakes.delete(hit.id)
+        matches.set(p.id, { ...hit, linked_login_count: loginCount(hit), namesake_count: namesakes.size })
+      }
     }
     return { matches, unavailable: false }
   } catch (e) {

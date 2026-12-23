@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { MONITORED_CRONS, mcdoImportReminder, defineHeartbeatCron, definePgCron, renewalScanSweep, dtrFlagsDrain, dtrFlagsQueueText } from './registry'
+import { MONITORED_CRONS, processNotificationEmails, sevenDayDeliver, mcdoImportReminder, defineHeartbeatCron, definePgCron, renewalScanSweep, dtrFlagsDrain, dtrFlagsQueueText } from './registry'
 
 describe('defineHeartbeatCron', () => {
   it('derives the exact cron.health.<key>.* names (factory refactor is behavior-identical)', () => {
@@ -177,5 +177,14 @@ describe('backlog declarations', () => {
     expect(dtrFlagsQueueText({ errors: 2, firstSqlstate: 'P0001' })).toBe('2 site-days keep failing the flag recompute (first error code P0001); their flags stay stale')
     expect(dtrFlagsQueueText({ errors: 1, firstSqlstate: null })).toBe('1 site-day keeps failing the flag recompute; its flags stay stale')
     expect(dtrFlagsQueueText({ errors: 0, firstSqlstate: null })).toMatch(/oldest queued flag recompute is more than 2 hours old/)
+  })
+})
+
+describe('email crons degraded drill links', () => {
+  // Catches: the amber run's only link opens status=failed, which can never show given-up emails (status 'suppressed', reason 'given_up'; issue #350).
+  it.each([processNotificationEmails, sevenDayDeliver])('$key has a given-up link the email log can show', (cron) => {
+    const url = new URL(cron.degradedGivenUpHref!, 'http://x')
+    expect(url.pathname).toBe('/dashboard/admin/notifications/email-log')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ source: 'personal', status: 'suppressed', reason: 'given_up' })
   })
 })

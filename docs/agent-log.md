@@ -201,3 +201,4 @@ full record.
 - 2026-12-23 · #342 · Non-Compliance: only admins who can edit SA reports approve deviations; 7th-day notices reach SAs on dated cover · risk high · rounds 4 · arbiter 4 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 245 runs (92 high)
 - 2026-12-23 · #355 · 7th-day duty: Copy right after Approve shows the approver's name and date (#348) · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 252 runs (93 high)
 - 2026-12-23 · #357 · Guard UIR History: link to the guard's profile, real pages with correct totals, filters and CSV export · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 275 runs (103 high)
+- 2026-12-23 · #356 · DTR history: a rebuild caused by a staff tool names that staff member, not "system" (#312) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 282 runs (104 high)

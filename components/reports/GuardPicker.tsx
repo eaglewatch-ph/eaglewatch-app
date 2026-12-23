@@ -50,8 +50,7 @@ export default function GuardPicker({
     onPick?.({ id: null, name: freeText.trim() })
   }
 
-  const modeClass = (active: boolean) =>
-    `inline-flex items-center px-2 py-0.5 rounded ${TAP_MD} ${active ? 'bg-blue-50 text-blue-700 font-medium' : 'text-muted-foreground hover:bg-muted'}`
+  const modeClass = (active: boolean) => (active ? 'bg-blue-50 text-blue-700 font-medium' : 'text-muted-foreground hover:bg-muted')
 
   return (
     <div>
@@ -59,10 +58,10 @@ export default function GuardPicker({
         Guard On Duty {required && <span className="text-red-500">*</span>}
       </label>
       <div className="flex items-center gap-1 mb-1.5 text-xs">
-        <button type="button" onClick={switchToList} className={modeClass(mode === 'list')}>
+        <button type="button" onClick={switchToList} className={`inline-flex items-center px-2 py-0.5 rounded ${TAP_MD} ${modeClass(mode === 'list')}`}>
           Pick from list
         </button>
-        <button type="button" onClick={switchToFreeText} className={modeClass(mode === 'free')}>
+        <button type="button" onClick={switchToFreeText} className={`inline-flex items-center px-2 py-0.5 rounded ${TAP_MD} ${modeClass(mode === 'free')}`}>
           Type guard name
         </button>
       </div>

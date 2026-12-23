@@ -1,9 +1,9 @@
 'use client'
 import { useSearchParams } from 'next/navigation'
-import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useUrlDraft } from '@/lib/use-url-draft'
 import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -11,7 +11,6 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 export default function PromotionsFilterBar() {
   const sp = useSearchParams()
   const { writeParams } = useUrlParams()
-  const [q, setQ] = useState(sp.get('q') ?? '')
   const from = sp.get('from') ?? ''
   const to = sp.get('to') ?? ''
 
@@ -25,12 +24,12 @@ export default function PromotionsFilterBar() {
     }, { push: true })
   }
 
-  const first = useRef(true)
-  useEffect(() => {
-    if (first.current) { first.current = false; return }
-    const t = setTimeout(() => push({ q: q.trim() || null }), 400)
-    return () => clearTimeout(t)
-  }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The shared draft hook, so Export CSV can write a search still inside the debounce.
+  const { draft: q, setDraft: setQ, markCommitted } = useUrlDraft(
+    sp.get('q') ?? '',
+    (v) => push({ q: v.trim() || null }),
+    { debounceMs: 400 },
+  )
 
   return (
     <div className="flex flex-wrap items-end gap-3 mb-3">
@@ -70,7 +69,7 @@ export default function PromotionsFilterBar() {
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => { setQ(''); push({ from: null, to: null, q: null }) }}
+          onClick={() => { setQ(''); markCommitted(''); push({ from: null, to: null, q: null }) }}
           className={TAP_MD}
         >
           Clear

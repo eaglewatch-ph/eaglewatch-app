@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, fireEvent, cleanup, screen } from '@testing-library/react'
 import ExportCsvButton from '../ExportCsvButton'
+import PromotionsFilterBar from '@/app/dashboard/admin/human-resources/supervisors/PromotionsFilterBar'
+import PendingDrillClient from '@/app/dashboard/admin/audit-log/dtr-confirmations/pending/PendingDrillClient'
 import { useUrlDraft } from '@/lib/use-url-draft'
 import { useUrlParams, __resetUrlParamsOptimistic } from '@/lib/use-url-params'
 
@@ -61,5 +63,24 @@ describe('ExportCsvButton: the download matches what the person just asked for',
     fireEvent.click(screen.getByRole('button', { name: 'Open only' }))
     fireEvent.click(screen.getByRole('link', { name: /Export CSV/ }))
     expect(followed).toBe('/list/export?status=open')
+  })
+
+  it('carries a Promotions search typed inside its debounce window', () => {
+    render(<><PromotionsFilterBar /><ExportCsvButton exportPath="/list/export" /></>)
+    fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'sample' } })
+    fireEvent.click(screen.getByRole('link', { name: /Export CSV/ }))
+    expect(followed).toBe('/list/export?view=promotions&q=sample')
+  })
+
+  it('leaves out a DTR pending filter whose chip was just removed', () => {
+    url = 'client=Sample+Client'
+    window.history.replaceState(null, '', `/list?${url}`)
+    render(
+      <PendingDrillClient sections={[]} q="" client="Sample Client" area="" clientOptions={['Sample Client']} areaOptions={[]}
+        sortRaw={null} grandTotal={0} metrics={{ sites: 0, cells: 0, unassigned: 0, oldestLabel: 'none' }} windowStart="2026-01-01" windowEnd="2026-01-30" />,
+    )
+    fireEvent.click(screen.getByLabelText('Remove Sample Client filter'))
+    fireEvent.click(screen.getByRole('link', { name: /Export CSV/ }))
+    expect(followed).toBe('/dashboard/admin/audit-log/dtr-confirmations/pending/export')
   })
 })

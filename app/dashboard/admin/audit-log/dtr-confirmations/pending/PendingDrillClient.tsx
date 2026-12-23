@@ -69,10 +69,14 @@ export default function PendingDrillClient(props: {
     return qs ? `${pathname}?${qs}` : pathname
   }
 
+  // Removals go through the same writer as additions, so an export clicked right after sees them.
+  const chip = (key: string, label: string): ActiveFilter =>
+    ({ key, label, clearHref: clearHrefWithout(key), onClear: () => pushParams({ [key]: null }) })
+
   const activeFilters: ActiveFilter[] = [
-    ...(q ? [{ key: 'q', label: `Search: “${q}”`, clearHref: clearHrefWithout('q') }] : []),
-    ...(client ? [{ key: 'client', label: client, clearHref: clearHrefWithout('client') }] : []),
-    ...(area ? [{ key: 'area', label: area, clearHref: clearHrefWithout('area') }] : []),
+    ...(q ? [chip('q', `Search: “${q}”`)] : []),
+    ...(client ? [chip('client', client)] : []),
+    ...(area ? [chip('area', area)] : []),
   ]
 
   const config: QueuePageConfig<PendingDrillRow> = {
@@ -89,6 +93,7 @@ export default function PendingDrillClient(props: {
       sectionTotals: sections.map((s) => s.totalRows),
       activeFilters,
       clearAllHref: pathname,
+      onClearAll: () => writeParams((sp) => { for (const k of [...sp.keys()]) sp.delete(k) }),
       noun: 'site',
       grandTotal,
     },

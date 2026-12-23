@@ -141,7 +141,7 @@ const lostColumns: RTColumn<LostRowWithReturn>[] = [
       {r.totalYearsLost.toFixed(1)}
     </span>
   ) },
-  // On a phone a return is a chip on the card's face, so its Details row drops out.
+  // On a phone a return is a chip on the card's front, so its Details row drops out.
   { id: 'returned', label: 'Returned ≤6 mo', hideWhenEmpty: true, render: returnedCell, cardRender: r => r.returnInfo?.returned ? null : returnedCell(r) },
   {
     id: 'returnedChip', label: 'Returned', card: 'chip', tableHidden: true,

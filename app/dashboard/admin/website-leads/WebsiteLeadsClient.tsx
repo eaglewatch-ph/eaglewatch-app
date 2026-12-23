@@ -289,9 +289,21 @@ export default function WebsiteLeadsClient({
     return hrefWith((next) => next.delete(key))
   }
 
+  // Removals go through the same writer as additions, so an export clicked right after sees them.
+  function clearAll() {
+    writeParams((next) => {
+      for (const k of [...next.keys()]) next.delete(k)
+      next.set('tab', tab)
+    })
+  }
+
+  function chip(key: string, label: string) {
+    return { key, label, clearHref: hrefWithout(key), onClear: () => writeParams((next) => next.delete(key)) }
+  }
+
   const activeFilters = [
-    ...(searchValue ? [{ key: 'q', label: `“${searchValue}”`, clearHref: hrefWithout('q') }] : []),
-    ...(mine ? [{ key: 'mine', label: 'My leads', clearHref: hrefWithout('mine') }] : []),
+    ...(searchValue ? [chip('q', `“${searchValue}”`)] : []),
+    ...(mine ? [chip('mine', 'My leads')] : []),
   ]
 
   // ── SLA metric card ─────────────────────────────────────────────────────
@@ -301,6 +313,7 @@ export default function WebsiteLeadsClient({
       sectionTotals: sections.map((s) => s.totalRows),
       activeFilters,
       clearAllHref,
+      onClearAll: clearAll,
       // 'lead', not 'inquiry' — ResultSummary pluralizes by appending "s",
       // which would render "inquirys".
       noun: 'lead',
@@ -412,6 +425,7 @@ export default function WebsiteLeadsClient({
         getRowId={(r) => (r as { id: string }).id}
         getRowKind={(r) => (r as { status: string }).status}
         clearFiltersHref={clearAllHref}
+        onClearFilters={clearAll}
         searchValue={searchValue}
         activePillId={activePillId}
         detachmentId={null}

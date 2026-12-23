@@ -8,7 +8,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // allowance record, employees.position and the closed employment episode still hold them; (5) search or the status filter drops a person
 // who matches by an old guard code or a post name, or lets everyone through; (6) people with no date out crowd the top of "newest first";
 // (7) someone with no status row shows no date although employment history has one, or shows an old stint's end while a later one is open;
-// (8) a post they held besides the last one is not listed (its assignment row is deleted on the way out), or shows another post's rate.
+// (8) a post they held besides the last one is not listed (its assignment row is deleted on the way out), or shows another post's rate;
+// (9) the CSV export reads the record for someone without HR access, or stops at the tab's first 50 people.
 const orderCalls: { table: string; col: string; ascending?: boolean; nullsFirst?: boolean }[] = []
 const state = {
   employeesError: null as unknown, allowanceError: null as unknown, episodesError: null as unknown,
@@ -16,7 +17,10 @@ const state = {
   allowance: [] as unknown[], episodes: [] as unknown[], audit: [] as unknown[],
 }
 const EMP = { id: 'e1', full_name: 'Synthetic Person', guard_code: 'G-1', status: 'resigned', detachment_id: null, detachments: null, position: null }
+const tablesRead: string[] = []
+const exportGate = vi.fn(async (_section: string): Promise<Response | null> => null)
 const builder = (table: string) => {
+  tablesRead.push(table)
   let window: [number, number] | null = null
   let ids: string[] | null = null
   const b: Record<string, unknown> = {}
@@ -52,6 +56,7 @@ const builder = (table: string) => {
   return b
 }
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (t: string) => builder(t) }) }))
+vi.mock('@/lib/export-auth', () => ({ requireAdminExportAccess: (section: string) => exportGate(section) }))
 vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }))
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
@@ -61,6 +66,9 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/components/status/EmployeeStatusPill', () => ({ default: () => null }))
 
 import PermanentOutTab from '../PermanentOutTab'
+import { GET } from '../export-permanent-out/route'
+
+const exportCsv = (query = '') => GET({ nextUrl: new URL(`http://localhost/export-permanent-out${query}`) } as never)
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -73,6 +81,8 @@ beforeEach(() => {
   state.allowance = []
   state.episodes = []
   state.audit = []
+  tablesRead.length = 0
+  exportGate.mockClear()
 })
 
 describe('PermanentOutTab', () => {
@@ -206,5 +216,20 @@ describe('PermanentOutTab', () => {
     const html = renderToStaticMarkup(await PermanentOutTab({ page: 1 }))
     expect(html).toContain('role="alert"')
     expect(html).not.toContain('Synthetic Person')
+  })
+
+  it('the export, refused without HR access, loads no data', async () => {
+    exportGate.mockResolvedValueOnce(new Response('Forbidden', { status: 403 }))
+    const res = await exportCsv()
+    expect(res.status).toBe(403)
+    expect(exportGate).toHaveBeenCalledWith('human-resources')
+    expect(tablesRead).toEqual([])
+  })
+
+  it('the export returns every matching person past the first page', async () => {
+    state.emps = Array.from({ length: 60 }, (_, i) => ({ ...EMP, id: `e${i}`, full_name: i < 55 ? `Match ${i}` : `Other ${i}` }))
+    const lines = (await (await exportCsv('?view=permanent_out&page=2&q=match')).text()).split('\r\n')
+    expect(lines).toHaveLength(56)
+    expect(lines.slice(1).every((l) => l.startsWith('Match '))).toBe(true)
   })
 })

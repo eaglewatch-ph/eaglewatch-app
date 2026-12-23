@@ -2,6 +2,7 @@
 // The reads and their rules live in lib/employees/permanent-out.ts, shared with the CSV export.
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
+import ExportCsvButton from '@/components/admin/queue-page/ExportCsvButton'
 import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import PermanentOutFilterBar from './PermanentOutFilterBar'
@@ -40,7 +41,12 @@ export default async function PermanentOutTab({ page, q, status, sort }: {
 
   return (
     <div className="mt-3">
-      <PermanentOutFilterBar />
+      <div className="flex flex-wrap items-end justify-between gap-x-3">
+        <PermanentOutFilterBar />
+        <div className="mb-3">
+          <ExportCsvButton exportPath="/dashboard/admin/human-resources/supervisors/export-permanent-out" />
+        </div>
+      </div>
       <p className="mb-2 text-sm text-muted-foreground">
         {matched.length.toLocaleString('en-PH')} {matched.length === 1 ? 'person' : 'people'}
       </p>

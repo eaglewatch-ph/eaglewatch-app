@@ -330,13 +330,15 @@ describe('the approvals list (both clients)', () => {
   const rowOf = (g: SevenDayGroup) => ({ key: `${g.client_kind}:${g.guard_id}:${g.streak_start}`, group: g, waitingSince: SUB.created_at })
   const listOf = (groups: SevenDayGroup[]) => ({ rows: groups.map(rowOf), totalGroups: groups.length, truncated: false, advance: [], advanceForApproval: 0 })
   const renderList = (list: ReturnType<typeof listOf> | null) =>
-    render(<SevenDayApprovals viewerId={ME} rights={ADMIN} list={list} loadError={list ? null : "Couldn't load."} legacy={{}} legacyLoadFailed={false} />)
+    render(<SevenDayApprovals viewerId={ME} rights={ADMIN} list={list} loadError={list ? null : "Couldn't load."} legacy={{}} legacyLoadFailed={false}
+      overview={[]} sasBySite={[]} month="2026-10" months={['2026-10']} today="2026-10-09" />)
   const mcdo = () => group([day('a', 'for_approval', { current_submission: SUB })])
   const planet = (over: Partial<SevenDayDay> = {}) => group(
     [day('b', 'for_approval', { client_kind: 'planet-sports', current_submission: SUB, ...over })],
     { guard_id: 'g2', guard_first_name: 'Pedro', guard_last_name: 'Santos', guard_full_name: 'Santos, Pedro', guard_code: 'G-0002', client_kind: 'planet-sports' },
   )
-  const cases = () => within(screen.getByRole('region', { name: 'Duty cases' })).getAllByRole('listitem').filter((li) => li.id.startsWith('seven-day-'))
+  // The table rows; the same cases are also rendered as phone cards, which CSS shows below `md`.
+  const cases = () => [...screen.getByRole('region', { name: 'Duty cases' }).querySelectorAll<HTMLElement>('tbody[data-case]')]
 
   // With both clients mixed, a row without its client leaves the approver guessing whose store it is.
   it('names the client on each row', () => {
@@ -347,7 +349,7 @@ describe('the approvals list (both clients)', () => {
   // Nobody decides their own submission: a selectable day there would only end in the database refusing.
   it("does not let the viewer select or decide their own submission", () => {
     renderList(listOf([planet({ current_submission: { ...SUB, submitted_by_login: ME } })]))
-    expect(screen.getByRole('checkbox')).toBeDisabled()
+    expect(within(cases()[0]).getByRole('checkbox')).toBeDisabled()
     expect(names()).not.toContain('Approve')
   })
 

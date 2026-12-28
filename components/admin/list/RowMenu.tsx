@@ -7,7 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { TAP_MD } from '@/lib/ui/tap-target'
 
 /** `newTab` opens an `href` item in a new browser tab (a print page). */
-export type RowMenuItem = { key: string; label: string; href?: string; newTab?: boolean; onSelect?: () => void }
+export type RowMenuItem = { key: string; label: string; href?: string; newTab?: boolean; disabled?: boolean; onSelect?: () => void }
 
 export default function RowMenu({ who, items, disabled = false }: { who: string; items: RowMenuItem[]; disabled?: boolean }) {
   if (items.length === 0) return null
@@ -28,7 +28,7 @@ export default function RowMenu({ who, items, disabled = false }: { who: string;
             <Link href={i.href}>{i.label}</Link>
           </DropdownMenuItem>
         ) : (
-          <DropdownMenuItem key={i.key} onSelect={i.onSelect}>{i.label}</DropdownMenuItem>
+          <DropdownMenuItem key={i.key} disabled={i.disabled} onSelect={i.onSelect}>{i.label}</DropdownMenuItem>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>

@@ -1,23 +1,35 @@
 'use client'
 
-// "7th-Day Approvals" (issue #393): every case waiting for a decision, both clients, oldest first, with the tab's own row, dialog and history
-// drawer. The list arrives whole from the server, so the client and guard filters run here and are only mirrored into the URL (shallow).
+// "7th-Day Approvals" (issue #393): both clients' cases by status and by Security Assistant, with bulk approve. The server sends the whole lists,
+// so the SA, client, guard and view filters run here and are only mirrored into the URL; the month is read by the server. Everything about
+// Waiting comes from the approval list, every other status from the overview read: no number mixes the two.
 import { useMemo, useState } from 'react'
-import { useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { StatusChip } from '@/components/ui/status-chip'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import type { DeviationActionRecord } from '@/components/reports/NonComplianceDashboard'
-import { useUrlParams } from '@/lib/use-url-params'
 import { APPROVAL_CLIENTS, type SevenDayApprovalList } from '@/lib/seven-day/approvals'
+import {
+  buildOverview, countBySa, sasOfSite, waitingCases,
+  type OverviewCase, type OverviewDuty, type OverviewStatus,
+} from '@/lib/seven-day/overview'
 import type { SevenDayRights } from '@/lib/seven-day/rights'
-import type { SevenDayAdvance, SevenDayClientKind, SevenDayGroup } from '@/lib/seven-day/types'
+import type { SummaryRef } from '@/lib/seven-day/summary'
+import type { SevenDayAdvance, SevenDayClientKind, SevenDayDay, SevenDayGroup } from '@/lib/seven-day/types'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { AdvanceRequestRow } from './AdvanceRequestRow'
 import { DecideDialog, type DecideOutcome, type DecideTarget } from './DecideDialog'
 import { HistoryDrawer } from './HistoryDrawer'
-import { StreakGroupRow, type RowActions } from './StreakGroupRow'
+import { ApprovalCaseRow, type ApprovalCaseRowProps } from './approvals/ApprovalCaseRow'
+import { BulkApproveDialog } from './approvals/BulkApproveDialog'
+import { BulkBar, BulkOutcomeNotice } from './approvals/BulkBar'
+import { OverviewCaseList } from './approvals/OverviewCaseList'
+import { SaTable } from './approvals/SaTable'
+import { StatusTotals } from './approvals/StatusTotals'
+import { casesAtSa, groupBySa, groupCaseKey, matchesGuard, VIEW_LABELS, waitingRows, type SaGroup, type Ticks, type WaitingRow } from './approvals/model'
+import { useApprovalFilters } from './approvals/use-approval-filters'
+import { useBulkApprove } from './approvals/use-bulk-approve'
 import { CLIENT_LABELS, guardLabel } from './helpers'
 import { usePaintedWrites } from './use-painted-writes'
 
@@ -29,102 +41,216 @@ export type SevenDayApprovalsProps = {
   loadError: string | null
   legacy: Record<string, DeviationActionRecord[]>
   legacyLoadFailed: boolean
+  /** The days with no reason yet, returned, and (for `month`) approved and rejected. Null = not read: never shown as zero. */
+  overview: OverviewDuty[] | null
+  /** Each site's current SAs, as entries. Null = not read. */
+  sasBySite: [string, SummaryRef[]][] | null
+  month: string
+  months: string[]
+  /** Today in PHT, from the server: waits are counted against it. */
+  today: string
 }
 
-/** Justify belongs to days waiting on the SA, which this list never holds. */
-const NO_JUSTIFY = () => {}
-
-export default function SevenDayApprovals({ viewerId, rights, list, loadError, legacy, legacyLoadFailed }: SevenDayApprovalsProps) {
+export default function SevenDayApprovals({ viewerId, rights, list, loadError, legacy, legacyLoadFailed, overview, sasBySite, month, months, today }: SevenDayApprovalsProps) {
   const { paint, paintAdvance, onDone } = usePaintedWrites(list)
-  const { writeParams } = useUrlParams()
-  const params = useSearchParams()
-  const [client, setClient] = useState<SevenDayClientKind | ''>(() => APPROVAL_CLIENTS.find((c) => c === params.get('client')) ?? '')
-  const [search, setSearch] = useState(() => params.get('q') ?? '')
+  const { filters, setFilter, pickedMonth, pickMonth, monthPending } = useApprovalFilters(month)
   const [decide, setDecide] = useState<{ target: DecideTarget; outcome: DecideOutcome } | null>(null)
   const [history, setHistory] = useState<SevenDayGroup | null>(null)
+  /** Rows with "Choose days" open, by row id. */
+  const [choosing, setChoosing] = useState<Record<string, Ticks>>({})
 
-  const filter = (nextClient: SevenDayClientKind | '', nextSearch: string) => {
-    setClient(nextClient)
-    setSearch(nextSearch)
-    writeParams((p) => {
-      for (const [k, v] of [['client', nextClient], ['q', nextSearch]] as const) { if (v) p.set(k, v); else p.delete(k) }
-    }, { shallow: true })
-  }
-  const clearFilters = () => filter('', '')
-
-  // A decided row is painted with its new status, so it leaves the list at once.
+  const sasOk = sasBySite !== null
+  const sasMap = useMemo(() => new Map(sasBySite ?? []), [sasBySite])
+  // A decided day is painted with its new status, so it leaves the list at once.
   const waiting = useMemo(() => (list?.rows ?? []).map((r) => ({ ...r, group: paint(r.group) })).filter((r) => r.group.days.some((d) => d.status === 'for_approval')), [list, paint])
   const waitingAdvance = useMemo(() => (list?.advance ?? []).map(paintAdvance).filter((a) => a.status === 'for_approval'), [list, paintAdvance])
+  const groups = useMemo(() => new Map(waiting.map(({ group }) => [groupCaseKey(group), group])), [waiting])
+  const allWaiting = useMemo(() => waitingCases(waiting, sasMap), [waiting, sasMap])
+  const allOverview = useMemo(() => buildOverview(overview ?? [], sasMap), [overview, sasMap])
 
-  const needle = search.trim().toLowerCase()
-  const matches = (kind: SevenDayClientKind, texts: (string | null)[]) => (!client || kind === client) && (!needle || texts.some((t) => t?.toLowerCase().includes(needle)))
-  const rows = waiting.filter(({ group }) => matches(group.client_kind, [group.guard_full_name, guardLabel(group), group.guard_code]))
-  const advance = waitingAdvance.filter((a) => matches(a.client_kind, [a.guard_full_name, a.guard_code]))
-  const filtered = !!(client || needle)
+  // Client and guard apply to everything; the SA filter to the totals and the list, so the table keeps every SA.
+  const matchesCase = (c: OverviewCase) => matchesGuard(filters, c.client, [c.guardName, c.guardCode, groups.get(c.key)?.guard_full_name ?? null])
+  const baseWaiting = allWaiting.filter(matchesCase)
+  const baseOverview = allOverview.filter(matchesCase)
+  const baseAdvance = waitingAdvance.filter((a) => matchesGuard(filters, a.client_kind, [a.guard_full_name, a.guard_code]))
+  const advanceSas = (a: SevenDayAdvance) => sasOfSite(sasMap, a.detachment_id)
 
-  const actions: RowActions = {
-    onJustify: NO_JUSTIFY,
-    onDecide: (group, days, outcome) => setDecide({ target: { kind: 'days', days, guardName: guardLabel(group) }, outcome }),
-    onHistory: setHistory,
+  const saRows = sasOk ? countBySa(baseWaiting, baseOverview) : []
+  const knownSas = new Map<string, SummaryRef>(sasOk
+    ? [...countBySa(allWaiting, allOverview).map((r) => r.sa), ...waitingAdvance.flatMap(advanceSas)].map((s) => [s.id, s])
+    : [])
+  const sa = knownSas.has(filters.sa) ? filters.sa : ''
+  const options = new Map<string, SummaryRef>([...saRows.map((r) => r.sa), ...(sasOk ? baseAdvance.flatMap(advanceSas) : [])].map((s) => [s.id, s]))
+  if (sa) options.set(sa, knownSas.get(sa)!)
+  const saOptions = [...options.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+
+  const view = filters.view
+  const filtered = !!(sa || filters.client || filters.q.trim())
+  const clearFilters = () => setFilter({ sa: '', client: '', q: '' })
+
+  const atSaWaiting = casesAtSa(baseWaiting, sa)
+  const atSaOverview = casesAtSa(baseOverview, sa)
+  const of = (status: OverviewStatus) => atSaOverview.filter((c) => c.status === status)
+
+  const rows = waitingRows(atSaWaiting, groups)
+  const advance = baseAdvance.filter((a) => !sa || advanceSas(a).some((s) => s.id === sa))
+  const rowGroups = groupBySa(rows, (r) => r.sas, sa, sasOk)
+  const rowId = (group: SaGroup<WaitingRow>, row: WaitingRow) => `${group.sa?.id ?? 'all'}|${row.caseKey}`
+
+  // The bulk bar works on the rows on screen only.
+  const bulkRows = view === 'for_approval' && rights.canDecide ? rowGroups.flatMap((g) => g.items) : []
+  const excluded = new Set(rowGroups.flatMap((g) => g.items.filter((r) => choosing[rowId(g, r)]).map((r) => r.caseKey)))
+  const bulk = useBulkApprove({ rows: bulkRows, viewerId, excluded, onDone })
+  const listed = new Set(view === 'for_approval' ? rows.map((r) => r.caseKey) : [])
+
+  const openDecide = (target: DecideTarget, outcome: DecideOutcome) => {
+    bulk.dismissOutcome()
+    setDecide({ target, outcome })
   }
-  const advanceDecide = (request: SevenDayAdvance, outcome: Exclude<DecideOutcome, 'reopen'>) => setDecide({ target: { kind: 'advance', request }, outcome })
+  const advanceDecide = (request: SevenDayAdvance, outcome: Exclude<DecideOutcome, 'reopen'>) => openDecide({ kind: 'advance', request }, outcome)
 
-  if (!list) {
+  const caseProps = (group: SaGroup<WaitingRow>, row: WaitingRow): Omit<ApprovalCaseRowProps, 'face'> => {
+    const id = rowId(group, row)
+    return {
+      row,
+      alsoUnder: group.sa ? row.sas.filter((s) => s.id !== group.sa!.id).map((s) => s.name).join(', ') : '',
+      viewerId,
+      canDecide: rights.canDecide,
+      today,
+      ticks: bulk.ticks,
+      onTick: bulk.tick,
+      chosen: choosing[id] ?? null,
+      onChoose: (next) => setChoosing((c) => {
+        const copy = { ...c }
+        if (next) copy[id] = next
+        else delete copy[id]
+        return copy
+      }),
+      refusal: bulk.outcome?.refused.find((r) => r.caseKey === row.caseKey)?.error,
+      onDecide: (days: SevenDayDay[], outcome) => openDecide({ kind: 'days', days, guardName: guardLabel(row.group) }, outcome),
+      onHistory: () => setHistory(row.group),
+    }
+  }
+
+  const hiddenAdvance = !!list && list.advanceForApproval > list.advance.length
+  const nothingWaiting = waiting.length === 0 && waitingAdvance.length === 0 && !hiddenAdvance && !list?.truncated
+
+  function waitingView() {
+    if (!list) return <p className="text-sm text-muted-foreground">The cases waiting for a decision are not available.</p>
+    if (nothingWaiting) return <EmptyState kind="nothing-yet" message="Nothing is waiting for a decision." />
+    if (filtered && rows.length === 0 && advance.length === 0) return <EmptyState kind="no-match" message="Nothing matches these filters." onClearFilters={clearFilters} />
     return (
-      <div className="space-y-2">
-        <LoadFailedAlert what="the 7th-day approvals list" />
-        {loadError && <p role="status" className="text-sm text-muted-foreground">{loadError}</p>}
-      </div>
+      <>
+        <section aria-label="Duty cases" className="space-y-4">
+          <h2 className="text-base font-semibold">Duty cases</h2>
+          {rows.length === 0 && <p className="text-sm text-muted-foreground">No duty cases to show.</p>}
+          {rowGroups.map((g) => (
+            <div key={g.sa?.id ?? 'all'} className="space-y-2">
+              {g.sa && <h3 className="text-sm font-semibold">{g.sa.name}</h3>}
+              <div className="hidden rounded-lg border bg-card md:block">
+                <table aria-label={g.sa ? `Duty cases of ${g.sa.name}` : 'All duty cases'} className="w-full table-fixed text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-xs text-muted-foreground">
+                      {rights.canDecide && <th scope="col" className="w-10 p-2"><span className="sr-only">Tick</span></th>}
+                      <th scope="col" className="p-2 font-medium">Guard</th>
+                      <th scope="col" className="p-2 font-medium">Site and dates</th>
+                      <th scope="col" className="p-2 font-medium">Reason</th>
+                      <th scope="col" className="w-32 p-2 text-right font-medium lg:w-64">Decide</th>
+                    </tr>
+                  </thead>
+                  {g.items.map((r) => <ApprovalCaseRow key={rowId(g, r)} face="row" {...caseProps(g, r)} />)}
+                </table>
+              </div>
+              <ul className="space-y-2 md:hidden">
+                {g.items.map((r) => <ApprovalCaseRow key={rowId(g, r)} face="card" {...caseProps(g, r)} />)}
+              </ul>
+            </div>
+          ))}
+        </section>
+        <section aria-label="Advance requests" className="space-y-2">
+          <h2 className="text-base font-semibold">Advance requests<span className="ml-2 text-sm font-normal text-muted-foreground">{advance.length}</span></h2>
+          {advance.length === 0 ? <p className="text-sm text-muted-foreground">No advance requests to show.</p> : (
+            <ul className="space-y-2">
+              {advance.map((a) => (
+                <AdvanceRequestRow key={a.id} request={a} rights={rights} viewerId={viewerId} onDecide={advanceDecide}
+                  chip={<StatusChip tone="neutral">{CLIENT_LABELS[a.client_kind]}</StatusChip>} />
+              ))}
+            </ul>
+          )}
+        </section>
+      </>
     )
   }
 
-  const hiddenAdvance = list.advanceForApproval > list.advance.length
-  const nothingWaiting = waiting.length === 0 && waitingAdvance.length === 0 && !hiddenAdvance && !list.truncated
+  function overviewView(status: OverviewStatus) {
+    if (!overview) return <p className="text-sm text-muted-foreground">These cases are not available.</p>
+    const cases = of(status)
+    if (cases.length === 0) {
+      return filtered
+        ? <EmptyState kind="no-match" message="Nothing matches these filters." onClearFilters={clearFilters} />
+        : <EmptyState kind="nothing-yet" message={`No cases under "${VIEW_LABELS[status]}".`} />
+    }
+    return <OverviewCaseList groups={groupBySa(cases, (c) => c.sas, sa, sasOk)} status={status} />
+  }
 
   return (
     <div className="space-y-4">
+      {!list && (
+        <div className="space-y-2">
+          <LoadFailedAlert what="the 7th-day approvals list" />
+          {loadError && <p role="status" className="text-sm text-muted-foreground">{loadError}</p>}
+        </div>
+      )}
+      {!overview && <LoadFailedAlert what="the 7th-day duty totals" />}
+      {!sasOk && (
+        <div className="space-y-2">
+          <LoadFailedAlert what="the SA names" />
+          <p className="text-sm text-muted-foreground">Until then the cases are not grouped or filtered by Security Assistant.</p>
+        </div>
+      )}
+
+      <StatusTotals
+        view={view} onView={(next) => setFilter({ view: next })}
+        waiting={list ? { cases: atSaWaiting.length, days: atSaWaiting.reduce((n, c) => n + c.days.length, 0) } : null}
+        truncated={!!list?.truncated}
+        others={overview ? { pending_sa: of('pending_sa').length, returned: of('returned').length, approved: of('approved').length, rejected: of('rejected').length } : null}
+        month={month} months={months} pickedMonth={pickedMonth} onMonth={pickMonth} monthPending={monthPending}
+      />
+      <p className="text-xs text-muted-foreground">A case is one guard&apos;s straight duty, counted once at each stage its days are in.</p>
+
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <select aria-label="Client" value={client} onChange={(e) => filter(e.target.value as SevenDayClientKind | '', search)} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
+        {sasOk && (
+          <select aria-label="Security Assistant" value={sa} onChange={(e) => setFilter({ sa: e.target.value })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
+            <option value="">All SAs</option>
+            {saOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        )}
+        <select aria-label="Client" value={filters.client} onChange={(e) => setFilter({ client: e.target.value as SevenDayClientKind | '' })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
           <option value="">All clients</option>
           {APPROVAL_CLIENTS.map((c) => <option key={c} value={c}>{CLIENT_LABELS[c]}</option>)}
         </select>
-        <input type="search" aria-label="Search guard" value={search} onChange={(e) => filter(client, e.target.value)} placeholder="Search guard name or code…" className={`${TAP_MD} rounded-lg border px-3 py-2 text-base md:text-sm`} />
+        <input type="search" aria-label="Search guard" value={filters.q} onChange={(e) => setFilter({ q: e.target.value })} placeholder="Search guard name or code…" className={`${TAP_MD} rounded-lg border px-3 py-2 text-base md:text-sm`} />
         {filtered && <Button type="button" variant="ghost" className={`${TAP_MD} justify-self-start`} onClick={clearFilters}>Clear filters</Button>}
       </div>
 
-      {list.truncated && <p role="status" className="text-sm text-muted-foreground">Showing {list.rows.length} of {list.totalGroups} duty cases, so some may be missing. Reload the page, or decide some first, to see the rest.</p>}
+      {list?.truncated && <p role="status" className="text-sm text-muted-foreground">Not every case was read: the list may be incomplete or have changed. Reload the page, or decide some first.</p>}
       {hiddenAdvance && <p role="status" className="text-sm text-muted-foreground">Showing {list.advance.length} of {list.advanceForApproval} advance requests for approval. Open a client&apos;s 7th-Day Duty tab and use its filters to reach the rest.</p>}
 
-      {nothingWaiting ? <EmptyState kind="nothing-yet" message="Nothing is waiting for a decision." />
-        : filtered && rows.length === 0 && advance.length === 0 ? <EmptyState kind="no-match" message="Nothing matches these filters." onClearFilters={clearFilters} />
-        : (
-          <>
-            <section aria-label="Duty cases" className="space-y-2">
-              <h2 className="text-base font-semibold">Duty cases<span className="ml-2 text-sm font-normal text-muted-foreground">{rows.length}</span></h2>
-              {rows.length === 0 ? <p className="text-sm text-muted-foreground">No duty cases to show.</p> : (
-                <ul className="space-y-2">
-                  {rows.map((r) => (
-                    <StreakGroupRow key={`${r.key}:${r.group.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`}
-                      group={r.group} status="for_approval" rights={rights} viewerId={viewerId} highlighted={false} siteFilter="" saSites={null} actions={actions}
-                      clientLabel={CLIENT_LABELS[r.group.client_kind]} waitingSince={r.waitingSince ?? undefined} />
-                  ))}
-                </ul>
-              )}
-            </section>
-            <section aria-label="Advance requests" className="space-y-2">
-              <h2 className="text-base font-semibold">Advance requests<span className="ml-2 text-sm font-normal text-muted-foreground">{advance.length}</span></h2>
-              {advance.length === 0 ? <p className="text-sm text-muted-foreground">No advance requests to show.</p> : (
-                <ul className="space-y-2">
-                  {advance.map((a) => (
-                    <AdvanceRequestRow key={a.id} request={a} rights={rights} viewerId={viewerId} onDecide={advanceDecide}
-                      chip={<StatusChip tone="neutral">{CLIENT_LABELS[a.client_kind]}</StatusChip>} />
-                  ))}
-                </ul>
-              )}
-            </section>
-          </>
-        )}
+      {sasOk && (
+        <SaTable rows={saRows} chosen={sa} truncated={!!list?.truncated} listFailed={!list} totalsFailed={!overview} today={today}
+          onOpen={(nextSa, nextView) => setFilter({ sa: nextSa, view: nextView })} />
+      )}
 
+      {view === 'for_approval' ? waitingView() : overviewView(view)}
+
+      {(bulk.outcome || bulk.selection.length > 0) && (
+        <div className="sticky bottom-2 z-20 space-y-2">
+          {bulk.outcome && <BulkOutcomeNotice outcome={bulk.outcome} listed={listed} onDismiss={bulk.dismissOutcome} />}
+          {bulk.selection.length > 0 && <BulkBar selection={bulk.selection} onApprove={bulk.open} onClear={bulk.clear} />}
+        </div>
+      )}
+
+      {bulk.frozen && <BulkApproveDialog items={bulk.frozen} running={bulk.running} changed={bulk.changed} onConfirm={bulk.run} onClose={bulk.close} />}
       {decide && <DecideDialog target={decide.target} outcome={decide.outcome} onClose={() => setDecide(null)} onDone={onDone} />}
       {history && <HistoryDrawer group={history} legacy={legacy} legacyLoadFailed={legacyLoadFailed} onClose={() => setHistory(null)} />}
     </div>

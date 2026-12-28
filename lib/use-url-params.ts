@@ -146,9 +146,9 @@ export function useUrlParams() {
     [url, pathname],
   )
 
-  /** Mutate that query and navigate to it (or, with `shallow`, just write it). */
+  /** Mutate that query and navigate to it (or, with `shallow`, just write it). `scroll` (default off) returns a navigation to the top. */
   const writeParams = useCallback(
-    (mutate: (sp: URLSearchParams) => void, opts?: { push?: boolean; shallow?: boolean }) => {
+    (mutate: (sp: URLSearchParams) => void, opts?: { push?: boolean; shallow?: boolean; scroll?: boolean }) => {
       const live = liveQuery(url, pathname)
       const sp = new URLSearchParams(resolve(live, pathname))
       mutate(sp)
@@ -176,8 +176,9 @@ export function useUrlParams() {
         else window.history.replaceState(null, '', href)
         return
       }
-      if (opts?.push) router.push(href, { scroll: false })
-      else router.replace(href, { scroll: false })
+      const scroll = opts?.scroll ?? false
+      if (opts?.push) router.push(href, { scroll })
+      else router.replace(href, { scroll })
     },
     [url, pathname, router],
   )

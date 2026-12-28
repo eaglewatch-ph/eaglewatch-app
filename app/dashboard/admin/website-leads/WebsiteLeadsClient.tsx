@@ -9,6 +9,7 @@ import { useCallback, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useUrlParams } from '@/lib/use-url-params'
 import Link from 'next/link'
+import ParamLink from '@/components/admin/list/ParamLink'
 import BulkSelectToggle from '@/components/admin/queue-page/BulkSelectToggle'
 import QueuePageShell from '@/components/admin/queue-page/QueuePageShell'
 import ExportCsvButton from '@/components/admin/queue-page/ExportCsvButton'
@@ -333,21 +334,24 @@ export default function WebsiteLeadsClient({
       : undefined,
   }
 
-  // ── "My leads" toggle href ──────────────────────────────────────────────
-  const mineToggleHref = hrefWith((next) => {
-    if (mine) {
+  // ── "My leads" toggle ───────────────────────────────────────────────────
+  // Both this and the tab links read `mine` from the pending query, not the rendered prop.
+  function toggleMine(next: URLSearchParams) {
+    if (next.get('mine') === '1') {
       next.delete('mine')
     } else {
       next.set('mine', '1')
     }
-  })
+  }
 
-  // ── Tab hrefs (preserve mine param) ────────────────────────────────────
-  function tabHref(t: string) {
-    const next = new URLSearchParams()
-    next.set('tab', t)
-    if (mine) next.set('mine', '1')
-    return `?${next.toString()}`
+  // ── Tab links (keep only the mine param) ────────────────────────────────
+  function toTab(t: string) {
+    return (next: URLSearchParams) => {
+      const keepMine = next.get('mine') === '1'
+      for (const k of [...next.keys()]) next.delete(k)
+      next.set('tab', t)
+      if (keepMine) next.set('mine', '1')
+    }
   }
 
   return (
@@ -358,8 +362,9 @@ export default function WebsiteLeadsClient({
       {/* Tab bar + controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav className="flex gap-1 rounded-lg border border-gray-200 bg-gray-50 p-1" aria-label="Leads tabs">
-          <Link
-            href={tabHref('inquiries')}
+          <ParamLink
+            mutate={toTab('inquiries')}
+            scroll
             aria-current={tab === 'inquiries' ? 'page' : undefined}
             className={cn(TAP_MD, 'inline-flex items-center rounded px-3 py-1.5 text-sm font-medium transition-colors', tab === 'inquiries'
                 ? 'bg-white text-gray-900 shadow-sm'
@@ -371,9 +376,10 @@ export default function WebsiteLeadsClient({
                 {newCounts.inquiries}
               </span>
             )}
-          </Link>
-          <Link
-            href={tabHref('applications')}
+          </ParamLink>
+          <ParamLink
+            mutate={toTab('applications')}
+            scroll
             aria-current={tab === 'applications' ? 'page' : undefined}
             className={cn(TAP_MD, 'inline-flex items-center rounded px-3 py-1.5 text-sm font-medium transition-colors', tab === 'applications'
                 ? 'bg-white text-gray-900 shadow-sm'
@@ -385,7 +391,7 @@ export default function WebsiteLeadsClient({
                 {newCounts.applications}
               </span>
             )}
-          </Link>
+          </ParamLink>
         </nav>
 
         <div className="flex items-center gap-2">
@@ -397,14 +403,14 @@ export default function WebsiteLeadsClient({
             />
           )}
           {currentUserId && (
-            <Link
-              href={mineToggleHref}
+            <ParamLink
+              mutate={toggleMine}
               className={cn(TAP_MD, 'inline-flex items-center rounded-md border px-3 py-1.5 text-sm font-medium transition-colors', mine
                   ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
                   : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50')}
             >
               {mine ? 'My leads ✓' : 'My leads'}
-            </Link>
+            </ParamLink>
           )}
           {canManage && (
             <Link

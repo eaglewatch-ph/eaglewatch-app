@@ -17,8 +17,11 @@ const take = (src, re) => {
   return found
 }
 const fn = (src, name, tag) => take(src, new RegExp(`CREATE OR REPLACE FUNCTION public\\.${name}\\([\\s\\S]*?AS ${tag.replaceAll('$', '\\$')}[\\s\\S]*?${tag.replaceAll('$', '\\$')};`))
-const acl = (sig) => ['REVOKE ALL', 'GRANT EXECUTE']
-  .map((verb) => take(BASE, new RegExp(`^${verb} ON FUNCTION public\\.${sig.replace(/[()]/g, '\\$&')} .*;$`, 'm'))).join('\n')
+const acl = (sig) => ['REVOKE ALL', 'GRANT EXECUTE'].map((verb) => {
+  const found = BASE.split('\n').find((line) => line.startsWith(`${verb} ON FUNCTION public.${sig} `) && line.endsWith(';'))
+  if (!found) throw new Error(`not found in a real migration: ${verb} ${sig}`)
+  return found
+}).join('\n')
 
 const fixture = `
 CREATE TABLE public.employees (

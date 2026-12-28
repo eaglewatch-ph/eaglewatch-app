@@ -226,8 +226,8 @@ export default function NewGuardSoundoffForm({
   const online = useOnlineStatus()
   // True when this page's props came from a live server render (it mounted online), false for a cold-opened offline shell whose props are an old cache. The End's Start id is bound to that, not to the signal at submit time: an End rendered online for Start A keeps A's id when the signal drops, so its queued replay can never close a later Start.
   const [liveRender] = useState(isOnline)
-  // The Start id of a restored End draft whose hours and reasons came back. A cold-opened shell has no live Start id of its own, so this keeps the End pinned to the Start the draft was written for (submit and queued replay both send it).
-  const [restoredStartId, setRestoredStartId] = useState('')
+  // The Start the End values on screen belong to ('' = none): the last live, readable open Start, or a restored End draft's own. Without a live read it keeps the End pinned to that Start (submit and queued replay both send it).
+  const [boundStartId, setBoundStartId] = useState('')
   const startSubmitTelemetry = useSubmitTelemetry('guard-soundoff')
   const [cachedPrescribed, setCachedPrescribed] =
     useState<Record<string, { prescribed_ds: number | null; prescribed_ns: number | null }> | null>(null)
@@ -248,10 +248,8 @@ export default function NewGuardSoundoffForm({
   const [extensionReason, setExtensionReason] = useState('')
   const [undertimeReason, setUndertimeReason] = useState('')
   const [draftDismissed, setDraftDismissed] = useState(false)
-  // The Start an unbound restored End first met on a live, readable render: from then on its values belong to that Start, so a later read of another Start (an in-place refresh) is a mismatch. null until bound.
-  const unboundBoundToRef = useRef<string | null>(null)
-  // A live render pins the End to the open Start it read; a cold-opened shell only to the Start its restored draft was written for.
-  const expectedStartId = liveRender && !openStartUnreadable ? openStartId : restoredStartId
+  // A live, readable render pins the End to the open Start it read; otherwise it stays on the bound one.
+  const expectedStartId = liveRender && !openStartUnreadable ? openStartId : boundStartId
   const { restored, restoredAt, clear: clearDraft } = useControlledDraft(
     {
       type,
@@ -263,44 +261,59 @@ export default function NewGuardSoundoffForm({
     },
     { storageKey: draftKey('guard-soundoff', userId) },
   )
-  // Apply the restored snapshot to our own state — restoring the gating
-  // scalars re-renders the conditional blocks, where the controlled
-  // textareas then display their restored text.
+  // The restored snapshot is applied once; restoring the gating scalars re-renders the conditional blocks, where the controlled textareas then display their restored text. Later runs (in-place prop changes) never write it again, so what the guard changed since stays.
+  const draftAppliedRef = useRef(false)
   useEffect(() => {
+    const live = liveRender && !openStartUnreadable
+    const liveStartId = openStartId ?? ''
+    // A live read ties the values on screen to its Start. This run still compares with the one before.
+    if (live) setBoundStartId(liveStartId)
     if (!restored) return
+    // The End's photo belongs to its Start: drop it as pickType does.
+    const dropPhoto = () => {
+      removeDraft(photoDraftKey)
+      setPhotoResetKey((k) => k + 1)
+    }
+    // Values that belonged to another Start must not stay in state to be sent with this Start's id.
+    const clearEndValues = () => {
+      setHoursRendered('')
+      setExtensionReason('')
+      setUndertimeReason('')
+    }
+    if (draftAppliedRef.current) {
+      if (!live || restored.type !== 'end' || boundStartId === '' || boundStartId === liveStartId) return
+      clearEndValues()
+      // After a switch to Start of Duty or Day-Off the photo on screen is that sound-off's.
+      if (type !== 'start' && type !== 'day_off') dropPhoto()
+      return
+    }
+    draftAppliedRef.current = true
     if (restored.type === 'start' || restored.type === 'end' || restored.type === 'day_off') {
       setType(restored.type)
     }
-    // Hours and reasons come back only for the Start they were written against (a draft without an id never matches), except an End saved explicitly unbound (start_id '', written with no verified Start): that is no mismatch, it is restored and submits against the live-verified Start like a fresh form. Otherwise the auto-suggestion for the Start open now applies. The End's photo belongs to that Start too: drop it as pickType does, but only when a live, successful read shows a DIFFERENT open Start.
-    // A failed read or an old cached shell proves nothing about the shift: the whole draft (hours, reasons, photo) stays, pinned to its own Start (restoredStartId), so autosave never rewrites it with another id and the End is only ever sent for that Start (the server refuses it once that Start is no longer open).
+    // Hours and reasons come back only for the Start they were written against (a draft without an id never matches), except an End saved explicitly unbound (start_id '', written with no verified Start): that is no mismatch, it is restored whole. The photo is dropped only when a live, successful read shows a DIFFERENT open Start.
+    // A failed read or an old cached shell proves nothing about the shift: the whole draft (hours, reasons, photo) stays, pinned to its own Start, so autosave never rewrites it with another id and the End is only ever sent for that Start (the server refuses it once that Start is no longer open).
     const unboundEnd = restored.type === 'end' && restored.start_id === ''
-    const draftStartId = unboundEnd ? unboundBoundToRef.current : restored.start_id
-    if (draftStartId !== null && draftStartId !== (openStartId ?? '')) {
-      if (restored.type === 'end' && liveRender && !openStartUnreadable) {
-        removeDraft(photoDraftKey)
-        setPhotoResetKey((k) => k + 1)
-        // The effect re-runs on in-place prop changes: values restored for the other Start must not stay in state to be sent with this Start's id.
-        setHoursRendered('')
-        setExtensionReason('')
-        setUndertimeReason('')
-        setRestoredStartId('')
+    if (!unboundEnd && restored.start_id !== liveStartId) {
+      if (restored.type === 'end' && live) {
+        dropPhoto()
+        clearEndValues()
         return
       }
       if (restored.type !== 'end' || !restored.start_id) return
     }
-    if (restored.type === 'end' && restored.start_id) setRestoredStartId(restored.start_id)
-    if (unboundEnd && draftStartId === null && liveRender && !openStartUnreadable && openStartId) unboundBoundToRef.current = openStartId
+    if (!live && restored.type === 'end' && restored.start_id) setBoundStartId(restored.start_id)
     if (typeof restored.hours_rendered === 'string') setHoursRendered(restored.hours_rendered)
     if (typeof restored.extension_reason === 'string') setExtensionReason(restored.extension_reason)
     if (typeof restored.undertime_reason === 'string') setUndertimeReason(restored.undertime_reason)
-  }, [restored, openStartId, photoDraftKey, liveRender, openStartUnreadable])
+  }, [restored, openStartId, photoDraftKey, liveRender, openStartUnreadable, boundStartId, type])
   function discardDraft() {
     clearDraft()
     setType(null)
     setHoursRendered('')
     setExtensionReason('')
     setUndertimeReason('')
-    setRestoredStartId('')
+    setBoundStartId('')
     setDraftDismissed(true)
   }
 
@@ -319,7 +332,7 @@ export default function NewGuardSoundoffForm({
     setHoursRendered('')
     setExtensionReason('')
     setUndertimeReason('')
-    setRestoredStartId('')
+    setBoundStartId('')
     setWarningsDismissed(false)
     setDraftDismissed(true)
     confirmMicroShiftRef.current = false

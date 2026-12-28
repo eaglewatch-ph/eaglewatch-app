@@ -109,8 +109,9 @@ export async function setDocumentTypeActive(id: string, isActive: boolean): Prom
   return { ok: true }
 }
 
-// The resignation letter's catalog guard (#2607) raises two fixed messages; everything else keeps the database text it always showed.
+// Fixed messages of the catalog guards (resignation letter #2607, HR-only key #399); everything else keeps the database text.
 function typeFailure(error: { message?: string }): string {
+  if (error.message?.includes('hr_only_type_key_locked')) return "An HR-only document type's key can't be changed."
   if (error.message?.includes('resignation_type_locked')) return "The resignation letter's key, expiry rule and reminder days are fixed and it can't be deleted."
   if (error.message?.includes('resignation_type_not_ready')) return "Resignation letters can't be switched on yet — the reminders they need aren't live."
   return error.message ?? 'Could not save the document type.'

@@ -30,6 +30,7 @@
 //     an in-app view the browser does not share, so the guard would be stranded;
 //   - in-app browser (Messenger, Facebook…): Google refuses sign-in there;
 //   - `autoMove` is false (an admin using View as);
+//   - the sign-in cookie no longer names the account the page was rendered for (`accountId`), or cannot be read;
 //   - already moved in the last 3 days (NEW_ADDRESS_MOVED_KEY, stored on the old address): a guard who
 //     comes back, for example unable to sign in, can keep working instead of looping.
 // Any re-check (the events above, a route change, the tab hidden) cancels the wait; a clean one starts a
@@ -46,6 +47,7 @@ import { useGuardLang, type GuardLang } from '@/lib/guard-lang'
 import { EWIAPP_HOST, appHostLabel } from '@/lib/app-host'
 import { detectInAppBrowser } from '@/lib/in-app-browser'
 import { DEFAULT_TTL_MS, DRAFT_PREFIX, subscribeDraftChange } from '@/lib/forms/draft-storage'
+import { localSessionUser } from '@/lib/offline/local-session'
 import { listQueueChecked, subscribeQueueChange } from '@/lib/offline/queue'
 import { readStorage, writeStorage } from '@/lib/safe-storage'
 import { cn } from '@/lib/utils'
@@ -168,6 +170,12 @@ function phoneIsQuiet(later: boolean): boolean {
     !later && !stampedRecently(NEW_ADDRESS_DISMISSED_KEY) && !hasAnyDraft()
 }
 
+/** The auth cookie still names the account this page was rendered for. Another window can change it. */
+function cookieStillNames(accountId: string | null): boolean {
+  const session = localSessionUser()
+  return accountId !== null && session.kind === 'user' && session.id === accountId
+}
+
 /** An unreadable queue (the helper reports it, it does not throw) owes. So does every row except 'noted':
  *  it still holds a report or photos (pending, sending, failed, or stale-failed). */
 async function queueOwes(): Promise<boolean> {
@@ -246,8 +254,13 @@ const COPY: Record<GuardLang, {
   },
 }
 
-/** `autoMove` false (an admin using View as) keeps the banner but never navigates by itself. */
-export function NewAddressBanner({ autoMove }: { autoMove: boolean }) {
+/** `autoMove` false (an admin using View as) keeps the banner but never navigates by itself. `accountId` is the
+ *  account the layout rendered for, `accountTag` its lib/auth/account-tag value. */
+export function NewAddressBanner({ autoMove, accountId, accountTag }: {
+  autoMove: boolean
+  accountId: string | null
+  accountTag: string | null
+}) {
   const lang = useGuardLang()
   const pathname = usePathname()
   const [show, setShow] = useState(false)
@@ -262,8 +275,8 @@ export function NewAddressBanner({ autoMove }: { autoMove: boolean }) {
   const mayMove = useCallback(() => (
     autoMove && !isStandalone() && !detectInAppBrowser(navigator.userAgent || '').blocked &&
     !stampedRecently(NEW_ADDRESS_MOVED_KEY) && document.visibilityState === 'visible' &&
-    onSafePath(pathname) && onSafePath(window.location.pathname)
-  ), [autoMove, pathname])
+    onSafePath(pathname) && onSafePath(window.location.pathname) && cookieStillNames(accountId)
+  ), [autoMove, pathname, accountId])
 
   /** The wait for run `id` is over: check everything again, then leave. A newer run makes this one do nothing. */
   const move = useCallback(async function attempt(id: number) {

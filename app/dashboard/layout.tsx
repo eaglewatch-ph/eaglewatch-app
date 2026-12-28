@@ -56,6 +56,7 @@ import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
 import { canSeeSectionLink } from '@/lib/admin-rbac/require'
 import { isArrivalSoundoffGloballyEnabled } from '@/lib/deployment-soundoff/enabled'
 import { isGuardGuideEnabled } from '@/lib/guard-guide/enabled'
+import { accountTag } from '@/lib/auth/account-tag'
 
 // AI grammar filing checks run inside server actions (up to ~60 s for a long
 // report). A server action's timeout is the INVOKING page's segment config,
@@ -257,7 +258,7 @@ export default async function DashboardLayout({
                   unsent report or draft; in a browser tab it then moves there by itself (#397), never under View as.
                   Below the gate banners so it never outranks them; own boundary like its neighbours. */}
               <RootWidgetBoundary label="NewAddressBanner">
-                <NewAddressBanner autoMove={!impersonating} />
+                <NewAddressBanner autoMove={!impersonating} accountId={authUser?.id ?? null} accountTag={authUser ? accountTag(authUser.id) : null} />
               </RootWidgetBoundary>
               {/* Reports (never fixes) whatever makes a dashboard page wider
                   than the window — this <main> has no x-clip, so it is visible

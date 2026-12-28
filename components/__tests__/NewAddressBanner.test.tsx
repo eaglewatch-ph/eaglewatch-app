@@ -16,6 +16,9 @@ const queue = vi.hoisted(() => ({
 }))
 const nav = vi.hoisted(() => ({ pathname: '/dashboard/reports/guard' }))
 vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
+// Who the auth cookie names right now.
+const cookie = vi.hoisted(() => ({ session: { kind: 'user', id: 'account-a' } as { kind: string; id?: string } }))
+vi.mock('@/lib/offline/local-session', () => ({ localSessionUser: () => cookie.session }))
 vi.mock('@/lib/offline/queue', () => ({
   listQueueChecked: queue.listQueueChecked,
   subscribeQueueChange: (cb: () => void) => {
@@ -35,9 +38,12 @@ function setHost(hostname: string) {
   vi.stubGlobal('location', { ...window.location, hostname, href: `https://${hostname}/dashboard` })
 }
 
+const WHO = '0123456789abcdef'
+const banner = (autoMove = true) => <NewAddressBanner autoMove={autoMove} accountId="account-a" accountTag={WHO} />
+
 async function mount(autoMove = true) {
   let view!: ReturnType<typeof render>
-  await act(async () => { view = render(<NewAddressBanner autoMove={autoMove} />) })
+  await act(async () => { view = render(banner(autoMove)) })
   return view
 }
 
@@ -58,6 +64,7 @@ async function settle() {
 
 beforeEach(() => {
   window.localStorage.clear()
+  cookie.session = { kind: 'user', id: 'account-a' }
   queue.listeners.clear()
   queue.listQueueChecked.mockReset().mockResolvedValue(rowsOf())
   nav.pathname = '/dashboard/reports/guard'
@@ -461,8 +468,8 @@ describe('NewAddressBanner — auto-move (#397)', () => {
     ['a draft', () => act(async () => { writeDraft(DRAFT, { a: 1 }, NOW) }), () => act(async () => { removeDraft(DRAFT) })],
     ['a queued report', () => queueChanges(rowsOf('pending')), () => queueChanges(rowsOf())],
     ['a move to a form page',
-      (view) => { goTo('/dashboard/settings'); return act(async () => { view.rerender(<NewAddressBanner autoMove />) }) },
-      (view) => { goTo('/dashboard/reports/guard'); return act(async () => { view.rerender(<NewAddressBanner autoMove />) }) }],
+      (view) => { goTo('/dashboard/settings'); return act(async () => { view.rerender(banner()) }) },
+      (view) => { goTo('/dashboard/reports/guard'); return act(async () => { view.rerender(banner()) }) }],
     ['a hidden tab',
       () => { setVisibility('hidden'); return act(async () => { document.dispatchEvent(new Event('visibilitychange')) }) },
       () => { setVisibility('visible'); return act(async () => { document.dispatchEvent(new Event('visibilitychange')) }) }],
@@ -488,6 +495,18 @@ describe('NewAddressBanner — auto-move (#397)', () => {
     await wait(3 * AUTO_MOVE_DELAY_MS)
     expect(replace).not.toHaveBeenCalled()
     expect(window.localStorage.getItem(NEW_ADDRESS_MOVED_KEY)).toBe(String(NOW))
+  })
+
+  // Another window can change who is signed in (View as, a sign-out, another guard) after this page rendered.
+  it.each<[string, { kind: string; id?: string }]>([
+    ['another account', { kind: 'user', id: 'account-b' }],
+    ['nobody', { kind: 'signed-out' }],
+    ['unreadable', { kind: 'unknown' }],
+  ])('does not move when the sign-in cookie names %s by the end of the wait', async (_name, session) => {
+    await mount()
+    cookie.session = session
+    await wait(3 * AUTO_MOVE_DELAY_MS)
+    expect(replace).not.toHaveBeenCalled()
   })
 
   it('"Later" during the wait blocks the move', async () => {
@@ -557,6 +576,6 @@ describe('NewAddressBanner — where it is mounted', () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const src = readFileSync(resolve(__dirname, '../../app/dashboard/layout.tsx'), 'utf8')
-    expect(src).toMatch(/<RootWidgetBoundary label="NewAddressBanner">\s*<NewAddressBanner autoMove=\{!impersonating\} \/>\s*<\/RootWidgetBoundary>/)
+    expect(src).toMatch(/<RootWidgetBoundary label="NewAddressBanner">\s*<NewAddressBanner autoMove=\{!impersonating\} accountId=\{authUser\?\.id \?\? null\}[^\n]*\/>\s*<\/RootWidgetBoundary>/)
   })
 })

@@ -1,17 +1,18 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { __resetUrlParamsOptimistic } from '@/lib/use-url-params'
 
 // The failure caught: a direction or page link built from the last rendered URL dropped a search that was still loading.
-const { push, url, loader, history } = vi.hoisted(() => ({
+const { push, replace, url, loader, history } = vi.hoisted(() => ({
   push: vi.fn(),
+  replace: vi.fn(),
   url: new URLSearchParams('view=promotions&page=2'),
   loader: vi.fn(),
   history: { rows: [] as Array<Record<string, unknown>>, firstPageFails: false },
 }))
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push, replace: vi.fn() }),
+  useRouter: () => ({ push, replace }),
   usePathname: () => '/dashboard/admin/human-resources/supervisors',
   useSearchParams: () => url,
   unstable_rethrow: () => {},
@@ -71,6 +72,7 @@ const pushed = () => Object.fromEntries(new URL(push.mock.lastCall![0] as string
 beforeEach(() => {
   __resetUrlParamsOptimistic()
   push.mockClear()
+  replace.mockClear()
   history.rows = []
   history.firstPageFails = false
   loader.mockReset().mockResolvedValue({ rows: [], total: 120, pageSize: 50, page: 2 })
@@ -90,6 +92,16 @@ describe('Promotions tab links', () => {
   })
 })
 
+describe('Promotions tab with a filter that matches nothing', () => {
+  // Caught: Clear filters dropped the tab from the URL (the page fell back to the roster) or left a filter on.
+  it('offers Clear filters, which keeps the tab', async () => {
+    loader.mockResolvedValue({ rows: [], total: 0, pageSize: 50, page: 1 })
+    render(await PromotionsTab({ page: 1, direction: 'demote' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
+    expect(replace.mock.lastCall![0]).toBe('/dashboard/admin/human-resources/supervisors?view=promotions')
+  })
+})
+
 describe('Promotions tab page past the end of the list', () => {
   // Caught: a page number taken from a longer list showed "No reclassifications yet." with no pager although rows match.
   // 100 rows is the edge where the database answers with an empty page instead of an error.
@@ -106,7 +118,8 @@ describe('Promotions tab page past the end of the list', () => {
 
     render(await PromotionsTab({ page: 3 }))
 
-    expect(screen.getAllByText(/^Sample Person/)).toHaveLength(shown)
+    // the table alone: the phone cards repeat every row
+    expect(within(screen.getByRole('table')).getAllByText(/^Sample Person/)).toHaveLength(shown)
     // Five rows are one page, so there is no pager; with 100 rows the pager marks page 2.
     if (lastPage) expect(screen.getByText(lastPage, { selector: 'a' }).getAttribute('aria-current')).toBe('page')
     else expect(screen.queryByText('1', { selector: 'a' })).toBeNull()
@@ -124,7 +137,7 @@ describe('Promotions tab when a read fails', () => {
     render(await PromotionsTab({ page: 3 }))
 
     expect(screen.getByRole('alert').textContent).toContain('the promotions history')
-    expect(screen.queryByText('No reclassifications yet.')).toBeNull()
+    expect(screen.queryByText('No promotions, demotions or role changes yet.')).toBeNull()
     log.mockRestore()
   })
 })

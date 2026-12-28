@@ -20,7 +20,7 @@ import { matchClientByName } from '@/lib/website-leads/client-match'
 import { markInquiryConverted, buildBaselineIdofPayload, isInquiryConverted } from '@/lib/website-leads/conversion'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { isValidPhPhone, normalizePhPhone } from '@/lib/detachments/phone'
-import { shouldNudgeMissingRecipients, MISSING_RECIPIENTS_NUDGE, detachmentEmailCollidesWithClient, EMAIL_COLLISION_WARNING } from '@/lib/detachments/remediation'
+import { shouldNudgeMissingRecipients, MISSING_RECIPIENTS_NUDGE, detachmentEmailCollidesWithClient, EMAIL_COLLISION_WARNING, DEPARTED_SUPERVISOR_WARNING_TAIL } from '@/lib/detachments/remediation'
 import { diffFields } from '@/lib/detachments/diff-fields'
 import { shouldBlockDelete, withoutCascadeLedgers, type DeleteBlocker } from '@/lib/detachments/delete-guard'
 import { duplicateBlockError, loadNameCandidates } from '@/lib/detachments/similar-names'
@@ -677,12 +677,18 @@ export async function updateDetachment(
   // every later step ran (they must not be skipped), appended to whatever else this save has to say.
   let storeTypeSaved: DetachmentFormState['storeType'] | null = null
   let storeTypeNote: string | null = null
+  // People this save refused to put back on the roster: told on every later exit, error or not.
+  let rosterNote: string | null = null
   const done = (r: DetachmentFormState): DetachmentFormState => {
-    const out: DetachmentFormState = committed ? { ...r, lifecycle: committed } : r
+    let out: DetachmentFormState = committed ? { ...r, lifecycle: committed } : r
     if (storeTypeSaved) out.storeType = storeTypeSaved
-    if (!storeTypeNote) return out
-    const { ok: _ok, warning: _w, ...rest } = out
-    return { ...rest, error: out.error ? `${out.error} ${storeTypeNote}` : storeTypeNote }
+    if (storeTypeNote) {
+      const { ok: _ok, warning: _w, ...rest } = out
+      out = { ...rest, error: out.error ? `${out.error} ${storeTypeNote}` : storeTypeNote }
+    }
+    if (!rosterNote) return out
+    if (out.error) return { ...out, error: `${out.error} ${rosterNote}` }
+    return { ...out, warning: out.warning ? `${rosterNote} ${out.warning}` : rosterNote }
   }
   const reactivating = lcChanged && lc.initial.status === 'terminated' && !!lc.initial.endDate && lc.status !== 'terminated'
   // Every lifecycle check runs BEFORE anything is written, so a refused date leaves the link untouched too.
@@ -820,6 +826,7 @@ export async function updateDetachment(
       .from('detachment_supervisors')
       .select('employee_id, position, shift, promotion_order_label, employees!employee_id(status)')
       .eq('detachment_id', id)
+    const rosterUnverified = 'Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.'
     if (currentSupErr) {
       // Fail CLOSED: without this read we can't preserve hidden permanent-out
       // assignments, and syncSupervisors' wipe-and-replace would destroy them
@@ -828,8 +835,31 @@ export async function updateDetachment(
       // must not claim the whole save failed (matches the screening-criteria
       // partial-save wording below).
       console.error('[updateDetachment] save-guard: failed to read current supervisors for permanent-out preservation:', currentSupErr)
-      return done({ error: 'Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.' })
+      return done({ error: rosterUnverified })
     }
+
+    // #452: someone marked permanently out while this form was open has lost their assignment (DB trigger), but the
+    // stale form still posts them. Only people this save would ADD are checked: current assignments stay as they are.
+    const currentIds = new Set(((currentSupRows ?? []) as any[]).map((r) => r.employee_id as string))
+    const addedIds = [...new Set(assigned.map((a) => a.employee_id).filter((e) => !currentIds.has(e)))]
+    const departed = new Map<string, string>()
+    if (addedIds.length > 0) {
+      const { data: addedRows, error: addedErr } = await (supabase as any)
+        .from('employees')
+        .select('id, full_name, status')
+        .in('id', addedIds)
+      if (addedErr) {
+        console.error('[updateDetachment] save-guard: failed to read the status of newly added supervisors:', addedErr)
+        return done({ error: rosterUnverified })
+      }
+      for (const r of ((addedRows ?? []) as any[])) {
+        if (isPermanentOutStatus(r.status)) departed.set(r.id, r.full_name || 'One person')
+      }
+    }
+    if (departed.size > 0) {
+      rosterNote = `${[...departed.values()].join(', ')} ${departed.size === 1 ? 'is' : 'are'} ${DEPARTED_SUPERVISOR_WARNING_TAIL}`
+    }
+
     for (const r of ((currentSupRows ?? []) as any[])) {
       if (postedIds.has(r.employee_id)) continue
       if (!isPermanentOutStatus(r.employees?.status)) continue
@@ -841,11 +871,12 @@ export async function updateDetachment(
       })
     }
 
-    const supSync = await syncSupervisors(id, assigned)
+    const supSync = await syncSupervisors(id, assigned.filter((a) => !departed.has(a.employee_id)))
     if ('error' in supSync) return done({ error: supSync.error })
+    // A stale form must not overwrite a departed person's profile start date either.
     await syncSupervisorStartDates(
       ids.map((employee_id, i) => ({ employee_id, start_date: startDates[i]?.trim() || null }))
-        .filter((p) => p.employee_id),
+        .filter((p) => p.employee_id && !departed.has(p.employee_id)),
     )
   }
 

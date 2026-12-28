@@ -12,6 +12,7 @@ const m = vi.hoisted(() => ({
   gateSections: [] as string[],
   core: vi.fn(),
   results: {} as Record<string, unknown>,
+  upserts: [] as { table: string; rows: unknown }[],
   redirect: vi.fn((url: string) => { throw new Error(`REDIRECT:${url}`) }),
   rpc: vi.fn(async (..._a: unknown[]) => ({ error: null })),
 }))
@@ -39,21 +40,31 @@ vi.mock('@/lib/mcdo-stores/classify-detachment', () => ({
 function builder(table: string) {
   let op = 'select'
   const b: Record<string, unknown> = {}
+  let only: { column: string; values: unknown[] } | null = null
   const result = () => {
     if (op !== 'select') m.calls.push(`${table}.${op}`)
-    return m.results[`${table}.${op}`] ?? { data: null, error: null }
+    const canned = (m.results[`${table}.${op}`] ?? { data: null, error: null }) as { data: unknown; error: unknown }
+    if (!only || !Array.isArray(canned.data)) return canned
+    const { column, values } = only
+    return { ...canned, data: canned.data.filter((row: Record<string, unknown>) => values.includes(row[column])) }
   }
   for (const verb of ['select', 'insert', 'update'] as const) {
     b[verb] = (arg?: unknown) => { if (verb !== 'select' || op === 'select') op = verb; void arg; return b }
   }
   for (const f of ['eq', 'order', 'limit']) b[f] = () => b
+  b.in = (column: string, values: unknown[]) => { only = { column, values }; return b }
+  b.upsert = (rows: unknown) => { op = 'upsert'; m.upserts.push({ table, rows }); return b }
   b.single = async () => result()
   b.maybeSingle = async () => result()
   b.then = (res: (v: unknown) => unknown) => Promise.resolve(result()).then(res)
   return b
 }
 vi.mock('@/lib/supabase/server', () => ({
-  createClient: vi.fn(async () => ({ from: (t: string) => builder(t), rpc: (...a: unknown[]) => m.rpc(...a) })),
+  createClient: vi.fn(async () => ({
+    from: (t: string) => builder(t),
+    rpc: (...a: unknown[]) => m.rpc(...a),
+    auth: { getUser: async () => ({ data: { user: { id: 'user-1' } } }) },
+  })),
 }))
 
 import { createDetachment, updateDetachment } from '../actions'
@@ -71,6 +82,7 @@ function form(over: Record<string, string | null> = {}) {
 beforeEach(() => {
   vi.clearAllMocks()
   m.calls.length = 0
+  m.upserts.length = 0
   m.gateSections.length = 0
   m.denied.clear()
   m.core.mockResolvedValue({ ok: true, changed: true })
@@ -214,5 +226,74 @@ describe('updateDetachment — supervisors roster save-guard (#3487)', () => {
     expect(r).toMatchObject({ ok: true })
     expect(syncCalls()).toHaveLength(1)
     expect(syncCalls()[0][1]).toMatchObject({ p_detachment_id: POST, p_rows: [] })
+  })
+})
+
+// #452: a form left open while someone was marked permanently out (their assignment is removed by a DB trigger) must not
+// put them back on the roster when it is saved.
+describe('updateDetachment — stale roster save (#452)', () => {
+  const [GONE, STAYS, NEW] = ['gone-1', 'stays-1', 'new-1']
+  const syncedIds = () => m.rpc.mock.calls
+    .filter((c) => c[0] === 'sync_detachment_supervisors')
+    .flatMap((c) => (c[1] as { p_rows: { employee_id: string }[] }).p_rows.map((r) => r.employee_id))
+  const onRoster = (employee_id: string, status: string) =>
+    ({ employee_id, position: null, shift: null, promotion_order_label: null, employees: { status } })
+  function rosterForm(ids: string[]) {
+    const fd = form({ supervisors_loaded: '1' })
+    for (const id of ids) {
+      fd.append('supervisor_ids', id)
+      fd.append('supervisor_start_dates', '2026-01-05')
+    }
+    return fd
+  }
+
+  it('does not put back someone marked out since the form loaded, and says so', async () => {
+    m.results['detachment_supervisors.select'] = { data: [onRoster(STAYS, 'on_duty')], error: null }
+    m.results['employees.select'] = { data: [{ id: GONE, full_name: 'Synthetic Gone', status: 'resigned' }], error: null }
+    const r = await updateDetachment(POST, {}, rosterForm([GONE, STAYS]))
+    expect(syncedIds()).toEqual([STAYS])
+    expect(r).toMatchObject({
+      ok: true,
+      warning: "Synthetic Gone is marked permanently out, so they were not put back on this store's Supervisors list. Reload the page to see the current list.",
+    })
+    const written = m.upserts.flatMap((u) => (u.rows as { employee_id: string }[]).map((row) => row.employee_id))
+    expect(written).toEqual([STAYS])
+  })
+
+  it('keeps permanently-out people still on the roster and saves a newly added active one', async () => {
+    m.results['detachment_supervisors.select'] = { data: [onRoster(GONE, 'resigned'), onRoster(STAYS, 'dismissed')], error: null }
+    m.results['employees.select'] = {
+      data: [{ id: STAYS, full_name: 'Synthetic Stays', status: 'dismissed' }, { id: NEW, full_name: 'Synthetic New', status: 'on_duty' }],
+      error: null,
+    }
+    const r = await updateDetachment(POST, {}, rosterForm([STAYS, NEW]))
+    expect(syncedIds()).toEqual([STAYS, NEW, GONE])
+    expect(r).toMatchObject({ ok: true })
+    expect(r.warning).toBeUndefined()
+  })
+
+  // A network failure can resolve with no error and no (or too few) rows: read as "nobody is out", it writes them back.
+  it.each([
+    ['a null employees reply', 'employees.select', null],
+    ['a short employees reply', 'employees.select', [{ id: NEW, full_name: 'Synthetic New', status: 'on_duty' }]],
+    ['a null current-roster reply', 'detachment_supervisors.select', null],
+  ])('writes nothing about the roster on %s without an error', async (_case, read, data) => {
+    m.results['employees.select'] = {
+      data: [{ id: GONE, full_name: 'Synthetic Gone', status: 'on_duty' }, { id: NEW, full_name: 'Synthetic New', status: 'on_duty' }],
+      error: null,
+    }
+    m.results[read] = { data, error: null }
+    const r = await updateDetachment(POST, {}, rosterForm([GONE, NEW]))
+    expect(r.error).toBe('Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.')
+    expect(m.rpc).not.toHaveBeenCalled()
+    expect(m.upserts).toEqual([])
+  })
+
+  it('changes no assignment when the added people cannot be checked', async () => {
+    m.results['employees.select'] = { data: null, error: { message: 'boom' } }
+    const r = await updateDetachment(POST, {}, rosterForm([NEW]))
+    expect(r.error).toBe('Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.')
+    expect(syncedIds()).toEqual([])
+    expect(m.rpc).not.toHaveBeenCalled()
   })
 })

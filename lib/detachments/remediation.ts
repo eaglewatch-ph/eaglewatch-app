@@ -71,6 +71,11 @@ export function detachmentEmailCollidesWithClient(input: {
 export const EMAIL_COLLISION_WARNING =
   "Heads up: the Detachment Email also appears in this site's Client Incident-email recipients. Those are different things (the detachment's own address vs. who receives Critical Incident notices) — double-check you didn't mix up the two fields."
 
+// Fixed tail of the store form's "departed supervisor was not put back" warning: the action builds the text with it and
+// the form reads it to know the warning has nothing to do with the email fields.
+export const DEPARTED_SUPERVISOR_WARNING_TAIL =
+  "marked permanently out, so they were not put back on this store's Supervisors list. Reload the page to see the current list."
+
 // Basic shape check — good enough to catch "no @"/typo entries that silently
 // fail to deliver. Not a full RFC validator (intentional).
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/

@@ -164,7 +164,7 @@ describe('adminNotificationHref — Beyond 12 hours report notices', () => {
 })
 
 describe('adminNotificationHref — address flag opened', () => {
-  it("opens HR's Address flags queue on the standalone route every admin can reach", () => {
+  it("opens HR's Profile flags queue on the standalone route every admin can reach", () => {
     expect(adminNotificationHref('accessibility_address_flag_opened', 'Deployment', { event_id: 1 }))
       .toBe('/dashboard/admin/address-flags')
   })

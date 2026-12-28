@@ -22,6 +22,8 @@ export type NavViewer = {
   arrivalEnabled: boolean
   /** The Guard Guide is reachable: GUARD_GUIDE_ENABLED is on, or the viewer is the admin tier. */
   guideVisible: boolean
+  /** May open 7th-Day Approvals; absent = the row stays hidden. */
+  sevenDayDecider?: boolean
   canView: (sectionKey: string) => boolean
 }
 
@@ -37,6 +39,7 @@ export function isLinkVisible(l: NavLink, v: NavViewer, opts: { palette?: boolea
   if (l.guardOnly && !hasRole(v.roles, 'guard')) return false
   if (l.requiresArrival && !v.arrivalEnabled) return false
   if (l.requiresGuide && !v.guideVisible) return false
+  if (l.requiresSevenDayDecide && !v.sevenDayDecider) return false
   // The sidebar row is for viewers without the other home (e.g. Old Scans: HR-only admins; the rest use the 201 Files Audit tab).
   if (!opts.palette && l.hiddenWhenViewable && hrefViewable(l.hiddenWhenViewable, v)) return false
   if (l.gated) {

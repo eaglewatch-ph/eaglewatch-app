@@ -10,6 +10,7 @@ import { Toaster } from '@/components/ui/sonner'
 import FlashToast from '@/components/FlashToast'
 import { AdminNotificationBellLoader } from '@/components/admin/AdminNotificationBellLoader'
 import HeartbeatTracker from '@/components/HeartbeatTracker'
+import PausedOnMovedCheck from '@/components/PausedOnMovedCheck'
 import EnrollmentSync from '@/components/training/EnrollmentSync'
 import QueueRunner from '@/components/offline/QueueRunner'
 import PickerCacheSeeder from '@/components/offline/PickerCacheSeeder'
@@ -53,9 +54,9 @@ import { CmdKDialogLazy } from '@/components/cmdk/CmdKDialogLazy'
 import { pagesForNav } from '@/lib/cmdk/pages'
 import { ADMIN_COMMANDS, filterCommandsByAccess } from '@/lib/cmdk/commands'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
-import { canSeeSectionLink } from '@/lib/admin-rbac/require'
 import { isArrivalSoundoffGloballyEnabled } from '@/lib/deployment-soundoff/enabled'
 import { isGuardGuideEnabled } from '@/lib/guard-guide/enabled'
+import { accountTag } from '@/lib/auth/account-tag'
 
 // AI grammar filing checks run inside server actions (up to ~60 s for a long
 // report). A server action's timeout is the INVOKING page's segment config,
@@ -118,7 +119,7 @@ export default async function DashboardLayout({
   // exactly the pages the sidebar shows (+ palette-only jumps and Settings).
   // Computed here because roles are only known after the Promise.all above.
   // getAdminAccess is React-cache()d (Sidebar reads it too); access is null for
-  // a non-admin, so canSeeSectionLink is false for them, as in the Sidebar.
+  // a non-admin, so navViewer.canView is false for them, as in the Sidebar.
   // Entity search: admins search everyone (entityMode 'admin': people, sites,
   // Pinned, per-site scopes); supervisors and SAs search their OWN sites only
   // (entityMode 'portal', server-scoped); guards get pages and actions.
@@ -130,14 +131,7 @@ export default async function DashboardLayout({
   // No preference writes while viewing as someone else, or with no profile.
   const persistPrefs = !!profile && !impersonating
   const palette = {
-    pages: pagesForNav({
-      roles,
-      isAdmin,
-      isSuperAdmin,
-      arrivalEnabled,
-      guideVisible: navViewer.guideVisible,
-      canView: (k: string) => canSeeSectionLink(access, k),
-    }),
+    pages: pagesForNav(navViewer),
     commands: isAdmin
       ? filterCommandsByAccess(access, ADMIN_COMMANDS)
       : ADMIN_COMMANDS.filter((c) => c.kind === 'universal' || c.kind === 'account'),
@@ -254,9 +248,11 @@ export default async function DashboardLayout({
                 <RetroGateBanner reason={retro.reason} curriculumName={retro.curriculumName} daysLeft={retroDaysLeft(retro.graceEndsAt, getRequestNow())} />
               )}
               {/* Move off eaglewatch.vercel.app (#2087): renders only on that address, and only while this phone has no
-                  unsent report or draft. Below the gate banners so it never outranks them; own boundary like its neighbours. */}
+                  unsent report or draft; in a browser tab it then moves by itself (#397) to /dashboard/moved there, never under
+                  View as.
+                  Below the gate banners so it never outranks them; own boundary like its neighbours. */}
               <RootWidgetBoundary label="NewAddressBanner">
-                <NewAddressBanner />
+                <NewAddressBanner autoMove={!impersonating} accountId={authUser?.id ?? null} accountTag={authUser ? accountTag(authUser.id) : null} />
               </RootWidgetBoundary>
               {/* Reports (never fixes) whatever makes a dashboard page wider
                   than the window — this <main> has no x-clip, so it is visible
@@ -267,18 +263,20 @@ export default async function DashboardLayout({
               <RootWidgetBoundary label="LayoutOverflowWatch">
                 <LayoutOverflowWatch surface="dashboard" skipPrefixes={[PORTAL_BASE]} />
               </RootWidgetBoundary>
-              <HeartbeatTracker />
-              <EnrollmentSync />
-              {/* Keyed by identity like CmdKProvider: impersonation start/stop swaps the account without a
-                  reload, and the tidy, the seed and the queue drain must start over for the new one. The
-                  tidy runs for every role (an admin-only session still tidies the phone). These three are
-                  siblings, so each key carries its own prefix: the same bare id on all of them is a React
-                  duplicate-key warning on every page. */}
-              <OfflineDataOwner key={`offline-owner:${profile?.id ?? 'anonymous'}`} />
-              <QueueRunner key={`queue-runner:${profile?.id ?? 'anonymous'}`} />
-              {seedsOfflineCache && <PickerCacheSeeder key={`picker-seed:${profile?.id ?? 'anonymous'}`} />}
-              {/* Every signed-in role, the admin tier too (not behind seedsOfflineCache): the saved guide copy refreshes or is removed here. */}
-              {profile?.id && <GuideOfflineSeeder key={`guide-seed:${profile.id}`} />}
+              <PausedOnMovedCheck>
+                <HeartbeatTracker />
+                <EnrollmentSync />
+                {/* Keyed by identity like CmdKProvider: impersonation start/stop swaps the account without a
+                    reload, and the tidy, the seed and the queue drain must start over for the new one. The
+                    tidy runs for every role (an admin-only session still tidies the phone). These three are
+                    siblings, so each key carries its own prefix: the same bare id on all of them is a React
+                    duplicate-key warning on every page. */}
+                <OfflineDataOwner key={`offline-owner:${profile?.id ?? 'anonymous'}`} />
+                <QueueRunner key={`queue-runner:${profile?.id ?? 'anonymous'}`} />
+                {seedsOfflineCache && <PickerCacheSeeder key={`picker-seed:${profile?.id ?? 'anonymous'}`} />}
+                {/* Every signed-in role, the admin tier too (not behind seedsOfflineCache): the saved guide copy refreshes or is removed here. */}
+                {profile?.id && <GuideOfflineSeeder key={`guide-seed:${profile.id}`} />}
+              </PausedOnMovedCheck>
               <BreadcrumbProvider>
                 {/* One trail for every page, built from the URL; pages refine it
                     via BreadcrumbName / SetBreadcrumbs / HideBreadcrumbs. This

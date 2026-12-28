@@ -9,7 +9,7 @@ const STATS = '/dashboard/admin/deployment/statistics/discipline'
 const AWOL = '/dashboard/admin/human-resources/experience/awol-90d'
 
 const admin: NavViewer = {
-  roles: ['admin'], isAdmin: true, isSuperAdmin: false, arrivalEnabled: true, guideVisible: true, canView: () => true,
+  roles: ['admin'], isAdmin: true, isSuperAdmin: false, arrivalEnabled: true, guideVisible: true, sevenDayDecider: true, canView: () => true,
 }
 const lit = (pathname: string) =>
   visibleGroupDescriptors(admin).filter((g) => isGroupActive(pathname, g)).map((g) => g.label)

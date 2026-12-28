@@ -1,8 +1,8 @@
 'use client'
 
-// The Address flags panel: two views (open flags / needs an HR check), each a Panel holding a ResponsiveTable (phone cards + a table with the actions
+// The Profile flags panel: two views (open flags / needs an HR check), each a Panel holding a ResponsiveTable (phone cards + a table with the actions
 // pinned right), and one review dialog owned here. Shown on the Accessibility page's
-// "Address flags" tab and on /dashboard/admin/address-flags (the same panel; the second route is for admins whose classification hides Deployment).
+// "Profile flags" tab and on /dashboard/admin/address-flags (the same panel; the second route is for admins whose classification hides Deployment).
 import { useState } from 'react'
 import Link from 'next/link'
 import ResponsiveTable from '@/components/cards/responsive-table'
@@ -108,7 +108,7 @@ export default function AddressFlagsPanel(props: {
 
   return (
     <div className="space-y-4">
-      <nav aria-label="Address flags view" className="inline-flex rounded-md border bg-card p-0.5 text-sm">
+      <nav aria-label="Profile flags view" className="inline-flex rounded-md border bg-card p-0.5 text-sm">
         {tab(props.casesHref, 'Open flags', props.casesCount, view === 'cases')}
         {tab(props.needsHrHref, 'Needs an HR check', props.needsHrCount, view === 'needs-hr')}
         {tab(props.oldSiteHref, 'Old site differences', props.oldSiteCount, view === 'old-site')}

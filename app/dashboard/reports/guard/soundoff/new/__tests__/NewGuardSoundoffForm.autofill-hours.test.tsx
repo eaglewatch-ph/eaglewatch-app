@@ -49,7 +49,7 @@ import NewGuardSoundoffForm from '../NewGuardSoundoffForm'
 const START = '2026-10-06T00:00:00Z'
 const NOW = Date.parse('2026-10-06T04:00:00Z') // 4h after START -> suggestion "4"
 
-const ui = (extra: { openStartId?: string | null; openStartUnreadable?: boolean; defaultDetachmentId?: string | null } = {}) => (
+const ui = (extra: { openStartId?: string | null; openStartUnreadable?: boolean; defaultDetachmentId?: string | null; detachments?: { id: string; name: string; city: null; area: null; prescribed_ds: number }[] } = {}) => (
   <NewGuardSoundoffForm
     action={vi.fn()}
     openStartTime={START}
@@ -330,5 +330,103 @@ describe('NewGuardSoundoffForm End is pinned to the Start it was rendered agains
     rerender(ui({ openStartId: 'st-B' }))
     expect(readDraft(photoKey)).not.toBeNull()
     expect(hours(container).value).toBe('9')
+  })
+
+  // FAILS IF an in-place prop change writes the mount-time draft over what the guard typed since (an unbound draft restored with no open Start, then a Start appears).
+  it('keeps the hours and reason typed since the restore when an in-place refresh shows a Start', () => {
+    online = true
+    draftRestored = { type: 'end', hours_rendered: '9', extension_reason: 'ext', undertime_reason: 'und', start_id: '' }
+    const post = { defaultDetachmentId: 'd1', detachments: [{ id: 'd1', name: 'Demo Post', city: null, area: null, prescribed_ds: 8 }] }
+    const { container, rerender } = render(ui({ ...post, openStartId: null }))
+    fireEvent.click(container.querySelector('input[name="shift"][value="DS"]')!)
+    fireEvent.change(hours(container), { target: { value: '10' } })
+    fireEvent.change(screen.getByDisplayValue('ext'), { target: { value: 'ext rewritten' } })
+    rerender(ui({ ...post, openStartId: 'st-B' }))
+    expect(hours(container).value).toBe('10')
+    expect(screen.getByDisplayValue('ext rewritten')).toBeTruthy()
+    expect(startField(container)?.value).toBe('st-B')
+  })
+
+  // FAILS IF the good read that follows a failed one (same Start) puts the draft's old hours back over the guard's correction.
+  it('keeps the corrected hours when a failed open-Start read is followed by a good read of the draft\'s own Start', () => {
+    online = true
+    draftRestored = { type: 'end', hours_rendered: '9', start_id: 'st-A' }
+    const { container, rerender } = render(ui({ openStartId: null, openStartUnreadable: true }))
+    fireEvent.change(hours(container), { target: { value: '10' } })
+    rerender(ui({ openStartId: 'st-A' }))
+    expect(hours(container).value).toBe('10')
+  })
+
+  // FAILS IF, after a Start A draft was cleared for Start B, a failed read pins the End back to A and re-applies A's values over the hours typed for B.
+  it('stays on the new Start, keeping its typed hours, through a failed read after a mismatch', () => {
+    online = true
+    draftRestored = { type: 'end', hours_rendered: '9', start_id: 'st-A' }
+    const { container, rerender } = render(ui({ openStartId: 'st-A' }))
+    rerender(ui({ openStartId: 'st-B' }))
+    fireEvent.change(hours(container), { target: { value: '7' } })
+    rerender(ui({ openStartId: null, openStartUnreadable: true }))
+    expect(startField(container)?.value).toBe('st-B')
+    expect(hours(container).value).toBe('7')
+    rerender(ui({ openStartId: 'st-B' }))
+    expect(hours(container).value).toBe('7')
+  })
+
+  // FAILS IF an in-place change of the open Start switches the type back to the draft's End, or deletes the photo now on screen (it belongs to the Start of Duty being filed).
+  it('leaves a switch to Start of Duty and its photo alone when the open Start changes in place', () => {
+    online = true
+    const photoKey = draftKey('guard-soundoff', 'u1') + ':photos'
+    draftRestored = { type: 'end', hours_rendered: '9', start_id: 'st-A' }
+    const { rerender } = render(ui({ openStartId: 'st-A' }))
+    fireEvent.click(screen.getByLabelText('Start of Duty'))
+    writeDraft(photoKey, { urls: ['https://x.supabase.co/storage/v1/object/public/photos/guard-soundoffs/u1/b.jpg'] }, Date.now())
+    rerender(ui({ openStartId: 'st-B' }))
+    expect((screen.getByLabelText('Start of Duty') as HTMLInputElement).checked).toBe(true)
+    expect(readDraft(photoKey)).not.toBeNull()
+  })
+
+  // FAILS IF an End already shown against live Start A loses that id on a later failed read: the autosave re-saves the draft unbound and an offline End is queued with no expected_start_id.
+  it.each([
+    ['a stored unbound End draft', true],
+    ['a freshly typed End', false],
+  ])('keeps Start A on %s when a later open-Start read fails', async (_label, stored) => {
+    vi.useFakeTimers()
+    localStorage.clear()
+    realDraft = true
+    online = true
+    const key = draftKey('guard-soundoff', 'u1')
+    if (stored) writeDraft(key, { type: 'end', hours_rendered: '9', extension_reason: '', undertime_reason: '', start_id: '' }, Date.now())
+    const { container, rerender } = render(ui({ openStartId: 'st-A' }))
+    if (!stored) fireEvent.click(screen.getByLabelText('End of Duty'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    rerender(ui({ openStartId: null, openStartUnreadable: true }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(readDraft(key)?.data).toMatchObject({ type: 'end', start_id: 'st-A' })
+    expect(startField(container)?.value).toBe('st-A')
+  })
+
+  // FAILS IF an End typed with no restored draft keeps its hours and photo when an in-place refresh shows a different open Start: they would be filed with B's expected_start_id.
+  it('clears a freshly typed End\'s hours and photo when an in-place refresh shows a different open Start', () => {
+    online = true
+    const photoKey = draftKey('guard-soundoff', 'u1') + ':photos'
+    const { container, rerender } = render(ui({ openStartId: 'st-A' }))
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    fireEvent.change(hours(container), { target: { value: '7' } })
+    writeDraft(photoKey, { urls: ['https://x.supabase.co/storage/v1/object/public/photos/guard-soundoffs/u1/a.jpg'] }, Date.now())
+    rerender(ui({ openStartId: 'st-B' }))
+    expect(hours(container).value).not.toBe('7')
+    expect(readDraft(photoKey)).toBeNull()
+    expect(startField(container)?.value).toBe('st-B')
+  })
+
+  // FAILS IF the photo of an End draft saved without a start_id key, opened while the open Start cannot be read, survives the first good read: it would satisfy that Start's required-photo check.
+  it('drops the photo of a draft with no start_id at the first good read after a failed one', () => {
+    online = true
+    const photoKey = draftKey('guard-soundoff', 'u1') + ':photos'
+    writeDraft(photoKey, { urls: ['https://x.supabase.co/storage/v1/object/public/photos/guard-soundoffs/u1/a.jpg'] }, Date.now())
+    draftRestored = { type: 'end', hours_rendered: '9' }
+    const { rerender } = render(ui({ openStartId: null, openStartUnreadable: true }))
+    expect(readDraft(photoKey)).not.toBeNull()
+    rerender(ui({ openStartId: 'st-B' }))
+    expect(readDraft(photoKey)).toBeNull()
   })
 })

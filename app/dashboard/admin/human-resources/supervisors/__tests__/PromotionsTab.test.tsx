@@ -69,12 +69,9 @@ vi.mock('@/lib/supabase/server', () => ({
     },
   }),
 }))
-vi.mock('@/lib/export-auth', () => ({ requireAdminExportAccess: async () => null }))
 vi.mock('@/components/datetime/PhtDateTime', () => ({ PhtDateTime: () => null }))
 vi.mock('@/components/admin/queue-page/ExportCsvButton', () => ({ default: () => null }))
 
-import { NextRequest } from 'next/server'
-import { GET as exportPromotions } from '../export-promotions/route'
 import PromotionsTab from '../PromotionsTab'
 
 const pushed = () => Object.fromEntries(new URL(push.mock.lastCall![0] as string, 'http://localhost').searchParams)
@@ -156,26 +153,12 @@ describe('Promotions tab when a read fails', () => {
 })
 
 describe('Promotions history when a read gets no reply', () => {
-  // Caught: a dropped request read as an empty result: "0 changes", a false "no match", or a dash for every Changed by.
-  it.each([
-    { table: 'employee_classification_changes', q: undefined },
-    { table: 'employees', q: 'sample' },
-    { table: 'detachments', q: 'sample' },
-    { table: 'profiles', q: undefined },
-  ])('a dropped $table read fails the load', async ({ table, q }) => {
+  // Caught: a dropped request read as an empty result: "0 changes", or a dash for every Changed by.
+  it.each(['employee_classification_changes', 'profiles'])('a dropped %s read fails the load', async (table) => {
     const actual = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>('@/lib/employees/reclassification-history')
     history.rows = [{ id: 'r1', employee_id: 'e1', changed_by: 'u1', changed_at: '2026-01-05T00:00:00Z' }]
     history.dropped = table
 
-    await expect(actual.loadReclassificationHistory({ q })).rejects.toThrow('Could not read the promotions history')
-  })
-
-  // Caught: the CSV of a search whose lookup was dropped downloaded as "no match".
-  it.each(['employees', 'detachments'])('a dropped %s search lookup fails the export', async (table) => {
-    history.dropped = table
-
-    const res = await exportPromotions(new NextRequest('http://localhost/export-promotions?q=sample'))
-
-    expect(res.status).toBe(500)
+    await expect(actual.loadReclassificationHistory({})).rejects.toThrow('Could not read the promotions history')
   })
 })

@@ -9,12 +9,12 @@ const s = vi.hoisted(() => ({
   pending: 0,
   loaded: true,
   fresh: 0,
-  signOutAction: null as unknown as ReturnType<typeof vi.fn<() => Promise<void>>>,
+  signOutAction: null as unknown as ReturnType<typeof vi.fn<(data?: FormData) => Promise<void>>>,
 }))
 s.signOutAction = vi.fn(async () => {})
 
 vi.mock('@/lib/offline/local-session', () => ({ localSessionUser: () => ({ kind: 'user', id: 'u1' }) }))
-vi.mock('@/app/(auth)/signout-action', () => ({ signOutAction: () => s.signOutAction() }))
+vi.mock('@/app/(auth)/signout-action', () => ({ signOutAction: (data?: FormData) => s.signOutAction(data) }))
 const resetFilingKindsCache = vi.hoisted(() => vi.fn())
 vi.mock('@/components/reports/ai-grammar/filing-fetch', () => ({ resetFilingKindsCache }))
 vi.mock('@/lib/offline/use-online-status', () => ({ useOnlineStatus: () => s.online }))
@@ -48,6 +48,19 @@ describe('SignOutMenuItem', () => {
     const html = renderToString(<SignOutMenuItem userId="u1" />)
     expect(html).toContain('<form')
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*>(?:<svg.*?<\/svg>)?Sign out<\/button>/)
+  })
+
+  // Catches (#397): the hydrated submit dropping `next`, so the next sign-in skips the "Is this you?" check.
+  it('the hydrated submit and the server HTML both carry next; an already-gone session keeps it too', async () => {
+    const next = '/dashboard/moved?to=%2Fdashboard&who=0123456789abcdef'
+    expect(renderToString(<SignOutMenuItem userId="u1" next={next} />)).toMatch(/<input type="hidden" name="next"/)
+    const assign = vi.fn()
+    vi.stubGlobal('location', { assign })
+    s.signOutAction.mockRejectedValue(new Error(SIGNED_OUT_BODY))
+    render(<SignOutMenuItem userId="u1" next={next} />)
+    fireEvent.click(btn('Sign out'))
+    await waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith(`/login?next=${encodeURIComponent(next)}`))
+    expect(s.signOutAction.mock.calls[0][0]?.get('next')).toBe(next)
   })
 
   it('the offline label is gray-500 (contrast), not gray-400', () => {

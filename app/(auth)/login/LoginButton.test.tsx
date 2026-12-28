@@ -42,3 +42,21 @@ describe('LoginButton return path', () => {
     set.mockRestore()
   })
 })
+
+// A phone holding only the other person's Google session would sign straight back in as them (#397).
+describe('LoginButton account chooser', () => {
+  const options = async (next: string | null) => {
+    render(<LoginButton next={next} />)
+    fireEvent.click(screen.getByRole('button'))
+    await waitFor(() => expect(m.signInWithOAuth).toHaveBeenCalled())
+    return (m.signInWithOAuth.mock.calls[0][0] as { options: { queryParams?: unknown } }).options
+  }
+
+  it('asks which account to use on the way back to the moved-phone check', async () => {
+    expect((await options('/dashboard/moved?to=%2Fdashboard&who=0123456789abcdef')).queryParams).toEqual({ prompt: 'select_account' })
+  })
+
+  it.each([null, '/dashboard/notifications', '/dashboard/moved-something'])('leaves the sign-in for next=%s as it was', async (next) => {
+    expect((await options(next)).queryParams).toBeUndefined()
+  })
+})

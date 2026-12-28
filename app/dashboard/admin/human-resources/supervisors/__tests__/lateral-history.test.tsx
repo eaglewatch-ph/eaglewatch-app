@@ -12,6 +12,8 @@ const m = vi.hoisted(() => ({
   gate: vi.fn(async (): Promise<Response | null> => null),
   clientBuilt: vi.fn(),
   rows: [] as Array<Record<string, unknown>>,
+  // What the `employees` / `detachments` tables hold, for a read that asks them for matching ids.
+  tables: {} as Record<string, Array<Record<string, string>>>,
 }))
 
 vi.mock('server-only', () => ({}))
@@ -23,24 +25,63 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => undefined }))
 vi.mock('@/lib/export-auth', () => ({ requireAdminExportAccess: m.gate }))
+// Stands in for PostgREST. A table read honours .ilike() and .limit(). On the history read an aliased embed is null when
+// its own ilike misses, an ilike on a display embed blanks that embed, and every .or() group must hold on a row.
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => {
     m.clientBuilt()
     return {
       from: (table: string) => {
+        let selected = ''
+        let limit = Infinity
+        const likes = new Map<string, string>()
+        const ors: string[] = []
         const b: Record<string, unknown> = {}
-        for (const f of ['select', 'limit', 'gte', 'lte', 'in', 'or', 'ilike']) b[f] = () => b
+        for (const f of ['gte', 'lte', 'in']) b[f] = () => b
         b.order = (...a: unknown[]) => { m.order(...a); return b }
+        b.select = (columns: string) => { selected = columns; return b }
+        b.limit = (n: number) => { limit = n; return b }
+        b.ilike = (column: string, pattern: string) => { likes.set(column, pattern); return b }
+        b.or = (expr: string) => { ors.push(expr); return b }
         b.eq = (...a: unknown[]) => { m.eq(...a); return b }
-        b.range = async () => ({ data: m.rows, count: m.rows.length })
-        b.then = (resolve: (v: unknown) => unknown) => resolve(table === m.failTable
-          ? { data: null, error: { message: 'synthetic db failure' } }
-          : { data: table === 'employee_classification_changes' ? m.rows : [], error: null })
+        const read = () => (table === 'employee_classification_changes'
+          ? readHistory(selected, likes, ors)
+          : (m.tables[table] ?? []).filter((r) => [...likes].every(([column, pattern]) => hits(r[column], pattern)))
+        ).slice(0, limit)
+        const answer = () => table === m.failTable
+          ? { data: null, count: null, error: { message: 'synthetic db failure' } }
+          : { data: read(), count: read().length, error: null }
+        b.range = async () => answer()
+        b.then = (resolve: (v: unknown) => unknown) => resolve(answer())
         return b
       },
     }
   },
 }))
+
+function hits(value: unknown, pattern: string | undefined) {
+  return pattern === undefined || String(value ?? '').toLowerCase().includes(pattern.replace(/[%*]/g, '').toLowerCase())
+}
+
+function readHistory(selected: string, likes: Map<string, string>, ors: string[]) {
+  const embedded = (row: Record<string, unknown>, key: string) => row[key] as Record<string, string> | null | undefined
+  const aliasHolds = (row: Record<string, unknown>, alias: string, key: string, column: string) =>
+    selected.includes(`${alias}:${key}!`) && !!embedded(row, key) && hits(embedded(row, key)![column], likes.get(`${alias}.${column}`))
+  const armHolds = (row: Record<string, unknown>, arm: string): boolean => {
+    const inList = /^(\w+)\.in\.\((.*)\)$/.exec(arm)
+    if (inList) return inList[2].split(',').includes(String(row[inList[1]]))
+    if (arm.startsWith('guard_code.ilike.')) return hits(row.guard_code, arm.slice('guard_code.ilike.'.length))
+    if (arm === 'name_match.not.is.null') return aliasHolds(row, 'name_match', 'employees', 'full_name')
+    if (arm === 'store_match.not.is.null') return aliasHolds(row, 'store_match', 'detachments', 'name')
+    throw new Error(`the fake does not know this filter: ${arm}`)
+  }
+  const shown = (row: Record<string, unknown>, key: string, column: string) =>
+    hits(embedded(row, key)?.[column], likes.get(`${key}.${column}`)) ? row[key] : null
+  return m.rows
+    .filter((row) => ors.every((expr) => (expr.match(/[^,(]+(\([^)]*\))?/g) ?? []).some((arm) => armHolds(row, arm))))
+    .map((row) => ({ ...row, employees: shown(row, 'employees', 'full_name'), detachments: shown(row, 'detachments', 'name') }))
+}
+
 vi.mock('@/lib/employees/reclassification-history', () => ({ loadReclassificationHistory: m.loader }))
 vi.mock('@/components/admin/queue-page/ExportCsvButton', () => ({ default: () => null }))
 vi.mock('../PromotionsFilterBar', () => ({ default: () => null }))
@@ -58,6 +99,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   m.rows = []
   m.failTable = ''
+  m.tables = {}
   m.gate.mockResolvedValue(null)
   m.loader.mockResolvedValue({ rows: [lateralRow], total: 1, pageSize: 50 })
 })
@@ -108,31 +150,56 @@ describe('CSV export section gate', () => {
   })
 })
 
-describe('a failed search lookup', () => {
-  // Failure caught: the search first looks up matching ids; a lookup error read as "no match" shows an empty history
-  // (or downloads an empty CSV with status 200) although records exist.
-  it.each(['employees', 'detachments'])('the history loader throws instead of returning an empty history (%s lookup)', async (table) => {
-    m.failTable = table
-    const { loadReclassificationHistory } = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>(
-      '@/lib/employees/reclassification-history')
-    await expect(loadReclassificationHistory({ q: 'Test' })).rejects.toThrow('Could not read the promotions history')
+const actualLoader = async () => (await vi.importActual<typeof import('@/lib/employees/reclassification-history')>(
+  '@/lib/employees/reclassification-history')).loadReclassificationHistory
+
+describe('a search matching more than 100 people or stores', () => {
+  const numbers = Array.from({ length: 150 }, (_, i) => String(i + 1).padStart(3, '0'))
+  const change = (id: string, employeeId: string, person: string, detachmentId: string, store: string) => ({
+    id, employee_id: employeeId, detachment_id: detachmentId, guard_code: 'G-1', from_type: 'guard', to_type: 'supervisor',
+    direction: 'promote', reason: 'x', changed_at: '2026-11-10T00:00:00Z', changed_by: null,
+    employees: { full_name: person }, detachments: { name: store },
   })
 
-  it.each(['employees', 'detachments'])('the CSV export answers 500 without the database message (%s lookup)', async (table) => {
-    m.failTable = table
-    const res = await GET({ nextUrl: new URL('http://x/api?q=Test') } as never)
-    expect(res.status).toBe(500)
-    const text = await res.text()
-    expect(text).toContain('Export failed:')
-    expect(text).not.toContain('synthetic db failure')
+  // Failure caught: the search first read at most 100 matching ids and filtered the history on those, so someone with
+  // history who fell outside them was missing from the page and from Export CSV.
+  it.each([
+    ['person', change('r-wanted', 'e150', 'Test Match 150', 'd-a', 'North Gate')],
+    ['store', change('r-wanted', 'e-holder', 'Synthetic Holder', 'd150', 'Match Store 150')],
+    // Only the guard code matches: caught if the search stops looking at codes.
+    ['guard code', { ...change('r-wanted', 'e-holder', 'Synthetic Holder', 'd-a', 'North Gate'), guard_code: 'MATCH-7' }],
+  ])('returns the one record with history that matches by its %s', async (_kind, wanted) => {
+    m.tables = {
+      employees: numbers.map((n) => ({ id: `e${n}`, full_name: `Test Match ${n}` })),
+      detachments: numbers.map((n) => ({ id: `d${n}`, name: `Match Store ${n}` })),
+    }
+    m.rows = [wanted, change('r-unrelated', 'e-other', 'Another Person', 'd-b', 'South Gate')]
+
+    const load = await actualLoader()
+    const { rows } = await load({ q: 'Match' })
+    // The person and the store both show, whichever of the two matched.
+    expect(rows.map((r) => [r.id, r.full_name, r.detachment_name]))
+      .toEqual([['r-wanted', wanted.employees.full_name, wanted.detachments.name]])
+
+    const text = await (await GET({ nextUrl: new URL('http://x/api?q=Match') } as never)).text()
+    expect(text).toContain(wanted.employees.full_name)
+    expect(text).toContain(wanted.detachments.name)
+    expect(text).not.toContain('Another Person')
   })
 })
 
-describe('a failed history read', () => {
-  // Failure caught: the export answered with the raw database message.
+describe('a failed search read', () => {
+  // Failure caught: an error on the searched history read shown as an empty history (or an empty CSV with status 200),
+  // or its database message downloaded to the browser.
+  it('the history loader throws instead of returning an empty history', async () => {
+    m.failTable = 'employee_classification_changes'
+    const load = await actualLoader()
+    await expect(load({ q: 'Test' })).rejects.toThrow('Could not read the promotions history')
+  })
+
   it('the CSV export answers 500 without the database message', async () => {
     m.failTable = 'employee_classification_changes'
-    const res = await GET({ nextUrl: new URL('http://x/api') } as never)
+    const res = await GET({ nextUrl: new URL('http://x/api?q=Test') } as never)
     expect(res.status).toBe(500)
     const text = await res.text()
     expect(text).toContain('Export failed:')
@@ -143,9 +210,8 @@ describe('a failed history read', () => {
 describe('the history pages', () => {
   // Failure caught: rows sharing a changed_at have no fixed order, so a row repeats on one page and vanishes from another (h17).
   it('the history read orders by a unique second column', async () => {
-    const { loadReclassificationHistory } = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>(
-      '@/lib/employees/reclassification-history')
-    await loadReclassificationHistory({})
+    const load = await actualLoader()
+    await load({})
     expect(m.order.mock.calls).toEqual([['changed_at', { ascending: false }], ['id', { ascending: false }]])
   })
 })
@@ -160,9 +226,8 @@ describe('a failed "Changed by" lookup', () => {
   it('the history loader throws instead of showing nobody', async () => {
     m.rows = [changed]
     m.failTable = 'profiles'
-    const { loadReclassificationHistory } = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>(
-      '@/lib/employees/reclassification-history')
-    await expect(loadReclassificationHistory({})).rejects.toThrow('Could not read the promotions history')
+    const load = await actualLoader()
+    await expect(load({})).rejects.toThrow('Could not read the promotions history')
   })
 
   it('the CSV export answers 500 without the database message', async () => {

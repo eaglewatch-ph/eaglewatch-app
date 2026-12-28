@@ -92,6 +92,8 @@ export type NavLink = {
   guardOnly?: boolean
   /** Hidden for guards, supervisors and SAs while GUARD_GUIDE_ENABLED is off (the admin tier always sees it). */
   requiresGuide?: boolean
+  /** Hidden unless the viewer may open 7th-Day Approvals (view alone is not enough). */
+  requiresSevenDayDecide?: boolean
   /** Sidebar only: hidden when the viewer can open this href's section (its other home). The row stays in Cmd-K, so the
    *  palette lists the page once; that page sends the viewer on. */
   hiddenWhenViewable?: string
@@ -393,7 +395,7 @@ export const NAV_SECTIONS: NavSection[] = [
         items: [
           { id: 'sa-payroll-approval', label: 'SA Payroll Approval', href: '/dashboard/reports/admin/sa-payroll', badgeSource: 'pendingSaPayroll', badgeNoun: 'pending' },
           // Both clients' 7th-day cases waiting for a decision (issue #393). Live badge only, so no count joins every page load's badge wave.
-          { label: '7th-Day Approvals', href: '/dashboard/reports/securityassistant/seven-day-approvals', gated: true, liveBadgeSource: 'sevenDayPending', badgeNoun: 'waiting', palette: { keywords: ['7th day', 'seventh day', 'approval', 'duty'] } },
+          { label: '7th-Day Approvals', href: '/dashboard/reports/securityassistant/seven-day-approvals', gated: true, requiresSevenDayDecide: true, liveBadgeSource: 'sevenDayPending', badgeNoun: 'waiting', palette: { keywords: ['7th day', 'seventh day', 'approval', 'duty'] } },
           { label: 'McDo UIR Stats', href: '/dashboard/admin/mcdo-uir-stats', gated: true, palette: { keywords: ['mcdonalds', 'uir', 'form', 'auto-send'] } },
           { label: 'Trash', href: '/dashboard/admin/reports-trash', superAdminOnly: true, badgeSource: 'trashed', badgeTone: 'gray', badgeNoun: 'in trash' },
           // UIR left the sidebar here (reached via Security Assistant → McDonald's →

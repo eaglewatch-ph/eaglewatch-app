@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Issue #3129: the Address flags footer offered 5/10/25/50/100 although the server always cuts 25 rows, so picking 50
+// Issue #3129: the Profile flags footer offered 5/10/25/50/100 although the server always cuts 25 rows, so picking 50
 // with 26 rows still showed 25 and the select snapped back. The page size the server really uses is the only choice.
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, cleanup, screen, fireEvent } from '@testing-library/react'

@@ -68,6 +68,8 @@ export async function loadReclassificationHistory(opts: {
   }
 
   const { data, count, error } = await query.range(fromIdx, toIdx)
+  // A failed read must not look like an empty list. PGRST103 is the page past the end, handled below.
+  if (error && error.code !== 'PGRST103') throw new Error('Could not read the promotions history', { cause: error })
 
   // A page past the end of the list: an error (PGRST103) with no count, or an empty page when it starts exactly at the end.
   // Show the last page that exists; page 1 is always readable and carries the total.

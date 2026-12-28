@@ -7,13 +7,14 @@ const { push, url, loader, history } = vi.hoisted(() => ({
   push: vi.fn(),
   url: new URLSearchParams('view=promotions&page=2'),
   loader: vi.fn(),
-  history: { rows: [] as Array<Record<string, unknown>> },
+  history: { rows: [] as Array<Record<string, unknown>>, firstPageFails: false },
 }))
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push, replace: vi.fn() }),
   usePathname: () => '/dashboard/admin/human-resources/supervisors',
   useSearchParams: () => url,
+  unstable_rethrow: () => {},
 }))
 // Stands in for the real Link: onNavigate runs on click, and unless it calls preventDefault the link's own href is followed.
 vi.mock('next/link', () => ({
@@ -51,7 +52,9 @@ vi.mock('@/lib/supabase/server', () => ({
       const b: Record<string, unknown> = {}
       for (const f of ['select', 'order']) b[f] = () => b
       b.range = async (from: number, to: number) =>
-        from > history.rows.length
+        from === 0 && history.firstPageFails
+          ? { data: null, count: null, error: { code: '57014' } }
+          : from > history.rows.length
           ? { data: null, count: null, error: { code: 'PGRST103' } }
           : { data: history.rows.slice(from, to + 1), count: history.rows.length, error: null }
       return b
@@ -68,6 +71,8 @@ const pushed = () => Object.fromEntries(new URL(push.mock.lastCall![0] as string
 beforeEach(() => {
   __resetUrlParamsOptimistic()
   push.mockClear()
+  history.rows = []
+  history.firstPageFails = false
   loader.mockReset().mockResolvedValue({ rows: [], total: 120, pageSize: 50, page: 2 })
 })
 
@@ -105,5 +110,21 @@ describe('Promotions tab page past the end of the list', () => {
     // Five rows are one page, so there is no pager; with 100 rows the pager marks page 2.
     if (lastPage) expect(screen.getByText(lastPage, { selector: 'a' }).getAttribute('aria-current')).toBe('page')
     else expect(screen.queryByText('1', { selector: 'a' })).toBeNull()
+  })
+})
+
+describe('Promotions tab when a read fails', () => {
+  // Caught: page 3 of a shorter list, then a database error on the page-1 read, showed "No reclassifications yet." although rows match.
+  it('shows the load-failed alert, not an empty list', async () => {
+    const actual = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>('@/lib/employees/reclassification-history')
+    loader.mockImplementation(actual.loadReclassificationHistory)
+    history.firstPageFails = true
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    render(await PromotionsTab({ page: 3 }))
+
+    expect(screen.getByRole('alert').textContent).toContain('the promotions history')
+    expect(screen.queryByText('No reclassifications yet.')).toBeNull()
+    log.mockRestore()
   })
 })

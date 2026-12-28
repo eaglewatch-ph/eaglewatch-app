@@ -1,6 +1,8 @@
 import Link from 'next/link'
+import { unstable_rethrow } from 'next/navigation'
 import { loadReclassificationHistory } from '@/lib/employees/reclassification-history'
 import { reclassifyDirectionShortLabel, type ReclassifyDirectionFilter } from '@/lib/employees/reclassify-pure'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import ExportCsvButton from '@/components/admin/queue-page/ExportCsvButton'
 import PromotionsFilterBar from './PromotionsFilterBar'
 import { PromotionsDirectionLinks, PromotionsPager } from './PromotionsLinks'
@@ -21,7 +23,20 @@ export default async function PromotionsTab({
   to?: string
   q?: string
 }) {
-  const { rows, total, pageSize, page: shownPage } = await loadReclassificationHistory({ page, direction, from, to, q })
+  const history = await loadReclassificationHistory({ page, direction, from, to, q }).catch((e: unknown) => {
+    unstable_rethrow(e)
+    console.error('[supervisors] could not read the promotions history', { error: e })
+    return null
+  })
+  if (!history) {
+    return (
+      <div className="space-y-3">
+        <PromotionsFilterBar />
+        <LoadFailedAlert what="the promotions history" />
+      </div>
+    )
+  }
+  const { rows, total, pageSize, page: shownPage } = history
   const pages = Math.max(1, Math.ceil(total / pageSize))
 
   return (

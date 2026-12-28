@@ -45,7 +45,7 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-  v_today      date := (now() AT TIME ZONE 'Asia/Manila')::date;
+  v_today      date;
   -- a change between two permanent-out statuses is a correction of the same exit, not a new one
   v_correction boolean := coalesce(old.status, '') IN ('dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased');
   v_exited_at  timestamptz;
@@ -57,6 +57,8 @@ BEGIN
   DELETE FROM public.detachment_supervisors WHERE false;
   -- the clock, not now(): two exits in one transaction must not share a time. All rows of one exit share this one.
   v_exited_at := clock_timestamp();
+  -- the rate day and the saved exit time must be the same day, even when the lock wait crosses midnight
+  v_today := (v_exited_at AT TIME ZONE 'Asia/Manila')::date;
 
   -- One statement: what is saved is exactly what is deleted. On a correction the assignments still go, but they are saved only for
   -- someone with no row yet (they left before this table existed): otherwise the exit's own rows stay the newest.

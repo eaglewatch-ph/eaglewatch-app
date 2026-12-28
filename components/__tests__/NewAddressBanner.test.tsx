@@ -480,6 +480,16 @@ describe('NewAddressBanner — auto-move (#397)', () => {
     expect(replace).toHaveBeenCalledTimes(1)
   })
 
+  it('"Switch now" cancels the pending move, so coming Back does not send the guard off again', async () => {
+    await mount()
+    const link = screen.getByRole('link', { name: 'Switch now' })
+    link.addEventListener('click', (e) => e.preventDefault())   // jsdom cannot navigate
+    fireEvent.click(link)
+    await wait(3 * AUTO_MOVE_DELAY_MS)
+    expect(replace).not.toHaveBeenCalled()
+    expect(window.localStorage.getItem(NEW_ADDRESS_MOVED_KEY)).toBe(String(NOW))
+  })
+
   it('"Later" during the wait blocks the move', async () => {
     await mount()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /later/i })) })

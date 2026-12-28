@@ -354,6 +354,13 @@ export function NewAddressBanner({ autoMove }: { autoMove: boolean }) {
     setShow(false)
   }
 
+  /** The guard is leaving by the link: counts as the move, so coming Back does not send them off again. */
+  function switchNow() {
+    writeStorage(NEW_ADDRESS_MOVED_KEY, String(Date.now()))
+    runId.current++
+    setMoving(false)
+  }
+
   return (
     <div
       role="status"
@@ -369,6 +376,7 @@ export function NewAddressBanner({ autoMove }: { autoMove: boolean }) {
             the home-screen icon from the browser. */}
         <a
           href={NEW_ADDRESS_LOGIN_URL}
+          onClick={switchNow}
           className={cn(TAP_MD, 'inline-flex items-center rounded bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700')}
         >
           {t.go}

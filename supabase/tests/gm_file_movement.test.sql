@@ -26,7 +26,7 @@ create function pg_temp.core_ct(p jsonb) returns jsonb language sql security def
 create function pg_temp.core_cr(p jsonb) returns jsonb language sql security definer as $shim$ select public.gm_commit_revert_checked(p) $shim$;
 create function pg_temp.core_au(a uuid, b text, c jsonb) returns integer language sql security definer as $shim$ select public.gm_apply_update(a, b, c) $shim$;
 create extension if not exists pgtap with schema extensions;
-select plan(226);
+select plan(235);
 
 -- ---- fixtures, created as the privileged connection ------------------------------------------------------------------
 -- handle_new_user() creates each profile; the roles / status below are set by hand.
@@ -1210,6 +1210,50 @@ select is(public.gm_input_columns('file', 'request_back_to_duty'), null, 'PR 5: 
 select is(public.gm_input_columns('submit', 'new_guard'), null, 'PR 6: op submit has no list for new_guard (enrolment is not a supervisor submission); the rest of the submit lists are pinned in gm_submit_movement.test.sql');
 select is(has_function_privilege('authenticated', 'public._gm_file_movement_core(jsonb)', 'EXECUTE') or has_function_privilege('service_role', 'public._gm_file_movement_core(jsonb)', 'EXECUTE'), false,
           'PR 5: the core is owner-only (no session role can call it around the gate)');
+
+-- #396: every Assignment Order gets a number, whichever way it is stored
+select pg_temp.mk(n) from generate_series(9060, 9065) n;
+create function pg_temp.ins(n int, p_type text, p_day date) returns void language sql as $f$
+  insert into public.guard_movement_reports (guard_id, movement_type, detachment_id, effective_date, review_status, submitted_by)
+  values ((pg_temp.mrow(n, p_type)->>'guard_id')::uuid, p_type, 'd4d4d4d4-0000-4000-8000-000000000002', p_day, 'pending', auth.uid())
+$f$;
+create function pg_temp.rid(n int) returns uuid language sql as $f$
+  select id from public.guard_movement_reports where guard_id = (pg_temp.mrow(n, 'x')->>'guard_id')::uuid
+$f$;
+create function pg_temp.no(n int) returns text language sql as $f$
+  select coalesce(ao_control_no, '-') from public.guard_movement_reports where id = pg_temp.rid(n)
+$f$;
+select pg_temp.as_admin();
+set local role service_role;
+select pg_temp.ins(9060, 'assignment_order', '2031-04-01');
+reset role;
+select is(pg_temp.no(9060), '31-04-01-1', 'ao_every_order: a service-role insert is numbered');
+set local role authenticated;
+select pg_temp.as_admin();
+select is((select count(*)::int from public.bulk_apply_guard_movement(array[(pg_temp.mrow(9061, 'x')->>'guard_id')::uuid, (pg_temp.mrow(9062, 'x')->>'guard_id')::uuid],
+             'assignment_order', '2031-04-01', null, 'd4d4d4d4-0000-4000-8000-000000000002', null) where o_applied), 2, 'ao_every_order: bulk apply files both guards');
+insert into t_r values ('n3', pg_temp.raw(jsonb_build_object('row', pg_temp.mrow(9063, 'assignment_order', 'd4d4d4d4-0000-4000-8000-000000000002', '2031-04-01'), 'expected_status', 'on_duty')));
+select throws_ok($$ select public._next_ao_control_no(date '2031-04-01') $$, '42501', null, 'ao_every_order: even an admin cannot call the ungated allocator core');
+reset role;
+select is(pg_temp.no(9061) || ' ' || pg_temp.no(9062) || ' ' || pg_temp.no(9063), '31-04-01-2 31-04-01-3 31-04-01-4',
+          'ao_every_order: bulk rows and a registry filing that asked for no number get consecutive ones');
+select pg_temp.ins(9064, 'on_sick_leave', '2031-04-01');
+select pg_temp.ins(9065, 'assignment_order', '1926-04-01');
+select is(pg_temp.no(9064) || ' ' || pg_temp.no(9065), '- -', 'ao_every_order: a leave and an out-of-range date are stored without a number, not refused');
+set local role authenticated;
+select pg_temp.as_admin();
+select public.gm_edit_movement(pg_temp.rid(9064), '{"movement_type":"assignment_order"}');
+select public.gm_edit_movement(pg_temp.rid(9065), '{"notes":"pgTAP"}');
+reset role;
+select is(pg_temp.no(9064), '31-04-01-5', 'ao_every_order: a report edited into an Assignment Order is numbered');
+select is(pg_temp.no(9065), '-', 'ao_every_order: an edit that changes neither type nor date numbers nothing');
+set local role authenticated;
+select pg_temp.as_admin();
+select public.gm_edit_movement(pg_temp.rid(9064), '{"effective_date":"2031-04-02"}');
+select public.gm_edit_movement(pg_temp.rid(9065), '{"effective_date":"2031-04-02"}');
+reset role;
+select is(pg_temp.no(9064), '31-04-01-5', 'ao_every_order: a changed date keeps the number');
+select is(pg_temp.no(9065), '31-04-02-2', 'ao_every_order: correcting an out-of-range date numbers the order (the moved order counts on that day)');
 
 select * from finish();
 rollback;

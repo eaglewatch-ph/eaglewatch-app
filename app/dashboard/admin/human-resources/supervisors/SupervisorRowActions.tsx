@@ -1,6 +1,7 @@
 'use client'
 
-// The main action ("Open roster") and the "Action ···" menu of a Supervisors roster row.
+// The main action ("Open roster") of a Supervisors roster row, and the "Action ···" menu the Supervisors and Security Assistants
+// roster rows share.
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -31,9 +32,13 @@ export function SupervisorMainAction({ employeeId, supervisorName }: { employeeI
 
 interface MenuProps {
   employeeId: string
-  supervisorName: string | null
-  supervisorContact: string | null
+  personName: string | null
+  personContact: string | null
   cluster: ClusterDetachment[]
+  /** Names the menu when the person has no name. */
+  fallback?: string
+  /** Goes before the person's line in the copied text. */
+  linePrefix?: string
 }
 
 function formatAddress(d: ClusterDetachment): string {
@@ -43,8 +48,9 @@ function formatAddress(d: ClusterDetachment): string {
 
 function buildClipboardText(
   cluster: ClusterDetachment[],
-  dcName: string | null,
-  dcContact: string | null,
+  personName: string | null,
+  personContact: string | null,
+  linePrefix: string,
 ): string {
   const names = cluster.map((d) => d.name).join(' / ')
   const contacts = Array.from(new Set(cluster.map((d) => d.contact_number).filter(Boolean))) as string[]
@@ -54,20 +60,20 @@ function buildClipboardText(
   // typically the same company so these usually match).
   const uniform = cluster.map((d) => d.uniform_type).find((u) => !!u) ?? '—'
   const dutyStart = cluster.map((d) => d.duty_ds_start).find((d) => !!d) ?? '—'
-  const dcLine = dcName ? `${dcName} - ${dcContact ?? '—'}` : '—'
+  const personLine = personName ? `${personName} - ${personContact ?? '—'}` : '—'
   return [
     `${names} - ${contactLine}`,
     addressLine,
-    dcLine,
+    `${linePrefix}${personLine}`,
     `Uniform: ${uniform}`,
     `Start Duty Time: ${dutyStart}`,
   ].join('\n')
 }
 
-export function SupervisorMenu({ employeeId, supervisorName, supervisorContact, cluster }: MenuProps) {
+export function SupervisorMenu({ employeeId, personName, personContact, cluster, fallback = 'supervisor', linePrefix = '' }: MenuProps) {
   async function onCopy() {
     try {
-      await navigator.clipboard.writeText(buildClipboardText(cluster, supervisorName, supervisorContact))
+      await navigator.clipboard.writeText(buildClipboardText(cluster, personName, personContact, linePrefix))
       toast.success('Details copied.')
     } catch {
       toast.error('Copy failed. Your browser may not allow clipboard access.')
@@ -83,5 +89,5 @@ export function SupervisorMenu({ employeeId, supervisorName, supervisorContact, 
     { key: 'print', label: 'Print promotion order', href: printHref, newTab: true },
     { key: 'copy', label: 'Copy detachment details', onSelect: () => { void onCopy() } },
   ]
-  return <RowMenu who={supervisorName ?? 'supervisor'} items={items} />
+  return <RowMenu who={personName ?? fallback} items={items} />
 }

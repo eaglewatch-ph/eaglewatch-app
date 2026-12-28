@@ -166,10 +166,10 @@ describe('MONITORED_CRONS', () => {
 })
 
 describe('backlog declarations', () => {
-  it('the renewal scan sweep and the DTR flag queue drain declare a backlog (EW #70)', () => {
+  it('the renewal scan sweep, the DTR flag queue drain and the 7th-Day Duty notices declare a backlog (EW #70, #404)', () => {
     expect(renewalScanSweep.backlog).toBe('renewal-scans')
     expect(dtrFlagsDrain.backlog).toBe('dtr-flags-queue')
-    expect(MONITORED_CRONS.filter((c) => c.backlog).map((c) => c.key).sort()).toEqual(['dtr-flags-drain', 'renewal-scan-sweep'])
+    expect(MONITORED_CRONS.filter((c) => c.backlog).map((c) => c.key).sort()).toEqual(['dtr-flags-drain', 'renewal-scan-sweep', 'seven-day-deliver'])
   })
   it('the DTR flag queue drain keeps its own wording although it has no run result table (a stuck queue is read through the backlog)', () => {
     expect(dtrFlagsDrain.mode === 'pg_cron' && dtrFlagsDrain.runResult).toBeFalsy()

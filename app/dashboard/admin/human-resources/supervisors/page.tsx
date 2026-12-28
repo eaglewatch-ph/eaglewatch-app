@@ -516,7 +516,8 @@ export default async function SupervisorsPage({
   const permanentOutCount: number = permanentOut.error ? 0 : (permanentOut.count ?? 0)
 
   return (
-    <div className="p-4 md:p-6">
+    // Phones: bottom padding lets the last card scroll clear of the floating QuickCreateFab (as the Deployment statistics pages).
+    <div className="p-4 pb-[calc(max(1rem,env(safe-area-inset-bottom))+4.5rem)] md:p-6">
       <PageHeading
         className="mb-4"
         title="Supervisors"

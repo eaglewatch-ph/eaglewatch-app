@@ -8,6 +8,7 @@
 import { canSeeSectionLink } from '@/lib/admin-rbac/require'
 import type { AdminAccess } from '@/lib/admin-rbac/access'
 import { hasSuperAdminRole, isAdminRole } from '@/lib/roles'
+import { canOpenSevenDayApprovals } from '@/lib/seven-day/can-open-approvals'
 import type { NavViewer } from '@/lib/nav/visibility'
 import type { UserRole } from '@/types/auth'
 
@@ -26,6 +27,7 @@ export function buildNavViewer(opts: {
     isSuperAdmin: hasSuperAdminRole(roles),
     arrivalEnabled,
     guideVisible: guideEnabled || isAdminRole(roles),
+    sevenDayDecider: canOpenSevenDayApprovals(roles, access),
     canView: (k: string) => canSeeSectionLink(access, k),
   }
 }

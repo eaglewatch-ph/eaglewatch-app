@@ -233,7 +233,7 @@ function RosterCards({ rows }: { rows: RosterRow[] }) {
               code={r.code}
               chips={[statusPill(r), positionChip(r)]}
               fact={
-                <span className="flex flex-wrap items-center gap-x-2">
+                <span className="flex flex-wrap items-center gap-2">
                   <span>{r.city || '—'} ·</span>
                   {detachmentLinks(r.detachments)}
                 </span>

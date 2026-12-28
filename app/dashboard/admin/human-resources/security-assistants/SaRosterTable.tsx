@@ -165,9 +165,9 @@ function SaRosterCards({ rows }: { rows: SaRosterRow[] }) {
               code={r.code}
               chips={[statusPill(r), positionChip(r)]}
               fact={
-                <span className="flex flex-col gap-1">
+                <span className="flex flex-col gap-2">
                   {r.cities.map((c) => (
-                    <span key={c.city} className="flex flex-wrap items-center gap-x-2">
+                    <span key={c.city} className="flex flex-wrap items-center gap-2">
                       <span>{c.city} ·</span>
                       {detachmentLinks(c.detachments)}
                     </span>

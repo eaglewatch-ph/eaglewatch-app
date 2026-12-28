@@ -93,6 +93,15 @@ describe('useGuardSoundoffHistory', () => {
     expect(h.result.current.incorrect).toEqual({ rows: ['A incorrect'], loading: false, failure: null })
   })
 
+  it('a list that answered shows its rows while the other is still waiting', async () => {
+    missedAction.mockReturnValue(new Promise(() => {}))
+    incorrectAction.mockReturnValue(ok('A incorrect'))
+    const h = setup()
+    await pick(h, 'a')
+    expect(h.result.current.missed.loading).toBe(true)
+    expect(h.result.current.incorrect).toEqual({ rows: ['A incorrect'], loading: false, failure: null })
+  })
+
   it('try again reloads the same guard', async () => {
     missedAction.mockImplementationOnce(OFFLINE).mockReturnValue(ok('A missed'))
     incorrectAction.mockImplementationOnce(OFFLINE).mockReturnValue(ok('A incorrect'))

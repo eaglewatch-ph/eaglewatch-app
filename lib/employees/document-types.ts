@@ -93,7 +93,7 @@ export async function upsertDocumentType(input: {
     if (error) return { ok: false, error: error.message }
     id = data.id
   }
-  void logAuditEvent({ action: 'employee.document_type.upsert', resourceType: 'document_types', resourceId: id!, metadata: { key: input.key } }).catch(() => {})
+  void logAuditEvent({ action: 'employee.document_type.upsert', resourceType: 'document_types', resourceId: id!, metadata: input.id ? {} : { key: input.key.trim() } }).catch(() => {})
   // No revalidatePath: every caller router.refresh()es on success (one render per click).
   return { ok: true, data: { id: id! } }
 }

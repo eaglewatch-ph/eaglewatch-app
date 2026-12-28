@@ -72,6 +72,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => makeClient() }
 
 import { upsertDocumentRecord, attachDocumentFile, deleteDocumentRecord } from '@/lib/employees/documents'
 import { upsertDocumentType, setDocumentTypeActive } from '@/lib/employees/document-types'
+import { logAuditEvent } from '@/lib/audit-log'
 
 beforeEach(() => {
   mocks.revalidatePath.mockClear()
@@ -109,11 +110,16 @@ describe('upsertDocumentType — the key is written once', () => {
   }
   it('an insert sends the key, an edit does not', async () => {
     mocks.write.mockClear()
-    await upsertDocumentType(input)
+    vi.mocked(logAuditEvent).mockClear()
+    await upsertDocumentType({ ...input, key: ' k ' })
     await upsertDocumentType({ ...input, id: T1 })
     const [[first, inserted], [second, updated]] = mocks.write.mock.calls
     expect([first, second]).toEqual(['insert', 'update'])
     expect(inserted).toHaveProperty('key', 'k')
     expect(updated).not.toHaveProperty('key')
+    // the audit log names only a key the row really got
+    const [[insertEvent], [editEvent]] = vi.mocked(logAuditEvent).mock.calls
+    expect(editEvent.metadata ?? {}).not.toHaveProperty('key')
+    expect(insertEvent.metadata).toHaveProperty('key', 'k')
   })
 })

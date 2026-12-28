@@ -87,6 +87,7 @@ const DUTY_SAFE_PREFIXES = [
   '/dashboard/settings',                 // account / display / notification prefs
   '/dashboard/notifications',            // notification inbox
   '/dashboard/documents',                // the caller's own 201 file + renewals
+  '/dashboard/moved',                    // pass-through identity check (#397); the gate applies where it sends them
 ]
 export const isDutySafePath = (p: string): boolean =>
   DUTY_SAFE_PREFIXES.some((x) => p === x || p.startsWith(x + '/'))

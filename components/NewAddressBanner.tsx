@@ -24,7 +24,9 @@
 // queued, and returns once the queue is sent.
 //
 // AUTO-MOVE (#397): in a plain browser tab the banner says it is moving and, after AUTO_MOVE_DELAY_MS,
-// replaces the page with the same path and query on the new address (never the hash). Not when any of
+// replaces the page with the identity check on the new address (lib/moved-address.ts: /dashboard/moved, which
+// carries the same path and query, never the hash, plus a tag of this account). "Switch now" goes there too: a
+// phone still signed in there as someone else is asked before it continues. No auto-move when any of
 // these hold; the guard then gets the plain banner with its link:
 //   - installed copy: its icon keeps opening the old address, and on iPhone the sign-in would happen in
 //     an in-app view the browser does not share, so the guard would be stranded;
@@ -45,6 +47,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { useGuardLang, type GuardLang } from '@/lib/guard-lang'
 import { EWIAPP_HOST, appHostLabel } from '@/lib/app-host'
+import { movedUrl } from '@/lib/moved-address'
 import { detectInAppBrowser } from '@/lib/in-app-browser'
 import { DEFAULT_TTL_MS, DRAFT_PREFIX, subscribeDraftChange } from '@/lib/forms/draft-storage'
 import { localSessionUser } from '@/lib/offline/local-session'
@@ -63,7 +66,6 @@ const PROBE_TIMEOUT_MS = 5_000
 /** An open dialog may hold input. The PWA install banner (components/pwa/InstallPrompt.tsx) is a bare
  *  role="dialog" that is always-on chrome, so it does not count. */
 const OPEN_DIALOG_SELECTOR = '[role="alertdialog"], [role="dialog"]:not([data-install-prompt])'
-export const NEW_ADDRESS_LOGIN_URL = `https://${EWIAPP_HOST}/login`
 
 /**
  * Routes the banner may show on: landing / list pages with no form on them. Everything else
@@ -273,10 +275,10 @@ export function NewAddressBanner({ autoMove, accountId, accountTag }: {
   const dismissedNow = useRef(false)
 
   const mayMove = useCallback(() => (
-    autoMove && !isStandalone() && !detectInAppBrowser(navigator.userAgent || '').blocked &&
+    autoMove && accountTag !== null && !isStandalone() && !detectInAppBrowser(navigator.userAgent || '').blocked &&
     !stampedRecently(NEW_ADDRESS_MOVED_KEY) && document.visibilityState === 'visible' &&
     onSafePath(pathname) && onSafePath(window.location.pathname) && cookieStillNames(accountId)
-  ), [autoMove, pathname, accountId])
+  ), [autoMove, pathname, accountId, accountTag])
 
   /** The wait for run `id` is over: check everything again, then leave. A newer run makes this one do nothing. */
   const move = useCallback(async function attempt(id: number) {
@@ -305,11 +307,11 @@ export function NewAddressBanner({ autoMove, accountId, accountTag }: {
       writeStorage(NEW_ADDRESS_MOVED_KEY, stamp)
       // Without the stamp we cannot rule out a loop.
       if (readStorage(NEW_ADDRESS_MOVED_KEY) !== stamp) { setMoving(false); return }
-      window.location.replace(`https://${EWIAPP_HOST}${window.location.pathname}${window.location.search}`)
+      window.location.replace(movedUrl(window.location.pathname, window.location.search, accountTag))
     } catch {
       if (!stale()) setMoving(false)
     }
-  }, [mayMove])
+  }, [mayMove, accountTag])
 
   const evaluate = useCallback(async () => {
     // A new run cancels any pending wait; a clean result below starts a fresh one.
@@ -362,6 +364,7 @@ export function NewAddressBanner({ autoMove, accountId, accountTag }: {
 
   if (!show || !onSafePath(pathname)) return null
   const t = COPY[lang]
+  const target = () => movedUrl(window.location.pathname, window.location.search, accountTag)
 
   function dismiss() {
     dismissedNow.current = true
@@ -371,7 +374,9 @@ export function NewAddressBanner({ autoMove, accountId, accountTag }: {
   }
 
   /** The guard is leaving by the link: counts as the move, so coming Back does not send them off again. */
-  function switchNow() {
+  function switchNow(e: React.MouseEvent<HTMLAnchorElement>) {
+    // The query may have changed since the last render (shallow URL updates).
+    e.currentTarget.href = target()
     writeStorage(NEW_ADDRESS_MOVED_KEY, String(Date.now()))
     runId.current++
     setMoving(false)
@@ -391,7 +396,7 @@ export function NewAddressBanner({ autoMove, accountId, accountTag }: {
             tell the guard to tap it, choose Open in Chrome / Safari from that screen, and sign in and add
             the home-screen icon from the browser. */}
         <a
-          href={NEW_ADDRESS_LOGIN_URL}
+          href={target()}
           onClick={switchNow}
           className={cn(TAP_MD, 'inline-flex items-center rounded bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700')}
         >

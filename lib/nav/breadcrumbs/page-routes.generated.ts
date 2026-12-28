@@ -240,6 +240,7 @@ export const PAGE_ROUTES: readonly string[] = [
   '/dashboard/employees/[id]/consecutive-duty',
   '/dashboard/employees/[id]/deviations',
   '/dashboard/employees/[id]/site-history',
+  '/dashboard/moved',
   '/dashboard/notifications',
   '/dashboard/overview',
   '/dashboard/reports/admin/sa-payroll',

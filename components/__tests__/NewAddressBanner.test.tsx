@@ -35,10 +35,12 @@ import InstallPrompt from '@/components/pwa/InstallPrompt'
 const NOW = Date.parse('2026-11-20T08:00:00Z')
 
 function setHost(hostname: string) {
-  vi.stubGlobal('location', { ...window.location, hostname, href: `https://${hostname}/dashboard` })
+  vi.stubGlobal('location', { ...window.location, hostname, pathname: nav.pathname, search: '', href: `https://${hostname}/dashboard` })
 }
 
 const WHO = '0123456789abcdef'
+// The identity check on the new address, carrying the landing page the phone was on.
+const HANDOFF = `https://ewiapp.eaglewatch.ph/dashboard/moved?to=%2Fdashboard%2Freports%2Fguard&who=${WHO}`
 const banner = (autoMove = true) => <NewAddressBanner autoMove={autoMove} accountId="account-a" accountTag={WHO} />
 
 async function mount(autoMove = true) {
@@ -315,10 +317,10 @@ describe('NewAddressBanner — dismiss', () => {
 })
 
 describe('NewAddressBanner — content', () => {
-  it('links to the new address login in the same tab', async () => {
+  it('links to the identity check on the new address, in the same tab', async () => {
     await mount()
     const link = screen.getByRole('link', { name: /switch now/i })
-    expect(link.getAttribute('href')).toBe('https://ewiapp.eaglewatch.ph/login')
+    expect(link.getAttribute('href')).toBe(HANDOFF)
     expect(link.getAttribute('target')).toBeNull()
   })
 
@@ -345,7 +347,7 @@ describe('NewAddressBanner — content', () => {
     setStandalone(true)
     await mount()
     const link = screen.getByRole('link', { name: 'Switch now' })
-    expect(link.getAttribute('href')).toBe('https://ewiapp.eaglewatch.ph/login')
+    expect(link.getAttribute('href')).toBe(HANDOFF)
     expect(link.getAttribute('target')).toBeNull()
     expect(screen.getByText(/Open in Chrome/)).toBeTruthy()
     expect(screen.getByText(/Safari button/)).toBeTruthy()
@@ -355,7 +357,7 @@ describe('NewAddressBanner — content', () => {
     window.localStorage.setItem(GUARD_LANG_KEY, 'tl')
     setStandalone(true)
     await mount()
-    expect(screen.getByRole('link', { name: 'Lumipat na' }).getAttribute('href')).toBe('https://ewiapp.eaglewatch.ph/login')
+    expect(screen.getByRole('link', { name: 'Lumipat na' }).getAttribute('href')).toBe(HANDOFF)
     expect(screen.getByText(/i-tap ang Lumipat na, buksan ang page sa browser/)).toBeTruthy()
     expect(screen.getByText('I-tap ang “Lumipat na”.')).toBeTruthy()
     expect(screen.getByText(/piliin ang “Open in Chrome”/)).toBeTruthy()
@@ -374,7 +376,7 @@ describe('NewAddressBanner — content', () => {
 describe('NewAddressBanner — auto-move (#397)', () => {
   const replace = vi.fn()
   const probe = vi.fn<(url: string, init: RequestInit) => Promise<unknown>>()
-  const TARGET = 'https://ewiapp.eaglewatch.ph/dashboard/reports/guard?tab=mine'
+  const TARGET = `https://ewiapp.eaglewatch.ph/dashboard/moved?to=%2Fdashboard%2Freports%2Fguard%3Ftab%3Dmine&who=${WHO}`
   const MOVING = /Taking you there in a few seconds/
   const PLAIN = /Tap to switch/
   const IOS_SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
@@ -491,7 +493,9 @@ describe('NewAddressBanner — auto-move (#397)', () => {
     await mount()
     const link = screen.getByRole('link', { name: 'Switch now' })
     link.addEventListener('click', (e) => e.preventDefault())   // jsdom cannot navigate
+    goTo('/dashboard/reports/guard')   // carries the query as it is at the tap, not as first rendered
     fireEvent.click(link)
+    expect(link.getAttribute('href')).toBe(TARGET)
     await wait(3 * AUTO_MOVE_DELAY_MS)
     expect(replace).not.toHaveBeenCalled()
     expect(window.localStorage.getItem(NEW_ADDRESS_MOVED_KEY)).toBe(String(NOW))
@@ -507,6 +511,13 @@ describe('NewAddressBanner — auto-move (#397)', () => {
     cookie.session = session
     await wait(3 * AUTO_MOVE_DELAY_MS)
     expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('drops a query too long to survive sign-in, keeping the page', async () => {
+    vi.stubGlobal('location', { ...window.location, search: `?q=${'a'.repeat(600)}`, replace })
+    await mount()
+    await wait()
+    expect(replace.mock.calls).toEqual([[HANDOFF]])
   })
 
   it('"Later" during the wait blocks the move', async () => {

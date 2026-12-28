@@ -32,7 +32,8 @@ const ITEM = cn(
   TAP,
 )
 
-export default function SignOutMenuItem({ userId }: { userId: string }) {
+/** `label` / `className` restyle the resting button for a page that uses this as its main action (/dashboard/moved). */
+export default function SignOutMenuItem({ userId, label = 'Sign out', className }: { userId: string; label?: string; className?: string }) {
   const online = useOnlineStatus()
   const { pending, loaded } = useQueuePending({ userId })
   // The count we asked about. Live `pending` takes over once the hook has loaded.
@@ -144,10 +145,10 @@ export default function SignOutMenuItem({ userId }: { userId: string }) {
               .catch(() => 0)
               .then((n) => (n > 0 ? setAsked(n) : form?.requestSubmit()))
           }}
-          className={cn(ITEM, 'text-gray-600 hover:bg-gray-100 hover:text-gray-900')}
+          className={cn(ITEM, className ?? 'text-gray-600 hover:bg-gray-100 hover:text-gray-900')}
         >
           <LogOut className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
-          Sign out
+          {label}
         </button>
       )}
     </form>

@@ -31,14 +31,17 @@ export const MAX_DAYS_PER_WRITE = 100
 /** The key under which the old Non-Compliance menu stored reasons and approvals for a 7th-day row (deviation_actions.deviation_key). */
 export const legacyKeyFor = (guardId: string, workDate: string): string => `seven_day:${guardId}:${workDate}`
 
-/** True when the day's current justification was filed by the viewer's own login: they may not decide it (the database says P0403). */
-export function isOwnSubmission(day: SevenDayDay, viewerId: string): boolean {
-  return day.current_submission?.submitted_by_login === viewerId
+/** True when the current justification (of a day or an advance request) is the viewer's own: they may not decide it (the database says P0403).
+ *  The database's flag compares the person, so a second linked login counts; the login comparison only covers the minutes before the migration is live. */
+export function isOwnSubmission(row: { current_submission: SevenDaySubmission | null }, viewerId: string): boolean {
+  const s = row.current_submission
+  return !!s && (s.viewer_is_submitter ?? s.submitted_by_login === viewerId)
 }
 
-/** True when the viewer made the day's current decision: they may not reopen it (another approver must). */
+/** True when the viewer made the day's current decision: they may not reopen it (another approver must). Same rule and fallback as above. */
 export function isOwnDecision(day: SevenDayDay, viewerId: string): boolean {
-  return day.current_decision?.decided_by_login === viewerId
+  const x = day.current_decision
+  return !!x && (x.viewer_is_decider ?? x.decided_by_login === viewerId)
 }
 
 /** The newest justification anywhere in the streak, used to pre-fill a form for days that come after an earlier one (an extension day). */

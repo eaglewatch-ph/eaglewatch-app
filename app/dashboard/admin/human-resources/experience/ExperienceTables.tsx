@@ -1,7 +1,7 @@
 // app/dashboard/admin/human-resources/experience/ExperienceTables.tsx
 'use client'
 import Link from 'next/link'
-import { useRouter, useSearchParams, usePathname } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { Download } from 'lucide-react'
 import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
 import { PhtDate } from '@/components/datetime/PhtDate'
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Panel } from '@/components/ui/panel'
 import { StatusChip } from '@/components/ui/status-chip'
+import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 // `TAP_LG` — the page's own layout switch (see ExperienceCharts.tsx).
 // `TAP_MD` is for the name cell that lives inside ResponsiveTable — see
@@ -23,15 +24,9 @@ const EXPORT_BASE = '/dashboard/admin/human-resources/experience/export'
 const profileHref = (id: string) => `/dashboard/admin/human-resources/employees/${id}`
 
 function usePager(pageKey: string) {
-  const router = useRouter()
-  const pathname = usePathname()
-  const params = useSearchParams()
-  return (page: number) => {
-    const next = new URLSearchParams(params?.toString() ?? '')
-    next.set(pageKey, String(page))
-    // No scroll: the table's own `page` prop takes the reader back to the top of THAT list.
-    router.replace(`${pathname}?${next.toString()}`, { scroll: false })
-  }
+  const { writeParams } = useUrlParams()
+  // `writeParams` replaces with no scroll: the table's own `page` prop takes the reader back to the top of THAT list.
+  return (page: number) => writeParams(sp => sp.set(pageKey, String(page)))
 }
 
 /**
@@ -41,12 +36,23 @@ function usePager(pageKey: string) {
  */
 function ExportLink({ type, label }: { type: 'gained' | 'lost'; label: string }) {
   const params = useSearchParams()
-  const qs = new URLSearchParams(params?.toString() ?? '')
-  qs.set('type', type)
+  const { readParams } = useUrlParams()
+  const hrefFor = (current: string) => {
+    const qs = new URLSearchParams(current)
+    qs.set('type', type)
+    return `${EXPORT_BASE}?${qs.toString()}`
+  }
+
+  // The committed URL lags a just-picked filter, so the followed href is set at click time.
+  // Every click: React leaves an href alone while its prop is unchanged.
+  function followLatestFilters(e: React.MouseEvent<HTMLAnchorElement>) {
+    e.currentTarget.href = hrefFor(readParams().toString())
+  }
+
   return (
     <Button asChild variant="outline" className={TAP_LG}>
       {/* tap-ok: <Button asChild> merges TAP_LG onto this <a> via Radix Slot */}
-      <a href={`${EXPORT_BASE}?${qs.toString()}`} download><Download aria-hidden="true" />{label}</a>
+      <a href={hrefFor(params?.toString() ?? '')} onClick={followLatestFilters} download><Download aria-hidden="true" />{label}</a>
     </Button>
   )
 }
@@ -150,7 +156,23 @@ const lostColumns: RTColumn<LostRowWithReturn>[] = [
 ]
 
 /** One "<filter> only · clear" chip on the Lost table heading. */
-function FilterChip({ label, clearHref }: { label: string; clearHref: string }) {
+function FilterChip({ label, clearHref, param }: {
+  label: string
+  clearHref: string
+  param: 'reason' | 'subreason' | 'tenure' | 'returned'
+}) {
+  const { writeParams } = useUrlParams()
+  // `clearHref` is built from the params on screen, which lag a just-picked filter. A plain click clears from the
+  // latest ones instead; modifier clicks never reach `onNavigate`, so open-in-new-tab still follows the href.
+  function clearFromLatest(e: { preventDefault: () => void }) {
+    e.preventDefault()
+    writeParams(sp => {
+      sp.delete(param)
+      sp.delete('gained_page')
+      sp.delete('lost_page')
+    }, { push: true })
+  }
+
   return (
     <>
       {' '}
@@ -159,7 +181,7 @@ function FilterChip({ label, clearHref }: { label: string; clearHref: string }) 
       {/* Both chips can render at once, so a bare "clear" would give two links
           the same accessible name (WCAG 2.4.4) — the aria-label names which
           filter each one drops. */}
-      <Link href={clearHref} aria-label={`Clear ${label} filter`}
+      <Link href={clearHref} onNavigate={clearFromLatest} aria-label={`Clear ${label} filter`}
         className={cn('inline-flex items-center text-xs font-normal text-link hover:underline', TAP_LG)}>
         clear
       </Link>
@@ -212,10 +234,10 @@ export function ExperienceTables({
         className="min-w-0"
         title={<>
           Lost ({lost.length})
-          {lostReasonLabel && <FilterChip label={lostReasonLabel} clearHref={clearReasonHref} />}
-          {lostSubReasonLabel && <FilterChip label={lostSubReasonLabel} clearHref={clearSubReasonHref} />}
-          {lostTenureLabel && <FilterChip label={lostTenureLabel} clearHref={clearTenureHref} />}
-          {lostReturnedLabel && <FilterChip label={lostReturnedLabel} clearHref={clearReturnedHref} />}
+          {lostReasonLabel && <FilterChip label={lostReasonLabel} clearHref={clearReasonHref} param="reason" />}
+          {lostSubReasonLabel && <FilterChip label={lostSubReasonLabel} clearHref={clearSubReasonHref} param="subreason" />}
+          {lostTenureLabel && <FilterChip label={lostTenureLabel} clearHref={clearTenureHref} param="tenure" />}
+          {lostReturnedLabel && <FilterChip label={lostReturnedLabel} clearHref={clearReturnedHref} param="returned" />}
         </>}
         actions={<ExportLink type="lost" label="Export lost" />}
       >

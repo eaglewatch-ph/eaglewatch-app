@@ -15,57 +15,57 @@ const SELECT_CLASS = cn(TAP_SELECT_MD, 'rounded-md border border-input bg-backgr
 
 type Filters = { q: string; status: string; sort: string }
 
+function filtersIn(sp: Pick<URLSearchParams, 'get'>): Filters {
+  const status = sp.get('status')
+  return { q: sp.get('q') ?? '', status: status && isPermanentOutStatus(status) ? status : '', sort: sp.get('sort') === 'name' ? 'name' : '' }
+}
+const keyOf = (f: Filters) => JSON.stringify([f.q, f.status, f.sort])
+
 export default function PermanentOutFilterBar() {
   const sp = useSearchParams()
-  const { writeParams } = useUrlParams()
-  const urlQ = sp.get('q') ?? ''
-  const rawStatus = sp.get('status')
-  const urlStatus = rawStatus && isPermanentOutStatus(rawStatus) ? rawStatus : ''
-  const urlSort = sp.get('sort') === 'name' ? 'name' : ''
-  const [status, setStatus] = useState<string>(urlStatus)
-  const [sort, setSort] = useState(urlSort)
+  const { readParams, writeParams } = useUrlParams()
+  const urlFilters = filtersIn(sp)
+  const [status, setStatus] = useState<string>(urlFilters.status)
+  const [sort, setSort] = useState(urlFilters.sort)
   const url = sp.toString()
-  const filters = JSON.stringify([urlQ, urlStatus, urlSort])
-  const landed = useRef(filters) // the filters of the last URL that landed
-  const written = useRef<string[]>([]) // filters this bar wrote that have not landed yet, oldest first
+  const sent = useRef(keyOf(urlFilters)) // the filters this bar last wrote or took from the URL
 
   function push(next: Filters) {
     writeParams((params) => {
-      const before = params.toString()
       params.set('view', 'permanent_out')
       for (const [k, v] of Object.entries(next)) {
         if (v.trim()) params.set(k, v.trim()); else params.delete(k)
       }
       params.delete('page') // any filter change resets to page 1
-      const query = params.toString()
-      // Back on the displayed URL: nothing newer is left to land, and listed writes would never leave. An unchanged query
-      // never lands either. (`url` is current even from the debounce timer: the hook calls the latest render's push.)
-      if (query === url) written.current = []
-      else if (query !== before) written.current.push(JSON.stringify(Object.values(next).map((v) => v.trim())))
+      sent.current = keyOf(filtersIn(params))
     }, { push: true })
   }
 
-  const search = useUrlDraft(urlQ, (q) => push({ q, status, sort }), { debounceMs: 400 })
+  const search = useUrlDraft(urlFilters.q, (q) => push({ q, status, sort }), { debounceMs: 400 })
 
-  // Follow Back and the tab link: filters this bar did not write came from outside, so a search still waiting is stale.
-  // Its own write landing, also inside a page link's URL, changes nothing here (newer typing and picks stay), and drops
-  // it and every older one from the list.
+  // Puts the controls on `next` and drops a search still waiting.
+  function adopt(next: Filters) {
+    sent.current = keyOf(next)
+    search.markCommitted(next.q)
+    search.setDraft(next.q)
+    setStatus(next.status)
+    setSort(next.sort)
+  }
+
+  // Back / Forward drops a waiting search even when the filters stay the same; a link fires no popstate.
+  const adoptRef = useRef(adopt)
+  adoptRef.current = adopt
   useEffect(() => {
-    const unchanged = landed.current === filters
-    landed.current = filters
-    const own = written.current.lastIndexOf(filters) // the newest: none with these filters may stay listed
-    if (own >= 0) {
-      written.current.splice(0, own + 1)
-      return
-    }
-    // A page link leaves the filters and names a page; Back to page 1 names none. With a write still waiting,
-    // unchanged filters mean something else replaced it (Clear filters).
-    if (unchanged && !written.current.length && sp.has('page')) return
-    written.current = []
-    search.markCommitted(urlQ)
-    search.setDraft(urlQ)
-    setStatus(urlStatus)
-    setSort(urlSort)
+    const onPopState = () => adoptRef.current(filtersIn(new URLSearchParams(window.location.search)))
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  // Follow an outside change (the tab link, Clear filters). Where the URL is heading is this URL, or a newer write still
+  // loading: while it carries the filters this bar sent, its own write or a direction or page link landed, so newer
+  // typing and picks stay. Clear filters replaces that write, also when it lands on an older one.
+  useEffect(() => {
+    if (keyOf(filtersIn(readParams())) !== sent.current) adopt(filtersIn(sp))
   // eslint-disable-next-line react-hooks/exhaustive-deps -- URL changes only: a fresh pick must not be reverted before it lands
   }, [url])
 

@@ -10,17 +10,19 @@ import PromotionsTable from '../PromotionsTable'
 
 // Like the real writer: each write builds on the latest one still in flight, else on the URL.
 const nav = vi.hoisted(() => {
-  const state = { query: '', latest: '', writes: [] as string[], writeParams: vi.fn() }
+  const state = { query: '', latest: '', pushed: new Set<string>(), writes: [] as string[], writeParams: vi.fn(), readParams: () => new URLSearchParams() }
+  state.readParams = () => new URLSearchParams(state.latest)
   state.writeParams.mockImplementation((mutate: (sp: URLSearchParams) => void) => {
     const sp = new URLSearchParams(state.latest)
     mutate(sp)
     state.latest = sp.toString()
     state.writes.push(state.latest)
+    state.pushed.add(state.latest)
   })
   return state
 })
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(nav.query) }))
-vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: nav.writeParams }) }))
+vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: nav.writeParams, readParams: nav.readParams }) }))
 
 const [STATUS, OTHER] = EMPLOYEE_INACTIVE_STATUSES
 const BASE = 'view=permanent_out'
@@ -31,8 +33,20 @@ const wait = () => act(() => { vi.advanceTimersByTime(1000) })
 const written = (n: number) => new URLSearchParams(nav.writes[n])
 const mount = (query: string, Bar = PermanentOutFilterBar) => {
   nav.query = nav.latest = query
+  nav.pushed.clear()
   const view = render(<Bar />)
-  return (next: string) => { nav.query = nav.latest = next; view.rerender(<Bar />) }
+  return (next: string) => {
+    nav.query = next
+    // As the real hook: an older write landing leaves the newer ones pending; any other URL replaces them.
+    if (next === nav.latest || !nav.pushed.has(next)) { nav.latest = next; nav.pushed.clear() }
+    view.rerender(<Bar />)
+  }
+}
+// Back and Forward fire popstate, which a link does not.
+const back = (go: (next: string) => void, query: string) => {
+  window.history.replaceState(null, '', `?${query}`)
+  fireEvent.popState(window)
+  go(query)
 }
 
 beforeEach(() => { vi.useFakeTimers(); nav.writeParams.mockClear(); nav.writes.length = 0 })
@@ -98,7 +112,7 @@ describe('PermanentOutFilterBar and the URL', () => {
     const go = mount(`${BASE}&q=old`)
     go(`${BASE}&q=old&page=2`)
     type('typed')
-    go(`${BASE}&q=old`)
+    back(go, `${BASE}&q=old`)
     wait()
     expect(control('Search').value).toBe('old')
     expect(nav.writeParams).not.toHaveBeenCalled()
@@ -112,7 +126,7 @@ describe('PermanentOutFilterBar and the URL', () => {
     go(picked)
     go(`${picked}&page=2`)
     type('typed')
-    go(picked)
+    back(go, picked)
     wait()
     expect(control('Search').value).toBe('')
     expect(nav.writeParams).toHaveBeenCalledTimes(1)
@@ -142,7 +156,7 @@ describe('PermanentOutFilterBar and the URL', () => {
     pick(STATUS)
     pick('')
     type('typed')
-    go(filtered)
+    back(go, filtered)
     wait()
     expect(control('Status').value).toBe(STATUS)
     expect(control('Search').value).toBe('')
@@ -224,6 +238,25 @@ describe('PromotionsFilterBar and the URL', () => {
   })
 })
 
+describe('Back over a change the filters do not show', () => {
+  // Back that moves only the direction or the page: the waiting search was written over the restored view.
+  it.each([
+    { tab: 'Promotions', Bar: PromotionsFilterBar, from: 'view=promotions&dir=demote', to: 'view=promotions' },
+    { tab: 'Permanent Out', Bar: PermanentOutFilterBar, from: `${BASE}&page=3`, to: `${BASE}&page=2` },
+  ])('$tab: drops a waiting search, and a link afterwards keeps a new one', ({ Bar, from, to }) => {
+    const go = mount(from, Bar)
+    type('ana')
+    back(go, to)
+    wait()
+    expect(control('Search').value).toBe('')
+    expect(nav.writeParams).not.toHaveBeenCalled()
+
+    type('ben')
+    go(`${to}&page=4`)
+    expect(control('Search').value).toBe('ben')
+  })
+})
+
 describe('Clear filters on an empty result', () => {
   // A search still inside the debounce was written after the clear, or stayed in the box of a list that is no longer filtered.
   it.each([
@@ -237,5 +270,21 @@ describe('Clear filters on an empty result', () => {
     expect(nav.writes.at(-1)).toBe(view)
     go(view)
     expect(control('Search').value).toBe('')
+  })
+})
+
+describe('Clear filters with two writes waiting', () => {
+  // The cleared URL equals the bar's older write: taken for its echo, the box kept a value that was not applied.
+  it.each([
+    { tab: 'Promotions', view: 'view=promotions', filter: 'dir=demote&from=2026-01-05', label: 'From', next: '2026-01-09', Bar: PromotionsFilterBar, Table: PromotionsTable },
+    { tab: 'Permanent Out', view: BASE, filter: `status=${STATUS}`, label: 'Status', next: OTHER, Bar: PermanentOutFilterBar, Table: PermanentOutTable },
+  ])('$tab: empties the newer pick', ({ view, filter, label, next, Bar, Table }) => {
+    const go = mount(`${view}&${filter}`, () => <><Bar /><Table rows={[]} hasFilters page={1} /></>)
+    fireEvent.change(control(label), { target: { value: '' } })
+    fireEvent.change(control(label), { target: { value: next } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
+    expect(nav.writes.at(-1)).toBe(view)
+    go(view)
+    expect(control(label).value).toBe('')
   })
 })

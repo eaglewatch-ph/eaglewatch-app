@@ -8,13 +8,12 @@ import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { isDuplicateClientSubmission, isDuplicateVisit } from '@/lib/supabase/idempotency'
-import { requireSaOrAdmin, requireUser } from '@/lib/auth'
-import { requireSectionView } from '@/lib/admin-rbac/require'
+import { requireUser } from '@/lib/auth'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { gateInspectionFiling, gateInspectionEdit } from '@/lib/reports/filing-gates'
 import { recordFilingFromForm, inspectionRef } from '@/lib/ai-grammar/record-filing'
 import { INSPECTION_NARRATIVE_FIELDS } from '@/lib/ai-grammar/config'
-import { todayPHT, addDaysPHT } from '@/lib/datetime/pht'
+import { todayPHT } from '@/lib/datetime/pht'
 import { readVisitFields, checkNewVisit, checkDmcOpenDetailed, checkEditVisit, visitDbErrorMessage, MSG_PERIOD_CHECK_FAILED, MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, MSG_CLIENT_NOT_SET_UP, MSG_STORE_NOT_OURS_MCDO, spInspectionClient, storeClientDbErrorMessage, MSG_VISIT_ALREADY_FILED, MSG_VISIT_EDIT_COLLIDES } from '@/lib/sa-inspections/visit-fields'
 import { DMC_RETRY_AFTER_SECS } from '@/lib/sa-inspections/det-actions'
 import { INSPECTION_LIST_PATH } from '@/lib/soundoff/soundoff-inspection-routes'
@@ -388,115 +387,4 @@ export async function updateSAInspectionSP(
 
   revalidatePath(`/dashboard/reports/securityassistant/mcdonalds/inspection/${id}`)
   return { success: true }
-}
-
-// ─── Guard noncompliance helpers (consumed by the SP inspection form) ──────
-// These feed the "missed sound-offs" mini-table under the UIR Rating and the
-// "incorrect sound-offs" mini-table under the Attendance Rating.
-
-export interface GuardMissedSoundoffRow {
-  incident_date: string
-  incident_type: string
-}
-
-export interface GuardIncorrectSoundoffRow {
-  id: string
-  work_date: string
-  shift: string | null
-  status: string
-  edit_reason_detail: string | null
-  manually_edited_at: string | null
-}
-
-const MISSED_INCIDENT_TYPES = [
-  'missing_start',
-  'missing_end',
-  'missed_day_off_soundoff',
-  'sa_corrected_no_soundoff',
-] as const
-
-export async function getGuardSoundoffNoncompliance(
-  guardId: string,
-): Promise<{ ok?: true; data?: GuardMissedSoundoffRow[]; error?: string }> {
-  // SECURITY: this action takes a bare `guardId` from the client and used to
-  // check only `auth.getUser()` — proof of *a* session, not permission to see
-  // *this* guard's record. Any signed-in account, including a plain guard,
-  // could call it directly (a server action is its own POST endpoint) and
-  // pull 30 days of any other guard's missed-soundoff history org-wide,
-  // regardless of which SA/detachment they're actually assigned to. Gate to
-  // SA/admin the same way every other SA-portal reader does
-  // (requireSaOrAdmin, lib/auth.ts). It throws on denial — catch and fold
-  // into this function's existing `{ error }` shape rather than letting an
-  // uncaught throw surface as an opaque 500 (mirrors
-  // app/dashboard/supervisors-portal/roster/actions.ts:requireGuardInScope).
-  try {
-    await requireSaOrAdmin()
-    const view = await requireSectionView('reports-sa')
-    if (!view.ok) return { error: view.error }
-  } catch (e: any) {
-    // requireSaOrAdmin() denies in TWO ways: it THROWS for a wrong role, but it
-    // REDIRECTS to /login when there is no session at all — and redirect() signals
-    // by throwing a NEXT_REDIRECT digest. A bare catch swallows that, so an
-    // unauthenticated caller would get this error string instead of the login
-    // page. Re-throw it (CLAUDE.md invariant #7).
-    if (e?.digest?.startsWith('NEXT_REDIRECT')) throw e
-    return { error: 'SA or admin access is required.' }
-  }
-
-  const supabase = await createClient()
-
-  // Last 30 days (PHT — the view stores incident_date as a date so a plain ISO date works)
-  const thirtyDaysAgo = addDaysPHT(todayPHT(), -30)
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
-    .from('v_dtr_noncompliance_incidents')
-    .select('incident_date, incident_type')
-    .eq('guard_id', guardId)
-    .in('incident_type', MISSED_INCIDENT_TYPES)
-    .gte('incident_date', thirtyDaysAgo)
-    .order('incident_date', { ascending: false })
-
-  if (error) return { error: error.message }
-  return { ok: true, data: (data ?? []) as GuardMissedSoundoffRow[] }
-}
-
-export async function getGuardIncorrectSoundoffs(
-  guardId: string,
-): Promise<{ ok?: true; data?: GuardIncorrectSoundoffRow[]; error?: string }> {
-  // SECURITY: same hole as getGuardSoundoffNoncompliance above — a bare
-  // guardId + only `auth.getUser()` meant any signed-in account, including a
-  // plain guard, could pull 30 days of ANY guard's manually-edited-DTR
-  // history (edit reasons + who touched the record) org-wide by calling this
-  // action directly. Gate to SA/admin; see the comment above for why the
-  // catch/return (not a bare throw) matches this function's return shape.
-  try {
-    await requireSaOrAdmin()
-    const view = await requireSectionView('reports-sa')
-    if (!view.ok) return { error: view.error }
-  } catch (e: any) {
-    // requireSaOrAdmin() denies in TWO ways: it THROWS for a wrong role, but it
-    // REDIRECTS to /login when there is no session at all — and redirect() signals
-    // by throwing a NEXT_REDIRECT digest. A bare catch swallows that, so an
-    // unauthenticated caller would get this error string instead of the login
-    // page. Re-throw it (CLAUDE.md invariant #7).
-    if (e?.digest?.startsWith('NEXT_REDIRECT')) throw e
-    return { error: 'SA or admin access is required.' }
-  }
-
-  const supabase = await createClient()
-
-  const thirtyDaysAgo = addDaysPHT(todayPHT(), -30)
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
-    .from('dtr_entries')
-    .select('id, work_date, shift, status, edit_reason_detail, manually_edited_at')
-    .eq('guard_id', guardId)
-    .eq('edit_reason_code', 'incorrect_soundoff_data')
-    .gte('work_date', thirtyDaysAgo)
-    .order('work_date', { ascending: false })
-
-  if (error) return { error: error.message }
-  return { ok: true, data: (data ?? []) as GuardIncorrectSoundoffRow[] }
 }

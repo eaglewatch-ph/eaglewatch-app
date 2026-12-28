@@ -11,7 +11,7 @@ const push = vi.hoisted(() => vi.fn())
 const review = vi.hoisted(() => ({ fn: null as null | FileWithReview }))   // a test that sets fn replaces the AI wording review: it writes into the same fd the action receives
 const offline = vi.hoisted(() => ({ queue: false, item: null as null | { payload: Array<[string, string]> } }))   // queue ⇒ the wrapper takes the offline branch and keeps the built queue item
 const draft = vi.hoisted(() => ({ restoredAt: null as number | null, clear: vi.fn(), snapshot: null as Record<string, unknown> | null }))   // restoredAt set ⇒ the wizard shows the restored-draft banner
-vi.mock('../../actions', () => ({ submitSAInspectionSP, getGuardSoundoffNoncompliance: vi.fn(async () => ({ ok: true, data: [] })), getGuardIncorrectSoundoffs: vi.fn(async () => ({ ok: true, data: [] })) }))
+vi.mock('../../actions', () => ({ submitSAInspectionSP }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
 vi.mock('@/components/reports/ai-grammar/useFilingReview', async (orig) => {
   const actual = await orig<typeof import('@/components/reports/ai-grammar/useFilingReview')>()

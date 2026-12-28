@@ -7,7 +7,7 @@ import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 const submitSAInspectionSP = vi.hoisted(() => vi.fn())
 const isOnline = vi.hoisted(() => vi.fn(() => true))
 const enqueue = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('../../actions', () => ({ submitSAInspectionSP, getGuardSoundoffNoncompliance: vi.fn(async () => ({ ok: true, data: [] })), getGuardIncorrectSoundoffs: vi.fn(async () => ({ ok: true, data: [] })) }))
+vi.mock('../../actions', () => ({ submitSAInspectionSP }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/components/reports/ai-grammar/filing-fetch', () => ({
   fetchFilingCheck: vi.fn(), fetchFilingKinds: vi.fn(async () => new Set()), cachedFilingKindOff: () => false,

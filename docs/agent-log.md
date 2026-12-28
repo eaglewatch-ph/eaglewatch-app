@@ -241,3 +241,4 @@ full record.
 - 2026-12-28 · #445 · 201 Files: a licence date mismatch shows on the checklist row (#425) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 264 runs (99 high)
 - 2026-12-28 · #447 · Exam result: Try again no longer says Starting before anyone taps it (#444) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 265 runs (101 high)
 - 2026-12-28 · #441 · Security Assistants roster: every column, phone cards, and a clear message when it can't load (EWDS H9) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 257 runs (97 high)
+- 2026-12-28 · #448 · Inspection forms: a stuck history lookup no longer holds up the other table or Submit (#431) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 269 runs (102 high)

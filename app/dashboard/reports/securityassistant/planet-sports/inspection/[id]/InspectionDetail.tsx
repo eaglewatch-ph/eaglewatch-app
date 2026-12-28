@@ -9,7 +9,7 @@ import PhotoLightbox from '@/components/PhotoLightbox'
 import { scoreBand } from '@/lib/soundoff/inspection-links'
 import RatingInput from '@/components/reports/RatingInput'
 import DetachmentPicker from '@/components/reports/DetachmentPicker'
-import GuardPicker, { type GuardOption } from '@/components/reports/GuardPicker'
+import GuardPicker from '@/components/reports/GuardPicker'
 import DeviationPicker from '@/components/reports/DeviationPicker'
 import PhotoInput from '@/components/reports/PhotoInput'
 import { createClient as createBrowserClient } from '@/lib/supabase/client'
@@ -42,7 +42,6 @@ interface Props {
   canDelete?: boolean
   inspectionRef?: string
   detachments: { id: string; name: string; area: string | null }[]
-  initialGuards: GuardOption[]
   kind: InspectionKind
   shareLinkLive?: boolean
   /** Admin-tier viewer (isAdminRole, computed on the server): may change a dated visit's span or add dates to a legacy row. */
@@ -237,7 +236,7 @@ function DeviationsView({ deviations }: { deviations: UniformHygieneDeviation[] 
   )
 }
 
-export default function InspectionDetail({ record: r, photoUrl, canEdit, canDelete, inspectionRef, detachments, initialGuards, kind, shareLinkLive = false, isAdmin = false, todayPht }: Props) {
+export default function InspectionDetail({ record: r, photoUrl, canEdit, canDelete, inspectionRef, detachments, kind, shareLinkLive = false, isAdmin = false, todayPht }: Props) {
   const [isEditing, setIsEditing] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [timeSpent, setTimeSpent] = useState(String(r.time_spent_mins ?? ''))   // controlled so the visit span can cross-check it
@@ -247,7 +246,7 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
   // included — is built from the form synchronously, so the photo reaches updateSAInspectionSP exactly as before.
   const filing = useFilingReview({ kind: 'inspection', surface: 'inspection-ps-edit', enabled: isEditing })
   const { reset: resetFiling } = filing           // a bare method reference: the effect below must not depend on the whole hook object
-  const { onSubmit, busy } = useFilingFormAction({
+  const { onSubmit: fileEdit, busy } = useFilingFormAction({
     filing, formAction, pending: isPending,
     buildInput: (fd) => ({
       context: { inspectionId: r.id },
@@ -256,8 +255,21 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
     }),
   })
 
-  // Edit-mode state — gates and dynamic guard pool.
-  const [guards] = useState<GuardOption[]>(initialGuards)
+  // The guard picker submits hidden inputs, which the browser never checks. Id OR name: a linked record with no saved name still saves.
+  const [guardError, setGuardError] = useState<string | null>(null)
+  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    const els = e.currentTarget.elements
+    const value = (name: string) => (els.namedItem(name) as HTMLInputElement | null)?.value
+    if (!value('guard_id') && !value('guard_name')) {
+      e.preventDefault()
+      setGuardError('Pick the guard on duty, or type the name.')
+      return
+    }
+    setGuardError(null)
+    void fileEdit(e)
+  }
+
+  // Edit-mode state — gates.
   const [travelPathSigned, setTravelPathSigned] = useState(r.travel_path_signed)
   const [healthDeclarationRequired, setHealthDeclarationRequired] = useState(r.health_declaration_required)
   const [healthDeclarationDone, setHealthDeclarationDone] = useState(r.health_declaration_done)
@@ -294,9 +306,7 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
   const hasLocation = r.latitude != null && r.longitude != null
   const deviations = (r.uniform_hygiene_deviations ?? []) as UniformHygieneDeviation[]
 
-  // Guard pool is global (all McDo guards, set from initialGuards). Detachment
-  // changes don't refilter the pool — keeping handleDetachmentChange as a noop
-  // hook for parity with the new form's signature.
+  // Nothing on the edit form depends on the picked store; a noop hook for parity with the new form's signature.
   const handleDetachmentChange = useCallback((_id: string) => {
     void _id
   }, [])
@@ -620,7 +630,6 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
           <GuardPicker
             guardIdName="guard_id"
             guardNameName="guard_name"
-            guards={guards}
             defaultGuardId={r.guard_id}
             defaultGuardName={r.guard_name}
             required
@@ -765,14 +774,14 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
 
         </fieldset>
 
-        {state?.error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-2">{state.error}</p>}
+        {(guardError ?? state?.error) && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-2">{guardError ?? state.error}</p>}
 
         <div className="flex gap-3 pt-2 border-t border-gray-100">
           <button type="submit" disabled={busy}
             className={`inline-flex items-center px-5 py-2.5 bg-blue-600 text-white text-sm font-medium rounded-xl hover:bg-blue-700 disabled:opacity-50 transition-colors ${TAP_ALWAYS}`}>
             {busy ? 'Saving…' : 'Save Changes'}
           </button>
-          <button type="button" onClick={() => { filing.cancel(); setIsEditing(false) }}
+          <button type="button" onClick={() => { setGuardError(null); filing.cancel(); setIsEditing(false) }}
             className={`inline-flex items-center px-5 py-2.5 text-sm text-gray-600 hover:text-gray-900 rounded-xl hover:bg-gray-100 transition-colors ${TAP_ALWAYS}`}>
             Cancel
           </button>

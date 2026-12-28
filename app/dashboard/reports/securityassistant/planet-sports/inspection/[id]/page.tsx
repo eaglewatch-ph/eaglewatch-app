@@ -102,22 +102,6 @@ export default async function SAInspectionSPDetailPage({
     }
   }
 
-  // Active guards across all clients (form is multi-client today). Same status
-  // exclusion list as the new-form page.
-  const EXCLUDED_GUARD_STATUSES = ['dismissed', 'resigned', 'backout']
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: guardsData } = await (supabase as any)
-    .from('employees')
-    .select('id, full_name, guard_code, status')
-    .eq('employee_type', 'guard')
-    .eq('is_placeholder', false)
-    .not('status', 'in', `(${EXCLUDED_GUARD_STATUSES.join(',')})`)
-    .order('full_name')
-  type GuardRow = { id: string; full_name: string; guard_code: string | null }
-  const initialGuards: GuardRow[] = ((guardsData ?? []) as GuardRow[]).map((g) => ({
-    id: g.id, full_name: g.full_name, guard_code: g.guard_code,
-  }))
-
   const breadcrumbLabel = r.detachments?.name
     ? `${r.detachments.name} · ${new Date(r.submitted_at).toLocaleDateString('en-PH', { dateStyle: 'medium', timeZone: 'Asia/Manila' })}`
     : null
@@ -132,7 +116,6 @@ export default async function SAInspectionSPDetailPage({
         canDelete={canEdit}
         inspectionRef={r.inspection_ref ?? undefined}
         detachments={(detachmentsData ?? []) as { id: string; name: string; area: string | null }[]}
-        initialGuards={initialGuards}
         kind="ps_sp"
         shareLinkLive={shareLinkLive}
         isAdmin={isAdmin}

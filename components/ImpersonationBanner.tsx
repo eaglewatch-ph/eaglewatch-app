@@ -1,7 +1,8 @@
-// Sticky yellow strip that appears on every dashboard page when the current
-// session is the result of a Super Admin "view as user" swap. The Stop
-// button submits to the stopImpersonation server action — that restores the
-// super admin's original session and redirects back to App Settings.
+// Sticky yellow strip that appears on every dashboard and sign-in-group page
+// (app/dashboard/layout.tsx, app/(auth)/layout.tsx) when the current session
+// is the result of a Super Admin "view as user" swap. The Stop button submits
+// to the stopImpersonation server action — that restores the super admin's
+// original session and redirects back to App Settings.
 import { stopImpersonation } from '@/app/dashboard/admin/settings/impersonation-actions'
 import { getActiveImpersonationCached } from '@/lib/impersonation/active'
 

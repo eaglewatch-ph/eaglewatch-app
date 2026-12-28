@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => {
   const jar = new Map<string, string>()
   const sets: { name: string; value: string; opts?: { httpOnly?: boolean } }[] = []
-  return { filterCalls: [] as unknown[][], profileFilters: [] as unknown[][], profileSelects: [] as unknown[][], profileRows: [] as Array<Record<string, unknown>>, empRows: [] as Array<Record<string, unknown>>, tables: [] as string[], empFilters: [] as unknown[][], lastTable: '', chunkedReads: 0, jar, sets, callerId: 'admin-1', callerStatus: 'active', adminTouched: 0, claims: { sub: 'admin-1', session_id: 'sess-1' } as Record<string, unknown> | null }
+  return { filterCalls: [] as unknown[][], profileFilters: [] as unknown[][], profileSelects: [] as unknown[][], profileRows: [] as Array<Record<string, unknown>>, empRows: [] as Array<Record<string, unknown>>, tables: [] as string[], empFilters: [] as unknown[][], lastTable: '', chunkedReads: 0, openRow: null as Record<string, unknown> | null, empRow: null as Record<string, unknown> | null, jar, sets, callerId: 'admin-1' as string | null, callerStatus: 'active', adminTouched: 0, claims: { sub: 'admin-1', session_id: 'sess-1' } as Record<string, unknown> | null }
 })
 
 vi.mock('server-only', () => ({}))
@@ -22,7 +22,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: {
-      getUser: async () => ({ data: { user: { id: h.callerId, email: 'a@x.ph' } } }),
+      getUser: async () => ({ data: { user: h.callerId ? { id: h.callerId, email: 'a@x.ph' } : null } }),
       getClaims: async () => ({ data: h.claims ? { claims: h.claims } : null, error: null }),
       // Stand-in for @supabase/ssr rewriting the session cookie.
       setSession: async () => { h.jar.set('sb-abcdefghij-auth-token', 'forged'); return { error: null } },
@@ -36,7 +36,7 @@ vi.mock('@/lib/supabase/admin', () => {
   // Filters are recorded so a test can see which ones the candidate query applied.
   for (const k of ['eq', 'neq', 'is', 'in', 'not', 'or', 'filter', 'match', 'contains']) chain[k] = (...a: unknown[]) => { h.filterCalls.push([k, ...a]); return chain }
   chain.select = (...a: unknown[]) => { h.profileSelects.push(a); return chain }
-  chain.maybeSingle = async () => ({ data: null })
+  chain.maybeSingle = async () => ({ data: h.lastTable === 'admin_impersonations' ? h.openRow : h.lastTable === 'employees' ? h.empRow : null })
   chain.insert = async () => ({})
   return {
     hasAdminClient: () => true,
@@ -61,14 +61,14 @@ vi.mock('@/lib/audit-log', async (orig) => ({ ...(await orig<object>()), logAudi
 
 import { createChunks } from '@supabase/ssr'
 import { authStorageKey, decodeSessionUser } from '@/lib/offline/session-cookie'
-import { startImpersonation, stopImpersonation, loadImpersonatableUsers } from '../impersonation-actions'
+import { startImpersonation, stopImpersonation, loadImpersonatableUsers, getActiveImpersonation } from '../impersonation-actions'
 
 const b64 = (n: number) => 'eyJhbGciOiJIUzI1NiJ9'.repeat(Math.ceil(n / 20)).slice(0, n)
 
 beforeEach(() => {
   process.env.SUPABASE_JWT_SECRET = 's'
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://abcdefghij.supabase.co'
-  h.jar.clear(); h.sets.length = 0; h.profileSelects.length = 0; h.filterCalls.length = 0; h.profileFilters = []; h.profileRows = []; h.empRows = []; h.tables = []; h.empFilters = []; h.chunkedReads = 0; h.callerId = 'admin-1'; h.callerStatus = 'active'; h.adminTouched = 0; h.claims = { sub: 'admin-1', session_id: 'sess-1' }
+  h.jar.clear(); h.sets.length = 0; h.profileSelects.length = 0; h.filterCalls.length = 0; h.profileFilters = []; h.profileRows = []; h.empRows = []; h.tables = []; h.empFilters = []; h.chunkedReads = 0; h.callerId = 'admin-1'; h.callerStatus = 'active'; h.adminTouched = 0; h.openRow = null; h.empRow = null; h.claims = { sub: 'admin-1', session_id: 'sess-1' }
   h.jar.set('sb-abcdefghij-auth-token.0', b64(3180))
   h.jar.set('sb-abcdefghij-auth-token.1', b64(1185))
 })
@@ -85,6 +85,51 @@ describe('impersonation on staging', () => {
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+})
+
+describe('the view-as bar lookup on pages anyone can open', () => {
+  // The bar renders on /login and /staging-denied, and the backup cookie is unsigned: anyone can send one.
+  const madeUp = () => h.jar.set('eaglewatch_imp_backup', JSON.stringify({ impersonatorId: 'admin-1' }))
+  beforeEach(() => {
+    h.openRow = { target_user_id: 'target-1', started_at: '2026-01-05T00:00:00Z' }
+    h.empRow = { full_name: 'Test Guard One' }
+  })
+
+  it('a signed-out visitor with a made-up backup cookie gets null and no service-role read', async () => {
+    madeUp()
+    h.callerId = null
+    expect(await getActiveImpersonation()).toBeNull()
+    expect(h.adminTouched).toBe(0)
+  })
+
+  it('on staging a backup cookie gets null and no service-role read', async () => {
+    // Catches: the staging notice page querying a database that is being restored.
+    vi.stubEnv('APP_ENV', 'staging')
+    vi.stubEnv('VERCEL_TARGET_ENV', 'staging')
+    try {
+      madeUp()
+      h.callerId = 'target-1'
+      expect(await getActiveImpersonation()).toBeNull()
+      expect(h.adminTouched).toBe(0)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('a signed-in caller who is not the target gets null and no employee read', async () => {
+    // Catches: any signed-in account with a made-up backup cookie reading who is being viewed, and since when.
+    madeUp()
+    h.callerId = 'someone-else'
+    expect(await getActiveImpersonation()).toBeNull()
+    // The open row was looked up and nothing after it, so no `employees` read.
+    expect(h.lastTable).toBe('admin_impersonations')
+  })
+
+  it('the viewed session itself still gets the name', async () => {
+    madeUp()
+    h.callerId = 'target-1'
+    expect(await getActiveImpersonation()).toEqual({ targetUserId: 'target-1', targetName: 'Test Guard One', startedAt: '2026-01-05T00:00:00Z' })
   })
 })
 

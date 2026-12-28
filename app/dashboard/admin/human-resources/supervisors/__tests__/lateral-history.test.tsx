@@ -13,6 +13,12 @@ const m = vi.hoisted(() => ({
 }))
 
 vi.mock('server-only', () => ({}))
+// The direction links read the URL, which needs an app router.
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: () => {}, replace: () => {} }),
+  usePathname: () => '/dashboard/admin/human-resources/supervisors',
+  useSearchParams: () => new URLSearchParams('view=promotions'),
+}))
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => undefined }))
 vi.mock('@/lib/export-auth', () => ({ requireAdminExportAccess: m.gate }))
 vi.mock('@/lib/supabase/server', () => ({

@@ -200,7 +200,7 @@ export function AwardsWorklistClient({
   const [search, setSearch] = useState('')
   const [overdueOnly, setOverdueOnly] = useState(false)
   const [roster, setRoster] = useState<RosterFilter>('all')
-  const [page, setPage] = useState(1)
+  const [rawPage, setPage] = useState(1)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   // Rows whose transition committed in a chunk before a signed-out rejection. That path skips the re-read, so they still show their old
   // status here; they stay locked (no selection, no row actions) until the server sends fresh rows.
@@ -312,6 +312,8 @@ export function AwardsWorklistClient({
   }, [selectableRows])
 
   const totalPages = Math.max(1, Math.ceil(sortedRows.length / PER_PAGE))
+  // A re-read can shorten the list under the current page: show the last page there is.
+  const page = Math.min(Math.max(1, rawPage), totalPages)
   const pageRows = sortedRows.slice((page - 1) * PER_PAGE, page * PER_PAGE)
 
   const selectedRows = useMemo(() => selectableRows.filter(r => selected.has(rowKey(r))), [selectableRows, selected])
@@ -830,9 +832,9 @@ export function AwardsWorklistClient({
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm text-muted-foreground">
           <span>{sortedRows.length} total</span>
           <span className="flex items-center gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(p => p - 1)} className={TAP_MD}>Prev</Button>
+            <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)} className={TAP_MD}>Prev</Button>
             <span>Page {page} / {totalPages}</span>
-            <Button type="button" size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)} className={TAP_MD}>Next</Button>
+            <Button type="button" size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage(page + 1)} className={TAP_MD}>Next</Button>
           </span>
         </div>
       </div>

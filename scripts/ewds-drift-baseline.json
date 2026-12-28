@@ -313,7 +313,7 @@
   "app/dashboard/admin/human-resources/placement-finder/SiteCard.tsx": 3,
   "app/dashboard/admin/human-resources/placement-finder/page.tsx": 1,
   "app/dashboard/admin/human-resources/supervisors/PromotionsFilterBar.tsx": 6,
-  "app/dashboard/admin/human-resources/supervisors/PromotionsTab.tsx": 13,
+  "app/dashboard/admin/human-resources/supervisors/PromotionsTab.tsx": 8,
   "app/dashboard/admin/human-resources/supervisors/allowance/AllowanceTab.tsx": 5,
   "app/dashboard/admin/human-resources/supervisors/allowance/ByClientTab.tsx": 19,
   "app/dashboard/admin/human-resources/supervisors/allowance/BySupervisorTab.tsx": 2,

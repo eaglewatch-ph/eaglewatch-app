@@ -547,6 +547,19 @@ describe('AwardsWorklistClient revert confirm — rows that change while it is o
   })
 })
 
+describe('AwardsWorklistClient paging', () => {
+  // Catches: the last page looking empty ("Page 2 / 1", no rows) after a re-read returns a list too short to have that page.
+  it('a list that gets shorter under the last page shows the new last page', async () => {
+    const view = renderClient('pending', 30)
+    await openTab('pending', 30)
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('Page 2 / 2')
+    view.rerender(<RefreshGate><AwardsWorklistClient today={TODAY} months={MONTHS} rows={makeRows(20, 'pending')} /></RefreshGate>)
+    expect(screen.getByText('Page 1 / 1')).toBeTruthy()
+    expect(screen.getByText('Guard 0000')).toBeTruthy()
+  })
+})
+
 describe('AwardsWorklistClient phone cards', () => {
   // Catches: the phone card losing its tick, its labelled select-all, or its Revert menu (each is wired separately from the table's, so the
   // table-pinned tests above stay green while a phone user can no longer select or revert).

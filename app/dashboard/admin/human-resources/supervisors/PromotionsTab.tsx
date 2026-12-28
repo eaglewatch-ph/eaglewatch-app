@@ -1,22 +1,14 @@
 import Link from 'next/link'
+import { unstable_rethrow } from 'next/navigation'
 import { loadReclassificationHistory } from '@/lib/employees/reclassification-history'
 import { reclassifyDirectionShortLabel, type ReclassifyDirectionFilter } from '@/lib/employees/reclassify-pure'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import ExportCsvButton from '@/components/admin/queue-page/ExportCsvButton'
 import PromotionsFilterBar from './PromotionsFilterBar'
+import { PromotionsDirectionLinks, PromotionsPager } from './PromotionsLinks'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
-
-/** Build a query string that preserves from/to/q while varying the dir param. */
-function dirHref(direction: string | undefined, from: string | undefined, to: string | undefined, q: string | undefined): string {
-  const p = new URLSearchParams()
-  p.set('view', 'promotions')
-  if (direction) p.set('dir', direction)
-  if (from) p.set('from', from)
-  if (to) p.set('to', to)
-  if (q) p.set('q', q)
-  return `?${p.toString()}`
-}
 
 export default async function PromotionsTab({
   page,
@@ -31,19 +23,27 @@ export default async function PromotionsTab({
   to?: string
   q?: string
 }) {
-  const { rows, total, pageSize } = await loadReclassificationHistory({ page, direction, from, to, q })
+  const history = await loadReclassificationHistory({ page, direction, from, to, q }).catch((e: unknown) => {
+    unstable_rethrow(e)
+    console.error('[supervisors] could not read the promotions history', { error: e })
+    return null
+  })
+  if (!history) {
+    return (
+      <div className="space-y-3">
+        <PromotionsFilterBar />
+        <LoadFailedAlert what="the promotions history" />
+      </div>
+    )
+  }
+  const { rows, total, pageSize, page: shownPage } = history
   const pages = Math.max(1, Math.ceil(total / pageSize))
 
   return (
     <div className="space-y-3">
       <PromotionsFilterBar />
       <div className="flex items-center justify-between gap-2">
-        <div className="flex gap-2 text-sm">
-          <Link href={dirHref(undefined, from, to, q)} className={cn(TAP_MD, 'inline-flex items-center', !direction ? 'font-semibold text-blue-700' : 'text-gray-500')}>All</Link>
-          <Link href={dirHref('promote', from, to, q)} className={cn(TAP_MD, 'inline-flex items-center', direction === 'promote' ? 'font-semibold text-blue-700' : 'text-gray-500')}>Promotions</Link>
-          <Link href={dirHref('demote', from, to, q)} className={cn(TAP_MD, 'inline-flex items-center', direction === 'demote' ? 'font-semibold text-blue-700' : 'text-gray-500')}>Demotions</Link>
-          <Link href={dirHref('lateral', from, to, q)} className={cn(TAP_MD, 'inline-flex items-center', direction === 'lateral' ? 'font-semibold text-blue-700' : 'text-gray-500')}>Role changes</Link>
-        </div>
+        <PromotionsDirectionLinks direction={direction} />
         <ExportCsvButton
           exportPath="/dashboard/admin/human-resources/supervisors/export-promotions"
           label="Export CSV"
@@ -87,23 +87,7 @@ export default async function PromotionsTab({
           </tbody>
         </table>
       </div>
-      {pages > 1 && (
-        <div className="flex justify-center gap-2 text-sm">
-          {Array.from({ length: pages }, (_, i) => i + 1).map((p) => {
-            const pp = new URLSearchParams()
-            pp.set('view', 'promotions')
-            if (direction) pp.set('dir', direction)
-            if (from) pp.set('from', from)
-            if (to) pp.set('to', to)
-            if (q) pp.set('q', q)
-            pp.set('page', String(p))
-            return (
-              <Link key={p} href={`?${pp.toString()}`}
-                className={cn(TAP_MD, 'inline-flex items-center', p === page ? 'font-semibold text-blue-700' : 'text-gray-500')}>{p}</Link>
-            )
-          })}
-        </div>
-      )}
+      {pages > 1 && <PromotionsPager page={shownPage} pages={pages} />}
     </div>
   )
 }

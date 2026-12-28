@@ -260,7 +260,8 @@ export async function getActiveImpersonation(): Promise<{
   targetName: string
   startedAt: string
 } | null> {
-  if (!hasAdminClient()) return null
+  // View-as cannot start on staging, and /staging-denied must not touch a database that is being restored.
+  if (isStaging() || !hasAdminClient()) return null
   const cookieStore = await cookies()
   const backupRaw = readBackupCookie(cookieStore.getAll())
   if (!backupRaw) return null
@@ -271,6 +272,10 @@ export async function getActiveImpersonation(): Promise<{
   } catch {
     return null
   }
+
+  // The bar also renders on public pages and the cookie is unsigned: no session, no service-role read.
+  const callerId = await currentUserId()
+  if (!callerId) return null
 
   const admin = createAdminClient()
   const { data: row } = await admin
@@ -289,7 +294,7 @@ export async function getActiveImpersonation(): Promise<{
   // email and start time — to any signed-in account. The banner this feeds is
   // only ever rendered inside the impersonated session, so requiring the caller
   // to BE the target costs nothing legitimate.
-  if ((await currentUserId()) !== row.target_user_id) return null
+  if (callerId !== row.target_user_id) return null
 
   // Resolve the target's display name. Prefer the linked employee, fall back
   // to the email on file if no employee record exists.

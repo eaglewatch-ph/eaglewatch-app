@@ -361,6 +361,7 @@ describe('before a retry the runner lists the guards whose confirmed phone / civ
       person('10003', '09000000003'), person('10004', '0900-000-0004'), person('10005', '09000000005'),
       person('10006', '09000000006, 09000000066'), person('10007', '09000000007'), person('10008', null, 'married'),
       person('10009', '09000000009', 'Widowed'), { ...person('NoCode', '09000000010'), guard_code: null },
+      { ...person('10011', '09000000011'), user_id: null },
     ]
     const rows = [
       sheetRow('10003', 3, { contact_number: '09000000093' }),
@@ -371,6 +372,8 @@ describe('before a retry the runner lists the guards whose confirmed phone / civ
       sheetRow('10008', 8, { civil_status: 'single' }),
       sheetRow('10009', 9, { contact_number: '09000000099', civil_status: 'single' }),
       { ...row('', nameOf('NoCode'), [], 10), contact_number: '09000000090' },
+      // no account, and a report whose submitter account was deleted: not the guard's own confirmation
+      sheetRow('10011', 11, { contact_number: '09000000091' }),
     ]
     const reports = [
       report(1, '10003', '09000000003', null, { submitted_at: '2026-10-01T08:00:00+00:00' }),
@@ -382,9 +385,10 @@ describe('before a retry the runner lists the guards whose confirmed phone / civ
       report(7, '10008', null, 'single', { submitted_at: '2999-01-01T00:00:00+00:00' }),
       report(8, '10009', '09000000009', 'widowed'),
       { ...report(9, 'NoCode', '09000000010') },
+      { ...report(10, '10011', '09000000011'), submitted_by: null },
     ]
     const confirmations = [{ id: 1, employee_id: 'emp-10007', contact_number: '09000000007', confirmed_at: '2026-11-02T08:00:00.12+08:00' }]
-    const answers = Object.fromEntries(['10003', '10004', '10005', '10006', '10007', '10008', '10009', ''].map((c) => [c, { contact_number: 1, civil_status: 1 }]))
+    const answers = Object.fromEntries(['10003', '10004', '10005', '10006', '10007', '10008', '10009', '10011', ''].map((c) => [c, { contact_number: 1, civil_status: 1 }]))
     const r = retry(rows, { index: indexOf(people), details: { employees: people, reports, confirmations }, answers }, true, 0, [{ full_name: nameOf('NoCode') }])
     expect(listed(r.out)).toEqual([
       '  code 10006 (sheet row 6): phone',

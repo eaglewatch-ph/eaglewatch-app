@@ -332,7 +332,8 @@ def confirmed_candidates(rows: list[dict], payload: list[dict], url: str, key: s
 
     def by_own_account(x: dict) -> bool:
         e = people.get(x["employee_id"])
-        return bool(e) and x["submitted_by"] in [e.get("user_id"), *(e.get("linked_user_ids") or [])]
+        # a deleted account leaves submitted_by empty, which must not equal the empty user_id of a guard with no account (as in the import's SQL)
+        return bool(e) and x["submitted_by"] is not None and x["submitted_by"] in [e.get("user_id"), *(e.get("linked_user_ids") or [])]
 
     reports = _newest(r.http_get_all(url, key, "accessibility_reports?select=id,employee_id,submitted_by,submitted_at,contact_number,civil_status"
                                      "&submitted_at_repaired=is.false&order=id"), "submitted_at", by_own_account)

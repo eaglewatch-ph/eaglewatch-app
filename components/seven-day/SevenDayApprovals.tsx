@@ -92,7 +92,7 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
         {filtered && <Button type="button" variant="ghost" className={`${TAP_MD} justify-self-start`} onClick={clearFilters}>Clear filters</Button>}
       </div>
 
-      {list.truncated && <p role="status" className="text-sm text-muted-foreground">Showing {list.rows.length} of {list.totalGroups} duty cases, so the oldest may be missing. Decide some, then reload to see the rest.</p>}
+      {list.truncated && <p role="status" className="text-sm text-muted-foreground">Showing {list.rows.length} of {list.totalGroups} duty cases, so some may be missing. Reload the page, or decide some first, to see the rest.</p>}
       {hiddenAdvance && <p role="status" className="text-sm text-muted-foreground">Showing {list.advance.length} of {list.advanceForApproval} advance requests for approval. Open a client&apos;s 7th-Day Duty tab and use its filters to reach the rest.</p>}
 
       {nothingWaiting ? <EmptyState kind="nothing-yet" message="Nothing is waiting for a decision." />

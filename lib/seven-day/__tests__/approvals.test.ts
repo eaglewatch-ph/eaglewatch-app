@@ -84,6 +84,28 @@ describe('loadSevenDayApprovals', () => {
     expect('ok' in r && r.data.truncated).toBe(false)
   })
 
+  // Another approver decides a case between two page reads: every later case moves up one place, and the one that crossed the page edge is in neither page.
+  it('reads a client again when its total changed between pages, so no waiting case is skipped', async () => {
+    const waiting = Array.from({ length: 101 }, (_, i) => group(`g-${i}`, 'mcdonalds', [{ date: '2026-10-07' }]))
+    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string; p_offset: number }) => {
+      if (args.p_client_kind !== 'mcdonalds') return page([], 0)
+      const answer = page(waiting.slice(args.p_offset, args.p_offset + 100), waiting.length)
+      if (waiting.length === 101) waiting.shift()
+      return answer
+    })
+    const r = await loadSevenDayApprovals()
+    expect('ok' in r && r.data.rows.map((x) => x.group.guard_id)).toContain('g-100')
+    expect('ok' in r && r.data).toMatchObject({ truncated: false, totalGroups: 100 })
+  })
+
+  // A list that keeps changing must end as "may be cut", not loop or pass for complete.
+  it('says the list may be cut when the total changes on every try', async () => {
+    let total = 500
+    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string }) => (args.p_client_kind === 'mcdonalds' ? page([], --total) : page([], 0)))
+    const r = await loadSevenDayApprovals()
+    expect('ok' in r && r.data.truncated).toBe(true)
+  })
+
   // An unbounded loop would time the page out; a silent stop would show a cut list as the whole one.
   it('stops at the page cap and says the list is cut', async () => {
     m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string }) => (args.p_client_kind === 'mcdonalds' ? page([], 100_000) : page([], 0)))

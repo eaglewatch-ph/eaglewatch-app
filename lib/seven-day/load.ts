@@ -125,7 +125,9 @@ export async function loadSevenDayPage(input: SevenDayPageInput): Promise<SevenD
   }
 }
 
-async function readClientApprovals(clientKind: SevenDayClientKind): Promise<SevenDayLoadResult<ApprovalClientRead>> {
+/** Each page is its own database read, so a decision made in between shifts the later groups up a place and one is in neither page.
+ *  A changed total gives that away: read the client again, and after the last try say the list may be cut. */
+async function readClientApprovals(clientKind: SevenDayClientKind, triesLeft = 2): Promise<SevenDayLoadResult<ApprovalClientRead>> {
   const read: ApprovalClientRead = { groups: [], totalGroups: 0, truncated: false, advance: [], advanceForApproval: 0 }
   for (let n = 0; n < APPROVALS_MAX_PAGES; n++) {
     const page = await loadSevenDayPage({ clientKind, statuses: ['for_approval'], offset: n * APPROVALS_PAGE_SIZE, limit: APPROVALS_PAGE_SIZE })
@@ -134,6 +136,9 @@ async function readClientApprovals(clientKind: SevenDayClientKind): Promise<Seve
     if (n === 0) {
       read.advance = page.data.advance.filter((a) => a.status === 'for_approval')
       read.advanceForApproval = page.data.counts.advance_for_approval
+    } else if (page.data.total_groups !== read.totalGroups) {
+      if (triesLeft > 0) return readClientApprovals(clientKind, triesLeft - 1)
+      read.truncated = true
     }
     read.groups.push(...page.data.groups)
     read.totalGroups = page.data.total_groups
@@ -144,7 +149,7 @@ async function readClientApprovals(clientKind: SevenDayClientKind): Promise<Seve
 
 /** Everything waiting for an approver's decision, both clients merged (see approvals.ts). One client failing fails the whole list: half a list would look complete. */
 export async function loadSevenDayApprovals(): Promise<SevenDayLoadResult<SevenDayApprovalList>> {
-  const results = await Promise.all(APPROVAL_CLIENTS.map(readClientApprovals))
+  const results = await Promise.all(APPROVAL_CLIENTS.map((c) => readClientApprovals(c)))
   const reads: ApprovalClientRead[] = []
   for (const r of results) {
     if ('error' in r) return r

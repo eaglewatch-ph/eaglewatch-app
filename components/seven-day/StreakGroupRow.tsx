@@ -36,13 +36,17 @@ function distinctByDay(days: SevenDayDay[], pick: (d: SevenDayDay) => { id: stri
   return [...out.values()].map((o) => ({ id: o.id, text: o.text, dayLabel: `${o.numbers.length === 1 ? 'day' : 'days'} ${o.numbers.join(', ')}` }))
 }
 
-export function StreakGroupRow({ group, status, rights, viewerId, highlighted, siteFilter, saSites, actions }: {
+export function StreakGroupRow({ group, status, rights, viewerId, highlighted, siteFilter, saSites, actions, clientLabel, waitingSince }: {
   group: SevenDayGroup; status: SevenDayStatus; rights: SevenDayRights; viewerId: string; highlighted: boolean
   /** The detachment filter in force ('' = none): the filter picks streaks, but a streak can span sites, so only days at that site are pre-ticked. */
   siteFilter: string
   /** The sites of the SA filter in force (null = no SA filter; empty = they could not be read): the SA filter also picks whole streaks, so only days at these sites are pre-ticked. */
   saSites: string[] | null
   actions: RowActions
+  /** The approvals list mixes both clients: each row names its own. */
+  clientLabel?: string
+  /** When the longest-waiting reason was filed (the approvals list, oldest first). */
+  waitingSince?: string
 }) {
   const days = group.days.filter((d) => d.status === status)
   const decisionSection = status === 'for_approval' || status === 'approved' || status === 'rejected'
@@ -78,15 +82,17 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
   }
 
   return (
-    <li id={`seven-day-${group.guard_id}-${group.streak_start}-${status}`} data-highlighted={highlighted || undefined}
+    <li id={`seven-day-${group.guard_id}-${group.streak_start}-${status}${clientLabel ? `-${group.client_kind}` : ''}`} data-highlighted={highlighted || undefined}
       className={cn('rounded-lg border bg-card p-3 space-y-2', highlighted && 'ring-2 ring-ring')}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Link href={`/dashboard/employees/${group.guard_id}/deviations`} className={cn(TAP_MD, 'font-medium break-words hover:underline')}>{guardLabel(group)}</Link>
         {group.guard_code && <span className="text-xs text-muted-foreground">{group.guard_code}</span>}
+        {clientLabel && <StatusChip tone="neutral">{clientLabel}</StatusChip>}
         <span className="text-sm text-muted-foreground break-words">{sites}</span>
         <span className="text-sm text-muted-foreground">Straight duty from <PhtDate ymd={group.streak_start} /></span>
         {!group.streak_bounded && <StatusChip tone="neutral">Start uncertain</StatusChip>}
         {group.repeat_this_month >= 3 && <StatusChip tone="danger">3+ streaks this month</StatusChip>}
+        {waitingSince && <span className="text-sm text-muted-foreground">Waiting since <PhtDate instant={waitingSince} /></span>}
       </div>
       <ul className="flex flex-wrap gap-2" aria-label="Days">
         {days.map((d) => (

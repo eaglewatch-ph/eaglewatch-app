@@ -1,6 +1,8 @@
 // Small pure helpers shared by the 7th-Day Duty tab's components.
 import type { StatusTone } from '@/components/ui/status-chip'
-import type { ReasonPreset, SevenDayAdvanceStatus, SevenDayDay, SevenDayGroup, SevenDayStatus, SevenDaySubmission } from '@/lib/seven-day/types'
+import type { ReasonPreset, SevenDayAdvanceStatus, SevenDayClientKind, SevenDayDay, SevenDayGroup, SevenDayStatus, SevenDaySubmission } from '@/lib/seven-day/types'
+
+export const CLIENT_LABELS: Record<SevenDayClientKind, string> = { mcdonalds: "McDonald's", 'planet-sports': 'Planet Sports' }
 
 /** The sections of the queue, in the order they are listed (Void sits behind a toggle). */
 export const SECTION_ORDER: readonly SevenDayStatus[] = ['pending_sa', 'for_approval', 'returned', 'approved', 'rejected', 'void']

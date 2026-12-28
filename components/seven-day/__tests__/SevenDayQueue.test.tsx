@@ -20,6 +20,7 @@ vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => m.safeRefresh, n
 vi.mock('@/components/pickers/DetachmentPicker', () => ({ default: () => <div data-testid="detachment-picker" /> }))
 
 import SevenDayQueue, { type SevenDayQueueProps } from '../SevenDayQueue'
+import SevenDayApprovals from '../SevenDayApprovals'
 import { sevenDayRights } from '@/lib/seven-day/rights'
 import { formatSevenDayCopy } from '@/lib/seven-day/format-copy'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
@@ -322,6 +323,59 @@ describe('Copy right after a write', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Copy' }))
     await waitFor(() => expect(m.copySevenDay).toHaveBeenCalled())
     expect(copied).toContain(`Status: Approved by Approver Uno ${formatPhtDateTime(decidedAt, 'medium')}`)
+  })
+})
+
+describe('the approvals list (both clients)', () => {
+  const rowOf = (g: SevenDayGroup) => ({ key: `${g.client_kind}:${g.guard_id}:${g.streak_start}`, group: g, waitingSince: SUB.created_at })
+  const listOf = (groups: SevenDayGroup[]) => ({ rows: groups.map(rowOf), totalGroups: groups.length, truncated: false, advance: [], advanceForApproval: 0 })
+  const renderList = (list: ReturnType<typeof listOf> | null) =>
+    render(<SevenDayApprovals viewerId={ME} rights={ADMIN} list={list} loadError={list ? null : "Couldn't load."} legacy={{}} legacyLoadFailed={false} />)
+  const mcdo = () => group([day('a', 'for_approval', { current_submission: SUB })])
+  const planet = (over: Partial<SevenDayDay> = {}) => group(
+    [day('b', 'for_approval', { client_kind: 'planet-sports', current_submission: SUB, ...over })],
+    { guard_id: 'g2', guard_first_name: 'Pedro', guard_last_name: 'Santos', guard_full_name: 'Santos, Pedro', guard_code: 'G-0002', client_kind: 'planet-sports' },
+  )
+  const cases = () => within(screen.getByRole('region', { name: 'Duty cases' })).getAllByRole('listitem').filter((li) => li.id.startsWith('seven-day-'))
+
+  // With both clients mixed, a row without its client leaves the approver guessing whose store it is.
+  it('names the client on each row', () => {
+    renderList(listOf([mcdo(), planet()]))
+    expect(cases().map((li) => within(li).queryByText("McDonald's") ? 'mcdo' : within(li).queryByText('Planet Sports') ? 'planet' : null)).toEqual(['mcdo', 'planet'])
+  })
+
+  // Nobody decides their own submission: a selectable day there would only end in the database refusing.
+  it("does not let the viewer select or decide their own submission", () => {
+    renderList(listOf([planet({ current_submission: { ...SUB, submitted_by_login: ME } })]))
+    expect(screen.getByRole('checkbox')).toBeDisabled()
+    expect(names()).not.toContain('Approve')
+  })
+
+  // A decided case left on the list invites a second decision on it.
+  it('drops a row once it is decided', async () => {
+    m.decideSevenDay.mockResolvedValue({ ok: true, data: [{ id: 'a', status: 'approved', version: 4, day: null }] })
+    renderList(listOf([mcdo(), planet()]))
+    fireEvent.click(within(cases()[0]).getByRole('button', { name: 'Approve' }))
+    fireEvent.click(await dialogBtn('Approve'))
+    await waitFor(() => expect(cases()).toHaveLength(1))
+    expect(screen.queryByText('Dela Cruz, Juan', { exact: false })).not.toBeInTheDocument()
+  })
+
+  it('filters by client and guard, and a search with no match offers to clear', () => {
+    renderList(listOf([mcdo(), planet()]))
+    fireEvent.change(screen.getByLabelText('Client'), { target: { value: 'planet-sports' } })
+    expect(cases()).toHaveLength(1)
+    fireEvent.change(screen.getByLabelText('Search guard'), { target: { value: 'G-0001' } })
+    expect(screen.getByText('Nothing matches these filters.')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
+    expect(cases()).toHaveLength(2)
+  })
+
+  // "Nothing is waiting" after a failed read would leave cases unseen.
+  it('says the read failed, never that nothing is waiting', () => {
+    renderList(null)
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load the 7th-day approvals list")
+    expect(screen.queryByText('Nothing is waiting for a decision.')).not.toBeInTheDocument()
   })
 })
 

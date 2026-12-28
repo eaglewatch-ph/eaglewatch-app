@@ -3,9 +3,10 @@
 // made) followed by each selected scan in the order given. PDFs are merged page by page, JPEG / PNG / WebP scans become one page each (a
 // WebP is re-encoded to JPEG with sharp first); anything else, or a file that will not open, is skipped and named on the cover. No
 // storage or database I/O: the route reads the objects and passes the bytes in.
+// Server only: sharp must never reach a client bundle (the build then fails), so the file limit the tab shows lives in ./document-file.
+import 'server-only'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 
-export const COMBINED_PDF_MAX_FILES = 40
 // A PNG is decoded pixel by pixel by pdf-lib and a WebP by sharp (JPEG data is embedded as is), so the decoded pixels of one pack are
 // capped, read from each header.
 const MAX_DECODED_PIXELS = 40_000_000

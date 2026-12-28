@@ -11,6 +11,7 @@ const REC_X = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 
 const state = vi.hoisted(() => ({ signedOut: false, canView: true, rows: [] as unknown[], files: {} as Record<string, Uint8Array>, downloads: [] as string[], audit: vi.fn() }))
 
+vi.mock('server-only', () => ({}))
 vi.mock('@/lib/auth', () => ({
   requireAdmin: async () => { if (state.signedOut) throw new Error('NEXT_REDIRECT') },
   getAuthUser: async () => (state.signedOut ? null : { id: 'user-1' }),

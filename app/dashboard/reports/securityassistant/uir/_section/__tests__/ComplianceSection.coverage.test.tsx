@@ -10,7 +10,8 @@ const m = vi.hoisted(() => ({
   orArgs: [] as string[],
   viewRows: [] as Array<Record<string, unknown>>,
   viewError: null as { message: string } | null,
-  countRows: [] as Array<Record<string, unknown>>,
+  /** null = the function returns the view's own count for every listed guard-day. */
+  countRows: null as Array<Record<string, unknown>> | null,
   countError: null as { message: string } | null,
   rpcCalls: [] as Array<[string, unknown]>,
   uirRows: [] as Array<Record<string, unknown>>,
@@ -41,7 +42,8 @@ function builder(table: string) {
 }
 function countsRpc(fn: string, args: unknown) {
   m.rpcCalls.push([fn, args])
-  const self = { order: () => self, range: async () => ({ data: m.countError ? null : m.countRows, error: m.countError, status: 200 }) }
+  const rows = m.countRows ?? m.viewRows.map((r) => ({ guard_id: r.guard_id, duty_date: r.report_date, uir_count: r.uir_count }))
+  const self = { order: () => self, range: async () => ({ data: m.countError ? null : rows, error: m.countError, status: 200 }) }
   return self
 }
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (t: string) => builder(t), rpc: countsRpc }) }))
@@ -91,7 +93,7 @@ beforeEach(() => {
   m.classified.length = 0
   m.uirRows = []
   m.viewError = null
-  m.countRows = []
+  m.countRows = null
   m.countError = null
   m.rpcCalls.length = 0
   m.clients = [{ id: 'c1', name: 'McDonalds', uirs_required: true, uirs_required_since: null }]
@@ -214,11 +216,11 @@ describe('UIR compliance board: UIRs required note', () => {
 
 // Issue 411: the view counts only the UIRs the viewer's own row security shows, so the board takes each guard-day's count at ANY site.
 describe('UIR compliance board: counts from any site', () => {
-  it('shows the any-site count for a UIR filed at another SA\'s site, and keeps the view\'s count for a guard-day with no returned row', async () => {
+  it('shows the any-site count for a UIR filed at another SA\'s site, and leaves out a guard-day with no returned row', async () => {
     m.viewRows = [vrow('g-own', 'store-own', 'det-own'), { ...vrow('g-two', 'store-own', 'det-own'), uir_count: 1 }]
     m.countRows = [{ guard_id: 'g-own', duty_date: '2026-11-03', uir_count: 2 }]
     const p = await run()
-    expect(p.rows.map((r: { guard_id: string; uir_count: number }) => [r.guard_id, r.uir_count])).toEqual([['g-own', 2], ['g-two', 1]])
+    expect(p.rows.map((r: { guard_id: string; uir_count: number }) => [r.guard_id, r.uir_count])).toEqual([['g-own', 2]])
     // every guard on screen is asked about, not only the short ones
     expect(m.rpcCalls).toEqual([['uir_guard_day_counts', { p_guard_ids: ['g-own', 'g-two'], p_from: '2026-11-03', p_to: '2026-11-03' }]])
   })

@@ -33,6 +33,7 @@ type ShortfallDayRow = {
 /**
  * The guard's UIR deviation rows. The `lacking` ones are rebuilt from the shortfall view with each day's UIR count at ANY site
  * (issue 411): v_uir_deviations filters on the count the viewer's row security shows, so it is read for the other two kinds only.
+ * A listed day with no count row (cancelled by a start the viewer cannot see) is left out.
  * A failed read comes back as `error` with NO rows, never an uncorrected list.
  */
 async function loadUirDeviationRows(

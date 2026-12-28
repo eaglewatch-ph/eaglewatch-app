@@ -5,7 +5,8 @@
 // days from their view and take the count from public.uir_guard_day_counts (SECURITY DEFINER, its own gate).
 //
 // Ask for EVERY guard-day on screen, not only the short ones: a hidden night shift can also move a UIR to another day. A guard-day the
-// caller may not see returns NO row, so a missing key means "keep the view's count", never 0.
+// caller may not see returns NO row. For a day the view lists, that means a live start the viewer cannot see cancels it (a DTR-only
+// day): it is not a duty day, so it is left out, as the SQL readers of 20270311100000 do, and never read as 0.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 
@@ -30,12 +31,15 @@ export async function loadUirGuardDayCounts(
   return new Map(rows.map((r) => [guardDayKey(r.guard_id, r.duty_date), r.uir_count]))
 }
 
-/** Each row with its day's any-site count; a guard-day with no returned row keeps the view's. */
+/** Each row with its day's any-site count; a row whose guard-day got no count row is left out. */
 export function withGuardDayCounts<T extends { guard_id: string; report_date: string; uir_count: number }>(
   rows: T[],
   counts: UirGuardDayCounts,
 ): T[] {
-  return rows.map((r) => ({ ...r, uir_count: counts.get(guardDayKey(r.guard_id, r.report_date)) ?? r.uir_count }))
+  return rows.flatMap((r) => {
+    const count = counts.get(guardDayKey(r.guard_id, r.report_date))
+    return count === undefined ? [] : [{ ...r, uir_count: count }]
+  })
 }
 
 /** The one guard-day's count, or `undefined` when no row came back for it. */

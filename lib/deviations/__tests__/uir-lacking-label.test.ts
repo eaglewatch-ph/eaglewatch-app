@@ -26,7 +26,7 @@ const day = (report_date: string, uir_count: number, shift: string) =>
 
 // The lacking days come from the shortfall view; v_uir_deviations supplies only the flagged reports.
 const TABLES: Record<string, unknown[]> = {
-  v_uir_shortfall_daily: [day('2026-10-01', 0, 'NS'), day('2026-10-02', 1, 'DS'), day('2026-10-04', 1, 'DS'), day('2026-10-05', 2, 'DS')],
+  v_uir_shortfall_daily: [day('2026-10-01', 0, 'NS'), day('2026-10-02', 1, 'DS'), day('2026-10-04', 1, 'DS'), day('2026-10-05', 2, 'DS'), day('2026-10-06', 0, 'DS')],
   v_uir_deviations: [
     { guard_id: 'g1', detachment_id: 'd1', store_id: null, deviation_date: '2026-10-03', kind: 'rejected', uir_id: 'uir-1', uir_count: null, deviation_at: null, shift: null },
   ],
@@ -41,10 +41,10 @@ function stub(countError: { message: string } | null = null) {
   }
   return {
     from: (table: string) => thenable({ data: TABLES[table] ?? [], error: null }),
-    // uir_guard_day_counts: the any-site count. No row for 10-01 / 10-02, so those keep the view's count.
+    // uir_guard_day_counts: the any-site count. No row for 10-06: a start the viewer cannot see cancels that day.
     rpc: () => thenable(countError
       ? { data: null, error: countError }
-      : { data: [{ guard_id: 'g1', duty_date: '2026-10-04', uir_count: 2 }, { guard_id: 'g1', duty_date: '2026-10-05', uir_count: 1 }], error: null }),
+      : { data: ([['01', 0], ['02', 1], ['04', 2], ['05', 1]] as const).map(([d, uir_count]) => ({ guard_id: 'g1', duty_date: `2026-10-${d}`, uir_count })), error: null }),
   } as never
 }
 
@@ -69,6 +69,11 @@ describe('loadDeviationsForGuard — lacking badge', () => {
     expect(byDate).not.toHaveProperty('2026-10-04')
     expect(byDate['2026-10-05']).toMatchObject({ kind: 'lacking', badgeLabel: '1 of 2 UIRs', detail: '1 of 2 filed', shift: 'DS' })
     expect(res.loadError).toBeNull()
+  })
+
+  it('leaves out a day the function returns no row for, never lists it on the view\'s own count', async () => {
+    const res = await load()
+    expect(res.uir.map((r) => r.date)).not.toContain('2026-10-06')
   })
 
   it('a failed count read is a fatal load error, never the view\'s uncorrected list', async () => {

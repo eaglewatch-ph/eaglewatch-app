@@ -1,4 +1,4 @@
--- Proof for public.awol_apply_notice (migration 20270306100000_awol_apply_notice.sql, public issue #345). Run by `supabase test db` on the
+-- Proof for public.awol_apply_notice (migration 20270313100000_awol_apply_notice.sql, public issue #345). Run by `supabase test db` on the
 -- replayed schema. The function records ONE approved AWOL letter all-or-nothing: stamps the notice and moves the case on (sequence 4 also
 -- closes it as permanent), idempotently, and refuses a closed case or a notice that no longer matches its case / batch. service_role only.
 --

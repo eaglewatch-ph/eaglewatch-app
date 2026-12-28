@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // approveBatch when a filing's outcome is UNKNOWN, and the bookkeeping that makes a re-approval safe (PR 4 T23, "Rev 2.4 detail A", then
 // public issue #345). submitMovement is mocked (its own flag is pinned in __tests__/lib/movements/submit-atomic.test.ts); the admin client is a
 // small IN-MEMORY database that really applies the filters it is given (eq / is / in / not / gte / order / limit) to the notice and case rows,
-// and answers `rpc('awol_apply_notice')` with the SAME contract as the SQL function (supabase/migrations/20270306100000_awol_apply_notice.sql, proved
+// and answers `rpc('awol_apply_notice')` with the SAME contract as the SQL function (supabase/migrations/20270313100000_awol_apply_notice.sql, proved
 // by supabase/tests/awol_apply_notice.test.sql): stamped -> already_applied / stale, batch mismatch -> stale, closed case -> off_ramped, sequence
 // mismatch -> stale, else stamp + bump / close. Most assertions read the FINAL fake-DB state, so they do not depend on how the writes are made;
 // each control keeps the fake honest.

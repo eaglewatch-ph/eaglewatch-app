@@ -1,4 +1,4 @@
--- 20270306100000_awol_apply_notice.sql
+-- 20270313100000_awol_apply_notice.sql
 -- Record one approved AWOL letter in ONE all-or-nothing step (public issue #345).
 --
 -- In plain English: when an admin approves the weekly batch, each letter used to be recorded in several

@@ -110,6 +110,11 @@ DETACHMENT_ALIASES: dict[str, str] = {
     # Spelling only (an extra "(Planet Sports)" before the client suffix); it carries only an
     # offboarded guard, so no active guard can move: confirmed.
     "hollister - mall of asia (planet sports)": "Hollister - Mall of Asia",     # Hollister - Mall of Asia (Planet Sports) (Planet Sports Inc.) · 0 active
+    # Added 2026-12-28 on the owner's OK, from round 27's unmatched list · 1 active guard each. Confirmed:
+    # each target is the store that guard sounded off at on the export day.
+    "abercrombie & fitch - mall of asia (planet sports)": "Abercrombie & Fitch - Mall of Asia",  # same extra "(Planet Sports)" as Hollister
+    "planet sports nlex total gas station": "Planet Sports NLEX",                # +Total Gas Station
+    "skechers robinsons place abucay tacloban": "Skechers North Abucay Tacloban",  # the duplicate merged away 2026-12-15 (#238), so no row is left to match
 }
 
 
@@ -152,6 +157,9 @@ RETIRED_DETACHMENT_REDIRECTS: dict[str, str] = {
     # same store, spelled "Newton" in Glide; owner confirmed and approved this redirect
     # 2026-11-13 (round 22), added in round 23.
     "planet sports mactan newton": "Planet Sports Mactan Newtown Cebu",
+    # "Planet Sports Tacloban" (terminated) IS "Robinsons Place Planet Sports Tacloban": owner confirmed
+    # 2026-12-28 (round 27). Without this redirect the sheet moves its guard back to the closed record.
+    "planet sports tacloban": "Robinsons Place Planet Sports Tacloban",
 }
 
 

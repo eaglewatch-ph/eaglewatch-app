@@ -403,4 +403,30 @@ describe('NewGuardSoundoffForm End is pinned to the Start it was rendered agains
     expect(readDraft(key)?.data).toMatchObject({ type: 'end', start_id: 'st-A' })
     expect(startField(container)?.value).toBe('st-A')
   })
+
+  // FAILS IF an End typed with no restored draft keeps its hours and photo when an in-place refresh shows a different open Start: they would be filed with B's expected_start_id.
+  it('clears a freshly typed End\'s hours and photo when an in-place refresh shows a different open Start', () => {
+    online = true
+    const photoKey = draftKey('guard-soundoff', 'u1') + ':photos'
+    const { container, rerender } = render(ui({ openStartId: 'st-A' }))
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    fireEvent.change(hours(container), { target: { value: '7' } })
+    writeDraft(photoKey, { urls: ['https://x.supabase.co/storage/v1/object/public/photos/guard-soundoffs/u1/a.jpg'] }, Date.now())
+    rerender(ui({ openStartId: 'st-B' }))
+    expect(hours(container).value).not.toBe('7')
+    expect(readDraft(photoKey)).toBeNull()
+    expect(startField(container)?.value).toBe('st-B')
+  })
+
+  // FAILS IF the photo of an End draft saved without a start_id key, opened while the open Start cannot be read, survives the first good read: it would satisfy that Start's required-photo check.
+  it('drops the photo of a draft with no start_id at the first good read after a failed one', () => {
+    online = true
+    const photoKey = draftKey('guard-soundoff', 'u1') + ':photos'
+    writeDraft(photoKey, { urls: ['https://x.supabase.co/storage/v1/object/public/photos/guard-soundoffs/u1/a.jpg'] }, Date.now())
+    draftRestored = { type: 'end', hours_rendered: '9' }
+    const { rerender } = render(ui({ openStartId: null, openStartUnreadable: true }))
+    expect(readDraft(photoKey)).not.toBeNull()
+    rerender(ui({ openStartId: 'st-B' }))
+    expect(readDraft(photoKey)).toBeNull()
+  })
 })

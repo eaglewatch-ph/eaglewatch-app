@@ -226,8 +226,8 @@ export default function NewGuardSoundoffForm({
   const online = useOnlineStatus()
   // True when this page's props came from a live server render (it mounted online), false for a cold-opened offline shell whose props are an old cache. The End's Start id is bound to that, not to the signal at submit time: an End rendered online for Start A keeps A's id when the signal drops, so its queued replay can never close a later Start.
   const [liveRender] = useState(isOnline)
-  // The Start the End values on screen belong to ('' = none): the last live, readable open Start, or a restored End draft's own. Without a live read it keeps the End pinned to that Start (submit and queued replay both send it).
-  const [boundStartId, setBoundStartId] = useState('')
+  // The Start the End values on screen belong to: the last live, readable open Start, or a restored End draft's own. Without a live read it keeps the End pinned to that Start (submit and queued replay both send it). '' = none; null = a restored draft that can be tied to no Start (sent and saved as none, mismatched by any live read).
+  const [boundStartId, setBoundStartId] = useState<string | null>('')
   const startSubmitTelemetry = useSubmitTelemetry('guard-soundoff')
   const [cachedPrescribed, setCachedPrescribed] =
     useState<Record<string, { prescribed_ds: number | null; prescribed_ns: number | null }> | null>(null)
@@ -261,14 +261,13 @@ export default function NewGuardSoundoffForm({
     },
     { storageKey: draftKey('guard-soundoff', userId) },
   )
-  // The restored snapshot is applied once; restoring the gating scalars re-renders the conditional blocks, where the controlled textareas then display their restored text. Later runs (in-place prop changes) never write it again, so what the guard changed since stays.
+  // The restored snapshot is applied once; restoring the gating scalars re-renders the conditional blocks, where the controlled textareas then display their restored text. Later runs (in-place prop changes) never write it again, so what the guard changed since stays. Every other run, draft or not, checks that a live read still shows the bound Start.
   const draftAppliedRef = useRef(false)
   useEffect(() => {
     const live = liveRender && !openStartUnreadable
     const liveStartId = openStartId ?? ''
     // A live read ties the values on screen to its Start. This run still compares with the one before.
     if (live) setBoundStartId(liveStartId)
-    if (!restored) return
     // The End's photo belongs to its Start: drop it as pickType does.
     const dropPhoto = () => {
       removeDraft(photoDraftKey)
@@ -280,8 +279,9 @@ export default function NewGuardSoundoffForm({
       setExtensionReason('')
       setUndertimeReason('')
     }
-    if (draftAppliedRef.current) {
-      if (!live || restored.type !== 'end' || boundStartId === '' || boundStartId === liveStartId) return
+    // The first run with a restored draft skips this: the bound id is the mount run's, so only the draft's own id counts there (below).
+    if (!restored || draftAppliedRef.current) {
+      if (!live || boundStartId === '' || boundStartId === liveStartId) return
       clearEndValues()
       // After a switch to Start of Duty or Day-Off the photo on screen is that sound-off's.
       if (type !== 'start' && type !== 'day_off') dropPhoto()
@@ -300,6 +300,8 @@ export default function NewGuardSoundoffForm({
         clearEndValues()
         return
       }
+      // An End draft with no start_id key, not yet checked by a live read: the first one drops its photo.
+      if (restored.type === 'end' && restored.start_id === undefined) setBoundStartId(null)
       if (restored.type !== 'end' || !restored.start_id) return
     }
     if (!live && restored.type === 'end' && restored.start_id) setBoundStartId(restored.start_id)

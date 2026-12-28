@@ -7,12 +7,14 @@
 --
 -- WHAT. public.non_compliance_rows restated in full from 20261109100001; only its UIR part differs. The `lacking` rows are the days of
 -- v_uir_shortfall_daily with the count of public.uir_guard_day_counts (20270311100000, called once with every listed guard), kept when
--- under 2. for_revision / rejected rows still come from v_uir_deviations. Columns, row_key and row_uid text, signature, attributes and
+-- under 2. A listed day with no count row is dropped, as in the 20270311100000 readers: it is cancelled by a live start the caller cannot
+-- see (a DTR-only day). for_revision / rejected rows still come from v_uir_deviations. Columns, row_key and row_uid text, signature, attributes and
 -- grants are unchanged. The views are not touched.
 --
 -- BENCHMARK (private local stack, Supabase image, 47k starts / 33k UIRs / 48k DTR rows, non_compliance_view, 8 calls on one connection after a
 -- warm-up, jit off; median ms old -> new): admin 366 days 1964 -> 1712, admin 31 days 245 -> 207, 15-site SA 366 days 209 -> 183, 15-site SA
 -- 31 days 44 -> 47. Admin rows and payload are identical to the old body; the SA loses only UIR rows (366 days: 5858 -> 5670).
+-- Measured before days with no returned row were dropped (a left join became an inner join).
 --
 -- ROLLBACK: re-run the `CREATE OR REPLACE FUNCTION public.non_compliance_rows` statement of 20261109100001_non_compliance_view.sql.
 --
@@ -88,7 +90,7 @@ begin
   ),
   -- UIR, lacking (issue 411): the days the view lists, each with the count of UIRs filed at ANY site. The view counts only what the
   -- caller's row security shows, so a UIR (or a night-shift start) at another SA's site is missing from it. Every listed day is asked
-  -- about, not only the short ones; a guard-day the function returns no row for keeps the view's count, never 0.
+  -- about, not only the short ones; a day the function returns no row for is dropped (a hidden live start cancels it), never read as 0.
   lack as materialized (
     select s.guard_id, s.detachment_id, s.store_id, s.report_date, s.shift, s.uir_count
       from public.v_uir_shortfall_daily s
@@ -103,10 +105,10 @@ begin
   ),
   dev as (
     select l.guard_id, l.detachment_id, l.store_id, l.report_date as deviation_date, 'lacking'::text as kind, null::uuid as uir_id,
-           coalesce(dc.uir_count, l.uir_count) as uir_count, null::timestamptz as deviation_at, l.shift
+           dc.uir_count, null::timestamptz as deviation_at, l.shift
       from lack l
-      left join dc on dc.guard_id = l.guard_id and dc.duty_date = l.report_date
-     where coalesce(dc.uir_count, l.uir_count) < 2
+      join dc on dc.guard_id = l.guard_id and dc.duty_date = l.report_date
+     where dc.uir_count < 2
     union all
     select f.guard_id, f.detachment_id, f.store_id, f.deviation_date, f.kind, f.uir_id, f.uir_count, f.deviation_at, f.shift
       from public.v_uir_deviations f

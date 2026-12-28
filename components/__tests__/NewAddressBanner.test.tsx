@@ -520,6 +520,17 @@ describe('NewAddressBanner — auto-move (#397)', () => {
     expect(replace.mock.calls).toEqual([[HANDOFF]])
   })
 
+  // The old address stays signed in after a move: on a shared phone the next person lands in that account here.
+  it('tells a phone that has already moved to sign out here too on a shared phone', async () => {
+    window.localStorage.setItem(NEW_ADDRESS_MOVED_KEY, String(NOW - 60_000))
+    await mount()
+    expect(screen.getByText('On a shared phone, sign out here too when you are done.')).toBeTruthy()
+    cleanup()
+    window.localStorage.removeItem(NEW_ADDRESS_MOVED_KEY)
+    await mount()
+    expect(screen.queryByText(/On a shared phone/)).toBeNull()
+  })
+
   it('"Later" during the wait blocks the move', async () => {
     await mount()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /later/i })) })

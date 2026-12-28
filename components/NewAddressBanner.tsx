@@ -207,6 +207,7 @@ const COPY: Record<GuardLang, {
   title: string
   body: string
   movingBody: string
+  sharedPhone: string
   go: string
   later: string
   laterLabel: string
@@ -224,6 +225,7 @@ const COPY: Record<GuardLang, {
     title: 'EagleWatch has a new address',
     body: 'Tap to switch — you will sign in once with Google. Then add the new page to your home screen and remove the old icon.',
     movingBody: 'Taking you there in a few seconds. You will sign in once with Google, and your phone may ask again to allow the camera and location. Then add the new page to your home screen and remove the old icon.',
+    sharedPhone: 'On a shared phone, sign out here too when you are done.',
     go: 'Switch now',
     later: 'Later',
     laterLabel: 'Remind me about the new address later',
@@ -241,6 +243,7 @@ const COPY: Record<GuardLang, {
     title: 'May bagong address na ang EagleWatch',
     body: 'I-tap para lumipat — isang beses ka lang mag-sign in gamit ang Google. Pagkatapos, idagdag ang bagong page sa home screen at alisin ang lumang icon.',
     movingBody: 'Dadalhin ka namin doon sa loob ng ilang segundo. Isang beses ka lang mag-sign in gamit ang Google, at baka magtanong ulit ang phone mo para sa camera at location. Pagkatapos, idagdag ang bagong page sa home screen at alisin ang lumang icon.',
+    sharedPhone: 'Kung shared ang phone, mag-sign out ka rin dito kapag tapos ka na.',
     go: 'Lumipat na',
     later: 'Mamaya na',
     laterLabel: 'Ipaalala ulit ang bagong address mamaya',
@@ -269,6 +272,8 @@ export function NewAddressBanner({ autoMove, accountId, accountTag }: {
   const [standalone, setStandalone] = useState(false)
   // A move is pending (the banner says so).
   const [moving, setMoving] = useState(false)
+  // This phone already left within the snooze: the old address is still signed in, on purpose.
+  const [movedBefore, setMovedBefore] = useState(false)
   // Newest check wins: an older one must neither show a banner a later check hid nor move the tab.
   const runId = useRef(0)
   // "Later" must hold even if the dismissal could not be stored (storage write dropped).
@@ -327,6 +332,7 @@ export function NewAddressBanner({ autoMove, accountId, accountTag }: {
       if (owes || !phoneIsQuiet(dismissedNow.current)) { hide(); return }
       const next = mayMove()
       setStandalone(isStandalone())
+      setMovedBefore(stampedRecently(NEW_ADDRESS_MOVED_KEY))
       setShow(true)
       setMoving(next)
       if (next) setTimeout(() => { void move(id) }, AUTO_MOVE_DELAY_MS)
@@ -389,6 +395,7 @@ export function NewAddressBanner({ autoMove, accountId, accountTag }: {
     >
       <p className="font-semibold">{t.title}</p>
       <p className="mt-0.5">{moving ? t.movingBody : standalone ? t.standaloneBody : t.body}</p>
+      {movedBefore && !moving && <p className="mt-0.5">{t.sharedPhone}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {/* A plain link, same tab, for a guard who will not wait (or is not auto-moved). Installed copies
             keep it same-tab too (nothing else in the app opens external links with target=_blank). From an

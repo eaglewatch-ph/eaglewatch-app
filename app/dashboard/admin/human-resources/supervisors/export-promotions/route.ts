@@ -65,8 +65,9 @@ export async function GET(req: NextRequest) {
       () => promotionsHistoryQuery(supabase, { direction: parseDirectionFilter(dir), from, to, q: qStr }),
       { sort: { column: 'changed_at', ascending: false }, maxRows: MAX_ROWS },
     )
-  } catch {
+  } catch (e) {
     // Fixed text: the database message stays on the server.
+    console.error('[supervisors] could not export the promotions history', { error: e })
     return new Response('Export failed: could not read the promotions history', { status: 500 })
   }
 

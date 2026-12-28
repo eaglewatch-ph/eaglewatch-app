@@ -63,6 +63,10 @@ const DRIVER = [
   '    # what the import would write for a read-only question: per field, the guards of the batch it would change',
   '    if not apply and case.get("answers") is not None:',
   '        res["changes"] = {f: sum(case["answers"].get(c, {}).get(f, 0) for c in {b["guard_code"] for b in batch}) for f in ("contact_number", "civil_status")}',
+  '    # the change count as the import makes it: the last row of a guard wins, compared with what the app holds by text',
+  '    if not apply and case.get("app_cells") is not None:',
+  '        last = {b["guard_code"]: b for b in batch}',
+  '        res["changes"] = {f: sum(bool(b.get(f)) and b.get(f) != case["app_cells"][c].get(f) for c, b in last.items()) for f in ("contact_number", "civil_status")}',
   '    return res',
   'def touch(url, key, run_id):',
   '    calls["touch"] += 1',
@@ -387,6 +391,21 @@ describe('before a retry the runner lists the guards whose confirmed phone / civ
       '  sheet row 10: phone',
     ])
     expect(r.out).not.toMatch(/0900|Synthetic|married|widowed/i)
+  })
+
+  // bug caught: a guard with two sheet rows whose winning row holds the confirmed value typed another way (the import counts that by text) reported as replaced
+  it('does not list a guard whose winning row holds the confirmed value in another format, and lists one whose winning row does not', () => {
+    const people = [person('10000', '0900-000-0001', 'Married'), person('30000', '09000000002')]
+    const rows = [
+      sheetRow('10000', 2, { contact_number: '09000000099', civil_status: 'single' }),
+      sheetRow('10000', 3, { contact_number: '+63 900 000 0001', civil_status: 'married' }),
+      sheetRow('30000', 4, { contact_number: '09000000002' }),
+      sheetRow('30000', 5, { contact_number: '09000000098' }),
+    ]
+    const reports = [report(1, '10000', '0900-000-0001', 'Married'), report(2, '30000', '09000000002')]
+    const app_cells = Object.fromEntries(people.map((p) => [p.guard_code, p]))
+    const r = retry(rows, { index: indexOf(people), details: { employees: people, reports }, app_cells })
+    expect(listed(r.out)).toEqual(['  code 30000 (sheet row 4): phone'])
   })
 
   // bug caught: a later chunk's row that reaches a guard only through a code an earlier chunk promotes is judged by nobody, and the list says none

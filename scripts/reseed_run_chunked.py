@@ -291,6 +291,10 @@ def _civil_key(value) -> str:
     return r.clean(value).lower()
 
 
+def _meaning(field: str, value):
+    return _phone_key(value) if field == "contact_number" else _civil_key(value)
+
+
 def _stamp(text) -> datetime:
     """A PostgREST timestamptz as an aware datetime. Python 3.9's fromisoformat takes neither `Z` nor any length of fraction."""
     m = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)$", str(text))
@@ -348,18 +352,18 @@ def confirmed_candidates(rows: list[dict], payload: list[dict], url: str, key: s
         judged = [row for _, row, _ in pairs] + later
         fields = []
         for field, _ in CONFIRMABLE:
-            meaning = _phone_key if field == "contact_number" else _civil_key
-            now_held = meaning(e.get(field))
+            now_held = _meaning(field, e.get(field))
             # an account link confirms the phone only
             sources = [reports, linked] if field == "contact_number" else [reports]
-            if (now_held and any(meaning(s.get(emp_id, {}).get(field)) == now_held for s in sources)
-                    and any(meaning(row.get(field)) not in (now_held, meaning(None)) for row in judged)):
+            if (now_held and any(_meaning(field, s.get(emp_id, {}).get(field)) == now_held for s in sources)
+                    and any(_meaning(field, row.get(field)) not in (now_held, _meaning(field, None)) for row in judged)):
                 fields.append(field)
         if fields and later:
             unchecked.append((r.who(e.get("guard_code"), later[0].get("_sheet_row")), [name for field, name in CONFIRMABLE if field in fields]))
         elif fields:
-            out.append({"label": r.who(e.get("guard_code"), pairs[0][1].get("_sheet_row")), "fields": fields,
-                        "entries": [entry for _, _, entry in pairs]})
+            # The import counts a change by text, and the confirmed value typed another way is none: send such a cell as the app writes it.
+            entries = [{**entry, **{f: e[f] for f in fields if _meaning(f, entry.get(f)) == _meaning(f, e[f])}} for _, _, entry in pairs]
+            out.append({"label": r.who(e.get("guard_code"), pairs[0][1].get("_sheet_row")), "fields": fields, "entries": entries})
     return out, unchecked
 
 

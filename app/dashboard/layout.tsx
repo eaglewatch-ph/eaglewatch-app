@@ -53,7 +53,6 @@ import { CmdKDialogLazy } from '@/components/cmdk/CmdKDialogLazy'
 import { pagesForNav } from '@/lib/cmdk/pages'
 import { ADMIN_COMMANDS, filterCommandsByAccess } from '@/lib/cmdk/commands'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
-import { canSeeSectionLink } from '@/lib/admin-rbac/require'
 import { isArrivalSoundoffGloballyEnabled } from '@/lib/deployment-soundoff/enabled'
 import { isGuardGuideEnabled } from '@/lib/guard-guide/enabled'
 
@@ -118,7 +117,7 @@ export default async function DashboardLayout({
   // exactly the pages the sidebar shows (+ palette-only jumps and Settings).
   // Computed here because roles are only known after the Promise.all above.
   // getAdminAccess is React-cache()d (Sidebar reads it too); access is null for
-  // a non-admin, so canSeeSectionLink is false for them, as in the Sidebar.
+  // a non-admin, so navViewer.canView is false for them, as in the Sidebar.
   // Entity search: admins search everyone (entityMode 'admin': people, sites,
   // Pinned, per-site scopes); supervisors and SAs search their OWN sites only
   // (entityMode 'portal', server-scoped); guards get pages and actions.
@@ -130,7 +129,7 @@ export default async function DashboardLayout({
   // No preference writes while viewing as someone else, or with no profile.
   const persistPrefs = !!profile && !impersonating
   const palette = {
-    pages: pagesForNav({ ...navViewer, canView: (k: string) => canSeeSectionLink(access, k) }),
+    pages: pagesForNav(navViewer),
     commands: isAdmin
       ? filterCommandsByAccess(access, ADMIN_COMMANDS)
       : ADMIN_COMMANDS.filter((c) => c.kind === 'universal' || c.kind === 'account'),

@@ -81,6 +81,7 @@ describe('7th-Day Approvals row is for deciders only', () => {
   it.each<[string, Partial<AdminAccess>]>([
     ['a write-restricted admin', { restrictions: new Set(['deployment:reports-sa:write']) }],
     ['a barred admin who is also an SA', { roles: ['admin', 'sa'], restrictions: new Set(['deployment:reports-sa:all']) }],
+    ['a read-barred admin who is also an SA', { roles: ['admin', 'sa'], restrictions: new Set(['deployment:reports-sa:read']) }],
   ])('hides it from %s, keeping the other SA rows', (_name, over) => {
     const { sidebar, palette } = menus(over)
     expect(sidebar).not.toContain(APPROVALS)

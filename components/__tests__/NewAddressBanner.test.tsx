@@ -388,7 +388,7 @@ describe('NewAddressBanner — auto-move (#397)', () => {
     // Timers only: Date.now stays the NOW spy above.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     replace.mockReset()
-    probe.mockReset().mockResolvedValue({})
+    probe.mockReset().mockResolvedValue({ ok: true, status: 200 })
     vi.stubGlobal('fetch', probe)
     goTo('/dashboard/reports/guard')
   })
@@ -415,7 +415,7 @@ describe('NewAddressBanner — auto-move (#397)', () => {
     expect(window.localStorage.getItem(NEW_ADDRESS_MOVED_KEY)).toBe(String(NOW))
     expect(probe.mock.calls[0]).toEqual([
       'https://ewiapp.eaglewatch.ph/api/public/health',
-      expect.objectContaining({ mode: 'no-cors', cache: 'no-store', credentials: 'omit' }),
+      expect.objectContaining({ mode: 'cors', cache: 'no-store', credentials: 'omit' }),
     ])
   })
 
@@ -509,7 +509,7 @@ describe('NewAddressBanner — auto-move (#397)', () => {
     let release!: () => void
     const held = new Promise<void>((r) => { release = r })
     if (step === 'queue') queue.listQueueChecked.mockReturnValueOnce(held.then(() => rowsOf()))
-    else probe.mockReturnValueOnce(held)
+    else probe.mockReturnValueOnce(held.then(() => ({ ok: true, status: 200 })))
     await wait()
     await appear()
     await act(async () => { release() })
@@ -519,6 +519,8 @@ describe('NewAddressBanner — auto-move (#397)', () => {
 
   it.each<[string, (url: string, init: RequestInit) => Promise<unknown>]>([
     ['fails', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['says the database or sign-in is down (503)', () => Promise.resolve({ ok: false, status: 503 })],
+    ['is rate limiting this phone (429)', () => Promise.resolve({ ok: false, status: 429 })],
     ['never answers', (_url, init) => new Promise((_resolve, reject) => {
       init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
     })],

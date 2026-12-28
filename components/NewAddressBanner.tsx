@@ -34,7 +34,7 @@
 //     comes back, for example unable to sign in, can keep working instead of looping.
 // Any re-check (the events above, a route change, the tab hidden) cancels the wait; a clean one starts a
 // fresh wait. When it ends every gate is read again, an open dialog restarts it, and the new address must
-// answer. The move is stamped first; if the stamp cannot be read back there is no move. Any failure = no move.
+// say it is healthy (/api/public/health answering 2xx). The move is stamped first; if the stamp cannot be read back there is no move. Any failure = no move.
 // Installed (standalone) copies get different steps: "Switch now" opens the new address in the
 // app's own out-of-scope view, so the steps say to choose Open in Chrome / Safari there, sign in in
 // the browser, and add the home-screen icon from it.
@@ -175,16 +175,17 @@ async function queueOwes(): Promise<boolean> {
   return !q.ok || q.rows.some((r) => r.status !== 'noted')
 }
 
-/** Whether the new address answers at all. no-cors: the reply is opaque, so only a network failure or the
- *  timeout says no. The endpoint is rate limited per IP, so this runs only when a wait ends. */
-async function newAddressAnswers(): Promise<boolean> {
+/** Whether the new address says it is healthy (database and sign-in up). The route allows the old address
+ *  (CORS), so the status is readable: anything but a 2xx, an unreadable reply or the timeout says no. The
+ *  endpoint is rate limited per IP, so this runs only when a wait ends. */
+async function newAddressHealthy(): Promise<boolean> {
   const abort = new AbortController()
   const timer = setTimeout(() => abort.abort(), PROBE_TIMEOUT_MS)
   try {
-    await fetch(`https://${EWIAPP_HOST}/api/public/health`, {
-      mode: 'no-cors', cache: 'no-store', credentials: 'omit', signal: abort.signal,
+    const res = await fetch(`https://${EWIAPP_HOST}/api/public/health`, {
+      mode: 'cors', cache: 'no-store', credentials: 'omit', signal: abort.signal,
     })
-    return true
+    return res.ok
   } catch {
     return false
   } finally {
@@ -275,9 +276,9 @@ export function NewAddressBanner({ autoMove }: { autoMove: boolean }) {
       if (!phoneIsQuiet(dismissedNow.current)) { hide(); return }
       if (!mayMove()) { setMoving(false); return }
       if (dialogOpen()) { waitAgain(); return }
-      const answers = await newAddressAnswers()
+      const healthy = await newAddressHealthy()
       if (stale()) return
-      if (!answers) { setMoving(false); return }
+      if (!healthy) { setMoving(false); return }
       // The queue is read AFTER the probe: another tab's report may have no event to announce it, so this read
       // is the last await before leaving.
       const owes = await queueOwes()

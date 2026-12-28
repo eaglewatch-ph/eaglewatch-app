@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ALL_BUT_DRUG, COPY_ROWS, chaseFixtureRows } from '@/lib/doc201/__tests__/chase-selection-fixtures'
 import { readChaseMatrix } from '@/lib/doc201/__tests__/chase-pdf-matrix'
 import { ChaseListTable } from '@/lib/doc201/pdf/Detachment201Pdf'
@@ -24,7 +24,13 @@ import { GET } from './route'
 const call = (qs = '') => GET(new Request(`http://x/pdf${qs}`))
 const pack = () => h.rendered[0].props.data as { detachments: Array<{ rows: any[] }>; scopeLabel: string | null; docKeys: Doc201GridKey[] }
 
-beforeEach(() => { h.rendered.length = 0; h.loaderArgs.length = 0; (globalThis as any).__copyRows = COPY_ROWS })
+// The clock is pinned to the fixture's own "today" (2026-11-09): the day counts and the year in the file name follow it.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-09T04:00:00Z'))
+  h.rendered.length = 0; h.loaderArgs.length = 0; (globalThis as any).__copyRows = COPY_ROWS
+})
+afterEach(() => { vi.useRealTimers() })
 
 describe('bulk print pack follows the document selection', () => {
   it('an excluded document appears in no row; guards with nothing left are dropped', async () => {

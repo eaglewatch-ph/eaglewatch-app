@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, within } from '@testing-library/react'
+import type { ScanHistoryEntry } from '@/lib/doc201/copy-view'
 
 // The server tab with every read mocked: only what the tab does with a read that could not be trusted is under test.
 const listEmployeeDocuments = vi.fn()
@@ -7,6 +8,8 @@ vi.mock('@/lib/employees/documents', () => ({ listEmployeeDocuments: (...a: unkn
 vi.mock('@/lib/employees/document-types', () => ({ listDocumentTypes: async () => [] }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }))
+const loadScanUploads = vi.fn()
+vi.mock('@/lib/doc201/copy-history', () => ({ loadScanUploads: (...a: unknown[]) => loadScanUploads(...a), loadScanHistory: async () => [], loadCopyLedger: async () => [] }))
 vi.mock('@/lib/admin-rbac/document-edit', () => ({ requireDocumentEdit: async () => ({ ok: true }) }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-11-05' }))
 const getEmployeeLite = vi.fn()
@@ -39,6 +42,7 @@ const lite = { id: 'e1', fullName: 'Test Person', guardCode: null, position: nul
 
 beforeEach(() => {
   listEmployeeDocuments.mockResolvedValue([])
+  loadScanUploads.mockResolvedValue(new Map())
   getEmployeeLite.mockResolvedValue(lite)
   getDoc201Records.mockResolvedValue([])
   getDoc201ProfileEvents.mockResolvedValue([])
@@ -90,6 +94,14 @@ describe('DocumentsTab reads that could not be trusted', () => {
     expect(screen.getByText('201 history (1)')).toBeInTheDocument()
   })
 
+  // Catches: a failed "who uploaded" read blanking the whole tab.
+  it('a rejecting upload read still shows the checklist and the table', async () => {
+    loadScanUploads.mockRejectedValue({ code: '57014' })
+    render(await DocumentsTab({ employeeId: 'e1' }))
+    expect(screen.getByText('201 checklist')).toBeInTheDocument()
+    expect(screen.getByText('documents table')).toBeInTheDocument()
+  })
+
   it('a good read shows the table and no alert', async () => {
     render(await DocumentsTab({ employeeId: 'e1' }))
     expect(screen.getByText('documents table')).toBeInTheDocument()
@@ -100,12 +112,31 @@ describe('DocumentsTab reads that could not be trusted', () => {
 describe('201 Files checklist: download selected', () => {
   const type = { id: 't1', key: 'diploma', label: 'Diploma', default_validity_months: null, requires_expiry: false, is_required: false, applies_to: 'all' as const, reminder_days: [60, 30, 7], sort_order: 1, is_active: true }
   const record = { id: 'r1', employee_id: 'e1', document_type_id: 't1', document_number: null, issue_date: null, expiry_date: null, file_path: 'e1/t1/a.pdf', file_name: 'a.pdf', file_size: 1, mime_type: 'application/pdf', remarks: null }
-  async function panel(records: (typeof record)[]) {
+  async function panel(records: (typeof record)[], uploads: Record<string, { byName: string | null; at: string }> | null = {}, scans: ScanHistoryEntry[] = []) {
     const { default: Panel } = await vi.importActual<typeof import('../Checklist201Panel')>('../Checklist201Panel')
     const { buildChecklist201 } = await import('@/lib/employees/checklist-201')
-    return <Panel employeeId="e1" checklist={buildChecklist201([type], records, { isSupervisor: false }, '2026-11-05')} scans={[]} documentTypes={[type]} canEdit={false} licenseExpiry={{ known: false }} licenseGeneration={{ known: false }} />
+    return <Panel employeeId="e1" checklist={buildChecklist201([type], records, { isSupervisor: false }, '2026-11-05')} scans={scans} uploads={uploads} documentTypes={[type]} canEdit={false} licenseExpiry={{ known: false }} licenseGeneration={{ known: false }} />
   }
   const tick = () => fireEvent.click(screen.getAllByRole('checkbox', { name: /Select Diploma/ })[0])
+
+  // Catches: "All versions" says nothing about who sent the current file, or a failed read of that hides the file itself.
+  it('names who uploaded the current file, and says so when that could not be loaded', async () => {
+    const open = () => fireEvent.click(screen.getAllByRole('button', { name: 'All versions of Diploma' })[0])
+    const current = () => screen.getByText('Current').closest('div')!
+    // No current file, one earlier scan: its "who uploaded" is just as unknown.
+    render(await panel([], null, [{ id: 1, docKey: 'diploma', docLabel: 'Diploma', forExpiry: null, uploadedAt: null, uploadedByName: null, supersededAt: '2026-10-30T02:00:00Z', supersededByName: null, reason: 'replaced', purgedAt: null, purgePending: false }]))
+    open()
+    expect(screen.getByText(/Who uploaded these scans could not be loaded/)).toBeInTheDocument()
+    cleanup()
+    render(await panel([record], { r1: { byName: 'Sam Sender', at: '2026-10-30T02:00:00Z' } }))
+    open()
+    expect(current()).toHaveTextContent('Current · a.pdf · uploaded October 30, 2026 by Sam Sender')
+    cleanup()
+    render(await panel([record], null))
+    open()
+    expect(screen.getByText(/Who uploaded these scans could not be loaded/)).toBeInTheDocument() // getByText: said once, not per line
+    expect(within(current()).getByRole('button', { name: 'View' })).toBeInTheDocument()
+  })
 
   // Catches: an expired session follows the redirect to the login page, which is saved as 201-files.pdf.
   it('shows the signed-out text instead of saving a login page', async () => {

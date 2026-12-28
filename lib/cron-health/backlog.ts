@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import type { BacklogKind } from './types'
 import type { PartialFailure } from './run-result'
 import { isMissingObjectCode } from './db-error'
+import { SEVEN_DAY_NO_SA_KEY } from './registry'
 
 /** What a backlog read gives a row: the text appended to its Detail, and (for a queue that can fail) the stuck state that makes the row `failing` through the partial-failure path.
  *  `unreadable` = the read FAILED (error, bad shape, throw), so "not stuck" proves nothing and the watchdog holds an open episode. A missing function (its migration not applied or
@@ -69,9 +70,16 @@ function parseDtrHealth(data: unknown): DtrQueueHealth | null {
   return { pending, oldest: typeof row.oldest === 'string' ? row.oldest : null, failing_keys: failing, first_sqlstate: code }
 }
 
+/** The Detail suffix for guards on day 6 at a site with no SA login. Pure: nothing to add when there are none. */
+function formatNoSa(n: number): string {
+  if (n <= 0) return ''
+  return n === 1 ? '· 1 guard on day 6 at a site with no SA login' : `· ${n} guards on day 6 at sites with no SA login`
+}
+
 /** Reads the backlog for a row that declares one: the Detail suffix and, for a queue that can fail, its stuck state. NEVER throws: any failure
  *  (missing function, RPC error, rejected call, no service-role env) becomes "· backlog count unavailable", no stuck state (no alert, as for a run result
- *  that cannot be read; `unreadable` tells a failed read from a missing function) and a console warning, like the module's other degraded reads — the Cron health page must always render. */
+ *  that cannot be read; `unreadable` tells a failed read from a missing function) and a console warning, like the module's other degraded reads — the Cron health page must always render.
+ *  'seven-day-no-sa' is never `unreadable`: the count says nothing about the job's health, so it must not hold an open alert episode. */
 export async function readBacklog(kind: BacklogKind, nowMs: number = Date.now()): Promise<BacklogRead> {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -83,6 +91,14 @@ export async function readBacklog(kind: BacklogKind, nowMs: number = Date.now())
       if (!parsed) throw new Error('unexpected result shape')
       return { suffix: formatDtrQueue(parsed), stuck: dtrQueueStuck(parsed, nowMs), unreadable: false }
     }
+    if (kind === 'seven-day-no-sa') {
+      const { data, error } = await sb.from('app_settings').select('value').eq('key', SEVEN_DAY_NO_SA_KEY).maybeSingle()
+      if (error) throw new Error('reading the no-SA count errored')
+      // no row yet = the job has not stored a count
+      const count = data ? parseCount(data.value) : 0
+      if (count === null) throw new Error('unexpected result shape')
+      return { suffix: formatNoSa(count), stuck: null, unreadable: false }
+    }
     const { data, error } = await sb.rpc('renewal_sweep_backlog')
     if (error) return backlogRpcFailed(kind, error)
     const parsed = parseRow(data)
@@ -90,7 +106,7 @@ export async function readBacklog(kind: BacklogKind, nowMs: number = Date.now())
     return { suffix: formatBacklog(parsed), stuck: null, unreadable: false }
   } catch (e) {
     console.warn('[cron-health] backlog read failed', { kind, error: e })
-    return { suffix: formatBacklog(null), stuck: null, unreadable: true }
+    return { suffix: formatBacklog(null), stuck: null, unreadable: kind !== 'seven-day-no-sa' }
   }
 }
 

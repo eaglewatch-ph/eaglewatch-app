@@ -1,0 +1,161 @@
+'use client'
+
+// The 7th-Day Duty monthly summary: the month picker, four breakdowns of the month's cases and the list a count opens. Every count and its list come
+// from the same bucket of summarizeSevenDay, so they cannot disagree.
+import { useMemo, useOptimistic, useState, useTransition } from 'react'
+import Link from 'next/link'
+import { usePathname, useRouter } from 'next/navigation'
+import { Button } from '@/components/ui/button'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { Panel } from '@/components/ui/panel'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { StatusChip } from '@/components/ui/status-chip'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { monthLabel } from '@/lib/ai-grammar/coaching-view'
+import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
+import { shareText, summarizeSevenDay, type SummaryBucket, type SummaryCase, type SummaryOutcome } from '@/lib/seven-day/summary'
+import { SEVEN_DAY_STATUS_LABELS, type SevenDayClientKind } from '@/lib/seven-day/types'
+import { TAP_ICON_MD, TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
+import { STATUS_TONE } from './helpers'
+
+type Dimension = 'decision' | 'reason' | 'site' | 'sa'
+const TOP = 10
+
+const outcomeLabel = (o: SummaryOutcome) => (o === 'mixed' ? 'Mixed' : SEVEN_DAY_STATUS_LABELS[o])
+
+export function SevenDaySummary({ clientKind, month, months, cases }: {
+  clientKind: SevenDayClientKind
+  month: string
+  months: string[]
+  /** Null = the read failed. */
+  cases: SummaryCase[] | null
+}) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const [pending, startTransition] = useTransition()
+  const [picked, setPicked] = useOptimistic(month)
+  const [open, setOpen] = useState<{ dimension: Dimension; key: string } | null>(null)
+  const counts = useMemo(() => summarizeSevenDay(cases ?? []), [cases])
+  const bucket = open ? counts[open.dimension].find((b) => b.key === open.key) : undefined
+
+  function pick(next: string) {
+    startTransition(() => {
+      setPicked(next)
+      router.push(`${pathname}?month=${next}`)
+    })
+  }
+
+  // `top` = the long lists (site, SA) show this many rows until "Show all"; decision and reason have a fixed set, all shown.
+  const card = (dimension: Dimension, title: string, { note, top }: { note?: string; top?: number } = {}) => (
+    <Breakdown title={title} note={note} top={top} buckets={counts[dimension]} total={counts.total} onOpen={(key) => setOpen({ dimension, key })} />
+  )
+
+  return (
+    <div className="space-y-4" aria-busy={pending}>
+      <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+        Month
+        <select value={picked} onChange={(e) => pick(e.target.value)} className={`${TAP_SELECT_MD} rounded-lg border bg-background px-3 py-2 text-base md:text-sm`}>
+          {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+        </select>
+      </label>
+      <p className="text-sm text-muted-foreground">Counts cases, not days: one reason from the SA counts once, even when it covers several days. Voided days are left out.</p>
+
+      {cases === null ? <LoadFailedAlert what="the 7th-day duty summary" />
+        : cases.length === 0 ? <p className="text-sm">No 7th-day duties in {monthLabel(month)}.</p>
+          : (
+            <>
+              <p className="text-sm font-semibold">{counts.total === 1 ? '1 case' : `${counts.total} cases`} in {monthLabel(month)}</p>
+              <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+                {card('decision', 'Decision')}
+                {card('reason', 'Reason')}
+                {card('site', 'Site', { top: TOP, note: 'A case with days at two sites counts once at each.' })}
+                {card('sa', 'Security Assistant', { top: TOP, note: 'The site’s current SA. A case counts once for each SA of its sites.' })}
+              </div>
+            </>
+          )}
+
+      {bucket && <CasesDrawer clientKind={clientKind} month={month} bucket={bucket} onClose={() => setOpen(null)} />}
+    </div>
+  )
+}
+
+function Breakdown({ title, note, top, buckets, total, onOpen }: {
+  title: string
+  note?: string
+  top?: number
+  buckets: SummaryBucket[]
+  total: number
+  onOpen: (key: string) => void
+}) {
+  const [all, setAll] = useState(false)
+  const shown = top && !all ? buckets.slice(0, top) : buckets
+  return (
+    <Panel title={title} className="min-w-0">
+      {note && <p className="mb-2 text-xs text-muted-foreground">{note}</p>}
+      <table aria-label={title} className="w-full table-fixed text-sm">
+        <thead>
+          <tr className="border-b text-left text-xs text-muted-foreground">
+            <th scope="col" className="py-1 pr-2 font-medium">{title}</th>
+            <th scope="col" className="w-16 py-1 text-right font-medium">Cases</th>
+            <th scope="col" className="w-20 py-1 pl-3 font-medium sm:w-32">Share</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((b) => (
+            <tr key={b.key} className="border-b last:border-0">
+              <th scope="row" className="break-words py-1 pr-2 text-left font-normal">{b.label}</th>
+              <td className="py-1 text-right tabular-nums">
+                {b.cases.length === 0 ? <span className="px-3">0</span> : (
+                  <Button type="button" variant="outline" size="sm" className={TAP_ICON_MD} aria-label={`${b.cases.length}, show the cases: ${b.label}`} onClick={() => onOpen(b.key)}>
+                    {b.cases.length}
+                  </Button>
+                )}
+              </td>
+              <td className="py-1 pl-3">
+                <span className="text-xs tabular-nums">{shareText(b.cases.length, total)}</span>
+                <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-muted">
+                  <div className="h-full bg-primary" style={{ width: `${total ? (b.cases.length / total) * 100 : 0}%` }} />
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {top !== undefined && buckets.length > top && (
+        <Button type="button" variant="outline" className={`mt-2 ${TAP_MD}`} aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? `Show top ${top}` : `Show all ${buckets.length}`}
+        </Button>
+      )}
+    </Panel>
+  )
+}
+
+function CasesDrawer({ clientKind, month, bucket, onClose }: { clientKind: SevenDayClientKind; month: string; bucket: SummaryBucket; onClose: () => void }) {
+  return (
+    <Sheet open onOpenChange={(o) => { if (!o) onClose() }}>
+      <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+        <SheetHeader>
+          <SheetTitle className="break-words">{bucket.label}</SheetTitle>
+          <SheetDescription>{bucket.cases.length === 1 ? '1 case' : `${bucket.cases.length} cases`} in {monthLabel(month)}.</SheetDescription>
+        </SheetHeader>
+        <ul className="space-y-3 px-4 pb-6">
+          {bucket.cases.map((c) => (
+            <li key={c.key} className="space-y-1 break-words rounded-md border p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold">{c.guardName}</span>
+                {c.guardCode && <span className="text-muted-foreground">{c.guardCode}</span>}
+                <StatusChip tone={c.outcome === 'mixed' ? 'neutral' : STATUS_TONE[c.outcome]}>{outcomeLabel(c.outcome)}</StatusChip>
+              </div>
+              <p className="flex flex-wrap gap-x-2">{c.dates.map((d) => <PhtDate key={d} ymd={d} />)}</p>
+              <p className="text-muted-foreground">{c.sites.map((s) => s.name).join(', ')}</p>
+              <p>{c.reason ? REASON_PRESET_LABELS[c.reason] : 'No reason yet'}</p>
+              <Link href={`/dashboard/reports/securityassistant/${clientKind}/seven-day-duty?case=${c.dutyId}`} className={`${TAP_MD} inline-flex items-center text-link underline`}>
+                Open case
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </SheetContent>
+    </Sheet>
+  )
+}

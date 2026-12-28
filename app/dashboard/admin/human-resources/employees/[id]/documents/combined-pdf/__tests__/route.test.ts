@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PDFDocument } from 'pdf-lib'
+import sharp from 'sharp'
 import { NextRequest } from 'next/server'
 
 const EMP = '11111111-1111-4111-8111-111111111111'
@@ -10,6 +11,7 @@ const REC_X = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 
 const state = vi.hoisted(() => ({ signedOut: false, canView: true, rows: [] as unknown[], files: {} as Record<string, Uint8Array>, downloads: [] as string[], audit: vi.fn() }))
 
+vi.mock('server-only', () => ({}))
 vi.mock('@/lib/auth', () => ({
   requireAdmin: async () => { if (state.signedOut) throw new Error('NEXT_REDIRECT') },
   getAuthUser: async () => (state.signedOut ? null : { id: 'user-1' }),
@@ -49,6 +51,8 @@ function pngHeader(w: number, h: number) {
   view.setUint32(20, h)
   return b
 }
+const webp = async (width: number, height: number) =>
+  new Uint8Array(await sharp({ create: { width, height, channels: 3, background: '#888888' } }).webp().toBuffer())
 const call = (ids: string[]) => GET(new NextRequest(`http://localhost/x?ids=${ids.join(',')}`), { params: Promise.resolve({ id: EMP }) })
 
 describe('201 Files combined PDF route', () => {
@@ -131,6 +135,14 @@ describe('201 Files combined PDF route', () => {
     decode.mockRestore()
   })
 
+  // Failure caught: a file only labelled WebP (an SVG) is handed to sharp, which picks another decoder from its bytes and renders it.
+  it('never renders a file that is labelled WebP but is something else', async () => {
+    const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>')
+    const { included, skipped } = await buildCombinedPdf({ guardCode: null, generatedAtText: 'now', items: [{ label: 'fake', mimeType: 'image/webp', bytes }] })
+    expect(included).toEqual([])
+    expect(skipped).toEqual([{ label: 'fake', reason: 'File could not be read' }])
+  })
+
   // Failure caught: a small PNG shut out by the pack's running total is reported as too large itself, so HR never downloads it alone.
   it('says the total limit for a PNG only the running total shuts out, and "too large" for one over the limit by itself', async () => {
     const decode = vi.spyOn(PDFDocument.prototype, 'embedPng').mockRejectedValue(new Error('stub'))
@@ -140,6 +152,25 @@ describe('201 Files combined PDF route', () => {
       { label: 'second', reason: 'Total size limit reached: download it on its own' },
       { label: 'huge', reason: 'Image too large to merge' },
     ])
+    decode.mockRestore()
+  })
+
+  // Failure caught: a WebP phone photo is left out of the pack as "File type cannot be merged".
+  it('turns a WebP scan into a page', async () => {
+    state.files[`${EMP}/${REC_A}.pdf`] = await webp(300, 200)
+    state.rows = [{ ...row(REC_A, EMP, 'Bio-Data', 10), mime_type: 'image/webp' }]
+    const res = await call([REC_A])
+    expect((await PDFDocument.load(new Uint8Array(await res.arrayBuffer()))).getPageCount()).toBe(2) // cover + the photo
+    expect(state.audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ included: 1, skipped: 0 }) }))
+  })
+
+  // Failure caught: a small WebP file with enormous dimensions is decoded in full and exhausts memory.
+  it('skips a WebP over the pixel limit without decoding it', async () => {
+    const bytes = await webp(8000, 6000)
+    const decode = vi.spyOn(sharp.prototype, 'toBuffer')
+    const { skipped } = await buildCombinedPdf({ guardCode: null, generatedAtText: 'now', items: [{ label: 'huge', mimeType: 'image/webp', bytes }] })
+    expect(skipped).toEqual([{ label: 'huge', reason: 'Image too large to merge' }])
+    expect(decode).not.toHaveBeenCalled()
     decode.mockRestore()
   })
 

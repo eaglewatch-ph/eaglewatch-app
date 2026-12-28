@@ -148,7 +148,7 @@ update public.profiles set status = 'active', roles = array['admin', 'super_admi
 create function pg_temp.linked(n int, p_alias boolean default false) returns void language plpgsql as $f$
 begin
   insert into auth.users (id, email, aud, role, email_confirmed_at) values (pg_temp.a(n), 'pgtap-cr-r' || n || '@pgtap.invalid', 'authenticated', 'authenticated', now());
-  update public.profiles set status = 'active', roles = array['guard', 'supervisor'], first_name = 'Juan', last_name = 'Cruz',
+  update public.profiles set status = 'active', roles = array['guard', 'supervisor'], first_name = 'Juan', middle_name = 'Santos', last_name = 'Cruz', suffix = 'Jr',
          contact_number = '09170000000', guard_code_input = 'PGT-R', profile_form_submitted_at = now() where id = pg_temp.a(n);
   if p_alias then
     insert into auth.users (id, email, aud, role, email_confirmed_at) values (pg_temp.a(n + 500), 'pgtap-cr-r' || (n + 500) || '@pgtap.invalid', 'authenticated', 'authenticated', now());
@@ -162,7 +162,7 @@ create function pg_temp.rs(p_actor int, n int, p_roles text[] default array['gua
   select public.reset_profile_setup(pg_temp.a(p_actor), pg_temp.a(n), p_roles, p_status, p_new)
 $f$;
 create function pg_temp.full(n int) returns text language sql as $f$
-  select status || ':' || roles::text || ':' || coalesce(first_name, '-') || coalesce(last_name, '-') || coalesce(contact_number, '-')
+  select status || ':' || roles::text || ':' || coalesce(first_name, '-') || coalesce(middle_name, '-') || coalesce(last_name, '-') || coalesce(suffix, '-') || coalesce(contact_number, '-')
          || coalesce(guard_code_input, '-') || ':' || (profile_form_submitted_at is null)::text from public.profiles where id = pg_temp.a(n)
 $f$;
 
@@ -173,7 +173,7 @@ insert into t_r select 'ok', pg_temp.rs(901, 101);
 select is((select r ->> 'status' from t_r where k = 'ok'), 'ok', 'reset: ok');
 select is((select r -> 'unlinked' from t_r where k = 'ok'), to_jsonb(array[pg_temp.e(101)]), 'reset: the employee it was cleared from is returned');
 select is(pg_temp.slot(101), '-|{}', 'reset: the employee no longer holds the account');
-select is(pg_temp.full(101), 'pending:{guard}:----:true', 'reset: pending, operational roles -> guard, setup answers cleared');
+select is(pg_temp.full(101), 'pending:{guard}:------:true', 'reset: pending, operational roles -> guard, setup answers cleared');
 -- allow: alias link
 select pg_temp.linked(102, true);
 select is(pg_temp.rs(901, 102) ->> 'status', 'ok', 'reset of an alias: ok');
@@ -181,7 +181,7 @@ select is(pg_temp.slot(102), pg_temp.a(602) || '|{}', 'reset of an alias: droppe
 -- allow: super admin on an admin-tier account
 select pg_temp.linked(103); update public.profiles set roles = array['admin', 'department_manager', 'supervisor', 'guard'] where id = pg_temp.a(103);
 select is(pg_temp.rs(951, 103, array['admin', 'department_manager', 'supervisor', 'guard'], 'active', array['guard', 'admin', 'department_manager']) ->> 'status', 'ok', 'super admin may reset an admin-tier account');
-select is(pg_temp.full(103), 'pending:{guard,admin,department_manager}:----:true', 'reset of an admin-tier account keeps its RBAC roles, operational roles -> guard');
+select is(pg_temp.full(103), 'pending:{guard,admin,department_manager}:------:true', 'reset of an admin-tier account keeps its RBAC roles, operational roles -> guard');
 
 -- deny: each leaves the account linked and untouched
 select pg_temp.linked(110);

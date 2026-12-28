@@ -13,6 +13,9 @@
 
 export const DOCUMENT_MAX_FILE_BYTES = 10 * 1024 * 1024 // 10 MB
 
+/** Most scans one "download selected as one PDF" may hold (201 Files tab + its route). */
+export const COMBINED_PDF_MAX_FILES = 40
+
 export const DOCUMENT_ALLOWED_MIME: ReadonlySet<string> = new Set([
   'application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif',
 ])

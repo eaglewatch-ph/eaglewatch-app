@@ -1,9 +1,10 @@
 // app/dashboard/admin/human-resources/experience/ExperienceFilterBar.tsx
 'use client'
-import { useRouter, useSearchParams, usePathname } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { useTransition } from 'react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import SearchableSelect from '@/components/SearchableSelect'
+import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 // `TAP_LG`, not `TAP_MD`: this page's layout switches at `lg` — the KPI strips
 // go `grid-cols-2 → lg:grid-cols-6` and the chart grid `grid-cols-1 →
@@ -32,17 +33,23 @@ export function ExperienceFilterBar({
   currentClient: string | null
   clientOptions: { id: string; name: string }[]
 }) {
-  const router = useRouter()
-  const pathname = usePathname()
   const params = useSearchParams()
+  const { readParams, writeParams } = useUrlParams()
   const [isPending, startTransition] = useTransition()
 
   function pushUrl(mut: (sp: URLSearchParams) => void) {
-    const next = new URLSearchParams(params?.toString() ?? '')
-    mut(next)
-    next.delete('gained_page')
-    next.delete('lost_page')
-    startTransition(() => router.replace(`${pathname}?${next.toString()}`))
+    startTransition(() => writeParams(sp => {
+      mut(sp)
+      sp.delete('gained_page')
+      sp.delete('lost_page')
+    }))
+  }
+
+  // The committed URL lags a just-picked filter, so the followed PDF href is set at click time.
+  // Every click: React leaves an href alone while its prop is unchanged.
+  const pdfHref = (qs: string) => `/dashboard/admin/human-resources/experience/export-pdf?${qs}`
+  function followLatestFilters(e: React.MouseEvent<HTMLAnchorElement>) {
+    e.currentTarget.href = pdfHref(readParams().toString())
   }
 
   const applyPreset = (key: string) =>
@@ -50,13 +57,16 @@ export function ExperienceFilterBar({
   const commitRange = (from: string, to: string) =>
     pushUrl(sp => { if (from && to) { sp.set('from', from); sp.set('to', to); sp.delete('preset') } })
   const setScope = (scope: ExperienceScope) => pushUrl(sp => sp.set('scope', scope))
+  // Each picker also sets its own grouping: the outgoing one stays on screen while a grouping change is pending.
   const setDetachment = (id: string) =>
     pushUrl(sp => {
+      sp.delete('group')
       sp.delete('client') // det and client are mutually exclusive
       id === '__all__' ? sp.delete('detachment') : sp.set('detachment', id)
     })
   const setClient = (id: string) =>
     pushUrl(sp => {
+      sp.set('group', 'client')
       sp.delete('detachment') // det and client are mutually exclusive
       id === '__all__' ? sp.delete('client') : sp.set('client', id)
     })
@@ -198,7 +208,8 @@ export function ExperienceFilterBar({
         <label className="text-xs font-medium text-muted-foreground">Export</label>
         <div className="flex gap-1">
           <a
-            href={`/dashboard/admin/human-resources/experience/export-pdf?${params?.toString() ?? ''}`}
+            href={pdfHref(params?.toString() ?? '')}
+            onClick={followLatestFilters}
             target="_blank" rel="noopener"
             className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'inline-flex items-center w-full sm:w-auto', TAP_LG)}
           >

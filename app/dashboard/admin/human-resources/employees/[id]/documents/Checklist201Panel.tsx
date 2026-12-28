@@ -18,7 +18,7 @@ import { PhtDate } from '@/components/datetime/PhtDate'
 import { getDocumentSignedUrl, type DocumentRecord } from '@/lib/employees/documents'
 import type { DocumentType } from '@/lib/employees/document-types'
 import type { Checklist201, ChecklistRow, ChecklistStatus } from '@/lib/employees/checklist-201'
-import { COMBINED_PDF_MAX_FILES } from '@/lib/employees/combined-pdf'
+import { COMBINED_PDF_MAX_FILES } from '@/lib/employees/document-file'
 import type { ScanHistoryEntry } from '@/lib/doc201/copy-view'
 import { DOC201_LESC_KEY } from '@/lib/doc201/expiry'
 import { SECURITY_LICENSE_DOC_KEY } from '@/lib/employees/documents-pure'
@@ -36,12 +36,14 @@ type LicenseProp = { known: true; value: string | null } | { known: false }
 const TONE: Record<ChecklistStatus, StatusTone> = { not_on_file: 'info', expired: 'danger', expiring_soon: 'warning', valid: 'success', on_file: 'success' }
 
 export default function Checklist201Panel({
-  employeeId, checklist, scans, documentTypes, canEdit, licenseExpiry, licenseGeneration,
+  employeeId, checklist, scans, uploads, documentTypes, canEdit, licenseExpiry, licenseGeneration,
 }: {
   employeeId: string
   checklist: Checklist201
   /** Previous scans of every document type (newest first as loaded); matched to a row by `docKey`. `null` = the read failed. */
   scans: ScanHistoryEntry[] | null
+  /** Who uploaded each current file and when, by record id. `null` = the read failed. */
+  uploads: Record<string, { byName: string | null; at: string }> | null
   documentTypes: DocumentType[]
   canEdit: boolean
   licenseExpiry: LicenseProp
@@ -56,6 +58,10 @@ export default function Checklist201Panel({
   const [error, setError] = useState<string | null>(null)
 
   const { counts } = checklist
+  const uploadText = (recordId: string) => {
+    const u = uploads?.[recordId]
+    return u ? <> · uploaded <PhtDate instant={u.at} />{u.byName ? ` by ${u.byName}` : ''}</> : null
+  }
   const scansFor = (row: ChecklistRow) => {
     const key = row.type.key === SECURITY_LICENSE_DOC_KEY ? DOC201_LESC_KEY : row.type.key
     return (scans ?? []).filter((s) => s.docKey === key)
@@ -257,7 +263,7 @@ export default function Checklist201Panel({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{versionsRow?.type.label}: all versions</DialogTitle>
-            <DialogDescription>The current file, then the scans it replaced, with who replaced them and when.</DialogDescription>
+            <DialogDescription>The current file, then the scans it replaced, with who uploaded them and when.</DialogDescription>
           </DialogHeader>
           {versionsRow && (
             <div className="space-y-3 text-sm">
@@ -266,11 +272,15 @@ export default function Checklist201Panel({
                   <span className="font-medium text-foreground">{versionsRow.oldScan ? 'Latest scan (older than the current details)' : 'Current'}</span>
                   {versionsRow.record?.file_name ? ` · ${versionsRow.record.file_name}` : ''}
                   {versionsRow.expiryDate && <> · expiry <PhtDate ymd={versionsRow.expiryDate} /></>}
+                  {versionsRow.hasFile && versionsRow.record && uploadText(versionsRow.record.id)}
                 </span>
                 {versionsRow.hasFile && versionsRow.record
                   ? <Button type="button" variant="outline" size="sm" className={TAP_MD} onClick={() => openFile(versionsRow.record!)}>View</Button>
                   : <span className="text-muted-foreground">No scan attached</span>}
               </div>
+              {uploads === null && ((versionsRow.hasFile && versionsRow.record) || scansFor(versionsRow).length > 0) && (
+                <p className="text-muted-foreground">Who uploaded these scans could not be loaded — reload to try again.</p>
+              )}
               {scans === null
                 ? <p className="text-muted-foreground">The earlier versions could not be loaded — reload to try again.</p>
                 : scansFor(versionsRow).length === 0

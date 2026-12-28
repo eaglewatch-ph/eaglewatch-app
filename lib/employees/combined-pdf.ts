@@ -1,12 +1,15 @@
 // lib/employees/combined-pdf.ts
 // Pure core of the 201 Files "download selected as one PDF": a cover page (guard code, the files included, the files skipped, when it was
-// made) followed by each selected scan in the order given. PDFs are merged page by page, JPEG / PNG scans become one page each; anything
-// else, or a file that will not open, is skipped and named on the cover. No I/O: the route reads the objects and passes the bytes in.
+// made) followed by each selected scan in the order given. PDFs are merged page by page, JPEG / PNG / WebP scans become one page each (a
+// WebP is re-encoded to JPEG with sharp first); anything else, or a file that will not open, is skipped and named on the cover. No
+// storage or database I/O: the route reads the objects and passes the bytes in.
+// Server only: sharp must never reach a client bundle (the build then fails), so the file limit the tab shows lives in ./document-file.
+import 'server-only'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 
-export const COMBINED_PDF_MAX_FILES = 40
-// pdf-lib decodes every pixel of a PNG (JPEG data is embedded as is), so the pixels of one pack are capped, read from each header.
-const MAX_PNG_PIXELS = 40_000_000
+// A PNG is decoded pixel by pixel by pdf-lib and a WebP by sharp (JPEG data is embedded as is), so the decoded pixels of one pack are
+// capped, read from each header.
+const MAX_DECODED_PIXELS = 40_000_000
 // signature, then the first chunk: length 13, type IHDR
 const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]
 /** Width x height from the IHDR chunk (bytes 16 to 23); null when the file does not start like a PNG. */
@@ -15,6 +18,9 @@ const pngPixels = (b: Uint8Array) => {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength)
   return v.getUint32(16) * v.getUint32(20)
 }
+
+/** RIFF container holding a WebP. sharp picks its decoder from the bytes, so a file only LABELLED image/webp (an SVG, a TIFF) must not reach it. */
+const isWebp = (b: Uint8Array) => b.length >= 12 && String.fromCharCode(...b.subarray(0, 4), ...b.subarray(8, 12)) === 'RIFFWEBP'
 
 /** `note`: a plain warning printed beside the label on the cover. */
 export type CombinedPdfItem = { label: string; mimeType: string | null; bytes: Uint8Array; note?: string }
@@ -40,23 +46,37 @@ export async function buildCombinedPdf(input: {
   const notes = new Map<number, string>()
   const skipped: CombinedPdfSkipped[] = [...(input.unreadable ?? [])]
 
-  let pngTotal = 0
+  let decodedPixels = 0
+  /** Counts an image's pixels against the pack's cap before it is decoded; false = skipped and named. */
+  const fits = (label: string, pixels: number) => {
+    if (decodedPixels + pixels > MAX_DECODED_PIXELS) {
+      skipped.push({ label, reason: pixels > MAX_DECODED_PIXELS ? 'Image too large to merge' : 'Total size limit reached: download it on its own' })
+      return false
+    }
+    decodedPixels += pixels
+    return true
+  }
   for (const it of input.items) {
     try {
       if (it.mimeType === 'application/pdf') {
         const src = await PDFDocument.load(it.bytes)
         for (const p of await body.copyPages(src, src.getPageIndices())) body.addPage(p)
-      } else if (it.mimeType === 'image/jpeg' || it.mimeType === 'image/png') {
+      } else if (it.mimeType === 'image/jpeg' || it.mimeType === 'image/png' || it.mimeType === 'image/webp') {
+        let bytes = it.bytes
         if (it.mimeType === 'image/png') {
-          const pixels = pngPixels(it.bytes)
+          const pixels = pngPixels(bytes)
           if (pixels === null) throw new Error('not a PNG')
-          if (pngTotal + pixels > MAX_PNG_PIXELS) {
-            skipped.push({ label: it.label, reason: pixels > MAX_PNG_PIXELS ? 'Image too large to merge' : 'Total size limit reached: download it on its own' })
-            continue
-          }
-          pngTotal += pixels
+          if (!fits(it.label, pixels)) continue
+        } else if (it.mimeType === 'image/webp') {
+          if (!isWebp(bytes)) throw new Error('not a WebP')
+          const sharp = (await import('sharp')).default
+          const photo = sharp(bytes)
+          const { width, height } = await photo.metadata() // header only: nothing is decoded yet
+          if (!width || !height) throw new Error('not an image')
+          if (!fits(it.label, width * height)) continue
+          bytes = await photo.rotate().flatten({ background: '#ffffff' }).jpeg({ quality: 85 }).toBuffer()
         }
-        const img = it.mimeType === 'image/png' ? await body.embedPng(it.bytes) : await body.embedJpg(it.bytes)
+        const img = it.mimeType === 'image/png' ? await body.embedPng(bytes) : await body.embedJpg(bytes)
         const scale = Math.min((PAGE_W - 2 * MARGIN) / img.width, (PAGE_H - 2 * MARGIN) / img.height, 1)
         const w = img.width * scale
         const h = img.height * scale

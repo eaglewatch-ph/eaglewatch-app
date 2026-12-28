@@ -14,10 +14,12 @@ export interface MiniColumn<T> {
 interface Props<T> {
   rows: T[]
   columns: MiniColumn<T>[]
-  emptyMessage: string
+  emptyMessage: React.ReactNode
   pageSize?: number
   /** Optional caption rendered above the table (e.g., "Last 30 days"). */
   caption?: string
+  /** Leave the row count off the caption (the rows are not known: still loading, or the load failed). */
+  hideCount?: boolean
 }
 
 export default function MiniIncidentTable<T>({
@@ -26,6 +28,7 @@ export default function MiniIncidentTable<T>({
   emptyMessage,
   pageSize = 5,
   caption,
+  hideCount,
 }: Props<T>) {
   const [page, setPage] = useState(1)
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize))
@@ -37,7 +40,7 @@ export default function MiniIncidentTable<T>({
     <div className="mt-3 border border-gray-200 rounded-lg overflow-hidden bg-white">
       {caption && (
         <div className="px-3 py-1.5 text-[11px] font-medium text-gray-500 bg-gray-50 border-b border-gray-200 uppercase tracking-wide">
-          {caption} <span className="font-normal text-gray-400">· {rows.length}</span>
+          {caption} {!hideCount && <span className="font-normal text-gray-400">· {rows.length}</span>}
         </div>
       )}
       <table className="w-full text-xs border-collapse">

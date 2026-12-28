@@ -9,7 +9,8 @@ import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { uploadLicenseScan } from '@/lib/employees/documents'
-import { DOCUMENT_FILE_ACCEPT, buildDocumentObjectKey, validateDocumentFile } from '@/lib/employees/document-file'
+import { DOCUMENT_FILE_ACCEPT, buildDocumentObjectKey, isCompressibleScan, validateDocumentFile } from '@/lib/employees/document-file'
+import { compressImage, imageMaxDimension, DOCUMENT_SCAN_COMPRESSION, SCAN_LOW_RES_MAX_DIM } from '@/lib/compress-image'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText, failedText, maybeDoneText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
@@ -29,11 +30,29 @@ export default function LescScanUploadButton({ employeeId, licenseTypeId, licens
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
 
-  async function onPick(file: File | undefined) {
-    if (!file || busy) return
-    const valid = validateDocumentFile({ type: file.type, size: file.size })
-    if (!valid.ok) { toast.error(valid.error); return }
+  async function onPick(picked: File | undefined) {
+    if (!picked || busy) return
     setBusy(true)
+    // Every exit before the upload frees the button and lets the same file be picked again.
+    const stop = (error: string) => { toast.error(error); setBusy(false); if (input.current) input.current.value = '' }
+    // A phone photo is re-encoded first, like DocumentRecordDialog: a HEIC is never stored (the server cannot read it).
+    let file = picked
+    if (isCompressibleScan(picked)) {
+      try {
+        file = await compressImage(picked, DOCUMENT_SCAN_COMPRESSION)
+      } catch {
+        // signed-out-ok: client-side image compression, no server action is called in this try
+        stop('Could not process this photo. Try retaking it as JPEG.')
+        return
+      }
+      // Warn (don't block) on a scan too small to read.
+      const maxDim = await imageMaxDimension(file)
+      if (maxDim !== null && maxDim <= SCAN_LOW_RES_MAX_DIM) {
+        toast.warning(`This scan is low resolution (${SCAN_LOW_RES_MAX_DIM}px or smaller) — the document number and dates may not be readable. A sharper photo taken closer to the document is worth a retry.`)
+      }
+    }
+    const valid = validateDocumentFile({ type: file.type, size: file.size })
+    if (!valid.ok) { stop(valid.error); return }
     const key = buildDocumentObjectKey(employeeId, licenseTypeId, file.name)
     const supabase = createClient()
     let saveIssued = false

@@ -139,3 +139,56 @@ describe('readBacklog (dtr-flags-queue)', () => {
     expect(warn).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('readBacklog (seven-day-no-sa)', () => {
+  let warn: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    create.mockReset()
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => warn.mockRestore())
+
+  // an app_settings table that applies the key filter it is given
+  const settings = (rows: { key: string; value: string | null }[], error: unknown = null) => {
+    create.mockReturnValue({
+      from: (table: string) => ({
+        select: () => ({
+          eq: (col: 'key', v: string) => ({
+            maybeSingle: async () => (error ? { data: null, error } : { data: (table === 'app_settings' ? rows.find((r) => r[col] === v) : undefined) ?? null, error: null }),
+          }),
+        }),
+      }),
+    })
+  }
+  const stored = (value: string | null) => [{ key: 'cron.health.seven-day-deliver.last_duration_ms', value: '900' }, { key: 'cron.health.seven-day-deliver.upcoming_no_sa', value }]
+
+  // failure caught: the row saying nothing while guards on day 6 have no SA to tell, or showing a suffix (or the wrong number or noun) when there is nothing to show
+  it.each([
+    ['0', ''],
+    ['1', '· 1 guard on day 6 at a site with no SA login'],
+    ['2', '· 2 guards on day 6 at sites with no SA login'],
+  ])('a stored count of %s reads as "%s"', async (value, suffix) => {
+    settings(stored(value))
+    await expect(readBacklog('seven-day-no-sa')).resolves.toEqual({ suffix, stuck: null, unreadable: false })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  // failure caught: a job that has not stored a count yet (a fresh deploy) showing as unavailable
+  it('no stored key yet adds nothing', async () => {
+    settings([])
+    await expect(readBacklog('seven-day-no-sa')).resolves.toEqual({ suffix: '', stuck: null, unreadable: false })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  // failure caught: a count that cannot be read holding an open alert episode of the job (it says nothing about the job's health), or reading as "nobody"
+  it.each([
+    ['the read errors', () => settings(stored('2'), { code: 'XX000' })],
+    ['the value is not a count', () => settings(stored('two'))],
+    ['the value is empty', () => settings(stored(''))],
+    ['there is no service-role client', () => create.mockImplementation(() => { throw new Error('no env') })],
+  ])('%s → unavailable text, not stuck and NOT unreadable', async (_n, arrange) => {
+    arrange()
+    await expect(readBacklog('seven-day-no-sa')).resolves.toEqual({ suffix: '· backlog count unavailable', stuck: null, unreadable: false })
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+})

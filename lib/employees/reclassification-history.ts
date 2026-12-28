@@ -36,6 +36,7 @@ export async function loadReclassificationHistory(opts: {
     .from('employee_classification_changes')
     .select('id, employee_id, guard_code, from_type, to_type, direction, reason, changed_at, changed_by, employees!employee_id(full_name), detachments!detachment_id(name)', { count: 'exact' })
     .order('changed_at', { ascending: false })
+    .order('id', { ascending: false }) // unique second order: rows sharing a time must not repeat or vanish between pages
 
   if (opts.direction) query = query.eq('direction', opts.direction)
   // Date range — PHT-day bounds (CLAUDE.md invariant #5: phtDayBoundsUtc).
@@ -89,10 +90,12 @@ export async function loadReclassificationHistory(opts: {
   )
   let emailById = new Map<string, string>()
   if (changedByIds.length > 0) {
-    const { data: profiles } = await (supabase as any)
+    const { data: profiles, error: profilesError } = await (supabase as any)
       .from('profiles')
       .select('id, email')
       .in('id', changedByIds)
+    // A failed lookup must not look like "nobody on record".
+    if (profilesError) throw new Error('Could not read the promotions history', { cause: profilesError })
     for (const p of (profiles ?? []) as { id: string; email: string | null }[]) {
       if (p.email) emailById.set(p.id, p.email)
     }

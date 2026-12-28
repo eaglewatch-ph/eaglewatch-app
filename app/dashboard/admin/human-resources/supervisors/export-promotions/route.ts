@@ -136,7 +136,8 @@ export async function GET(req: NextRequest) {
     )
     for (const p of profiles) if (p.email) emailById.set(p.id, p.email)
   } catch (e) {
-    return new Response(`Export failed: ${e instanceof Error ? e.message : 'read failed'}`, { status: 500 })
+    console.error('[export-promotions] could not read who made the changes', { error: e })
+    return new Response('Export failed: could not read who made the changes', { status: 500 })
   }
 
   const rows: ExportRow[] = pageRows.map((r) => ({

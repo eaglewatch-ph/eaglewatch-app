@@ -71,8 +71,8 @@ export default function PermanentOutFilterBar() {
   }
 
   return (
-    <div className="flex flex-wrap items-end gap-3 mb-3">
-      <div className="flex flex-col gap-1">
+    <div className="flex w-full flex-wrap items-end gap-3 mb-3 md:w-auto">
+      <div className="flex w-full flex-col gap-1 md:w-auto">
         <Label htmlFor="po-search" className="text-xs text-muted-foreground">Search</Label>
         <Input
           id="po-search"
@@ -80,7 +80,7 @@ export default function PermanentOutFilterBar() {
           value={search.draft}
           onChange={(e) => search.setDraft(e.target.value)}
           placeholder="name, guard code, or detachment"
-          className={cn(TAP_MD, 'w-64 text-base md:text-sm')}
+          className={cn(TAP_MD, 'w-full text-base md:w-64 md:text-sm')}
         />
       </div>
       <div className="flex flex-col gap-1">

@@ -4,7 +4,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(127);
+select plan(129);
 
 -- ---- fixtures -------------------------------------------------------------------------------------------------------
 -- a1 admin with Deployment edit; a2 admin whose only classification is restricted 'write' on deployment; c1 supervises D1; c2 supervises D2; c3 supervises nothing; b1 an inactive supervisor
@@ -128,6 +128,8 @@ reset role;
 select is((select reply->>'review_status' from t_r where k = 'ao'), 'pending', 'allow: an admin AO submission is a pending row');
 select is((select training_warning->>'curriculum_name' from public.guard_movement_reports where id = (select (reply->>'id')::uuid from t_r where k = 'ao')), 'c', 'training_warning (accepted fact) stored');
 select is((select status from public.employees where id = pg_temp.g(3)), 'on_duty', 'an admin submission applies nothing');
+select ok((select ao_control_no like '26-11-01-%' from public.guard_movement_reports where id = (select (reply->>'id')::uuid from t_r where k = 'ao')), '#396: a pending AO submission is numbered');
+select is((select ao_control_no from public.guard_movement_reports where id = (select (reply->>'id')::uuid from t_r where k = 'sl')), null::text, '#396: a supervisor''s sick leave gets no number');
 
 -- ===== 6. terminal guard and blocking tag =============================================================================
 select pg_temp.mk(31, 'resigned');

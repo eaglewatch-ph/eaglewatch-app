@@ -8,6 +8,7 @@ import { logEmailSend } from '@/lib/notifications/email-log'
 import { emailableKindsForRows } from '@/lib/notifications/emailable-kinds'
 import { getNotificationMetaStrict } from '@/lib/notifications/registry'
 import { isAdminRole } from '@/lib/roles'
+import { ACTIONABLE_EVIDENCE } from '@/lib/fatigue/fatigue-rules'
 import { addDaysPHT, eachDayPHT, todayPHT } from '@/lib/datetime/pht'
 import { SEVEN_DAY_NOTICE_EVENTS } from './notice-copy'
 import { buildSevenDayNoticeEmail } from '@/lib/notifications/templates'
@@ -117,6 +118,13 @@ async function stillEntitled(sb: any, n: Row): Promise<boolean> {
   return res.data === true
 }
 
+/** The guards of a `created` notice with each one's own dates, or null when the payload cannot say who they all are (an older payload, or a list cut at 20: `more` > 0). */
+function noticeGuards(p: Record<string, unknown>): { guard_id: string; first_work_date: string; last_work_date: string }[] | null {
+  if (p.more !== 0 || !Array.isArray(p.guards) || p.guards.length === 0) return null
+  const whole = p.guards.every((g) => typeof g?.guard_id === 'string' && typeof g.first_work_date === 'string' && typeof g.last_work_date === 'string')
+  return whole ? p.guards : null
+}
+
 /** false = what the notice says is no longer true (settle the row, send nothing); throws when a read errors (the row stays for a retry). A kind with no rule, and a payload without the fields its rule needs, count as still true. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function stillActionable(sb: any, n: Row): Promise<boolean> {
@@ -127,7 +135,8 @@ async function stillActionable(sb: any, n: Row): Promise<boolean> {
   const first = str(p.first_work_date)
 
   if (n.kind === 'seven_day.upcoming') {
-    // the eligibility of seven_day_notify_upcoming, asked again; `first` is the expected 7th day. "Today is that day" alone is fine: a night duty of day 6 can still be running past midnight
+    // `first` is the expected 7th day; "today is that day" alone is fine (a night duty of day 6 can still be running past midnight). Asked again, as in seven_day_notify_upcoming: no 7th duty yet, day 6 still
+    // present at this site (the live rows), a six-day streak with an observed start still ending on day 6 there (the streak view, which can lag the live rows by 5 minutes), and no advance request
     if (!guard || !det || !first) return true
     if (todayPHT() > first) return false
     const before = addDaysPHT(first, -1)
@@ -136,6 +145,11 @@ async function stillActionable(sb: any, n: Row): Promise<boolean> {
     const present = (duties ?? []) as { work_date: string; detachment_id: string | null }[]
     // day 7 has started, or day 6 was corrected away or moved to another site
     if (present.some((d) => d.work_date === first) || !present.some((d) => d.work_date === before && d.detachment_id === det)) return false
+    // an earlier duty corrected away leaves day 6 in place but ends the streak the notice speaks of
+    const { data: streak, error: streakErr } = await sb.from('v_dtr_duty_streak_current').select('guard_id').eq('guard_id', guard).eq('current_duty_streak', 6).eq('latest_work_date', before)
+      .eq('detachment_id', det).in('streak_start_evidence', ACTIONABLE_EVIDENCE).limit(1)
+    if (streakErr) throw new Error('checking the duty streak errored')
+    if ((streak ?? []).length === 0) return false
     const { data: asked, error: askedErr } = await sb.from('seven_day_advance_requests').select('id').eq('guard_id', guard).eq('expected_date', first).not('status', 'in', '("expired","used")').limit(1)
     if (askedErr) throw new Error('checking the advance request errored')
     return (asked ?? []).length === 0
@@ -143,15 +157,22 @@ async function stillActionable(sb: any, n: Row): Promise<boolean> {
 
   if (REASON_KINDS.has(n.kind)) {
     const last = str(p.last_work_date)
-    // one `created` notice covers several guards and its guard_id is only the first of them
+    // a notice's days need not be consecutive: its exact dates when the payload lists them, else (an older payload) every date from the first to the last
+    const dates = Array.isArray(p.work_dates) ? p.work_dates.filter((d): d is string => typeof d === 'string') : []
+    // one `created` notice covers several guards (its guard_id is only the first of them) and is told apart from another notice of the same site and dates by its own guard list
     const oneGuard = n.kind !== 'seven_day.created'
+    const guards = oneGuard ? null : noticeGuards(p)
     if (!det || !first || !last || !n.created_at || (oneGuard && !guard)) return true
     // pending_since up to the notice: a day returned after it is a new waiting period with its own notice
-    let q = sb.from('seven_day_duties').select('id').eq('detachment_id', det).gte('work_date', first).lte('work_date', last).in('status', ['pending_sa', 'returned']).lte('pending_since', n.created_at)
+    let q = sb.from('seven_day_duties').select('guard_id, work_date').eq('detachment_id', det).in('status', ['pending_sa', 'returned']).lte('pending_since', n.created_at)
+    q = dates.length > 0 ? q.in('work_date', dates) : q.gte('work_date', first).lte('work_date', last)
     if (oneGuard) q = q.eq('guard_id', guard)
-    const { data: waiting, error } = await q.limit(1)
+    else if (guards) q = q.in('guard_id', guards.map((g) => g.guard_id))
+    // with a guard list every match is read: each day counts only within its own guard's dates
+    const { data: waiting, error } = await (guards ? q : q.limit(1))
     if (error) throw new Error('checking the waiting days errored')
-    return (waiting ?? []).length > 0
+    const days = (waiting ?? []) as { guard_id: string; work_date: string }[]
+    return guards ? days.some((d) => guards.some((g) => g.guard_id === d.guard_id && d.work_date >= g.first_work_date && d.work_date <= g.last_work_date)) : days.length > 0
   }
 
   return true

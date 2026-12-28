@@ -538,6 +538,9 @@ describe('sweepSevenDayEmails: a queued notice that is no longer true is settled
   const upcoming = (id: string, expected: string, extra: Partial<Row> = {}): Row => ({ id, recipient_id: U1, kind: 'seven_day.upcoming', payload: { event_id: id, guard_id: G1, detachment_id: DET, first_work_date: expected }, ...extra })
   const duty6 = (work_date: string, extra: Rec = {}): Rec => ({ guard_id: G1, work_date, status: 'present', detachment_id: DET, ...extra })
 
+  // a qualifying row of the streak view: six straight duty days ending on `latest`
+  const streak6 = (latest: string, extra: Rec = {}): Rec => ({ guard_id: G1, current_duty_streak: 6, latest_work_date: latest, detachment_id: DET, streak_start_evidence: 'rested', ...extra })
+
   // failure caught: a day-6 email that is still right being dropped: on the expected day itself before the 7th duty starts (a night duty past midnight), because of another guard's rows,
   // an absent row on day 7, or an advance request that lapsed
   it.each([
@@ -548,6 +551,7 @@ describe('sweepSevenDayEmails: a queued notice that is no longer true is settled
     const before = expected === '2027-03-03' ? '2027-03-02' : '2027-03-01'
     const { sb, db } = fakeSb([upcoming('u1', expected, retried)], both)
     db.dtr_entries = [duty6(before), duty6(expected, { status: 'absent' }), duty6(expected, { guard_id: G2 })]
+    db.v_dtr_duty_streak_current = [streak6(before, expected === '2027-03-02' ? { streak_start_evidence: 'filing_gap' } : {})]
     db.seven_day_advance_requests = [
       { id: 'q1', guard_id: G1, expected_date: expected, status: 'expired' },
       { id: 'q2', guard_id: G1, expected_date: expected, status: 'used' },
@@ -559,6 +563,7 @@ describe('sweepSevenDayEmails: a queued notice that is no longer true is settled
   })
 
   // failure caught: a queued day-6 email going out after it stopped being true: the SA already asked, day 7 already started, the day is over, or day 6 was corrected away or moved
+  // the streak view still qualifies in each case (it lags the duty rows by up to 5 minutes), so the live rows are what settle it
   it.each<[string, string, Rec[], Rec[]]>([
     ['an advance request exists', '2027-03-03', [duty6('2027-03-02')], [{ id: 'q', guard_id: G1, expected_date: '2027-03-03', status: 'for_approval' }]],
     ['day 7 already has a duty', '2027-03-02', [duty6('2027-03-01'), duty6('2027-03-02', { detachment_id: OTHER })], []],
@@ -570,6 +575,24 @@ describe('sweepSevenDayEmails: a queued notice that is no longer true is settled
     const { sb, db, stamped } = fakeSb([upcoming('u1', expected, retried)], both)
     db.dtr_entries = entries
     db.seven_day_advance_requests = requests
+    db.v_dtr_duty_streak_current = [streak6(expected === '2027-03-03' ? '2027-03-02' : expected === '2027-03-02' ? '2027-03-01' : '2027-02-28')]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1, failed: 0 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(stamped.has('u1')).toBe(true)
+  })
+
+  // failure caught: "guard on a 6th straight day" emailed after an earlier duty was corrected away, so the run is no longer six days (or no longer one the notice would be made for)
+  it.each<[string, Rec]>([
+    ['an earlier duty was corrected away', streak6('2027-03-02', { current_duty_streak: 2 })],
+    ['the start of the streak is no longer observed', streak6('2027-03-02', { streak_start_evidence: 'unknown' })],
+    ['the streak ends on another day', streak6('2027-03-01')],
+    ['the streak is at another site', streak6('2027-03-02', { detachment_id: OTHER })],
+    ['only another guard has such a streak', streak6('2027-03-02', { guard_id: G2 })],
+  ])('settles a day-6 retry without sending when %s', async (_n, row) => {
+    registry.emailKinds = new Set(['seven_day.upcoming'])
+    const { sb, db, stamped } = fakeSb([upcoming('u1', '2027-03-03', retried)], both)
+    db.dtr_entries = [duty6('2027-03-02')]
+    db.v_dtr_duty_streak_current = [row]
     expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1, failed: 0 })
     expect(sendEmail).not.toHaveBeenCalled()
     expect(stamped.has('u1')).toBe(true)
@@ -625,16 +648,77 @@ describe('sweepSevenDayEmails: a queued notice that is no longer true is settled
     expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 1, skipped: 0 })
   })
 
+  const listed = (guard_id: string, first_work_date: string, last_work_date: string) => ({ guard_id, name: 'Demo Guard', first_work_date, last_work_date })
+  const created = (id: string, payload: Rec, extra: Partial<Row> = {}): Row => {
+    const base = reason('seven_day.created', extra)
+    return { ...base, id, payload: { ...base.payload, ...payload } }
+  }
+  const answered = { status: 'for_approval', pending_since: null }
+
+  // failure caught: an answered `created` notice sent because a guard of ANOTHER notice for the same site and dates still waits
+  it('sends only the created notice whose own guard still waits', async () => {
+    registry.emailKinds = new Set(['seven_day.created'])
+    const own = (guard: string) => ({ guard_id: guard, guards: [listed(guard, '2027-02-26', '2027-02-26')], more: 0, work_dates: ['2027-02-26'] })
+    const { sb, db, stamped } = fakeSb([created('a', own(G1)), created('b', own(G2), { recipient_id: U2 })], both)
+    db.seven_day_duties = [day(answered), day({ guard_id: G2 })]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 1, skipped: 1, failed: 0 })
+    expect(sendEmail.mock.calls.map((c) => (c[0] as { to: string }).to)).toEqual(['b@pgtap.invalid'])
+    expect(stamped.size).toBe(2)
+  })
+
+  // failure caught: a day of a listed guard outside that guard's own dates (another notice's day) keeping an answered notice alive
+  it('counts a waiting day only within the dates of its own guard', async () => {
+    registry.emailKinds = new Set(['seven_day.created'])
+    const { sb, db } = fakeSb([created('a', { guards: [listed(G1, '2027-02-26', '2027-02-26'), listed(G2, '2027-02-27', '2027-02-27')], more: 0 })], both)
+    db.seven_day_duties = [day(answered), day({ work_date: '2027-02-27' }), day({ guard_id: G2, work_date: '2027-02-27', ...answered })]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1 })
+  })
+
+  // failure caught: a notice dropped while a guard it covers still waits, because its guard list is cut at 20 or cannot be used and only the listed guards were asked about
+  it.each<[string, Rec]>([
+    ['cut', { guards: [listed(G1, '2027-02-26', '2027-02-27')], more: 1 }],
+    ['empty', { guards: [], more: 0 }],
+    ['malformed', { guards: [{ guard_id: G1 }], more: 0 }],
+  ])('asks about the whole site when the guard list is %s', async (_n, payload) => {
+    registry.emailKinds = new Set(['seven_day.created'])
+    const { sb, db } = fakeSb([created('a', payload)], both)
+    db.seven_day_duties = [day(answered), day({ guard_id: G2 })]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 1, skipped: 0 })
+  })
+
+  // failure caught: an answered notice for days 26 and 28 sent because a separate notice's day 27, which it never mentions, still waits
+  it.each<[string, Rec]>([
+    ['seven_day.overdue', {}],
+    ['seven_day.created', { guards: [listed(G1, '2027-02-26', '2027-02-28')], more: 0 }],
+  ])('settles an answered %s notice when only a day in the gap between its dates waits', async (kind, extra) => {
+    registry.emailKinds = new Set([kind])
+    const base = reason(kind)
+    const { sb, db } = fakeSb([{ ...base, payload: { ...base.payload, last_work_date: '2027-02-28', work_dates: ['2027-02-26', '2027-02-28'], ...extra } }], both)
+    db.seven_day_duties = [day(answered), day({ work_date: '2027-02-27' }), day({ work_date: '2027-02-28', ...answered })]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1 })
+  })
+
+  // failure caught: a notice queued before payloads listed their dates being dropped although a day between its first and last date waits
+  it('uses the first to last range for a payload without work_dates', async () => {
+    registry.emailKinds = new Set(['seven_day.overdue'])
+    const base = reason('seven_day.overdue')
+    const { sb, db } = fakeSb([{ ...base, payload: { ...base.payload, last_work_date: '2027-02-28' } }], both)
+    db.seven_day_duties = [day({ work_date: '2027-02-27' })]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 1, skipped: 0 })
+  })
+
   // failure caught: a read that errors being taken for "no longer true" (the email is lost) or for "still true" (a stale email goes out)
   it.each<[string, Row]>([
     ['dtr_entries', upcoming('p1', '2027-03-03')],
     ['seven_day_advance_requests', upcoming('p1', '2027-03-03')],
+    ['v_dtr_duty_streak_current', upcoming('p1', '2027-03-03')],
     ['seven_day_duties', reason('seven_day.overdue')],
   ])('sends nothing and keeps the row for a retry when the %s read errors', async (name, row) => {
     registry.emailKinds = new Set([row.kind])
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const { sb, db, stamped, parked } = fakeSb([row], both)
     db.dtr_entries = [duty6('2027-03-02')]
+    db.v_dtr_duty_streak_current = [streak6('2027-03-02')]
     db[name] = new Error('read errored')
     expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, failed: 1, skipped: 0 })
     expect(sendEmail).not.toHaveBeenCalled()

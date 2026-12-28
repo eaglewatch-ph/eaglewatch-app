@@ -22,14 +22,15 @@ const gained = Array.from({ length: 26 }, (_, i) => ({
   detachmentId: null, detachment: 'Sample Site', ewYears: 1, outsideYears: 0, totalYears: 1,
 }))
 
-function renderPage(query: string) {
+function renderPage(query: string, group: 'det' | 'client' = 'det') {
   url = query
   window.history.replaceState(null, '', query ? `${PATH}?${query}` : PATH)
   // vitest loads the Pages Router <Link>: with a router in context it fires `onNavigate` as the app's <Link> does.
   render(
     <RouterContext.Provider value={router as never}>
-      <ExperienceFilterBar detachmentOptions={[]} currentDetachment={null} currentScope="ew" currentPreset="30d"
-        currentFrom={null} currentTo={null} currentGroup="det" currentClient={null} clientOptions={[]} />
+      <ExperienceFilterBar detachmentOptions={[{ id: 'd1', name: 'Sample Site' }]} currentDetachment={null} currentScope="ew"
+        currentPreset="30d" currentFrom={null} currentTo={null} currentGroup={group} currentClient={null}
+        clientOptions={[{ id: 'c1', name: 'Sample Client' }]} />
       <ExperienceTables gained={gained} lost={[]} gainedPage={1} lostPage={1}
         lostReasonLabel={url.includes('reason=') ? 'Resigned' : null} clearReasonHref={PATH}
         lostTenureLabel={null} clearTenureHref={PATH} lostReturnedLabel={null} clearReturnedHref={PATH}
@@ -85,5 +86,24 @@ describe('Experience: actions taken before a filter change lands', () => {
     expect(router.push).toHaveBeenLastCalledWith(PATH, { scroll: false })
     click('link', 'Export lost')
     expect(Object.fromEntries(followed.searchParams)).toEqual({ type: 'lost' })
+  })
+
+  // The outgoing picker stays on screen until the grouping change lands.
+  const lastReplaced = () => Object.fromEntries(new URL(router.replace.mock.lastCall![0], 'http://test').searchParams)
+
+  it('keeps Client grouping when a client is picked while switching to Detachment', () => {
+    renderPage('group=client', 'client')
+    click('button', 'Detachment')
+    click('button', 'Filter by client')
+    fireEvent.click(screen.getByRole('option', { name: 'Sample Client' }))
+    expect(lastReplaced()).toEqual({ group: 'client', client: 'c1' })
+  })
+
+  it('keeps Detachment grouping when a detachment is picked while switching to Client', () => {
+    renderPage('')
+    click('button', 'Client')
+    click('button', 'Filter by detachment')
+    fireEvent.click(screen.getByRole('option', { name: 'Sample Site' }))
+    expect(lastReplaced()).toEqual({ detachment: 'd1' })
   })
 })

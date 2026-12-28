@@ -57,13 +57,16 @@ export function ExperienceFilterBar({
   const commitRange = (from: string, to: string) =>
     pushUrl(sp => { if (from && to) { sp.set('from', from); sp.set('to', to); sp.delete('preset') } })
   const setScope = (scope: ExperienceScope) => pushUrl(sp => sp.set('scope', scope))
+  // Each picker also sets its own grouping: the outgoing one stays on screen while a grouping change is pending.
   const setDetachment = (id: string) =>
     pushUrl(sp => {
+      sp.delete('group')
       sp.delete('client') // det and client are mutually exclusive
       id === '__all__' ? sp.delete('detachment') : sp.set('detachment', id)
     })
   const setClient = (id: string) =>
     pushUrl(sp => {
+      sp.set('group', 'client')
       sp.delete('detachment') // det and client are mutually exclusive
       id === '__all__' ? sp.delete('client') : sp.set('client', id)
     })

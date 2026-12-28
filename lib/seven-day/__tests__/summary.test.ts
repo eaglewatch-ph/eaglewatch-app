@@ -68,5 +68,7 @@ describe('7th-day monthly summary counting', () => {
   it('never shows a real share as 0%', () => {
     expect(shareText(1, 256)).toBe('<1%')
     expect(shareText(240, 256)).toBe('94%')
+    expect(shareText(199, 200)).toBe('>99%')   // one case still open must not read as all of them
+    expect(shareText(200, 200)).toBe('100%')
   })
 })

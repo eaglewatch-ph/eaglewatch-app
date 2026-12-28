@@ -124,10 +124,11 @@ export function summarizeSevenDay(cases: readonly SummaryCase[]): SevenDaySummar
   }
 }
 
-/** A share of all cases as shown: a small non-zero share never reads as 0%. */
+/** A share of all cases as shown: a small non-zero share never reads as 0%, and less than every case never reads as 100%. */
 export function shareText(count: number, total: number): string {
   if (!total || !count) return '0%'
   const pct = (count / total) * 100
+  if (pct > 99 && count < total) return '>99%'
   return pct < 1 ? '<1%' : `${Math.round(pct)}%`
 }
 

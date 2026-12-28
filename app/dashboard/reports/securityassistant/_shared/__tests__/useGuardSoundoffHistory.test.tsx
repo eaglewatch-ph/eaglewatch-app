@@ -17,7 +17,10 @@ vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ rpc: async () =
 vi.mock('@/components/reports/ai-grammar/filing-fetch', () => ({ fetchFilingCheck: vi.fn(), fetchFilingKinds: vi.fn(async () => new Set()), cachedFilingKindOff: () => false }))
 vi.mock('@/components/reports/LocationCapture', () => ({ default: () => null }))
 vi.mock('@/components/reports/DetachmentPicker', () => ({ default: () => null }))
-vi.mock('@/components/reports/GuardPicker', () => ({ default: ({ onPick }: { onPick: (g: { id: string; name: string }) => void }) => <button type="button" onClick={() => onPick({ id: 'g1', name: 'Guard One' })}>pick guard</button> }))
+vi.mock('@/components/reports/GuardPicker', () => ({ default: ({ onPick }: { onPick: (g: { id: string | null; name: string }) => void }) => <>
+  <button type="button" onClick={() => onPick({ id: 'g1', name: 'Guard One' })}>pick guard</button>
+  <button type="button" onClick={() => onPick({ id: null, name: 'Typed Name' })}>type a name</button>
+</> }))
 vi.mock('@/components/reports/DeviationPicker', () => ({ default: () => null }))
 vi.mock('@/components/reports/RatingInput', () => ({ default: () => null }))
 vi.mock('@/components/reports/EagerUploader', () => ({ default: () => null }))
@@ -101,6 +104,32 @@ describe('useGuardSoundoffHistory', () => {
     expect(h.result.current.missed).toEqual({ rows: ['A missed'], loading: false, failure: null })
     expect(h.result.current.incorrect).toEqual({ rows: ['A incorrect'], loading: false, failure: null })
   })
+
+  it('try again asks only for the list that did not load, so the loaded one survives a second failure', async () => {
+    missedAction.mockImplementation(OFFLINE)
+    incorrectAction.mockReturnValueOnce(ok('A incorrect')).mockImplementation(OFFLINE)
+    const h = setup()
+    await pick(h, 'a')
+    await act(async () => { h.result.current.retry() })
+    await flush()
+    expect(missedAction).toHaveBeenCalledTimes(2)
+    expect(incorrectAction).toHaveBeenCalledTimes(1)
+    expect(h.result.current.incorrect).toEqual({ rows: ['A incorrect'], loading: false, failure: null })
+    expect(h.result.current.missed.failure).not.toBeNull()
+  })
+
+  it('a try-again answer arriving after another guard was picked is ignored', async () => {
+    let answerA!: (v: unknown) => void
+    const slowA = new Promise((resolve) => { answerA = resolve })
+    missedAction.mockImplementationOnce(OFFLINE).mockReturnValueOnce(slowA).mockReturnValue(ok('B missed'))
+    incorrectAction.mockReturnValue(ok<string>())
+    const h = setup()
+    await pick(h, 'a')
+    await act(async () => { h.result.current.retry() })
+    await pick(h, 'b')
+    await act(async () => { answerA({ ok: true, data: ['A row'] }) })
+    expect(h.result.current.missed.rows).toEqual(['B missed'])
+  })
 })
 
 describe('new inspection form, history wiring (McDonald\'s)', () => {
@@ -119,5 +148,23 @@ describe('new inspection form, history wiring (McDonald\'s)', () => {
     await flush()
     expect(missedAction).toHaveBeenCalledTimes(2)
     expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('no linked guard (none yet, or a typed name) is never shown as a clean history', async () => {
+    missedAction.mockReturnValue(ok())
+    incorrectAction.mockReturnValue(ok())
+    render(<SAInspectionSPForm detachments={[]} minsSinceLast={null} todayPht="2026-11-04" userId="u1" />)
+    const notLookedUp = () => {
+      expect(screen.getByText('Pick a guard from the list to see their missed sound-offs.')).toBeInTheDocument()
+      expect(screen.getByText('Pick a guard from the list to see their incorrect sound-offs.')).toBeInTheDocument()
+      expect(screen.queryByText(/No (missed|incorrect) sound-offs/)).toBeNull()
+      expect(screen.getByText('Missed sound-offs (last 30 days)').textContent).not.toContain('· 0')
+    }
+    notLookedUp()
+    fireEvent.click(screen.getByRole('button', { name: 'pick guard' }))
+    await flush()
+    expect(screen.getByText('No missed sound-offs in the last 30 days.')).toBeInTheDocument()   // a linked guard with none still says so
+    fireEvent.click(screen.getByRole('button', { name: 'type a name' }))
+    notLookedUp()
   })
 })

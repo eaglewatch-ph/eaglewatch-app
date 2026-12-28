@@ -8,53 +8,71 @@ import { actionFailureText } from '@/lib/ui/failure-text'
 
 type Answer<Row> = { ok?: true; data?: Row[]; error?: string }
 type Kind = 'missed' | 'incorrect'
-type Settled<Row> = { rows: Row[]; failure: string | null }
 
-export interface GuardHistoryList<Row> extends Settled<Row> {
+export interface GuardHistoryList<Row> {
+  rows: Row[]
   loading: boolean
+  failure: string | null
+  /** No linked guard (none picked, cleared, or a typed name): nothing was looked up. */
+  noGuard?: true
 }
 
-const NOTHING: Settled<never> = { rows: [], failure: null }
+const NOT_LOOKED_UP: GuardHistoryList<never> = { rows: [], loading: false, failure: null, noGuard: true }
+const LOADING: GuardHistoryList<never> = { rows: [], loading: true, failure: null }
 
-function settle<Row>(answer: PromiseSettledResult<Answer<Row>>, kind: Kind): Settled<Row> {
+function settle<Row>(answer: PromiseSettledResult<Answer<Row>>, kind: Kind): GuardHistoryList<Row> {
   const fallback = `Couldn't load this guard's ${kind} sound-offs. Check your connection, then try again.`
   if (answer.status === 'rejected') {
     addBreadcrumbLazy('action.rejected', `sa-inspection:${kind}-soundoffs`)
-    return { rows: [], failure: actionFailureText(answer.reason, fallback) }
+    return { rows: [], loading: false, failure: actionFailureText(answer.reason, fallback) }
   }
-  if (!answer.value.ok) return { rows: [], failure: fallback }
-  return { rows: answer.value.data ?? [], failure: null }
+  if (!answer.value.ok) return { rows: [], loading: false, failure: fallback }
+  return { rows: answer.value.data ?? [], loading: false, failure: null }
 }
 
-/** Pass the form's own two server actions (module-level functions, so `pick` and `retry` stay stable). */
+/** Pass the form's own two server actions (module-level functions, so `pick` stays stable). */
 export function useGuardSoundoffHistory<M, I>(
   getMissed: (guardId: string) => Promise<Answer<M>>,
   getIncorrect: (guardId: string) => Promise<Answer<I>>,
 ) {
-  const [state, setState] = useState<{ loading: boolean; missed: Settled<M>; incorrect: Settled<I> }>(
-    { loading: false, missed: NOTHING, incorrect: NOTHING },
-  )
+  const [missed, setMissed] = useState<GuardHistoryList<M>>(NOT_LOOKED_UP)
+  const [incorrect, setIncorrect] = useState<GuardHistoryList<I>>(NOT_LOOKED_UP)
   const guardIdRef = useRef<string | null>(null)
-  const latestRequest = useRef(0)   // only the newest pick may write: an earlier guard's late answer is dropped
+  const latestPick = useRef(0)   // only the newest pick may write: an earlier guard's late answer is dropped
 
-  const load = useCallback(async () => {
-    const guardId = guardIdRef.current
-    const request = ++latestRequest.current
-    setState({ loading: !!guardId, missed: NOTHING, incorrect: NOTHING })
-    if (!guardId) return
-    const [missed, incorrect] = await Promise.allSettled([getMissed(guardId), getIncorrect(guardId)])
-    if (request !== latestRequest.current) return
-    setState({ loading: false, missed: settle(missed, 'missed'), incorrect: settle(incorrect, 'incorrect') })
-  }, [getMissed, getIncorrect])
+  const loadMissed = useCallback(async (guardId: string) => {
+    const pickNo = latestPick.current
+    setMissed(LOADING)
+    const [answer] = await Promise.allSettled([getMissed(guardId)])
+    if (pickNo === latestPick.current) setMissed(settle(answer, 'missed'))
+  }, [getMissed])
+
+  const loadIncorrect = useCallback(async (guardId: string) => {
+    const pickNo = latestPick.current
+    setIncorrect(LOADING)
+    const [answer] = await Promise.allSettled([getIncorrect(guardId)])
+    if (pickNo === latestPick.current) setIncorrect(settle(answer, 'incorrect'))
+  }, [getIncorrect])
 
   const pick = useCallback((g: { id: string | null }) => {
+    latestPick.current++
     guardIdRef.current = g.id
-    void load()
-  }, [load])
+    if (!g.id) {
+      setMissed(NOT_LOOKED_UP)
+      setIncorrect(NOT_LOOKED_UP)
+      return
+    }
+    void loadMissed(g.id)
+    void loadIncorrect(g.id)
+  }, [loadMissed, loadIncorrect])
 
-  const retry = useCallback(() => { void load() }, [load])
+  // Only what did not load is asked for again; a loaded list keeps its rows.
+  const retry = useCallback(() => {
+    const guardId = guardIdRef.current
+    if (!guardId) return
+    if (missed.failure) void loadMissed(guardId)
+    if (incorrect.failure) void loadIncorrect(guardId)
+  }, [missed.failure, incorrect.failure, loadMissed, loadIncorrect])
 
-  const missed: GuardHistoryList<M> = { ...state.missed, loading: state.loading }
-  const incorrect: GuardHistoryList<I> = { ...state.incorrect, loading: state.loading }
   return { missed, incorrect, pick, retry }
 }

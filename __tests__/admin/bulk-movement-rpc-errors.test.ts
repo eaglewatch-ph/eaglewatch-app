@@ -36,7 +36,7 @@ vi.mock('@/lib/supabase/server', () => ({
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => ({}) }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: async () => ({ ok: true, access: { userId: 'u1' } }) }))
 vi.mock('@/lib/rate-limit/wrap', () => ({ gate: async () => ({ allowed: true }), rateLimitError: () => new Error('limited') }))
-vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(), AUDIT_ACTIONS: { movement: {} } }))
+vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(async () => {}), AUDIT_ACTIONS: { movement: {} } }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: async () => '2026-11-13' }))
 vi.mock('@/lib/datetime/pht', async (orig) => ({ ...(await orig<object>()), todayPHT: () => '2026-11-13' }))
 vi.mock('@/lib/dashboard/closed-stores-active-guards', () => ({ getClosedStoresWithActiveGuards: async () => [{ id: 'g1' }] }))
@@ -134,5 +134,13 @@ describe('permanent-out-supervisor anomaly (#1913 fold-in)', () => {
     expect(m.clearArgs).toEqual({ p_pairs: [{ employee_id: 'e1', detachment_id: 'det-1' }] })
     expect(res).toEqual({ ok: false, error: 'None of the selected people are permanently out (already resolved?).' })
     expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // catches: a pair the database skipped (that person is still working) being counted and audited as cleared
+  it('counts and audits only the pairs the database deleted', async () => {
+    m.clearResult = { data: [{ employee_id: 'e2', detachment_id: 'det-2' }], error: null }
+    const res = await clearPermanentOutAssignments([...pairs, { employeeId: 'e2', detachmentId: 'det-2' }])
+    expect(res).toEqual({ ok: true, cleared: 1 })
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ metadata: { cleared: 1, pairs: ['e2:det-2'] } }))
   })
 })

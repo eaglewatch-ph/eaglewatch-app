@@ -416,7 +416,7 @@ describe('the approvals list (both clients)', () => {
   // The menu number counts waiting days, not cases: a total that also counted a case's decided days would still not explain it.
   it('counts the cases shown and only their days still waiting', () => {
     renderList(listOf([group([day('a', 'for_approval'), day('c', 'for_approval', { work_date: '2026-10-08' }), day('d', 'approved', { work_date: '2026-10-09' })]), planet()]))
-    const total = () => screen.getByRole('button', { name: /^Waiting/ })
+    const total = () => screen.getByRole('button', { name: /^Waiting(?!,)/ })
     expect(total()).toHaveTextContent('2 cases, 3 days')
     fireEvent.change(screen.getByLabelText('Client'), { target: { value: 'planet-sports' } })
     expect(total()).toHaveTextContent('1 case, 1 day')

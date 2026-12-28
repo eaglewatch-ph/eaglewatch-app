@@ -246,3 +246,4 @@ full record.
 - 2026-12-28 · #432 · 7th-Day Approvals: one list of waiting cases for both clients (#393) · risk high · rounds 6 · arbiter 6 (fix-verify 4, opus 4) · awaiting-owner-merge · Codex 7d: 267 runs (100 high)
 - 2026-12-28 · #450 · Promotions search: a failed lookup shows an error, not an empty history or CSV (#446) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 276 runs (105 high)
 - 2026-12-28 · #417 · A guard's day counts UIRs from every site for an SA (#405) · risk high · rounds 4 · arbiter 4 · awaiting-owner-merge · Codex 7d: 278 runs (107 high)
+- 2026-12-28 · #451 · Accessibility: the Needs an HR check list no longer times out; Address flags is now Profile flags · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 282 runs (109 high)

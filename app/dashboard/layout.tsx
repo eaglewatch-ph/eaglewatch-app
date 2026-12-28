@@ -10,6 +10,7 @@ import { Toaster } from '@/components/ui/sonner'
 import FlashToast from '@/components/FlashToast'
 import { AdminNotificationBellLoader } from '@/components/admin/AdminNotificationBellLoader'
 import HeartbeatTracker from '@/components/HeartbeatTracker'
+import PausedOnMovedCheck from '@/components/PausedOnMovedCheck'
 import EnrollmentSync from '@/components/training/EnrollmentSync'
 import QueueRunner from '@/components/offline/QueueRunner'
 import PickerCacheSeeder from '@/components/offline/PickerCacheSeeder'
@@ -270,18 +271,20 @@ export default async function DashboardLayout({
               <RootWidgetBoundary label="LayoutOverflowWatch">
                 <LayoutOverflowWatch surface="dashboard" skipPrefixes={[PORTAL_BASE]} />
               </RootWidgetBoundary>
-              <HeartbeatTracker />
-              <EnrollmentSync />
-              {/* Keyed by identity like CmdKProvider: impersonation start/stop swaps the account without a
-                  reload, and the tidy, the seed and the queue drain must start over for the new one. The
-                  tidy runs for every role (an admin-only session still tidies the phone). These three are
-                  siblings, so each key carries its own prefix: the same bare id on all of them is a React
-                  duplicate-key warning on every page. */}
-              <OfflineDataOwner key={`offline-owner:${profile?.id ?? 'anonymous'}`} />
-              <QueueRunner key={`queue-runner:${profile?.id ?? 'anonymous'}`} />
-              {seedsOfflineCache && <PickerCacheSeeder key={`picker-seed:${profile?.id ?? 'anonymous'}`} />}
-              {/* Every signed-in role, the admin tier too (not behind seedsOfflineCache): the saved guide copy refreshes or is removed here. */}
-              {profile?.id && <GuideOfflineSeeder key={`guide-seed:${profile.id}`} />}
+              <PausedOnMovedCheck>
+                <HeartbeatTracker />
+                <EnrollmentSync />
+                {/* Keyed by identity like CmdKProvider: impersonation start/stop swaps the account without a
+                    reload, and the tidy, the seed and the queue drain must start over for the new one. The
+                    tidy runs for every role (an admin-only session still tidies the phone). These three are
+                    siblings, so each key carries its own prefix: the same bare id on all of them is a React
+                    duplicate-key warning on every page. */}
+                <OfflineDataOwner key={`offline-owner:${profile?.id ?? 'anonymous'}`} />
+                <QueueRunner key={`queue-runner:${profile?.id ?? 'anonymous'}`} />
+                {seedsOfflineCache && <PickerCacheSeeder key={`picker-seed:${profile?.id ?? 'anonymous'}`} />}
+                {/* Every signed-in role, the admin tier too (not behind seedsOfflineCache): the saved guide copy refreshes or is removed here. */}
+                {profile?.id && <GuideOfflineSeeder key={`guide-seed:${profile.id}`} />}
+              </PausedOnMovedCheck>
               <BreadcrumbProvider>
                 {/* One trail for every page, built from the URL; pages refine it
                     via BreadcrumbName / SetBreadcrumbs / HideBreadcrumbs. This

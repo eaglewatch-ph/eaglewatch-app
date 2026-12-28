@@ -10,13 +10,15 @@
 --   ACTIVATE  activation closing the legacy path with no payroll data (replay), or with no covering period, or moving the floor on a second call; reachable by a session.
 --   GRANTS    a read routine executable by anon / PUBLIC; a DEFINER read bypassing RLS; an unpinned search_path.
 --   REGISTRY  a notifiable event kind without an (enabled, in-app only, personal source) registry row.
+--   OWN       an approver with a second login linked to the same employee offered their own day / request (or their own decision to reopen): the page compares logins,
+--             the decision compares the PERSON, so the whole write fails with P0403 (migration 20270312100000).
 -- Users: 1 SA of A · 2 SA of B · 3 supervisor-only of A · 4 coverer of A (01-10..12) · 5 admin (view + edit) · 6 read-restricted admin · 7 view-only admin · 8 unclassified admin ·
---        9 read-restricted admin who is also sa + supervisor at A · 10 inactive SA · 11 guard · 12 department_manager. Sites A, B (McDonalds), P (Planet Sports).
+--        9 read-restricted admin who is also sa + supervisor at A · 10 inactive SA · 11 guard · 12 department_manager · 13, 14 (OWN only) two more admin logins of user 1's employee. Sites A, B (McDonalds), P (Planet Sports).
 -- Duties: 01 A 01-10 approved (old link at B) · 02 B 01-10 for_approval (old link at A) · 03 P 01-11 pending · 04 A 01-20 for_approval · 05 A 01-25 pending 3 days (overdue) · 11..13 guard 23 (current month) and 14, 15 guard 24 (previous month), both at P.
 -- The January 2027 days are fixed dates; everything that follows the clock sits at the Planet Sports site, so no McDonalds list, count or page position depends on today's date.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(95);
+select plan(103);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -309,18 +311,18 @@ reset role;
 
 -- ===== GRANTS (h28): explicit EXECUTE, INVOKER reads, pinned search_path =========================================================
 select is((select string_agg(proname || ':' || has_function_privilege('authenticated', oid, 'EXECUTE') || has_function_privilege('anon', oid, 'EXECUTE') || has_function_privilege('service_role', oid, 'EXECUTE'), ',' order by proname)
-             from pg_proc where pronamespace = 'public'::regnamespace and proname in ('seven_day_page', 'seven_day_lookup', 'seven_day_by_id', 'seven_day_pending_count', 'seven_day_group_json', 'seven_day_submission_json', 'seven_day_decision_json')),
-          'seven_day_by_id:truefalsetrue,seven_day_decision_json:truefalsetrue,seven_day_group_json:truefalsetrue,seven_day_lookup:truefalsetrue,seven_day_page:truefalsetrue,seven_day_pending_count:truefalsetrue,seven_day_submission_json:truefalsetrue',
+             from pg_proc where pronamespace = 'public'::regnamespace and proname in ('seven_day_page', 'seven_day_lookup', 'seven_day_by_id', 'seven_day_pending_count', 'seven_day_group_json', 'seven_day_submission_json', 'seven_day_decision_json', 'seven_day_viewer_is_submitter', 'seven_day_viewer_is_decider')),
+          'seven_day_by_id:truefalsetrue,seven_day_decision_json:truefalsetrue,seven_day_group_json:truefalsetrue,seven_day_lookup:truefalsetrue,seven_day_page:truefalsetrue,seven_day_pending_count:truefalsetrue,seven_day_submission_json:truefalsetrue,seven_day_viewer_is_decider:truefalsetrue,seven_day_viewer_is_submitter:truefalsetrue',
           'read routines: EXECUTE for authenticated + service_role, never anon');
 select is((select has_function_privilege('authenticated', 'public.seven_day_activate()', 'EXECUTE')::text || has_function_privilege('anon', 'public.seven_day_activate()', 'EXECUTE')::text || has_function_privilege('service_role', 'public.seven_day_activate()', 'EXECUTE')::text),
           'falsefalsetrue', 'seven_day_activate: service_role only');
-select is((select count(*)::int from pg_proc p, aclexplode(p.proacl) a where p.pronamespace = 'public'::regnamespace and a.grantee = 0 and p.proname in ('seven_day_page', 'seven_day_lookup', 'seven_day_by_id', 'seven_day_pending_count', 'seven_day_group_json', 'seven_day_submission_json', 'seven_day_decision_json', 'seven_day_activate')),
-          0, 'no PUBLIC grant on any of the eight');
-select is((select string_agg(proname || ':' || prosecdef::text, ',' order by proname) from pg_proc where pronamespace = 'public'::regnamespace and proname in ('seven_day_page', 'seven_day_lookup', 'seven_day_by_id', 'seven_day_pending_count', 'seven_day_group_json', 'seven_day_submission_json', 'seven_day_decision_json', 'seven_day_activate')),
-          'seven_day_activate:true,seven_day_by_id:false,seven_day_decision_json:false,seven_day_group_json:false,seven_day_lookup:false,seven_day_page:false,seven_day_pending_count:false,seven_day_submission_json:false',
-          'the read routines are SECURITY INVOKER (RLS decides); only the activation function is DEFINER');
-select is((select count(*)::int from pg_proc where pronamespace = 'public'::regnamespace and proname in ('seven_day_page', 'seven_day_lookup', 'seven_day_by_id', 'seven_day_pending_count', 'seven_day_group_json', 'seven_day_submission_json', 'seven_day_decision_json', 'seven_day_activate')
-             and (proconfig is null or not ('search_path=""' = any (proconfig)))), 0, 'all eight pin search_path to empty');
+select is((select count(*)::int from pg_proc p, aclexplode(p.proacl) a where p.pronamespace = 'public'::regnamespace and a.grantee = 0 and p.proname in ('seven_day_page', 'seven_day_lookup', 'seven_day_by_id', 'seven_day_pending_count', 'seven_day_group_json', 'seven_day_submission_json', 'seven_day_decision_json', 'seven_day_activate', 'seven_day_viewer_is_submitter', 'seven_day_viewer_is_decider')),
+          0, 'no PUBLIC grant on any of the ten');
+select is((select string_agg(proname || ':' || prosecdef::text, ',' order by proname) from pg_proc where pronamespace = 'public'::regnamespace and proname in ('seven_day_page', 'seven_day_lookup', 'seven_day_by_id', 'seven_day_pending_count', 'seven_day_group_json', 'seven_day_submission_json', 'seven_day_decision_json', 'seven_day_activate', 'seven_day_viewer_is_submitter', 'seven_day_viewer_is_decider')),
+          'seven_day_activate:true,seven_day_by_id:false,seven_day_decision_json:false,seven_day_group_json:false,seven_day_lookup:false,seven_day_page:false,seven_day_pending_count:false,seven_day_submission_json:false,seven_day_viewer_is_decider:true,seven_day_viewer_is_submitter:true',
+          'the read routines are SECURITY INVOKER (RLS decides); DEFINER only: activation, and the two viewer flags (they ask the private identity helper)');
+select is((select count(*)::int from pg_proc where pronamespace = 'public'::regnamespace and proname in ('seven_day_page', 'seven_day_lookup', 'seven_day_by_id', 'seven_day_pending_count', 'seven_day_group_json', 'seven_day_submission_json', 'seven_day_decision_json', 'seven_day_activate', 'seven_day_viewer_is_submitter', 'seven_day_viewer_is_decider')
+             and (proconfig is null or not ('search_path=""' = any (proconfig)))), 0, 'all ten pin search_path to empty');
 set local role anon;
 select set_config('request.jwt.claims', '{"role":"anon"}', true);
 select is(pg_temp.st($$ select public.seven_day_page('mcdonalds') $$), '42501', 'anon: seven_day_page -> 42501');
@@ -335,6 +337,44 @@ select is((select count(*)::int from public.notification_registry where key like
 select is((select count(*)::int from public.notification_registry r, pg_constraint c
             where r.key like 'seven_day.%' and c.conrelid = 'public.seven_day_events'::regclass and c.contype = 'c' and pg_get_constraintdef(c.oid) like '%''' || substr(r.key, 11) || '''%'
               and pg_get_constraintdef(c.oid) like '%event = ANY%'), 15, 'every registry key but the day-6 one (read from the streak view, no event) is the name of a real seven_day_events.event');
+
+-- ===== OWN: "is this mine?" is about the person, not the login (the flags follow seven_day_identity_conflict) ======================
+-- login 14 reads: user 1 (submitter of duty 04 and advance A), 13 (decider of duty 20) and 14 are one employee; user 5 is somebody else
+insert into auth.users (id, email, aud, role)
+select pg_temp.u(n), 'pgtap-sdr-' || n || '@pgtap.invalid', 'authenticated', 'authenticated' from generate_series(13, 14) n;
+update public.profiles set roles = array['admin'], status = 'active', admin_classifications = array['deployment'] where id in (pg_temp.u(13), pg_temp.u(14));
+update public.employees set linked_user_ids = array[pg_temp.u(13), pg_temp.u(14)] where id = pg_temp.e(1);
+insert into public.seven_day_decisions (id, submission_id, outcome, note, decided_by_login, decided_by_employee, decided_by_employee_set) values
+  (pg_temp.dec(2), pg_temp.sub(2), 'approved', null, pg_temp.u(13), pg_temp.e(1), array[pg_temp.e(1)]);
+insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, current_submission_id, current_decision_id) values
+  (pg_temp.duty(20), pg_temp.e(22), '2027-01-28', pg_temp.d(2), 'mcdonalds', 'DS', '2027-01-22', true, 7, 'approved', pg_temp.sub(2), pg_temp.dec(2));
+-- the flag as the page returns it: of a day's current submission / decision, and of an advance request's current submission
+create function pg_temp.own(p_duty int, p_part text default 'current_submission', p_flag text default 'viewer_is_submitter') returns text language sql stable as $$
+  select coalesce((select dy -> p_part ->> p_flag from jsonb_array_elements(pg_temp.pg() -> 'groups') g, jsonb_array_elements(g -> 'days') dy
+                    where dy ->> 'id' = pg_temp.duty(p_duty)::text), 'absent') $$;
+create function pg_temp.ownd(p_duty int) returns text language sql stable as $$ select pg_temp.own(p_duty, 'current_decision', 'viewer_is_decider') $$;
+create function pg_temp.owna(p_adv int) returns text language sql stable as $$
+  select coalesce((select a -> 'current_submission' ->> 'viewer_is_submitter' from jsonb_array_elements(pg_temp.pg() -> 'advance') a where a ->> 'id' = pg_temp.adv(p_adv)::text), 'absent') $$;
+create function pg_temp.approve(p_duty int) returns text language sql volatile as $$
+  select pg_temp.st(format('select public.seven_day_decide(array[%L]::uuid[], array[%s], ''approved'', null)', pg_temp.duty(p_duty),
+                           (select version from public.seven_day_duties where id = pg_temp.duty(p_duty)))) $$;
+grant execute on function pg_temp.own(int, text, text), pg_temp.ownd(int), pg_temp.owna(int), pg_temp.approve(int) to public;
+set local role authenticated;
+select pg_temp.act(14);
+select is(pg_temp.own(4), 'true', 'linked login of the submitter: the day reads as their own submission (FAILS IF the page only knows the login id)');
+select is(pg_temp.owna(1), 'true', 'linked login of the submitter: the advance request reads as their own too');
+select is(pg_temp.ownd(20), 'true', 'linked login of the decider: the approved day reads as their own decision (Reopen is another approver''s)');
+select pg_temp.act(5);
+select is(pg_temp.own(4) || ' ' || pg_temp.owna(1) || ' ' || pg_temp.ownd(20), 'false false false', 'another admin: neither the submission nor the decision is theirs');
+select pg_temp.act(1);
+select is(pg_temp.own(4), 'true', 'the submitter''s own login: true');
+select pg_temp.act(13);
+select is(pg_temp.ownd(20), 'true', 'the decider''s own login: true');
+-- agreement: for login 14 the flag is true exactly where the decision is refused as their own (day 04 theirs, day 02 somebody else's)
+select pg_temp.act(14);
+select is(pg_temp.own(4) || ':' || pg_temp.approve(4), 'true:P0403', 'the page''s flag and the decision agree on the viewer''s own day');
+select is(pg_temp.own(2) || ':' || pg_temp.approve(2), 'false:ok', 'the page''s flag and the decision agree on another person''s day');
+reset role;
 
 -- ===== ADVANCE LIST CAP: 201 open requests of one site, only the first 200 are listed =============================================
 -- last on purpose: the extra rows (a Planet Sports guard, d3) sit after every check that counts advance requests

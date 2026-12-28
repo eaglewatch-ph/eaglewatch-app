@@ -103,6 +103,22 @@ describe('buttons follow the matrix', () => {
     expect(names()).toContain('Reopen')
   })
 
+  // A second login of the same employee: the login ids differ, the database still refuses the decision (P0403), so only its flag can say so.
+  it("does not let the viewer select or decide a day the database calls their own, whatever login filed it", () => {
+    renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: true } })])]) })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeDisabled()
+    expect(names()).not.toContain('Approve')
+    cleanup()
+    renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: false } })])]) })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeEnabled()
+    expect(names()).toContain('Approve')
+  })
+
+  it('does not offer Reopen when the database calls the decision the viewer\'s own, whatever login made it', () => {
+    renderQueue({ rights: ADMIN, page: pageOf([group([day('c', 'approved', { current_submission: SUB, current_decision: { ...DEC, outcome: 'approved', decided_by_login: 'other', viewer_is_decider: true } })])]) })
+    expect(names()).not.toContain('Reopen')
+  })
+
   it('shows "Too many days" instead of Justify when a streak has more than 100 open days', () => {
     const many = Array.from({ length: 101 }, (_, i) => day(`d${i}`, 'pending_sa', { work_date: '2026-10-07' }))
     renderQueue({ page: pageOf([group(many)]) })
@@ -214,6 +230,13 @@ describe('the day 5-6 panel and advance requests follow the matrix', () => {
     cleanup()
     renderQueue({ rights: ADMIN, page: pageOf([], [request('for_approval', ME)]) })
     expect(names()).not.toContain('Approve')
+  })
+
+  it('shows no Approve on an advance request the database calls the viewer\'s own, filed from another login', () => {
+    const r = request('for_approval')
+    renderQueue({ rights: ADMIN, page: pageOf([], [{ ...r, current_submission: { ...SUB, viewer_is_submitter: true } }]) })
+    expect(names()).not.toContain('Approve')
+    expect(names()).not.toContain('Reject')
   })
 
   it('opens the form in advance mode from Request ahead', async () => {

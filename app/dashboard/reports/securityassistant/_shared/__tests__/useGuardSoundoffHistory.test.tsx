@@ -29,7 +29,7 @@ const OFFLINE = () => Promise.reject(new TypeError('Failed to fetch'))
 const flush = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve() })
 const ok = <T,>(...data: T[]) => Promise.resolve({ ok: true as const, data })
 const setup = () => renderHook(() => useGuardSoundoffHistory<string, string>(missedAction, incorrectAction))
-const pick = async (h: ReturnType<typeof setup>, id: string | null) => { act(() => { void h.result.current.pick({ id }) }); await flush() }
+const pick = async (h: ReturnType<typeof setup>, id: string | null) => { await act(async () => { h.result.current.pick({ id }) }); await flush() }
 
 beforeEach(() => { vi.resetAllMocks() })
 
@@ -95,7 +95,7 @@ describe('useGuardSoundoffHistory', () => {
     incorrectAction.mockImplementationOnce(OFFLINE).mockReturnValue(ok('A incorrect'))
     const h = setup()
     await pick(h, 'a')
-    act(() => { h.result.current.retry() })
+    await act(async () => { h.result.current.retry() })
     await flush()
     expect(missedAction).toHaveBeenLastCalledWith('a')
     expect(h.result.current.missed).toEqual({ rows: ['A missed'], loading: false, failure: null })

@@ -61,12 +61,14 @@ export async function GET(req: NextRequest) {
   let searchMatchesNothing = false
   if (search) {
     const like = `%${search}%`
-    const [{ data: emps }, { data: dets }] = await Promise.all([
+    const [{ data: emps, error: empsError }, { data: dets, error: detsError }] = await Promise.all([
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any).from('employees').select('id').ilike('full_name', like).limit(100),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any).from('detachments').select('id').ilike('name', like).limit(100),
     ])
+    // A failed lookup must not look like "no match" and download an empty CSV.
+    if (empsError || detsError) return new Response('Export failed: could not search the promotions history', { status: 500 })
     const empIds = ((emps ?? []) as { id: string }[]).map((e) => e.id)
     const detIds = ((dets ?? []) as { id: string }[]).map((d) => d.id)
     // Inside .or() the ilike wildcard is `*` (not `%`) and reserved chars

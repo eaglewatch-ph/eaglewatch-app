@@ -46,12 +46,15 @@ export async function loadReclassificationHistory(opts: {
   const search = opts.q?.trim()
   if (search) {
     const like = `%${search}%`
-    const [{ data: emps }, { data: dets }] = await Promise.all([
+    const [{ data: emps, error: empsError }, { data: dets, error: detsError }] = await Promise.all([
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any).from('employees').select('id').ilike('full_name', like).limit(100),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any).from('detachments').select('id').ilike('name', like).limit(100),
     ])
+    const lookupError = empsError ?? detsError
+    // A failed lookup must not look like "no match".
+    if (lookupError) throw new Error('Could not read the promotions history', { cause: lookupError })
     const empIds = ((emps ?? []) as { id: string }[]).map((e) => e.id)
     const detIds = ((dets ?? []) as { id: string }[]).map((d) => d.id)
     // Build the .or() over base-table columns. Two gotchas: inside .or() the

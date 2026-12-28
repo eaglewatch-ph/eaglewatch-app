@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 const m = vi.hoisted(() => ({
   eq: vi.fn(),
+  failTable: '',
   loader: vi.fn(),
   gate: vi.fn(async (): Promise<Response | null> => null),
   clientBuilt: vi.fn(),
@@ -30,7 +31,9 @@ vi.mock('@/lib/supabase/server', () => ({
         for (const f of ['select', 'order', 'limit', 'gte', 'lte', 'in', 'or', 'ilike']) b[f] = () => b
         b.eq = (...a: unknown[]) => { m.eq(...a); return b }
         b.range = async () => ({ data: m.rows, count: m.rows.length })
-        b.then = (resolve: (v: unknown) => unknown) => resolve({ data: table === 'employee_classification_changes' ? m.rows : [], error: null })
+        b.then = (resolve: (v: unknown) => unknown) => resolve(table === m.failTable
+          ? { data: null, error: { message: 'synthetic db failure' } }
+          : { data: table === 'employee_classification_changes' ? m.rows : [], error: null })
         return b
       },
     }
@@ -52,6 +55,7 @@ const lateralRow = {
 beforeEach(() => {
   vi.clearAllMocks()
   m.rows = []
+  m.failTable = ''
   m.gate.mockResolvedValue(null)
   m.loader.mockResolvedValue({ rows: [lateralRow], total: 1, pageSize: 50 })
 })
@@ -99,5 +103,25 @@ describe('CSV export section gate', () => {
     const res = await GET({ nextUrl: new URL('http://x/api') } as never)
     expect(res.status).toBe(200)
     expect(m.gate).toHaveBeenCalledWith('human-resources')
+  })
+})
+
+describe('a failed search lookup', () => {
+  // Failure caught: the search first looks up matching ids; a lookup error read as "no match" shows an empty history
+  // (or downloads an empty CSV with status 200) although records exist.
+  it.each(['employees', 'detachments'])('the history loader throws instead of returning an empty history (%s lookup)', async (table) => {
+    m.failTable = table
+    const { loadReclassificationHistory } = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>(
+      '@/lib/employees/reclassification-history')
+    await expect(loadReclassificationHistory({ q: 'Test' })).rejects.toThrow('Could not read the promotions history')
+  })
+
+  it.each(['employees', 'detachments'])('the CSV export answers 500 without the database message (%s lookup)', async (table) => {
+    m.failTable = table
+    const res = await GET({ nextUrl: new URL('http://x/api?q=Test') } as never)
+    expect(res.status).toBe(500)
+    const text = await res.text()
+    expect(text).toContain('Export failed:')
+    expect(text).not.toContain('synthetic db failure')
   })
 })

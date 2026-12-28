@@ -117,6 +117,15 @@ describe('the view-as bar lookup on pages anyone can open', () => {
     }
   })
 
+  it('a signed-in caller who is not the target gets null and no employee read', async () => {
+    // Catches: any signed-in account with a made-up backup cookie reading who is being viewed, and since when.
+    madeUp()
+    h.callerId = 'someone-else'
+    expect(await getActiveImpersonation()).toBeNull()
+    // The open row was looked up and nothing after it, so no `employees` read.
+    expect(h.lastTable).toBe('admin_impersonations')
+  })
+
   it('the viewed session itself still gets the name', async () => {
     madeUp()
     h.callerId = 'target-1'

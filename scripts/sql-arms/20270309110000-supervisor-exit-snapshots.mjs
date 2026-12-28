@@ -29,7 +29,7 @@ const assignmentLocks = [
 const EFFECTS_CHECK = slice('supabase/migrations/20270309110000_supervisor_exit_snapshots.sql', 'DO $check$', '$check$;')
 
 // Each mutation must hit exactly once, or a control could silently become the real migration.
-function mutate(sql, from, to) {
+export function mutate(sql, from, to) {
   if (sql.split(from).length !== 2) throw new Error(`control: expected exactly one "${from}"`)
   return sql.replace(from, () => to)
 }
@@ -37,10 +37,10 @@ const MIG_ANY_DATE = mutate(MIG, 'AND x.effective_from <= v_today', '')
 const MIG_ANY_END = mutate(MIG, 'AND (x.effective_to IS NULL OR x.effective_to >= v_today)', '')
 const MIG_NO_LOCK_FIRST = mutate(MIG, 'DELETE FROM public.detachment_supervisors WHERE false;', '')
 
-const D1 = id(101), D2 = id(102)
-const SA = 1, SUP = 2, GUARD = 3, SA2 = 4
-const ADMIN = 900, PLAIN = 901, GONE_ADMIN = 902, MANAGER = 903
-const TODAY = `(now() AT TIME ZONE 'Asia/Manila')::date`
+export const D1 = id(101), D2 = id(102)
+export const SA = 1, SUP = 2, GUARD = 3, SA2 = 4
+export const ADMIN = 900, PLAIN = 901, GONE_ADMIN = 902, MANAGER = 903
+export const TODAY = `(now() AT TIME ZONE 'Asia/Manila')::date`
 
 const CONN = (label) => `dbname=arm user=postgres password=throwaway application_name=exit_${label} options=-cstatement_timeout=40000`
 
@@ -117,17 +117,17 @@ BEGIN
 END $f$;
 `
 
-const assign = (emp, det, position = 'Security Assistant', shift = 'DS') =>
+export const assign = (emp, det, position = 'Security Assistant', shift = 'DS') =>
   `INSERT INTO public.detachment_supervisors (detachment_id, employee_id, position, shift) VALUES ('${det}', '${id(emp)}', '${position}', '${shift}');`
-const rate = (emp, det, client, from, updatedAt = 'now()', to = 'NULL') =>
+export const rate = (emp, det, client, from, updatedAt = 'now()', to = 'NULL') =>
   `INSERT INTO public.detachment_supervisor_allowance (detachment_id, employee_id, client_subsidized, agency_subsidized, effective_from, effective_to, updated_at)
    VALUES ('${det}', '${id(emp)}', '${client}', 'agency ${client}', ${from}, ${to}, ${updatedAt});`
-const setStatus = (emp, status) => `UPDATE public.employees SET status = '${status}' WHERE id = '${id(emp)}';`
-const snaps = (emp, extra = 'true') => `(SELECT count(*) FROM public.supervisor_exit_snapshots WHERE employee_id = '${id(emp)}' AND ${extra})`
-const slots = (emp) => `(SELECT count(*) FROM public.detachment_supervisors WHERE employee_id = '${id(emp)}')`
-const bare = 'detachment_id IS NULL AND detachment_name IS NULL AND position IS NULL AND shift IS NULL AND client_subsidized IS NULL AND agency_subsidized IS NULL AND allowance_effective_from IS NULL'
-const asAnon = `RESET ROLE; SET ROLE anon; SELECT set_config('request.jwt.claims', '{"role":"anon"}', false);`
-const visible = '(SELECT count(*) FROM public.supervisor_exit_snapshots)'
+export const setStatus = (emp, status) => `UPDATE public.employees SET status = '${status}' WHERE id = '${id(emp)}';`
+export const snaps = (emp, extra = 'true') => `(SELECT count(*) FROM public.supervisor_exit_snapshots WHERE employee_id = '${id(emp)}' AND ${extra})`
+export const slots = (emp) => `(SELECT count(*) FROM public.detachment_supervisors WHERE employee_id = '${id(emp)}')`
+export const bare = 'detachment_id IS NULL AND detachment_name IS NULL AND position IS NULL AND shift IS NULL AND client_subsidized IS NULL AND agency_subsidized IS NULL AND allowance_effective_from IS NULL'
+export const asAnon = `RESET ROLE; SET ROLE anon; SELECT set_config('request.jwt.claims', '{"role":"anon"}', false);`
+export const visible = '(SELECT count(*) FROM public.supervisor_exit_snapshots)'
 
 // the session time zone is far behind Manila on purpose: a "today" taken from the session date would drop today's rate
 const rateArm = `

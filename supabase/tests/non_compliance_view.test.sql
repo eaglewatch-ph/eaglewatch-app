@@ -8,7 +8,8 @@
 --   non_compliance_actions        action histories for page keys, scoped by key AND detachment
 --   non_compliance_earliest       lower bound of every row_date (the "All" period chip)
 --   v_dtr_noncompliance_incidents gains source_id as its LAST column (security_invoker + grants untouched)
--- All five functions are SECURITY INVOKER: what a viewer sees is what RLS shows them.
+-- All five functions are SECURITY INVOKER: what a viewer sees is what RLS shows them. One exception since 20270312100000
+-- (issue 411): a guard-day's UIR count is read through uir_guard_day_counts, at any site (last section).
 --
 -- Fixture map (period P = 2026-03-01 .. 2026-03-31, scope {D1, D2}, client 'mcdonalds'). Hand-built dtr_entries /
 -- soundoffs: user triggers on guard_soundoffs and detachment_supervisors are disabled for the fixtures (the soundoff trigger
@@ -26,7 +27,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(154);
+select plan(158);
 
 set local timezone = 'UTC';
 
@@ -765,6 +766,67 @@ select throws_ok($$ select * from public.non_compliance_rows(array['a9c00003-000
 select throws_ok($$ select public.non_compliance_actions(array['k-shared'], array['a9c00003-0000-4000-8000-000000000001']::uuid[]) $$, '42501', null, 'anon: non_compliance_actions -> permission denied');
 select throws_ok($$ select public.non_compliance_earliest(array['a9c00003-0000-4000-8000-000000000001']::uuid[], 'mcdonalds') $$, '42501', null, 'anon: non_compliance_earliest -> permission denied');
 select throws_ok($$ select public.inspection_guard_name_match('Sg. Nene, Tito') $$, '42501', null, 'anon: inspection_guard_name_match -> permission denied');
+reset role;
+
+-- ===== a UIR filed at any site counts toward the guard's duty day (issue 411, 20270312100000) =============================
+-- July 2025, outside every period above. Site E1 is SA1's alone, site E2 SA2's alone, so SA1 reads nothing filed at E2.
+--   H1 07-07 on duty at E1 and E2, one UIR at each (E1's for_revision)          -> complete
+--   H2 07-07 E1 only, one UIR (rejected)                                        -> 1 of 2
+--   H3 07-07 E2 only, no UIR                                                    -> not SA1's guard-day
+--   H4 07-07 E1 only, no UIR                                                    -> none
+--   H5 NS 07-08 at E2, DS 07-09 at E1, UIRs at E1 07:00 and 12:00 on 07-09      -> the 07:00 one belongs to 07-08: 07-09 is 1 of 2
+insert into public.detachments (id, name, area, city, client_id, start_date) values
+  ('a9c00003-0000-4000-8000-0000000000a1', 'pgTAP NC Site E1', 'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01'),
+  ('a9c00003-0000-4000-8000-0000000000a2', 'pgTAP NC Site E2', 'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01');
+alter table public.detachment_supervisors disable trigger user;
+insert into public.detachment_supervisors (detachment_id, employee_id, position) values
+  ('a9c00003-0000-4000-8000-0000000000a1', 'a9c00002-0000-4000-8000-000000000001', 'Security Assistant'),
+  ('a9c00003-0000-4000-8000-0000000000a2', 'a9c00002-0000-4000-8000-000000000002', 'Security Assistant');
+alter table public.detachment_supervisors enable trigger user;
+insert into public.employees (id, employee_type, full_name, guard_code) values
+  ('a9c00002-0000-4000-8000-0000000000b1', 'guard', 'Anysite, Ana One',   'NC-H1'),
+  ('a9c00002-0000-4000-8000-0000000000b2', 'guard', 'Anysite, Ana Two',   'NC-H2'),
+  ('a9c00002-0000-4000-8000-0000000000b3', 'guard', 'Anysite, Ana Three', 'NC-H3'),
+  ('a9c00002-0000-4000-8000-0000000000b4', 'guard', 'Anysite, Ana Four',  'NC-H4'),
+  ('a9c00002-0000-4000-8000-0000000000b5', 'guard', 'Anysite, Ana Five',  'NC-H5');
+alter table public.guard_soundoffs disable trigger user;
+insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, shift, type, submitted_at)
+select ('a9c00002-0000-4000-8000-0000000000' || g)::uuid, 'a9c00001-0000-4000-8000-000000000001',
+       ('a9c00003-0000-4000-8000-0000000000' || det)::uuid, shift, 'start', at::timestamptz
+  from (values ('b1', 'a1', 'DS', '2025-07-07 08:00+08'), ('b1', 'a2', 'DS', '2025-07-07 13:00+08'),
+               ('b2', 'a1', 'DS', '2025-07-07 08:00+08'), ('b3', 'a2', 'DS', '2025-07-07 08:00+08'),
+               ('b4', 'a1', 'DS', '2025-07-07 08:00+08'), ('b5', 'a2', 'NS', '2025-07-08 19:00+08'),
+               ('b5', 'a1', 'DS', '2025-07-09 08:00+08')) v(g, det, shift, at);
+alter table public.guard_soundoffs enable trigger user;
+insert into public.guard_uirs (guard_id, submitted_by, detachment_id, review_status, incident_date)
+select ('a9c00002-0000-4000-8000-0000000000' || g)::uuid, 'a9c00001-0000-4000-8000-000000000001',
+       ('a9c00003-0000-4000-8000-0000000000' || det)::uuid, status, at::timestamptz
+  from (values ('b1', 'a1', 'for_revision', '2025-07-07 10:00+08'), ('b1', 'a2', 'pending', '2025-07-07 14:00+08'),
+               ('b2', 'a1', 'rejected', '2025-07-07 10:00+08'), ('b5', 'a1', 'pending', '2025-07-09 07:00+08'),
+               ('b5', 'a1', 'pending', '2025-07-09 12:00+08')) v(g, det, status, at);
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"a9c00001-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select is((select string_agg(concat_ws(' ', guard_code, row_date, kind, uir_count), '; ' order by guard_code, row_date, kind)
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000a1']::uuid[], '2025-07-07', '2025-07-09', 'mcdonalds')
+            where category = 'uir'),
+          'NC-H1 2025-07-07 for_revision; NC-H2 2025-07-07 lacking 1; NC-H2 2025-07-07 rejected; NC-H4 2025-07-07 lacking 0; NC-H5 2025-07-09 lacking 1',
+          'any site, admin: two sites = complete, one UIR = 1, none = 0, flagged reports listed as before');
+select is((select string_agg(concat_ws(' ', guard_code, row_date, kind, uir_count), '; ' order by guard_code, row_date, kind)
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000a2']::uuid[], '2025-07-07', '2025-07-07', 'mcdonalds')
+            where category = 'uir' and guard_code = 'NC-H3'),
+          'NC-H3 2025-07-07 lacking 0', 'any site, admin: the E2-only guard-day exists (so the SA deny below is not vacuous)');
+select set_config('request.jwt.claims', '{"sub":"a9c00001-0000-4000-8000-000000000002","role":"authenticated"}', true);
+select is((select string_agg(concat_ws(' ', guard_code, row_date, kind, uir_count), '; ' order by guard_code, row_date, kind)
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000a1']::uuid[], '2025-07-07', '2025-07-09', 'mcdonalds')
+            where category = 'uir'),
+          'NC-H1 2025-07-07 for_revision; NC-H2 2025-07-07 lacking 1; NC-H2 2025-07-07 rejected; NC-H4 2025-07-07 lacking 0; NC-H5 2025-07-09 lacking 1',
+          'any site, SA of E1: the same rows as the admin (UIR and night shift at the other SA''s site both count)');
+select is((select count(*)::int
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000a1', 'a9c00003-0000-4000-8000-0000000000a2']::uuid[],
+                                             '2025-07-07', '2025-07-09', 'mcdonalds')
+            where category = 'uir' and guard_code = 'NC-H3'),
+          0, 'any site, SA of E1: no row for a guard-day only at the other SA''s site, even when that site is asked for');
 reset role;
 
 select * from finish();

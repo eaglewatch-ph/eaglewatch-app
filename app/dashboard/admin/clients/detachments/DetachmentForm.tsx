@@ -11,7 +11,7 @@ import type { BatchOption } from './batch-options'
 import { ScreeningCriteriaFields } from '@/components/screening/ScreeningCriteriaFields'
 import type { RawScreeningCriteria, ResolvedScreeningCriteria } from '@/lib/screening/types'
 import { isValidPhPhone } from '@/lib/detachments/phone'
-import { EMAIL_COLLISION_WARNING } from '@/lib/detachments/remediation'
+import { EMAIL_COLLISION_WARNING, MISSING_RECIPIENTS_NUDGE, DEPARTED_SUPERVISOR_WARNING_TAIL } from '@/lib/detachments/remediation'
 import { formatDistance, hasConfirmedDuplicate, type SimilarDetachment } from '@/lib/detachments/similar-names'
 import { findSimilarDetachmentNames } from './similar-name-actions'
 import type { PoolStanding } from '@/lib/detachments/pools'
@@ -441,6 +441,13 @@ export default function DetachmentForm({
   const selectedClientName = clients.find((c) => c.id === clientId)?.name ?? 'this client'
   // Rule B: non-blocking warning when a dominant client's site is Operational.
   const showSinglePostWarning = clientIsDominant && status === 'operational'
+
+  const saveWarning = state?.warning ?? initialWarning
+  // The banner's jump button. A warning that is only about the supervisor roster has no email field to send anyone to.
+  const warningAction = !saveWarning ? null
+    : saveWarning.includes(EMAIL_COLLISION_WARNING) ? 'Review email fields'
+    : saveWarning.includes(MISSING_RECIPIENTS_NUDGE) || !saveWarning.endsWith(DEPARTED_SUPERVISOR_WARNING_TAIL) ? 'Add recipients'
+    : null
 
   // EagerUploader uploads photos immediately on selection. By submit time the
   // hidden <input name="photo_url"> already carries the finished URL — real
@@ -1301,14 +1308,16 @@ export default function DetachmentForm({
         {invalidTab && !uploadError && !state?.error && (
           <p role="alert" className="text-sm text-red-600 mb-2">Fix the highlighted field on {invalidTab}.</p>
         )}
-        {(state?.warning ?? initialWarning) && !uploadError && !state?.error && (
+        {saveWarning && !uploadError && !state?.error && (
           <div role="status" aria-live="polite"
             className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2 mb-2 flex items-center justify-between gap-3">
-            <span>{state?.warning ?? initialWarning}</span>
-            {/* Both point back to Basic Info, where the email fields and the recipients field live. */}
-            <button type="button" onClick={() => selectTab('basic')} className={cn(TAP_MD, 'shrink-0 underline font-medium')}>
-              {(state?.warning ?? initialWarning) === EMAIL_COLLISION_WARNING ? 'Review email fields' : 'Add recipients'}
-            </button>
+            <span>{saveWarning}</span>
+            {/* Both labels point back to Basic Info, where the email fields and the recipients field live. */}
+            {warningAction && (
+              <button type="button" onClick={() => selectTab('basic')} className={cn(TAP_MD, 'shrink-0 underline font-medium')}>
+                {warningAction}
+              </button>
+            )}
           </div>
         )}
         {state?.ok && !uploadError && !dirty && (

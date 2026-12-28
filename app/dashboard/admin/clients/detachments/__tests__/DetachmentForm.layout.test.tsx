@@ -131,6 +131,13 @@ describe('DetachmentForm — layout', () => {
     expect(screen.getByRole('tab', { name: 'Basic Info' })).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('a warning about a departed supervisor offers no email-field button', () => {
+    const warning = "Synthetic Gone is marked permanently out, so they were not put back on this store's Supervisors list. Reload the page to see the current list."
+    renderForm({ defaultValues: { id: 'det-1' }, initialWarning: warning })
+    expect(screen.getByText(warning)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add recipients' })).toBeNull()
+  })
+
   it('supervisor day-off ticks are 44 px pills (phone tap targets)', () => {
     const { container } = renderForm()
     const label = container.querySelector('input[name="supervisor_day_off"]')!.closest('label')!

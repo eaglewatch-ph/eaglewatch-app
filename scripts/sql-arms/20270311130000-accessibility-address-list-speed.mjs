@@ -25,6 +25,7 @@ CREATE TABLE public.employees (
   id uuid PRIMARY KEY, user_id uuid, linked_user_ids uuid[], status text NOT NULL DEFAULT 'active', street text, barangay text, city text);
 CREATE TABLE public.option_list_values (id uuid PRIMARY KEY, list_key text NOT NULL, label text NOT NULL);
 CREATE TABLE public.option_list_aliases (list_key text NOT NULL, alias_norm text NOT NULL, option_id uuid NOT NULL);
+CREATE TABLE public.notification_registry (source text NOT NULL, key text NOT NULL, description text);
 ${take(LINKED, /CREATE INDEX IF NOT EXISTS employees_linked_user_ids_gin_idx[\s\S]*?;/)}
 ${take(FK_INDEXES, /CREATE INDEX IF NOT EXISTS idx_employees_user_id .*;/)}
 ${fn(OPTIONS, '_option_clean_text', '$$')}
@@ -89,7 +90,7 @@ INSERT INTO public.employees (id, user_id, linked_user_ids, status, street, bara
     row('nocity', { ...home, city: null }),
     row('nostreet', { ...home, street: null }),
     row('primary', { user: 'primary' }),
-    row('lone', { linked: logins('lone') }),
+    row('lone', { linked: logins('lone', 'lone-second') }),
     row('two-a', { linked: logins('two') }),
     row('two-b', { linked: logins('two') }),
     row('own', { user: 'both' }),
@@ -110,6 +111,7 @@ const cases = [
   shared('NULL city matches NULL city only', 'me', home.street, home.barangay, null, 1),
   actor('primary login', 'primary', 'primary'),
   actor('lone alias', 'lone', 'lone'),
+  actor('second login of the same alias row', 'lone-second', 'lone'),
   actor('two alias rows mean nobody', 'two', null),
   actor('primary beats an alias elsewhere', 'both', 'own'),
   actor('NULL linked_user_ids', 'nulllinked', 'nulllinked'),

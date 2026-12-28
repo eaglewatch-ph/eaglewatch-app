@@ -5,11 +5,14 @@
 --     rated cheapest, so they ran for every active employee, once per listed row.
 --   * _aac_actor_employee: `p_actor = ANY (linked_user_ids)` cannot use the GIN index, so the whole employees table was read once per checker per
 --     waiting guard.
+-- Also: the notification settings page still described the HR flag notice with the tab's old name ("Address flags", now "Profile flags").
 --
--- WHAT. Both functions replaced with the same signature and the same result for every input; grants restated. No other object and no new index (an
--- expression index on employees using _aac_clean would break writes by session roles, which cannot execute it).
+-- WHAT. Both functions replaced with the same signature and the same result for every input; grants restated. One description in notification_registry
+-- (admin / accessibility_address_flag_opened) reworded; no row is not an error. No other object and no new index (an expression index on employees using
+-- _aac_clean would break writes by session roles, which cannot execute it).
 --
--- ROLLBACK. Re-run the two CREATE OR REPLACE FUNCTION bodies (_aac_actor_employee, _aac_shared_count) from 20270120120200.
+-- ROLLBACK. Re-run the two CREATE OR REPLACE FUNCTION bodies (_aac_actor_employee, _aac_shared_count) from 20270120120200. Old description of the
+-- registry row: 'A supervisor flagged an address update. Open Address flags to review and rule.'
 
 -- `@>` (not `= ANY`) so the planner can combine idx_employees_user_id with the GIN index on linked_user_ids.
 CREATE OR REPLACE FUNCTION public._aac_actor_employee(p_actor uuid) RETURNS uuid
@@ -49,3 +52,7 @@ REVOKE ALL ON FUNCTION public._aac_actor_employee(uuid) FROM PUBLIC, anon, authe
 REVOKE ALL ON FUNCTION public._aac_shared_count(uuid, text, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public._aac_actor_employee(uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public._aac_shared_count(uuid, text, text, text) TO service_role;
+
+UPDATE public.notification_registry
+   SET description = 'A supervisor flagged an address update. Open Profile flags to review and rule.'
+ WHERE source = 'admin' AND key = 'accessibility_address_flag_opened';

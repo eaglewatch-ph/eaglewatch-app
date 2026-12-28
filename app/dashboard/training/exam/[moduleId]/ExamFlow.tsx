@@ -58,8 +58,9 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
   const [remaining, setRemaining] = useState<number | null>(null)
   // The "Submit with unanswered questions?" confirm. Only a manual Submit opens it: the countdown's auto-submit never does.
   const [confirmOpen, setConfirmOpen] = useState(false)
-  // Which result button was pressed, so only its label shows the pending text.
-  const [resultAction, setResultAction] = useState<'retry' | 'review'>('retry')
+  // Which result button was pressed, so only its label shows the pending text. Null on a new result: it renders while the
+  // submit transition is still pending, before anyone has clicked.
+  const [resultAction, setResultAction] = useState<'retry' | 'review' | null>(null)
   const startedRef = useRef<number>(0)
   const submittedRef = useRef(false)
 
@@ -93,7 +94,7 @@ export function ExamFlow({ intro, previewAs, autoReview }: { intro: ExamIntro; p
         if (!res.ok) { setErr(res.error); submittedRef.current = false; repaint = refreshOwed; return }
         if (lsKey) removeStorage(lsKey)
         setErr(null) // an earlier rejected try's failure text must not sit beside the score
-        setResult(res.data!); setPhase('result')
+        setResultAction(null); setResult(res.data!); setPhase('result')
       } catch (e) {
         // A rejected submit must release the latch, or Submit and the countdown's auto-submit stay dead for the attempt.
         submittedRef.current = false

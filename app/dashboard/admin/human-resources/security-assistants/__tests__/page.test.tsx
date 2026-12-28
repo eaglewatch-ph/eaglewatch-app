@@ -1,4 +1,4 @@
-import { render as mount, screen } from '@testing-library/react'
+import { render as mount, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // The failures caught: (1) a failed read built the roster from a short pool with no warning; (2) an SA whose detachment has no area was
 // counted in the header but dropped from the table (the Supervisors page files such a site under Luzon); (3) contact details that did not
 // come back took the whole page to the error page; (4) a person covering two cities got a card per city, or lost a city; (5) the row menu
-// the two rosters share dropped the "SA: " line of the copied text.
+// the two rosters share dropped the "SA: " line of the copied text; (6) the phone card listed a site number without saying which city's.
 const fail = { table: '' }
 const data: Record<string, unknown[]> = {}
 const builder = (table: string) => {
@@ -87,8 +87,8 @@ describe('Security Assistants page', () => {
     expect(html).toContain('1 security assistant')
   })
 
-  it('a person covering two cities in one region is one phone card naming both cities', async () => {
-    data.detachments = [site('d1', 'Alpha Store', 'Manila', 'NCR'), site('d2', 'Bravo Store', 'Pasig', 'NCR')]
+  it('a person covering two cities in one region is one phone card naming both cities, and whose site number is whose', async () => {
+    data.detachments = [site('d1', 'Alpha Store', 'Manila', 'NCR'), { ...site('d2', 'Bravo Store', 'Pasig', 'NCR'), contact_number: '0900-000-0002' }]
     data.detachment_supervisors = [assignment('d1'), assignment('d2')]
     mount(await page())
     const cards = screen.getAllByRole('button', { name: 'Details' })
@@ -96,6 +96,9 @@ describe('Security Assistants page', () => {
     const card = cards[0].closest('.bg-card')!
     expect(card.textContent).toContain('Manila')
     expect(card.textContent).toContain('Pasig')
+    await userEvent.setup().click(cards[0])
+    const number = within(card as HTMLElement).getByText('0900-000-0002')
+    expect(number.closest('dd')!.previousElementSibling!.textContent).toBe('Site contacts, Pasig')
   })
 
   it('the copied detachment details keep the "SA: " line', async () => {

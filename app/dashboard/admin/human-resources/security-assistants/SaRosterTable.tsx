@@ -157,7 +157,6 @@ function SaRosterCards({ rows }: { rows: SaRosterRow[] }) {
     <div className="space-y-2">
       {rows.map((r, idx) => {
         const actions = rowActions(r)
-        const contacts = [...new Set(r.cities.flatMap((c) => c.siteContacts))]
         return (
           <Fragment key={r.id}>
             {r.section !== rows[idx - 1]?.section && <h2 className="pt-2 text-base font-semibold">{r.section}</h2>}
@@ -179,7 +178,11 @@ function SaRosterCards({ rows }: { rows: SaRosterRow[] }) {
               menu={actions.menu}
               details={[
                 { id: 'contact', label: 'Contact', value: contactDetail(r.contact) },
-                ...(contacts.length > 0 ? [{ id: 'site-contacts', label: 'Site contacts', value: siteContacts(contacts) }] : []),
+                ...r.cities.filter((c) => c.siteContacts.length > 0).map((c) => ({
+                  id: `site-contacts-${c.city}`,
+                  label: r.cities.length > 1 ? `Site contacts, ${c.city}` : 'Site contacts',
+                  value: siteContacts(c.siteContacts),
+                })),
                 { id: 'license-type', label: 'License type', value: r.licenseType },
                 { id: 'license-expiry', label: 'License expiry', value: day(r.licenseExpiry) },
                 { id: 'screening-start', label: 'Screening start', value: day(r.screeningStart) },

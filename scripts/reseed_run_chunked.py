@@ -586,15 +586,6 @@ def main() -> int:
                   "app after the export day WOULD be overwritten. NOTHING WAS APPLIED: apply the import's migrations first, then run again.")
             return 1
 
-    # Right before the run opens (apply only): the day window again with a fresh Manila today (the checks above may have crossed midnight), and
-    # the "older than the last imported sheet" refusal the database raises only after the run is open.
-    if args.apply:
-        # the run-table read first: it can take a while, so the Manila day is read after it, as close to the run opening as possible
-        problem = older_than_last_import_problem(EXPORT_DAY, url, key) or live_import_day_problem(EXPORT_DAY, import_run.today_pht())
-        if problem:
-            print(f"REFUSED: {problem}", file=sys.stderr)
-            return 2
-
     # A retry after an unfinished run can replace a phone / civil status a guard confirmed: list those guards BEFORE anything is opened (--accept-run,
     # or a preview while the newest run is unfinished or not ok). KEEP when editing this runner for a new round.
     try:
@@ -608,6 +599,15 @@ def main() -> int:
             print(f"REFUSED: {why}; nothing was imported, try again", file=sys.stderr)
             return 2
         print(f"NOTE: {why}; the preview goes on")
+
+    # Right before the run opens (apply only): the day window again with a fresh Manila today (the checks above may have crossed midnight), and
+    # the "older than the last imported sheet" refusal the database raises only after the run is open.
+    if args.apply:
+        # the run-table read first: it can take a while, so the Manila day is read after it, as close to the run opening as possible
+        problem = older_than_last_import_problem(EXPORT_DAY, url, key) or live_import_day_problem(EXPORT_DAY, import_run.today_pht())
+        if problem:
+            print(f"REFUSED: {problem}", file=sys.stderr)
+            return 2
 
     # Record the import run around the writes (Deployment Statistics, Rev 3 F2): opened before the
     # first chunk, closed after the stale-leave sweep (so its writes sit inside the run) even when a

@@ -126,6 +126,9 @@ const DRIVER = [
   'today_calls = {"n": 0}',
   'def today_pht():',
   '    today_calls["n"] += 1',
+  '    # a Manila day that ends while the retry list reads and asks',
+  '    if case.get("today_after_scan") and calls["detail_reads"]:',
+  '        return __import__("datetime").date.fromisoformat(case["today_after_scan"])',
   '    later = case.get("today_later")',
   '    return __import__("datetime").date.fromisoformat(later if later and today_calls["n"] > 1 else case["today"])',
   'm.import_run.today_pht = today_pht',
@@ -441,6 +444,17 @@ describe('before a retry the runner lists the guards whose confirmed phone / civ
     const r = retry(rows, { ...extra, runs: [{ run_id: 4, ok: true, finished_at: '2026-12-01T00:00:00+00:00' }, newest] }, false)
     expect(r.out).toContain(HEADING)
     expect(listed(r.out)).toEqual(['  code 10000 (sheet row 2): phone'])
+  })
+
+  // bug caught: the list's reads running between the last day check and the run opening: a sheet at the edge of the window passes, the Manila day ends
+  // during the scan, and the database refuses it only after the run is open
+  it('checks the sheet day after the list is built, so a day that ends during the scan refuses before the run opens', () => {
+    const { rows, extra } = two()
+    const r = retry(rows, { ...extra, today_after_scan: '2026-12-30' }, true, 2)
+    expect(r.out).toContain(HEADING)
+    expect(r.err).toContain('REFUSED')
+    expect(r.calls.run_days).toEqual([])
+    expect(r.calls.rpc).toEqual([])
   })
 
   // bug caught: a retry that goes ahead without the list it owes (or prints the error text, which can carry row values); a preview lost to the same error

@@ -10,7 +10,9 @@
 -- under 2. for_revision / rejected rows still come from v_uir_deviations. Columns, row_key and row_uid text, signature, attributes and
 -- grants are unchanged. The views are not touched.
 --
--- BENCHMARK_PLACEHOLDER
+-- BENCHMARK (private local stack, Supabase image, 47k starts / 33k UIRs / 48k DTR rows, non_compliance_view, 8 calls on one connection after a
+-- warm-up, jit off; median ms old -> new): admin 366 days 1964 -> 1712, admin 31 days 245 -> 207, 15-site SA 366 days 209 -> 183, 15-site SA
+-- 31 days 44 -> 47. Admin rows and payload are identical to the old body; the SA loses only UIR rows (366 days: 5858 -> 5670).
 --
 -- ROLLBACK: re-run the `CREATE OR REPLACE FUNCTION public.non_compliance_rows` statement of 20261109100001_non_compliance_view.sql.
 --

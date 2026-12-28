@@ -261,3 +261,4 @@ full record.
 - 2026-12-28 · #473 · 7th-Day Approvals shows cases and days; McDo store import reads past blank first rows; charts library part updated (#464, #467, #469) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 341 runs (128 high)
 - 2026-12-28 · #466 · Permanent Out and Promotions tabs: phone cards, plain words, and date boxes that clear (EWDS H10) · risk high · rounds 4 · arbiter 4 (opus 2) · awaiting-owner-merge · Codex 7d: 343 runs (128 high)
 - 2026-12-28 · #471 · Non-Compliance pages: changing a table page is faster; profile changes no longer send unused live updates (#460, #458) · risk high · rounds 4 · arbiter 4 · awaiting-owner-merge · Codex 7d: 346 runs (129 high)
+- 2026-12-28 · #468 · Roster import: list confirmed details a second try would replace; unknown counts in a split preview (#462) · risk high · rounds 4 · arbiter 4 (fix-verify 2) · awaiting-owner-merge · Codex 7d: 343 runs (128 high)

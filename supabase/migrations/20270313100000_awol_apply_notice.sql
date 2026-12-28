@@ -12,8 +12,10 @@
 --   'already_applied' an earlier call already did it (a replay after a lost reply), nothing changes
 --   'off_ramped'      the case closed meanwhile (guard returned / cleared): nothing is written
 --   'stale'           the notice no longer matches its case or batch (another batch took it, or its sequence is not the
---                     next one): nothing is written
+--                     next one), or a 4th notice's filing no longer stands (the guard is not at awol_permanent, or
+--                     p_closing_movement_id is not that guard's applied awol_permanent movement): nothing is written
 --   'not_found'       no such notice or case
+-- A NULL p_batch_id or p_approved_at raises (22004): approved_at is what tells a replay from a first call.
 --
 -- Callers are service_role only (the batch approve action), which bypasses RLS, so the function is SECURITY INVOKER.
 
@@ -35,7 +37,12 @@ DECLARE
   v_notice_appr  timestamptz;
   v_case_seq     smallint;
   v_case_closed  timestamptz;
+  v_status       text;
 BEGIN
+  IF p_approved_at IS NULL OR p_batch_id IS NULL THEN
+    RAISE EXCEPTION 'awol_apply_notice: approval time and batch are required' USING ERRCODE = '22004';
+  END IF;
+
   -- Find the rows first, without a lock: the lock order below needs the employee id.
   SELECT case_id INTO v_case_id FROM awol_notices WHERE id = p_notice_id;
   IF v_case_id IS NULL THEN RETURN 'not_found'; END IF;
@@ -46,7 +53,7 @@ BEGIN
   -- (awol_auto_offramp) then updates the case, i.e. employee -> case; taking the same order here means the two
   -- never deadlock, and awol_sync_seq_trg's update of the employee (when the case row changes) re-uses the lock
   -- already held. NO KEY UPDATE is enough: nothing here changes the employee's key.
-  PERFORM 1 FROM employees WHERE id = v_employee_id FOR NO KEY UPDATE;
+  SELECT status INTO v_status FROM employees WHERE id = v_employee_id FOR NO KEY UPDATE;
   SELECT current_notice_sequence, closed_at INTO v_case_seq, v_case_closed
     FROM awol_cases WHERE id = v_case_id FOR UPDATE;
   IF NOT FOUND THEN RETURN 'not_found'; END IF;
@@ -66,6 +73,16 @@ BEGIN
 
   -- Never move a sequence backwards or skip one.
   IF v_case_seq <> v_seq - 1 THEN RETURN 'stale'; END IF;
+
+  -- The 4th notice closes the case as permanent on a movement filed by an earlier call: it must still stand (a cancel in
+  -- between restores the guard without closing the case). No lock on the movement: gm_revert_movement locks the employee
+  -- first, so the employee lock already held serialises the two.
+  IF v_seq = 4 AND (v_status IS DISTINCT FROM 'awol_permanent' OR NOT EXISTS (
+       SELECT 1 FROM guard_movement_reports
+        WHERE id = p_closing_movement_id AND guard_id = v_employee_id AND movement_type = 'awol_permanent'
+          AND applied_to_status AND review_status IN ('acknowledged', 'flagged'))) THEN
+    RETURN 'stale';
+  END IF;
 
   UPDATE awol_notices
      SET approved_by = p_approved_by,

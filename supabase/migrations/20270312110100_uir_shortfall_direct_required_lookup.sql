@@ -55,22 +55,33 @@ WITH starts AS (
               THEN CASE WHEN cs.uirs_required THEN COALESCE(cs.uirs_required_since, '-infinity'::date) END
               ELSE CASE WHEN cd.uirs_required THEN COALESCE(cd.uirs_required_since, '-infinity'::date) END
          END) <= s.report_date;
-revoke all on public.v_uir_shortfall_daily from public, anon;
+revoke all on public.v_uir_shortfall_daily from public, anon, authenticated;
 grant select on public.v_uir_shortfall_daily to authenticated, service_role;
 
 comment on function public.uir_required_since_map() is
   'uir_day_required_since for every store (rows with store_id) and detachment (rows with detachment_id) at once, resolved once per statement so a reader can hash-join it. A duty row is decided by its store''s row when there is one (even with a NULL since = OFF), else by its detachment''s row; no row = not required. The view v_uir_shortfall_daily writes the same rule out as direct client joins: change both together.';
 
 do $verify$
+declare
+  offender text;
 begin
   if not coalesce((select c.reloptions @> array['security_invoker=true'] from pg_class c where c.oid = 'public.v_uir_shortfall_daily'::regclass), false) then
     raise exception 'v_uir_shortfall_daily lost security_invoker';
   end if;
-  if has_table_privilege('anon', 'public.v_uir_shortfall_daily', 'select, insert, update, delete, truncate')
-     or not has_table_privilege('authenticated', 'public.v_uir_shortfall_daily', 'select')
-     or not has_table_privilege('service_role', 'public.v_uir_shortfall_daily', 'select')
-     or has_table_privilege('authenticated', 'public.v_uir_shortfall_daily', 'insert, update, delete, truncate') then
-    raise exception 'v_uir_shortfall_daily grants are not SELECT-only for authenticated + service_role';
+  -- Allowlist read from the ACL: PUBLIC (grantee 0) and anon hold nothing, authenticated holds SELECT only.
+  select string_agg(format('%s (%s)', case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee)::text end, a.privilege_type), ', ')
+    into offender
+  from pg_class c
+  cross join lateral aclexplode(c.relacl) a
+  where c.oid = 'public.v_uir_shortfall_daily'::regclass
+    and (a.grantee = 0 or pg_get_userbyid(a.grantee) in ('anon', 'authenticated'))
+    and not (pg_get_userbyid(a.grantee) = 'authenticated' and a.privilege_type = 'SELECT');
+  if offender is not null then
+    raise exception 'v_uir_shortfall_daily has unexpected privileges: %', offender;
+  end if;
+  if not has_table_privilege('authenticated', 'public.v_uir_shortfall_daily', 'select')
+     or not has_table_privilege('service_role', 'public.v_uir_shortfall_daily', 'select') then
+    raise exception 'v_uir_shortfall_daily is not readable by authenticated and service_role';
   end if;
 end
 $verify$;

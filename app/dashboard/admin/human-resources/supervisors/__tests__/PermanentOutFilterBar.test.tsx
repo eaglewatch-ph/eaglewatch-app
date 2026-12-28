@@ -4,7 +4,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import PermanentOutFilterBar from '../PermanentOutFilterBar'
+import PermanentOutTable from '../PermanentOutTable'
 import PromotionsFilterBar from '../PromotionsFilterBar'
+import PromotionsTable from '../PromotionsTable'
 
 // Like the real writer: each write builds on the latest one still in flight, else on the URL.
 const nav = vi.hoisted(() => {
@@ -59,6 +61,16 @@ describe('PermanentOutFilterBar and the URL', () => {
     expect(control('Sort').value).toBe('name')
     expect(control('Search').value).toBe('')
     expect(nav.writeParams).not.toHaveBeenCalled()
+  })
+
+  // A page link is not Back: taking it for one emptied the box while the user was typing.
+  it('keeps a search being typed when a page link lands', () => {
+    const go = mount(BASE)
+    type('ana')
+    go(`${BASE}&page=2`)
+    expect(control('Search').value).toBe('ana')
+    wait()
+    expect(written(0).get('q')).toBe('ana')
   })
 
   // Adopting its own late echo would wipe the letters typed while the page was loading, after a search or a dropdown write.
@@ -188,5 +200,42 @@ describe('PromotionsFilterBar and the URL', () => {
     pick('From', '0020-01-05')
     go(written(0).toString())
     expect(control('From').value).toBe('0020-01-05')
+  })
+
+  // A direction link is not Back: taking it for one emptied the box while the user was typing.
+  it('keeps a search being typed when a direction link lands', () => {
+    const go = mount(PROMOTIONS, PromotionsFilterBar)
+    type('ana')
+    go(`${PROMOTIONS}&dir=demote`)
+    expect(control('Search').value).toBe('ana')
+    wait()
+    expect(written(0).get('q')).toBe('ana')
+    expect(written(0).get('dir')).toBe('demote')
+  })
+
+  // The link is built on the bar's write still in flight, so only the link's URL lands: newer typing and the date must stay.
+  it('keeps newer typing and the date when a link carrying its own write lands', () => {
+    const go = mount(PROMOTIONS, PromotionsFilterBar)
+    pick('From', '2026-01-05')
+    type('ana')
+    go(`${written(0)}&dir=demote`)
+    expect(control('From').value).toBe('2026-01-05')
+    expect(control('Search').value).toBe('ana')
+  })
+})
+
+describe('Clear filters on an empty result', () => {
+  // A search still inside the debounce was written after the clear, or stayed in the box of a list that is no longer filtered.
+  it.each([
+    { tab: 'Promotions', view: 'view=promotions', filter: 'dir=demote', Bar: PromotionsFilterBar, Table: PromotionsTable },
+    { tab: 'Permanent Out', view: BASE, filter: `status=${STATUS}`, Bar: PermanentOutFilterBar, Table: PermanentOutTable },
+  ])('$tab: drops a search still waiting', ({ view, filter, Bar, Table }) => {
+    const go = mount(`${view}&${filter}`, () => <><Bar /><Table rows={[]} hasFilters page={1} /></>)
+    type('ana')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
+    wait()
+    expect(nav.writes.at(-1)).toBe(view)
+    go(view)
+    expect(control('Search').value).toBe('')
   })
 })

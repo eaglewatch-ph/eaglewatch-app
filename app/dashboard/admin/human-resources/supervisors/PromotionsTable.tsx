@@ -9,6 +9,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { StatusChip, type StatusTone } from '@/components/ui/status-chip'
 import type { ReclassificationRow } from '@/lib/employees/reclassification-history'
 import { RECLASSIFY_TYPE_LABEL, reclassifyDirectionShortLabel, type ReclassifiableType } from '@/lib/employees/reclassify-pure'
+import { flushPendingUrlDrafts } from '@/lib/use-url-draft'
 import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -76,9 +77,12 @@ export default function PromotionsTable({ rows, hasFilters, page }: { rows: Recl
         <EmptyState
           kind="no-match"
           message="No promotions, demotions or role changes match these filters."
-          onClearFilters={() => writeParams((sp) => {
-            for (const key of ['q', 'dir', 'from', 'to', 'page']) sp.delete(key)
-          })}
+          onClearFilters={() => {
+            flushPendingUrlDrafts() // a search still inside the debounce would otherwise be written after the clear, undoing it
+            writeParams((sp) => {
+              for (const key of ['q', 'dir', 'from', 'to', 'page']) sp.delete(key)
+            })
+          }}
         />
       ) : (
         <EmptyState kind="nothing-yet" message="No promotions, demotions or role changes yet." />

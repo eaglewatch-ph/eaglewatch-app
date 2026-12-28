@@ -25,7 +25,9 @@ export default function PermanentOutFilterBar() {
   const [status, setStatus] = useState<string>(urlStatus)
   const [sort, setSort] = useState(urlSort)
   const url = sp.toString()
-  const written = useRef<string[]>([]) // queries this bar wrote that have not landed yet, oldest first
+  const filters = JSON.stringify([urlQ, urlStatus, urlSort])
+  const landed = useRef(filters) // the filters of the last URL that landed
+  const written = useRef<string[]>([]) // filters this bar wrote that have not landed yet, oldest first
 
   function push(next: Filters) {
     writeParams((params) => {
@@ -39,20 +41,26 @@ export default function PermanentOutFilterBar() {
       // Back on the displayed URL: nothing newer is left to land, and listed writes would never leave. An unchanged query
       // never lands either. (`url` is current even from the debounce timer: the hook calls the latest render's push.)
       if (query === url) written.current = []
-      else if (query !== before) written.current.push(query)
+      else if (query !== before) written.current.push(JSON.stringify(Object.values(next).map((v) => v.trim())))
     }, { push: true })
   }
 
   const search = useUrlDraft(urlQ, (q) => push({ q, status, sort }), { debounceMs: 400 })
 
-  // Follow Back and the tab link. A URL this bar did not write came from outside, so a search still waiting is stale. Its
-  // own write landing changes nothing here (newer typing and picks stay), and drops it and every older one from the list.
+  // Follow Back and the tab link: filters this bar did not write came from outside, so a search still waiting is stale.
+  // Its own write landing, also inside a page link's URL, changes nothing here (newer typing and picks stay), and drops
+  // it and every older one from the list.
   useEffect(() => {
-    const own = written.current.lastIndexOf(url) // the newest: none equal to the URL may stay listed
+    const unchanged = landed.current === filters
+    landed.current = filters
+    const own = written.current.lastIndexOf(filters) // the newest: none with these filters may stay listed
     if (own >= 0) {
       written.current.splice(0, own + 1)
       return
     }
+    // A page link leaves the filters and names a page; Back to page 1 names none. With a write still waiting,
+    // unchanged filters mean something else replaced it (Clear filters).
+    if (unchanged && !written.current.length && sp.has('page')) return
     written.current = []
     search.markCommitted(urlQ)
     search.setDraft(urlQ)

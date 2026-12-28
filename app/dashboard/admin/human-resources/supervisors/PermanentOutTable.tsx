@@ -7,6 +7,7 @@ import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-ta
 import { PhtDate } from '@/components/datetime/PhtDate'
 import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import { EmptyState } from '@/components/ui/empty-state'
+import { flushPendingUrlDrafts } from '@/lib/use-url-draft'
 import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -122,9 +123,12 @@ export default function PermanentOutTable({ rows, hasFilters, page }: { rows: Pe
         <EmptyState
           kind="no-match"
           message="No permanent-out supervisors match these filters."
-          onClearFilters={() => writeParams((sp) => {
-            for (const key of ['q', 'status', 'sort', 'page']) sp.delete(key)
-          })}
+          onClearFilters={() => {
+            flushPendingUrlDrafts() // a search still inside the debounce would otherwise be written after the clear, undoing it
+            writeParams((sp) => {
+              for (const key of ['q', 'status', 'sort', 'page']) sp.delete(key)
+            })
+          }}
         />
       ) : (
         <EmptyState kind="nothing-yet" message="No permanent-out supervisors on record." />

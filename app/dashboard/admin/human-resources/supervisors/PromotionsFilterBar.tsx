@@ -20,7 +20,9 @@ export default function PromotionsFilterBar() {
   const [from, setFrom] = useState(urlFrom)
   const [to, setTo] = useState(urlTo)
   const url = sp.toString()
-  const written = useRef<string[]>([]) // queries this bar wrote that have not landed yet, oldest first
+  const filters = JSON.stringify([urlQ, urlFrom, urlTo])
+  const landed = useRef(filters) // the filters of the last URL that landed
+  const written = useRef<string[]>([]) // filters this bar wrote that have not landed yet, oldest first
 
   function push(next: Filters) {
     writeParams((params) => {
@@ -34,22 +36,26 @@ export default function PromotionsFilterBar() {
       // Back on the displayed URL: nothing newer is left to land, and listed writes would never leave. An unchanged query
       // never lands either. (`url` is current even from the debounce timer: the hook calls the latest render's push.)
       if (query === url) written.current = []
-      else if (query !== before) written.current.push(query)
+      else if (query !== before) written.current.push(JSON.stringify(Object.values(next).map((v) => v.trim())))
     }, { push: true })
   }
 
   // The shared draft hook, so Export CSV can write a search still inside the debounce.
   const search = useUrlDraft(urlQ, (q) => push({ q, from, to }), { debounceMs: 400 })
 
-  // Follow Back, the tab link and Clear filters. A URL this bar did not write came from outside, so a search still waiting
-  // is stale. Its own write landing changes nothing here (a date still being typed stays), and drops it and every older
-  // one from the list.
+  // Follow Back, the tab link and Clear filters: filters this bar did not write came from outside, so a search still
+  // waiting is stale. Its own write landing, also inside a link's URL, changes nothing here (a date still being typed
+  // stays), and drops it and every older one from the list. A direction or page link leaves the filters as they were.
   useEffect(() => {
-    const own = written.current.lastIndexOf(url) // the newest: none equal to the URL may stay listed
+    const unchanged = landed.current === filters
+    landed.current = filters
+    const own = written.current.lastIndexOf(filters) // the newest: none with these filters may stay listed
     if (own >= 0) {
       written.current.splice(0, own + 1)
       return
     }
+    // With a write still waiting, unchanged filters mean something else replaced it (Clear filters).
+    if (unchanged && !written.current.length) return
     written.current = []
     search.markCommitted(urlQ)
     search.setDraft(urlQ)

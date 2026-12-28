@@ -47,6 +47,18 @@ describe('/dashboard/moved', () => {
     expect(screen.getByRole('link', { name: 'Continue as Demo Guard A' }).getAttribute('href')).toBe('/dashboard/notifications')
   })
 
+  // Catches: signing out of the other person's account and coming back to a dashboard that is never compared.
+  it('carries this check through "Sign in with my own account"', async () => {
+    const who = accountTag('account-b')
+    render(await open({ to: '/dashboard/notifications?tab=a%20b', who }))
+    const form = screen.getByRole('button', { name: 'Sign in with my own account' }).closest('form')!
+    const next = String(new FormData(form).get('next'))
+    expect(sanitizeNextPath(next)).toBe(next)
+    const url = new URL(next, 'http://localhost')
+    expect(url.pathname).toBe('/dashboard/moved')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ to: '/dashboard/notifications?tab=a%20b', who })
+  })
+
   it.each(['https://evil.example/x', '//evil.example', '/dashboard/moved', '/dashboard/x/../moved/?to=%2Fdashboard'])(
     'never follows to=%s', async (to) => {
       await expect(open({ to, who: MINE })).rejects.toThrow(/^REDIRECT \/dashboard$/)

@@ -8,7 +8,7 @@
 import { redirect } from 'next/navigation'
 import { getAuthUser, getMyProfile } from '@/lib/auth'
 import { accountTag } from '@/lib/auth/account-tag'
-import { movedDestination } from '@/lib/moved-address'
+import { movedDestination, movedReturnPath } from '@/lib/moved-address'
 import { HideBreadcrumbs } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import MovedQuestion from './MovedQuestion'
 
@@ -27,7 +27,12 @@ export default async function MovedPage({ searchParams }: {
   return (
     <>
       <HideBreadcrumbs />
-      <MovedQuestion userId={user.id} name={profile?.full_name || user.email || 'another account'} to={destination} />
+      <MovedQuestion
+        userId={user.id}
+        name={profile?.full_name || user.email || 'another account'}
+        to={destination}
+        back={movedReturnPath(destination, who)}
+      />
     </>
   )
 }

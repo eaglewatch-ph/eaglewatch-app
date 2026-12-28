@@ -23,6 +23,13 @@ export function movedUrl(pathname: string, search: string, who: string | null): 
   return (sanitizeNextPath(full.pathname + full.search) ? full : build(pathname)).href
 }
 
+/** The check page's own path + query, for a sign-in that must come back to it. */
+export function movedReturnPath(to: string, who: string): string {
+  const dest = new URL(to, 'http://localhost')
+  const url = new URL(movedUrl(dest.pathname, dest.search, who))
+  return `${url.pathname}${url.search}`
+}
+
 /** True when `path` (already through sanitizeNextPath) is the check page itself. */
 export function isMovedCheck(path: string | null): boolean {
   return !!path && new URL(path, 'http://localhost').pathname === MOVED_PATH

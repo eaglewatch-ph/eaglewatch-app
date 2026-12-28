@@ -56,6 +56,7 @@ export function Awol90Table({ rows }: { rows: AwolGuardRow[] }) {
       <ResponsiveTable
         columns={columns}
         rows={slice}
+        page={page}
         rowKey={r => r.id}
         cardVariant="list"
         emptyState={<EmptyState kind="nothing-yet" message={`No permanent AWOLs inside the first ${EARLY_EXIT_DAYS} days in the last 12 months.`} />}

@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, isValidElement, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, isValidElement, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import MobileCard from '@/components/cards/MobileCard'
 import { CardField, CardFields } from '@/components/cards/CardFields'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -57,6 +57,8 @@ export type ResponsiveTableProps<TRow> = {
   /** id of a visible heading that names the desktop <table> (aria-labelledby). */
   ariaLabelledBy?: string
   className?: string
+  /** The page these rows belong to; when it changes, the list goes back to its start. */
+  page?: number
 }
 
 // An EmptyState brings its own vertical padding (py-12): the box around it must not add a second one (#3059). Any other empty state keeps the box padding.
@@ -84,16 +86,16 @@ function pinStyle(width: string, offset: string): CSSProperties {
   return { right: offset, width, minWidth: width, maxWidth: width }
 }
 
-function DataTable<TRow>(props: ResponsiveTableProps<TRow>) {
+function DataTable<TRow>(props: ResponsiveTableProps<TRow> & { scrollerRef?: RefObject<HTMLDivElement | null> }) {
   const {
     columns, rows, rowKey, tableMinWidth, stickyHeader = true,
-    rowPadClass = 'py-2', rowClassName, emptyState, onRowClick, ariaLabelledBy, expandedRow,
+    rowPadClass = 'py-2', rowClassName, emptyState, onRowClick, ariaLabelledBy, expandedRow, scrollerRef,
   } = props
   const cols = tableColumns(columns)
   const pinOffsets = pinEndOffsets(cols)
   const firstPinnedId = cols.find((c) => c.pinEnd)?.id
   return (
-    <ScrollHintRow className="overflow-y-auto overscroll-contain rounded-lg border border-zinc-200 bg-white max-h-[75dvh]">
+    <ScrollHintRow scrollRef={scrollerRef} className="overflow-y-auto overscroll-contain rounded-lg border border-zinc-200 bg-white max-h-[75dvh]">
       <table aria-labelledby={ariaLabelledBy} className="w-full text-sm" style={tableMinWidth ? { minWidth: tableMinWidth } : undefined}>
         <thead
           className={cn(
@@ -255,13 +257,30 @@ function CardList<TRow>(props: ResponsiveTableProps<TRow>) {
 }
 
 export default function ResponsiveTable<TRow>(props: ResponsiveTableProps<TRow>) {
-  const { view, className } = props
-  if (view === 'table') return <div className={className}><DataTable {...props} /></div>
-  if (view === 'cards') return <div className={className}><CardList {...props} /></div>
+  const { view, className, page } = props
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const shownPage = useRef(page)
+  useLayoutEffect(() => {
+    if (shownPage.current === page) return
+    shownPage.current = page
+    if (scrollerRef.current) scrollerRef.current.scrollTop = 0
+    const el = wrapRef.current
+    if (!el) return
+    const margin = parseFloat(getComputedStyle(el).scrollMarginTop) || 0
+    // A top that is already on screen stays put.
+    if (el.getBoundingClientRect().top < margin) el.scrollIntoView?.({ block: 'start' })
+  }, [page])
+  const wrapClass = page === undefined ? className : cn('scroll-mt-20', className)
+  const table = <DataTable {...props} scrollerRef={scrollerRef} />
   return (
-    <div className={className}>
-      <div className="md:hidden"><CardList {...props} /></div>
-      <div className="hidden md:block"><DataTable {...props} /></div>
+    <div ref={wrapRef} className={wrapClass}>
+      {view === 'table' ? table : view === 'cards' ? <CardList {...props} /> : (
+        <>
+          <div className="md:hidden"><CardList {...props} /></div>
+          <div className="hidden md:block">{table}</div>
+        </>
+      )}
     </div>
   )
 }

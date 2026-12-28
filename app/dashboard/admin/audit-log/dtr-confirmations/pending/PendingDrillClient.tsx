@@ -6,7 +6,8 @@
 'use client'
 
 import { useCallback } from 'react'
-import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { usePathname, useSearchParams } from 'next/navigation'
+import { useUrlParams } from '@/lib/use-url-params'
 import QueuePageShell from '@/components/admin/queue-page/QueuePageShell'
 import ExportCsvButton from '@/components/admin/queue-page/ExportCsvButton'
 import type { QueuePageConfig, SectionPayload } from '@/components/admin/queue-page/types'
@@ -40,24 +41,23 @@ export default function PendingDrillClient(props: {
   windowEnd: string
 }) {
   const { sections, q, client, area, clientOptions, areaOptions, sortRaw, grandTotal, metrics } = props
-  const router = useRouter()
+  const { writeParams } = useUrlParams()
   const pathname = usePathname()
   const searchParams = useSearchParams()
 
   const pushParams = useCallback(
     (updates: Record<string, string | null>) => {
-      const sp = new URLSearchParams(searchParams?.toString() ?? '')
-      for (const [k, v] of Object.entries(updates)) {
-        if (v) sp.set(k, v)
-        else sp.delete(k)
-      }
-      // Any filter/sort/page-size change resets both sections to page 1.
-      sp.delete('unassigned_page')
-      sp.delete('assigned_page')
-      const qs = sp.toString()
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
+      writeParams((sp) => {
+        for (const [k, v] of Object.entries(updates)) {
+          if (v) sp.set(k, v)
+          else sp.delete(k)
+        }
+        // Any filter/sort/page-size change resets both sections to page 1.
+        sp.delete('unassigned_page')
+        sp.delete('assigned_page')
+      })
     },
-    [router, pathname, searchParams],
+    [writeParams],
   )
 
   const clearHrefWithout = (key: string): string => {
@@ -69,10 +69,14 @@ export default function PendingDrillClient(props: {
     return qs ? `${pathname}?${qs}` : pathname
   }
 
+  // Removals go through the same writer as additions, so an export clicked right after sees them.
+  const chip = (key: string, label: string): ActiveFilter =>
+    ({ key, label, clearHref: clearHrefWithout(key), onClear: () => pushParams({ [key]: null }) })
+
   const activeFilters: ActiveFilter[] = [
-    ...(q ? [{ key: 'q', label: `Search: “${q}”`, clearHref: clearHrefWithout('q') }] : []),
-    ...(client ? [{ key: 'client', label: client, clearHref: clearHrefWithout('client') }] : []),
-    ...(area ? [{ key: 'area', label: area, clearHref: clearHrefWithout('area') }] : []),
+    ...(q ? [chip('q', `Search: “${q}”`)] : []),
+    ...(client ? [chip('client', client)] : []),
+    ...(area ? [chip('area', area)] : []),
   ]
 
   const config: QueuePageConfig<PendingDrillRow> = {
@@ -89,6 +93,7 @@ export default function PendingDrillClient(props: {
       sectionTotals: sections.map((s) => s.totalRows),
       activeFilters,
       clearAllHref: pathname,
+      onClearAll: () => writeParams((sp) => { for (const k of [...sp.keys()]) sp.delete(k) }),
       noun: 'site',
       grandTotal,
     },

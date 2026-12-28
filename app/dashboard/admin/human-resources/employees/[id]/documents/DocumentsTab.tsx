@@ -14,7 +14,7 @@ import Doc201ProfilePanel, { type Doc201ProfileEvent } from '@/components/doc201
 import Doc201CopyCard, { type MismatchInfo } from '@/components/doc201/Doc201CopyCard'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { loadCopyStatus, loadPromiseDeliveryState } from '@/lib/doc201/copy-status'
-import { loadCopyLedger, loadScanHistory } from '@/lib/doc201/copy-history'
+import { loadCopyLedger, loadScanHistory, loadScanUploads } from '@/lib/doc201/copy-history'
 import { loadMismatchContext } from '@/lib/doc201/promise-mismatch'
 import type { CopyStatusRow, PromiseDeliveryRow } from '@/lib/doc201/copy-badges'
 import type { LedgerEntry, ScanHistoryEntry } from '@/lib/doc201/copy-view'
@@ -35,7 +35,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   // History events also carry the Security License type (import / hand edits), which the record map does not know.
   const eventTypeMapPromise = getDoc201EventTypeMap(supabase)
   eventTypeMapPromise.catch(() => {})
-  const [allTypes, records, audit, gate, empRead, licenseHistory, isSupervisor] = await Promise.all([
+  const [allTypes, records, audit, gate, empRead, licenseHistory, isSupervisor, uploads] = await Promise.all([
     // Inactive types too: "Other records" names them.
     listDocumentTypes({ includeInactive: true }),
     // listEmployeeDocuments throws on a read error (Expiring Files relies on that): catch it here so a bad read shows an alert in this tab, not the admin error page.
@@ -48,6 +48,11 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
     getEmployeeLite(supabase, employeeId),
     getLicenseHistory(employeeId),
     getIsSupervisor(supabase, employeeId),
+    // Who uploaded each scan. null = could not be read: the dialog says so and everything else still shows.
+    (async () => loadScanUploads(supabase, createAdminClient(), employeeId))().catch((error) => {
+      console.error('[documents] loadScanUploads', { error })
+      return null
+    }),
   ])
 
   const types = allTypes.filter((t) => t.is_active !== false)
@@ -125,7 +130,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
           const raw = docKey ?? (typeId ? typeById.get(typeId)?.key : null) ?? ''
           const key = raw === 'security_license' ? 'lesc' : raw
           return { key, label: labels.get(key) ?? typeById.get(typeId ?? '')?.label ?? key }
-        }),
+        }, uploads ?? undefined),
         loadPromiseDeliveryState(supabase, rows.map((r) => r.promise_id).filter((x): x is string => !!x)),
         loadMismatchContext(supabase, rows.filter((r) => r.promise_version_check === 'mismatch' && r.promise_ledger_id != null).map((r) => Number(r.promise_ledger_id))),
       ])
@@ -150,12 +155,18 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
         const raw = docKey ?? (typeId ? typeById.get(typeId)?.key : null) ?? ''
         const key = raw === 'security_license' ? 'lesc' : raw
         return { key, label: typeById.get(typeId ?? '')?.label ?? key }
-      })
+      }, uploads ?? undefined)
     } catch (error) {
       console.error('[documents] loadScanHistory', { error })
       versionScans = null
     }
   }
+
+  // Only the CURRENT files' uploads go to the client, keyed by record id (never the paths of replaced scans).
+  const currentUploads = uploads && Object.fromEntries((records ?? []).flatMap((r) => {
+    const upload = r.file_path ? uploads.get(r.file_path) : undefined
+    return upload ? [[r.id, upload] as const] : []
+  }))
 
   return (
     <div className="space-y-4">
@@ -165,6 +176,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
           employeeId={employeeId}
           checklist={checklist}
           scans={versionScans}
+          uploads={currentUploads}
           documentTypes={types}
           canEdit={gate.ok}
           licenseExpiry={emp ? { known: true, value: emp.licenseExpiryDate } : { known: false }}

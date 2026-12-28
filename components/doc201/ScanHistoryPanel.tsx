@@ -1,6 +1,6 @@
 'use client'
 
-// "Previous scans (n)" of one document (plan R7-1): version / expiry, uploaded, replaced on / by, reason, View (a signed URL through the
+// "Previous scans (n)" of one document (plan R7-1): version / expiry, uploaded on / by, replaced on / by, reason, View (a signed URL through the
 // gated getScanHistoryUrl), and -- admins with 201 edit only -- "Remove" (purgeScanHistory behind a ConfirmActionDialog). A purged row
 // reads "Removed <date>"; a file that is gone reads "File no longer available". The guard sees the same list view-only.
 
@@ -66,7 +66,7 @@ export default function ScanHistoryPanel({ entries, canPurge, defaultOpen = fals
           <li key={e.id} className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5">
             <span className="text-gray-700">
               {e.forExpiry ? <>Expiry <PhtDate ymd={e.forExpiry} /></> : 'No expiry'}
-              {e.uploadedAt && <> · uploaded <PhtDate instant={e.uploadedAt} /></>}
+              {e.uploadedAt && <> · uploaded <PhtDate instant={e.uploadedAt} />{e.uploadedByName ? ` by ${e.uploadedByName}` : ''}</>}
               {' '}· replaced <PhtDate instant={e.supersededAt} />{e.supersededByName ? ` by ${e.supersededByName}` : ''}
               {' '}· {scanReasonText(e.reason)}
             </span>

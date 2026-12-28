@@ -16,7 +16,7 @@ import type { ScanHistoryEntry } from '@/lib/doc201/copy-view'
 
 const scan = (id: number, forExpiry: string, supersededAt: string): ScanHistoryEntry => ({
   id, docKey: 'nbi_clearance', docLabel: 'NBI', forExpiry, uploadedAt: null, supersededAt,
-  supersededByName: null, reason: 'renewal', purgedAt: null, purgePending: false,
+  uploadedByName: null, supersededByName: null, reason: 'renewal', purgedAt: null, purgePending: false,
 })
 const order = () => within(screen.getByRole('list', { name: 'Previous scans', hidden: true })).getAllByRole('listitem', { hidden: true }).map((li) => /Expiry (\w+ \d+, \d+)/.exec(li.textContent ?? '')?.[1])
 

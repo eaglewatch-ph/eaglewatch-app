@@ -38,7 +38,7 @@ export type AlertAction = 'fire' | 'clear' | 'none'
 export type CronMode = 'heartbeat' | 'pg_cron'
 
 /** The row-level backlog reads a registry entry can declare (see BaseCron.backlog and lib/cron-health/backlog.ts). */
-export type BacklogKind = 'renewal-scans' | 'dtr-flags-queue'
+export type BacklogKind = 'renewal-scans' | 'dtr-flags-queue' | 'seven-day-no-sa'
 
 /** Fields common to every monitored cron. All app_settings key names live here so
  *  the spine is generic — adding a cron = one more registry entry. */
@@ -78,7 +78,8 @@ type BaseCron = {
   degradedGivenUpHref?: string
   /** Optional row-level backlog shown after the Detail text (Cron health, D4). Static per-cron config, read through the service-role client in read.ts:
    *  'renewal-scans' → public.renewal_sweep_backlog(); 'dtr-flags-queue' → public.dtr_flags_queue_health() (EW #70), which can also make the row `failing`
-   *  (a queue key that fails every time, or a ticket older than 2 h) through the same partial-failure path as a run result. */
+   *  (a queue key that fails every time, or a ticket older than 2 h) through the same partial-failure path as a run result;
+   *  'seven-day-no-sa' → the count the 7th-Day Duty route stores in app_settings (information only, never part of the verdict). */
   backlog?: BacklogKind
   defaultStaleHours: number
   defaultFailStreak: number

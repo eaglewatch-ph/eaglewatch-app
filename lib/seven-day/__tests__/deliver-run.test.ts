@@ -661,14 +661,41 @@ describe('deliverSevenDayNotices', () => {
 })
 
 describe('seven-day-deliver route: the day-6 notices', () => {
+  const run = (sb: unknown) => (GET as unknown as (c: unknown) => Promise<Record<string, unknown>>)(sb)
   // failure caught: an error in the day-6 routine (e.g. the deploy running before its migration) stopping the event delivery or the emails, or passing as a clean run
   it('degrades the run when they error, and the delivery and the emails still run', async () => {
     registry.emailKinds = new Set(['seven_day.submitted'])
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { sb } = fakeSb(rows.slice(0, 1), both, (fn) => (fn === 'seven_day_notify_upcoming' ? new Error('errored') : fn === 'seven_day_deliver' ? { events: 0 } : true))
-    const out = await (GET as unknown as (c: unknown) => Promise<Record<string, unknown>>)(sb)
+    const { sb, settings } = fakeSb(rows.slice(0, 1), both, (fn) => (fn === 'seven_day_notify_upcoming' ? new Error('errored') : fn === 'seven_day_deliver' ? { events: 0 } : true))
+    const out = await run(sb)
     expect(sb.rpc).toHaveBeenCalledWith('seven_day_deliver', expect.anything())
     expect(out).toMatchObject({ degraded: true, degraded_detail: 'the day-6 notices errored, retried next run', upcoming_notices: 0, emails_sent: 1 })
+    // an errored run knows no count: storing 0 would clear a real one on the Cron Health page
+    expect(settings).toEqual([])
     vi.mocked(console.error).mockRestore()
+  })
+
+  const noSa = (fn: string) => (fn === 'seven_day_notify_upcoming' ? { notices: 1, guards: 3, no_sa: 2 } : fn === 'seven_day_deliver' ? { events: 0 } : true)
+
+  // failure caught: guards on day 6 at a site nobody can be told about staying invisible (the count dropped by the route), or that information turning the run into an alert
+  it('reports and stores the guards at a site with no SA login, without degrading the run', async () => {
+    const { sb, settings } = fakeSb([], both, noSa)
+    const out = await run(sb)
+    expect(out).toMatchObject({ upcoming_notices: 1, upcoming_guards: 3, upcoming_no_sa: 2 })
+    expect(out).not.toHaveProperty('degraded')
+    expect(settings).toEqual([{ key: 'cron.health.seven-day-deliver.upcoming_no_sa', value: '2' }])
+  })
+
+  // failure caught: the write of an informational count degrading or stopping a run whose notices and emails all went out
+  it('does not degrade or stop the run when the count cannot be stored', async () => {
+    registry.emailKinds = new Set(['seven_day.submitted'])
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { sb, db } = fakeSb(rows.slice(0, 1), both, noSa)
+    db.app_settings = new Error('write errored')
+    const out = await run(sb)
+    expect(out).toMatchObject({ upcoming_no_sa: 2, emails_sent: 1 })
+    expect(out).not.toHaveProperty('degraded')
+    expect(log).toHaveBeenCalledWith('[cron/seven-day-deliver] no-SA count not stored')
+    log.mockRestore()
   })
 })

@@ -67,7 +67,7 @@ describe('parseFlatStores headers and blank rows (#2259)', () => {
   // A spreadsheet's blank rows above the table export as rows of commas; read as the header, they bring in no stores.
   it.each([
     ['only commas', ',,\r\n'],
-    ['commas, spaces, tabs and nothing after a byte-order mark', '﻿ , ,\t\r\n\r\n,,\r\n'],
+    ['commas, spaces, tabs and nothing after a byte-order mark', '\uFEFF , ,\t\r\n\r\n,,\r\n'],
     ['quoted empty cells', '"","",""\r\n'],
   ])('reads the headers below leading rows of %s', (_, lead) => {
     const r = parseFlatStores(`${lead}Store Code,Store Name,Region\r\nA1,Foo,NCR\r\n`)

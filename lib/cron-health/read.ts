@@ -96,7 +96,7 @@ export async function readCronHealth(supabase: SupabaseClient): Promise<CronHeal
   const reports = MONITORED_CRONS.map((c) => buildReport(c, map, pgSummaries, pgScheduled, nowMs, runResults, backlogs.get(c.key)?.stuck ?? null, backlogs.get(c.key)?.unreadable === true, runResultsUnreadable))
   for (const r of reports) {
     const b = backlogs.get(r.cron.key)
-    if (b) r.detail = `${r.detail} ${b.suffix}`
+    if (b?.suffix) r.detail = `${r.detail} ${b.suffix}`
   }
   return reports
 }

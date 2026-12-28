@@ -79,6 +79,7 @@
     { "table": "dar_supervisor_coverage", "column": "covering_employee_id", "reason": "staff" },
     { "table": "detachment_supervisor_allowance", "column": "employee_id", "reason": "staff" },
     { "table": "detachment_supervisors", "column": "employee_id", "reason": "staff" },
+    { "table": "supervisor_exit_snapshots", "column": "employee_id", "reason": "staff" },
     { "table": "guard_movement_reports", "column": "ao_sic_id", "reason": "staff" },
     { "table": "guard_movement_reports", "column": "rbtd_called_person_id", "reason": "staff" },
     { "table": "guard_movement_reports", "column": "rbtd_texted_person_id", "reason": "staff" },

@@ -89,6 +89,7 @@ insert into public.clients (id, name) values ('d0c22711-0000-4000-8000-000000000
 insert into public.detachments (id, name, area, city, client_id, start_date)
 values ('d0c22711-0000-4000-8000-000000000001', 'pgTAP DC D1', 'NCR', 'Pgtap City', 'd0c22711-0000-4000-8000-0000000000d1', '2025-01-01');
 insert into public.document_types (id, key, label, requires_expiry) values ('d0c22711-0000-4000-8000-00000000a001', 'pgtap_dc_a', 'pgTAP DC A', true);
+update public.document_types set chase_hard_copy = true, hr_only = false where key like 'pgtap%';  -- these stand for existing types: chased, open to supervisors
 insert into auth.users (id, email, aud, role) values ('d0c22711-0000-4000-b000-000000000001', 'pgtap-dc-1@pgtap.invalid', 'authenticated', 'authenticated');
 update public.profiles set roles = array['admin'], status = 'active', full_name = 'DC HR', admin_classifications = array['hr'] where id = 'd0c22711-0000-4000-b000-000000000001';
 insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name)

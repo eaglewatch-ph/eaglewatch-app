@@ -9,7 +9,7 @@
 // The Add dialog is a plain Radix dialog (no ConfirmActionDialog), so the Vitest `dialog()` helpers do not apply here.
 
 import { test, expect as baseExpect, type Page } from './fixtures/test'
-import { gotoResilient } from './fixtures/nav'
+import { openDocumentRecords } from './fixtures/nav'
 import { seedEmployeeDocumentsLicense, LS_NUMBER, LS_NUMBER_EDITED } from './fixtures/employee-documents-license-seed'
 
 // A server action + router.refresh() against a dev server that compiles on demand, on a shared machine.
@@ -28,13 +28,12 @@ test.describe('Employee documents: Security License expiry syncs the licence', (
   test.beforeAll(async () => { seed = await seedEmployeeDocumentsLicense() })
   test.afterAll(async () => { await seed?.cleanup() })
 
-  const documentsTab = (id: string) => `/dashboard/admin/human-resources/employees/${id}?tab=documents`
-  const panel = (page: Page) => page.locator('section').filter({ has: page.getByRole('heading', { name: '201 Files' }) })
+  const panel = (page: Page) => page.locator('section').filter({ has: page.getByRole('heading', { name: "Dates from HR's 201 list" }) })
   const recordRow = (page: Page, number: string) =>
     page.getByRole('row').filter({ hasText: number }).filter({ has: page.getByRole('button', { name: 'Edit', exact: true }) })
 
   test('adding a Security License record with an expiry updates the licence, the 201 panel and the 201 history', async ({ page }) => {
-    await gotoResilient(page, documentsTab(seed.employeeId))
+    await openDocumentRecords(page, seed.employeeId)
     await expect(panel(page)).toContainText(shortDate(seed.licenseOnFile))
 
     await page.getByRole('button', { name: 'Add document', exact: true }).click()
@@ -64,7 +63,7 @@ test.describe('Employee documents: Security License expiry syncs the licence', (
   })
 
   test('editing only the document number leaves the licence expiry unchanged', async ({ page }) => {
-    await gotoResilient(page, documentsTab(seed.employeeId))
+    await openDocumentRecords(page, seed.employeeId)
     const row = recordRow(page, LS_NUMBER)
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: 'Edit', exact: true }).click()

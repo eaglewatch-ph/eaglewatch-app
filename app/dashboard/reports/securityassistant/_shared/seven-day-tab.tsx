@@ -19,6 +19,7 @@ import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import PlanetSportsTabBar from '@/components/nav/PlanetSportsTabBar'
 import { PageHeading } from '@/components/ui/page-heading'
 import { SevenDaySwitchAlerts } from '@/components/seven-day/SwitchAlerts'
+import { Button } from '@/components/ui/button'
 import SevenDayQueue from '@/components/seven-day/SevenDayQueue'
 import { PayrollListButton } from '@/components/seven-day/PayrollListButton'
 import { loadPayrollPickerOptions } from '@/lib/seven-day/payroll-options'
@@ -100,6 +101,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
           <PageHeading title="7th-Day Duty" caption="Every 7th straight duty day needs a reason from the SA and a decision from management." />
           <div className="flex flex-wrap items-center gap-3">
             {rights.canDecide && <Link href="/dashboard/reports/securityassistant/seven-day-approvals" className={`${TAP_MD} inline-flex items-center text-sm text-link hover:underline`}>All waiting for approval</Link>}
+            <Button asChild variant="outline" className={TAP_MD}><Link href={`/dashboard/reports/securityassistant/${clientKind}/seven-day-duty/summary`}>Monthly summary</Link></Button>
             <PayrollListButton clientKind={clientKind} batches={'error' in payrollOptions ? [] : payrollOptions.data} loadError={'error' in payrollOptions ? payrollOptions.error : null} />
           </div>
         </div>

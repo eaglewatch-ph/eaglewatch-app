@@ -41,9 +41,10 @@ update public.profiles set roles = array['guard'], status = 'active', full_name 
 insert into public.clients (id, name) values ('d0c22700-0000-4000-8000-0000000000d1', 'pgTAP SH Client');
 insert into public.detachments (id, name, area, city, client_id, start_date)
 values ('d0c22700-0000-4000-8000-000000000001', 'pgTAP SH D1', 'NCR', 'Pgtap City', 'd0c22700-0000-4000-8000-0000000000d1', '2025-01-01');
-insert into public.document_types (id, key, label, requires_expiry) values
-  ('d0c22700-0000-4000-8000-00000000a001', 'pgtap_sh_a', 'pgTAP SH A', true),
-  ('d0c22700-0000-4000-8000-00000000a002', 'pgtap_sh_u', 'pgTAP SH U (undated)', false);
+-- these stand for existing types, open to the in-scope supervisor: a new type is HR-only unless said otherwise
+insert into public.document_types (id, key, label, requires_expiry, hr_only) values
+  ('d0c22700-0000-4000-8000-00000000a001', 'pgtap_sh_a', 'pgTAP SH A', true, false),
+  ('d0c22700-0000-4000-8000-00000000a002', 'pgtap_sh_u', 'pgTAP SH U (undated)', false, false);
 
 create function pg_temp.eid(n int) returns uuid language sql immutable as
   $$ select ('d0c22700-0000-4000-9000-' || lpad(to_hex(n), 12, '0'))::uuid $$;
@@ -82,14 +83,15 @@ values ('d0c22700-0000-4000-8000-000000000001', pg_temp.eid(901), 'Supervisor');
 
 -- ---- S. structure ------------------------------------------------------------------------------------------------------
 select is((select relrowsecurity from pg_class where oid = 'public.doc201_scan_history'::regclass), true, 'S1. RLS is on');
-select is((select count(*) from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history'), 1::bigint, 'S2. exactly one policy');
-select is((select cmd from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history'), 'SELECT', 'S3. ... and it is the SELECT policy');
-select ok((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history') = (select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts')
-          or replace((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history'), 'doc201_scan_history', 'T')
-           = replace((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts'), 'doc201_hard_copy_receipts', 'T'),
+select is((select string_agg(policyname || ':' || permissive, ',' order by policyname) from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history'),
+          'doc201_scan_history_hr_only_types:RESTRICTIVE,doc201_scan_history_read:PERMISSIVE', 'S2. exactly the read policy and the restrictive HR-only narrowing');
+select is((select cmd from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history' and policyname = 'doc201_scan_history_read'), 'SELECT', 'S3. ... and it is the SELECT policy');
+select ok((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history' and policyname = 'doc201_scan_history_read') = (select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts' and policyname = 'doc201_hard_copy_receipts_read')
+          or replace((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history' and policyname = 'doc201_scan_history_read'), 'doc201_scan_history', 'T')
+           = replace((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_hard_copy_receipts' and policyname = 'doc201_hard_copy_receipts_read'), 'doc201_hard_copy_receipts', 'T'),
   'S4. the policy predicate is the receipts ledger''s, table name aside');
-select ok((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history') like '%is_admin_tier%'
-          and (select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history') not like '%''admin''%', 'S5. gated on is_admin_tier, not the literal admin array');
+select ok((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history' and policyname = 'doc201_scan_history_read') like '%is_admin_tier%'
+          and (select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history' and policyname = 'doc201_scan_history_read') not like '%''admin''%', 'S5. gated on is_admin_tier, not the literal admin array');
 select is((select string_agg(privilege_type, ',' order by privilege_type) from information_schema.role_table_grants
             where table_schema = 'public' and table_name = 'doc201_scan_history' and grantee = 'authenticated'), 'SELECT', 'S6. authenticated holds SELECT only');
 select is((select count(*) from information_schema.role_table_grants where table_schema = 'public' and table_name = 'doc201_scan_history' and grantee in ('anon', 'PUBLIC')),

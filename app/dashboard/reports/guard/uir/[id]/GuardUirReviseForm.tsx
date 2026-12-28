@@ -1,6 +1,6 @@
 'use client'
 
-import { useActionState, useEffect, useRef, useState } from 'react'
+import { useActionState, useEffect, useId, useRef, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 import { useFilingReview } from '@/components/reports/ai-grammar/useFilingReview'
 import { useFilingFormAction } from '@/components/reports/ai-grammar/useFilingFormAction'
 import { formDataSegments, UIR_FILING_FIELDS } from '@/lib/ai-grammar/filing-normalise'
+import { useIncidentDateQuestion, IncidentDateHint } from '@/components/reports/uir/useIncidentDateQuestion'
 import { useNarrativeForm, NarrativeConflictNotice, NarrativeStaleDraft } from '@/components/reports/narrative-form'
 import { UIR_NARRATIVE_FIELDS, pickNarrativeValues } from '@/lib/reports/narrative-fields'
 
@@ -61,6 +62,8 @@ export default function GuardUirReviseForm({ uir, userId }: Props) {
   const { date: initDay, time: initTime } = splitLocalDateTime(isoToPhtLocal(uir.incident_date))
   const [incidentDay, setIncidentDay] = useState(initDay)
   const [incidentTime, setIncidentTime] = useState(initTime)
+  const dateQuestion = useIncidentDateQuestion('edit')
+  const dateHintId = useId()
   // The step runs between Resubmit and the action. The baseline is the narrative snapshot — exactly what
   // buildNarrativePatch compares against — so the checked segments are exactly the fields the server will write.
   // Declared BEFORE the narrative form so its busy state can lock the textareas: from the moment the FormData is captured
@@ -72,6 +75,8 @@ export default function GuardUirReviseForm({ uir, userId }: Props) {
       context: { reportId: uir.id },
       segments: formDataSegments(fd, UIR_FILING_FIELDS, narrative.snapshot.values),
     }),
+    // Against the ORIGINAL filing (never "now"): a revision made a day later is not a wrong date (#395).
+    beforeReview: (fd) => dateQuestion.ask({ fd, timeTyped: incidentTime, filedAtIso: uir.filed_at ?? uir.created_at, setDay: setIncidentDay }),
   })
   const narrative = useNarrativeForm({
     fields: UIR_NARRATIVE_FIELDS,
@@ -104,7 +109,7 @@ export default function GuardUirReviseForm({ uir, userId }: Props) {
     <form ref={formRef}
       // Write a pending debounced draft edit BEFORE the submit locks the fieldset: FormData omits disabled controls, so a timer firing after the lock would see a pristine form and skip the write.
       onSubmit={(e) => { flushDraft(); return onSubmit(e) }}
-      className={cn('space-y-4', filing.active && 'hidden')}>
+      className={cn('space-y-4', dateQuestion.active && 'hidden', filing.active && 'hidden')}>
       {narrative.baseInputs}
       {state.error && (
         <div className="bg-red-50 border border-red-200 rounded-md p-3 text-sm text-red-700">{('message' in state && state.message) || state.error}</div>
@@ -137,6 +142,7 @@ export default function GuardUirReviseForm({ uir, userId }: Props) {
                 type="date"
                 value={incidentDay}
                 onChange={(e) => setIncidentDay(e.target.value)}
+                aria-describedby={dateHintId}
                 className={TAP_ALWAYS}
               />
               <Input
@@ -146,6 +152,7 @@ export default function GuardUirReviseForm({ uir, userId }: Props) {
                 className={TAP_ALWAYS}
               />
             </div>
+            <IncidentDateHint id={dateHintId} />
           </div>
           <IncidentClassificationSelect
             defaultCategory={uir.risk_category as RiskCategory ?? undefined}
@@ -188,6 +195,7 @@ export default function GuardUirReviseForm({ uir, userId }: Props) {
         {pending || (filingBusy && !filing.active) ? 'Resubmitting…' : filing.active ? 'Checking…' : 'Resubmit for SA Review'}
       </Button>
     </form>
+    {dateQuestion.step}
     {filing.step}
     </>
   )

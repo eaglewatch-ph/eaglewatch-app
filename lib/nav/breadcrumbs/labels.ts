@@ -27,6 +27,8 @@ export const PATH_LABELS: Record<string, string> = {
   '/dashboard/reports/admin': 'Admin Reports',
   '/dashboard/admin/clients/idof': 'IDOF',
   '/dashboard/admin/health/datetime': 'Date + time check',
+  '/dashboard/reports/securityassistant/mcdonalds/seven-day-duty/summary': 'Monthly summary',
+  '/dashboard/reports/securityassistant/planet-sports/seven-day-duty/summary': 'Monthly summary',
   '/dashboard/reports/securityassistant/inspection/det': 'Other Detachments Inspection',
   '/dashboard/reports/securityassistant/uir/mcdo': 'McDo UIR Stats',
   '/dashboard/reports/securityassistant/uir/mcdo/held': 'Held reports',

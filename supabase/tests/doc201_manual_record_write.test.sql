@@ -25,6 +25,7 @@ insert into public.document_types (id, key, label) values
   ('d0c20400-0000-4000-8000-00000000a002', 'pgtap_dmrw_b', 'pgTAP DMRW B'),
   ('d0c20400-0000-4000-8000-00000000a003', 'pgtap_dmrw_c', 'pgTAP DMRW C'),
   ('d0c20400-0000-4000-8000-00000000a004', 'pgtap_dmrw_n', 'pgTAP DMRW N (not 201)');
+update public.document_types set chase_hard_copy = true, hr_only = false where key like 'pgtap%';  -- these stand for existing types: chased, open to supervisors
 
 create function pg_temp.eid(n int) returns uuid language sql immutable as
   $$ select ('d0c20400-0000-4000-8000-' || lpad(to_hex(n), 12, '0'))::uuid $$;

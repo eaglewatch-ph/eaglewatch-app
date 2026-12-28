@@ -19,6 +19,7 @@ const INLINE_DIFF_KEYS = new Set([
   'review_status',
   'notes',
   'reviewer_notes',
+  'ao_control_no',
 ])
 
 const FIELD_LABEL: Record<string, string> = {
@@ -31,6 +32,7 @@ const FIELD_LABEL: Record<string, string> = {
   review_status:     'Status',
   reviewer_notes:    'Reviewer notes',
   notes:             'Notes',
+  ao_control_no:     'Control number',
 }
 
 function fmtValue(key: string, raw: unknown, detName: Map<string, string>, userName: Map<string, string>): string {

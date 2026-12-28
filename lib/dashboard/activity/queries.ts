@@ -8,6 +8,8 @@ export async function qMovementAudit(supabase: any, limit = 25): Promise<any[]> 
     .from('guard_movement_audit')
     .select('id, movement_id, op, changed_by, changed_at, changed_fields, new_row')
     .in('op', ['insert', 'update'])
+    // only the updates normalizeMovementAudit renders: a bulk data write (#396 numbering) must not fill the newest `limit` rows
+    .or('op.eq.insert,changed_fields.ov.{review_status,cancelled_at}')
     .order('changed_at', { ascending: false })
     .limit(limit)
   return data ?? []

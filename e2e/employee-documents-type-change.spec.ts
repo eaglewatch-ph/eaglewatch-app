@@ -9,7 +9,7 @@
 // ConfirmActionDialog is involved, so the lazy-loaded `dialog()` helpers of the Vitest suites do not apply here).
 
 import { test, expect as baseExpect, type Page } from './fixtures/test'
-import { gotoResilient } from './fixtures/nav'
+import { openDocumentRecords } from './fixtures/nav'
 import {
   seedEmployeeDocumentsType, DT_NUMBER_A, DT_NUMBER_B,
 } from './fixtures/employee-documents-type-seed'
@@ -26,13 +26,12 @@ test.describe('Employee documents: change a record\'s type', () => {
   test.beforeAll(async () => { seed = await seedEmployeeDocumentsType() })
   test.afterAll(async () => { await seed?.cleanup() })
 
-  const documentsTab = (id: string) => `/dashboard/admin/human-resources/employees/${id}?tab=documents`
   // The records table row for a document number (the 201 panel above it has no Edit buttons).
   const recordRow = (page: Page, number: string) =>
     page.getByRole('row').filter({ hasText: number }).filter({ has: page.getByRole('button', { name: 'Edit', exact: true }) })
 
   test('onto a type the employee already has: refused with the duplicate message, record unchanged after reload', async ({ page }) => {
-    await gotoResilient(page, documentsTab(seed.employeeId))
+    await openDocumentRecords(page, seed.employeeId)
     const rowA = recordRow(page, DT_NUMBER_A)
     await expect(rowA).toContainText(seed.a.label)
 
@@ -51,7 +50,7 @@ test.describe('Employee documents: change a record\'s type', () => {
     await expect(dialog).toBeHidden()
 
     // Reload: both records exactly as seeded, in the UI and in the database.
-    await gotoResilient(page, documentsTab(seed.employeeId))
+    await openDocumentRecords(page, seed.employeeId)
     await expect(recordRow(page, DT_NUMBER_A)).toContainText(seed.a.label)
     await expect(recordRow(page, DT_NUMBER_A)).not.toContainText(seed.b.label)
     await expect(recordRow(page, DT_NUMBER_B)).toContainText(seed.b.label)
@@ -60,7 +59,7 @@ test.describe('Employee documents: change a record\'s type', () => {
   })
 
   test('onto an unused type: saves, and the row shows the new type', async ({ page }) => {
-    await gotoResilient(page, documentsTab(seed.employeeId))
+    await openDocumentRecords(page, seed.employeeId)
     const rowA = recordRow(page, DT_NUMBER_A)
     await expect(rowA).toContainText(seed.a.label)
 
@@ -83,7 +82,7 @@ test.describe('Employee documents: change a record\'s type', () => {
     expect((await seed.readRecord(DT_NUMBER_B))?.document_type_id).toBe(seed.b.id)
 
     // And it survives a reload.
-    await gotoResilient(page, documentsTab(seed.employeeId))
+    await openDocumentRecords(page, seed.employeeId)
     await expect(recordRow(page, DT_NUMBER_A)).toContainText(seed.c.label)
   })
 })

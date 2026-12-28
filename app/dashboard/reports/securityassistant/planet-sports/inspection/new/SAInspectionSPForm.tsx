@@ -20,7 +20,8 @@ import RatingInput from '@/components/reports/RatingInput'
 import DetachmentPicker from '@/components/reports/DetachmentPicker'
 import GuardPicker from '@/components/reports/GuardPicker'
 import DeviationPicker from '@/components/reports/DeviationPicker'
-import MiniIncidentTable from '@/components/reports/MiniIncidentTable'
+import GuardSoundoffHistoryTable from '../../../_shared/GuardSoundoffHistoryTable'
+import { useGuardSoundoffHistory, type GuardHistoryList } from '../../../_shared/useGuardSoundoffHistory'
 import EagerUploader from '@/components/reports/EagerUploader'
 import { Textarea } from '@/components/ui/textarea'
 import { useIsSuperAdmin } from '@/lib/use-is-super-admin'
@@ -340,9 +341,9 @@ function Step2({ hidden, onRatingChange }: Step2Props) {
 interface Step3Props {
   hidden: boolean
   onRatingChange: (name: string, value: number | null) => void
-  missedRows: GuardMissedSoundoffRow[]
-  incorrectRows: GuardIncorrectSoundoffRow[]
-  noncomplianceLoading: boolean
+  missed: GuardHistoryList<GuardMissedSoundoffRow>
+  incorrect: GuardHistoryList<GuardIncorrectSoundoffRow>
+  onRetryHistory: () => void
   travelPathSigned: boolean
   setTravelPathSigned: (v: boolean) => void
   healthDeclarationRequired: boolean
@@ -354,9 +355,9 @@ interface Step3Props {
 function Step3({
   hidden,
   onRatingChange,
-  missedRows,
-  incorrectRows,
-  noncomplianceLoading,
+  missed,
+  incorrect,
+  onRetryHistory,
   travelPathSigned,
   setTravelPathSigned,
   healthDeclarationRequired,
@@ -388,12 +389,7 @@ function Step3({
         <div data-rating="uir_rating">
           <RatingInput name="uir_rating" maxRating={5} label="UIR Rating (1–5) *"
             onChange={(v) => onRatingChange('uir_rating', v)} />
-          <MiniIncidentTable
-            caption={noncomplianceLoading ? 'Loading missed sound-offs…' : 'Missed sound-offs (last 30 days)'}
-            rows={missedRows}
-            columns={missedColumns}
-            emptyMessage="No missed sound-offs in the last 30 days."
-          />
+          <GuardSoundoffHistoryTable kind="missed" list={missed} columns={missedColumns} onRetry={onRetryHistory} />
         </div>
 
         <div data-rating="critical_incident_rating">
@@ -404,12 +400,7 @@ function Step3({
         <div data-rating="attendance_rating">
           <RatingInput name="attendance_rating" maxRating={5} label="Attendance Rating (1–5) *"
             onChange={(v) => onRatingChange('attendance_rating', v)} />
-          <MiniIncidentTable
-            caption={noncomplianceLoading ? 'Loading incorrect sound-offs…' : 'Incorrect sound-offs (last 30 days)'}
-            rows={incorrectRows}
-            columns={incorrectColumns}
-            emptyMessage="No incorrect sound-offs in the last 30 days."
-          />
+          <GuardSoundoffHistoryTable kind="incorrect" list={incorrect} columns={incorrectColumns} onRetry={onRetryHistory} />
         </div>
       </div>
 
@@ -624,9 +615,7 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
   const [lastInspectionAt, setLastInspectionAt] = useState<string | null>(null)
 
   // Guard-driven state
-  const [missedRows, setMissedRows] = useState<GuardMissedSoundoffRow[]>([])
-  const [incorrectRows, setIncorrectRows] = useState<GuardIncorrectSoundoffRow[]>([])
-  const [noncomplianceLoading, setNoncomplianceLoading] = useState(false)
+  const guardHistory = useGuardSoundoffHistory(getGuardSoundoffNoncompliance, getGuardIncorrectSoundoffs)
 
   // Conditional gate state
   const [travelPathSigned, setTravelPathSigned] = useState(false)
@@ -693,22 +682,6 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
     const { data } = await (supabase as any).rpc('last_inspection_at_planet_sports_detachment', { p_detachment_id: id })
     const lastRow = (data ?? [])[0] as { last_inspection_at: string | null } | undefined
     setLastInspectionAt(lastRow?.last_inspection_at ?? null)
-  }, [])
-
-  const handleGuardPick = useCallback(async (g: { id: string | null; name: string }) => {
-    if (!g.id) {
-      setMissedRows([])
-      setIncorrectRows([])
-      return
-    }
-    setNoncomplianceLoading(true)
-    const [missed, incorrect] = await Promise.all([
-      getGuardSoundoffNoncompliance(g.id),
-      getGuardIncorrectSoundoffs(g.id),
-    ])
-    setMissedRows(missed.ok ? (missed.data ?? []) : [])
-    setIncorrectRows(incorrect.ok ? (incorrect.data ?? []) : [])
-    setNoncomplianceLoading(false)
   }, [])
 
   function validateStep(step: number): string | null {
@@ -905,7 +878,7 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
         timeSpent={timeSpent}
         setTimeSpent={setTimeSpent}
         onDetachmentChange={handleDetachmentChange}
-        onGuardPick={handleGuardPick}
+        onGuardPick={guardHistory.pick}
       />
       <Step1Photo hidden={currentStep !== 0} userId={userId} photoState={photoState} setPhotoState={setPhotoState} onItemsChange={setItems} />
 
@@ -914,9 +887,9 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
       <Step3
         hidden={currentStep !== 2}
         onRatingChange={handleRatingChange}
-        missedRows={missedRows}
-        incorrectRows={incorrectRows}
-        noncomplianceLoading={noncomplianceLoading}
+        missed={guardHistory.missed}
+        incorrect={guardHistory.incorrect}
+        onRetryHistory={guardHistory.retry}
         travelPathSigned={travelPathSigned}
         setTravelPathSigned={setTravelPathSigned}
         healthDeclarationRequired={healthDeclarationRequired}

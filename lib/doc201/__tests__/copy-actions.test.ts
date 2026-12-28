@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   viewerEmployeeId: null as string | null,
   viewerReadFails: false,
   history: null as any,
+  docType: null as { data: { hr_only: boolean } | null; error: { code: string } | null } | null,
   guardDetachment: null as string | null,
   assigned: [] as any[],
   coverage: [] as any[],
@@ -67,7 +68,7 @@ function makeAdmin() {
       const q: any = {}
       q.select = () => q
       q.eq = (c: string, v: unknown) => { h.eqs.push([table, c, v]); return q }
-      q.maybeSingle = async () => ({
+      q.maybeSingle = async () => (table === 'document_types' && h.docType ? h.docType : {
         data: table === 'doc201_scan_history' ? h.history : table === 'employees' ? { detachment_id: h.guardDetachment } : null,
         error: null,
       })
@@ -96,7 +97,7 @@ beforeEach(() => {
   h.viewSections = { deployment: true, 'human-resources': true }
   h.isAdmin = true; h.signedIn = true; h.viewerEmployeeId = null; h.viewerReadFails = false
   h.history = { id: 7, employee_id: GUARD, file_path: `${GUARD}/t/x.pdf`, purge_state: null }
-  h.guardDetachment = DET; h.assigned = []; h.coverage = []
+  h.guardDetachment = DET; h.assigned = []; h.coverage = []; h.docType = null
   h.rpcs = []; h.rpcResults = {}; h.eqs = []; h.order = []
   h.removeSpy.mockReset(); h.removeResult = { error: null }
   h.signResult = { data: { signedUrl: 'https://signed/x' }, error: null }
@@ -227,6 +228,23 @@ describe('getScanHistoryUrl — who may open an old scan', () => {
   it('R2-F1: an admin with 201 view still opens an archived resignation letter scan', async () => {
     h.history = { ...h.history, doc_key: 'resignation_letter' }
     expect(await getScanHistoryUrl(7)).toEqual({ ok: true, data: { url: 'https://signed/x' } })
+  })
+  // The URL is signed by the service role, so RLS never runs: without this check a supervisor opens an HR-only paper by guessing a history id.
+  it.each([
+    ['an HR-only type is refused to the assigned supervisor', { data: { hr_only: true }, error: null }, { error: NO_PERMISSION }],
+    ['an existing type still opens for the assigned supervisor', { data: { hr_only: false }, error: null }, { ok: true, data: { url: 'https://signed/x' } }],
+    ['before the hr_only column exists it still opens', { data: null, error: { code: '42703' } }, { ok: true, data: { url: 'https://signed/x' } }],
+    ['any other failed type read opens nothing', { data: null, error: { code: '57014' } }, { error: 'Could not open the file — try again.' }],
+  ])('%s', async (_n, docType, result) => {
+    h.isAdmin = false; h.viewerEmployeeId = 'sup-1'; h.assigned = [{ employee_id: 'sup-1', employees: { status: 'on_duty' } }]
+    h.history = { ...h.history, document_type_id: 'type-1' }; h.docType = docType
+    expect(await getScanHistoryUrl(7)).toEqual(result)
+  })
+  it('the guard opens their own HR-only history, and so does an admin with 201 view', async () => {
+    h.history = { ...h.history, document_type_id: 'type-1' }; h.docType = { data: { hr_only: true }, error: null }
+    expect('ok' in (await getScanHistoryUrl(7))).toBe(true)
+    h.isAdmin = false; h.viewerEmployeeId = GUARD
+    expect('ok' in (await getScanHistoryUrl(7))).toBe(true)
   })
   it('a dismissed supervisor loses the assignment', async () => {
     h.isAdmin = false; h.viewerEmployeeId = 'sup-1'; h.assigned = [{ employee_id: 'sup-1', employees: { status: 'dismissed' } }]

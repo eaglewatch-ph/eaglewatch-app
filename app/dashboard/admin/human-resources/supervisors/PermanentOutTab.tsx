@@ -94,8 +94,8 @@ export default async function PermanentOutTab({ page, q, status, sort }: {
                         <details className="text-xs text-muted-foreground">
                           <summary className={cn(TAP_MD, 'cursor-pointer content-center')}>+{e.otherPosts.length} more</summary>
                           <ul className="space-y-1 pb-1 whitespace-normal break-words">
-                            {e.otherPosts.map((p) => (
-                              <li key={p.detachmentId}>
+                            {e.otherPosts.map((p, i) => (
+                              <li key={p.detachmentId ?? `deleted-store-${i}`}>
                                 <span className="text-foreground">{p.name ?? '—'}</span>: {formatPostRate(p)}
                               </li>
                             ))}

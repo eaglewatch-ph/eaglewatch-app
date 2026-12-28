@@ -23,6 +23,8 @@ export const DEPENDENT_LABELS: Record<string, string> = {
   ias_records: 'IAS records',
   awol_cases: 'AWOL cases',
   detachment_supervisors: 'supervisor links',
+  // The last post of a supervisor who left: real history, so it blocks a hard delete like the rest.
+  supervisor_exit_snapshots: 'departed supervisor records',
   inspection_submissions: 'inspections',
   sa_inspections_sp: 'SA inspections',
   biometric_scans: 'biometric scans',

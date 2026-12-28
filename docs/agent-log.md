@@ -223,3 +223,4 @@ full record.
 - 2026-12-23 · #390 · Inspection forms: find any guard by name or code, not just the first 1,000 (#383, #376) · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 1) · awaiting-owner-merge · Codex 7d: 386 runs (149 high)
 - 2026-12-23 · #400 · 7th-Day Duty: tell the site's SA when a guard starts day 6, about 24 hours before day 7 (#388) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 405 runs (157 high)
 - 2026-12-28 · #407 · Experience tables on the shared design; Export includes a pending search; Next starts at the top of the list (#377, #387, #382) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 206 runs (78 high)
+- 2026-12-28 · #390 · Inspection forms: find any guard by name or code, not just the first 1,000 (#383, #376) · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 1) · merged — prod smoke pending · Codex 7d: 208 runs (80 high)

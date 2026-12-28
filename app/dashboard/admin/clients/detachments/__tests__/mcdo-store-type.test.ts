@@ -285,7 +285,7 @@ describe('updateDetachment — stale roster save (#452)', () => {
     m.results[read] = { data, error: null }
     const r = await updateDetachment(POST, {}, rosterForm([GONE, NEW]))
     expect(r.error).toBe('Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.')
-    expect(syncedIds()).toEqual([])
+    expect(m.rpc).not.toHaveBeenCalled()
     expect(m.upserts).toEqual([])
   })
 

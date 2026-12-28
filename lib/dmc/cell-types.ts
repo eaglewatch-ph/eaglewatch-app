@@ -140,7 +140,7 @@ export type DtrCellUir = {
    *               for it), so nothing is owed
    */
   state: 'lacking' | 'ok' | 'not_required' | 'none_owed'
-  /** UIRs filed for the guard's duty day: at any site when the day counts (uir_guard_day_counts), else the listed ones. */
+  /** UIRs filed for the guard's duty day: at any site when the day counts (dtr_cell_uirs), else the listed ones. */
   filed: number
   /** How many `filed` has beyond the viewer's own list: filed at another site, or listed there under another duty day. */
   elsewhere: number

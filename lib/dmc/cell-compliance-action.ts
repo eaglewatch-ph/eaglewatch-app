@@ -12,10 +12,9 @@
 // reads with the service role to resolve a night End's work date (lib/dmc/load-soundoff-anchor-rows.ts): only the computed slot and
 // a yes/no (is there a day-off sound-off on the date) leave this function, never an out-of-scope row.
 // The rules live in pure modules: cell-compliance.ts (violations) and store-duty-info.ts (windows, counts, manhours). The UIR answer
-// is read from the database, never re-derived: whether the day is counted from v_uir_shortfall_daily, the linked reports from the ones
-// the caller may read (v_uir_duty_day), and a counted day's total from uir_guard_day_counts, which counts UIRs filed at any site
-// (lib/uir/guard-day-counts.ts); a day it returns no row for is not counted. Only that number leaves it: a report at another site is
-// never linked.
+// is read from the database, never re-derived: whether the day is counted from v_uir_shortfall_daily; the reports the caller may read,
+// their number and the day's total of UIRs filed at any site from dtr_cell_uirs (20270312100200), one statement, so they describe one
+// moment. A day it has no total for is not counted. Of another site only that number leaves the database: its report is never linked.
 import { createClient } from '@/lib/supabase/server'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { gateFor, inScope, isRealDate, type DtrCellSurface } from '@/lib/dmc/cell-scope'
@@ -26,7 +25,6 @@ import { loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
 import { buildSoundoffSlots, soundoffSlotKey } from '@/lib/dmc/soundoff-slots'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { phtDateOf, todayPHT } from '@/lib/datetime/pht'
-import { guardDayCount, loadUirGuardDayCounts } from '@/lib/uir/guard-day-counts'
 import type { DtrCellCompliance, DtrCellUir } from '@/lib/dmc/cell-types'
 import type { IdofEntry } from '@/types/master-lists'
 import { UUID_RE } from '@/lib/uuid'
@@ -68,63 +66,40 @@ function rows<T>(res: { data: unknown; error: unknown }): T[] {
 /** A counted duty day is "lacking" under 2 UIRs: v_uir_deviations' own rule (`where s.uir_count < 2`, 20260622130001_uir_ci_soft_delete.sql:94-95). */
 const UIR_LACKING_BELOW = 2
 
+/** dtr_cell_uirs's one row. `total` is null when the day is not counted for this caller. */
+type CellUirsRow = { total: number | null; listed: number; reports: { id: string; ref: string | null; status: string }[] }
+
+/** Throws on a missing or malformed answer: it must never read as "nothing filed". */
+function cellUirsRow(res: { data: unknown; error: unknown }): CellUirsRow {
+  const [row] = rows<CellUirsRow>(res)
+  if (!row || typeof row.listed !== 'number' || (row.total !== null && typeof row.total !== 'number') || !Array.isArray(row.reports)) {
+    throw new Error('dtr_cell_uirs returned no usable row')
+  }
+  return row
+}
+
 async function loadUir(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,
   p: { guardId: string; detachmentId: string; date: string },
 ): Promise<DtrCellUir> {
-  // v_uir_shortfall_daily only decides whether UIRs are owed on the day; the links come from v_uir_duty_day -> guard_uirs.
-  const listQuery = () =>
-    sb.from('v_uir_duty_day').select('uir_id', { count: 'exact' }).eq('guard_id', p.guardId).eq('duty_date', p.date).is('deleted_at', null)
-      .order('uir_id').limit(50)
-  const readList = (res: { data: unknown; error: unknown; count?: number | null }) => {
-    const ids = rows<{ uir_id: string }>(res).map((r) => r.uir_id)
-    return { ids, listed: typeof res.count === 'number' ? res.count : ids.length }
-  }
-  // The details read fetches exactly the listed ids WITHOUT a deleted_at filter (the read policy has none), so a report deleted after the
-  // list cannot drop its link.
-  const detailsOf = (ids: string[]) =>
-    ids.length === 0 ? null : sb.from('guard_uirs').select('id, uir_ref, review_status').in('id', ids).order('incident_date', { ascending: true })
-
-  const [shortfall, dutyDay] = await Promise.all([
+  // v_uir_shortfall_daily only decides whether UIRs are owed on the day; the count and the links come from the one RPC row.
+  const [shortfall, cell] = await Promise.all([
     sb.from('v_uir_shortfall_daily').select('uir_count').eq('guard_id', p.guardId).eq('detachment_id', p.detachmentId).eq('report_date', p.date),
-    listQuery(),
+    sb.rpc('dtr_cell_uirs', { p_guard_id: p.guardId, p_date: p.date }),
   ])
   const counted = rows<{ uir_count: number | null }>(shortfall)
-  let list = readList(dutyDay)
-  let details
-  let total: number | undefined
-  if (counted.length === 0) {
-    details = await detailsOf(list.ids)
-  } else {
-    // A counted day's total is a separate read, so the list is read on both sides of it: the same ids and exact count before and after
-    // mean the visible reports did not change around the count, and the three agree. A changed list is tried once more, then refused.
-    for (let attempt = 1; ; attempt++) {
-      const dayCounts = await loadUirGuardDayCounts(sb, [p.guardId], p.date, p.date)
-      const [after, found] = await Promise.all([listQuery(), detailsOf(list.ids)])
-      const next = readList(after)
-      const before = new Set(list.ids)
-      if (next.listed === list.listed && next.ids.length === before.size && next.ids.every((id) => before.has(id))) {
-        total = guardDayCount(dayCounts, p.guardId, p.date)
-        details = found
-        break
-      }
-      if (attempt === 2) throw new Error('UIR list kept changing while it was counted')
-      list = next
-    }
-  }
-  const uirs = details === null
-    ? []
-    : rows<{ id: string; uir_ref: string | null; review_status: string | null }>(details)
-        .map((u) => ({ id: u.id, ref: u.uir_ref ?? null, status: u.review_status ?? 'pending' }))
-  // No total (the view does not count the day, or the function returns no row: a start the viewer cannot see cancels it) = not a counted
-  // day, and the list's exact count stands.
-  const filed = total ?? list.listed
-  // A difference of the two totals, so it names no site: the two reads can also put a report on different duty days. A hidden report and a
-  // listed report that belongs to another duty day cancel out, so neither line shows.
-  const elsewhere = Math.max(0, filed - list.listed)
+  const answer = cellUirsRow(cell)
+  const uirs = answer.reports.map((u) => ({ id: u.id, ref: u.ref, status: u.status }))
+  // No total (the view does not count the day, or the database has no count row: a start the viewer cannot see cancels it) = not a counted
+  // day, and the caller's own exact count stands.
+  const total = counted.length > 0 ? answer.total : null
+  const filed = total ?? answer.listed
+  // A difference of the two totals, so it names no site: they can also put a report on different duty days, each under the attendance it
+  // can see. A hidden report and a listed report that belongs to another duty day cancel out, so neither line shows.
+  const elsewhere = Math.max(0, filed - answer.listed)
 
-  if (total !== undefined) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, elsewhere, uirs }
+  if (total !== null) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, elsewhere, uirs }
 
   // No counted duty day: either the store's client does not require UIRs on this date, or there is nothing owed (no start). The
   // switch is read from the same map the view joins (uir_required_since_map), not re-derived.

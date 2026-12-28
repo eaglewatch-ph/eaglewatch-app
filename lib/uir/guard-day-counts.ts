@@ -41,8 +41,3 @@ export function withGuardDayCounts<T extends { guard_id: string; report_date: st
     return count === undefined ? [] : [{ ...r, uir_count: count }]
   })
 }
-
-/** The one guard-day's count, or `undefined` when no row came back for it. */
-export function guardDayCount(counts: UirGuardDayCounts, guardId: string, date: string): number | undefined {
-  return counts.get(guardDayKey(guardId, date))
-}

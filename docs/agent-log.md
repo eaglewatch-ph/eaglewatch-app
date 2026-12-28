@@ -226,3 +226,4 @@ full record.
 - 2026-12-28 · #390 · Inspection forms: find any guard by name or code, not just the first 1,000 (#383, #376) · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 1) · merged — prod smoke pending · Codex 7d: 208 runs (80 high)
 - 2026-12-28 · #408 · Supervisors roster: every column, phone cards, and filters that keep each other (EWDS H8) · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 209 runs (80 high)
 - 2026-12-28 · #418 · Guard incident report: asks the guard to check a date that looks 24 hours too early (#395) · risk medium · rounds 2 · arbiter 1 · awaiting-owner-merge · Codex 7d: 213 runs (83 high)
+- 2026-12-28 · #426 · Name and role badge come back right after View as user is stopped (#409) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 208 runs (77 high)

@@ -60,7 +60,7 @@ const columns: RTColumn<ReclassificationRow>[] = [
   { id: 'fact', label: 'From and to', card: 'fact', tableHidden: true, render: (r) => <>{fromTo(r)} · {when(r)}</> },
   { id: 'detachment', label: 'Detachment', render: (r) => r.detachment_name ?? '—' },
   { id: 'reason', label: 'Reason', render: (r) => <span className="break-words">{r.reason ?? '—'}</span> },
-  { id: 'changedBy', label: 'Changed by', render: (r) => <span className="break-all text-xs text-muted-foreground">{r.changed_by_email ?? '—'}</span> },
+  { id: 'changedBy', label: 'Changed by', render: (r) => <span className="break-all text-xs text-muted-foreground md:break-normal">{r.changed_by_email ?? '—'}</span> },
 ]
 
 export default function PromotionsTable({ rows, hasFilters, page }: { rows: ReclassificationRow[]; hasFilters: boolean; page: number }) {

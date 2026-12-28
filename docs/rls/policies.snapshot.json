@@ -5571,6 +5571,18 @@
     },
     {
       "schema": "public",
+      "table": "supervisor_exit_snapshots",
+      "name": "supervisor_exit_snapshots: admin tier read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
+      "check": null
+    },
+    {
+      "schema": "public",
       "table": "supervisor_notifications",
       "name": "supervisor_notifications: admin realtime read",
       "cmd": "SELECT",

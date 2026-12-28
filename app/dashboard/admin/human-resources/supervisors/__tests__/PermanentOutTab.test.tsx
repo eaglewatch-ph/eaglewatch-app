@@ -10,12 +10,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // (7) someone with no status row shows no date although employment history has one, or shows an old stint's end while a later one is open;
 // (8) a post they held besides the last one is not listed (its assignment row is deleted on the way out), or shows another post's rate;
 // (9) the CSV export reads the record for someone without HR access, or stops at the tab's first 50 people;
-// (10) Excel shows the export's ₱ as garbage and treats its allowance columns as text, so they cannot be added up.
+// (10) Excel shows the export's ₱ as garbage and treats its allowance columns as text, so they cannot be added up;
+// (11) a later or unrelated allowance record replaces the post saved when they left, or a lower-rank post is shown as the last one;
+// (12) an earlier exit's saved post is read as this one's after they returned and left again, with or without a post on record;
+// (13) a saved post whose store was since deleted (a merge) loses its name, or borrows another store's rate;
+// (14) a failed read of the saved posts renders the older guesswork as if it were the record.
 const orderCalls: { table: string; col: string; ascending?: boolean; nullsFirst?: boolean }[] = []
 const state = {
-  employeesError: null as unknown, allowanceError: null as unknown, episodesError: null as unknown,
+  employeesError: null as unknown, allowanceError: null as unknown, episodesError: null as unknown, snapshotError: null as unknown,
   emp: {} as Record<string, unknown>, emps: null as Record<string, unknown>[] | null,
-  allowance: [] as unknown[], episodes: [] as unknown[], audit: [] as unknown[],
+  allowance: [] as unknown[], episodes: [] as unknown[], audit: [] as unknown[], snapshots: [] as unknown[],
 }
 const EMP = { id: 'e1', full_name: 'Synthetic Person', guard_code: 'G-1', status: 'resigned', detachment_id: null, detachments: null, position: null }
 const tablesRead: string[] = []
@@ -48,6 +52,10 @@ const builder = (table: string) => {
       return { data: forIds(state.episodes), error: null }
     }
     if (table === 'employees_status_audit') return { data: forIds(state.audit), error: null }
+    if (table === 'supervisor_exit_snapshots') {
+      if (state.snapshotError) return { data: null, error: state.snapshotError }
+      return { data: forIds(state.snapshots), error: null }
+    }
     return { data: [], error: null }
   }
   b.then = (resolve: (r: unknown) => unknown) => {
@@ -78,6 +86,8 @@ beforeEach(() => {
   state.emps = null
   state.allowanceError = null
   state.episodesError = null
+  state.snapshotError = null
+  state.snapshots = []
   state.emp = {}
   state.allowance = []
   state.episodes = []
@@ -214,6 +224,68 @@ describe('PermanentOutTab', () => {
 
   it('a failed employment-episodes read shows the load-failed panel, not a blank Last Detachment', async () => {
     state.episodesError = { code: '57014', message: 'timeout' }
+    const html = renderToStaticMarkup(await PermanentOutTab({ page: 1 }))
+    expect(html).toContain('role="alert"')
+    expect(html).not.toContain('Synthetic Person')
+  })
+
+  const savedPost = (id: string, exited_at: string, detachment_id: string | null, detachment_name: string | null, position: string | null, client: string | null = null) =>
+    ({ id, employee_id: 'e1', exited_at, detachment_id, detachment_name, position, client_subsidized: client, agency_subsidized: null })
+  const allowanceAt = (detachment_id: string, name: string, client: string) =>
+    ({ employee_id: 'e1', detachment_id, client_subsidized: client, agency_subsidized: null, detachments: { name } })
+  const EXIT = '2026-06-01T02:00:00+00:00'
+  /** The page, and the same without the "+N more" list: what the row itself shows. */
+  const renderRow = async () => {
+    const html = renderToStaticMarkup(await PermanentOutTab({ page: 1 }))
+    return { html, shown: html.replace(/<details.*?<\/details>/g, ''), list: html.match(/<details.*?<\/details>/)?.[0] ?? '' }
+  }
+
+  it('the post saved at the exit wins over later allowance records, highest rank first, each with its own saved rate', async () => {
+    state.emp = { position: 'CCTV' }
+    state.snapshots = [
+      savedPost('s1', EXIT, 'd-second', 'Second Post', 'CCTV', '700'),
+      savedPost('s2', EXIT, 'd-exit', 'Exit Post', 'Detachment Commander', '1500'),
+    ]
+    state.allowance = [allowanceAt('d-exit', 'Exit Post', '1800'), allowanceAt('d-second', 'Second Post', '800'), allowanceAt('d-later', 'Later Post', '9000')]
+    const { shown, list } = await renderRow()
+    expect(shown).toContain('Exit Post')
+    expect(shown).toContain('Detachment Commander')
+    expect(shown).toContain('₱1,500')
+    expect(shown).not.toMatch(/1,800|9,000|Later Post|Second Post/)
+    expect(list).toContain('+2 more')
+    expect(list).toMatch(/Second Post<\/span>: ₱700 client/)
+    expect(list).toMatch(/Later Post<\/span>: ₱9,000 client/)
+    expect(list).not.toContain('Exit Post')
+  })
+
+  it('only the newest exit counts, and a newest exit with no post falls back to the records', async () => {
+    const earlier = savedPost('s1', '2025-02-01T02:00:00+00:00', 'd-first', 'First Exit Post', 'Detachment Commander', '1000')
+    const newest = savedPost('s2', EXIT, 'd-second', 'Second Exit Post', 'Supervisor', '1200')
+    state.snapshots = [earlier, newest]
+    const rehired = (await renderRow()).html
+    expect(rehired).toContain('Second Exit Post')
+    expect(rehired).not.toContain('First Exit Post')
+    state.snapshots = [earlier, newest, savedPost('s3', '2026-09-01T02:00:00+00:00', null, null, null)]
+    state.allowance = [allowanceAt('d-allow', 'Allowance Post', '2500')]
+    const bare = (await renderRow()).html
+    expect(bare).toContain('Allowance Post')
+    expect(bare).toContain('₱2,500')
+    expect(bare).not.toContain('Exit Post')
+  })
+
+  it('a saved post whose store was deleted still shows its name, unlinked, and borrows no rate', async () => {
+    state.emp = { position: 'Supervisor II' }
+    state.snapshots = [savedPost('s1', EXIT, null, 'Merged Away Post', null)]
+    state.allowance = [allowanceAt('d-kept', 'Kept Post', '2000')]
+    const { shown, list } = await renderRow()
+    expect(shown).toContain('Merged Away Post')
+    expect(shown).toContain('Supervisor II')
+    expect(shown).not.toMatch(/Kept Post|2,000|clients\/detachments/)
+    expect(list).toMatch(/Kept Post<\/span>: ₱2,000 client/)
+  })
+
+  it('a failed saved-post read shows the load-failed panel, not the older records', async () => {
+    state.snapshotError = { code: '57014', message: 'timeout' }
     const html = renderToStaticMarkup(await PermanentOutTab({ page: 1 }))
     expect(html).toContain('role="alert"')
     expect(html).not.toContain('Synthetic Person')

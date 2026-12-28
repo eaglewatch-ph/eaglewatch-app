@@ -54,8 +54,15 @@ as a WARNING line naming only the code). KEEP BOTH when editing this runner for 
 Since 20270216100100 an --apply does not start while the previous import run is unfinished or not ok: the database refuses, and the runner
 stops before any chunk with a message naming that run. After checking it, `--accept-run N` (apply only) names that run and the apply goes on.
 KEEP `--accept-run` and `accept_run_id=args.accept_run` on tracked_import_run when editing this runner for a new round. A dry run whose sheet goes in more than one chunk
-prints import_run.preview_detail_counts_note next to the phone / civil-status counts and again before it ends (a dry-run chunk cannot see an
-earlier dry-run chunk's rows, so those two counts may read low): KEEP the three prints when editing this runner for a new round.
+cannot know the phone / civil-status figures (a dry-run chunk cannot see an earlier dry-run chunk's rows, so they could be wrong either way):
+it prints `unknown` for them, and import_run.preview_detail_counts_note next to each block and again before it ends. KEEP the `unknown` and the
+three prints when editing this runner for a new round.
+
+A retry after an unfinished or not-ok run can replace a phone / civil status a guard confirmed. So with --accept-run, and on a dry run while the
+newest run is unfinished or not ok, the runner first lists those guards (code + sheet row + which field; never a name or a value), before anything
+is opened. Who could be hit: the app still holds the value the guard last confirmed and a sheet row differs; who would be: the import's own answer
+to a read-only question about all of the guard's rows. If the list cannot be built, the apply is refused (a dry run notes it and goes on). Values
+the unfinished run already replaced are not in it. KEEP when editing this runner for a new round.
 """
 from __future__ import annotations
 

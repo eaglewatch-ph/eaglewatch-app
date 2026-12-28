@@ -17,7 +17,8 @@ tracked per file path carry over), dry-run them, and taken the backup `backups.e
 
 Steps:
   1. APPLY         reseed_run_chunked.py --sheet PATH --apply   (the only apply path)
-  2. CONFIRM       the same runner without --apply: a settled round reads 0 everywhere
+  2. CONFIRM       the same runner without --apply: a settled round reads 0 everywhere (phone / civil status read `unknown`
+                   when the sheet is split into chunks)
   3. NAME BACKFILL backfill_name_parts_0923.mjs --confirm
 
 Refuses to start when the sheet name has no export date, when --backup does not name that date's
@@ -43,7 +44,8 @@ summary shows it as a `stats refresh` row (✗ when any day failed; the exit cod
 The database refuses to start an import while the previous run is unfinished or did not end ok (the runner then
 stops at once with `… so no new import was started`). Check that run (what it already changed); if it is safe to
 carry on, run THIS SAME command again adding `--accept-run N` (N = the run's number, named in the summary). It goes
-to step 1 (the apply) only; steps 2 and 3 run as usual, so the round still confirms and backfills.
+to step 1 (the apply) only; steps 2 and 3 run as usual, so the round still confirms and backfills. The runner first lists the
+guards whose confirmed phone / civil status the retry would replace; the summary counts them in an `overwritten` row.
 
     /usr/bin/python3 scripts/reseed_round.py --sheet PATH --backup employees_backup_YYYYMMDD --accept-run N
 

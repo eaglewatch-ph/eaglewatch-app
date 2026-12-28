@@ -749,13 +749,19 @@ export async function approveBatch(
 
     // Notify admins: batch approved + per-guard permanent notices
     try {
+      // An unconfirmed record may sit in the batch, so the count is not definite then.
+      const unconfirmed = unverified.length
       await notifyAdmins({
         allFailed: 'queue',
         type: 'awol.batch_approved',
         priority: 'medium',
-        title: `Weekly AWOL batch approved — ${postageCount} for mailing`,
-        body: 'Print the full pack (or the mailing list only), then enter the registry receipt numbers. Open AWOL Notices → Weekly Batch.',
-        payload: { batch_id: batchId, week_of: batch.week_of, postage_count: postageCount, permanent_count: permanentGuards.length },
+        title: unconfirmed
+          ? `Weekly AWOL batch approved — ${postageCount} confirmed, ${unconfirmed} unconfirmed`
+          : `Weekly AWOL batch approved — ${postageCount} for mailing`,
+        body: unconfirmed
+          ? `${postageCount} letter(s) confirmed for mailing and ${unconfirmed} could not be confirmed. Check which letters are listed in the batch and mail those, then enter the registry receipt numbers. Open AWOL Notices → Weekly Batch.`
+          : 'Print the full pack (or the mailing list only), then enter the registry receipt numbers. Open AWOL Notices → Weekly Batch.',
+        payload: { batch_id: batchId, week_of: batch.week_of, postage_count: postageCount, permanent_count: permanentGuards.length, ...(unconfirmed ? { unconfirmed_count: unconfirmed } : {}) },
       })
       if (permanentGuards.length > 0) {
         const { data: names } = await sbAdmin

@@ -12,8 +12,9 @@
 --   'already_applied' an earlier call already did it (a replay after a lost reply), nothing changes
 --   'off_ramped'      the case closed meanwhile (guard returned / cleared): nothing is written
 --   'stale'           the notice no longer matches its case or batch (another batch took it, or its sequence is not the
---                     next one), or a 4th notice's filing no longer stands (the guard is not at awol_permanent, or
---                     p_closing_movement_id is not that guard's applied awol_permanent movement): nothing is written
+--                     next one), or the filing behind a 1st or 4th notice no longer stands (1st: the guard is not at
+--                     awol_notice_sent; 4th: the guard is not at awol_permanent, or p_closing_movement_id is not that guard's
+--                     applied awol_permanent movement): nothing is written
 --   'not_found'       no such notice or case
 -- A NULL p_batch_id or p_approved_at raises (22004): approved_at is what tells a replay from a first call.
 --
@@ -74,9 +75,10 @@ BEGIN
   -- Never move a sequence backwards or skip one.
   IF v_case_seq <> v_seq - 1 THEN RETURN 'stale'; END IF;
 
-  -- The 4th notice closes the case as permanent on a movement filed by an earlier call: it must still stand (a cancel in
-  -- between restores the guard without closing the case). No lock on the movement: gm_revert_movement locks the employee
-  -- first, so the employee lock already held serialises the two.
+  -- The 1st and 4th notices rest on a movement filed by an earlier call: it must still stand (a cancel in between restores
+  -- the guard without closing the case). No lock on the movement: gm_revert_movement locks the employee first, so the
+  -- employee lock already held serialises the two.
+  IF v_seq = 1 AND v_status IS DISTINCT FROM 'awol_notice_sent' THEN RETURN 'stale'; END IF;
   IF v_seq = 4 AND (v_status IS DISTINCT FROM 'awol_permanent' OR NOT EXISTS (
        SELECT 1 FROM guard_movement_reports
         WHERE id = p_closing_movement_id AND guard_id = v_employee_id AND movement_type = 'awol_permanent'

@@ -257,3 +257,4 @@ full record.
 - 2026-12-28 · #451 · Accessibility: the Needs an HR check list no longer times out; Address flags is now Profile flags · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 314 runs (121 high)
 - 2026-12-28 · #461 · Transfer undo: the note above the loan rule says what the rule does (#317) · risk high · rounds 2 · arbiter 2 · merged · Codex 7d: 325 runs (124 high)
 - 2026-12-28 · #465 · 7th-Day Approvals: an approver can't pick their own request through a second login (#434) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 325 runs (124 high)
+- 2026-12-28 · #474 · Roster import: four store names go to the right open store; 28 Dec round figures · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 327 runs (125 high)

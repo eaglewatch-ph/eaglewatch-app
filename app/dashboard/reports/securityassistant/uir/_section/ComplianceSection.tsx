@@ -20,6 +20,7 @@ import { UIR_NARRATIVE_FIELDS } from '@/lib/reports/narrative-fields'
 import { reviewHint } from '@/lib/ai-grammar/review-hint'
 import { classifyPendingRows } from '@/lib/ai-grammar/pending'
 import { uirCoachingAudience } from '@/lib/ai-grammar/rates-scope'
+import { loadUirGuardDayCounts, withGuardDayCounts } from '@/lib/uir/guard-day-counts'
 
 /** What the Compliance board shows about waiting AI suggestions: null = the viewer may not review (nothing is shown). */
 export type UirComplianceAiReview = { guardIds: string[]; uirCount: number } | { unavailable: true } | null
@@ -196,13 +197,18 @@ export default async function UirComplianceSection({
     q = q.or(scopeOrWithCovered(buildSaScopeOr(access), coveredIds))
   }
 
-  const { data: rawRows } = await q
+  const { data: rawRows, error: boardError } = await q
+  // Fail CLOSED: a failed read must not render an empty board ("nobody is short"). Same error boundary as the scope lookup above.
+  if (boardError) {
+    console.error('[uir-compliance] board read failed', { error: boardError })
+    throw new Error('UIR compliance board unavailable')
+  }
 
   // View-only is classified against the FULL coverage set, not the board's: an own-home-store guard at a covered site on the stretch's
   // final day still comes back through the store arm, and must be dropped (not counted as own, R2-B1).
   const coveredSet = new Set(covered.ids)
   const boardSet = new Set(coveredIds)
-  const rows = ((rawRows ?? []) as Array<{
+  const viewRows = ((rawRows ?? []) as Array<{
     guard_id: string
     full_name: string | null
     guard_code: string | null
@@ -215,6 +221,16 @@ export default async function UirComplianceSection({
   }>)
     .filter((r) => !(isCoveredViewOnly(access, coveredSet, r) && !boardSet.has(r.detachment_id as string)))
     .map((r) => ({ ...r, ...(isCoveredViewOnly(access, coveredSet, r) && { view_only: true }) }))
+
+  // The view counts only what the viewer's row security shows; a guard's UIR filed at another SA's site still counts (issue 411).
+  let rows = viewRows
+  try {
+    const counts = await loadUirGuardDayCounts(supabase, viewRows.map((r) => r.guard_id), reportDate, reportDate)
+    rows = withGuardDayCounts(viewRows, counts)
+  } catch (error) {
+    console.error('[uir-compliance] guard-day counts failed', { error })
+    throw new Error('UIR compliance board unavailable')
+  }
 
   // "UIRs required": the board's rows already honour it in SQL (v_uir_shortfall_daily), so an OFF client has none; this says WHY it is empty.
   // Decided from the section's own clients, never the viewer's scope. A single-client section also explains a day before its switch-on day.

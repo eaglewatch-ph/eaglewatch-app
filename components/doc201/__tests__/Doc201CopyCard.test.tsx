@@ -7,9 +7,9 @@ import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 // The HR profile's hard / soft copy card: every badge state with its lane label, the HR-only actions (and their absence for read-only
 // viewers), the confirm dialogs (Undo, Remove an old scan), the LESC upload button, delivery state, the mismatch prompt and the history.
 const m = vi.hoisted(() => ({
-  refresh: vi.fn(), toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }, crumb: vi.fn(),
+  refresh: vi.fn(), toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() }, crumb: vi.fn(),
   record: vi.fn(), viewUrl: vi.fn(), purge: vi.fn(), undoPromise: vi.fn(), resolve: vi.fn(), hrData: vi.fn(), collectData: vi.fn(),
-  recordPromise: vi.fn(), markCollected: vi.fn(), carry: vi.fn(), upload: vi.fn(),
+  recordPromise: vi.fn(), markCollected: vi.fn(), carry: vi.fn(), upload: vi.fn(), put: vi.fn(async () => ({ error: null })), compress: vi.fn(),
 }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: m.refresh }) }))
 vi.mock('sonner', () => ({ toast: m.toast }))
@@ -20,7 +20,12 @@ vi.mock('@/lib/doc201/promise-actions', () => ({
   getPromiseDialogData: m.hrData, getCollectDialogData: m.collectData, recordHardCopyPromise: m.recordPromise, markOriginalCollected: m.markCollected,
 }))
 vi.mock('@/lib/employees/documents', () => ({ uploadLicenseScan: m.upload }))
-vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ storage: { from: () => ({ upload: vi.fn(async () => ({ error: null })), remove: vi.fn(async () => ({})) }) } }) }))
+vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ storage: { from: () => ({ upload: m.put, remove: vi.fn(async () => ({})) }) } }) }))
+vi.mock('@/lib/compress-image', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/compress-image')>()),
+  compressImage: m.compress,
+  imageMaxDimension: vi.fn(async () => null), // jsdom never decodes an image
+}))
 
 import Doc201CopyCard from '../Doc201CopyCard'
 import type { CopyStatusRow } from '@/lib/doc201/copy-badges'
@@ -212,6 +217,29 @@ describe('LESC upload, delivery, mismatch, history', () => {
     unmount()
     renderCard({ rows: [{ ...lescRow, soft_state: 'current' }], license: { typeId: 'type-sl', expiry: '2027-01-01', generation: 'lg1' } })
     expect(screen.getByRole('button', { name: 'Replace licence scan' })).toBeTruthy()
+  })
+  const pickHeic = () => {
+    renderCard({ rows: [lescRow], license: { typeId: 'type-sl', expiry: '2027-01-01', generation: 'lg1' } })
+    fireEvent.change(screen.getByTestId('lesc-file-input'), { target: { files: [new File(['heic'], 'licence.heic', { type: 'image/heic' })] } })
+  }
+  // Failure caught: the raw iPhone HEIC is stored, and the server cannot read it (no preview off iOS, left out of the combined PDF).
+  it('a HEIC licence photo is uploaded and saved as the converted JPEG', async () => {
+    m.put.mockResolvedValue({ error: null })
+    m.compress.mockResolvedValue(new File(['jpeg-bytes'], 'licence.jpg', { type: 'image/jpeg' }))
+    m.upload.mockResolvedValue({ ok: true, data: { id: 'r9' } })
+    pickHeic()
+    await waitFor(() => expect(m.upload).toHaveBeenCalled())
+    expect(m.put).toHaveBeenCalledWith(expect.stringMatching(/licence\.jpg$/), expect.objectContaining({ name: 'licence.jpg' }), expect.objectContaining({ contentType: 'image/jpeg' }))
+    expect(m.upload).toHaveBeenCalledWith(expect.objectContaining({ fileName: 'licence.jpg', mimeType: 'image/jpeg', fileSize: 10 }))
+  })
+  // Failure caught: a photo that could not be converted is stored anyway, or the button stays stuck on "Uploading…".
+  it('a failed photo conversion uploads nothing and frees the button', async () => {
+    m.compress.mockRejectedValue(new Error('decode failed'))
+    pickHeic()
+    await waitFor(() => expect(m.toast.error).toHaveBeenCalledWith('Could not process this photo. Try retaking it as JPEG.'))
+    expect(m.put).not.toHaveBeenCalled()
+    expect(m.upload).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Upload licence scan' })).toHaveProperty('disabled', false))
   })
   it('shows the delivery state of the active promise and the Keep / Cancel prompt for a mismatch', async () => {
     m.resolve.mockResolvedValue({ ok: true, data: { ledgerId: 5, promiseId: 'p1' } })

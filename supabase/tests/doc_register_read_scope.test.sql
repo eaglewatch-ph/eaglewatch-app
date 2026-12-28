@@ -10,12 +10,15 @@
 --   HR-only scan folder (same file): a record of an HR-only type takes a scan from its own folder only, and no record takes one from another
 --     HR-only type's folder, on insert, type change and file change
 --   closing a type to HR only (20270311110000): refused while a scan of it, or one in its folder (record, unpurged old scan, renewal
---     submission), would stay readable outside HR; a clean type closes and the supervisor loses its scan; opening and other edits pass
+--     submission outside its renewals/ folder), would stay readable outside HR; a clean type closes and the supervisor loses its scan;
+--     opening and other edits pass
+--   renewal scans of an HR-only type (same file): renewals/<emp>/<key>/f (the licence: lesc), key in any case -> in-scope supervisor / SA
+--     nothing, admin tier yes; open types' renewal scans unchanged
 --   allow: admin tier all; supervisor of A -> A; SA assigned to A1 -> A and A2 (same client); guard -> own rows; a lone alias login -> its employee's scope;
 --          covering supervisor -> the covered detachment; an sa-role account with a plain link -> that detachment
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(146);
+select plan(152);
 -- deletes the matching scans as the caller (the delete section at the end runs as a supervisor)
 create function pg_temp.del_scans(p_like text) returns bigint language plpgsql as $f$
 declare n bigint;
@@ -501,7 +504,7 @@ exception when others then
 end $f$;
 -- the expected refusal: the five counts of the DETAIL, in its order
 create function pg_temp.cl_refused(p_rec int, p_other_rec int, p_hist int, p_renew int, p_other_hist int) returns text language sql as
-  $f$ select format('22023 hr_only_type_open_scans records_outside_folder=%s other_records_in_folder=%s history_outside_folder=%s renewal_submissions=%s other_history_in_folder=%s',
+  $f$ select format('22023 hr_only_type_open_scans records_outside_folder=%s other_records_in_folder=%s history_outside_folder=%s renewals_outside_folder=%s other_history_in_folder=%s',
                     p_rec, p_other_rec, p_hist, p_renew, p_other_hist) $f$;
 select is(pg_temp.cl_close('a'), pg_temp.cl_refused(1, 0, 0, 0, 0), 'I12. close: that refusal counts the type''s own record only');
 -- another type's record holds a scan in this type's folder (folder spelled in upper case)
@@ -517,10 +520,16 @@ update public.doc201_scan_history set purge_state = 'pending', purge_reason = 'm
 select is(pg_temp.cl_close('c'), pg_temp.cl_refused(0, 0, 1, 0, 0), 'I15. close: a purge requested but not finished still blocks (the object may still exist)');
 update public.doc201_scan_history set purge_state = 'purged', purged_at = now() where document_type_id = pg_temp.cl_type('c');
 select is(pg_temp.cl_close('c'), 'closed', 'I16. close: allowed once that old scan is purged');
+-- guard A2's renewal scan under another type's key, then in its own (a submission needs its object)
+insert into storage.objects (bucket_id, name) values
+  ('employee-documents', 'renewals/d0c2e000-0000-4000-9000-000000000006/pgtap_cl_from/d.pdf'),
+  ('employee-documents', 'renewals/d0c2e000-0000-4000-9000-000000000006/pgtap_cl_d/d.pdf');
 insert into public.doc201_renewal_submissions (employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by)
 values ('d0c2e000-0000-4000-9000-000000000006', pg_temp.cl_type('d'), 'd0c2e000-0000-4000-8000-000000000002', 'rejected', '2031-01-01',
-        'renewals/pgtap-drs-close-d', 'd0c2e000-0000-4000-b000-000000000001');
-select is(pg_temp.cl_close('d'), pg_temp.cl_refused(0, 0, 0, 1, 0), 'I17. close: refused while the type has a renewal submission (its scan is under renewals/)');
+        'renewals/d0c2e000-0000-4000-9000-000000000006/pgtap_cl_from/d.pdf', 'd0c2e000-0000-4000-b000-000000000001');
+select is(pg_temp.cl_close('d'), pg_temp.cl_refused(0, 0, 0, 1, 0), 'I17. close: refused while a renewal scan of the type sits outside its renewals folder');
+update public.doc201_renewal_submissions set file_path = 'renewals/d0c2e000-0000-4000-9000-000000000006/pgtap_cl_d/d.pdf' where document_type_id = pg_temp.cl_type('d');
+select is(pg_temp.cl_close('d'), 'closed', 'I17b. close: allowed when the renewal scan is in the type''s own renewals folder (the read rule hides it)');
 -- another type's old scan in this type's folder: the old-scan link checks only the row's own (open) type
 insert into public.doc201_scan_history (employee_id, document_type_id, file_path, reason)
 values ('d0c2e000-0000-4000-9000-000000000006', pg_temp.cl_type('from'), pg_temp.cl_path(6, 'e', 'e-old.pdf'), 'replaced');
@@ -553,6 +562,38 @@ values ('d0c2e000-0000-4000-9000-000000000005', pg_temp.cl_type('ok'), pg_temp.c
 select lives_ok($$ update public.document_types set label = 'pgTAP close ok, renamed' where key = 'pgtap_cl_ok' $$,
   'I23. an unrelated update of a closed type is not blocked');
 select lives_ok($$ update public.document_types set hr_only = false where key = 'pgtap_cl_ok' $$, 'I24. opening a type is not blocked');
+
+-- ---- I (renewal scans). a renewal filed AFTER a type is closed still lands in renewals/<employee_id>/<doc key>/ (20270311110000) -----
+-- Catches: the in-scope supervisor / SA reading a new paper of an HR-only type there (or under the key in upper case), the licence's
+-- 'lesc' folder left out, or an open type's renewal scans taken away.
+insert into public.document_types (id, key, label, requires_expiry, hr_only)
+values ('d0c2e000-0000-4000-8000-00000000c201', 'pgtap_cl_rn', 'pgTAP close rn', false, false);
+update public.document_types set hr_only = true where key = 'pgtap_cl_rn';
+insert into storage.objects (bucket_id, name)
+select 'employee-documents', 'renewals/d0c2e000-0000-4000-9000-000000000005/' || n from (values
+  ('pgtap_cl_rn/rn-closed.pdf'), ('PGTAP_CL_RN/rn-upper.pdf'), ('pgtap_cl_from/rn-open.pdf'), ('lesc/rn-lic.pdf')) v(n);
+create function pg_temp.rn_seen() returns text language sql as
+  $f$ select coalesce(string_agg(t, ',' order by t collate "C"), '') from (
+        select regexp_replace(name, '^.*/([^/]+)\.pdf$', '\1') as t
+          from storage.objects where bucket_id = 'employee-documents' and name like 'renewals/d0c2e000-%/rn-%') x $f$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000002","role":"authenticated"}', true);
+select is(pg_temp.rn_seen(), 'rn-lic,rn-open', 'I25. in-scope supervisor: no renewal scan of an HR-only type (either case), open types and the licence as before');
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000004","role":"authenticated"}', true);
+select is(pg_temp.rn_seen(), 'rn-lic,rn-open', 'I26. in-scope Security Assistant: the same');
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000001","role":"authenticated"}', true);
+select is(pg_temp.rn_seen(), 'rn-closed,rn-lic,rn-open,rn-upper', 'I27. admin tier: every renewal scan');
+reset role;
+-- guard B's pending licence renewal (above) moved into its proper folder, so the licence type can close
+insert into storage.objects (bucket_id, name) values ('employee-documents', 'renewals/d0c2e000-0000-4000-9000-000000000007/lesc/b7.pdf');
+update public.doc201_renewal_submissions set file_path = 'renewals/d0c2e000-0000-4000-9000-000000000007/lesc/b7.pdf' where id = 'd0c2e0ee-0000-4000-8000-000000000001';
+select lives_ok($$ update public.document_types set hr_only = true where key = 'security_license' $$,
+  'I28. close: a licence renewal in its lesc folder does not block closing the licence type');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000002","role":"authenticated"}', true);
+select is(pg_temp.rn_seen(), 'rn-open', 'I29. licence type closed: the in-scope supervisor no longer reads its lesc renewal scan');
+reset role;
+update public.document_types set hr_only = false where key = 'security_license';
 set local role authenticated;
 
 -- ---- #2985 (20270120100300): a grant spans at most 60 days; the one-time sweep revokes non-admin grants whose granter no longer supervises the site ----

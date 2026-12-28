@@ -447,11 +447,11 @@ def run_round(run: RunStep, runner_cmd: list[str], backfill_cmd: list[str],
     if accept_run is not None and replaced:  # a retry: the runner listed these guards before it opened the run
         n = int(replaced.group(1))
         skipped = _NOT_CHECKED.search(apply_text)
-        row = (f"{n} guard(s) had a confirmed phone / civil status this import replaced: listed in the apply log" if n
-               else "none: this import replaced no confirmed phone / civil status")
+        parts = [f"{n} guard(s) predicted, before the run opened, to lose a confirmed phone / civil status"] if n else []
         if skipped:
-            row = (f"{row}; " if n else "") + f"{skipped.group(1)} guard(s) not checked: listed in the apply log"
-        lines.append("overwritten  " + row)
+            parts.append(f"{skipped.group(1)} guard(s) not checked")
+        lines.append("overwritten  " + ("; ".join(parts) + ": listed in the apply log; compare the current value with the backup before restoring" if parts
+                                        else "none predicted before the run opened"))
 
     code, text = run("2/3 CONFIRM (dry run)", runner_cmd, logs["confirm"])
     try:
@@ -658,8 +658,9 @@ def self_test() -> int:
           "confirm      ✓ settled (0 on every field)" in run_round(run, ["runner"], ["backfill"], logs)[1])
 
     # --- the overwritten row (a retry): read from the apply log's count line, only with --accept-run; the exit code is unchanged
-    for n, want in ((2, "overwritten  2 guard(s) had a confirmed phone / civil status this import replaced: listed in the apply log"),
-                    (0, "overwritten  none: this import replaced no confirmed phone / civil status")):
+    for n, want in ((2, "overwritten  2 guard(s) predicted, before the run opened, to lose a confirmed phone / civil status: listed in the apply log; "
+                        "compare the current value with the backup before restoring"),
+                    (0, "overwritten  none predicted before the run opened")):
         counted = f"  {n} guard(s) with a confirmed phone / civil status this import would replace\n"
         run, _ = fake([(0, counted), (0, SETTLED), (3, BACKFILL_OK)])
         code, summary = run_round(run, ["runner"], ["backfill"], logs, accept_run=7)

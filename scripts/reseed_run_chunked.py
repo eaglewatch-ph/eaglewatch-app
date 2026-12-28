@@ -408,6 +408,7 @@ def print_would_replace(run_id: int, hits: list[tuple], unchecked: list[tuple]) 
     if hits or unchecked:
         print("  Note the app's values before the import (the round's backup table has them) and put them back afterwards. A value put back by hand "
               "is replaced again by the next import unless the guard confirms it again in the app or the old site is corrected.")
+        print("  This list is a prediction: compare the current value with the backup before putting one back.")
     print("  Values the unfinished run already replaced are not in this list.")
 
 

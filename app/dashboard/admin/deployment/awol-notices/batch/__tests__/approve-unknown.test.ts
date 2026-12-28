@@ -65,9 +65,9 @@ vi.mock('@/lib/supabase/admin', () => {
     if (n.awol_batch_id !== args.p_batch_id) return 'stale'
     if (c.closed_at != null) return 'off_ramped'
     if (c.current_notice_sequence !== n.sequence - 1) return 'stale'
-    if (n.sequence === 1 && m.employees.get(n.employee_id)?.status !== 'awol_notice_sent') return 'stale'
-    if (n.sequence === 4 && (m.employees.get(n.employee_id)?.status !== 'awol_permanent' || !m.movements.some((r) =>
-      r.id === args.p_closing_movement_id && r.guard_id === n.employee_id && r.movement_type === 'awol_permanent'
+    const type = n.sequence === 1 ? 'awol_notice_sent' : n.sequence === 4 ? 'awol_permanent' : null
+    if (type && (m.employees.get(n.employee_id)?.status !== type || !m.movements.some((r) =>
+      r.id === args.p_closing_movement_id && r.guard_id === n.employee_id && r.movement_type === type
       && r.applied_to_status === true && ['acknowledged', 'flagged'].includes(r.review_status)))) return 'stale'
     Object.assign(n, { approved_by: args.p_approved_by, approved_at: args.p_approved_at, date_sent: '2026-11-02' })
     Object.assign(c, n.sequence === 4
@@ -639,14 +639,17 @@ describe('(xiii) a notice is recorded by ONE idempotent call that is retried whe
     })
   })
 
-  it('a 1st letter whose first asking fails without a commit, whose movement is then cancelled before the second asking: not stamped, its case not moved, taken out of the batch', async () => {
+  it.each([
+    ['the cancel restores the guard', 'awol_confirmed'],
+    ['the cancel leaves the guard at awol_notice_sent', 'awol_notice_sent'],
+  ] as const)('a 1st letter whose first asking fails without a commit, whose movement is then cancelled before the second asking (%s): not stamped, its case not moved, taken out of the batch', async (_label, statusAfterCancel) => {
     addNotice('n1', 1)
     addNotice('nx', 1)
     rpcFailOn('n1', 3)
     m.submitMovement.mockImplementation(async (fd: FormData) => {
       if (fd.get('guardId') === 'guard-nx') { // an admin cancels n1's movement while the batch works on the next letter
         Object.assign(m.movements[0], { review_status: 'cancelled', applied_to_status: false })
-        m.employees.get('guard-n1')!.status = 'awol_confirmed'
+        m.employees.get('guard-n1')!.status = statusAfterCancel
       }
       return filesAs('ok')(fd)
     })
@@ -803,15 +806,16 @@ describe('(xiii) a notice is recorded by ONE idempotent call that is retried whe
     expect(eventFor('n1')).toEqual([expect.objectContaining({ metadata: { sequence: 1, error: STALE } })])
   })
 
-  it('the record is asked on the ACTOR client (the employee edit history names the approver) with the movement id for the 4th notice, filed or reused, and null for the 1st to 3rd', async () => {
+  it('the record is asked on the ACTOR client (the employee edit history names the approver) with the movement id for the 1st and 4th notice, filed or reused, and null for the 2nd and 3rd', async () => {
     for (const [id, seq] of [['n1', 1], ['n2', 2], ['n3', 3], ['n4', 4], ['n5', 4]] as const) addNotice(id, seq)
     const reused = seedMovement('n5', 4) // n5's movement was filed by an earlier attempt
 
     await approveBatch('batch-1')
+    const first = m.movements.find((r) => r.guard_id === 'guard-n1')!
     const filed = m.movements.find((r) => r.guard_id === 'guard-n4')!
     expect(m.rpcCalls.every((c) => c.client === 'actor' && c.name === 'awol_apply_notice')).toBe(true)
     expect(m.rpcCalls.map((c) => c.args)).toEqual([
-      { p_notice_id: 'n1', p_batch_id: 'batch-1', p_approved_by: 'user-1', p_approved_at: expect.any(String), p_closing_movement_id: null },
+      { p_notice_id: 'n1', p_batch_id: 'batch-1', p_approved_by: 'user-1', p_approved_at: expect.any(String), p_closing_movement_id: first.id },
       { p_notice_id: 'n2', p_batch_id: 'batch-1', p_approved_by: 'user-1', p_approved_at: expect.any(String), p_closing_movement_id: null },
       { p_notice_id: 'n3', p_batch_id: 'batch-1', p_approved_by: 'user-1', p_approved_at: expect.any(String), p_closing_movement_id: null },
       { p_notice_id: 'n4', p_batch_id: 'batch-1', p_approved_by: 'user-1', p_approved_at: expect.any(String), p_closing_movement_id: filed.id },

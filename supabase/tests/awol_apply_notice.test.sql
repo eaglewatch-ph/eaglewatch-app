@@ -5,7 +5,7 @@
 -- Each assertion names the production failure it catches. Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(42);
+select plan(46);
 
 insert into auth.users (id, email, aud, role) values ('c9c9c9c9-0000-4000-8000-0000000000a1', 'pgtap-awolapply-admin@pgtap.invalid', 'authenticated', 'authenticated');
 update public.profiles set roles = array['admin'], status = 'active' where id = 'c9c9c9c9-0000-4000-8000-0000000000a1';
@@ -34,10 +34,10 @@ create function pg_temp.st(n int) returns text language sql as $f$
     from public.awol_cases c join public.employees e on e.id = c.employee_id join public.awol_notices nt on nt.case_id = c.id where c.id = pg_temp.u('ca5ca5ca', n)
 $f$;
 grant execute on function pg_temp.ap(int, uuid, uuid), pg_temp.st(int) to service_role;
--- guard n's awol_permanent filing (the movement a 4th notice closes on), applied unless told otherwise
-create function pg_temp.mv(n int, p_review text default 'acknowledged', p_applied boolean default true) returns void language sql as $f$
+-- guard n's filing behind a letter (awol_permanent, the movement a 4th notice closes on, or awol_notice_sent for a 1st), applied unless told otherwise
+create function pg_temp.mv(n int, p_review text default 'acknowledged', p_applied boolean default true, p_type text default 'awol_permanent') returns void language sql as $f$
   insert into public.guard_movement_reports (id, guard_id, detachment_id, movement_type, effective_date, review_status, submitted_by, applied_to_status)
-    values (pg_temp.u('f9f9f9f9', n), pg_temp.u('e9e9e9e9', n), 'c9c9c9c9-0000-4000-8000-000000000001', 'awol_permanent', '2027-03-01', p_review,
+    values (pg_temp.u('f9f9f9f9', n), pg_temp.u('e9e9e9e9', n), 'c9c9c9c9-0000-4000-8000-000000000001', p_type, '2027-03-01', p_review,
             'c9c9c9c9-0000-4000-8000-0000000000a1', p_applied) $f$;
 
 -- ===== grants ========================================================================================================================
@@ -52,13 +52,15 @@ select ok(has_function_privilege('service_role', 'public.awol_apply_notice(uuid,
 
 -- ===== fixtures ======================================================================================================================
 select pg_temp.mk(1, 0, 1);                       -- 1st letter, case fresh
-select pg_temp.mk(2, 1, 2);                       -- 2nd letter; the case closes meanwhile (below)
+select pg_temp.mv(1, p_type => 'awol_notice_sent');
+select pg_temp.mk(2, 1, 2);                      -- 2nd letter; the case closes meanwhile (below)
 update public.awol_cases set closed_at = '2027-03-03 00:00:00+00', outcome = 'returned' where id = pg_temp.u('ca5ca5ca', 2);
 select pg_temp.mk(3, 3, 4);                       -- 4th letter, closes the case as permanent
 select pg_temp.mk(4, 1, 2);                       -- 2nd letter on the normal path
 select pg_temp.mk(5, 0, 2);                       -- 2nd letter on a case still at 0: out of order
 select pg_temp.mk(6, 0, 1, 'b9b9b9b9-0000-4000-8000-00000000000b'); -- a letter that belongs to ANOTHER batch
 select pg_temp.mk(7, 0, 1);                       -- for the all-or-nothing arm
+select pg_temp.mv(7, p_type => 'awol_notice_sent');
 select pg_temp.mv(3);                              -- its filing stands: applied, and the guard is at awol_permanent (below)
 select pg_temp.mk(8, 3, 4);                       -- 4th letter whose filing was cancelled
 select pg_temp.mv(8, 'cancelled', false);
@@ -70,22 +72,31 @@ select pg_temp.mv(11);
 update public.employees set status = 'awol_permanent' where id in (pg_temp.u('e9e9e9e9', 3), pg_temp.u('e9e9e9e9', 8), pg_temp.u('e9e9e9e9', 9), pg_temp.u('e9e9e9e9', 11));
 select pg_temp.mk(12, 0, 1, null);                -- a detached letter, for the missing-batch arm
 select pg_temp.mk(13, 0, 1);                      -- for the missing-approval-time arm
-select pg_temp.mk(14, 0, 1);                      -- 1st letter whose filing was cancelled: the guard is back at awol_confirmed
+select pg_temp.mk(14, 0, 1);                      -- 1st letter whose guard is no longer at awol_notice_sent (back at awol_confirmed)
+select pg_temp.mv(14, p_type => 'awol_notice_sent');
 update public.employees set status = 'awol_confirmed' where id = pg_temp.u('e9e9e9e9', 14);
+select pg_temp.mk(15, 0, 1);                      -- 1st letter whose filing was cancelled while the guard stays at awol_notice_sent
+select pg_temp.mv(15, 'cancelled', false, 'awol_notice_sent');
+select pg_temp.mk(16, 0, 1);                      -- 1st letter given no filing at all
+select pg_temp.mv(16, p_type => 'awol_notice_sent');
 
 set local role service_role;
 
 -- ===== 1st letter: applied, then a replay ============================================================================================
-select is(pg_temp.ap(1), 'applied', 'seq 1: a ready letter is recorded');
+select is(pg_temp.ap(1, pg_temp.u('f9f9f9f9', 1)), 'applied', 'seq 1: a ready letter is recorded');
 select is(pg_temp.st(1), '1|false|-|1|true|2027-03-01|true',
           'seq 1: notice stamped with the batch week as date_sent, case sequence 1, guard pill mirror 1 (a half-recorded letter would show one without the other)');
 select is((select approved_by from public.awol_notices where id = pg_temp.u('d9d9d9d9', 1)), 'c9c9c9c9-0000-4000-8000-0000000000a1'::uuid, 'seq 1: approved_by names the approver');
-select is(pg_temp.ap(1), 'already_applied', 'seq 1 replay: a lost-reply retry answers already_applied (not an error, not a second bump)');
+select is(pg_temp.ap(1, pg_temp.u('f9f9f9f9', 1)), 'already_applied', 'seq 1 replay: a lost-reply retry answers already_applied (not an error, not a second bump)');
 select is(pg_temp.st(1), '1|false|-|1|true|2027-03-01|true', 'seq 1 replay: nothing changed');
 
 -- ===== 1st letter whose filing does not stand ========================================================================================
-select is(pg_temp.ap(14), 'stale', 'seq 1, guard back at awol_confirmed: refused (it would record a letter whose movement was cancelled)');
+select is(pg_temp.ap(14, pg_temp.u('f9f9f9f9', 14)), 'stale', 'seq 1, guard back at awol_confirmed: refused (a letter on a guard who is no longer at the notice stage)');
 select is(pg_temp.st(14), '0|false|-|0|false|-|true', 'seq 1, guard not at awol_notice_sent: no writes');
+select is(pg_temp.ap(15, pg_temp.u('f9f9f9f9', 15)), 'stale', 'seq 1, filing cancelled but guard still at awol_notice_sent: refused (a cancel can leave the status; the letter would record an undone movement)');
+select is(pg_temp.st(15), '0|false|-|0|false|-|true', 'seq 1, filing cancelled: no writes');
+select is(pg_temp.ap(16), 'stale', 'seq 1, no filing id: refused (nothing to show the movement still stands)');
+select is(pg_temp.st(16), '0|false|-|0|false|-|true', 'seq 1, no filing id: no writes');
 
 -- ===== 2nd letter on a case closed meanwhile =========================================================================================
 select is(pg_temp.ap(2), 'off_ramped', 'seq 2 on a closed case: off_ramped (the old unconditional bump recorded it on a closed case)');
@@ -137,10 +148,10 @@ reset role;
 -- ===== all-or-nothing ================================================================================================================
 create function pg_temp.refuse_update() returns trigger language plpgsql as $f$ begin raise exception 'forced failure for this test'; end $f$;
 create trigger pgtap_refuse_update before update on public.awol_cases execute function pg_temp.refuse_update();
-select throws_ok($$select pg_temp.ap(7)$$, 'P0001', 'forced failure for this test', 'all-or-nothing: a failing case write raises');
+select throws_ok($$select pg_temp.ap(7, pg_temp.u('f9f9f9f9', 7))$$, 'P0001', 'forced failure for this test', 'all-or-nothing: a failing case write raises');
 select is(pg_temp.st(7), '0|false|-|0|false|-|true', 'all-or-nothing: nothing is recorded when the case update fails');
 drop trigger pgtap_refuse_update on public.awol_cases;
-select is(pg_temp.ap(7), 'applied', 'all-or-nothing control: with the failure gone the same call applies');
+select is(pg_temp.ap(7, pg_temp.u('f9f9f9f9', 7)), 'applied', 'all-or-nothing control: with the failure gone the same call applies');
 select is(pg_temp.st(7), '1|false|-|1|true|2027-03-01|true', 'all-or-nothing control: stamped and moved');
 
 select * from finish();

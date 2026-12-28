@@ -7,7 +7,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed made-up uuids); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(61);
+select plan(62);
 
 -- ---- fixtures (privileged connection) --------------------------------------------------------------------------------
 -- handle_new_user() creates each profile; no employee matches these addresses, so roles/status are set by hand.
@@ -80,6 +80,11 @@ select ok(
   exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public'
             and tablename = 'nav_badge_signals'),
   'nav_badge_signals is in the supabase_realtime publication'
+);
+select ok(
+  not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public'
+                and tablename = 'profiles'),
+  'profiles is not in the supabase_realtime publication'
 );
 select ok(
   public.is_out_guard_status('suspended') and public.is_out_guard_status('awol_notice_sent')

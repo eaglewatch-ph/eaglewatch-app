@@ -444,6 +444,19 @@ describe('before a retry the runner lists the guards whose confirmed phone / civ
     expect(listed(r.out)).toEqual(['  code 10000 (sheet row 3): phone, not checked'])
   })
 
+  // bug caught: a direct row in the same chunk as a previous-code row moves the guard back to the old code in the walk (the import writes a guard code for
+  // previous-code matches only), so a later row reaching them through the new code is judged by nobody
+  it('keeps the new code when the same chunk also has a direct row for the old one, and lists the guard a later chunk reaches through it', () => {
+    const people = [person('90000', '09000000001')]
+    const rows = [
+      { ...sheetRow('80000', 2, { contact_number: '09000000001' }), name: nameOf('90000'), prev_codes: ['90000'] },
+      sheetRow('90000', 3, { contact_number: '09000000001' }),
+      { ...sheetRow('70000', 4, { contact_number: '09000000099' }), name: `${nameOf('90000')} X`, prev_codes: ['80000'] },
+    ]
+    const r = retry(rows, { chunk: 2, index: indexOf(people), details: { employees: people, reports: [report(1, '90000', '09000000001')] }, answers: {} })
+    expect(listed(r.out)).toEqual(['  code 90000 (sheet row 4): phone, not checked'])
+  })
+
   // bug caught: every normal import (and preview) paying the detail reads, or printing a list that reads as if something were about to be lost
   it('a normal apply and a dry run after an ok run make no detail reads and print no list', () => {
     const { rows, extra } = two()

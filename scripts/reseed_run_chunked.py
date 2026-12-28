@@ -341,15 +341,16 @@ def confirmed_candidates(rows: list[dict], payload: list[dict], url: str, key: s
                 guards.setdefault(now["id"], []).append((row, entry))
             elif now and now["id"] is not None:
                 moved.setdefault(now["id"], []).append(row)
-            chunk.append((row, coded, now))
-        for row, coded, now in chunk:
             code = str(row.get("guard_code") or "").strip()
-            if coded:
-                old = str(coded.get("guard_code") or "").strip()
-                if old != code and codes.get(old) is coded:  # previous-code match: re-coded to the row's code
+            # decided before the chunk's effects: a match is by previous code when no employee holds the row's own code
+            chunk.append((row, code, coded if code not in codes else None, now))
+        for row, code, recoded, now in chunk:
+            if recoded:  # the import writes a guard code for previous-code matches only; a direct match keeps the code
+                old = str(recoded.get("guard_code") or "").strip()
+                if codes.get(old) is recoded:
                     del codes[old]
-                    coded["guard_code"] = code
-                    codes[code] = coded
+                    recoded["guard_code"] = code
+                    codes[code] = recoded
             elif not now:  # insert: a new holder of the row's code and name, with no existing id
                 new = {"id": None, "guard_code": code}
                 if code:

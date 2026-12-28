@@ -164,7 +164,9 @@ describe('a search matching more than 100 people or stores', () => {
   it.each([
     ['person', change('r-wanted', 'e150', 'Test Match 150', 'd-a', 'North Gate')],
     ['store', change('r-wanted', 'e-holder', 'Synthetic Holder', 'd150', 'Match Store 150')],
-  ])('returns the one record with history, with its %s past the first 100', async (_kind, wanted) => {
+    // Only the guard code matches: caught if the search stops looking at codes.
+    ['guard code', { ...change('r-wanted', 'e-holder', 'Synthetic Holder', 'd-a', 'North Gate'), guard_code: 'MATCH-7' }],
+  ])('returns the one record with history that matches by its %s', async (_kind, wanted) => {
     m.tables = {
       employees: numbers.map((n) => ({ id: `e${n}`, full_name: `Test Match ${n}` })),
       detachments: numbers.map((n) => ({ id: `d${n}`, name: `Match Store ${n}` })),

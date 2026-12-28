@@ -17,8 +17,8 @@ const EMPTY: Omit<NormalizedStoreRow, 'store_code' | 'store_name'> = {
 }
 
 export function parseFlatStores(text: string): ParseResult {
-  // papaparse runs transformHeader on the file's first line only, so empty lines above the header row are dropped first.
-  const parsed = Papa.parse<Record<string, string>>(text.replace(/^\uFEFF?(?:[ \t]*\r?\n)+/, ''), {
+  // papaparse takes the file's first line as the header, so blank rows above the real one (only commas, spaces, tabs or empty quotes) are dropped first.
+  const parsed = Papa.parse<Record<string, string>>(text.replace(/^\uFEFF?(?:(?:[ \t,]|"")*\r?\n)+/, ''), {
     // 'greedy' also drops rows of only commas / spaces (a spreadsheet's blank trailing rows), which would be one spurious warning each.
     header: true, skipEmptyLines: 'greedy',
     // Case, spacing and hyphens do not matter: "Store Code", "STORE-CODE" and "store_code" are the same column.

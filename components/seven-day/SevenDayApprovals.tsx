@@ -61,6 +61,8 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
   const rows = waiting.filter(({ group }) => matches(group.client_kind, [group.guard_full_name, guardLabel(group), group.guard_code]))
   const advance = waitingAdvance.filter((a) => matches(a.client_kind, [a.guard_full_name, a.guard_code]))
   const filtered = !!(client || needle)
+  // The menu number counts waiting days (not cases), so the heading shows both.
+  const days = rows.reduce((n, r) => n + r.group.days.filter((d) => d.status === 'for_approval').length, 0)
 
   const actions: RowActions = {
     onJustify: NO_JUSTIFY,
@@ -100,7 +102,8 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
         : (
           <>
             <section aria-label="Duty cases" className="space-y-2">
-              <h2 className="text-base font-semibold">Duty cases<span className="ml-2 text-sm font-normal text-muted-foreground">{rows.length}</span></h2>
+              <h2 className="text-base font-semibold">Duty cases<span className="ml-2 text-sm font-normal text-muted-foreground">{rows.length} {rows.length === 1 ? 'case' : 'cases'}, {days} {days === 1 ? 'day' : 'days'}</span></h2>
+              <p className="text-sm text-muted-foreground">The number in the menu counts days and advance requests, so it can be higher than the number of cases.</p>
               {rows.length === 0 ? <p className="text-sm text-muted-foreground">No duty cases to show.</p> : (
                 <ul className="space-y-2">
                   {rows.map((r) => (

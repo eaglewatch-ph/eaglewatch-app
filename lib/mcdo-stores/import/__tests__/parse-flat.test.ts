@@ -75,6 +75,12 @@ describe('parseFlatStores headers and blank rows (#2259)', () => {
     expect(r.rows[0]).toMatchObject({ store_code: 'A1', store_name: 'Foo', region: 'NCR' })
     expect(r.warnings).toHaveLength(0)
   })
+  it('reads the headers when the file starts with empty lines', () => {
+    const r = parseFlatStores('\uFEFF\r\n  \r\nStore Code,Store Name,Region\r\nA1,Foo,NCR\r\n')
+    expect(r.rows).toHaveLength(1)
+    expect(r.rows[0]).toMatchObject({ store_code: 'A1', store_name: 'Foo', region: 'NCR' })
+    expect(r.warnings).toHaveLength(0)
+  })
   it('says once that the headers are not recognised, instead of one warning per row', () => {
     const r = parseFlatStores('Code,Name\nA1,Foo\nA2,Bar\nA3,Baz\n')
     expect(r.rows).toHaveLength(0)

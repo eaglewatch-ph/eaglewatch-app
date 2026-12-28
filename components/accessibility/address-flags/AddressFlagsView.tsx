@@ -1,4 +1,4 @@
-// The server half of the Address flags panel, shared by the Accessibility tab and /dashboard/admin/address-flags: it proves the viewer is an active
+// The server half of the Profile flags panel, shared by the Accessibility tab and /dashboard/admin/address-flags: it proves the viewer is an active
 // admin (any admin: owner 2026-12-05, no section check), reads HR's two lists through the database functions (which re-check the actor in SQL) and
 // hands the panel one page of rows. The database cuts the page and reports each view's total (the API caps one call at 1,000 rows); the other tab's
 // count is a one-row read of that view.
@@ -28,7 +28,7 @@ export default async function AddressFlagsView({ basePath, baseParams, view, pag
 }) {
   const access = await getAdminAccess()
   if (!access || !access.isAdmin || !access.isActive) {
-    return <p className="text-sm text-muted-foreground">Only an admin can see address flags.</p>
+    return <p className="text-sm text-muted-foreground">Only an admin can see profile flags.</p>
   }
   const admin = createAdminClient()
   // The address views ('cases' | 'needs_hr') read the address list; the old-site view reads its own list. Each view's count is a one-row read of it.

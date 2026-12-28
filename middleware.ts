@@ -8,6 +8,7 @@ import { isAdminRole } from '@/lib/roles'
 import { AUTH_COOKIE_NAME, checkSessionLive } from '@/lib/supabase/live-session'
 import { GUIDE_OFFLINE_ROUTE } from '@/lib/guard-guide/paths'
 import { sanitizeNextPath } from '@/lib/safe-redirect'
+import { isMovedCheck, MOVED_PATH } from '@/lib/moved-address'
 import { SIGNED_OUT_BODY } from '@/lib/auth/signed-out'
 import { isStaging, stagingConfigProblem } from '@/lib/staging/flag'
 import { stagingAccessDecision } from '@/lib/staging/allowlist'
@@ -185,6 +186,14 @@ export async function middleware(request: NextRequest) {
   if (pathname === '/login' && (await checkSessionLive(supabase)) === 'dead') {
     return loginWithSessionCleared(request, supabaseResponse)
   }
+
+  // The moved phone's "Is this you?" check (#397) comes before anything about this account: a forced form shown first
+  // would be filled in under whoever happens to be signed in here. So the check, and a /login on its way there, pass the
+  // gates below. Returning before the profile read also means no profile cookie is minted, so wherever the check sends
+  // them next is gated as usual.
+  const loginNext = pathname === '/login' ? sanitizeNextPath(request.nextUrl.searchParams.get('next')) : null
+  if (loginNext && isMovedCheck(loginNext)) return authRedirect(request, loginNext, supabaseResponse)
+  if (pathname === MOVED_PATH) return supabaseResponse
 
   // The two "forced form" pages are themselves bypassed by the gate so users
   // can actually reach them. They have their own server-side checks to redirect

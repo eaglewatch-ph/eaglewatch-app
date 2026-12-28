@@ -66,7 +66,7 @@ describe('app/dashboard/layout.tsx mounts Cmd-K', () => {
     expect(DASHBOARD).not.toContain('pagesForNonAdmin')
     expect(DASHBOARD).not.toContain('pagesForViewer')
     // Admins narrow by the RBAC snapshot, exactly like the Sidebar's NavViewer.
-    expect(DASHBOARD).toContain('canView: (k: string) => canSeeSectionLink(access, k)')
+    expect(DASHBOARD).toContain('pagesForNav(navViewer)')
   })
 
   it('wires entity search: admins full (admin mode), supervisors / SAs own-sites (portal mode), guards none', () => {

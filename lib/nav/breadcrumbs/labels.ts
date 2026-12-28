@@ -20,7 +20,7 @@ import { INSPECTION_DETAIL_BASE, INSPECTION_LIST_PATH } from '@/lib/soundoff/sou
 export const PATH_LABELS: Record<string, string> = {
   '/dashboard/admin': 'Admin',
   '/dashboard/admin/manhour': 'Manhour',
-  '/dashboard/admin/address-flags': 'Address flags',
+  '/dashboard/admin/address-flags': 'Profile flags',
   '/dashboard/admin/training': 'Training',
   '/dashboard/reports/guard': 'Guard',
   '/dashboard/reports/securityassistant': 'Security Assistant',

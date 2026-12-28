@@ -178,6 +178,8 @@ export default function InstallPrompt() {
       } left-4 right-4 z-50 max-w-md mx-auto transition-all duration-200
         ${animatingOut ? "opacity-0 translate-y-2" : "opacity-100 translate-y-0"}`}
       role="dialog"
+      // Always-on chrome, not a modal: NewAddressBanner's auto-move does not wait for it to close.
+      data-install-prompt=""
       aria-label="Install Eaglewatch app"
     >
       <div className="bg-slate-900 border border-slate-700 rounded-2xl p-4 shadow-2xl space-y-3">

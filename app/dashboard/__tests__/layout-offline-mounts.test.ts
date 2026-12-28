@@ -36,4 +36,12 @@ describe('app/dashboard/layout.tsx offline mounts', () => {
     // No bare identity key may remain on any of the three.
     expect(DASHBOARD).not.toMatch(/<(OfflineDataOwner|QueueRunner|PickerCacheSeeder)\s+key=\{profile\?\.id \?\? 'anonymous'\}/)
   })
+
+  it('mounts the automatic account work inside PausedOnMovedCheck, off the moved-phone question (#397)', () => {
+    const paused = DASHBOARD.match(/<PausedOnMovedCheck>([\s\S]*?)<\/PausedOnMovedCheck>/)?.[1] ?? ''
+    for (const name of ['HeartbeatTracker', 'EnrollmentSync', 'OfflineDataOwner', 'QueueRunner', 'PickerCacheSeeder', 'GuideOfflineSeeder']) {
+      expect(DASHBOARD.match(new RegExp(`<${name}\\b`, 'g')), name).toHaveLength(1)
+      expect(paused, name).toMatch(new RegExp(`<${name}\\b`))
+    }
+  })
 })

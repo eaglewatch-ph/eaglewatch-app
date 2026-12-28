@@ -20,7 +20,7 @@ describe('normalizeAccessibilityTab', () => {
 })
 
 describe('normalizeFlagsView', () => {
-  it('defaults to the open flags, so a foreign ?view= never blanks the Address flags tab', () => {
+  it('defaults to the open flags, so a foreign ?view= never blanks the Profile flags tab', () => {
     expect(normalizeFlagsView(undefined)).toBe('cases')
     expect(normalizeFlagsView('addresses')).toBe('cases')
     expect(normalizeFlagsView('needs-hr')).toBe('needs-hr')

@@ -8,7 +8,7 @@ import { notifyAdmins } from '@/lib/notifications/admin-notify'
 
 export const HR_FLAG_OPENED_KIND = 'accessibility_address_flag_opened'
 
-/** Tells HR a supervisor flagged a guard's address. Never throws; false = the notification did not go out. The link (the Address flags
+/** Tells HR a supervisor flagged a guard's address. Never throws; false = the notification did not go out. The link (the Profile flags
  *  queue, `/dashboard/admin/address-flags`) is a kind case in adminNotificationHref, added with the page (Task 6). */
 export async function notifyHrFlagOpened(i: { caseId: string; checkId: string }): Promise<boolean> {
   try {
@@ -18,7 +18,7 @@ export async function notifyHrFlagOpened(i: { caseId: string; checkId: string })
       resourceType: 'accessibility_address_cases',
       resourceId: i.caseId,
       title: "A supervisor flagged a guard's address",
-      body: 'A supervisor flagged an address update. Open Address flags to review and rule.',
+      body: 'A supervisor flagged an address update. Open Profile flags to review and rule.',
       payload: { case_id: i.caseId, check_id: i.checkId },
       allFailed: 'queue', // one-shot, never re-sent by its caller: failed emails go to the retry queue (#3107)
     })

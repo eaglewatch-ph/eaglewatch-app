@@ -32,7 +32,9 @@ const ITEM = cn(
   TAP,
 )
 
-export default function SignOutMenuItem({ userId }: { userId: string }) {
+/** `label` / `className` restyle the resting button for a page that uses this as its main action (/dashboard/moved).
+ *  `next` is where the sign-in after this sign-out returns (signOutAction sanitizes it). */
+export default function SignOutMenuItem({ userId, label = 'Sign out', className, next }: { userId: string; label?: string; className?: string; next?: string }) {
   const online = useOnlineStatus()
   const { pending, loaded } = useQueuePending({ userId })
   // The count we asked about. Live `pending` takes over once the hook has loaded.
@@ -51,14 +53,16 @@ export default function SignOutMenuItem({ userId }: { userId: string }) {
   // beforeSignOut set, so a lie-fi failure does not block seeding until reload (F8).
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    // Read before the await: the event's form is gone once this handler returns.
+    const data = new FormData(e.currentTarget)
     void (async () => {
       const attemptId = await beforeSignOut()
       try {
-        await signOutAction()
+        await signOutAction(data)
       } catch (err) {
         // Session already gone (the middleware's 401): signed out, so go to /login. Not a failure; the latch stays set.
         // A redirect('/login') rejection (a normal sign-out) is not that: it falls through, as before.
-        if (leaveIfAlreadySignedOut(err)) return
+        if (leaveIfAlreadySignedOut(err, next)) return
         releaseSignedOutLatch(attemptId)
         setFailure(err)
       }
@@ -99,6 +103,7 @@ export default function SignOutMenuItem({ userId }: { userId: string }) {
   // action={signOutAction} stays so the form still works before hydration (a native submit, no tidy-up).
   return (
     <form action={signOutAction} onSubmit={onSubmit}>
+      {next && <input type="hidden" name="next" value={next} />}
       {showConfirm ? (
         <div role="group" aria-label="Confirm sign out" className="space-y-2 px-3 py-2">
           <p id={noteId} className="text-sm text-amber-800">
@@ -144,10 +149,10 @@ export default function SignOutMenuItem({ userId }: { userId: string }) {
               .catch(() => 0)
               .then((n) => (n > 0 ? setAsked(n) : form?.requestSubmit()))
           }}
-          className={cn(ITEM, 'text-gray-600 hover:bg-gray-100 hover:text-gray-900')}
+          className={cn(ITEM, className ?? 'text-gray-600 hover:bg-gray-100 hover:text-gray-900')}
         >
           <LogOut className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
-          Sign out
+          {label}
         </button>
       )}
     </form>

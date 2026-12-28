@@ -12,7 +12,8 @@ import type { LocalSession } from '@/lib/offline/local-session'
 //
 // Fable F1: the runner takes the user from the session cookie at each drain; it never calls getSession().
 
-const s = vi.hoisted(() => ({ session: { kind: 'user', id: 'u1' } as LocalSession, getSession: vi.fn() }))
+const s = vi.hoisted(() => ({ session: { kind: 'user', id: 'u1' } as LocalSession, getSession: vi.fn(), pathname: '/dashboard' }))
+vi.mock('next/navigation', () => ({ usePathname: () => s.pathname }))
 const runQueueOnce = vi.fn(async (_deps: object) => ({ ran: true, recheckAt: null as number | null }))
 vi.mock('@/lib/offline/run-queue', () => ({ runQueueOnce: (d: object) => runQueueOnce(d) }))
 vi.mock('@/lib/offline/register-handlers', () => ({}))
@@ -24,6 +25,7 @@ vi.mock('@/lib/ui/stream-settled', () => ({
 }))
 
 import QueueRunner from '../QueueRunner'
+import PausedOnMovedCheck from '@/components/PausedOnMovedCheck'
 import { QUEUE_RETRY_EVENT } from '@/lib/offline/constants'
 import { resetSignedOutLatchForTests, sendNotice } from '@/lib/offline/notices'
 
@@ -92,5 +94,30 @@ describe('QueueRunner', () => {
     await flush()
     await act(async () => { settle() })
     expect(runQueueOnce).toHaveBeenCalledTimes(2)
+  })
+})
+
+// #397: while /dashboard/moved asks "Is this you?", nothing may be replayed for the account signed in there.
+describe('QueueRunner inside PausedOnMovedCheck', () => {
+  const tree = () => <PausedOnMovedCheck><QueueRunner /></PausedOnMovedCheck>
+
+  it('replays nothing on the moved-phone question, then drains on the next page', async () => {
+    s.pathname = '/dashboard/moved'
+    const { rerender } = render(tree())
+    await act(async () => { settle() })
+    await act(async () => { window.dispatchEvent(new Event('online')); settle() })
+    await act(async () => { window.dispatchEvent(new Event(QUEUE_RETRY_EVENT)); settle() })
+    expect(runQueueOnce).not.toHaveBeenCalled()
+    s.pathname = '/dashboard/reports/guard'
+    rerender(tree())
+    await act(async () => { settle() })
+    expect(runQueueOnce).toHaveBeenCalledTimes(1)
+  })
+
+  it('pauses only that exact page', async () => {
+    s.pathname = '/dashboard/moved-something'
+    render(tree())
+    await act(async () => { settle() })
+    expect(runQueueOnce).toHaveBeenCalledTimes(1)
   })
 })

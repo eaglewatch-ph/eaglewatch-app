@@ -1,6 +1,6 @@
 'use server'
 
-// HR's address actions (the Address flags tab and /dashboard/admin/address-flags share them). "HR" = ANY active admin-tier account (owner 2026-12-05):
+// HR's address actions (the Profile flags tab and /dashboard/admin/address-flags share them). "HR" = ANY active admin-tier account (owner 2026-12-05):
 // no section check, so an admin whose classification restricts Deployment can rule. Everything else is refused before any database call.
 // The decision itself, its notices and its audit row are ONE SQL function each; this file authenticates, maps the answer to a plain sentence and
 // repaints. Every export here is a remotely callable action.

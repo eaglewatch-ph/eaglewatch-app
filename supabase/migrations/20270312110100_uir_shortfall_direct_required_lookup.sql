@@ -79,6 +79,11 @@ begin
   if offender is not null then
     raise exception 'v_uir_shortfall_daily has unexpected privileges: %', offender;
   end if;
+  -- Both kinds of check: the ACL list above names direct entries; these also see what a role inherits.
+  if has_table_privilege('anon', 'public.v_uir_shortfall_daily', 'select, insert, update, delete, truncate, references, trigger, maintain')
+     or has_table_privilege('authenticated', 'public.v_uir_shortfall_daily', 'insert, update, delete, truncate, references, trigger, maintain') then
+    raise exception 'v_uir_shortfall_daily has unexpected effective privileges (direct or inherited) for anon or authenticated';
+  end if;
   if not has_table_privilege('authenticated', 'public.v_uir_shortfall_daily', 'select')
      or not has_table_privilege('service_role', 'public.v_uir_shortfall_daily', 'select') then
     raise exception 'v_uir_shortfall_daily is not readable by authenticated and service_role';

@@ -1,6 +1,6 @@
 // The body of the seven-day-deliver cron: (1) run the database delivery (seven_day_deliver) until it has nothing left, is busy, errors, or has run 5 times;
 // then write the day-6 notices (seven_day_notify_upcoming); (2) the email sweep for the notices an admin turned email on for. Per-email failures are counted, never thrown (the run succeeded; the unsent rows retry next run).
-// A row is CLAIMED (claim-email-send.ts: a conditional lease on email_retry_at) before its access check and send, so two overlapping sweeps that read the same row send it once: the sweep that loses
+// A row is CLAIMED (claim-email-send.ts: a conditional lease on email_retry_at) before its checks (the recipient's access, and that the notice is still true) and send, so two overlapping sweeps that read the same row send it once: the sweep that loses
 // the claim sends nothing and counts the row as skipped (the total still adds up; nothing is stamped or charged). A claim that errors sends nothing and counts as failed (read again next run).
 import { sendEmail } from '@/lib/notifications/email'
 import { outboxOutcome } from '@/lib/notifications/outbox-outcome'
@@ -8,7 +8,7 @@ import { logEmailSend } from '@/lib/notifications/email-log'
 import { emailableKindsForRows } from '@/lib/notifications/emailable-kinds'
 import { getNotificationMetaStrict } from '@/lib/notifications/registry'
 import { isAdminRole } from '@/lib/roles'
-import { eachDayPHT } from '@/lib/datetime/pht'
+import { addDaysPHT, eachDayPHT, todayPHT } from '@/lib/datetime/pht'
 import { SEVEN_DAY_NOTICE_EVENTS } from './notice-copy'
 import { buildSevenDayNoticeEmail } from '@/lib/notifications/templates'
 import { notificationIdempotencyKey } from '@/lib/notifications/idempotency'
@@ -22,7 +22,7 @@ const EMAIL_BATCH = 50
 
 type DeliverResult = { busy?: boolean; events?: number; notices?: number; skipped_backlog?: number; skipped_disabled?: number; gave_up?: number; gave_up_events?: number[]; errors?: string[] }
 type Person = { email: string | null; status: string | null }
-type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown> | null; email_attempts?: number | null }
+type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown> | null; email_attempts?: number | null; created_at?: string | null }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function deliverSevenDayNotices(sb: any): Promise<{ events: number; notices: number; skipped_backlog: number; skipped_disabled: number; gave_up: number; gave_up_events: number[]; errors: string[]; calls: number; busy: boolean }> {
@@ -74,9 +74,12 @@ async function stampUnsentExcept(sb: any, keep: string[]): Promise<number> {
 
 // Which database access rule built a notice's audience (seven_day_deliver_group, seven_day_notify_upcoming): the same rule is asked again before every send, first try or retry, because a notice queued while
 // an email send kept erroring must not reach a login whose access was revoked meanwhile. `repeat` has no per-site rule: its audience is the discipline classification, read fresh from the recipient's profile row right before the send (the batch read is older than every send before it).
+// Access is only half of it: stillActionable then asks whether what the notice says is still true.
 const SITE_SA_KINDS = new Set(['seven_day.created', 'seven_day.restored', 'seven_day.site_changed', 'seven_day.overdue', 'seven_day.upcoming'])
 const APPROVER_KINDS = new Set(['seven_day.submitted', 'seven_day.resubmitted', 'seven_day.advance_submitted', 'seven_day.advance_resubmitted', 'seven_day.advance_applied'])
 const READER_KINDS = new Set(['seven_day.approved', 'seven_day.returned', 'seven_day.rejected', 'seven_day.reopened', 'seven_day.voided'])
+// the "give the reason" notices (seven_day_deliver_group builds them from the days still pending_sa / returned)
+const REASON_KINDS = new Set(['seven_day.created', 'seven_day.restored', 'seven_day.site_changed', 'seven_day.overdue'])
 
 /** true = still entitled (or no rule applies), false = access is gone (settle the row, send nothing); throws when the check itself cannot be answered (the row stays for a retry). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -114,6 +117,46 @@ async function stillEntitled(sb: any, n: Row): Promise<boolean> {
   return res.data === true
 }
 
+/** false = what the notice says is no longer true (settle the row, send nothing); throws when a read errors (the row stays for a retry). A kind with no rule, and a payload without the fields its rule needs, count as still true. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function stillActionable(sb: any, n: Row): Promise<boolean> {
+  const p = n.payload ?? {}
+  const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null)
+  const guard = str(p.guard_id)
+  const det = str(p.detachment_id)
+  const first = str(p.first_work_date)
+
+  if (n.kind === 'seven_day.upcoming') {
+    // the eligibility of seven_day_notify_upcoming, asked again; `first` is the expected 7th day. "Today is that day" alone is fine: a night duty of day 6 can still be running past midnight
+    if (!guard || !det || !first) return true
+    if (todayPHT() > first) return false
+    const before = addDaysPHT(first, -1)
+    const { data: duties, error } = await sb.from('dtr_entries').select('work_date, detachment_id').eq('guard_id', guard).eq('status', 'present').in('work_date', [before, first])
+    if (error) throw new Error('checking the day-6 duty errored')
+    const present = (duties ?? []) as { work_date: string; detachment_id: string | null }[]
+    // day 7 has started, or day 6 was corrected away or moved to another site
+    if (present.some((d) => d.work_date === first) || !present.some((d) => d.work_date === before && d.detachment_id === det)) return false
+    const { data: asked, error: askedErr } = await sb.from('seven_day_advance_requests').select('id').eq('guard_id', guard).eq('expected_date', first).not('status', 'in', '("expired","used")').limit(1)
+    if (askedErr) throw new Error('checking the advance request errored')
+    return (asked ?? []).length === 0
+  }
+
+  if (REASON_KINDS.has(n.kind)) {
+    const last = str(p.last_work_date)
+    // one `created` notice covers several guards and its guard_id is only the first of them
+    const oneGuard = n.kind !== 'seven_day.created'
+    if (!det || !first || !last || !n.created_at || (oneGuard && !guard)) return true
+    // pending_since up to the notice: a day returned after it is a new waiting period with its own notice
+    let q = sb.from('seven_day_duties').select('id').eq('detachment_id', det).gte('work_date', first).lte('work_date', last).in('status', ['pending_sa', 'returned']).lte('pending_since', n.created_at)
+    if (oneGuard) q = q.eq('guard_id', guard)
+    const { data: waiting, error } = await q.limit(1)
+    if (error) throw new Error('checking the waiting days errored')
+    return (waiting ?? []).length > 0
+  }
+
+  return true
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; failed: number; skipped: number; gave_up: number; total: number }> {
   // email off for the whole environment (the flag, or no key outside production): stamp everything so the backlog never grows. A missing key IN production is not silence:
@@ -137,7 +180,7 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
   // so failing rows can no longer fill the batch and block every newer notice
   const { data, error } = await sb
     .from('notifications')
-    .select('id, recipient_id, kind, payload, email_attempts')
+    .select('id, recipient_id, kind, payload, email_attempts, created_at')
     .like('kind', 'seven_day.%')
     .is('email_sent_at', null)
     .lt('email_attempts', MAX_EMAIL_ATTEMPTS)
@@ -164,7 +207,7 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
       await stamp(sb, [n.id])
       continue
     }
-    // claim the row before anything that can write to it (the access check records a failure when it errors): the sweep that loses the claim touches nothing, so it cannot overwrite the
+    // claim the row before anything that can write to it (a check records a failure when it errors): the sweep that loses the claim touches nothing, so it cannot overwrite the
     // winner's lease or give up a row the winner delivers. From here every exit stamps the row, records a failure (which replaces the lease) or, for a missing key, releases the claim
     const claim = await claimEmailSend(sb, n)
     if (claim.status === 'lost') {
@@ -175,17 +218,17 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
       failed++
       continue
     }
-    // the access the notice was built for may be gone since (a role, a section right or the site scope revoked): settle the row without sending the guard and site details
-    let entitled: boolean
+    // since the notice was queued, the access it was built for may be gone (a role, a section right or the site scope revoked), or what it says may no longer be true: settle the row, send nothing
+    let wanted: boolean
     try {
-      entitled = await stillEntitled(sb, n)
+      wanted = (await stillEntitled(sb, n)) && (await stillActionable(sb, n))
     } catch {
       failed++
-      console.error('[cron/seven-day-deliver] recipient access check errored', { notificationId: n.id })
+      console.error('[cron/seven-day-deliver] check before send errored', { notificationId: n.id })
       if ((await recordEmailFailure(sb, n)).gaveUp) gaveUp++
       continue
     }
-    if (!entitled) {
+    if (!wanted) {
       skipped++
       await stamp(sb, [n.id])
       continue

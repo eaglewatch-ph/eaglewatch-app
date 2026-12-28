@@ -19,10 +19,33 @@ vi.mock('@/lib/notifications/templates', () => ({ buildSevenDayNoticeEmail: (n: 
 import { deliverSevenDayNotices, sweepSevenDayEmails } from '../deliver-run'
 import { GET } from '@/app/api/cron/seven-day-deliver/route'
 
-type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown>; email_attempts?: number; email_retry_at?: string | null }
+type Row = { id: string; recipient_id: string; kind: string; payload: Record<string, unknown>; email_attempts?: number; email_retry_at?: string | null; created_at?: string }
+type Rec = Record<string, unknown>
 type Person = { email: string | null; status: string; roles?: string[]; admin_classifications?: string[]; manager_classifications?: string[] }
 const U1 = '11111111-1111-4111-8111-111111111111'
 const U2 = '22222222-2222-4222-8222-222222222222'
+
+// the other tables the sweep reads: every filter it sends is APPLIED to the seeded rows, so a dropped or wrong filter changes the answer; an Error in place of the rows makes the read error
+function table(rows: Rec[] | Error) {
+  const tests: ((r: Rec) => boolean)[] = []
+  let max = Infinity
+  const c = {
+    select: () => c,
+    eq: (col: string, v: unknown) => { tests.push((r) => r[col] === v); return c },
+    in: (col: string, vs: unknown[]) => { tests.push((r) => vs.includes(r[col])); return c },
+    not: (col: string, op: string, list: string) => {
+      if (op !== 'in') throw new Error(`unmodelled operator ${op}`)
+      const out = list.replace(/[()"]/g, '').split(',')
+      tests.push((r) => !out.includes(r[col] as string)); return c
+    },
+    gte: (col: string, v: string) => { tests.push((r) => r[col] !== null && (r[col] as string) >= v); return c },
+    lte: (col: string, v: string) => { tests.push((r) => r[col] !== null && (r[col] as string) <= v); return c },
+    limit: (n: number) => { max = n; return c },
+    then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) =>
+      Promise.resolve(rows instanceof Error ? { data: null, error: rows } : { data: rows.filter((r) => tests.every((t) => t(r))).slice(0, max), error: null }).then(res, rej),
+  }
+  return c
+}
 
 // a notifications table that remembers which rows are stamped: the bulk stamp (like + is + not-in) and the stamp by id both mark rows, the batch read returns the unsent ones
 // that match the filters the sweep sends (attempts below the limit, retry time due) in the order it asks for; `parked` holds what a failed send wrote back on its row, `reads` the ids each batch read returned
@@ -35,11 +58,16 @@ function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string
   const leases = new Map<string, string | null>()
   const hooks: { afterRead?: () => void } = {}
   const claims: { id: string; from: string | null; to: string | null }[] = []
+  // seeded by a test after the client is built; `settings` holds what was upserted into app_settings
+  const db: Record<string, Rec[] | Error> = {}
+  const settings: Rec[] = []
   const unsent = () => rows.filter((r) => !stamped.has(r.id))
   const attemptsOf = (r: Row) => parked.get(r.id)?.email_attempts ?? r.email_attempts ?? 0
   const retryOf = (r: Row) => (leases.has(r.id) ? leases.get(r.id)! : parked.has(r.id) ? parked.get(r.id)!.email_retry_at : r.email_retry_at ?? null)
   const notifications = {
-    select: () => {
+    select: (cols: string) => {
+      // the batch read returns only the columns it asks for, so a column a check needs cannot be left out of the select unnoticed
+      const picked = cols.split(',').map((x) => x.trim())
       let attemptsBelow = Infinity
       let dueAt: string | null = null
       const orders: string[] = []
@@ -54,7 +82,7 @@ function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string
         hit = [...hit].sort((a, b) => { for (const col of orders) { const x = key(a, col); const y = key(b, col); if (x < y) return -1; if (x > y) return 1 } return 0 })
         hit = hit.slice(0, n)
         reads.push(hit.map((r) => r.id))
-        return Promise.resolve({ data: hit.map((r) => ({ ...r, email_attempts: attemptsOf(r) })), error: null })
+        return Promise.resolve({ data: hit.map((r) => Object.fromEntries(Object.entries({ ...r, email_attempts: attemptsOf(r) }).filter(([k]) => picked.includes(k)))), error: null })
       }
       return c
     },
@@ -103,8 +131,16 @@ function fakeSb(rows: Row[], people: Record<string, Person>, access: (fn: string
       eq: (_c: string, id: string) => ({ maybeSingle: () => Promise.resolve(fresh === 'error' ? { data: null, error: new Error('read errored') } : { data: fresh[id] ?? null, error: null }) }),
     }),
   }
-  const sb = { from: (t: string) => (t === 'notifications' ? notifications : profiles), rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => { const v = access(fn, args); return v instanceof Error ? { data: null, error: v } : { data: v, error: null } }) }
-  return { sb, stamped, parked, reads, claims, leases, hooks }
+  const appSettings = {
+    upsert: (row: Rec) => {
+      const broken = db.app_settings
+      if (broken instanceof Error) return Promise.resolve({ error: broken })
+      settings.push(row)
+      return Promise.resolve({ error: null })
+    },
+  }
+  const sb = { from: (t: string) => (t === 'notifications' ? notifications : t === 'profiles' ? profiles : t === 'app_settings' ? appSettings : table(db[t] ?? [])), rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => { const v = access(fn, args); return v instanceof Error ? { data: null, error: v } : { data: v, error: null } }) }
+  return { sb, stamped, parked, reads, claims, leases, hooks, db, settings }
 }
 
 const rows: Row[] = [
@@ -482,6 +518,129 @@ describe('sweepSevenDayEmails: access is rechecked before each send', () => {
     expect(stamped.size).toBe(0)
     // and it counts as a failed attempt (a check that errors for good must not stay first in line either)
     expect(parked.get('a1')?.email_attempts).toBe(1)
+  })
+})
+
+describe('sweepSevenDayEmails: a queued notice that is no longer true is settled, not sent', () => {
+  // 09:00 PHT on 2 March
+  const NOW = new Date('2027-03-02T01:00:00.000Z')
+  const DET = '33333333-3333-4333-8333-333333333333'
+  const OTHER = '44444444-4444-4444-8444-444444444444'
+  const G1 = '55555555-5555-4555-8555-555555555555'
+  const G2 = '66666666-6666-4666-8666-666666666666'
+  const retried = { email_attempts: 1, email_retry_at: '2027-03-02T00:00:00.000Z' }
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const upcoming = (id: string, expected: string, extra: Partial<Row> = {}): Row => ({ id, recipient_id: U1, kind: 'seven_day.upcoming', payload: { event_id: id, guard_id: G1, detachment_id: DET, first_work_date: expected }, ...extra })
+  const duty6 = (work_date: string, extra: Rec = {}): Rec => ({ guard_id: G1, work_date, status: 'present', detachment_id: DET, ...extra })
+
+  // failure caught: a day-6 email that is still right being dropped: on the expected day itself before the 7th duty starts (a night duty past midnight), because of another guard's rows,
+  // an absent row on day 7, or an advance request that lapsed
+  it.each([
+    ['the day before day 7', '2027-03-03'],
+    ['on day 7 before the duty starts', '2027-03-02'],
+  ])('sends the day-6 email %s', async (_n, expected) => {
+    registry.emailKinds = new Set(['seven_day.upcoming'])
+    const before = expected === '2027-03-03' ? '2027-03-02' : '2027-03-01'
+    const { sb, db } = fakeSb([upcoming('u1', expected, retried)], both)
+    db.dtr_entries = [duty6(before), duty6(expected, { status: 'absent' }), duty6(expected, { guard_id: G2 })]
+    db.seven_day_advance_requests = [
+      { id: 'q1', guard_id: G1, expected_date: expected, status: 'expired' },
+      { id: 'q2', guard_id: G1, expected_date: expected, status: 'used' },
+      { id: 'q3', guard_id: G2, expected_date: expected, status: 'for_approval' },
+      { id: 'q4', guard_id: G1, expected_date: '2027-03-09', status: 'for_approval' },
+    ]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 1, skipped: 0 })
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  // failure caught: a queued day-6 email going out after it stopped being true: the SA already asked, day 7 already started, the day is over, or day 6 was corrected away or moved
+  it.each<[string, string, Rec[], Rec[]]>([
+    ['an advance request exists', '2027-03-03', [duty6('2027-03-02')], [{ id: 'q', guard_id: G1, expected_date: '2027-03-03', status: 'for_approval' }]],
+    ['day 7 already has a duty', '2027-03-02', [duty6('2027-03-01'), duty6('2027-03-02', { detachment_id: OTHER })], []],
+    ['the expected day is over', '2027-03-01', [duty6('2027-02-28')], []],
+    ['day 6 was moved to another site', '2027-03-03', [duty6('2027-03-02', { detachment_id: OTHER })], []],
+    ['day 6 was corrected away', '2027-03-03', [duty6('2027-03-02', { status: 'absent' }), duty6('2027-03-01')], []],
+  ])('settles a day-6 retry without sending when %s', async (_n, expected, entries, requests) => {
+    registry.emailKinds = new Set(['seven_day.upcoming'])
+    const { sb, db, stamped } = fakeSb([upcoming('u1', expected, retried)], both)
+    db.dtr_entries = entries
+    db.seven_day_advance_requests = requests
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1, failed: 0 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(stamped.has('u1')).toBe(true)
+  })
+
+  const NOTICED = '2027-03-01T00:00:00.000Z'
+  const EARLIER = '2027-02-28T00:00:00.000Z'
+  const reason = (kind: string, extra: Partial<Row> = {}): Row => ({
+    id: 'p1', recipient_id: U1, kind, created_at: NOTICED,
+    payload: { event_id: 7, guard_id: G1, detachment_id: DET, first_work_date: '2027-02-26', last_work_date: '2027-02-27' }, ...extra,
+  })
+  const day = (extra: Rec = {}): Rec => ({ id: 'd', guard_id: G1, detachment_id: DET, work_date: '2027-02-26', status: 'pending_sa', pending_since: EARLIER, ...extra })
+
+  // failure caught: "give the reason" emailed after the reason was sent, because a day of another site, of another date range or of another guard still waits
+  it.each(['seven_day.created', 'seven_day.restored', 'seven_day.site_changed', 'seven_day.overdue'])('settles a %s retry once the reason was sent', async (kind) => {
+    registry.emailKinds = new Set([kind])
+    const { sb, db, stamped } = fakeSb([reason(kind, retried)], both)
+    db.seven_day_duties = [
+      day({ status: 'for_approval', pending_since: null }),
+      day({ detachment_id: OTHER }),
+      day({ work_date: '2027-02-25' }),
+      day({ work_date: '2027-02-28' }),
+      // one `created` notice covers several guards, the other kinds one guard
+      ...(kind === 'seven_day.created' ? [] : [day({ guard_id: G2 })]),
+    ]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1, failed: 0 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(stamped.has('p1')).toBe(true)
+  })
+
+  // failure caught: a reminder about a day that still waits being dropped (pending or returned before the notice)
+  it.each(['pending_sa', 'returned'])('sends an overdue retry while a day is %s', async (status) => {
+    registry.emailKinds = new Set(['seven_day.overdue'])
+    const { sb, db } = fakeSb([reason('seven_day.overdue', retried)], both)
+    db.seven_day_duties = [day({ status, work_date: '2027-02-27' })]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 1, skipped: 0 })
+  })
+
+  // failure caught: an old queued notice going out again after the day was answered and then returned (the return has its own notice)
+  it('does not revive a notice for a day returned after it', async () => {
+    registry.emailKinds = new Set(['seven_day.overdue'])
+    const { sb, db, stamped } = fakeSb([reason('seven_day.overdue', retried)], both)
+    db.seven_day_duties = [day({ status: 'returned', pending_since: '2027-03-01T12:00:00.000Z' })]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, skipped: 1 })
+    expect(stamped.has('p1')).toBe(true)
+  })
+
+  // failure caught: a grouped `created` notice dropped because its first guard (the only one in guard_id) is answered while a second guard still waits
+  it('sends a created notice while a second guard of the group still waits', async () => {
+    registry.emailKinds = new Set(['seven_day.created'])
+    const { sb, db } = fakeSb([reason('seven_day.created')], both)
+    db.seven_day_duties = [day({ status: 'for_approval', pending_since: null }), day({ guard_id: G2 })]
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 1, skipped: 0 })
+  })
+
+  // failure caught: a read that errors being taken for "no longer true" (the email is lost) or for "still true" (a stale email goes out)
+  it.each<[string, Row]>([
+    ['dtr_entries', upcoming('p1', '2027-03-03')],
+    ['seven_day_advance_requests', upcoming('p1', '2027-03-03')],
+    ['seven_day_duties', reason('seven_day.overdue')],
+  ])('sends nothing and keeps the row for a retry when the %s read errors', async (name, row) => {
+    registry.emailKinds = new Set([row.kind])
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { sb, db, stamped, parked } = fakeSb([row], both)
+    db.dtr_entries = [duty6('2027-03-02')]
+    db[name] = new Error('read errored')
+    expect(await sweepSevenDayEmails(sb)).toMatchObject({ sent: 0, failed: 1, skipped: 0 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(stamped.size).toBe(0)
+    expect(parked.get('p1')?.email_attempts).toBe(1)
+    vi.mocked(console.error).mockRestore()
   })
 })
 

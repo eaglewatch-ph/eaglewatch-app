@@ -51,7 +51,10 @@ const DRIVER = [
   '        extra = chunk_results[len(calls["rpc"]) - 1]',
   '        res["licence_blocked_on_duty"] = extra.get("licence", [])',
   '        res["licence_blocked_total"] = len(extra.get("licence", []))',
-  '        res["samples"] = {"app_status_kept": extra.get("kept", [])}',
+  '        res["samples"] = {"app_status_kept": extra.get("kept", []), "protected": extra.get("protected_sample", [])}',
+  '        for k in ("changes", "protected_by_confirmation"):',
+  '            if k in extra:',
+  '                res[k] = extra[k]',
   '    return res',
   'def touch(url, key, run_id):',
   '    calls["touch"] += 1',
@@ -152,7 +155,7 @@ function run(
   appReassigns: Array<Record<string, string>> = [],
   oldRpc = false,
   expectCode = 0,
-  chunkResults: Array<{ licence?: Array<Record<string, string | null>>; kept?: Array<Record<string, string | null>> }> = [],
+  chunkResults: Array<{ licence?: Array<Record<string, string | null>>; kept?: Array<Record<string, string | null>>; changes?: Record<string, number>; protected_by_confirmation?: Record<string, number>; protected_sample?: Array<Record<string, string>> }> = [],
   detReads: Array<Array<{ id: string }>> = [],
   realDedupe = false,
   sheetDay = EXPORT_DAY,
@@ -207,12 +210,12 @@ describe('the chunked runner re-checks each later chunk against a fresh DB read 
     expect(r.calls.rpc).toEqual([['10000'], ['20001']])
     expect(r.calls.touch).toBe(0)
     expect(dropped(r.out)).toEqual([])
-    // bug caught: a multi-chunk preview shows low phone / civil-status counts with no hint (a dry-run chunk cannot see an earlier one); said next to the counts (twice) and once more before the end
-    expect(r.out.split('may be low when the sheet is split into chunks').length - 1).toBe(3)
+    // bug caught: a multi-chunk preview prints `unknown` for phone / civil status with no reason or way out (a dry-run chunk cannot see an earlier one); said next to the counts (twice) and once more before the end
+    expect(r.out.split('are not known in a preview split into chunks').length - 1).toBe(3)
   })
 
-  it('an apply prints no preview-counts warning', () => {
-    expect(run([A(), Q()], [[], [emp('14600', TAVOLO)]], true).out).not.toContain('may be low when the sheet is split into chunks')
+  it('an apply prints no preview-counts note', () => {
+    expect(run([A(), Q()], [[], [emp('14600', TAVOLO)]], true).out).not.toContain('are not known in a preview split into chunks')
   })
 
   it('three chunks: one re-read before each later chunk (3 reads in all), the first chunk never', () => {
@@ -237,6 +240,39 @@ describe('the chunked runner re-checks each later chunk against a fresh DB read 
     expect(r.calls.rpc).toEqual([['10000', '30000'], ['40000']])
     expect(r.calls.get).toBe(2)
     expect(dropped(r.out)).toHaveLength(1)
+  })
+})
+
+describe('the phone / civil-status figures of a preview split into chunks are unknown, never a number', () => {
+  const chunk = {
+    changes: { status: 2, civil_status: 0, contact_number: 3 },
+    protected_by_confirmation: { contact_number: 1, civil_status: 0, guards: 1 },
+    protected_sample: [{ guard_code: '10000' }],
+  }
+  const figures = (out: string) => out.split('\n').filter((l) => /^ {2}(status|civil_status|contact_number|protected by guard confirmation|e\.g\.)[ :]/.test(l))
+  const numbers = (status: number, civil: number, phone: number, guards: number) => [
+    `  ${'status'.padEnd(24)} ${status}`,
+    `  ${'civil_status'.padEnd(24)} ${civil}`,
+    `  ${'contact_number'.padEnd(24)} ${phone}`,
+    `  protected by guard confirmation: contact ${guards} · civil status 0 · guard-rows ${guards} (a guard repeated across chunks counts once per chunk)`,
+    '  e.g. 10000' + (guards > 1 ? ', 10000' : ''),
+  ]
+
+  // bug caught: a split preview printing "0" (the apply then changes one) or a count (nothing is left to change) for figures it cannot know
+  it('a split dry run prints unknown for the two fields and the protected figures, lists no example codes, and keeps the other numbers', () => {
+    const r = run([A(), R()], [[]], false, 1, [], [], false, 0, [chunk, chunk])
+    expect(figures(r.out)).toEqual([
+      `  ${'status'.padEnd(24)} 4`,
+      `  ${'civil_status'.padEnd(24)} unknown`,
+      `  ${'contact_number'.padEnd(24)} unknown`,
+      '  protected by guard confirmation: contact unknown · civil status unknown · guard-rows unknown (a guard repeated across chunks counts once per chunk)',
+    ])
+  })
+
+  // bug caught: `unknown` leaking into a preview that does know, or into the apply log (the round summary reads the protected figures from it)
+  it('a single-chunk dry run and a split apply print the numbers', () => {
+    expect(figures(run([A(), R()], [[]], false, 2, [], [], false, 0, [chunk]).out)).toEqual(numbers(2, 0, 3, 1))
+    expect(figures(run([A(), R()], [[]], true, 1, [], [], false, 0, [chunk, chunk]).out)).toEqual(numbers(4, 0, 6, 2))
   })
 })
 

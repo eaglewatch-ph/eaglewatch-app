@@ -412,7 +412,7 @@ def main() -> int:
     unconfirmed_moves = r.list_unconfirmed_alias_moves(rows, dets, url, key)
 
     payload = [r._row_to_json(x) for x in rows]
-    # A dry-run chunk cannot see an earlier dry-run chunk's rows, so the phone / civil-status counts of a multi-chunk preview may read low. KEEP when editing this runner for a new round.
+    # A dry-run chunk cannot see an earlier dry-run chunk's rows, so a multi-chunk preview does not know the phone / civil-status figures and prints `unknown`. KEEP when editing this runner for a new round.
     preview_note = import_run.preview_detail_counts_note(args.apply, -(-len(payload) // args.chunk))
 
     mode = "APPLY (LIVE)" if args.apply else "DRY RUN"
@@ -557,7 +557,7 @@ def main() -> int:
                  "atm_number", "net_worth", "start_date", "height"]
         for k in order:
             if k in changes:
-                print(f"  {k:24} {changes[k]}")
+                print(f"  {k:24} {'unknown' if preview_note and k in ('civil_status', 'contact_number') else changes[k]}")
         if preview_note:
             print(f"  {preview_note}")
 
@@ -626,11 +626,11 @@ def main() -> int:
         if app_kept_missing:
             print("!!! STATUS PROTECTION UNAVAILABLE - the database still runs the old import (no app_status_kept in the result): a status changed in the app after the export day WOULD be overwritten")
         # guards = guard-rows: a guard repeated across chunks counts once per chunk
-        print("  protected by guard confirmation: " + " · ".join(f"{label} {prot.get(k, 0)}" for k, label in r.PROTECTED_COUNTS)
+        print("  protected by guard confirmation: " + " · ".join(f"{label} {'unknown' if preview_note else prot.get(k, 0)}" for k, label in r.PROTECTED_COUNTS)
               + " (a guard repeated across chunks counts once per chunk)")
         print(f"  old-site conflicts (duplicate rows whose raw cells differ): {conflicts}"
               + ("" if args.apply else " (a pair split across chunks is counted on apply only)"))
-        if prot_codes:
+        if prot_codes and not preview_note:
             print(f"  e.g. {', '.join(prot_codes[:12])}")
         if preview_note:
             print(f"  {preview_note}")

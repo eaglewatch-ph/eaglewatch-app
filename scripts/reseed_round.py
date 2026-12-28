@@ -289,6 +289,8 @@ def dry_run_plan(rname: str, rdate: str, sheet: Path, backup: str, accept_run: i
 
 _ZERO_WHEN_SETTLED_CASCADE = ("prev_code", "inserted")
 _IGNORED_CHANGE_ROWS = ("matched",)
+# the WOULD CHANGE rows the runner prints as `unknown` in a preview split into chunks: not residue, and not a checked 0 either
+_UNKNOWN_DETAIL_ROW = re.compile(r"^\s{2}(?:contact_number|civil_status)\s+unknown\s*$", re.M)
 # Every marker a complete dry run prints, in order. A run missing any of them crashed or
 # was cut short, and must never read as settled.
 _DRY_RUN_MARKERS = ("=== MATCH CASCADE ===", "=== WOULD CHANGE", "=== MOVEMENT ROWS",
@@ -444,6 +446,8 @@ def run_round(run: RunStep, runner_cmd: list[str], backfill_cmd: list[str],
     if residue:
         lines.append("confirm      ✗ NOT SETTLED — the re-run still finds: "
                      + ", ".join(f"{k}={v}" for k, v in residue.items()))
+    elif _UNKNOWN_DETAIL_ROW.search(text):
+        lines.append("confirm      ✓ settled (0 on every field it can check; phone / civil status: unknown in a split preview)")
     else:
         lines.append("confirm      ✓ settled (0 on every field)")
 
@@ -624,6 +628,18 @@ def self_test() -> int:
     check("failed sweep → exit 1", run_round(run, ["runner"], ["backfill"], logs)[0] == 1)
     run, _ = fake([(0, ""), (0, SETTLED), (3, BACKFILL_OK.replace("PATCH failures 0", "PATCH failures 1"))])
     check("backfill failure → exit 1", run_round(run, ["runner"], ["backfill"], logs)[0] == 1)
+
+    # a split preview prints `unknown` for phone / civil status: not residue, and the summary may not claim a checked 0 for them
+    for field in ("contact_number", "civil_status"):
+        split = SETTLED.replace("  net_worth                0\n", f"  net_worth                0\n  {field:24} unknown\n")
+        run, _ = fake([(0, ""), (0, split), (3, BACKFILL_OK)])
+        code, summary = run_round(run, ["runner"], ["backfill"], logs)
+        check(f"an unknown {field} row settles without claiming 0 on every field", code == 0
+              and "confirm      ✓ settled (0 on every field it can check; phone / civil status: unknown in a split preview)" in summary
+              and "confirm      ✓ settled (0 on every field)" not in summary)
+    run, _ = fake([(0, ""), (0, SETTLED), (3, BACKFILL_OK)])
+    check("a preview with numbers keeps the plain settled line",
+          "confirm      ✓ settled (0 on every field)" in run_round(run, ["runner"], ["backfill"], logs)[1])
 
     # --- pre-flight refusals
     today = date(2026, 10, 21)  # the pinned run day: the live window is checked against it

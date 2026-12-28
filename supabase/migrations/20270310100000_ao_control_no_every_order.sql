@@ -31,6 +31,9 @@
 -- ROLLBACK (owner's go only): DROP TRIGGER ao_control_no_fill_insert / ao_control_no_fill_update ON public.guard_movement_reports; DROP FUNCTION
 -- public.ao_control_no_fill(); re-create _assign_ao_control_no from 20270109100200 and DROP FUNCTION public._next_ao_control_no(date). Numbers stay.
 
+-- the CREATE TRIGGERs lock guard_movement_reports: on a busy table fail fast (then rerun) instead of queueing every new filing behind this apply
+SET LOCAL lock_timeout = '5s';
+
 CREATE OR REPLACE FUNCTION public._next_ao_control_no(p_day date)
  RETURNS text
  LANGUAGE plpgsql

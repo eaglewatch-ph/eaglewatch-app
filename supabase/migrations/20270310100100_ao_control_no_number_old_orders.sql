@@ -27,8 +27,8 @@ BEGIN
     RETURN;
   END IF;
 
-  -- no filing may take a number while the old ones are being counted
-  LOCK TABLE public.guard_movement_reports IN SHARE ROW EXCLUSIVE MODE;
+  -- no filing and no direct allocator call may take a number while the old ones are counted; a clash with a filing in flight aborts one side whole: rerun
+  LOCK TABLE public.guard_movement_reports, public.ao_control_no_days IN SHARE ROW EXCLUSIVE MODE;
 
   CREATE SCHEMA IF NOT EXISTS backups;
   REVOKE ALL ON SCHEMA backups FROM PUBLIC, anon, authenticated;
@@ -77,6 +77,11 @@ BEGIN
                LEFT JOIN public.ao_control_no_days d ON d.day = x.o_day
               WHERE x.o_day IS NOT NULL AND (d.last_seq IS NULL OR d.last_seq < x.o_seq)) THEN
     problems := problems || 'a day counter is below its highest number'::text;
+  END IF;
+  -- the parser reads at most nine suffix digits: a longer number passes the counter check above while its counter stays behind
+  IF EXISTS (SELECT 1 FROM backups.ao_control_no_backfill_20270310 k CROSS JOIN LATERAL public._ao_control_no_parse(k.assigned_no) x
+              WHERE k.numbered_at = now() AND (x.o_day IS DISTINCT FROM k.effective_date OR x.o_seq IS NULL)) THEN
+    problems := problems || 'a new number cannot be read back by the day counter'::text;
   END IF;
   -- the AFTER UPDATE cleanup triggers also fire for cancelled / unapplied rows: they must have had nothing left to remove
   IF (SELECT count(*) FROM public.guard_request_postings) <> v_postings THEN

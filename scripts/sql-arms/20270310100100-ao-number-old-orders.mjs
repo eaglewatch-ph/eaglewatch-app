@@ -40,6 +40,13 @@ const numbers = (want) => assert(
   `(SELECT string_agg(right(id::text, 1) || '=' || COALESCE(ao_control_no, '-'), ' ' ORDER BY id) FROM public.guard_movement_reports) = '${want}'`,
   `numbers must read ${want}`)
 const NUMBERED = '1=31-03-05-1 3=31-03-05-5 4=31-03-05-4 5=31-03-06-1 6=- 7=-'
+// runs the migration in a subtransaction that must end in exactly this error, so the check can then read what it left behind
+const mustFail = (message) => `DO $w$ BEGIN
+  EXECUTE $mig$${MIG}$mig$;
+  RAISE EXCEPTION 'the migration did not fail';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> '${message}' THEN RAISE; END IF;
+END $w$;`
 
 export default {
   fixture,
@@ -53,6 +60,14 @@ ${assert(`(SELECT count(*) FROM backups.ao_control_no_backfill_20270310) = 3`, '
       expect: 'pass' },
     { name: 'empty database (replay from zero): nothing happens, not even the backup', setup: BASE,
       check: assert(`to_regclass('backups.ao_control_no_backfill_20270310') IS NULL`, 'an empty database must not get a backup table'),
+      expect: 'pass' },
+    { name: 'a new number too long for the day counter to read stops the migration and changes nothing',
+      setup: `${BASE}${row(3, 'assignment_order', `'2031-03-05'`, 'pending', 'NULL', '2031-01-03')}
+INSERT INTO public.ao_control_no_days (day, last_seq) VALUES ('2031-03-05', 999999999);`,
+      payload: mustFail('20270310100100: a new number cannot be read back by the day counter'),
+      check: `${numbers('3=-')}
+${assert(`(SELECT last_seq FROM public.ao_control_no_days WHERE day = '2031-03-05') = 999999999`, 'the counter must be as before')}
+${assert(`to_regclass('backups.ao_control_no_backfill_20270310') IS NULL`, 'a stopped run must leave no backup table')}`,
       expect: 'pass' },
     { name: 'a second run changes nothing', setup: BASE + oldRows, inject: MIG,
       check: `${numbers(NUMBERED)}

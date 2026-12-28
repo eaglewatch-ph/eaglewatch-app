@@ -26,7 +26,7 @@ create function pg_temp.core_ct(p jsonb) returns jsonb language sql security def
 create function pg_temp.core_cr(p jsonb) returns jsonb language sql security definer as $shim$ select public.gm_commit_revert_checked(p) $shim$;
 create function pg_temp.core_au(a uuid, b text, c jsonb) returns integer language sql security definer as $shim$ select public.gm_apply_update(a, b, c) $shim$;
 create extension if not exists pgtap with schema extensions;
-select plan(236);
+select plan(235);
 
 -- ---- fixtures, created as the privileged connection ------------------------------------------------------------------
 -- handle_new_user() creates each profile; the roles / status below are set by hand.

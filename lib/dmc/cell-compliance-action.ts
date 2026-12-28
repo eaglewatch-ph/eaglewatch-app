@@ -95,6 +95,7 @@ async function loadUir(
         .map((u) => ({ id: u.id, ref: u.uir_ref ?? null, status: u.review_status ?? 'pending' }))
   // No returned row (not a counted day, or the function does not show it) keeps the list's exact count.
   const filed = (dayCounts && guardDayCount(dayCounts, p.guardId, p.date)) ?? listed
+  // A difference of the two totals: a hidden report and a listed report that belongs to another duty day cancel out, so neither line shows.
   const elsewhere = Math.max(0, filed - listed)
 
   if (counted.length > 0) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, elsewhere, uirs }

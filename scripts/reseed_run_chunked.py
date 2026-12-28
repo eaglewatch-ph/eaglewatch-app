@@ -62,9 +62,11 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import re
 import sys
 import urllib.error
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 _HERE_DIR = str(Path(__file__).resolve().parent)
@@ -257,6 +259,127 @@ def older_than_last_import_problem(export_day: str, url: str, key: str) -> str |
     return None
 
 
+# The two fields a guard can confirm, with the words the retry list prints for them.
+CONFIRMABLE = (("contact_number", "phone"), ("civil_status", "civil status"))
+
+
+def _phone_key(value) -> tuple:
+    """A phone cell by meaning: every comma segment (so a second number the sheet would drop still differs), the spellings of one number alike."""
+    key = []
+    for seg in str(value or "").split(","):
+        seg = r.clean(seg)
+        if not seg:
+            continue
+        d = re.sub(r"[^0-9]", "", seg)
+        if len(d) == 12 and d.startswith("63"):
+            d = "0" + d[2:]
+        elif len(d) == 10 and d.startswith("9"):
+            d = "0" + d
+        key.append(d or seg.lower())
+    return tuple(key)
+
+
+def _civil_key(value) -> str:
+    return r.clean(value).lower()
+
+
+def _stamp(text) -> datetime:
+    """A PostgREST timestamptz as an aware datetime. Python 3.9's fromisoformat takes neither `Z` nor any length of fraction."""
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)$", str(text))
+    if not m:
+        raise ValueError("unreadable timestamp")
+    day, clock, frac, zone = m.groups()
+    zone = "+00:00" if zone == "Z" else f"{zone[:3]}:{zone[3:].lstrip(':') or '00'}"
+    return datetime.fromisoformat(f"{day}T{clock}.{(frac or '')[:6]:0<6}{zone}")
+
+
+def _newest(records: list, stamp: str, keep) -> dict:
+    """employee_id -> the newest (time, id) record `keep` accepts; one dated later than now is ignored."""
+    now = datetime.now(timezone.utc)
+    best: dict = {}
+    for x in records:
+        rank = (_stamp(x[stamp]), x["id"])
+        if rank[0] <= now and keep(x) and (x["employee_id"] not in best or rank > best[x["employee_id"]][0]):
+            best[x["employee_id"]] = (rank, x)
+    return {k: v[1] for k, v in best.items()}
+
+
+def confirmed_candidates(rows: list[dict], payload: list[dict], url: str, key: str) -> list[dict]:
+    """The guards the import COULD overwrite: the app holds a phone / civil status as the guard last confirmed it, and a sheet row of theirs differs.
+    One dict per guard: `label` (code + sheet row), `fields`, and `entries` = all of the guard's payload rows. Read-only."""
+    by_code, by_name = r.fetch_employee_index(url, key, rpc_order=True)
+    guards: dict = {}  # employee id -> [(row, payload entry)], in sheet order
+    for row, entry in zip(rows, payload):
+        match = r.match_employee(row, by_code, by_name)
+        if match:
+            guards.setdefault(match["id"], []).append((row, entry))
+    people = {e["id"]: e for e in r.http_get_all(url, key, "employees?select=id,guard_code,user_id,linked_user_ids,contact_number,civil_status&order=id")}
+
+    def by_own_account(x: dict) -> bool:
+        e = people.get(x["employee_id"])
+        return bool(e) and x["submitted_by"] in [e.get("user_id"), *(e.get("linked_user_ids") or [])]
+
+    reports = _newest(r.http_get_all(url, key, "accessibility_reports?select=id,employee_id,submitted_by,submitted_at,contact_number,civil_status"
+                                     "&submitted_at_repaired=is.false&order=id"), "submitted_at", by_own_account)
+    linked = _newest(r.http_get_all(url, key, "employee_contact_confirmations?select=id,employee_id,contact_number,confirmed_at&order=id"),
+                     "confirmed_at", lambda x: True)
+    out: list = []
+    for emp_id, pairs in guards.items():
+        e = people.get(emp_id) or {}
+        fields = []
+        for field, _ in CONFIRMABLE:
+            meaning = _phone_key if field == "contact_number" else _civil_key
+            now_held = meaning(e.get(field))
+            # an account link confirms the phone only
+            sources = [reports, linked] if field == "contact_number" else [reports]
+            if (now_held and any(meaning(s.get(emp_id, {}).get(field)) == now_held for s in sources)
+                    and any(meaning(row.get(field)) not in (now_held, meaning(None)) for row, _ in pairs)):
+                fields.append(field)
+        if fields:
+            out.append({"label": r.who(e.get("guard_code"), pairs[0][0].get("_sheet_row")), "fields": fields,
+                        "entries": [entry for _, entry in pairs]})
+    return out
+
+
+def would_replace(candidates: list[dict], url: str, key: str) -> list[tuple]:
+    """[(label, [printed field names])] of the candidates the import would really overwrite. The verdict is the import's own, asked read-only
+    (p_apply False writes nothing and reads the same earlier state the apply would): 50 guards at once, halved while the answer counts a change.
+    All rows of one guard are always in the same call, so the split-preview blind spot does not apply."""
+    def ask(group: list) -> list:
+        batch = [entry for g in group for entry in g["entries"]]
+        res = r.call_rpc(url, key, batch, False, export_day=EXPORT_DAY)
+        changes = res["changes"]
+        if not any(changes[field] for field, _ in CONFIRMABLE):
+            return []
+        if len(group) > 1:
+            return ask(group[:len(group) // 2]) + ask(group[len(group) // 2:])
+        names = [name for field, name in CONFIRMABLE if changes[field] and field in group[0]["fields"]]
+        return [(group[0]["label"], names)] if names else []
+
+    return [hit for i in range(0, len(candidates), 50) for hit in ask(candidates[i:i + 50])]
+
+
+def unfinished_newest_run(url: str, key: str) -> int | None:
+    """The newest import run's id when it is unfinished or not ok, else None."""
+    runs = r.http_get_all(url, key, "roster_import_runs?select=run_id,ok,finished_at&order=run_id")
+    newest = max(runs, key=lambda x: x["run_id"], default=None)
+    if newest is None or (newest.get("finished_at") is not None and newest.get("ok") is True):
+        return None
+    return newest["run_id"]
+
+
+def print_would_replace(run_id: int, hits: list[tuple]) -> None:
+    """The retry list. Code, sheet row and field words only: never a name or a value."""
+    print(f"\n=== CONFIRMED DETAILS THIS IMPORT WOULD REPLACE (import run #{run_id} is unfinished or not ok) ===")
+    print(f"  {len(hits)} guard(s) with a confirmed phone / civil status this import would replace")
+    for label, names in hits:
+        print(f"  {label}: {', '.join(names)}")
+    if hits:
+        print("  Note the app's values before the import (the round's backup table has them) and put them back afterwards. A value put back by hand "
+              "is replaced again by the next import unless the guard confirms it again in the app or the old site is corrected.")
+    print("  Values the unfinished run already replaced are not in this list.")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     add_sheet_args(ap, report=False)
@@ -440,6 +563,19 @@ def main() -> int:
         if problem:
             print(f"REFUSED: {problem}", file=sys.stderr)
             return 2
+
+    # A retry after an unfinished run can replace a phone / civil status a guard confirmed: list those guards BEFORE anything is opened (--accept-run,
+    # or a preview while the newest run is unfinished or not ok). KEEP when editing this runner for a new round.
+    try:
+        retried_run = args.accept_run if args.apply else unfinished_newest_run(url, key)
+        if retried_run is not None:
+            print_would_replace(retried_run, would_replace(confirmed_candidates(rows, payload, url, key), url, key))
+    except Exception as e:  # noqa: BLE001 - only the exception type is ever printed (a message can carry row values)
+        why = f"could not build the list of confirmed details this import would replace ({type(e).__name__})"
+        if args.apply:
+            print(f"REFUSED: {why}; nothing was imported, try again", file=sys.stderr)
+            return 2
+        print(f"NOTE: {why}; the preview goes on")
 
     # Record the import run around the writes (Deployment Statistics, Rev 3 F2): opened before the
     # first chunk, closed after the stale-leave sweep (so its writes sit inside the run) even when a

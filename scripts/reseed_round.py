@@ -248,6 +248,10 @@ def protected_line(text: str) -> str:
     return "⚠ no 'protected by guard confirmation' line in the apply log — was the protection block removed from the runner?"
 
 
+# the count line of the runner's retry list (printed for 0 too), read from the APPLY output
+_WOULD_REPLACE = re.compile(r"^\s*(\d+) guard\(s\) with a confirmed phone / civil status this import would replace\s*$", re.M)
+
+
 _STATS_REFRESHED = re.compile(r"^stats refreshed (\d+) days \((\S+) … (\S+)\)\s*$", re.M)
 _STATS_INCOMPLETE = re.compile(r"STATS REFRESH INCOMPLETE: (\d+) of (\d+) days failed \(([^)]*)\)")
 
@@ -436,6 +440,11 @@ def run_round(run: RunStep, runner_cmd: list[str], backfill_cmd: list[str],
              "export day   " + export_day_line(apply_text),
              "protected    " + protected_line(apply_text),
              "stats refresh " + stats_refresh_line(apply_text)]
+    replaced = _WOULD_REPLACE.search(apply_text)
+    if accept_run is not None and replaced:  # a retry: the runner listed these guards before it opened the run
+        n = int(replaced.group(1))
+        lines.append("overwritten  " + (f"{n} guard(s) had a confirmed phone / civil status this import replaced: listed in the apply log" if n
+                                        else "none: this import replaced no confirmed phone / civil status"))
 
     code, text = run("2/3 CONFIRM (dry run)", runner_cmd, logs["confirm"])
     try:
@@ -640,6 +649,20 @@ def self_test() -> int:
     run, _ = fake([(0, ""), (0, SETTLED), (3, BACKFILL_OK)])
     check("a preview with numbers keeps the plain settled line",
           "confirm      ✓ settled (0 on every field)" in run_round(run, ["runner"], ["backfill"], logs)[1])
+
+    # --- the overwritten row (a retry): read from the apply log's count line, only with --accept-run; the exit code is unchanged
+    for n, want in ((2, "overwritten  2 guard(s) had a confirmed phone / civil status this import replaced: listed in the apply log"),
+                    (0, "overwritten  none: this import replaced no confirmed phone / civil status")):
+        counted = f"  {n} guard(s) with a confirmed phone / civil status this import would replace\n"
+        run, _ = fake([(0, counted), (0, SETTLED), (3, BACKFILL_OK)])
+        code, summary = run_round(run, ["runner"], ["backfill"], logs, accept_run=7)
+        check(f"a retry that would replace {n} confirmed value(s) says so in the summary", code == 0 and want in summary)
+        run, _ = fake([(0, counted), (0, SETTLED), (3, BACKFILL_OK)])
+        check(f"no overwritten row without --accept-run ({n})", not any(
+            l.startswith("overwritten") for l in run_round(run, ["runner"], ["backfill"], logs)[1]))
+    run, _ = fake([(0, ""), (0, SETTLED), (3, BACKFILL_OK)])
+    check("no count line in the apply log, no overwritten row", not any(
+        l.startswith("overwritten") for l in run_round(run, ["runner"], ["backfill"], logs, accept_run=7)[1]))
 
     # --- pre-flight refusals
     today = date(2026, 10, 21)  # the pinned run day: the live window is checked against it

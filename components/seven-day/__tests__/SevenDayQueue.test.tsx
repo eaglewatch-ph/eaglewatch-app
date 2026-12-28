@@ -291,6 +291,23 @@ describe('what an approver sees before deciding, and paging and search after a w
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
   })
 
+  // A pre-ticked day that turns out to be the viewer's own on the same mounted row stayed ticked and disabled: every decision then failed with P0403.
+  it('unticks a day that becomes the viewer\'s own after a refresh, and Approve sends only the other day', async () => {
+    m.decideSevenDay.mockResolvedValue({ ok: true, data: [{ id: 'b', status: 'approved', version: 4 }] })
+    const b = day('b', 'for_approval', { day_number: 8, work_date: '2026-10-08', current_submission: sub2 })
+    const page = (own: boolean) => pageOf([group([day('a', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: own } }), b])])
+    const open = { status: '', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }
+    const { rerender } = renderQueue({ rights: ADMIN, page: page(false), filters: open })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
+    rerender(<SevenDayQueue clientKind="mcdonalds" today="2026-10-09" viewerId={ME} rights={ADMIN} page={page(true)} loadError={null} linkedGroup={null} caseRequested={false}
+      legacy={{}} linkedLoadFailed={false} legacyLoadFailed={false} saSites={null} dutyWarnings={[]} warningsLoadFailed={false} saOptions={[]} canFilterBySa={false} filters={open} />)
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    fireEvent.click(await dialogBtn('Approve'))
+    await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['b'], [3], 'approved', null))
+  })
+
   it('keeps Previous when the last page emptied after a decision (offset past the total)', () => {
     renderQueue({ page: { ...pageOf([]), total_groups: 25 }, filters: { status: 'for_approval', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 25, limit: 25 } })
     expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled()

@@ -8,7 +8,8 @@
 // and to employees_status_audit for the date they went out.
 // Going permanent-out deletes the person's detachment_supervisors rows
 // (trg_clear_supervisor_assignment_on_permanent_out), and employees.detachment_id is
-// normally empty by then too. That trigger saves what it deletes in supervisor_exit_snapshots: the posts of the person's
+// normally empty by then too. That trigger saves what it deletes in supervisor_exit_snapshots; the anomalies page that clears
+// leftover rows (clear_permanent_out_assignments) writes there too, for someone with no saved row yet. The posts of the person's
 // NEWEST exit (every row sharing the greatest exited_at) win over every other source, the highest rank shown as last with
 // its position and rate exactly as saved (the rate in force on the exit day, or none), the rest listed as other posts. A newest exit with no post, or none at all
 // (they left before the table existed), falls back to what else survives:

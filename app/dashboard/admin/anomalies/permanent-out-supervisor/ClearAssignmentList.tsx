@@ -63,8 +63,8 @@ export default function ClearAssignmentList({
   function runClear(ids: string[]) {
     if (ids.length === 0) return
     // clearPermanentOutAssignments no longer revalidatePath: this handler is the one repaint.
-    // It deletes pair by pair, so a returned failure (or a rejection) can follow earlier deletes
-    // that already landed: repaint on those paths too, or the list shows rows that are gone.
+    // A rejected call may still have landed, and a returned failure can mean the list is stale (already
+    // resolved): repaint on those paths too, or the list shows rows that are gone.
     startTransition(async () => {
       let repaint = false
       try {

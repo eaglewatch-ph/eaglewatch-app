@@ -22,9 +22,10 @@ update public.profiles set roles = array['guard'], status = 'pending' where id =
 insert into public.clients (id, name) values ('d0c20a00-0000-4000-8000-0000000000d1', 'pgTAP RSC Client');
 insert into public.detachments (id, name, area, city, client_id, start_date) values
   ('d0c20a00-0000-4000-8000-000000000001', 'pgTAP RSC D1', 'NCR', 'Pgtap City', 'd0c20a00-0000-4000-8000-0000000000d1', '2025-01-01');
-insert into public.document_types (id, key, label) values
-  ('d0c20a00-0000-4000-8000-00000000a001', 'pgtap_rsc_a', 'pgTAP RSC A'),
-  ('d0c20a00-0000-4000-8000-00000000a002', 'pgtap_rsc_b', 'pgTAP RSC B');
+-- open types, like every type renewed today (a new type is HR-only unless said otherwise)
+insert into public.document_types (id, key, label, hr_only) values
+  ('d0c20a00-0000-4000-8000-00000000a001', 'pgtap_rsc_a', 'pgTAP RSC A', false),
+  ('d0c20a00-0000-4000-8000-00000000a002', 'pgtap_rsc_b', 'pgTAP RSC B', false);
 insert into public.doc201_import_batches (id, status) values ('d0c20a00-0000-4000-8000-0000000000b1', 'committed');
 
 create function pg_temp.eid(n int) returns uuid language sql immutable as

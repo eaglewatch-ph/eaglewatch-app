@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // a document type id is a canonical uuid (the save action refuses any other spelling)
 const T1 = '00000000-0000-4000-8000-0000000000a1'
-const mocks = vi.hoisted(() => ({ revalidatePath: vi.fn() }))
+const mocks = vi.hoisted(() => ({ revalidatePath: vi.fn(), write: vi.fn() }))
 
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }))
 vi.mock('@/lib/audit-log', () => ({
@@ -54,6 +54,8 @@ function makeClient() {
   for (const m of ['select', 'insert', 'update', 'delete', 'upsert', 'eq', 'in', 'is', 'order', 'limit']) {
     q[m] = () => q
   }
+  q.insert = (row: unknown) => { mocks.write('insert', row); return q }
+  q.update = (row: unknown) => { mocks.write('update', row); return q }
   q.single = async () => ({ data: row, error: null })
   q.maybeSingle = async () => ({ data: row, error: null })
   q.then = (resolve: (v: unknown) => unknown) => resolve({ data: [row], error: null })
@@ -70,6 +72,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => makeClient() }
 
 import { upsertDocumentRecord, attachDocumentFile, deleteDocumentRecord } from '@/lib/employees/documents'
 import { upsertDocumentType, setDocumentTypeActive } from '@/lib/employees/document-types'
+import { logAuditEvent } from '@/lib/audit-log'
 
 beforeEach(() => {
   mocks.revalidatePath.mockClear()
@@ -96,5 +99,27 @@ describe('employee actions — no revalidatePath (callers refresh)', () => {
   it.each(cases)('%s', async (_name, run, expected) => {
     expect(await run()).toEqual(expected)
     expect(mocks.revalidatePath).not.toHaveBeenCalled()
+  })
+})
+
+// The database refuses a key change (#399) and the form sends the key lower-cased: an edit that re-sends it fails for a stored key with capitals.
+describe('upsertDocumentType — the key is written once', () => {
+  const input = {
+    key: 'k', label: 'L', default_validity_months: null, requires_expiry: false, is_required: false,
+    applies_to: 'all' as const, reminder_days: [30, 14, 7], sort_order: 1,
+  }
+  it('an insert sends the key, an edit does not', async () => {
+    mocks.write.mockClear()
+    vi.mocked(logAuditEvent).mockClear()
+    await upsertDocumentType({ ...input, key: ' k ' })
+    await upsertDocumentType({ ...input, id: T1 })
+    const [[first, inserted], [second, updated]] = mocks.write.mock.calls
+    expect([first, second]).toEqual(['insert', 'update'])
+    expect(inserted).toHaveProperty('key', 'k')
+    expect(updated).not.toHaveProperty('key')
+    // the audit log names only a key the row really got
+    const [[insertEvent], [editEvent]] = vi.mocked(logAuditEvent).mock.calls
+    expect(editEvent.metadata ?? {}).not.toHaveProperty('key')
+    expect(insertEvent.metadata).toHaveProperty('key', 'k')
   })
 })

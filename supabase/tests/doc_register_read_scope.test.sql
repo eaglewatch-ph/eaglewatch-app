@@ -9,11 +9,19 @@
 --   HR-only types (20270306102000): in-scope supervisor / SA -> nothing on any surface; admin tier and the guard's own rows -> yes; existing types unchanged
 --   HR-only scan folder (same file): a record of an HR-only type takes a scan from its own folder only, and no record takes one from another
 --     HR-only type's folder, on insert, type change and file change
+--   closing a type to HR only (20270311110000): refused while a scan of it, or one in its folder (record, unpurged old scan, renewal
+--     submission outside its renewals/ folder), would stay readable outside HR; a clean type closes and the supervisor loses its scan;
+--     opening and other edits pass. No type's key can change, open or closed: after a rename, a close would leave an uploaded, not yet
+--     submitted renewal scan outside the read rule. A transaction that is not READ COMMITTED cannot close, nor write a record scan or a renewal submission
+--   renewal submission writes (same file): for an HR-only type a new or repointed scan path outside renewals/<emp>/<key>/ is refused; a
+--     status change of an older row and an open type are not checked
+--   renewal scans of an HR-only type (same file): renewals/<emp>/<key>/f (the licence: lesc), folder or catalog key in any case -> in-scope
+--     supervisor / SA nothing, admin tier yes; open types' renewal scans unchanged
 --   allow: admin tier all; supervisor of A -> A; SA assigned to A1 -> A and A2 (same client); guard -> own rows; a lone alias login -> its employee's scope;
 --          covering supervisor -> the covered detachment; an sa-role account with a plain link -> that detachment
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(132);
+select plan(169);
 -- deletes the matching scans as the caller (the delete section at the end runs as a supervisor)
 create function pg_temp.del_scans(p_like text) returns bigint language plpgsql as $f$
 declare n bigint;
@@ -378,8 +386,11 @@ select 'd0c2e000-0000-4000-9000-000000000005', id, key, gen_random_uuid(), 'rece
 union all select 'd0c2e000-0000-4000-9000-000000000005'::uuid, null::uuid, 'lesc', gen_random_uuid(), 'received', '2026-06-01'::date, 'd0c2e000-0000-4000-b000-000000000001'::uuid;
 insert into public.employee_document_events (batch_id, employee_id, document_type_id, kind, new_expiry)
 select 'd0c2e000-0000-4000-8000-0000000000b1', 'd0c2e000-0000-4000-9000-000000000005', id, 'renewed', '2028-06-01' from drs_h where key <> 'unknown';
+-- in the type's own renewals folder: an HR-only type's submission takes no other path (20270311110000), and its object must exist
+insert into storage.objects (bucket_id, name)
+select 'employee-documents', 'renewals/d0c2e000-0000-4000-9000-000000000005/' || key || '/R.pdf' from drs_h where key <> 'unknown';
 insert into public.doc201_renewal_submissions (employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by)
-select 'd0c2e000-0000-4000-9000-000000000005', id, 'd0c2e000-0000-4000-8000-000000000001', 'rejected', '2031-01-01', 'renewals/pgtap-drs-hr-' || key, 'd0c2e000-0000-4000-b000-000000000001'
+select 'd0c2e000-0000-4000-9000-000000000005', id, 'd0c2e000-0000-4000-8000-000000000001', 'rejected', '2031-01-01', 'renewals/d0c2e000-0000-4000-9000-000000000005/' || key || '/R.pdf', 'd0c2e000-0000-4000-b000-000000000001'
   from drs_h where key <> 'unknown';
 insert into storage.objects (bucket_id, name)
 select 'employee-documents', 'd0c2e000-0000-4000-9000-000000000005/' || id || '/H.pdf' from drs_h where key <> 'unknown';
@@ -452,7 +463,10 @@ select lives_ok($$ select pg_temp.hr_move('diploma', 'bio_data', 'bio_data') $$,
 select lives_ok($$ select pg_temp.hr_move('nbi_clearance', 'police_clearance', null) $$, 'I9. type change between open types keeps the scan');
 reset role;
 -- a row that already breaks the rule (its type was closed after the scan was filed) is not blocked on an unrelated edit
+-- the close itself is now refused (I11), so this stands for a row whose type was closed before that check existed
+alter table public.document_types disable trigger zz_dt_close_scan_check;
 update public.document_types set hr_only = true where key = 'police_clearance';
+alter table public.document_types enable trigger zz_dt_close_scan_check;
 create function pg_temp.hr_touch() returns bigint language plpgsql as $f$
 declare n bigint;
 begin
@@ -465,6 +479,217 @@ set local role service_role;
 select is(pg_temp.hr_touch(), 1::bigint, 'I10. an unrelated edit of an older row is not blocked');
 reset role;
 update public.document_types set hr_only = false where key = 'police_clearance';
+
+-- ---- I (closing). a type cannot turn HR-only while a scan would stay readable (20270311110000) ---------------------------------
+-- Catches: an open type is closed to HR only and a scan of it, or one filed in its folder, stays readable by the in-scope
+-- supervisor (storage hides a scan by its folder only). One type per count, so each refusal has exactly one nonzero count.
+insert into public.document_types (id, key, label, requires_expiry, hr_only)
+select ('d0c2e000-0000-4000-8000-00000000c1' || lpad(n::text, 2, '0'))::uuid, 'pgtap_cl_' || k, 'pgTAP close ' || k, false, false
+  from unnest(array['from', 'a', 'b', 'c', 'd', 'e', 'ok']) with ordinality u(k, n);
+create function pg_temp.cl_type(p_key text) returns uuid language sql as
+  $f$ select id from public.document_types where key = 'pgtap_cl_' || p_key $f$;
+-- guard 00N's scan name in one of these types' folders
+create function pg_temp.cl_path(p_guard int, p_key text, p_file text) returns text language sql as
+  $f$ select 'd0c2e000-0000-4000-9000-00000000000' || p_guard || '/' || pg_temp.cl_type(p_key) || '/' || p_file $f$;
+-- a record moved between two open types keeps its scan in the first type's folder (allowed, as I9)
+insert into public.employee_document_records (employee_id, document_type_id, issue_date, file_path)
+values ('d0c2e000-0000-4000-9000-000000000006', pg_temp.cl_type('from'), '2026-01-01', pg_temp.cl_path(6, 'from', 'a.pdf'));
+update public.employee_document_records set document_type_id = pg_temp.cl_type('a')
+ where employee_id = 'd0c2e000-0000-4000-9000-000000000006' and document_type_id = pg_temp.cl_type('from');
+select throws_ok($$ update public.document_types set hr_only = true where key = 'pgtap_cl_a' $$, '22023', 'hr_only_type_open_scans',
+  'I11. close: refused while a record of the type has its scan in another open type''s folder');
+-- closes the type: 'closed', or the refusal as SQLSTATE, message and DETAIL
+create function pg_temp.cl_close(p_key text) returns text language plpgsql as $f$
+declare s text; m text; d text;
+begin
+  update public.document_types set hr_only = true where id = pg_temp.cl_type(p_key);
+  return 'closed';
+exception when others then
+  get stacked diagnostics s = returned_sqlstate, m = message_text, d = pg_exception_detail;
+  return concat_ws(' ', s, m, d);
+end $f$;
+-- the expected refusal: the five counts of the DETAIL, in its order
+create function pg_temp.cl_refused(p_rec int, p_other_rec int, p_hist int, p_renew int, p_other_hist int) returns text language sql as
+  $f$ select format('22023 hr_only_type_open_scans records_outside_folder=%s other_records_in_folder=%s history_outside_folder=%s renewals_outside_folder=%s other_history_in_folder=%s',
+                    p_rec, p_other_rec, p_hist, p_renew, p_other_hist) $f$;
+select is(pg_temp.cl_close('a'), pg_temp.cl_refused(1, 0, 0, 0, 0), 'I12. close: that refusal counts the type''s own record only');
+-- another type's record holds a scan in this type's folder (folder spelled in upper case)
+insert into public.employee_document_records (employee_id, document_type_id, issue_date, file_path)
+values ('d0c2e000-0000-4000-9000-000000000006', pg_temp.cl_type('from'), '2026-01-01',
+        'd0c2e000-0000-4000-9000-000000000006/' || upper(pg_temp.cl_type('b')::text) || '/b.pdf');
+select is(pg_temp.cl_close('b'), pg_temp.cl_refused(0, 1, 0, 0, 0), 'I13. close: refused while another type''s record holds a scan in this type''s folder');
+-- an old scan of the type outside its folder: blocks until the object is gone
+insert into public.doc201_scan_history (employee_id, document_type_id, file_path, reason)
+values ('d0c2e000-0000-4000-9000-000000000006', pg_temp.cl_type('c'), pg_temp.cl_path(6, 'from', 'c-old.pdf'), 'replaced');
+select is(pg_temp.cl_close('c'), pg_temp.cl_refused(0, 0, 1, 0, 0), 'I14. close: refused while an old scan of the type sits outside its folder');
+update public.doc201_scan_history set purge_state = 'pending', purge_reason = 'manual', purge_requested_at = now() where document_type_id = pg_temp.cl_type('c');
+select is(pg_temp.cl_close('c'), pg_temp.cl_refused(0, 0, 1, 0, 0), 'I15. close: a purge requested but not finished still blocks (the object may still exist)');
+update public.doc201_scan_history set purge_state = 'purged', purged_at = now() where document_type_id = pg_temp.cl_type('c');
+select is(pg_temp.cl_close('c'), 'closed', 'I16. close: allowed once that old scan is purged');
+-- guard A2's renewal scan under another type's key, then in its own (a submission needs its object)
+insert into storage.objects (bucket_id, name) values
+  ('employee-documents', 'renewals/d0c2e000-0000-4000-9000-000000000006/pgtap_cl_from/d.pdf'),
+  ('employee-documents', 'renewals/d0c2e000-0000-4000-9000-000000000006/pgtap_cl_d/d.pdf');
+insert into public.doc201_renewal_submissions (employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by)
+values ('d0c2e000-0000-4000-9000-000000000006', pg_temp.cl_type('d'), 'd0c2e000-0000-4000-8000-000000000002', 'rejected', '2031-01-01',
+        'renewals/d0c2e000-0000-4000-9000-000000000006/pgtap_cl_from/d.pdf', 'd0c2e000-0000-4000-b000-000000000001');
+select is(pg_temp.cl_close('d'), pg_temp.cl_refused(0, 0, 0, 1, 0), 'I17. close: refused while a renewal scan of the type sits outside its renewals folder');
+update public.doc201_renewal_submissions set file_path = 'renewals/d0c2e000-0000-4000-9000-000000000006/pgtap_cl_d/d.pdf' where document_type_id = pg_temp.cl_type('d');
+select is(pg_temp.cl_close('d'), 'closed', 'I17b. close: allowed when the renewal scan is in the type''s own renewals folder (the read rule hides it)');
+-- another type's old scan in this type's folder: the old-scan link checks only the row's own (open) type
+insert into public.doc201_scan_history (employee_id, document_type_id, file_path, reason)
+values ('d0c2e000-0000-4000-9000-000000000006', pg_temp.cl_type('from'), pg_temp.cl_path(6, 'e', 'e-old.pdf'), 'replaced');
+select is(pg_temp.cl_close('e'), pg_temp.cl_refused(0, 0, 0, 0, 1), 'I18. close: refused while another type''s old scan sits in this type''s folder');
+-- a clean type: guard A's scan in its own folder, guard A2's record with no scan, an old scan in the own folder
+insert into public.employee_document_records (employee_id, document_type_id, issue_date, file_path)
+values ('d0c2e000-0000-4000-9000-000000000005', pg_temp.cl_type('ok'), '2026-01-01', pg_temp.cl_path(5, 'ok', 'k.pdf')),
+       ('d0c2e000-0000-4000-9000-000000000006', pg_temp.cl_type('ok'), '2026-01-01', null);
+insert into public.doc201_scan_history (employee_id, document_type_id, file_path, reason)
+values ('d0c2e000-0000-4000-9000-000000000005', pg_temp.cl_type('ok'), pg_temp.cl_path(5, 'ok', 'k-old.pdf'), 'replaced');
+insert into storage.objects (bucket_id, name) values ('employee-documents', pg_temp.cl_path(5, 'ok', 'k.pdf'));
+create temp table drs_cl_scan as select pg_temp.cl_path(5, 'ok', 'k.pdf') as name;
+grant select on drs_cl_scan to authenticated;
+create function pg_temp.cl_scan_seen() returns bigint language sql as
+  $f$ select count(*) from storage.objects o where o.bucket_id = 'employee-documents' and o.name = (select name from drs_cl_scan) $f$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000002","role":"authenticated"}', true);
+select is(pg_temp.cl_scan_seen(), 1::bigint, 'I19. before the close: the in-scope supervisor reads the scan');
+reset role;
+select is(pg_temp.cl_close('ok'), 'closed', 'I20. close: allowed when every scan of the type is in its own folder, or there is none');
+set local role authenticated;
+select is(pg_temp.cl_scan_seen(), 0::bigint, 'I21. after the close: the in-scope supervisor no longer reads the scan');
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000001","role":"authenticated"}', true);
+select is(pg_temp.cl_scan_seen(), 1::bigint, 'I22. after the close: the admin tier still reads it');
+reset role;
+-- only the close is checked: a closed type with a row out of place (written directly, as the owner) is still editable and can be opened.
+-- Catches: the trigger firing on every update of an HR-only type, or on opening one.
+insert into public.doc201_scan_history (employee_id, document_type_id, file_path, reason)
+values ('d0c2e000-0000-4000-9000-000000000005', pg_temp.cl_type('ok'), pg_temp.cl_path(5, 'from', 'k-stray.pdf'), 'replaced');
+select lives_ok($$ update public.document_types set label = 'pgTAP close ok, renamed' where key = 'pgtap_cl_ok' $$,
+  'I23. an unrelated update of a closed type is not blocked');
+select lives_ok($$ update public.document_types set hr_only = false where key = 'pgtap_cl_ok' $$, 'I24. opening a type is not blocked');
+
+-- ---- I (renewal scans). a renewal filed AFTER a type is closed still lands in renewals/<employee_id>/<doc key>/ (20270311110000) -----
+-- Catches: the in-scope supervisor / SA reading a new paper of an HR-only type there (or under the key in upper case), the licence's
+-- 'lesc' folder left out, or an open type's renewal scans taken away.
+insert into public.document_types (id, key, label, requires_expiry, hr_only)
+values ('d0c2e000-0000-4000-8000-00000000c201', 'pgtap_cl_rn', 'pgTAP close rn', false, false);
+update public.document_types set hr_only = true where key = 'pgtap_cl_rn';
+insert into storage.objects (bucket_id, name)
+select 'employee-documents', 'renewals/d0c2e000-0000-4000-9000-000000000005/' || n from (values
+  ('pgtap_cl_rn/rn-closed.pdf'), ('PGTAP_CL_RN/rn-upper.pdf'), ('pgtap_cl_from/rn-open.pdf'), ('lesc/rn-lic.pdf')) v(n);
+create function pg_temp.rn_seen() returns text language sql as
+  $f$ select coalesce(string_agg(t, ',' order by t collate "C"), '') from (
+        select regexp_replace(name, '^.*/([^/]+)\.pdf$', '\1') as t
+          from storage.objects where bucket_id = 'employee-documents' and name like 'renewals/d0c2e000-%/rn-%') x $f$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000002","role":"authenticated"}', true);
+select is(pg_temp.rn_seen(), 'rn-lic,rn-open', 'I25. in-scope supervisor: no renewal scan of an HR-only type (either case), open types and the licence as before');
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000004","role":"authenticated"}', true);
+select is(pg_temp.rn_seen(), 'rn-lic,rn-open', 'I26. in-scope Security Assistant: the same');
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000001","role":"authenticated"}', true);
+select is(pg_temp.rn_seen(), 'rn-closed,rn-lic,rn-open,rn-upper', 'I27. admin tier: every renewal scan');
+reset role;
+-- guard B's pending licence renewal (above) moved into its proper folder, so the licence type can close
+insert into storage.objects (bucket_id, name) values ('employee-documents', 'renewals/d0c2e000-0000-4000-9000-000000000007/lesc/b7.pdf');
+update public.doc201_renewal_submissions set file_path = 'renewals/d0c2e000-0000-4000-9000-000000000007/lesc/b7.pdf' where id = 'd0c2e0ee-0000-4000-8000-000000000001';
+select lives_ok($$ update public.document_types set hr_only = true where key = 'security_license' $$,
+  'I28. close: a licence renewal in its lesc folder does not block closing the licence type');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000002","role":"authenticated"}', true);
+select is(pg_temp.rn_seen(), 'rn-open', 'I29. licence type closed: the in-scope supervisor no longer reads its lesc renewal scan');
+reset role;
+update public.document_types set hr_only = false where key = 'security_license';
+
+-- ---- I (after the close). a key change, a later submission and a mixed-case key (20270311110000) ------------------------------
+-- Catches: renaming a type, before or after its close (an uploaded, not yet submitted scan has no row) or writing a submission after the close, leaving a
+-- renewal scan of an HR-only type in a folder the read rule does not hide; a catalog key with capitals passing the close while its own folder stays readable.
+-- guard A's renewal scan name in a key folder
+create function pg_temp.rn_path(p_folder text, p_file text) returns text language sql as
+  $f$ select 'renewals/d0c2e000-0000-4000-9000-000000000005/' || p_folder || '/' || p_file $f$;
+-- guard A's renewal submission of one type (its object must already exist)
+create function pg_temp.rn_submit(p_type uuid, p_path text) returns void language sql as $f$
+  insert into public.doc201_renewal_submissions (employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by)
+  values ('d0c2e000-0000-4000-9000-000000000005', p_type, 'd0c2e000-0000-4000-8000-000000000001', 'rejected', '2031-01-01', p_path, 'd0c2e000-0000-4000-b000-000000000001')
+$f$;
+create function pg_temp.sees(p_name text) returns bigint language sql as
+  $f$ select count(*) from storage.objects o where o.bucket_id = 'employee-documents' and o.name = p_name $f$;
+insert into public.document_types (id, key, label, requires_expiry, hr_only) values
+  ('d0c2e000-0000-4000-8000-00000000c301', 'pgtap_cl_key',       'pgTAP key change',             false, false),
+  ('d0c2e000-0000-4000-8000-00000000c302', 'pgtap_cl_empty',     'pgTAP key change, no renewal', false, true),
+  ('d0c2e000-0000-4000-8000-00000000c303', 'pgtap_cl_w',         'pgTAP write after close',      false, true),
+  ('d0c2e000-0000-4000-8000-00000000c304', 'pgtap_cl_MixedCase', 'pgTAP mixed-case key',         false, false),
+  ('d0c2e000-0000-4000-8000-00000000c305', 'pgtap_cl_old',       'pgTAP older row',              false, false),
+  ('d0c2e000-0000-4000-8000-00000000c306', 'pgtap_cl_mv',        'pgTAP rename open',            false, false);
+insert into storage.objects (bucket_id, name)
+select 'employee-documents', pg_temp.rn_path(k, f) from (values ('pgtap_cl_key', 'key.pdf'), ('pgtap_cl_from', 'w-other.pdf'),
+  ('pgtap_cl_w', 'w-own.pdf'), ('pgtap_cl_from', 'w-moved.pdf'), ('pgtap_cl_from', 'w-old.pdf'), ('pgtap_cl_zz', 'w-open.pdf'),
+  ('pgtap_cl_MixedCase', 'mx.pdf'), ('pgtap_cl_mv', 'mv.pdf')) v(k, f);
+select pg_temp.rn_submit('d0c2e000-0000-4000-8000-00000000c301', pg_temp.rn_path('pgtap_cl_key', 'key.pdf'));
+update public.document_types set hr_only = true where id = 'd0c2e000-0000-4000-8000-00000000c301';
+select throws_ok($$ update public.document_types set key = 'pgtap_cl_key_old' where id = 'd0c2e000-0000-4000-8000-00000000c301' $$,
+  '22023', 'document_type_key_locked', 'I30. key change: refused for a closed type with a renewal scan');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000002","role":"authenticated"}', true);
+select is(pg_temp.sees(pg_temp.rn_path('pgtap_cl_key', 'key.pdf')), 0::bigint, 'I31. key change: the in-scope supervisor still cannot read that scan');
+reset role;
+select throws_ok($$ update public.document_types set key = 'pgtap_cl_empty_2' where id = 'd0c2e000-0000-4000-8000-00000000c302' $$,
+  '22023', 'document_type_key_locked', 'I32. key change: refused for a closed type with no renewal row (an upload may not be submitted yet)');
+select throws_ok($$ update public.document_types set key = 'pgtap_cl_mv_2' where id = 'd0c2e000-0000-4000-8000-00000000c306' $$,
+  '22023', 'document_type_key_locked', 'I32b. key change: refused for an open type too');
+select throws_ok($$ update public.document_types set key = 'pgtap_cl_mv_3', hr_only = true where id = 'd0c2e000-0000-4000-8000-00000000c306' $$,
+  '22023', 'document_type_key_locked', 'I32c. key change: refused in the same update that closes the type');
+-- mv.pdf is uploaded and never submitted
+update public.document_types set hr_only = true where id = 'd0c2e000-0000-4000-8000-00000000c306';
+set local role authenticated;
+select is(pg_temp.sees(pg_temp.rn_path('pgtap_cl_mv', 'mv.pdf')), 0::bigint,
+  'I32d. rename then close in two updates: stopped at the rename, so the close hides the unsubmitted scan');
+reset role;
+-- a text check: pgTAP is one transaction, and the isolation level cannot change after its first query
+select ok(pg_get_functiondef('public.document_types_close_scan_check()'::regprocedure)
+            ~ $re$current_setting\('transaction_isolation'\) <> 'read committed' THEN\s+RAISE EXCEPTION 'hr_only_close_needs_read_committed'.*LOCK TABLE$re$,
+  'I33. close: a transaction that is not READ COMMITTED is refused before anything is counted');
+-- the two folder triggers: refused after the no-change short-circuit, so a status-only update is never blocked
+select ok(pg_get_functiondef('public.doc201_renewal_hr_only_scan_folder()'::regprocedure)
+            ~ $re$RETURN NEW;\s+END IF;\s+END IF;.*current_setting\('transaction_isolation'\) <> 'read committed' THEN\s+RAISE EXCEPTION 'hr_only_scan_folder_needs_read_committed'.*IF EXISTS$re$,
+  'I33b. submission: a transaction that is not READ COMMITTED is refused before the type is read');
+select ok(pg_get_functiondef('public.edr_hr_only_scan_folder()'::regprocedure)
+            ~ $re$RETURN NEW;\s+END IF;\s+END IF;.*IF NEW\.file_path IS NOT NULL AND current_setting\('transaction_isolation'\) <> 'read committed' THEN\s+RAISE EXCEPTION 'hr_only_scan_folder_needs_read_committed'.*EXISTS$re$,
+  'I33c. record with a scan: a transaction that is not READ COMMITTED is refused before the type is read');
+set local role service_role;
+select throws_ok($$ select pg_temp.rn_submit('d0c2e000-0000-4000-8000-00000000c303', pg_temp.rn_path('pgtap_cl_from', 'w-other.pdf')) $$,
+  '22023', 'hr_only_scan_folder', 'I34. submission after the close: a scan in another type''s renewals folder is refused');
+select lives_ok($$ select pg_temp.rn_submit('d0c2e000-0000-4000-8000-00000000c303', pg_temp.rn_path('pgtap_cl_w', 'w-own.pdf')) $$,
+  'I35. submission after the close: the type''s own renewals folder is allowed');
+select throws_ok($$ update public.doc201_renewal_submissions set file_path = pg_temp.rn_path('pgtap_cl_from', 'w-moved.pdf')
+                     where file_path = pg_temp.rn_path('pgtap_cl_w', 'w-own.pdf') $$,
+  '22023', 'hr_only_scan_folder', 'I36. file change after the close: a path outside the type''s renewals folder is refused');
+reset role;
+-- an older row out of place: filed while the type was open, the type closed without the close check (as I10)
+select pg_temp.rn_submit('d0c2e000-0000-4000-8000-00000000c305', pg_temp.rn_path('pgtap_cl_from', 'w-old.pdf'));
+alter table public.document_types disable trigger zz_dt_close_scan_check;
+update public.document_types set hr_only = true where id = 'd0c2e000-0000-4000-8000-00000000c305';
+alter table public.document_types enable trigger zz_dt_close_scan_check;
+create function pg_temp.rn_touch() returns bigint language plpgsql as $f$
+declare n bigint;
+begin
+  update public.doc201_renewal_submissions set status = 'withdrawn' where file_path = pg_temp.rn_path('pgtap_cl_from', 'w-old.pdf');
+  get diagnostics n = row_count;
+  return n;
+end $f$;
+set local role service_role;
+select is(pg_temp.rn_touch(), 1::bigint, 'I37. a status change of an older out-of-place row is not blocked');
+select lives_ok($$ select pg_temp.rn_submit(pg_temp.cl_type('from'), pg_temp.rn_path('pgtap_cl_zz', 'w-open.pdf')) $$,
+  'I38. an open type''s submission path is not checked');
+reset role;
+select pg_temp.rn_submit('d0c2e000-0000-4000-8000-00000000c304', pg_temp.rn_path('pgtap_cl_MixedCase', 'mx.pdf'));
+set local role authenticated;
+select is(pg_temp.sees(pg_temp.rn_path('pgtap_cl_MixedCase', 'mx.pdf')), 1::bigint, 'I39. mixed-case key, before the close: the in-scope supervisor reads the scan');
+reset role;
+select is(pg_temp.cl_close('MixedCase'), 'closed', 'I40. mixed-case key: closing is allowed with the renewal scan in its own folder');
+set local role authenticated;
+select is(pg_temp.sees(pg_temp.rn_path('pgtap_cl_MixedCase', 'mx.pdf')), 0::bigint, 'I41. mixed-case key, closed: the in-scope supervisor no longer reads it');
+reset role;
 set local role authenticated;
 
 -- ---- #2985 (20270120100300): a grant spans at most 60 days; the one-time sweep revokes non-admin grants whose granter no longer supervises the site ----

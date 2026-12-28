@@ -11,6 +11,7 @@ import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { isNextControlFlowError } from '@/lib/pdf/error-response'
 import { isUuid } from '@/lib/uuid'
 import { loadFailedText } from '@/lib/ui/failure-text'
+import { APPROVAL_CLIENTS, mergeApprovals, type ApprovalClientRead, type SevenDayApprovalList } from './approvals'
 import type {
   SevenDayAdvance,
   SevenDayClientKind,
@@ -28,6 +29,9 @@ import type {
 export const SEVEN_DAY_LOOKUP_CHUNK = 500
 const DEFAULT_LIMIT = 25
 const SEARCH_MAX = 200
+export const APPROVALS_PAGE_SIZE = 100
+/** Per client: 1,000 streaks waiting at once is far past anything real, so the loop stops there and says the list is cut. */
+export const APPROVALS_MAX_PAGES = 10
 
 const loadError = (what: string) => ({ error: loadFailedText(what) })
 
@@ -119,6 +123,34 @@ export async function loadSevenDayPage(input: SevenDayPageInput): Promise<SevenD
     rethrowControlFlow(e)
     return loadError('the 7th-day duty list')
   }
+}
+
+async function readClientApprovals(clientKind: SevenDayClientKind): Promise<SevenDayLoadResult<ApprovalClientRead>> {
+  const read: ApprovalClientRead = { groups: [], totalGroups: 0, truncated: false, advance: [], advanceForApproval: 0 }
+  for (let n = 0; n < APPROVALS_MAX_PAGES; n++) {
+    const page = await loadSevenDayPage({ clientKind, statuses: ['for_approval'], offset: n * APPROVALS_PAGE_SIZE, limit: APPROVALS_PAGE_SIZE })
+    if ('error' in page) return page
+    // The advance list and its count are the same on every page of one client.
+    if (n === 0) {
+      read.advance = page.data.advance.filter((a) => a.status === 'for_approval')
+      read.advanceForApproval = page.data.counts.advance_for_approval
+    }
+    read.groups.push(...page.data.groups)
+    read.totalGroups = page.data.total_groups
+    if ((n + 1) * APPROVALS_PAGE_SIZE >= read.totalGroups) return { ok: true, data: read }
+  }
+  return { ok: true, data: { ...read, truncated: true } }
+}
+
+/** Everything waiting for an approver's decision, both clients merged (see approvals.ts). One client failing fails the whole list: half a list would look complete. */
+export async function loadSevenDayApprovals(): Promise<SevenDayLoadResult<SevenDayApprovalList>> {
+  const results = await Promise.all(APPROVAL_CLIENTS.map(readClientApprovals))
+  const reads: ApprovalClientRead[] = []
+  for (const r of results) {
+    if ('error' in r) return r
+    reads.push(r.data)
+  }
+  return { ok: true, data: mergeApprovals(reads) }
 }
 
 /** The group a `?case=<dutyId>` deep link points at, even when it is outside the list's filter. `data` is null when the day is not readable (not found or no access). */

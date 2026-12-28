@@ -234,3 +234,4 @@ full record.
 - 2026-12-28 · #430 · Experience page: exports and page buttons use the filter you just picked (#412) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 230 runs (87 high)
 - 2026-12-28 · #429 · 7th-Day Duty: late email retries check they are still true (#403); Cron Health shows day-6 guards with no SA login (#404) · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 231 runs (87 high)
 - 2026-12-28 · #413 · Manage Users: force re-submit also clears the typed middle name and suffix (#401) · risk high · rounds 5 · arbiter 5 · awaiting-owner-merge · Codex 7d: 240 runs (91 high)
+- 2026-12-28 · #428 · 7th-Day Duty: monthly summary by reason, site and SA (#386) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 248 runs (95 high)

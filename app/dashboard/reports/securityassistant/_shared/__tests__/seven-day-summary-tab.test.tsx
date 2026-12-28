@@ -1,0 +1,48 @@
+// The monthly summary's page gate. Failures caught: a viewer the 7th-Day Duty tab turns away (no SA / supervisor role, or an admin whose SA reports
+// are view-restricted, even holding the SA role) reading the summary; an allowed SA turned away; a made-up ?month= reaching the database.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const m = vi.hoisted(() => ({ roles: [] as string[], canView: true, load: vi.fn(async () => ({ ok: true as const, data: [] })) }))
+
+vi.mock('next/navigation', () => ({ redirect: (to: string) => { throw new Error(`redirect ${to}`) } }))
+vi.mock('@/lib/auth', () => ({ getAuthUser: async () => ({ id: 'u-viewer' }) }))
+vi.mock('@/lib/settings/get-display-prefs', () => ({ getCurrentUserRoles: async () => m.roles }))
+vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => null, canViewSection: () => m.canView, canEditSection: () => true }))
+vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionViewPage: async () => ({}) }))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2027-02-15' }))
+vi.mock('@/lib/seven-day/load', () => ({ loadSevenDayStatus: async () => ({ ok: true, data: { active: true, floor: '2026-12-03', paused: false } }) }))
+vi.mock('@/lib/seven-day/summary-load', () => ({ loadSevenDaySummary: m.load }))
+vi.mock('@/components/nav/McDonaldsTabBar', () => ({ default: () => null }))
+vi.mock('@/components/nav/PlanetSportsTabBar', () => ({ default: () => null }))
+vi.mock('@/components/seven-day/SevenDaySummary', () => ({ SevenDaySummary: () => null }))
+
+import { SevenDaySummaryTab } from '../seven-day-summary-tab'
+
+const open = (month?: string) => SevenDaySummaryTab({ clientKind: 'mcdonalds', searchParams: Promise.resolve({ month }) })
+
+beforeEach(() => {
+  m.roles = ['sa']
+  m.canView = true
+  m.load.mockClear()
+})
+
+describe('7th-day monthly summary gate', () => {
+  it('lets an SA in and reads the month asked for', async () => {
+    await open('2026-12')
+    expect(m.load).toHaveBeenCalledWith('mcdonalds', '2026-12')
+  })
+
+  it.each(['2026-11', '2027-03', 'nonsense'])('reads the current month for ?month=%s', async (month) => {
+    await open(month)
+    expect(m.load).toHaveBeenCalledWith('mcdonalds', '2027-02')
+  })
+
+  it('turns away a viewer with neither role, and a view-restricted admin who is also an SA', async () => {
+    m.roles = ['guard']
+    await expect(open()).rejects.toThrow('redirect /dashboard')
+    m.roles = ['super_admin', 'sa']
+    m.canView = false
+    await expect(open()).rejects.toThrow('redirect /dashboard')
+    expect(m.load).not.toHaveBeenCalled()
+  })
+})

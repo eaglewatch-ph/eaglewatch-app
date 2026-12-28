@@ -237,3 +237,4 @@ full record.
 - 2026-12-28 · #428 · 7th-Day Duty: monthly summary by reason, site and SA (#386) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 248 runs (95 high)
 - 2026-12-28 · #427 · Inspection forms: say when a guard's sound-off history did not load, never show another guard's (#402, #416) · risk medium · rounds 3 · arbiter 1 · awaiting-owner-merge · Codex 7d: 249 runs (95 high)
 - 2026-12-28 · #439 · 201 Files: All versions says who uploaded each scan; phone photos always reach the combined PDF (#362, #364) · risk medium · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 259 runs (98 high)
+- 2026-12-28 · #440 · Anomalies page: clearing a leftover supervisor assignment keeps the person's last post (#420) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 264 runs (99 high)

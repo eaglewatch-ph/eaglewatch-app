@@ -567,7 +567,7 @@ export async function approveBatch(
             failMovement(BATCH_MOVEMENT_CHANGED_MESSAGE)
             continue
           }
-          filedMovementId = (mvResult as any).id ?? null
+          filedMovementId = mvResult.id
         }
       }
 

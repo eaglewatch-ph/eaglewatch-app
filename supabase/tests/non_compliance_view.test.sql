@@ -8,7 +8,7 @@
 --   non_compliance_actions        action histories for page keys, scoped by key AND detachment
 --   non_compliance_earliest       lower bound of every row_date (the "All" period chip)
 --   v_dtr_noncompliance_incidents gains source_id as its LAST column (security_invoker + grants untouched)
--- All five functions are SECURITY INVOKER: what a viewer sees is what RLS shows them. One exception since 20270312100000
+-- All five functions are SECURITY INVOKER: what a viewer sees is what RLS shows them. One exception since 20270312100100
 -- (issue 411): a guard-day's UIR count is read through uir_guard_day_counts, at any site (last section).
 --
 -- Fixture map (period P = 2026-03-01 .. 2026-03-31, scope {D1, D2}, client 'mcdonalds'). Hand-built dtr_entries /
@@ -768,7 +768,7 @@ select throws_ok($$ select public.non_compliance_earliest(array['a9c00003-0000-4
 select throws_ok($$ select public.inspection_guard_name_match('Sg. Nene, Tito') $$, '42501', null, 'anon: inspection_guard_name_match -> permission denied');
 reset role;
 
--- ===== a UIR filed at any site counts toward the guard's duty day (issue 411, 20270312100000) =============================
+-- ===== a UIR filed at any site counts toward the guard's duty day (issue 411, 20270312100100) =============================
 -- July 2025, outside every period above. Site E1 is SA1's alone, site E2 SA2's alone, so SA1 reads nothing filed at E2.
 --   H1 07-07 on duty at E1 and E2, one UIR at each (E1's for_revision)          -> complete
 --   H2 07-07 E1 only, one UIR (rejected)                                        -> 1 of 2

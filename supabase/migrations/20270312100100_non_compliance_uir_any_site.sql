@@ -1,4 +1,4 @@
--- supabase/migrations/20270312100000_non_compliance_uir_any_site.sql
+-- supabase/migrations/20270312100100_non_compliance_uir_any_site.sql
 -- Non-Compliance: a UIR filed at any site counts toward the guard's duty day (issue 411).
 --
 -- WHY. The 2-UIR target is per guard and duty day, at ANY site. non_compliance_rows is SECURITY INVOKER and took its `lacking` rows from

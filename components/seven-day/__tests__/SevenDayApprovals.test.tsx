@@ -185,7 +185,7 @@ describe('the numbers', () => {
 
 describe('the URL', () => {
   // The SA write lands while the month navigation is in flight; Back must bring the filter and the list back together.
-  it('re-reads the SA filter on Back after a month change', () => {
+  it('re-reads the SA filter on Back after a month change', async () => {
     render(view({ list: listOf([alpha(), group('Echo', [day('e', { detachment_id: 'det2' })])]) }))
     fireEvent.change(screen.getByLabelText('Month of approved and rejected duties'), { target: { value: '2026-09' } })
     expect(m.push).toHaveBeenCalledWith('/x?month=2026-09', { scroll: false })
@@ -193,7 +193,7 @@ describe('the URL', () => {
     expect(m.replace).toHaveBeenCalledWith(`/x?month=2026-09&sa=${ANA.id}`, { scroll: false })
     expect(rows()).toHaveLength(1)
     // Back: the browser is on the first URL again.
-    act(() => { window.dispatchEvent(new PopStateEvent('popstate')) }) // bare-act-ok: a synchronous event, nothing to await
+    await act(async () => { window.dispatchEvent(new PopStateEvent('popstate')) })
     expect(screen.getByLabelText('Security Assistant')).toHaveValue('')
     expect(rows()).toHaveLength(2)
   })

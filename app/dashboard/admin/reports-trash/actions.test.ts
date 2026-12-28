@@ -20,8 +20,15 @@ let filedStub: Record<string, { submitted_at: string; time_spent_mins: number | 
 // purge: a tiny guard_uirs table (null = not modelled). delete().not('deleted_at', 'is', null).in() removes only the trashed rows and answers them ONLY
 // through .select(cols); a plain select().in() read still sees the matching live + trashed rows (a purge that trusts it would take a restored report's photos).
 // Every storage.remove() path list is recorded.
-let purgeTable: Record<string, { deleted_at: string | null; photo_urls: string[] }> | null = null
+let purgeTable: Record<string, { deleted_at: string | null; photo_urls: string[]; video_urls?: string[]; cctv_form_url?: string }> | null = null
 let storageRemoved: string[][] = []
+// retireNow's world: the clean-up switch row, the claim (default: every asked original; no thumbnails exist), how many names the database
+// finishes (default: all), and the cleanup log rows written.
+let switchReply: { data: unknown; error: unknown } = { data: { enabled: true }, error: null }
+let claimCalls: string[][] = []
+let claimReply: (names: string[]) => { data: string[] | null; error: unknown } = (names) => ({ data: names.filter((n) => !n.endsWith('.thumb.jpg')), error: null })
+let finishCount: ((names: string[]) => number) | null = null
+let cleanupLog: unknown[] = []
 // How storage.remove() answers: ok (one entry per requested path, like storage-js), 'first-only' (the other paths were already gone), a resolved
 // { error } (supabase-js returns errors), or a throw.
 let storageMode: 'ok' | 'first-only' | 'error' | 'throw' = 'ok'
@@ -52,65 +59,75 @@ let eqWrites: string[] = []
 //     `error` and gets undefined (falsy), so it still counts c.length correctly.
 //   - select().in(col, ids) returns ownerStub-driven rows (empty when ownerStub={}).
 const adminStub = {
-  rpc: (fn: string, args: { p_actor: string; p_table: string; p_ids: string[] }) => {
+  rpc: (fn: string, args: { p_actor: string; p_table: string; p_ids: string[]; p_names?: string[] }) => {
+    if (fn === 'storage_retire_claim') { claimCalls.push(args.p_names!); return claimReply(args.p_names!) }
+    if (fn === 'storage_retire_finish') return { data: finishCount ? finishCount(args.p_names!) : args.p_names!.length, error: null }
     rpcCalls.push({ fn, args })
     return rpcReply ?? { data: { status: 'trashed', count: args.p_ids.length, ids: args.p_ids }, error: null }
   },
-  from: (_table: string) => ({
-    update: (patch: Record<string, unknown>) => {
-      lastUpdate = patch
-      // Chain: .in(col, ids) → { is(…) → { select(…) → { data, error } } }
-      // setDeleted destructures `{ error }` from .in() result — gets undefined (falsy) ✓
-      // softDeleteOwned destructures `{ data: updated, error }` from .is().select() ✓
-      return {
-        eq: (_col: string, id: string) => { eqWrites.push(id); return { error: updateErrors.shift() } },
-        in: (_col: string, ids: string[]) => ({
-          // For setDeleted backward-compat: error is undefined (falsy) ✓
-          error: updateErrors.shift(),
-          is: () => ({
-            select: () => ({ data: ids.map((id) => ({ id })), error: null }),
+  from: (table: string) => {
+    // retireNow's two reads / writes, kept apart from the report tables below
+    if (table === 'notification_registry') {
+      const q: Record<string, unknown> = { select: () => q, eq: () => q, maybeSingle: async () => switchReply }
+      return q as never
+    }
+    if (table === 'storage_cleanup_log') return { insert: async (row: unknown) => { cleanupLog.push(row); return { error: null } } } as never
+    return {
+      update: (patch: Record<string, unknown>) => {
+        lastUpdate = patch
+        // Chain: .in(col, ids) → { is(…) → { select(…) → { data, error } } }
+        // setDeleted destructures `{ error }` from .in() result — gets undefined (falsy) ✓
+        // softDeleteOwned destructures `{ data: updated, error }` from .is().select() ✓
+        return {
+          eq: (_col: string, id: string) => { eqWrites.push(id); return { error: updateErrors.shift() } },
+          in: (_col: string, ids: string[]) => ({
+            // For setDeleted backward-compat: error is undefined (falsy) ✓
+            error: updateErrors.shift(),
+            is: () => ({
+              select: () => ({ data: ids.map((id) => ({ id })), error: null }),
+            }),
           }),
+        }
+      },
+      delete: () => ({
+        // purge: .delete().not(...).in(...) (optionally .select(cols) for the rows actually removed)
+        not: () => ({
+          in: (_col: string, ids: string[]) => {
+            const failure = purgeErrors.shift()
+            if (failure) return { error: null, select: () => ({ data: null, error: failure }) }
+            if (!purgeTable) return { error: null }
+            const gone = ids.filter((id) => purgeTable![id]?.deleted_at)
+            const removed = gone.map((id) => ({ id, ...purgeTable![id] }))
+            for (const id of gone) delete purgeTable![id]
+            // The removed rows are only readable through .select(cols), projected to the columns asked for (like RETURNING): a purge that drops the
+            // .select, or narrows it to fewer columns, gets no photo paths back.
+            return { error: null, select: (cols: string) => ({ data: removed.map((r) => Object.fromEntries(cols.split(',').map((c) => c.trim()).map((c) => [c, (r as Record<string, unknown>)[c]]))), error: null }) }
+          },
         }),
-      }
-    },
-    delete: () => ({
-      // purge: .delete().not(...).in(...) (optionally .select(cols) for the rows actually removed)
-      not: () => ({
+        // legacy direct .delete().in(...) shape (not currently exercised but safe)
+        in: () => ({ error: null }),
+      }),
+      select: (_cols: string) => ({
+        // .select(cols).in(col, ids) — returns ownerStub rows for softDeleteOwned;
+        // returns [] for purge (ownerStub={} in those tests).
         in: (_col: string, ids: string[]) => {
-          const failure = purgeErrors.shift()
-          if (failure) return { error: null, select: () => ({ data: null, error: failure }) }
-          if (!purgeTable) return { error: null }
-          const gone = ids.filter((id) => purgeTable![id]?.deleted_at)
-          const removed = gone.map((id) => ({ id, ...purgeTable![id] }))
-          for (const id of gone) delete purgeTable![id]
-          // The removed rows are only readable through .select(cols), projected to the columns asked for (like RETURNING): a purge that drops the
-          // .select, or narrows it to fewer columns, gets no photo paths back.
-          return { error: null, select: (cols: string) => ({ data: removed.map((r) => Object.fromEntries(cols.split(',').map((c) => c.trim()).map((c) => [c, (r as Record<string, unknown>)[c]]))), error: null }) }
+          // purge: an up-front read of the requested ids sees every matching row, live and trashed alike (so a purge that uses it for media paths is caught)
+          if (purgeTable) return { data: ids.filter((id) => purgeTable![id]).map((id) => ({ id, ...purgeTable![id] })), error: null }
+          const rows = ids
+            .filter((id) => id in ownerStub)
+            // sa_id + submitted_at: softDeleteOwned reads them for sound-offs (the
+            // submitted-payroll check, covered in submitted-window.test.ts). The guard_* fields serve the guard sound-off kind.
+            .map((id) => ({
+              id, submitted_by: ownerStub[id], filed_on_behalf: onBehalfStub[id] ?? false, sa_id: 'emp-1',
+              ...(filedStub[id] ?? { submitted_at: '2026-05-10T03:00:00Z', time_spent_mins: null }), visit_date: visitDateStub[id] ?? null,
+              guard_id: guardStub[id] ?? 'g1', type: 'start', detachment_id: 'd1',
+            }))
+          // the guard sound-off read also filters `deleted_at is null`
+          return { data: rows, error: null, is: () => ({ data: rows, error: null }) }
         },
       }),
-      // legacy direct .delete().in(...) shape (not currently exercised but safe)
-      in: () => ({ error: null }),
-    }),
-    select: (_cols: string) => ({
-      // .select(cols).in(col, ids) — returns ownerStub rows for softDeleteOwned;
-      // returns [] for purge (ownerStub={} in those tests).
-      in: (_col: string, ids: string[]) => {
-        // purge: an up-front read of the requested ids sees every matching row, live and trashed alike (so a purge that uses it for media paths is caught)
-        if (purgeTable) return { data: ids.filter((id) => purgeTable![id]).map((id) => ({ id, ...purgeTable![id] })), error: null }
-        const rows = ids
-          .filter((id) => id in ownerStub)
-          // sa_id + submitted_at: softDeleteOwned reads them for sound-offs (the
-          // submitted-payroll check, covered in submitted-window.test.ts). The guard_* fields serve the guard sound-off kind.
-          .map((id) => ({
-            id, submitted_by: ownerStub[id], filed_on_behalf: onBehalfStub[id] ?? false, sa_id: 'emp-1',
-            ...(filedStub[id] ?? { submitted_at: '2026-05-10T03:00:00Z', time_spent_mins: null }), visit_date: visitDateStub[id] ?? null,
-            guard_id: guardStub[id] ?? 'g1', type: 'start', detachment_id: 'd1',
-          }))
-        // the guard sound-off read also filters `deleted_at is null`
-        return { data: rows, error: null, is: () => ({ data: rows, error: null }) }
-      },
-    }),
-  }),
+    }
+  },
   storage: {
     from: () => ({ remove: async (paths: string[]) => {
       storageRemoved.push(paths)
@@ -241,7 +258,7 @@ vi.mock('@/lib/roles', async (orig) => ({
 }))
 
 // --- Imports (after mocks) ---
-import { softDeleteUirs, restoreUirs, purgeUirs } from './actions'
+import { softDeleteUirs, restoreUirs, purgeUirs, purgeIncidents } from './actions'
 import { softDeleteSoundoffs, restoreSoundoffs, restoreGuardSoundoffs, softDeleteGuardSoundoffs } from './actions'
 import { dayOffViolation } from '@/lib/soundoff/__tests__/fake-supabase'
 import { softDeleteInspectionsPsSp, restoreInspectionsPsSp } from './actions'
@@ -268,6 +285,11 @@ beforeEach(() => {
   storageRemoved = []
   purgeErrors = []
   storageMode = 'ok'
+  switchReply = { data: { enabled: true }, error: null }
+  claimCalls = []
+  claimReply = (names) => ({ data: names.filter((n) => !n.endsWith('.thumb.jpg')), error: null })
+  finishCount = null
+  cleanupLog = []
   onBehalfStub = {}
   guardStub = {}
   trashGuardSoundoffLocked.mockReset()
@@ -996,6 +1018,8 @@ describe('purge (UIR) — a chunk that fails part-way still cleans up what the e
     expect(error).toContain('Deleted 50 permanently, then stopped: ')
     expect(error).not.toContain('boom secret')
     expect(storageRemoved.flat()).toEqual(ids.slice(0, 50).map((id) => `${id}/a.jpg`))
+    // A claim holds its lock slots for the whole call, so a guard's save waits behind a big one: at most 20 names each.
+    expect(claimCalls.map((c) => c.length)).toEqual([20, 20, 20, 20, 20])
     expect(vi.mocked(logAuditEvent)).toHaveBeenCalledWith(expect.objectContaining({
       action: 'uir.purge',
       metadata: expect.objectContaining({ count: 50, ids: ids.slice(0, 50), media_removed: 50, partial: true }),
@@ -1015,20 +1039,20 @@ describe('purge (UIR) — a chunk that fails part-way still cleans up what the e
     expect(res.ok).toBe(false)
     expect(vi.mocked(logAuditEvent)).toHaveBeenCalledWith(expect.objectContaining({
       action: 'uir.purge',
-      metadata: expect.objectContaining({ count: 50, partial: true, media_removed: 0, media_failed: 50, media_absent: 0 }),
+      metadata: expect.objectContaining({ count: 50, partial: true, media_removed: 0, media_failed: 50, media_deferred: 0 }),
     }))
   })
 
-  // Failure caught: storage-js answers one entry per object it actually deleted; crediting every requested path made an already-absent photo count as
-  // removed. An absent photo is neither removed nor a failure.
-  it('a photo storage no longer has is audited as absent: media_removed 1, media_absent 1, media_failed 0', async () => {
+  // Failure caught: a photo the database kept claimed (storage did not delete it) is audited as removed.
+  it('a photo the database did not finish is audited as failed: media_removed 1, media_failed 1', async () => {
     getAdminAccess.mockResolvedValue({ isSuperAdmin: true, userId: 'u1' })
     purgeTable = { r0: { deleted_at: '2026-05-02T00:00:00Z', photo_urls: ['r0/a.jpg', 'r0/b.jpg'] } }
     storageMode = 'first-only'
+    finishCount = () => 1
     expect(await purgeUirs(['r0'])).toEqual({ ok: true, count: 1 })
     expect(vi.mocked(logAuditEvent)).toHaveBeenCalledWith(expect.objectContaining({
       action: 'uir.purge',
-      metadata: expect.objectContaining({ count: 1, media_removed: 1, media_absent: 1, media_failed: 0 }),
+      metadata: expect.objectContaining({ count: 1, media_removed: 1, media_failed: 1, media_deferred: 0 }),
     }))
   })
 
@@ -1040,5 +1064,76 @@ describe('purge (UIR) — a chunk that fails part-way still cleans up what the e
     expect(res).toEqual({ ok: false, error: 'Delete failed — check your connection and try again.' })
     expect(storageRemoved).toEqual([])
     expect(vi.mocked(logAuditEvent)).not.toHaveBeenCalled()
+  })
+})
+
+describe('purge: photos are removed only through the retirement claim', () => {
+  const trashedRow = (photo_urls: string[], more: { video_urls?: string[]; cctv_form_url?: string } = {}) => ({ deleted_at: '2026-05-02T00:00:00Z', photo_urls, ...more })
+  const audited = (metadata: Record<string, unknown>) =>
+    expect(vi.mocked(logAuditEvent)).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining(metadata) }))
+  beforeEach(() => {
+    vi.mocked(logAuditEvent).mockClear()
+    getAdminAccess.mockResolvedValue({ isSuperAdmin: true, userId: 'u1' })
+    purgeTable = { r0: trashedRow(['uir/a.jpg', 'uir/b.jpg']) }
+  })
+
+  // Failure caught: the purge of one report removes a photo another report still shows (the claim refuses it and the purge removes it anyway).
+  it('a photo the claim did not return (still in use elsewhere) is never removed: it is deferred', async () => {
+    claimReply = () => ({ data: ['uir/a.jpg'], error: null })
+    expect(await purgeUirs(['r0'])).toEqual({ ok: true, count: 1 })
+    expect(storageRemoved).toEqual([['uir/a.jpg']])
+    audited({ media_removed: 1, media_failed: 0, media_deferred: 1 })
+    expect(cleanupLog).toEqual([{ folder: 'trash/uir', deleted_count: 1, deleted_bytes: 0 }])
+  })
+
+  // Failure caught: the owner's off switch (or a switch that cannot be read) does not stop the purge from removing files.
+  it.each([
+    ['off', { data: { enabled: false }, error: null }],
+    ['missing', { data: null, error: null }],
+    ['unreadable', { data: null, error: { message: 'boom' } }],
+  ] as const)('switch %s: the rows are purged, nothing is claimed or removed, all deferred', async (_label, reply) => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    switchReply = reply
+    expect(await purgeUirs(['r0'])).toEqual({ ok: true, count: 1 })
+    expect(claimCalls).toEqual([])
+    expect(storageRemoved).toEqual([])
+    audited({ media_removed: 0, media_failed: 0, media_deferred: 2 })
+    err.mockRestore()
+  })
+
+  // Failure caught: a claim the database refuses or cancels fails the purge (rows already deleted, the admin told it did not work).
+  it('a claim error leaves the purge successful and removes nothing', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    claimReply = () => ({ data: null, error: { code: '57014', message: 'canceled' } })
+    expect(await purgeUirs(['r0'])).toEqual({ ok: true, count: 1 })
+    expect(storageRemoved).toEqual([])
+    audited({ media_removed: 0, media_failed: 0, media_deferred: 2 })
+    err.mockRestore()
+  })
+
+  // Failure caught: a large purge keeps claiming until the action times out, so the admin sees a failure for rows already deleted.
+  it('no new claim starts once the 10 s budget is spent: the rest is deferred, never removed', async () => {
+    purgeTable = { r0: trashedRow(Array.from({ length: 25 }, (_, i) => `uir/${i}.jpg`)) }
+    let t = 1_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => t)
+    claimReply = (names) => { t += 11_000; return { data: names.filter((n) => !n.endsWith('.thumb.jpg')), error: null } }
+    expect(await purgeUirs(['r0'])).toEqual({ ok: true, count: 1 })
+    clock.mockRestore()
+    expect(claimCalls).toHaveLength(1)
+    expect(storageRemoved.flat()).toHaveLength(10)
+    audited({ media_removed: 10, media_failed: 0, media_deferred: 15 })
+  })
+
+  // Failure caught: a video (its column's bare names mean the videos bucket) is claimed as a photo, or a photo stored as an app link is skipped.
+  it('an incident purge asks only for its photos: app link and CCTV form yes, videos no', async () => {
+    purgeTable = {
+      c0: trashedRow(['/media/photos/incidents/u/p.jpg'], {
+        video_urls: ['incidents/video/u/v.mp4', 'https://x.supabase.co/storage/v1/object/public/videos/incidents/video/u/w.mp4'],
+        cctv_form_url: 'https://x.supabase.co/storage/v1/object/public/photos/incidents/cctv/u/f.jpg',
+      }),
+    }
+    expect(await purgeIncidents(['c0'])).toEqual({ ok: true, count: 1 })
+    expect(storageRemoved.flat()).toEqual(['incidents/u/p.jpg', 'incidents/cctv/u/f.jpg'])
+    audited({ media_removed: 2, media_failed: 0, media_deferred: 0 })
   })
 })

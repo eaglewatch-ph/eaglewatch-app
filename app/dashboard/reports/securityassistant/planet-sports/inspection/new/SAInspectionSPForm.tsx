@@ -28,13 +28,8 @@ import { useIsSuperAdmin } from '@/lib/use-is-super-admin'
 import { useOnlineStatus, isOnline } from '@/lib/offline/use-online-status'
 import { useSubmitTelemetry } from '@/lib/monitoring/use-submit-telemetry'
 import { createClient as createBrowserClient } from '@/lib/supabase/client'
-import {
-  submitSAInspectionSP,
-  getGuardSoundoffNoncompliance,
-  getGuardIncorrectSoundoffs,
-  type GuardMissedSoundoffRow,
-  type GuardIncorrectSoundoffRow,
-} from '../actions'
+import { submitSAInspectionSP } from '../actions'
+import type { GuardMissedSoundoffRow, GuardIncorrectSoundoffRow } from '@/lib/sa-inspections/guard-soundoff-history'
 import { AccountNotLinkedNotice } from '@/components/reports/AccountNotLinkedNotice'
 import { isAccountNotLinkedError } from '@/lib/reports/account-not-linked'
 import { PS_SP_LABEL_OVERRIDES as PS } from '@/lib/inspections/sp-check-labels'
@@ -615,7 +610,7 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
   const [lastInspectionAt, setLastInspectionAt] = useState<string | null>(null)
 
   // Guard-driven state
-  const guardHistory = useGuardSoundoffHistory(getGuardSoundoffNoncompliance, getGuardIncorrectSoundoffs)
+  const guardHistory = useGuardSoundoffHistory()
 
   // Conditional gate state
   const [travelPathSigned, setTravelPathSigned] = useState(false)

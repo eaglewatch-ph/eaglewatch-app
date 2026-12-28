@@ -52,7 +52,7 @@ const GUARD_FAILED_TEXT = "Couldn't load this guard. Try again."
 const CALENDAR_FAILED_TEXT = "Couldn't load this month's calendar. Try again."
 const COVERAGE_FAILED_TEXT = "Couldn't check the sites you cover, so their UIRs may be missing from the totals and the table. Reload to try again."
 const DUTY_DAY_FAILED_TEXT = "Couldn't check night-shift dates, so the month follows the incident date: a night-shift UIR written after midnight may be listed under the next month. Reload to try again."
-const CALENDAR_LEGEND = '✓ 2+ UIRs · 1 = one UIR · 0 = none · blank = no duty or not counted yet'
+const CALENDAR_LEGEND = '✓ 2+ UIRs at any site · 1 = one UIR · 0 = none · blank = no duty or not counted yet'
 
 type CalendarState =
   | { kind: 'note'; text: string }

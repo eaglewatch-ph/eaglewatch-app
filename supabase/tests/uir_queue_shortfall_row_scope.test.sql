@@ -50,6 +50,8 @@ create function pg_temp.q(p_stores uuid[], p_dets uuid[], p_size int) returns te
 grant execute on function pg_temp.sf(uuid[], uuid[]), pg_temp.q(uuid[], uuid[], int) to public;
 
 -- ---- uir_shortfall_by_guard ------------------------------------------------------------------------------------------------------------------
+-- service_role claims (the db role stays privileged): uir_guard_day_counts, which the reader takes its counts from, returns nothing without claims
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select is(pg_temp.sf(array['b6b60000-0000-4000-8000-0000000000e1']::uuid[], array['b6b60000-0000-4000-8000-0000000000d1']::uuid[]), '2,3',
   'OWN call (own store + own detachment): g2 and the detachment-less g3 only; g1, on duty at the COVERED detachment, is not own although its store is');
 select is(pg_temp.sf('{}'::uuid[], array['b6b60000-0000-4000-8000-0000000000d2']::uuid[]), '1',

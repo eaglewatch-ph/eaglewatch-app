@@ -560,9 +560,12 @@ export const sevenDayHourly = definePgCron({
   defaultFailStreak: 3,
 })
 
+/** app_settings key of the latest count of guards on day 6 at a site with no SA login: written by the seven-day-deliver route, read for its Cron health row (backlog.ts). */
+export const SEVEN_DAY_NO_SA_KEY = 'cron.health.seven-day-deliver.upcoming_no_sa'
+
 /** 7th-Day Duty notice delivery (Vercel cron, every 15 min): reads seven_day_events after the delivery cursor, writes the in-app notices and the day-6 notices to the
  *  site SAs, then sends the email copy of the kinds an admin turned email on for. Degraded = a group failed or was given up after 5 attempts, the day-6 notices
- *  errored, or some emails failed (retried next run). */
+ *  errored, or some emails failed (retried next run). The row's Detail also counts the day-6 guards at sites with no SA login (not an alert). */
 export const sevenDayDeliver = defineHeartbeatCron({
   key: 'seven-day-deliver',
   label: '7th-Day Duty notices',
@@ -571,6 +574,7 @@ export const sevenDayDeliver = defineHeartbeatCron({
   defaultFailStreak: 3,
   degradedDrillHref: '/dashboard/admin/notifications/email-log?source=personal&status=failed',
   degradedGivenUpHref: '/dashboard/admin/notifications/email-log?source=personal&status=suppressed&reason=given_up',
+  backlog: 'seven-day-no-sa',
 })
 
 /** Nightly DAR roster snapshot (pg_cron, daily 00:30 PHT). */

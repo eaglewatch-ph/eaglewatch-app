@@ -187,6 +187,8 @@ describe('readCronHealth — renewal sweep backlog (D4)', () => {
     expect(r.detail).toMatch(/^No run in \d+h \(threshold \d+h\) · 3 scans pending sweep \(1 due tonight\)$/)
   })
   it('every other row is unchanged and each declared backlog is read exactly once', async () => {
+    // the 7th-Day Duty row reads its count from app_settings through the service-role client: none stored here
+    adminFrom.mockImplementation(() => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }))
     const reports = await readCronHealth(fakeClient({ rows: [] }))
     const others = reports.filter((r) => r.cron.key !== renewalScanSweep.key && r.cron.key !== dtrFlagsDrain.key)
     expect(others.every((r) => !r.detail.includes('pending sweep') && !r.detail.includes('backlog') && !r.detail.includes('queued'))).toBe(true)

@@ -103,15 +103,15 @@ describe('CSV export section gate', () => {
 describe('a failed search lookup', () => {
   // Failure caught: the search first looks up matching ids; a lookup error read as "no match" shows an empty history
   // (or downloads an empty CSV with status 200) although records exist.
-  it('the history loader throws instead of returning an empty history', async () => {
-    m.failTable = 'detachments'
+  it.each(['employees', 'detachments'])('the history loader throws instead of returning an empty history (%s lookup)', async (table) => {
+    m.failTable = table
     const { loadReclassificationHistory } = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>(
       '@/lib/employees/reclassification-history')
     await expect(loadReclassificationHistory({ q: 'Test' })).rejects.toThrow('Could not read the promotions history')
   })
 
-  it('the CSV export answers 500 without the database message', async () => {
-    m.failTable = 'employees'
+  it.each(['employees', 'detachments'])('the CSV export answers 500 without the database message (%s lookup)', async (table) => {
+    m.failTable = table
     const res = await GET({ nextUrl: new URL('http://x/api?q=Test') } as never)
     expect(res.status).toBe(500)
     const text = await res.text()

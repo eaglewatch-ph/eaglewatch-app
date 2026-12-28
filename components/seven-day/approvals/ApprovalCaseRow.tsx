@@ -19,7 +19,7 @@ import { decidableDays, filedBy, reasonLines, siteNames, tickedDays, waitedText,
 import { WaitedSince } from './WaitedSince'
 
 export type ApprovalCaseRowProps = {
-  face: 'row' | 'card'
+  layout: 'row' | 'card'
   row: WaitingRow
   /** The case's other SAs, as text ('' = none). */
   alsoUnder: string
@@ -39,7 +39,7 @@ export type ApprovalCaseRowProps = {
 
 const START_UNCERTAIN = 'Start uncertain: the duty records may not reach back to the first day of this straight duty.'
 
-export function ApprovalCaseRow({ face, row, alsoUnder, viewerId, canDecide, today, ticks, onTick, chosen, onChoose, refusal, onDecide, onHistory }: ApprovalCaseRowProps) {
+export function ApprovalCaseRow({ layout, row, alsoUnder, viewerId, canDecide, today, ticks, onTick, chosen, onChoose, refusal, onDecide, onHistory }: ApprovalCaseRowProps) {
   const { group, days } = row
   const name = guardLabel(group)
   const client = CLIENT_LABELS[group.client_kind]
@@ -78,7 +78,7 @@ export function ApprovalCaseRow({ face, row, alsoUnder, viewerId, canDecide, tod
   }
 
   const menuItems: RowMenuItem[] = [
-    ...(mayDecide && face === 'card' ? [{ key: 'reject', label: 'Reject', disabled: !acted.length, onSelect: () => onDecide(acted, 'rejected') }] : []),
+    ...(mayDecide && layout === 'card' ? [{ key: 'reject', label: 'Reject', disabled: !acted.length, onSelect: () => onDecide(acted, 'rejected') }] : []),
     ...(mayDecide ? [{ key: 'return', label: 'Return', disabled: !acted.length, onSelect: () => onDecide(acted, 'returned') }] : []),
     { key: 'copy', label: 'Copy', onSelect: () => void copy() },
     { key: 'history', label: 'History', onSelect: onHistory },
@@ -86,7 +86,7 @@ export function ApprovalCaseRow({ face, row, alsoUnder, viewerId, canDecide, tod
   ]
   const menu = <RowMenu who={name} items={menuItems} />
   const approve = mayDecide && (
-    <Button type="button" variant="success" className={face === 'card' ? TAP_ALWAYS : TAP_MD} disabled={!acted.length} onClick={() => onDecide(acted, 'approved')}>Approve</Button>
+    <Button type="button" variant="success" className={layout === 'card' ? TAP_ALWAYS : TAP_MD} disabled={!acted.length} onClick={() => onDecide(acted, 'approved')}>Approve</Button>
   )
 
   const nameLink = <Link href={`/dashboard/employees/${group.guard_id}/deviations`} className={`${TAP_MD} inline-flex items-center break-words font-medium hover:underline`}>{name}</Link>
@@ -136,7 +136,7 @@ export function ApprovalCaseRow({ face, row, alsoUnder, viewerId, canDecide, tod
     ),
   ].filter(Boolean)
 
-  if (face === 'card') {
+  if (layout === 'card') {
     return (
       <li data-case={row.caseKey} className="space-y-1">
         <ListCard

@@ -109,7 +109,7 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
   }
   const advanceDecide = (request: SevenDayAdvance, outcome: Exclude<DecideOutcome, 'reopen'>) => openDecide({ kind: 'advance', request }, outcome)
 
-  const caseProps = (group: SaGroup<WaitingRow>, row: WaitingRow): Omit<ApprovalCaseRowProps, 'face'> => {
+  const caseProps = (group: SaGroup<WaitingRow>, row: WaitingRow): Omit<ApprovalCaseRowProps, 'layout'> => {
     const id = rowId(group, row)
     return {
       row,
@@ -158,11 +158,11 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
                       <th scope="col" className="w-32 p-2 text-right font-medium lg:w-64">Decide</th>
                     </tr>
                   </thead>
-                  {g.items.map((r) => <ApprovalCaseRow key={rowId(g, r)} face="row" {...caseProps(g, r)} />)}
+                  {g.items.map((r) => <ApprovalCaseRow key={rowId(g, r)} layout="row" {...caseProps(g, r)} />)}
                 </table>
               </div>
               <ul className="space-y-2 md:hidden">
-                {g.items.map((r) => <ApprovalCaseRow key={rowId(g, r)} face="card" {...caseProps(g, r)} />)}
+                {g.items.map((r) => <ApprovalCaseRow key={rowId(g, r)} layout="card" {...caseProps(g, r)} />)}
               </ul>
             </div>
           ))}

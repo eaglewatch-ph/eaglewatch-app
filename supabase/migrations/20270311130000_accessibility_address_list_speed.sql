@@ -1,4 +1,4 @@
--- 20270311110000_accessibility_address_list_speed.sql
+-- 20270311130000_accessibility_address_list_speed.sql
 --
 -- WHY. accessibility_address_hr_list (the "Needs an HR check" list) hit the 8 s statement timeout now and then. Two helpers of 20270120120200 cost it:
 --   * _aac_shared_count: under a generic plan Postgres runs the filters cheapest first, and the two city keys (option-list lookups on both sides) were

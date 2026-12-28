@@ -1,5 +1,5 @@
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
-// Arms for the address list speed-up (migration 20270311110000): _aac_shared_count compares the city last, _aac_actor_employee finds accounts through the
+// Arms for the address list speed-up (migration 20270311130000): _aac_shared_count compares the city last, _aac_actor_employee finds accounts through the
 // indexes. The fixture world holds the OLD bodies; the helpers, both indexes and the grant lines are read from the REAL migrations, and the payload is the
 // REAL new file. No timing is asserted: a poisoned city lookup and the sequential-scan counter stand for the cost.
 import fs from 'node:fs'
@@ -9,7 +9,7 @@ const BASE = read('20270120120200_accessibility_address_check')
 const OPTIONS = read('20261006160000_option_lists')
 const LINKED = read('20260427050000_employees_linked_user_ids')
 const FK_INDEXES = read('20260509120000_perf_sweep_fk_indexes')
-const MIG = read('20270311110000_accessibility_address_list_speed')
+const MIG = read('20270311130000_accessibility_address_list_speed')
 
 const take = (src, re) => {
   const found = src.match(re)?.[0]

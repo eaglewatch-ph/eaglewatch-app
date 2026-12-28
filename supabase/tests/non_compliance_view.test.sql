@@ -27,7 +27,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(159);
+select plan(166);
 
 set local timezone = 'UTC';
 
@@ -839,6 +839,44 @@ select is((select count(*)::int
             where category = 'uir' and guard_code = 'NC-H3'),
           0, 'any site, SA of E1: no row for a guard-day only at the other SA''s site, even when that site is asked for');
 reset role;
+
+-- ===== the DTR cell popup's one-snapshot read (20270312100200) =============================================================
+-- "<any-site total> <caller's own count> <site:status of each linked report>"; NC-H7 has 60 live reports and one deleted one.
+insert into public.employees (id, employee_type, full_name, guard_code) values
+  ('a9c00002-0000-4000-8000-0000000000b7', 'guard', 'Anysite, Ana Seven', 'NC-H7');
+insert into public.guard_uirs (guard_id, submitted_by, detachment_id, review_status, incident_date, deleted_at)
+select 'a9c00002-0000-4000-8000-0000000000b7', 'a9c00001-0000-4000-8000-000000000001', 'a9c00003-0000-4000-8000-0000000000a1', 'pending',
+       '2025-07-07 09:00+08'::timestamptz + n * interval '1 minute', case when n = 0 then '2025-07-08 09:00+08'::timestamptz end
+  from generate_series(0, 60) n;
+create function pg_temp.cell(p_guard text) returns text language sql stable as $$
+  select concat_ws(' ', coalesce(c.total::text, 'null'), c.listed,
+           (select coalesce(string_agg(right(u.detachment_id::text, 2) || ':' || (r.j ->> 'status'), ',' order by r.n), '-')
+              from jsonb_array_elements(c.reports) with ordinality r(j, n)
+              join public.guard_uirs u on u.id = (r.j ->> 'id')::uuid))
+    from public.dtr_cell_uirs(('a9c00002-0000-4000-8000-0000000000' || p_guard)::uuid, '2025-07-07') c $$;
+grant execute on function pg_temp.cell(text) to public;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"a9c00001-0000-4000-8000-000000000002","role":"authenticated"}', true);
+select is(pg_temp.cell('b1'), '2 1 a1:for_revision', 'cell, SA of E1: the total counts both sites, only the own report is listed');
+select is(pg_temp.cell('b6'), 'null 0 -', 'cell, SA of E1: a day cancelled by a hidden live start has no total, never 0');
+select is((select concat_ws(' ', c.total, c.listed, jsonb_array_length(c.reports),
+                            (select string_agg(k, ',' order by k) from jsonb_object_keys(c.reports -> 0) k))
+             from public.dtr_cell_uirs('a9c00002-0000-4000-8000-0000000000b7', '2025-07-07') c),
+          '60 50 id,ref,status', 'cell: the own count is exact and excludes the deleted report, at most 50 are listed');
+select set_config('request.jwt.claims', '{"sub":"a9c00001-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select is(pg_temp.cell('b1'), '2 2 a1:for_revision,a2:pending', 'cell, admin: both reports, oldest first');
+select set_config('request.jwt.claims', '{"sub":"a9c00001-0000-4000-8000-000000000003","role":"authenticated"}', true);
+select is(pg_temp.cell('b2'), 'null 0 -', 'cell, SA with no site there: no total, nothing counted or listed');
+reset role;
+set local role anon;
+select throws_ok($$ select * from public.dtr_cell_uirs('a9c00002-0000-4000-8000-0000000000b1', '2025-07-07') $$,
+  '42501', null, 'anon: dtr_cell_uirs -> permission denied');
+reset role;
+-- STABLE is what makes the total and the list one snapshot: a volatile callee would take its own.
+select is((select string_agg(p.proname || ':' || p.provolatile::text, ',' order by p.proname) from pg_proc p
+            where p.oid in ('public.dtr_cell_uirs(uuid, date)'::regprocedure, 'public.uir_guard_day_counts(uuid[], date, date)'::regprocedure)),
+          'dtr_cell_uirs:s,uir_guard_day_counts:s', 'cell: the function and the count it calls are STABLE');
 
 select * from finish();
 rollback;

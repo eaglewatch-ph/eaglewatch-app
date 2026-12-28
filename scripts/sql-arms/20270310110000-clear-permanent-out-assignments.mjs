@@ -3,7 +3,8 @@
 //
 // clear_permanent_out_assignments (20270310110000): the anomalies page's delete of leftover detachment_supervisors rows, which now saves
 // into supervisor_exit_snapshots what the trigger never saw. The world is that of the 20270309110000 spec (its migration already applied),
-// with the REAL can_edit_admin_section in place of the stub and the two tables it reads.
+// with the REAL can_edit_admin_section in place of the stub and the two tables it reads, plus the two tables the day a person left is
+// read from (minimal columns).
 import fs from 'node:fs'
 import base, {
   ADMIN, D1, D2, GONE_ADMIN, PLAIN, SA, SA2, SUP, TODAY, asAnon, assign, mutate, rate, setStatus, slots, snaps,
@@ -27,6 +28,10 @@ ALTER TABLE public.profiles ADD COLUMN admin_classifications text[] NOT NULL DEF
 CREATE TABLE public.admin_section_restrictions (classification text NOT NULL, section_key text NOT NULL, restricted_action text NOT NULL);
 DROP FUNCTION public.can_edit_admin_section(text);
 ${canEdit}
+CREATE TABLE public.employees_status_audit (id bigserial PRIMARY KEY,
+  employee_id uuid NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE, new_status text, changed_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE public.employee_employment_episodes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  employee_id uuid NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE, end_date date, exit_reason text, source text NOT NULL);
 UPDATE public.profiles SET admin_classifications = '{editor}' WHERE id IN ('${id(ADMIN)}', '${id(GONE_ADMIN)}');
 INSERT INTO public.profiles (id, roles, status, admin_classifications) VALUES ('${id(RESTRICTED)}', '{admin}', 'active', '{viewer}');
 INSERT INTO public.admin_section_restrictions VALUES ('viewer', 'deployment', 'write');
@@ -40,6 +45,17 @@ const outUnsaved = (emp, status = 'resigned') =>
   `${setStatus(emp, status)}\nDELETE FROM public.supervisor_exit_snapshots WHERE employee_id = '${id(emp)}';`
 const exitTimes = '(SELECT count(DISTINCT exited_at) FROM public.supervisor_exit_snapshots)'
 const saved = '(SELECT count(*) FROM public.supervisor_exit_snapshots)'
+// a status row written at a Manila wall-clock time of the day daysAgo days back
+const statusRow = (emp, status, daysAgo, time = '12:00') =>
+  `INSERT INTO public.employees_status_audit (employee_id, new_status, changed_at)
+   VALUES ('${id(emp)}', '${status}', (${TODAY} - ${daysAgo} + TIME '${time}') AT TIME ZONE 'Asia/Manila');`
+const episode = (emp, daysAgo, exitReason = `'resigned'`, source = 'movement') =>
+  `INSERT INTO public.employee_employment_episodes (employee_id, end_date, exit_reason, source)
+   VALUES ('${id(emp)}', ${daysAgo === null ? 'NULL' : `${TODAY} - ${daysAgo}`}, ${exitReason}, '${source}');`
+// the rate that ended on the day daysAgo days back, and the one that started the day after
+const rateChange = (emp, det, daysAgo) => `
+${rate(emp, det, 'exit day', `${TODAY} - ${daysAgo}`, 'now()', `${TODAY} - ${daysAgo}`)}
+${rate(emp, det, 'next day', `${TODAY} - ${daysAgo - 1}`)}`
 
 // the session time zone is far behind Manila on purpose: a "today" taken from the session date would drop today's rate
 const oneRowArm = `
@@ -54,6 +70,42 @@ ${assert(`${call(pair(SA, D1))} = ${returns(pair(SA, D1))}`, 'one row: the delet
 ${asPostgres}
 ${assert(`${slots(SA)} = 0`, 'one row: the assignment must be deleted')}
 ${assert(`${snaps(SA)} = 1 AND ${snaps(SA, `exit_status = 'resigned' AND exited_at IS NOT NULL AND detachment_id = '${D1}' AND detachment_name = 'Det One' AND position = 'Security Assistant' AND shift = 'DS' AND client_subsidized = 'current' AND agency_subsidized = 'agency current' AND allowance_effective_from = ${TODAY}`)} = 1`, 'one row: the post must be saved with the rate in force today')}`
+
+// left 30 days ago, shortly after Manila midnight (the day before in UTC, and in the session time zone)
+const statusDayArm = `
+SET TimeZone = 'Etc/GMT+12';
+${outUnsaved(SA)}
+${assign(SA, D1)}
+${rate(SA, D1, 'day before', `DATE '2020-01-01'`, 'now()', `${TODAY} - 31`)}
+${rateChange(SA, D1, 30)}
+${statusRow(SA, 'resigned', 400)}
+${statusRow(SA, 'dismissed', 30, '00:30')}
+${statusRow(SA, 'on_leave', 5)}
+${episode(SA, 29)}
+${asAuth(ADMIN)}
+${assert(`${call(pair(SA, D1))} = ${returns(pair(SA, D1))}`, 'status day: the deleted pair must be returned')}
+${asPostgres}
+${assert(`${snaps(SA, `client_subsidized = 'exit day' AND allowance_effective_from = ${TODAY} - 30`)} = 1`, 'status day: the rate of the day the person left must be saved')}`
+
+// no status row: the latest closed stint dates the exit, unless a stint is still open
+const historyDayArm = `
+SET TimeZone = 'Etc/GMT+12';
+${outUnsaved(SUP)}
+${assign(SUP, D1)}
+${rateChange(SUP, D1, 60)}
+${episode(SUP, 200)}
+${episode(SUP, 60)}
+${episode(SUP, 10, `'unknown_legacy'`, 'legacy_array')}
+${outUnsaved(SA2)}
+${assign(SA2, D1)}
+${rateChange(SA2, D1, 60)}
+${episode(SA2, 60)}
+${episode(SA2, null, 'NULL')}
+${asAuth(ADMIN)}
+${assert(`jsonb_array_length(${call(pair(SUP, D1), pair(SA2, D1))}) = 2`, 'history day: both pairs must be returned')}
+${asPostgres}
+${assert(`${snaps(SUP, `client_subsidized = 'exit day'`)} = 1`, 'history day: the rate on the latest closed end date must be saved')}
+${assert(`${snaps(SA2, `client_subsidized = 'next day'`)} = 1`, 'history day: an open stint leaves the day unknown, so the clearing day is used')}`
 
 const twoCallsArm = `
 ${outUnsaved(SUP, 'dismissed')}
@@ -75,7 +127,13 @@ export default {
   payload: MIG,
   arms: [
     // catches: the page's delete losing the last post, or saving it with a future or older rate
-    { name: 'one leftover row with no saved row is deleted AND saved with today\'s rate', check: oneRowArm, expect: 'pass' },
+    { name: 'one leftover row with no saved row and no recorded exit day is deleted AND saved with today\'s rate', check: oneRowArm, expect: 'pass' },
+
+    // catches: a late clean-up saving the rate of the clearing day (or of a UTC day) as the one the person left on
+    { name: 'a person who left weeks ago keeps the rate of the Manila day of their latest permanent-out status row', check: statusDayArm,
+      expect: 'pass' },
+    { name: 'with no status row the latest closed stint dates the exit; an open stint leaves today', check: historyDayArm,
+      expect: 'pass' },
 
     // catches: clearing two leftover rows in two clicks losing the second post, or saving either twice
     { name: 'two leftover rows cleared in two calls keep both posts, one exit, no duplicates', check: twoCallsArm, expect: 'pass' },

@@ -12,8 +12,8 @@
 -- found exactly once, else refused; a re-run finds the edit and leaves it). The admin-tier arm, the supervisor / SA scope and every
 -- open type are unchanged.
 --
--- REFUSED (22023 hr_only_type_key_locked) when the key of an hr_only type changes, also in the update that closes it: the renewal folder
--- carries the key, and an uploaded, not yet submitted scan has no row to count. An open type can be renamed.
+-- REFUSED (22023 document_type_key_locked) when the key of ANY type changes, open or closed: renewal folders carry the key, and an
+-- uploaded, not yet submitted scan has no row to count, so after a rename (even one made before the close) the read rule would miss it.
 -- REFUSED (22023 hr_only_type_open_scans; DETAIL carries counts only, no ids or paths) when hr_only goes false -> true and any of these
 -- is not zero:
 --   records_outside_folder   records of the type whose scan is not <employee_id>/<type id>/<file>
@@ -25,7 +25,7 @@
 --   other_history_in_folder  old scans of another type in this type's folder, not yet purged: getScanHistoryUrl
 --                            (lib/doc201/copy-actions.ts) checks only the history row's own type, so a supervisor would still be
 --                            served the file
--- Opening a type and every other update are not checked.
+-- Opening a type, and any update that neither closes it nor changes its key, is not checked.
 --
 -- ISOLATION. A close is refused (22023 hr_only_close_needs_read_committed) unless the transaction is READ COMMITTED: an older snapshot
 -- would miss a move that committed after it. Both folder triggers, on records (with a scan) and on renewal submissions, refuse likewise
@@ -79,9 +79,9 @@ BEGIN
     v_renewals      bigint;
     v_other_history bigint;
   BEGIN
-    -- the renewal folder carries the key, and an uploaded, not yet submitted scan has no row to count
+    -- any type: its renewal folder carries the key, and an uploaded, not yet submitted scan has no row to count
     IF NEW.key IS DISTINCT FROM OLD.key THEN
-      RAISE EXCEPTION 'hr_only_type_key_locked' USING ERRCODE = '22023';
+      RAISE EXCEPTION 'document_type_key_locked' USING ERRCODE = '22023';
     END IF;
     -- an older snapshot would miss a move that committed after it
     IF current_setting('transaction_isolation') <> 'read committed' THEN
@@ -122,11 +122,11 @@ BEGIN
   $fn$;
   REVOKE ALL ON FUNCTION public.document_types_close_scan_check() FROM PUBLIC, anon, authenticated, service_role;
   COMMENT ON FUNCTION public.document_types_close_scan_check() IS
-    'BEFORE UPDATE on document_types, hr_only false -> true or a key change of an hr_only type (20270311110000): refuses the key change (22023 hr_only_type_key_locked); refuses a close under any isolation level but read committed (22023 hr_only_close_needs_read_committed), and (22023 hr_only_type_open_scans) while a scan of the type, or one in its folder, would stay readable outside HR (renewals/<employee_id>/<doc key>/ is hidden by the read policy itself, so only a renewal scan elsewhere counts). SECURITY DEFINER: the counts ignore the caller''s RLS.';
+    'BEFORE UPDATE on document_types, a key change of any type or hr_only false -> true (20270311110000): refuses the key change (22023 document_type_key_locked); refuses a close under any isolation level but read committed (22023 hr_only_close_needs_read_committed), and (22023 hr_only_type_open_scans) while a scan of the type, or one in its folder, would stay readable outside HR (renewals/<employee_id>/<doc key>/ is hidden by the read policy itself, so only a renewal scan elsewhere counts). SECURITY DEFINER: the counts ignore the caller''s RLS.';
   -- no column list: a BEFORE trigger that sets hr_only would slip past one
   CREATE OR REPLACE TRIGGER zz_dt_close_scan_check
     BEFORE UPDATE ON public.document_types
-    FOR EACH ROW WHEN (NEW.hr_only AND (NOT OLD.hr_only OR NEW.key IS DISTINCT FROM OLD.key))
+    FOR EACH ROW WHEN (NEW.key IS DISTINCT FROM OLD.key OR (NEW.hr_only AND NOT OLD.hr_only))
     EXECUTE FUNCTION public.document_types_close_scan_check();
 
   -- the write side of renewals_outside_folder: a submission written or repointed after the close. DEFINER: the type lookup ignores the

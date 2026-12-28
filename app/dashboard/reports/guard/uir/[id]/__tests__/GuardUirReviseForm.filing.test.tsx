@@ -254,16 +254,17 @@ describe('GuardUirReviseForm — filing step', () => {
 
 describe('GuardUirReviseForm — the wrong-day question compares with the first filing, not now (#395)', () => {
   // The report's incident is 2026-10-01 10:00 Manila. The revision happens days later.
-  const view = (filedAt: string) => render(<GuardUirReviseForm uir={{ ...(UIR as object), filed_at: filedAt, created_at: filedAt } as never} userId="u1" />)
+  const view = (filedAt: string | null, createdAt = filedAt) => render(<GuardUirReviseForm uir={{ ...(UIR as object), filed_at: filedAt, created_at: createdAt } as never} userId="u1" />)
   const sent = () => (resubmitGuardUIR.mock.calls[0][2] as FormData).get('incident_date')
   const question = () => screen.queryByRole('group', { name: 'Is the date right?' })
   let now: ReturnType<typeof vi.spyOn> | undefined
   afterEach(() => { now?.mockRestore(); now = undefined })
 
   it('a report first filed 24 h after its typed time is questioned, and the change is what gets saved', async () => {
-    // failure caught: a wrong day surviving the revision because nothing (or only "now") was compared
+    // failure caught: a wrong day surviving the revision because nothing (or only "now") was compared, or because
+    // the upload time was compared: this report was filed offline and reached the database days later
     now = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 9, 5, 2))
-    view('2026-10-02T02:05:00Z')
+    view('2026-10-02T02:05:00Z', '2026-10-05T01:00:00Z')
     submit(); await flush()
     expect(question()).not.toBeNull()
     expect(screen.getByText(/about 24 hours before you filed this report/)).toBeInTheDocument()
@@ -273,6 +274,16 @@ describe('GuardUirReviseForm — the wrong-day question compares with the first 
     await waitFor(() => expect(resubmitGuardUIR).toHaveBeenCalledTimes(1))
     expect(sent()).toBe('2026-10-02T10:00')
     expect((document.querySelector('#incident_date_day') as HTMLInputElement).value).toBe('2026-10-02')
+  })
+
+  it('a report with no filing time is compared with when its row was created', async () => {
+    // failure caught: an older report (filed_at null) never being asked about its wrong day
+    now = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 9, 5, 2))
+    view(null, '2026-10-02T02:05:00Z')
+    submit(); await flush()
+    expect(question()).not.toBeNull()
+    expect(screen.getByText(/about 24 hours before you filed this report/)).toBeInTheDocument()
+    expect(resubmitGuardUIR).not.toHaveBeenCalled()
   })
 
   it('a report filed on time is not questioned when it is revised a day later', async () => {

@@ -74,43 +74,57 @@ describe('loadSevenDayApprovals', () => {
     expect(await loadSevenDayApprovals()).toEqual({ error: expect.any(String) })
   })
 
-  // Reading only the first page would silently hide every case past the 100th.
-  it('reads every page of a client', async () => {
-    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string; p_offset: number }) => (args.p_client_kind === 'mcdonalds'
-      ? page([group(`g-${args.p_offset}`, 'mcdonalds', [{ date: '2026-10-07' }])], 150)
-      : page([], 0)))
-    const r = await loadSevenDayApprovals()
-    expect('ok' in r && r.data.rows.map((x) => x.group.guard_id)).toEqual(['g-0', 'g-100'])
-    expect('ok' in r && r.data.truncated).toBe(false)
-  })
-
-  // Another approver decides a case between two page reads: every later case moves up one place, and the one that crossed the page edge is in neither page.
-  it('reads a client again when its total changed between pages, so no waiting case is skipped', async () => {
-    const waiting = Array.from({ length: 101 }, (_, i) => group(`g-${i}`, 'mcdonalds', [{ date: '2026-10-07' }]))
-    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string; p_offset: number }) => {
+  /** The database side of one client: `waiting` in its order, and what happens to it right after the first page was read. */
+  const serve = (waiting: SevenDayGroup[], afterFirstRead: () => void = () => {}) => {
+    let changed = false
+    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string; p_offset: number; p_limit: number }) => {
       if (args.p_client_kind !== 'mcdonalds') return page([], 0)
-      const answer = page(waiting.slice(args.p_offset, args.p_offset + 100), waiting.length)
-      if (waiting.length === 101) waiting.shift()
+      const answer = page(waiting.slice(args.p_offset, args.p_offset + args.p_limit), waiting.length)
+      if (!changed) { changed = true; afterFirstRead() }
       return answer
     })
+  }
+  const groups = (n: number) => Array.from({ length: n }, (_, i) => group(`g-${i}`, 'mcdonalds', [{ date: '2026-10-07' }]))
+  const load = async () => {
     const r = await loadSevenDayApprovals()
-    expect('ok' in r && r.data.rows.map((x) => x.group.guard_id)).toContain('g-100')
-    expect('ok' in r && r.data).toMatchObject({ truncated: false, totalGroups: 100 })
+    if ('error' in r) throw new Error('unexpected load error')
+    return { ...r.data, guards: r.data.rows.map((x) => x.group.guard_id) }
+  }
+
+  // Reading only the first page would silently hide every case past the 100th.
+  it('reads every page of a client', async () => {
+    serve(groups(250))
+    const list = await load()
+    expect(new Set(list.guards).size).toBe(250)
+    expect(list.truncated).toBe(false)
+  })
+
+  // Another approver decides between two page reads: later cases move up, and the one that crosses the page edge is in neither page.
+  it.each<[string, (w: SevenDayGroup[]) => void]>([
+    ['a case left the list', (w) => { w.shift() }],
+    ['only the latest day of a case was decided, so it moved to the end (same total)', (w) => { w.push(w.shift()!) }],
+    ['one case left while another arrived (same total)', (w) => { w.shift(); w.push(group('g-new', 'mcdonalds', [{ date: '2026-10-07' }])) }],
+    ['a case left while one from a later page moved up (same page edge)', (w) => { w.shift(); w.unshift(w.pop()!) }],
+    ['two cases swapped pages (same total, same page edge)', (w) => { const last = w.pop()!; w.push(w.shift()!); w.unshift(last) }],
+  ])('reads the client again when %s', async (_name, change) => {
+    const waiting = groups(130)
+    serve(waiting, () => change(waiting))
+    const list = await load()
+    expect([...list.guards].sort()).toEqual(waiting.map((g) => g.guard_id).sort())
+    expect(list.truncated).toBe(false)
   })
 
   // A list that keeps changing must end as "may be cut", not loop or pass for complete.
-  it('says the list may be cut when the total changes on every try', async () => {
+  it('says the list may be cut when it changes on every try', async () => {
     let total = 500
     m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string }) => (args.p_client_kind === 'mcdonalds' ? page([], --total) : page([], 0)))
-    const r = await loadSevenDayApprovals()
-    expect('ok' in r && r.data.truncated).toBe(true)
+    expect((await load()).truncated).toBe(true)
   })
 
   // An unbounded loop would time the page out; a silent stop would show a cut list as the whole one.
   it('stops at the page cap and says the list is cut', async () => {
-    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string }) => (args.p_client_kind === 'mcdonalds' ? page([], 100_000) : page([], 0)))
-    const r = await loadSevenDayApprovals()
+    serve(groups(1_200))
+    expect(await load()).toMatchObject({ truncated: true, totalGroups: 1_200 })
     expect(m.rpc).toHaveBeenCalledTimes(APPROVALS_MAX_PAGES + 1)
-    expect('ok' in r && r.data).toMatchObject({ truncated: true, totalGroups: 100_000 })
   })
 })

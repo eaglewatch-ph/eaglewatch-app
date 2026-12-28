@@ -35,6 +35,9 @@ function earliest(values: string[]): string | null {
   return values.reduce<string | null>((best, v) => (best === null || Date.parse(v) < Date.parse(best) ? v : best), null)
 }
 
+/** One client's row of one streak. */
+export const approvalKey = (g: SevenDayGroup) => `${g.client_kind}:${g.guard_id}:${g.streak_start}`
+
 export function mergeApprovals(reads: readonly ApprovalClientRead[]): SevenDayApprovalList {
   // Keyed: a decision made while the pages were being read can shift a group onto two of them.
   const rows = new Map<string, ApprovalRow & { sortAt: number }>()
@@ -42,7 +45,7 @@ export function mergeApprovals(reads: readonly ApprovalClientRead[]): SevenDayAp
     const waiting = group.days.filter((d) => d.status === 'for_approval')
     const waitingSince = earliest(waiting.flatMap((d) => (d.current_submission ? [d.current_submission.created_at] : [])))
     const sortAt = Date.parse(waitingSince ?? earliest(waiting.map((d) => d.work_date)) ?? group.first_work_date)
-    const key = `${group.client_kind}:${group.guard_id}:${group.streak_start}`
+    const key = approvalKey(group)
     rows.set(key, { key, group, waitingSince, sortAt })
   }
   const advance = reads.flatMap((r) => r.advance).filter((a) => a.status === 'for_approval')

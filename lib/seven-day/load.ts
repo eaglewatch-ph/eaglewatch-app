@@ -11,7 +11,7 @@ import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { isNextControlFlowError } from '@/lib/pdf/error-response'
 import { isUuid } from '@/lib/uuid'
 import { loadFailedText } from '@/lib/ui/failure-text'
-import { APPROVAL_CLIENTS, mergeApprovals, type ApprovalClientRead, type SevenDayApprovalList } from './approvals'
+import { APPROVAL_CLIENTS, approvalKey, mergeApprovals, type ApprovalClientRead, type SevenDayApprovalList } from './approvals'
 import type {
   SevenDayAdvance,
   SevenDayClientKind,
@@ -30,7 +30,7 @@ export const SEVEN_DAY_LOOKUP_CHUNK = 500
 const DEFAULT_LIMIT = 25
 const SEARCH_MAX = 200
 export const APPROVALS_PAGE_SIZE = 100
-/** Per client: 1,000 streaks waiting at once is far past anything real, so the loop stops there and says the list is cut. */
+/** Per client: about 1,000 streaks waiting at once is far past anything real, so the loop stops there and says the list is cut. */
 export const APPROVALS_MAX_PAGES = 10
 
 const loadError = (what: string) => ({ error: loadFailedText(what) })
@@ -125,25 +125,33 @@ export async function loadSevenDayPage(input: SevenDayPageInput): Promise<SevenD
   }
 }
 
-/** Each page is its own database read, so a decision made in between shifts the later groups up a place and one is in neither page.
- *  A changed total gives that away: read the client again, and after the last try say the list may be cut. */
+/** Each page is its own database read, so a decision made in between can move a case across the page edge and into neither page. Pages overlap by
+ *  one row; a different row there, a changed total or a case count short of the total means the list moved: read the client again, and after the
+ *  last try say the list may be cut. */
 async function readClientApprovals(clientKind: SevenDayClientKind, triesLeft = 2): Promise<SevenDayLoadResult<ApprovalClientRead>> {
   const read: ApprovalClientRead = { groups: [], totalGroups: 0, truncated: false, advance: [], advanceForApproval: 0 }
+  let moved = false
   for (let n = 0; n < APPROVALS_MAX_PAGES; n++) {
-    const page = await loadSevenDayPage({ clientKind, statuses: ['for_approval'], offset: n * APPROVALS_PAGE_SIZE, limit: APPROVALS_PAGE_SIZE })
+    const offset = n * (APPROVALS_PAGE_SIZE - 1)
+    const page = await loadSevenDayPage({ clientKind, statuses: ['for_approval'], offset, limit: APPROVALS_PAGE_SIZE })
     if ('error' in page) return page
+    const { groups, total_groups: total } = page.data
     // The advance list and its count are the same on every page of one client.
     if (n === 0) {
       read.advance = page.data.advance.filter((a) => a.status === 'for_approval')
       read.advanceForApproval = page.data.counts.advance_for_approval
-    } else if (page.data.total_groups !== read.totalGroups) {
-      if (triesLeft > 0) return readClientApprovals(clientKind, triesLeft - 1)
-      read.truncated = true
+    } else {
+      const edge = read.groups.at(-1)
+      moved ||= total !== read.totalGroups || !edge || !groups[0] || approvalKey(groups[0]) !== approvalKey(edge)
     }
-    read.groups.push(...page.data.groups)
-    read.totalGroups = page.data.total_groups
-    if ((n + 1) * APPROVALS_PAGE_SIZE >= read.totalGroups) return { ok: true, data: read }
+    read.groups.push(...groups)
+    read.totalGroups = total
+    const complete = offset + APPROVALS_PAGE_SIZE >= total
+    if (complete) moved ||= new Set(read.groups.map(approvalKey)).size !== total
+    if (moved) break
+    if (complete) return { ok: true, data: read }
   }
+  if (moved && triesLeft > 0) return readClientApprovals(clientKind, triesLeft - 1)
   return { ok: true, data: { ...read, truncated: true } }
 }
 

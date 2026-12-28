@@ -42,6 +42,21 @@ describe('loadScanUploads', () => {
     })
     expect((await loadScanUploads(db, names, 'e1')).get('e1/t1/a.pdf')).toEqual({ byName: 'Sam Sender', at: '2026-11-01T02:00:00.000001+00:00' })
   })
+
+  // Failure caught: the two reads run in parallel again, so a renewal approved between them is credited to the approver.
+  it('does not start the events read until the audit read has resolved', async () => {
+    let release!: (v: unknown) => void
+    const held = new Promise((resolve) => { release = resolve })
+    const audit: any = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? held.then.bind(held) : () => audit) })
+    const asked: string[] = []
+    const db = { from: (table: string) => { asked.push(table); return table === 'employee_document_records_audit' ? audit : client({}).from(table) } }
+    const loading = loadScanUploads(db, names, 'e1')
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(asked).not.toContain('employee_document_events')
+    release({ data: [], error: null, status: 200 })
+    await loading
+    expect(asked).toContain('employee_document_events')
+  })
 })
 
 describe('loadScanHistory uploader', () => {

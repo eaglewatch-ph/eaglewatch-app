@@ -1,6 +1,5 @@
 'use client'
 
-import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import { useState } from 'react'
 import { Search } from 'lucide-react'
 import {
@@ -12,6 +11,7 @@ import {
 } from '@/components/ui/select'
 import { Input } from '@/components/ui/input'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 
 // Token-driven shadcn controls so the filter bar is readable in BOTH light and
@@ -54,18 +54,15 @@ export default function InboxFilters({
   q?: string
   topicOptions: string[]
 }) {
-  const router = useRouter()
-  const pathname = usePathname()
-  const sp = useSearchParams()
+  const { writeParams } = useUrlParams()
   const [search, setSearch] = useState(q ?? '')
 
   function pushWith(key: string, value: string | null) {
-    const params = new URLSearchParams(sp?.toString() ?? '')
-    if (value && value !== 'all') params.set(key, value)
-    else params.delete(key)
-    params.delete('page') // any filter change returns to page 1
-    const qs = params.toString()
-    router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
+    writeParams((params) => {
+      if (value && value !== 'all') params.set(key, value)
+      else params.delete(key)
+      params.delete('page') // any filter change returns to page 1
+    }, { push: true })
   }
 
   function submitSearch(e: React.FormEvent) {
@@ -74,11 +71,11 @@ export default function InboxFilters({
   }
 
   function clearAll() {
-    const params = new URLSearchParams()
-    if (tab !== 'all') params.set('tab', tab)
     setSearch('')
-    const qs = params.toString()
-    router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
+    writeParams((params) => {
+      for (const key of [...params.keys()]) params.delete(key)
+      if (tab !== 'all') params.set('tab', tab)
+    }, { push: true })
   }
 
   const hasFilters = Boolean(severity || read || topic || source || q)

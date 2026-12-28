@@ -43,7 +43,7 @@ const submit = () => fireEvent.submit(document.querySelector('form')!)
 const field = (name: string) => document.querySelector(`[name="${name}"]`) as HTMLInputElement | HTMLTextAreaElement
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } })
 const TODAY = '2026-11-04'
-const renderForm = () => render(<SAInspectionSPForm detachments={[]} guards={[]} minsSinceLast={null} todayPht={TODAY} userId="u1" />)
+const renderForm = () => render(<SAInspectionSPForm detachments={[]} minsSinceLast={null} todayPht={TODAY} userId="u1" />)
 // validateStep(3) runs before the lock: the five required audit fields must be filled for the submit to proceed
 const fillAudit = () => {
   type('cctv_defective_count', '0'); type('dvr_defective_count', '0'); type('parking_slots_count', '4')
@@ -109,7 +109,7 @@ const next = () => fireEvent.click(screen.getByRole('button', { name: /Next/ }))
 const alertText = () => document.querySelector('.bg-red-50')?.textContent ?? ''
 const PHOTO_ERR = 'A photo is required'   // the photo mock never uploads, so reaching this error proves the visit check passed
 
-const renderAdmin = () => render(<SAInspectionSPForm detachments={[]} guards={[]} minsSinceLast={null} todayPht={TODAY} isAdmin userId="u1" />)
+const renderAdmin = () => render(<SAInspectionSPForm detachments={[]} minsSinceLast={null} todayPht={TODAY} isAdmin userId="u1" />)
 
 describe('SAInspectionSPForm — visit dates', () => {
   it('defaults Visit Date to the server-provided today, limited to the last 7 days, and posts the version marker', () => {

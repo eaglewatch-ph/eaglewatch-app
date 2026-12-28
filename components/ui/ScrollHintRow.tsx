@@ -1,8 +1,14 @@
 'use client'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
-export function ScrollHintRow({ children, className = '' }: { children: ReactNode; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null)
+export function ScrollHintRow({ children, className = '', scrollRef }: {
+  children: ReactNode
+  className?: string
+  /** For a caller that moves the scroll position itself. */
+  scrollRef?: RefObject<HTMLDivElement | null>
+}) {
+  const ownRef = useRef<HTMLDivElement>(null)
+  const ref = scrollRef ?? ownRef
   const [atEnd, setAtEnd] = useState(true)
   const [overflowing, setOverflowing] = useState(false)
   useEffect(() => {
@@ -18,7 +24,7 @@ export function ScrollHintRow({ children, className = '' }: { children: ReactNod
     const ro = new ResizeObserver(update)
     ro.observe(el)
     return () => { el.removeEventListener('scroll', update); ro.disconnect() }
-  }, [])
+  }, [ref])
   return (
     <div className="relative">
       <div ref={ref} className={`overflow-x-auto ${className}`}>{children}</div>

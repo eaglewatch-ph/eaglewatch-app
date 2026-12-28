@@ -62,8 +62,8 @@ export function formatAxisTick(v: number, step: number): string {
   return grouped(v, decimalsFor(step))
 }
 
-/** Y-axis width (px) that fits the longest label — 6px/char + 8px, 28…56. */
+/** Y-axis width (px) that fits the longest 12px label — 7px/char + 8px, 28…56. */
 export function axisLabelWidth(labels: string[]): number {
   const longest = labels.reduce((n, l) => Math.max(n, l.length), 0)
-  return Math.min(56, Math.max(28, longest * 6 + 8))
+  return Math.min(56, Math.max(28, longest * 7 + 8))
 }

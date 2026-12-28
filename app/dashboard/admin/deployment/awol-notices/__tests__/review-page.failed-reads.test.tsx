@@ -52,6 +52,13 @@ vi.mock('@/lib/awol/settings', () => ({
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-09' }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canEditSection: () => true }))
 vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => async () => {}, noteServerReached: () => false }))
+// The CSV button reads the router hooks, which need an app router that a static render does not have.
+vi.mock('next/navigation', async (orig) => ({
+  ...(await orig<typeof import('next/navigation')>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => '/',
+  useSearchParams: () => new URLSearchParams(),
+}))
 vi.mock('../AwolNewItemsBanner', () => ({ AwolNewItemsBanner: () => null }))
 vi.mock('../actions', () => ({
   confirmAwolCase: vi.fn(), dismissAwolCandidate: vi.fn(), bulkConfirmAwolCases: vi.fn(), bulkDismissAwolCandidates: vi.fn(),

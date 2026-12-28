@@ -201,7 +201,7 @@ export function RetentionWorklistClient({ sites, rows, initialScope, trailing12F
         )
         : (
           <div className="space-y-3">
-            <ResponsiveTable columns={flatColumns} rows={slice} rowKey={r => r.id} cardVariant="list"
+            <ResponsiveTable columns={flatColumns} rows={slice} page={page} rowKey={r => r.id} cardVariant="list"
               emptyState={<EmptyState kind="nothing-yet" message={`No guards are currently inside their first ${EARLY_EXIT_DAYS} days.`} />} />
             <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm text-muted-foreground">
               <span>{rows.length} total</span>

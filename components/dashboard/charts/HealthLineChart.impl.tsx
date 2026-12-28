@@ -41,6 +41,10 @@ type Props = {
   minTickGap?: number
 }
 
+/** Axis text size: the design system's 12 px floor. recharts measures and wraps a label by its `style`, which needs the unit. */
+const TICK_PX = 12
+const TICK = { style: { fontSize: `${TICK_PX}px` } }
+
 function dataMax(rows: HealthLineChartRow[], series: LineSeries[]): number {
   let m = 0
   for (const r of rows) for (const s of series) {
@@ -72,11 +76,12 @@ export function HealthLineChart({ rows, xKey, series, height = 150, connectNulls
     <ChartContainer config={config} style={{ height }} className="w-full">
       <LineChart data={rows} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
         <CartesianGrid vertical={false} strokeDasharray="3 3" />
-        <XAxis dataKey={xKey} tickLine={false} axisLine={false} fontSize={10} interval="preserveStartEnd" minTickGap={minTickGap} />
+        <XAxis dataKey={xKey} tickLine={false} axisLine={false} fontSize={TICK_PX} tick={TICK} interval="preserveStartEnd" minTickGap={minTickGap} />
         <YAxis
           tickLine={false}
           axisLine={false}
-          fontSize={10}
+          fontSize={TICK_PX}
+          tick={TICK}
           width={yWidth}
           ticks={nice.ticks}
           domain={nice.domain}

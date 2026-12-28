@@ -1,7 +1,8 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
+import { useUrlParams } from '@/lib/use-url-params'
 import { TAP_ICON_MD, TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { actorRoleLabel } from './ActorPill'
@@ -18,8 +19,7 @@ function windowLabel(hours: number): string {
 }
 
 export default function AuditLogFilters({ actors }: { actors: Actor[] }) {
-  const router = useRouter()
-  const pathname = usePathname()
+  const { writeParams } = useUrlParams()
   const sp = useSearchParams()
   const [pending, startTransition] = useTransition()
 
@@ -33,27 +33,29 @@ export default function AuditLogFilters({ actors }: { actors: Actor[] }) {
   const hours = parseAuditLogHours(sp.get('hours'))
 
   function apply() {
-    const next = new URLSearchParams()
-    if (q.trim())        next.set('q', q.trim())
-    if (resource.trim()) next.set('resource', resource.trim())
-    if (actor)           next.set('actor', actor)
-    if (from)            next.set('from', from)
-    if (to)              next.set('to', to)
-    if (hours)           next.set('hours', String(hours))
-    startTransition(() => router.push(`${pathname}?${next.toString()}`))
+    startTransition(() => writeParams((next) => {
+      for (const key of [...next.keys()]) next.delete(key)
+      if (q.trim())        next.set('q', q.trim())
+      if (resource.trim()) next.set('resource', resource.trim())
+      if (actor)           next.set('actor', actor)
+      if (from)            next.set('from', from)
+      if (to)              next.set('to', to)
+      if (hours)           next.set('hours', String(hours))
+    }, { push: true }))
   }
 
   function removeWindow() {
-    const next = new URLSearchParams(sp.toString())
-    next.delete('hours')
-    next.delete('page')
-    const qs = next.toString()
-    startTransition(() => router.push(qs ? `${pathname}?${qs}` : pathname))
+    startTransition(() => writeParams((next) => {
+      next.delete('hours')
+      next.delete('page')
+    }, { push: true }))
   }
 
   function clearAll() {
     setQ(''); setResource(''); setActor(''); setFrom(''); setTo('')
-    startTransition(() => router.push(pathname))
+    startTransition(() => writeParams((next) => {
+      for (const key of [...next.keys()]) next.delete(key)
+    }, { push: true }))
   }
 
   return (

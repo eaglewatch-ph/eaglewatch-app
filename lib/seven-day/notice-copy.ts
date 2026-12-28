@@ -1,11 +1,11 @@
-// The words and the deep link of a 7th-day duty notice (`notifications.kind` = `seven_day.<event>`, written by seven_day_deliver). Pure: shared by the bell
+// The words and the deep link of a 7th-day duty notice (`notifications.kind` = `seven_day.<event>`, written by seven_day_deliver and, for `upcoming`, seven_day_notify_upcoming). Pure: shared by the bell
 // (render-personal), the email sweep and the tests. The payload holds ids, dates and names only, never a reason or a note, so nothing here can leak free text.
 import { formatShortDatePHT } from '@/lib/datetime/pht'
 import { UUID_RE } from '@/lib/uuid'
 
 export const SEVEN_DAY_NOTICE_EVENTS = [
   'created', 'restored', 'site_changed', 'overdue', 'voided', 'submitted', 'resubmitted', 'advance_submitted', 'advance_resubmitted', 'advance_applied',
-  'approved', 'returned', 'rejected', 'reopened', 'repeat',
+  'approved', 'returned', 'rejected', 'reopened', 'repeat', 'upcoming',
 ] as const
 export type SevenDayNoticeEvent = (typeof SEVEN_DAY_NOTICE_EVENTS)[number]
 
@@ -102,6 +102,10 @@ export function sevenDayNoticeCopy(kind: string, payload: Payload | null): { tit
       const month = monthText(p.event_month)
       return { title: `Third 7th-day duty streak in ${month ?? 'one month'}`, body: `${guard} reached a third separate 7th-day duty streak in ${month ?? 'one month'}. Flagged for discipline review.` }
     }
+    case 'upcoming': {
+      const next = day(p.first_work_date)
+      return { title: `Day 6 of straight duty: ${guard}`, body: `${str(p.guard_name) ?? 'A guard'}${at} is on a 6th straight duty day. Working the next day${next ? ` (${next})` : ''} makes it a 7th-day duty: arrange a reliever, or send an advance request.` }
+    }
     default:
       return { title: '7th-day duty update', body: 'There is an update on a 7th-day duty case.' }
   }
@@ -109,7 +113,7 @@ export function sevenDayNoticeCopy(kind: string, payload: Payload | null): { tit
 
 const CLIENT_SEGMENT: Record<string, string> = { mcdonalds: 'mcdonalds', 'planet-sports': 'planet-sports' }
 
-/** Where the notice opens: the repeat flag → the guard's history; the batch notice → the tab filtered to that site; everything else → the tab with the case open. */
+/** Where the notice opens: the repeat flag → the guard's history; the batch notice → the tab filtered to that site; the day-6 notice → that tab at its "Coming up" list; everything else → the tab with the case open. */
 export function sevenDayNoticeHref(kind: string, payload: Payload | null): string | null {
   const p = payload ?? {}
   const event = kind.startsWith(KIND_PREFIX) ? kind.slice(KIND_PREFIX.length) : kind
@@ -123,6 +127,10 @@ export function sevenDayNoticeHref(kind: string, payload: Payload | null): strin
   if (event === 'created') {
     const d = uuid(p.detachment_id)
     return d ? `${base}?detachment=${d}` : base
+  }
+  if (event === 'upcoming') {
+    const d = uuid(p.detachment_id)
+    return `${d ? `${base}?detachment=${d}` : base}#coming-up`
   }
   if (event.startsWith('advance_')) return base
   const duty = uuid(p.duty_id)

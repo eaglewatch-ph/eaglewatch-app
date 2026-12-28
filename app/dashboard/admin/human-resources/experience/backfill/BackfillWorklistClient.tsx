@@ -411,6 +411,7 @@ export function BackfillWorklistClient({
       <ResponsiveTable
         columns={columns}
         rows={pageRows}
+        page={safePage}
         rowKey={r => r.episodeId}
         cardVariant="list"
         rowPadClass="py-3"

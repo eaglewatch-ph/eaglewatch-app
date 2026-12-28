@@ -1,5 +1,5 @@
 // The body of the seven-day-deliver cron: (1) run the database delivery (seven_day_deliver) until it has nothing left, is busy, errors, or has run 5 times;
-// (2) the email sweep for the notices an admin turned email on for. Per-email failures are counted, never thrown (the run succeeded; the unsent rows retry next run).
+// then write the day-6 notices (seven_day_notify_upcoming); (2) the email sweep for the notices an admin turned email on for. Per-email failures are counted, never thrown (the run succeeded; the unsent rows retry next run).
 // A row is CLAIMED (claim-email-send.ts: a conditional lease on email_retry_at) before its access check and send, so two overlapping sweeps that read the same row send it once: the sweep that loses
 // the claim sends nothing and counts the row as skipped (the total still adds up; nothing is stamped or charged). A claim that errors sends nothing and counts as failed (read again next run).
 import { sendEmail } from '@/lib/notifications/email'
@@ -45,6 +45,15 @@ export async function deliverSevenDayNotices(sb: any): Promise<{ events: number;
   return total
 }
 
+/** The notice to a site's SA that a guard is on day 6 of straight duty. The database picks the guards and writes each notice once. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function notifyUpcoming(sb: any): Promise<{ notices: number; guards: number; no_sa: number; disabled?: boolean }> {
+  const { data, error } = await sb.rpc('seven_day_notify_upcoming')
+  if (error) throw new Error('seven_day_notify_upcoming failed')
+  const r = (data ?? {}) as { notices?: number; guards?: number; no_sa?: number; disabled?: boolean }
+  return { notices: r.notices ?? 0, guards: r.guards ?? 0, no_sa: r.no_sa ?? 0, ...(r.disabled ? { disabled: true } : {}) }
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function stamp(sb: any, ids: string[]): Promise<void> {
   if (ids.length === 0) return
@@ -63,9 +72,9 @@ async function stampUnsentExcept(sb: any, keep: string[]): Promise<number> {
   return (data ?? []).length
 }
 
-// Which database access rule built a notice's audience (seven_day_deliver_group): the same rule is asked again before every send, first try or retry, because a notice queued while
+// Which database access rule built a notice's audience (seven_day_deliver_group, seven_day_notify_upcoming): the same rule is asked again before every send, first try or retry, because a notice queued while
 // an email send kept erroring must not reach a login whose access was revoked meanwhile. `repeat` has no per-site rule: its audience is the discipline classification, read fresh from the recipient's profile row right before the send (the batch read is older than every send before it).
-const SITE_SA_KINDS = new Set(['seven_day.created', 'seven_day.restored', 'seven_day.site_changed', 'seven_day.overdue'])
+const SITE_SA_KINDS = new Set(['seven_day.created', 'seven_day.restored', 'seven_day.site_changed', 'seven_day.overdue', 'seven_day.upcoming'])
 const APPROVER_KINDS = new Set(['seven_day.submitted', 'seven_day.resubmitted', 'seven_day.advance_submitted', 'seven_day.advance_resubmitted', 'seven_day.advance_applied'])
 const READER_KINDS = new Set(['seven_day.approved', 'seven_day.returned', 'seven_day.rejected', 'seven_day.reopened', 'seven_day.voided'])
 

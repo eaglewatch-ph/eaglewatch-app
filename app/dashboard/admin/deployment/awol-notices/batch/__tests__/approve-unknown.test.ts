@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // small IN-MEMORY database that really applies the filters it is given (eq / is / in / not / gte / order / limit) to the notice and case rows,
 // and answers `rpc('awol_apply_notice')` with the SAME contract as the SQL function (supabase/migrations/20270313100000_awol_apply_notice.sql, proved
 // by supabase/tests/awol_apply_notice.test.sql): stamped -> already_applied / stale, batch mismatch -> stale, closed case -> off_ramped, sequence
-// mismatch -> stale, a 4th notice whose filing does not stand -> stale, else stamp + bump / close. Most assertions read the FINAL fake-DB state, so they do not depend on how the writes are made;
+// mismatch -> stale, a 1st or 4th notice whose filing does not stand -> stale, else stamp + bump / close. Most assertions read the FINAL fake-DB state, so they do not depend on how the writes are made;
 // each control keeps the fake honest.
 //
 // Not covered here on purpose: the SQL side (pgTAP) and the status-conflict basics (approve-conflict.test.ts).
@@ -65,6 +65,7 @@ vi.mock('@/lib/supabase/admin', () => {
     if (n.awol_batch_id !== args.p_batch_id) return 'stale'
     if (c.closed_at != null) return 'off_ramped'
     if (c.current_notice_sequence !== n.sequence - 1) return 'stale'
+    if (n.sequence === 1 && m.employees.get(n.employee_id)?.status !== 'awol_notice_sent') return 'stale'
     if (n.sequence === 4 && (m.employees.get(n.employee_id)?.status !== 'awol_permanent' || !m.movements.some((r) =>
       r.id === args.p_closing_movement_id && r.guard_id === n.employee_id && r.movement_type === 'awol_permanent'
       && r.applied_to_status === true && ['acknowledged', 'flagged'].includes(r.review_status)))) return 'stale'
@@ -557,7 +558,7 @@ describe.each([1, 2, 3, 4] as const)('(v) load -> the off-ramp closes the case -
 
   it('CONTROL: the fake database follows the function\'s contract: the same call on a case that is still open records it (so the "not recorded" assertions can fail)', async () => {
     addNotice('n1', seq)
-    if (seq === 4) seedMovement('n1', 4, { id: 'mov-x' })
+    if (seq === 1 || seq === 4) seedMovement('n1', seq, { id: 'mov-x' })
     const sb = createAdminClient() as any
     expect((await sb.rpc('awol_apply_notice', { p_notice_id: 'n1', p_batch_id: 'batch-1', p_approved_by: null, p_approved_at: 'now', p_closing_movement_id: 'mov-x' })).data).toBe('applied')
     expect(m.cases.get('case-n1')).toMatchObject({ current_notice_sequence: seq })
@@ -596,6 +597,8 @@ describe('(xiii) a notice is recorded by ONE idempotent call that is retried whe
   const forNotice = (id: string): Failure['when'] => ({ args }) => args?.p_notice_id === id
   const rpcFailOn = (noticeId: string, left: number, extra?: Pick<Failure, 'commits' | 'after'>) => failOn('awol_apply_notice', 'rpc', left, forNotice(noticeId), extra)
   const notifiedTypes = () => m.notifyAdmins.mock.calls.map(([a]) => (a as { type: string }).type)
+  const batchApprovedAlert = () =>
+    m.notifyAdmins.mock.calls.map(([a]) => a as { type: string; title: string; body: string }).find((a) => a.type === 'awol.batch_approved')
   // h14: constant messages plus allowlisted ids and a constant code, never the error's text.
   const expectNoRawErrorText = () => expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain('injected failure')
 
@@ -629,6 +632,32 @@ describe('(xiii) a notice is recorded by ONE idempotent call that is retried whe
     expect(stamped().sort()).toEqual(['n1', 'nx'])
     expect(m.cases.get('case-n1')).toMatchObject({ current_notice_sequence: seq })
     expect(detached()).toEqual([])
+    // Nothing unconfirmed: the admins' alert keeps its wording.
+    expect(batchApprovedAlert()).toMatchObject({
+      title: 'Weekly AWOL batch approved — 2 for mailing',
+      body: 'Print the full pack (or the mailing list only), then enter the registry receipt numbers. Open AWOL Notices → Weekly Batch.',
+    })
+  })
+
+  it('a 1st letter whose first asking fails without a commit, whose movement is then cancelled before the second asking: not stamped, its case not moved, taken out of the batch', async () => {
+    addNotice('n1', 1)
+    addNotice('nx', 1)
+    rpcFailOn('n1', 3)
+    m.submitMovement.mockImplementation(async (fd: FormData) => {
+      if (fd.get('guardId') === 'guard-nx') { // an admin cancels n1's movement while the batch works on the next letter
+        Object.assign(m.movements[0], { review_status: 'cancelled', applied_to_status: false })
+        m.employees.get('guard-n1')!.status = 'awol_confirmed'
+      }
+      return filesAs('ok')(fd)
+    })
+
+    const res = await approveBatch('batch-1')
+    expect(res).toMatchObject({ ok: true, data: { approved: 1, failed: 1, unknownOutcome: 0 } })
+    expect(rpcFor('n1').map((c) => c.result)).toEqual([undefined, undefined, undefined, 'stale'])
+    expect(stamped()).toEqual(['nx'])
+    expect(m.cases.get('case-n1')).toMatchObject({ current_notice_sequence: 0, closed_at: null })
+    expect(detached()).toEqual(['n1'])
+    expect(eventFor('n1')).toEqual([expect.objectContaining({ metadata: { sequence: 1, error: STALE } })])
   })
 
   it('a single 4th notice: it commits, the three replies are lost, the second asking answers -> counted as sent with its follow-ups (else: no permanent audit, discipline filing or notice, and the batch released over a recorded letter)', async () => {
@@ -660,6 +689,11 @@ describe('(xiii) a notice is recorded by ONE idempotent call that is retried whe
     expect(m.updates.filter((u) => u.table === 'awol_batches' && 'postage_count' in u.patch).map((u) => u.patch.postage_count)).toEqual([0])
     const approveEvent = m.logAuditEvent.mock.calls.map(([a]) => a).find((a) => a.action === AUDIT_ACTIONS.awol.notice_approve)
     expect(approveEvent.metadata).toMatchObject({ unknown_outcome: 1 })
+    // The other admins are not told a definite "0 for mailing" while a recorded letter sits in the batch.
+    expect(batchApprovedAlert()).toMatchObject({
+      title: 'Weekly AWOL batch approved — 0 confirmed, 1 unconfirmed',
+      body: '0 letter(s) confirmed for mailing and 1 could not be confirmed. Check which letters are listed in the batch and mail those, then enter the registry receipt numbers. Open AWOL Notices → Weekly Batch.',
+    })
   })
 
   it('an interruption after an unconfirmed record, nothing confirmed sent: NOT released, no sent letter claimed, the audit code still written', async () => {

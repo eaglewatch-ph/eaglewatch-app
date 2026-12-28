@@ -5,7 +5,7 @@
 -- Each assertion names the production failure it catches. Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(40);
+select plan(42);
 
 insert into auth.users (id, email, aud, role) values ('c9c9c9c9-0000-4000-8000-0000000000a1', 'pgtap-awolapply-admin@pgtap.invalid', 'authenticated', 'authenticated');
 update public.profiles set roles = array['admin'], status = 'active' where id = 'c9c9c9c9-0000-4000-8000-0000000000a1';
@@ -70,6 +70,8 @@ select pg_temp.mv(11);
 update public.employees set status = 'awol_permanent' where id in (pg_temp.u('e9e9e9e9', 3), pg_temp.u('e9e9e9e9', 8), pg_temp.u('e9e9e9e9', 9), pg_temp.u('e9e9e9e9', 11));
 select pg_temp.mk(12, 0, 1, null);                -- a detached letter, for the missing-batch arm
 select pg_temp.mk(13, 0, 1);                      -- for the missing-approval-time arm
+select pg_temp.mk(14, 0, 1);                      -- 1st letter whose filing was cancelled: the guard is back at awol_confirmed
+update public.employees set status = 'awol_confirmed' where id = pg_temp.u('e9e9e9e9', 14);
 
 set local role service_role;
 
@@ -80,6 +82,10 @@ select is(pg_temp.st(1), '1|false|-|1|true|2027-03-01|true',
 select is((select approved_by from public.awol_notices where id = pg_temp.u('d9d9d9d9', 1)), 'c9c9c9c9-0000-4000-8000-0000000000a1'::uuid, 'seq 1: approved_by names the approver');
 select is(pg_temp.ap(1), 'already_applied', 'seq 1 replay: a lost-reply retry answers already_applied (not an error, not a second bump)');
 select is(pg_temp.st(1), '1|false|-|1|true|2027-03-01|true', 'seq 1 replay: nothing changed');
+
+-- ===== 1st letter whose filing does not stand ========================================================================================
+select is(pg_temp.ap(14), 'stale', 'seq 1, guard back at awol_confirmed: refused (it would record a letter whose movement was cancelled)');
+select is(pg_temp.st(14), '0|false|-|0|false|-|true', 'seq 1, guard not at awol_notice_sent: no writes');
 
 -- ===== 2nd letter on a case closed meanwhile =========================================================================================
 select is(pg_temp.ap(2), 'off_ramped', 'seq 2 on a closed case: off_ramped (the old unconditional bump recorded it on a closed case)');

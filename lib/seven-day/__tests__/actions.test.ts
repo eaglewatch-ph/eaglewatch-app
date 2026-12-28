@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(),
   revalidatePath: vi.fn(),
   loadById: vi.fn(),
+  roles: vi.fn(),
+  access: vi.fn(),
+  gate: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-rbac/require', () => ({
@@ -13,9 +16,10 @@ vi.mock('@/lib/admin-rbac/require', () => ({
   requireSectionEdit: async () => ({ ok: true, access: {} }),
 }))
 vi.mock('@/lib/auth', () => ({ getAuthUser: async () => ({ id: 'user-1' }) }))
-vi.mock('@/lib/settings/get-display-prefs', () => ({ getCurrentUserRoles: async () => ['admin'] }))
+vi.mock('@/lib/settings/get-display-prefs', () => ({ getCurrentUserRoles: mocks.roles }))
+vi.mock('@/lib/admin-rbac/access', async (orig) => ({ ...(await orig<typeof import('@/lib/admin-rbac/access')>()), getAdminAccess: mocks.access }))
 vi.mock('@/lib/rate-limit/wrap', () => ({
-  gate: async () => ({ allowed: true }),
+  gate: mocks.gate,
   rateLimitError: () => ({ message: 'slow down' }),
 }))
 vi.mock('@/lib/audit-log', async (orig) => ({ ...(await orig<typeof import('@/lib/audit-log')>()), logAuditEvent: mocks.audit }))
@@ -23,7 +27,7 @@ vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }))
 vi.mock('../load', () => ({ loadSevenDayById: mocks.loadById }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: mocks.createClient }))
 
-import { decideAdvance, decideSevenDay, submitSevenDay } from '../actions'
+import { approveSevenDayCases, decideAdvance, decideSevenDay, submitSevenDay } from '../actions'
 
 const DAY = '11111111-1111-4111-8111-111111111111'
 const GUARD = '22222222-2222-4222-8222-222222222222'
@@ -33,12 +37,22 @@ function client(answer: { data?: unknown; error?: { code: string } | null }) {
   mocks.rpc.mockResolvedValue({ data: answer.data ?? null, error: answer.error ?? null })
   return {
     rpc: mocks.rpc,
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { guard_id: GUARD }, error: null }) }) }) }),
+    from: () => ({
+      select: () => ({
+        eq: () => ({ maybeSingle: async () => ({ data: { guard_id: GUARD }, error: null }) }),
+        in: async () => ({ data: [{ guard_id: GUARD }], error: null }),
+      }),
+    }),
   }
 }
 
+const adminAccess = (...restrictions: string[]) => ({ isSuperAdmin: false, isDepartmentManager: false, classifications: ['hr'], restrictions: new Set(restrictions) })
+
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.roles.mockResolvedValue(['admin'])
+  mocks.access.mockResolvedValue(adminAccess())
+  mocks.gate.mockResolvedValue({ allowed: true })
   mocks.createClient.mockImplementation(async () => client({ data: [{ id: DAY, status: 'for_approval', version: 2 }] }))
   mocks.loadById.mockResolvedValue({ ok: true, data: null })
 })
@@ -159,5 +173,95 @@ describe('the day re-read after a write', () => {
     const redirect = Object.assign(new Error('NEXT_REDIRECT'), { digest: 'NEXT_REDIRECT;replace;/login;307;' })
     mocks.loadById.mockRejectedValue(redirect)
     await expect(decideSevenDay([DAY], [2], 'approved', null)).rejects.toBe(redirect)
+  })
+})
+
+describe('bulk approve', () => {
+  const [A, B, C] = ['a', 'b', 'c'].map((x) => `${x.repeat(8)}-1111-4111-8111-111111111111`)
+  const one = (id: string, version = 1) => ({ ids: [id], versions: [version] })
+  const saved = (id: string, version = 2, status = 'approved') => ({ data: [{ id, status, version }], error: null })
+  const LIST = '/dashboard/reports/securityassistant/seven-day-approvals'
+  const listRefreshes = () => mocks.revalidatePath.mock.calls.filter(([p]) => p === LIST).length
+
+  /** Queues one database answer per case, in order. */
+  function answers(...list: unknown[]) {
+    mocks.rpc.mockReset()
+    mocks.createClient.mockImplementation(async () => client({}))
+    for (const a of list) {
+      if (a instanceof Error) mocks.rpc.mockRejectedValueOnce(a)
+      else mocks.rpc.mockResolvedValueOnce(a)
+    }
+  }
+
+  // authorize() lets SAs through, so without the approver gate an SA (or an admin who may only read) reaches the database.
+  it.each([
+    ['an SA', ['sa'], adminAccess()],
+    ['an admin without edit', ['admin'], adminAccess('hr:reports-sa:write')],
+  ])('refuses %s before the input check, the rate limit and the database', async (_n, roles, access) => {
+    mocks.roles.mockResolvedValue(roles)
+    mocks.access.mockResolvedValue(access)
+    await expect(approveSevenDayCases([one(A)])).rejects.toThrow('Forbidden')
+    await expect(approveSevenDayCases([])).rejects.toThrow('Forbidden')
+    expect(mocks.gate).not.toHaveBeenCalled()
+    expect(mocks.createClient).not.toHaveBeenCalled()
+  })
+
+  // The same day in two cases would be approved once and then reported as changed; over the cap the run outlasts the request.
+  it.each([
+    ['no case', []],
+    ['the same day twice', [one(A), one(A)]],
+    ['51 cases', Array.from({ length: 51 }, (_, i) => one(`${String(i).padStart(8, '0')}-1111-4111-8111-111111111111`))],
+  ])('approves nothing for %s', async (_n, cases) => {
+    expect(await approveSevenDayCases(cases)).toEqual({ error: 'Nothing was approved.' })
+    expect(mocks.createClient).not.toHaveBeenCalled()
+  })
+
+  // Reported wrongly, an approver believes a refused case is approved (or repeats one that is).
+  it('reports each case, goes on past a refusal, and refreshes once for all', async () => {
+    answers(saved(A), { data: null, error: { code: 'P0409' } }, saved(C, 4))
+    const r = await approveSevenDayCases([one(A), one(B), one(C, 3)])
+    expect(r).toEqual({ ok: true, data: [
+      { outcome: 'approved', rows: [{ id: A, status: 'approved', version: 2 }] },
+      { outcome: 'refused', error: 'Changed since you ticked it. Check it and tick it again.' },
+      { outcome: 'approved', rows: [{ id: C, status: 'approved', version: 4 }] },
+    ] })
+    expect(mocks.rpc).toHaveBeenNthCalledWith(3, 'seven_day_decide', { p_duty_ids: [C], p_expected_versions: [3], p_outcome: 'approved', p_note: null })
+    expect(mocks.gate).toHaveBeenCalledTimes(1)
+    expect(mocks.audit.mock.calls.map(([e]) => e.resourceId)).toEqual([A, C])
+    expect(listRefreshes()).toBe(1)
+    expect(mocks.revalidatePath).toHaveBeenCalledWith(`/dashboard/employees/${GUARD}/deviations`)
+  })
+
+  it('stops at a 42501, which would refuse every other case too', async () => {
+    answers({ data: null, error: { code: '42501' } })
+    expect(await approveSevenDayCases([one(A), one(B)])).toEqual({ ok: true, data: [
+      { outcome: 'refused', error: "You can't do this for this case." },
+      { outcome: 'not_tried' },
+    ] })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  // Any of these may have been saved: called approved it can be a case nobody approved, called not approved the approver repeats it.
+  it.each([
+    ['a lost answer', { data: null, error: { code: '' } }],
+    ['a throw', new Error('boom')],
+    ['an empty answer', { data: null, error: null }],
+    ['no row', { data: [], error: null }],
+    ['another day', saved(B)],
+    ['another version', saved(A, 3)],
+    ['another status', saved(A, 2, 'for_approval')],
+  ])('says unknown for %s and tries no further case', async (_n, answer) => {
+    answers(answer, saved(B))
+    expect(await approveSevenDayCases([one(A), one(B)])).toEqual({ ok: true, data: [{ outcome: 'unknown' }, { outcome: 'not_tried' }] })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+    expect(mocks.audit).not.toHaveBeenCalled()
+    expect(listRefreshes()).toBe(1)
+  })
+
+  // A redirect turned into "unknown" would leave a signed-out approver on a page that can never save.
+  it('passes a redirect through', async () => {
+    const redirect = Object.assign(new Error('NEXT_REDIRECT'), { digest: 'NEXT_REDIRECT;replace;/login;307;' })
+    answers(redirect)
+    await expect(approveSevenDayCases([one(A)])).rejects.toBe(redirect)
   })
 })

@@ -1,6 +1,6 @@
 'use server'
 //
-// The five writes of the 7th-day duty approval. Each one is a checked database function (seven_day_submit / _decide / _advance_submit /
+// The writes of the 7th-day duty approval. Each one is a checked database function (seven_day_submit / _decide / _advance_submit /
 // _advance_resubmit / _advance_decide): the authorization matrix, the self-decision rule, the version check and the locks are enforced THERE.
 // These actions add the app-side layer:
 //   - authorization (h13): the reports-sa section gate (view and edit axes) plus the role rule (admin tier or SA); a denial THROWS, it is never a result;
@@ -8,8 +8,10 @@
 //   - the answer in fixed words (errors.ts), never database or exception text (h34); NEXT_REDIRECT is rethrown;
 //   - one audit row per write with ids, counts and enums only: never a reason or a note;
 //   - one batched revalidate at the end (both clients' tab and Non-Compliance page, the approvals list, and the guard's deviations page).
+// The bulk approve is the same day write, one call per case, for approvers only.
 import * as Sentry from '@sentry/nextjs'
 import { revalidatePath } from 'next/cache'
+import { getAdminAccess } from '@/lib/admin-rbac/access'
 import { assertSectionView, requireSectionEdit } from '@/lib/admin-rbac/require'
 import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
 import { getAuthUser } from '@/lib/auth'
@@ -18,20 +20,32 @@ import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { isAdminRole } from '@/lib/roles'
 import { getCurrentUserRoles } from '@/lib/settings/get-display-prefs'
 import { createClient } from '@/lib/supabase/server'
+import { canOpenSevenDayApprovals } from './can-open-approvals'
 import { sevenDayDb, type SevenDayDb } from './db'
 import { isUuid } from '@/lib/uuid'
-import { SEVEN_DAY_GENERIC_ERROR, SEVEN_DAY_NOTE_ERROR, SEVEN_DAY_REASON_ERROR, sevenDayErrorText } from './errors'
+import {
+  SEVEN_DAY_GENERIC_ERROR,
+  SEVEN_DAY_NOTE_ERROR,
+  SEVEN_DAY_NOTHING_APPROVED,
+  SEVEN_DAY_REASON_ERROR,
+  sevenDayApproveRefusal,
+  sevenDayErrorText,
+} from './errors'
 import { loadSevenDayById } from './load'
 import { isReasonPreset, isValidReasonText } from './presets'
-import type {
-  SevenDayAdvanceOutcome,
-  SevenDayAdvanceSubmitRow,
-  SevenDayAdvanceWriteRow,
-  SevenDayDayWriteRow,
-  SevenDayGroup,
-  SevenDayOutcome,
-  SevenDayWriteResult,
-  SevenDayWriteRow,
+import {
+  SEVEN_DAY_MAX_BULK_CASES,
+  type SevenDayAdvanceOutcome,
+  type SevenDayAdvanceSubmitRow,
+  type SevenDayAdvanceWriteRow,
+  type SevenDayApproveCase,
+  type SevenDayApproveCaseResult,
+  type SevenDayApproveResult,
+  type SevenDayDayWriteRow,
+  type SevenDayGroup,
+  type SevenDayOutcome,
+  type SevenDayWriteResult,
+  type SevenDayWriteRow,
 } from './types'
 
 const MAX_DAYS = 100
@@ -53,24 +67,31 @@ async function authorize(): Promise<{ id: string }> {
   return { id: user.id }
 }
 
-/** The fixed failure result, plus a breadcrumb naming the action (a constant, never a caught value). */
-function failed(action: string, text: string = SEVEN_DAY_GENERIC_ERROR): { error: string } {
+/** A breadcrumb naming the action (a constant, never a caught value). */
+function breadcrumb(action: string): void {
   try {
     Sentry.addBreadcrumb({ category: 'action.rejected', message: action, level: 'warning' })
   } catch {
     // Best effort: this runs on an error path.
   }
+}
+
+/** The fixed failure result, plus the breadcrumb. */
+function failed(action: string, text: string = SEVEN_DAY_GENERIC_ERROR): { error: string } {
+  breadcrumb(action)
   return { error: text }
 }
 
-/** One revalidate pass, after the write: both clients' tab and Non-Compliance page, the approvals list, plus the guard's deviations page when the guard is known. */
-function revalidateSevenDay(guardId: string | null): void {
+/** One revalidate pass, after the write: both clients' tab and Non-Compliance page, the approvals list, plus the deviations page of each known guard. */
+function revalidateSevenDay(...guardIds: (string | null)[]): void {
   for (const client of ['mcdonalds', 'planet-sports']) {
     revalidatePath(`${BASE}/${client}/seven-day-duty`)
     revalidatePath(`${BASE}/${client}/noncompliance`)
   }
   revalidatePath(`${BASE}/seven-day-approvals`)
-  if (guardId) revalidatePath(`/dashboard/employees/${guardId}/deviations`)
+  for (const guardId of new Set(guardIds)) {
+    if (guardId) revalidatePath(`/dashboard/employees/${guardId}/deviations`)
+  }
 }
 
 /** The guard of a day or request, read after the write only to know which deviations page to refresh. A failed read just skips that page. */
@@ -208,6 +229,103 @@ export async function decideSevenDay(
     if (isNextControlFlowError(e)) throw e
     return failed('seven-day:decide')
   }
+}
+
+/** The guards of the given days (at most one day per bulk case, so the list stays short). A failed read just skips their deviations pages. */
+async function guardsOf(db: SevenDayDb, dutyIds: string[]): Promise<(string | null)[]> {
+  try {
+    const { data, error } = await db.from('seven_day_duties').select('guard_id').in('id', dutyIds)
+    if (error || !Array.isArray(data)) return []
+    return (data as { guard_id?: unknown }[]).map((r) => (isUuid(r.guard_id) ? r.guard_id : null))
+  } catch (e) {
+    if (isNextControlFlowError(e)) throw e
+    return []
+  }
+}
+
+/** The answer's rows when it is exactly one approved row per sent day, each one version on; else null. */
+function approvedRows(rows: unknown[], sent: SevenDayApproveCase): SevenDayWriteRow[] | null {
+  if (rows.length !== sent.ids.length) return null
+  const expected = new Map(sent.ids.map((id, i) => [id, sent.versions[i] + 1]))
+  for (const row of rows as (SevenDayWriteRow | null)[]) {
+    const version = row ? expected.get(row.id) : undefined
+    if (version === undefined || row?.status !== 'approved' || row.version !== version) return null
+    expected.delete(row.id)
+  }
+  return rows as SevenDayWriteRow[]
+}
+
+/** 1..SEVEN_DAY_MAX_BULK_CASES cases, each valid on its own, no day in two of them. */
+function parseCases(cases: unknown): SevenDayApproveCase[] | null {
+  if (!Array.isArray(cases) || cases.length < 1 || cases.length > SEVEN_DAY_MAX_BULK_CASES) return null
+  const parsed: SevenDayApproveCase[] = []
+  for (const c of cases as ({ ids?: unknown; versions?: unknown } | null)[]) {
+    const days = parseDays(c?.ids, c?.versions)
+    if (!days) return null
+    parsed.push(days)
+  }
+  const ids = parsed.flatMap((c) => c.ids)
+  return new Set(ids).size === ids.length ? parsed : null
+}
+
+/**
+ * An approver approves several cases, one seven_day_decide call each (the function takes one guard and streak). Each case is saved on its own, so
+ * the answer says what happened to each: a refusal moves on to the next, while a lost or unexpected answer (or a 42501) stops the run.
+ */
+export async function approveSevenDayCases(cases: SevenDayApproveCase[]): Promise<SevenDayApproveResult> {
+  const user = await authorize()
+  // authorize() admits SAs; approving in bulk is for approvers only.
+  const [roles, access] = await Promise.all([getCurrentUserRoles(), getAdminAccess()])
+  if (!canOpenSevenDayApprovals(roles, access)) throw new Error('Forbidden: approver role required')
+  const parsed = parseCases(cases)
+  if (!parsed) return failed('seven-day:approve-cases:input', SEVEN_DAY_NOTHING_APPROVED)
+  const blocked = await limited(user.id)
+  if (blocked) return { error: `${SEVEN_DAY_NOTHING_APPROVED} ${blocked.error}` }
+
+  let db: SevenDayDb
+  try {
+    db = sevenDayDb(await createClient())
+  } catch (e) {
+    if (isNextControlFlowError(e)) throw e
+    return failed('seven-day:approve-cases', SEVEN_DAY_NOTHING_APPROVED)
+  }
+
+  const results: SevenDayApproveCaseResult[] = parsed.map(() => ({ outcome: 'not_tried' }))
+  for (const [i, c] of parsed.entries()) {
+    let r: RpcOutcome
+    try {
+      r = await callRpc(db, 'seven_day_decide', { p_duty_ids: c.ids, p_expected_versions: c.versions, p_outcome: 'approved', p_note: null })
+    } catch (e) {
+      if (isNextControlFlowError(e)) throw e
+      results[i] = { outcome: 'unknown' }
+      break
+    }
+    if ('code' in r) {
+      const refusal = sevenDayApproveRefusal(r.code)
+      results[i] = refusal ? { outcome: 'refused', error: refusal } : { outcome: 'unknown' }
+      // 42501 is about the viewer, not the case: the rest would be refused too.
+      if (!refusal || r.code === '42501') break
+      continue
+    }
+    const rows = approvedRows(r.rows, c)
+    if (!rows) {
+      results[i] = { outcome: 'unknown' }
+      break
+    }
+    results[i] = { outcome: 'approved', rows }
+    await logAuditEvent({
+      action: AUDIT_ACTIONS.seven_day.decide,
+      resourceType: 'seven_day_duty',
+      resourceId: c.ids[0],
+      metadata: { dutyIds: c.ids, count: c.ids.length, outcome: 'approved' },
+    })
+  }
+
+  if (results.some((r) => r.outcome !== 'approved')) breadcrumb('seven-day:approve-cases')
+  // Also after a refusal or a lost answer: the page must show the days as they are now.
+  const tried = parsed.filter((_, i) => results[i].outcome !== 'not_tried')
+  revalidateSevenDay(...(await guardsOf(db, tried.map((c) => c.ids[0]))))
+  return { ok: true, data: results }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

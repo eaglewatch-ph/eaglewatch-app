@@ -283,7 +283,7 @@ describe('personalNotifHref / renderPersonalNotif — seven_day.* notices', () =
   const DET = '77777777-7777-4777-8777-777777777777'
   const GUARD = '88888888-8888-4888-8888-888888888888'
   const KINDS = ['created', 'restored', 'site_changed', 'overdue', 'voided', 'submitted', 'resubmitted', 'advance_submitted', 'advance_resubmitted', 'advance_applied',
-    'approved', 'returned', 'rejected', 'reopened', 'repeat']
+    'approved', 'returned', 'rejected', 'reopened', 'repeat', 'upcoming']
   // failure caught: a kind with no case falling through to the generic "new notification" card, or a link into the wrong client's tab
   it('every kind has its own card and the day kinds open the tab of their client on the case', () => {
     for (const e of KINDS) {
@@ -297,6 +297,13 @@ describe('personalNotifHref / renderPersonalNotif — seven_day.* notices', () =
     expect(personalNotifHref('seven_day.created', { client_kind: 'mcdonalds', detachment_id: DET }, null, null, false))
       .toBe(`/dashboard/reports/securityassistant/mcdonalds/seven-day-duty?detachment=${DET}`)
     expect(personalNotifHref('seven_day.repeat', { guard_id: GUARD }, null, null, true)).toBe(`/dashboard/employees/${GUARD}/deviations`)
+  })
+  // failure caught: the day-6 notice opening the tab away from the guard it is about, or a gap in its payload leaving a broken sentence in the bell
+  it('the day-6 notice opens its site at the Coming up list and reads as a sentence without a name, site or date', () => {
+    expect(personalNotifHref('seven_day.upcoming', { client_kind: 'mcdonalds', detachment_id: DET }, null, null, false))
+      .toBe(`/dashboard/reports/securityassistant/mcdonalds/seven-day-duty?detachment=${DET}#coming-up`)
+    expect(renderPersonalNotif('seven_day.upcoming', {}, NO_JOINS).body)
+      .toBe('A guard is on a 6th straight duty day. Working the next day makes it a 7th-day duty: arrange a reliever, or send an advance request.')
   })
   // failure caught: a discipline flag naming the month the notice is read in (a month-end streak read after the 1st, or a late correction) instead of the month of the streaks
   it('the repeat flag names the month of the streaks, and an advance application says what state the request is in', () => {
@@ -318,6 +325,7 @@ describe('personalNotifHref / renderPersonalNotif — seven_day.* notices', () =
   it('a malformed id or client never reaches the URL', () => {
     expect(personalNotifHref('seven_day.approved', { client_kind: 'mcdonalds', duty_id: '../x' }, null, null, false)).toBe('/dashboard/reports/securityassistant/mcdonalds/seven-day-duty')
     expect(personalNotifHref('seven_day.approved', { client_kind: 'other', duty_id: DUTY }, null, null, false)).toBeNull()
+    expect(personalNotifHref('seven_day.upcoming', { client_kind: 'mcdonalds', detachment_id: '../x' }, null, null, false)).toBe('/dashboard/reports/securityassistant/mcdonalds/seven-day-duty#coming-up')
   })
 })
 

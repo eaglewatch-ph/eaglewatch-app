@@ -8,6 +8,7 @@ import { isValidElement, Fragment } from 'react'
 import type { AdminAccess } from '@/lib/admin-rbac/access'
 import { ADMIN_PAGES, pagesForNav } from '@/lib/cmdk/pages'
 import { canSeeSectionLink } from '@/lib/admin-rbac/require'
+import { canOpenSevenDayApprovals } from '@/lib/seven-day/can-open-approvals'
 import { NAV_FOOTER, allNavLinks } from '@/lib/nav/admin-nav'
 import { isNavLinkActive, isGroupActive } from '@/lib/nav/active'
 import { isLinkVisible } from '@/lib/nav/visibility'
@@ -180,6 +181,7 @@ function adminViewer(name: keyof typeof SCENARIOS, arrival: boolean) {
   return {
     roles: sc.roles as any, isAdmin: true, isSuperAdmin: sc.roles.includes('super_admin'),
     arrivalEnabled: arrival, guideVisible: true, canView: (k: string) => canSeeSectionLink(sc.access, k),
+    sevenDayDecider: canOpenSevenDayApprovals(sc.roles, sc.access),
   }
 }
 

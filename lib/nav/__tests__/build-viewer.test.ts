@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { AdminAccess } from '@/lib/admin-rbac/access'
 import { buildNavViewer } from '@/lib/nav/build-viewer'
+import { visibleNavLinks } from '@/lib/nav/visibility'
+import { pagesForNav } from '@/lib/cmdk/pages'
 
 const access = (over: Partial<AdminAccess> = {}): AdminAccess => ({
   userId: 'u1', roles: ['admin'], isSuperAdmin: false, isDepartmentManager: false, isAdmin: true,
@@ -55,5 +57,35 @@ describe('buildNavViewer', () => {
       guideEnabled: false,
     })
     expect(withSa.canView('reports-sa')).toBe(true)
+  })
+})
+
+// Issue #435: the approvals page sends non-deciders away, so a menu row or Cmd-K jump for them is a dead link.
+describe('7th-Day Approvals row is for deciders only', () => {
+  const APPROVALS = '/dashboard/reports/securityassistant/seven-day-approvals'
+  const menus = (over: Partial<AdminAccess>) => {
+    const acc = access({ classifications: ['deployment'] as AdminAccess['classifications'], ...over })
+    const v = buildNavViewer({ roles: acc.roles as never, access: acc, arrivalEnabled: true, guideEnabled: false })
+    return { sidebar: visibleNavLinks(v).map((o) => o.link.href), palette: pagesForNav(v).map((p) => p.href) }
+  }
+
+  it.each<[string, Partial<AdminAccess>]>([
+    ['a full-access admin', {}],
+    ['a super admin', { roles: ['super_admin'], isSuperAdmin: true, classifications: [] }],
+  ])('shows it to %s', (_name, over) => {
+    const { sidebar, palette } = menus(over)
+    expect(sidebar).toContain(APPROVALS)
+    expect(palette).toContain(APPROVALS)
+  })
+
+  it.each<[string, Partial<AdminAccess>]>([
+    ['a write-restricted admin', { restrictions: new Set(['deployment:reports-sa:write']) }],
+    ['a barred admin who is also an SA', { roles: ['admin', 'sa'], restrictions: new Set(['deployment:reports-sa:all']) }],
+  ])('hides it from %s, keeping the other SA rows', (_name, over) => {
+    const { sidebar, palette } = menus(over)
+    expect(sidebar).not.toContain(APPROVALS)
+    expect(palette).not.toContain(APPROVALS)
+    expect(sidebar).toContain('/dashboard/reports/securityassistant/soundoff')
+    expect(palette).toContain('/dashboard/reports/securityassistant/soundoff')
   })
 })

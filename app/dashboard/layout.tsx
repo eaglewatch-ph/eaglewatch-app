@@ -130,14 +130,7 @@ export default async function DashboardLayout({
   // No preference writes while viewing as someone else, or with no profile.
   const persistPrefs = !!profile && !impersonating
   const palette = {
-    pages: pagesForNav({
-      roles,
-      isAdmin,
-      isSuperAdmin,
-      arrivalEnabled,
-      guideVisible: navViewer.guideVisible,
-      canView: (k: string) => canSeeSectionLink(access, k),
-    }),
+    pages: pagesForNav({ ...navViewer, canView: (k: string) => canSeeSectionLink(access, k) }),
     commands: isAdmin
       ? filterCommandsByAccess(access, ADMIN_COMMANDS)
       : ADMIN_COMMANDS.filter((c) => c.kind === 'universal' || c.kind === 'account'),

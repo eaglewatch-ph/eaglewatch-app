@@ -9,6 +9,7 @@ import { createClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { fetchNonComplianceActions } from '@/lib/deviations/noncompliance-view'
 import { sevenDayRights } from '@/lib/seven-day/rights'
+import { canOpenSevenDayApprovals } from '@/lib/seven-day/can-open-approvals'
 import { loadSevenDayApprovals, loadSevenDayStatus } from '@/lib/seven-day/load'
 import type { ApprovalRow } from '@/lib/seven-day/approvals'
 import type { DeviationActionRecord } from '@/components/reports/NonComplianceDashboard'
@@ -45,8 +46,8 @@ export default async function SevenDayApprovalsPage() {
   const roles = await getCurrentUserRoles()
   const access = await getAdminAccess()
   const rightsWhen = (active: boolean) => sevenDayRights({ roles, viewSA: canViewSection(access, 'reports-sa'), editSA: canEditSection(access, 'reports-sa'), active })
-  // Approvers only (admin tier with view and edit); who that is does not depend on the switch.
-  if (!rightsWhen(true).canDecide) redirect('/dashboard/reports/securityassistant')
+  // Approvers only; the menu row follows the same rule.
+  if (!canOpenSevenDayApprovals(roles, access)) redirect('/dashboard/reports/securityassistant')
 
   const [switchRead, list] = await Promise.all([loadSevenDayStatus(), loadSevenDayApprovals()])
   const switchUnread = 'error' in switchRead

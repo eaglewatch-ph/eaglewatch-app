@@ -15,7 +15,7 @@
 // Runs on the private-stack e2e harness (CI: label run-e2e). Not runnable against the shared e2e-ci stack (stale schema).
 
 import { test, expect as baseExpect, type Page } from './fixtures/test'
-import { gotoResilient } from './fixtures/nav'
+import { gotoResilient, openDocumentRecords } from './fixtures/nav'
 import {
   seedEmployeeDocumentsLicenseFollowups, LF_SYNC_NUMBER, LF_FILES_NUMBER,
 } from './fixtures/employee-documents-license-followups-seed'
@@ -30,8 +30,7 @@ const longDate = (ymd: string) =>
   new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
 
 const profileTab = (id: string) => `/dashboard/admin/human-resources/employees/${id}?tab=supervisor-profile`
-const documentsTab = (id: string) => `/dashboard/admin/human-resources/employees/${id}?tab=documents`
-const panel = (page: Page) => page.locator('section').filter({ has: page.getByRole('heading', { name: '201 Files' }) })
+const panel = (page: Page) => page.locator('section').filter({ has: page.getByRole('heading', { name: "Dates from HR's 201 list" }) })
 const recordRow = (page: Page, number: string) =>
   page.getByRole('row').filter({ hasText: number }).filter({ has: page.getByRole('button', { name: 'Edit', exact: true }) })
 const handRows = (page: Page) => panel(page).locator('details div.px-4').filter({ hasText: 'Edited by hand' }).filter({ hasText: 'LESC' })
@@ -44,7 +43,7 @@ test.describe('Employee documents: licence follow-ups', () => {
 
   test('HR Documents tab: a record that differs from the licence offers the sync; confirming moves the licence and the button goes away', async ({ page }) => {
     const { sync, dates } = seed
-    await gotoResilient(page, documentsTab(sync.employeeId))
+    await openDocumentRecords(page, sync.employeeId)
     const row = recordRow(page, LF_SYNC_NUMBER)
     await expect(row).toBeVisible()
     // The row prints its dates the profile way (PHT long form); the confirm dialog's title below stays the raw YYYY-MM-DD.
@@ -89,7 +88,7 @@ test.describe('Employee documents: licence follow-ups', () => {
     await expect(handRows(page)).toHaveCount(1)
 
     // And it survives a reload (still no button).
-    await gotoResilient(page, documentsTab(sync.employeeId))
+    await openDocumentRecords(page, sync.employeeId)
     await expect(recordRow(page, LF_SYNC_NUMBER)).toBeVisible()
     await expect(page.getByRole('button', { name: 'Sync licence from this record' })).toHaveCount(0)
   })
@@ -120,7 +119,7 @@ test.describe('Employee documents: licence follow-ups', () => {
     ])
 
     // The 201 history on the Documents tab lists both hand edits (and the 201 panel the final date).
-    await gotoResilient(page, documentsTab(profile.employeeId))
+    await openDocumentRecords(page, profile.employeeId)
     await expect(panel(page)).toContainText(shortDate(dates.editC))
     await panel(page).getByText(/^201 history/).click()
     await expect(handRows(page)).toHaveCount(2)

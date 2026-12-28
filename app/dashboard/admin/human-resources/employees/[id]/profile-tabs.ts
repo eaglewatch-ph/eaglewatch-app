@@ -28,7 +28,7 @@ export const TABS = [
   'Offenses & Warnings',
   'AWOL',
   'Accessibility',
-  'Documents & Expiries',
+  '201 Files',
   // Memorandums stays a placeholder per the Batch 6e plan note —
   // Group A/B/C of the memorandums expansion is a separate workstream.
   'Memorandums',
@@ -41,7 +41,7 @@ export const TABS = [
 // fetch the data; the rest of the tabs swap content with pure client state
 // (instant, no network). The slug is also accepted as `?tab=Deviations`
 // (display label) for backwards-compat with old links.
-export const SERVER_TABS = new Set(['Deviations', 'Duty Pattern', 'Movement History', 'Site History', 'Duty History', 'Discipline Information', 'Offenses & Warnings', 'Work Experience', 'Appraisals', 'Background Investigation', 'Uniform Releases', 'Documents & Expiries', 'AWOL', 'Accessibility'])
+export const SERVER_TABS = new Set(['Deviations', 'Duty Pattern', 'Movement History', 'Site History', 'Duty History', 'Discipline Information', 'Offenses & Warnings', 'Work Experience', 'Appraisals', 'Background Investigation', 'Uniform Releases', '201 Files', 'AWOL', 'Accessibility'])
 export const SERVER_TAB_SLUG: Record<string, string> = {
   'Deviations': 'deviations',
   'Duty Pattern': 'duty-pattern',
@@ -53,7 +53,7 @@ export const SERVER_TAB_SLUG: Record<string, string> = {
   'Appraisals': 'appraisals',
   'Background Investigation': 'background-investigation',
   'Uniform Releases': 'uniform-releases',
-  'Documents & Expiries': 'documents',
+  '201 Files': 'documents',
   'AWOL': 'awol-cases',
   'Offenses & Warnings': 'offenses',
   'Accessibility': 'accessibility',
@@ -67,12 +67,15 @@ export const SERVER_TAB_SLUG: Record<string, string> = {
 export function normalizeTabParam(value: string | null): string | null {
   if (!value) return null
   const lower = value.toLowerCase().replace(/[\s_]+/g, '-')
+  // The tab was called 'Documents & Expiries' before it became '201 Files';
+  // old bookmarks carrying the old label keep opening it.
+  if (value.toLowerCase() === 'documents & expiries') return '201 Files'
   for (const tab of TABS) {
     if (tab.toLowerCase() === value.toLowerCase()) return tab
     if (tab.toLowerCase().replace(/\s+/g, '-') === lower) return tab
   }
   // Some tabs use an explicit slug that isn't just the space-dashed label
-  // (e.g. 'Documents & Expiries' → 'documents'); resolve those via the map so
+  // (e.g. '201 Files' → 'documents'); resolve those via the map so
   // deep-links / refreshes on ?tab=<slug> activate the right tab.
   for (const [label, slug] of Object.entries(SERVER_TAB_SLUG)) {
     if (slug === lower) return label

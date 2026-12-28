@@ -17,6 +17,8 @@ describe('profile tab params', () => {
   it('maps the label AWOL to the awol-cases panel', () => {
     expect(serverTabSlugFromParam('AWOL')).toBe('awol-cases')
     expect(serverTabSlugFromParam('Offenses & Warnings')).toBe('offenses')
+    expect(serverTabSlugFromParam('201 Files')).toBe('documents')
+    // An old bookmark with the pre-rename label must still open the tab.
     expect(serverTabSlugFromParam('Documents & Expiries')).toBe('documents')
   })
 

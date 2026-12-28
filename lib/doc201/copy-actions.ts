@@ -149,7 +149,7 @@ export async function getScanHistoryUrl(historyId: number): Promise<{ ok: true; 
   try {
     const admin = createAdminClient() as any
     const { data: row, error } = await admin.from('doc201_scan_history')
-      .select('id, employee_id, file_path, purge_state, doc_key').eq('id', historyId).maybeSingle()
+      .select('id, employee_id, file_path, purge_state, doc_key, document_type_id').eq('id', historyId).maybeSingle()
     if (error) return { error: 'Could not open the file — try again.' }
     if (!row) return { error: 'File no longer available' }
 
@@ -165,6 +165,15 @@ export async function getScanHistoryUrl(historyId: number): Promise<{ ok: true; 
     if (!adminWith201View && viewerEmployeeId && viewerEmployeeId !== row.employee_id) {
       const { data: guard } = await admin.from('employees').select('detachment_id').eq('id', row.employee_id).maybeSingle()
       if (guard?.detachment_id) ({ assignedSupervisor, coverage } = await supervisorStanding(admin, viewerEmployeeId, guard.detachment_id))
+    }
+    // An HR-only type (20270306102000) is for HR and the guard: RLS hides its row from a supervisor, but this URL is signed by the service role,
+    // so it is asked here too. A separate read so the action works before that file is applied (42703: no column yet, so no HR-only type).
+    if (!adminWith201View && viewerEmployeeId !== row.employee_id && row.document_type_id) {
+      const { data: type, error: typeError } = await admin.from('document_types').select('hr_only').eq('id', row.document_type_id).maybeSingle()
+      if (typeError?.code !== '42703') {
+        if (typeError) return { error: 'Could not open the file — try again.' }
+        if (type?.hr_only !== false) return { error: "You don't have permission to do that." }
+      }
     }
     if (!mayReadScanHistory({
       adminWith201View, viewerEmployeeId, historyEmployeeId: row.employee_id, assignedSupervisor, coverage, today: getRequestTodayPHT(),

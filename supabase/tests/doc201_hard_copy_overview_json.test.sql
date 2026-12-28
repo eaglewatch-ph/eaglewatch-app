@@ -39,6 +39,7 @@ select pg_temp.did(n), 'pgTAP OV D' || n, 'NCR', 'Pgtap City', 'd0c22b00-0000-40
 insert into public.document_types (id, key, label, requires_expiry) values
   ('d0c22b00-0000-4000-8000-00000000a001', 'pgtap_ov_a', 'pgTAP OV A (dated)', true),
   ('d0c22b00-0000-4000-8000-00000000a002', 'pgtap_ov_u', 'pgTAP OV U (never expires)', false);
+update public.document_types set chase_hard_copy = true, hr_only = false where key like 'pgtap%';  -- these stand for existing types: chased, open to supervisors
 create function pg_temp.ta() returns uuid language sql immutable as $$ select 'd0c22b00-0000-4000-8000-00000000a001'::uuid $$;
 create function pg_temp.tu() returns uuid language sql immutable as $$ select 'd0c22b00-0000-4000-8000-00000000a002'::uuid $$;
 

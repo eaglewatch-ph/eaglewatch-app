@@ -79,3 +79,13 @@ export async function gotoResilient(
     }
   }
 }
+
+/** The employee profile's 201 Files tab with its collapsed "Edit or delete records" list opened (the row-level Edit / Add document / licence sync). */
+export async function openDocumentRecords(page: Page, employeeId: string): Promise<void> {
+  await gotoResilient(page, `/dashboard/admin/human-resources/employees/${employeeId}?tab=documents`)
+  await page.locator('summary').filter({ hasText: 'Edit or delete records' }).click()
+  const add = page.getByRole('button', { name: 'Add document', exact: true })
+  await expect(add).toBeVisible()
+  // <details> opens without React, so the list shows before its buttons work: a click made before hydration is lost.
+  await expect.poll(() => add.evaluate((n) => Object.keys(n).some((k) => k.startsWith('__reactProps'))), { timeout: 60_000 }).toBe(true)
+}

@@ -1,7 +1,7 @@
 // components/doc201/Doc201ProfilePanel.tsx
 //
 // Guard profile "201 Files" panel (PR3 Task 15) — the employee profile's
-// Documents & Expiries tab equivalent of the admin drill-down grid: always
+// 201 Files tab equivalent of the admin drill-down grid: always
 // shows the guard's full 201 doc grid (even when everything is 'ok') plus a
 // collapsible 201 history: renewed / newly-expired / first-recorded
 // import events plus the hand edits HR made on the Documents tab. Server-renderable — GuardDocGrid and the history
@@ -55,7 +55,7 @@ export default function Doc201ProfilePanel({
   return (
     <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
       <header className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-3 flex-wrap">
-        <h2 className="text-sm font-semibold text-gray-800">201 Files</h2>
+        <h2 className="text-sm font-semibold text-gray-800">Dates from HR&apos;s 201 list</h2>
         <span className="text-xs text-gray-500">
           {dataAsOfLabel
             ? `From the 201-list import · ${dataAsOfLabel}`

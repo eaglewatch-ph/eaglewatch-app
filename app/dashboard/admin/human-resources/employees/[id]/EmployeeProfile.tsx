@@ -801,7 +801,7 @@ function GuardProfilingTab({ emp, detachmentName, disciplineSummary, profileFact
           {/* Was a hardcoded "—" with no column behind it. The medical officer
               owns exactly two 201 docs (APE + Chest PA, DOC201_MEDICAL_KEYS),
               so the row reports their expiry verdict and drills into the
-              Documents & Expiries tab that holds the records. */}
+              201 Files tab that holds the records. */}
           <InfoRow
             label="Health Status (Medical)"
             value={<MedicalStatusValue status={profileFacts.medical} />}
@@ -1570,7 +1570,7 @@ export default function EmployeeProfile({
   backgroundInvestigationPanel?: React.ReactNode
   /** Server-rendered panel for the Uniform Releases tab (set when `?tab=uniform-releases`). */
   uniformReleasesPanel?: React.ReactNode
-  /** Server-rendered panel for the Documents & Expiries tab (set when `?tab=documents`). */
+  /** Server-rendered panel for the 201 Files tab (set when `?tab=documents`). */
   documentsPanel?: React.ReactNode
   /** Server-rendered panel for the AWOL tab (set when `?tab=awol-cases`). */
   awolPanel?: React.ReactNode
@@ -1979,7 +1979,7 @@ export default function EmployeeProfile({
       {activeTab === 'Uniform Releases' && (uniformReleasesPanel ?? <PanelLoading name="Uniform Releases" />)}
       {activeTab === 'Discipline Information' && (disciplinePanel ?? <PanelLoading name="Discipline Information" />)}
       {activeTab === 'Offenses & Warnings' && (offensesPanel ?? <PanelLoading name="Offenses & Warnings" />)}
-      {activeTab === 'Documents & Expiries' && (documentsPanel ?? <PanelLoading name="Documents & Expiries" />)}
+      {activeTab === '201 Files' && (documentsPanel ?? <PanelLoading name="201 Files" />)}
       {activeTab === 'AWOL' && (awolPanel ?? <PanelLoading name="AWOL" />)}
       {activeTab === 'Accessibility' && (accessibilityPanel ?? <PanelLoading name="Accessibility" />)}
       {activeTab === 'Memorandums' && <PlaceholderTab name="Memorandums" />}

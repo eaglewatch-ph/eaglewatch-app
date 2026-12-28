@@ -20,7 +20,8 @@ update public.profiles set roles = array['supervisor'], status = 'active', full_
 insert into public.clients (id, name) values ('e5a00000-0000-4000-8000-0000000000d1', 'pgTAP RS Client');
 insert into public.detachments (id, name, area, city, client_id, start_date)
   values ('e5a00000-0000-4000-8000-000000000001', 'pgTAP RS D1', 'NCR', 'Pgtap City', 'e5a00000-0000-4000-8000-0000000000d1', '2025-01-01');
-insert into public.document_types (id, key, label, requires_expiry) values ('e5a00000-0000-4000-8000-00000000a001', 'pgtap_rs_other', 'pgTAP RS other', true);
+-- these stand for existing types, open to the in-scope supervisor: a new type is HR-only unless said otherwise
+insert into public.document_types (id, key, label, requires_expiry, hr_only) values ('e5a00000-0000-4000-8000-00000000a001', 'pgtap_rs_other', 'pgTAP RS other', true, false);
 
 create function pg_temp.uid(n int) returns uuid language sql immutable as $$ select ('e5a00000-0000-4000-b000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.eid(n int) returns uuid language sql immutable as $$ select ('e5a00000-0000-4000-9000-' || lpad(n::text, 12, '0'))::uuid $$;

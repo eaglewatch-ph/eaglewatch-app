@@ -19,7 +19,7 @@ export type SweepRecord = {
   reminded_thresholds: number[]
   reminder_days: number[]
 }
-type RecordMeta = { label?: string; name?: string; userId?: string | null; linkedUserIds?: string[] }
+type RecordMeta = { label?: string; name?: string; userId?: string | null; linkedUserIds?: string[]; hrOnly?: boolean }
 export type SweepRecordWithMeta = SweepRecord & { meta: RecordMeta }
 
 export type ReminderAlert = {
@@ -85,7 +85,8 @@ export async function runSweepWithDeps(deps: SweepDeps): Promise<SweepResult> {
 
   const adminDigest = buildAdminDigest(lines)
   if (adminDigest) await deps.notifyAdminsDigest({ ...adminDigest, count: lines.length })
-  const supDigests = buildSupervisorDigests(lines)
+  // HR-only document types are for HR and the guard: their lines never reach a supervisor's digest (`lines` is index-aligned with `alerts`).
+  const supDigests = buildSupervisorDigests(lines.filter((_, i) => !metaById.get(alerts[i].recordId)?.hrOnly))
   // Sequential so a throw aborts before any stamping (Promise.all would let
   // some digests race ahead; sequential keeps the abort boundary crisp).
   for (const [detId, d] of supDigests) await deps.notifySupervisorDigest(detId, d)
@@ -148,6 +149,7 @@ export function toSweepRecords(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data: any[],
   inactive: ReadonlySet<string>,
+  hrOnlyTypeIds: ReadonlySet<string> = new Set(),
 ): SweepRecordWithMeta[] {
   return data
     .filter((r) => !inactive.has(r.employees?.status))
@@ -161,7 +163,8 @@ export function toSweepRecords(
       reminded_thresholds: r.reminded_thresholds ?? [],
       reminder_days: r.document_types?.reminder_days ?? [60, 30, 7],
       meta: { label: r.document_types?.label, name: r.employees?.full_name,
-              userId: r.employees?.user_id, linkedUserIds: r.employees?.linked_user_ids ?? [] },
+              userId: r.employees?.user_id, linkedUserIds: r.employees?.linked_user_ids ?? [],
+              ...(hrOnlyTypeIds.has(r.document_type_id) ? { hrOnly: true } : {}) },
     }))
 }
 
@@ -198,12 +201,19 @@ export async function runDocumentReminderSweep(): Promise<SweepResult> {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const data = await fetchAllRows<any>(() => (admin as any)
         .from('employee_document_records')
-        .select(`id, employee_id, expiry_date, reminded_thresholds,
+        .select(`id, employee_id, document_type_id, expiry_date, reminded_thresholds,
                  document_types!document_type_id(reminder_days, label, key),
                  employees!employee_id(full_name, status, detachment_id, user_id, linked_user_ids)`)
         .not('expiry_date', 'is', null)
         .is('pending_renewal_id', null))
-      return toSweepRecords(data, INACTIVE)
+      // A separate read, so the sweep works before 20270306102000 is applied (42703: no column yet, so no HR-only type). Any other
+      // failure aborts the run with nothing stamped rather than mail an HR-only line to supervisors.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      // Paged: a type left off a capped page would reach the supervisors.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const hrOnly = await fetchAllRows<{ id: string }>(() => (admin as any).from('document_types').select('id').eq('hr_only', true))
+        .catch((error) => { if (error?.code !== '42703') throw error; return [] as Array<{ id: string }> })
+      return toSweepRecords(data, INACTIVE, new Set(hrOnly.map((t) => t.id)))
     },
     detachmentNames: async (ids) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -245,7 +255,9 @@ export async function runDocumentReminderSweep(): Promise<SweepResult> {
       // 'skip' is a dispatch-contract backstop: the isPersonalDisabled gate at
       // the call site already owns "disabled" (same cached meta read).
       if (dispatch.mode === 'skip') return
-      const recipientIds = dispatch.mode === 'registry' ? dispatch.recipientIds : allIds
+      const routed = dispatch.mode === 'registry' ? dispatch.recipientIds : allIds
+      // An HR-only paper is named to the guard only, even when Settings adds the detachment's supervisors (or anyone else) to this notice.
+      const recipientIds = meta.hrOnly ? routed.filter((id) => allIds.includes(id)) : routed
       if (recipientIds.length === 0) return
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await (admin as any).from('supervisor_notifications').insert(

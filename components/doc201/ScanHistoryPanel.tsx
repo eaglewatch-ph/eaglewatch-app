@@ -21,7 +21,7 @@ export function newestFirst(entries: ScanHistoryEntry[]): ScanHistoryEntry[] {
   return [...entries].sort((a, b) => (Date.parse(b.supersededAt) - Date.parse(a.supersededAt)) || (b.id - a.id))
 }
 
-export default function ScanHistoryPanel({ entries, canPurge }: { entries: ScanHistoryEntry[]; canPurge: boolean }) {
+export default function ScanHistoryPanel({ entries, canPurge, defaultOpen = false }: { entries: ScanHistoryEntry[]; canPurge: boolean; defaultOpen?: boolean }) {
   const safeRefresh = useSafeRefresh()
   const [busyId, setBusyId] = useState<number | null>(null)
   const [removing, setRemoving] = useState<ScanHistoryEntry | null>(null)
@@ -59,7 +59,7 @@ export default function ScanHistoryPanel({ entries, canPurge }: { entries: ScanH
   }
 
   return (
-    <details className="mt-1 text-xs">
+    <details className="mt-1 text-xs" open={defaultOpen || undefined}>
       <summary className="cursor-pointer text-gray-600 hover:underline">Previous scans ({entries.length})</summary>
       <ul className="mt-1 divide-y divide-gray-100 rounded-md border border-gray-200 bg-white" aria-label="Previous scans">
         {newestFirst(entries).map((e) => (

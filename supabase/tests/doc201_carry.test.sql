@@ -55,9 +55,11 @@ update public.profiles set roles = array['guard'], status = 'active', full_name 
 insert into public.clients (id, name) values ('d0c23b00-0000-4000-8000-0000000000d1', 'pgTAP CR Client');
 insert into public.detachments (id, name, area, city, client_id, start_date)
 select pg_temp.did(n), 'pgTAP CR D' || n, 'NCR', 'Pgtap City', 'd0c23b00-0000-4000-8000-0000000000d1', '2025-01-01' from generate_series(1, 2) n;
-insert into public.document_types (id, key, label, requires_expiry) values
-  ('d0c23b00-0000-4000-8000-00000000a001', 'pgtap_cr_a', 'pgTAP CR A', true),
-  ('d0c23b00-0000-4000-8000-00000000a002', 'pgtap_cr_b', 'pgTAP CR B', true);
+-- these stand for existing types, open to the in-scope supervisor: a new type is HR-only unless said otherwise
+insert into public.document_types (id, key, label, requires_expiry, hr_only) values
+  ('d0c23b00-0000-4000-8000-00000000a001', 'pgtap_cr_a', 'pgTAP CR A', true, false),
+  ('d0c23b00-0000-4000-8000-00000000a002', 'pgtap_cr_b', 'pgTAP CR B', true, false);
+update public.document_types set chase_hard_copy = true, hr_only = false where key like 'pgtap%';  -- these stand for existing types: chased, open to supervisors
 create function pg_temp.ta() returns uuid language sql immutable as $$ select 'd0c23b00-0000-4000-8000-00000000a001'::uuid $$;
 create function pg_temp.tb() returns uuid language sql immutable as $$ select 'd0c23b00-0000-4000-8000-00000000a002'::uuid $$;
 create function pg_temp.tl() returns uuid language sql stable as $$ select id from public.document_types where key = 'security_license' $$;

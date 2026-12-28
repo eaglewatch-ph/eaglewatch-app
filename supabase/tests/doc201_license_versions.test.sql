@@ -88,7 +88,7 @@ select is((select relrowsecurity from pg_class where oid = 'public.doc201_licens
 select is((select count(*) from pg_policies where schemaname = 'public' and tablename = 'doc201_license_versions'), 1::bigint, 'S2. exactly one policy');
 select is((select cmd from pg_policies where schemaname = 'public' and tablename = 'doc201_license_versions'), 'SELECT', 'S3. ... and it is the SELECT policy');
 select ok(replace((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_license_versions'), 'doc201_license_versions', 'T')
-        = replace((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history'), 'doc201_scan_history', 'T'),
+        = replace((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history' and policyname = 'doc201_scan_history_read'), 'doc201_scan_history', 'T'),
   'S4. the policy predicate is the scan history''s, table name aside');
 select ok((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_license_versions') like '%is_admin_tier%'
           and (select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_license_versions') not like '%''admin''%',
@@ -319,7 +319,7 @@ select is((select relrowsecurity from pg_class where oid = 'public.doc201_licens
 select is((select count(*) from pg_policies where schemaname = 'public' and tablename = 'doc201_license_scan_proofs'), 1::bigint, 'P2. exactly one policy ...');
 select is((select cmd from pg_policies where schemaname = 'public' and tablename = 'doc201_license_scan_proofs'), 'SELECT', 'P3. ... the SELECT policy');
 select ok(replace((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_license_scan_proofs'), 'doc201_license_scan_proofs', 'T')
-        = replace((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history'), 'doc201_scan_history', 'T'),
+        = replace((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_scan_history' and policyname = 'doc201_scan_history_read'), 'doc201_scan_history', 'T'),
   'P4. its predicate is the scan history''s, table name aside');
 select ok((select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_license_scan_proofs') like '%is_admin_tier%'
           and (select qual from pg_policies where schemaname = 'public' and tablename = 'doc201_license_scan_proofs') not like '%''admin''%',

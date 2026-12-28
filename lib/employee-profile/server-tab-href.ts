@@ -2,7 +2,7 @@
 //
 // Pure helper for building employee-profile URLs that switch between the
 // server-rendered tabs (Deviations / Duty Pattern / Movement History /
-// Duty History / Discipline Information / Documents & Expiries) while
+// Duty History / Discipline Information / 201 Files) while
 // preserving everything else in the URL except the stale server-tab-specific params.
 //
 // Why this exists: a plain relative href like `?tab=discipline-information`

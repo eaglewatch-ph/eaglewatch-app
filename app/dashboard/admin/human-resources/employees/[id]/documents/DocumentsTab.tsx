@@ -1,7 +1,7 @@
 // app/dashboard/admin/human-resources/employees/[id]/documents/DocumentsTab.tsx
 import { listDocumentTypes } from '@/lib/employees/document-types'
 import { listEmployeeDocuments } from '@/lib/employees/documents'
-import { listDocumentAudit, getEmployeeLite, getDoc201ProfileEvents, getLicenseHistory, EMPLOYEE_LITE_READ_ERROR } from './queries'
+import { listDocumentAudit, getEmployeeLite, getDoc201ProfileEvents, getLicenseHistory, getIsSupervisor, EMPLOYEE_LITE_READ_ERROR } from './queries'
 import { lastImportDataAsOfLabel } from '@/lib/doc201/freshness-labels'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { requireDocumentEdit } from '@/lib/admin-rbac/document-edit'
@@ -20,6 +20,8 @@ import type { CopyStatusRow, PromiseDeliveryRow } from '@/lib/doc201/copy-badges
 import type { LedgerEntry, ScanHistoryEntry } from '@/lib/doc201/copy-view'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import DocumentsTabClient from './DocumentsTabClient'
+import Checklist201Panel from './Checklist201Panel'
+import { buildChecklist201 } from '@/lib/employees/checklist-201'
 
 export default async function DocumentsTab({ employeeId }: { employeeId: string }) {
   const supabase = await createClient()
@@ -33,8 +35,9 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   // History events also carry the Security License type (import / hand edits), which the record map does not know.
   const eventTypeMapPromise = getDoc201EventTypeMap(supabase)
   eventTypeMapPromise.catch(() => {})
-  const [types, records, audit, gate, empRead, licenseHistory] = await Promise.all([
-    listDocumentTypes(),
+  const [allTypes, records, audit, gate, empRead, licenseHistory, isSupervisor] = await Promise.all([
+    // Inactive types too: "Other records" names them.
+    listDocumentTypes({ includeInactive: true }),
     // listEmployeeDocuments throws on a read error (Expiring Files relies on that): catch it here so a bad read shows an alert in this tab, not the admin error page.
     listEmployeeDocuments(employeeId).catch((error) => {
       console.error('[documents] listEmployeeDocuments', { error })
@@ -44,7 +47,10 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
     requireDocumentEdit(),
     getEmployeeLite(supabase, employeeId),
     getLicenseHistory(employeeId),
+    getIsSupervisor(supabase, employeeId),
   ])
+
+  const types = allTypes.filter((t) => t.is_active !== false)
 
   // A failed employee read is not "not a guard": the 201 panels are replaced by an alert instead of silently vanishing.
   const empReadFailed = empRead === EMPLOYEE_LITE_READ_ERROR
@@ -110,7 +116,7 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   if (isGuard && emp) {
     try {
       const admin = createAdminClient()
-      const rows = await loadCopyStatus(supabase, { today, employeeIds: [emp.id], limit: 100 })
+      const rows = await loadCopyStatus(supabase, { today, employeeIds: [emp.id], limit: 100, wholeFile: true })
       const labels = new Map(rows.map((r) => [r.doc_key, r.doc_label ?? r.doc_key]))
       const typeById = new Map(types.map((t) => [t.id, t]))
       const [ledger, scans, deliveryMap, mismatchMap] = await Promise.all([
@@ -134,9 +140,37 @@ export default async function DocumentsTab({ employeeId }: { employeeId: string 
   }
   const licenseType = types.find((t) => t.key === 'security_license')
 
+  // The 201 Files checklist: every applicable type, plus the earlier versions of each scan (already loaded for a guard's copy card; read here otherwise).
+  const checklist = records === null ? null : buildChecklist201(allTypes, records, { isSupervisor, licenseExpiry: emp?.licenseExpiryDate ?? null, licenseGeneration: emp ? (emp.licenseGeneration ?? null) : undefined }, today)
+  let versionScans: ScanHistoryEntry[] | null = copy?.scans ?? null
+  if (!copy && records !== null) {
+    try {
+      const typeById = new Map(types.map((t) => [t.id, t]))
+      versionScans = await loadScanHistory(supabase, createAdminClient(), employeeId, (docKey, typeId) => {
+        const raw = docKey ?? (typeId ? typeById.get(typeId)?.key : null) ?? ''
+        const key = raw === 'security_license' ? 'lesc' : raw
+        return { key, label: typeById.get(typeId ?? '')?.label ?? key }
+      })
+    } catch (error) {
+      console.error('[documents] loadScanHistory', { error })
+      versionScans = null
+    }
+  }
+
   return (
     <div className="space-y-4">
       {empReadFailed && <LoadFailedAlert what="the 201 file details" />}
+      {checklist && (
+        <Checklist201Panel
+          employeeId={employeeId}
+          checklist={checklist}
+          scans={versionScans}
+          documentTypes={types}
+          canEdit={gate.ok}
+          licenseExpiry={emp ? { known: true, value: emp.licenseExpiryDate } : { known: false }}
+          licenseGeneration={emp ? { known: true, value: emp.licenseGeneration ?? null } : { known: false }}
+        />
+      )}
       {/* Records failed but history loaded: the panel stays (alert in place of the grid) so the history is not lost. */}
       {isGuard && doc201ReadFailed && doc201Events === null && <LoadFailedAlert what="the 201 files" />}
       {isGuard && (!doc201ReadFailed || doc201Events !== null) && (

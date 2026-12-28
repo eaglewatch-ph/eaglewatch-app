@@ -68,9 +68,9 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }))
 
-const T_NBI = 'type-nbi'
-const T_DRUG = 'type-drug'
-const T_LESC = 'type-lesc'
+const T_NBI = '00000000-0000-4000-8000-0000000000c1'
+const T_DRUG = '00000000-0000-4000-8000-0000000000c2'
+const T_LESC = '00000000-0000-4000-8000-0000000000c3'
 
 import { upsertDocumentRecord } from '../documents'
 

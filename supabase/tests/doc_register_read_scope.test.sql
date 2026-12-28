@@ -11,8 +11,8 @@
 --     HR-only type's folder, on insert, type change and file change
 --   closing a type to HR only (20270311110000): refused while a scan of it, or one in its folder (record, unpurged old scan, renewal
 --     submission outside its renewals/ folder), would stay readable outside HR; a clean type closes and the supervisor loses its scan;
---     opening and other edits pass. A key change of a closed type is checked like a close (refused while its renewals sit under the old key),
---     and a transaction that is not READ COMMITTED cannot close
+--     opening and other edits pass. The key of a closed type cannot change (also not in the update that closes it); an open type's can.
+--     A transaction that is not READ COMMITTED cannot close, nor write a record scan or a renewal submission
 --   renewal submission writes (same file): for an HR-only type a new or repointed scan path outside renewals/<emp>/<key>/ is refused; a
 --     status change of an older row and an open type are not checked
 --   renewal scans of an HR-only type (same file): renewals/<emp>/<key>/f (the licence: lesc), folder or catalog key in any case -> in-scope
@@ -21,7 +21,7 @@
 --          covering supervisor -> the covered detachment; an sa-role account with a plain link -> that detachment
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(164);
+select plan(168);
 -- deletes the matching scans as the caller (the delete section at the end runs as a supervisor)
 create function pg_temp.del_scans(p_like text) returns bigint language plpgsql as $f$
 declare n bigint;
@@ -602,8 +602,8 @@ reset role;
 update public.document_types set hr_only = false where key = 'security_license';
 
 -- ---- I (after the close). a key change, a later submission and a mixed-case key (20270311110000) ------------------------------
--- Catches: renaming a closed type, or writing a submission after the close, leaving a renewal scan of an HR-only type in a folder the
--- read rule does not hide; a catalog key with capitals passing the close while its own folder stays readable.
+-- Catches: renaming a closed type (an uploaded, not yet submitted scan has no row) or writing a submission after the close, leaving a
+-- renewal scan of an HR-only type in a folder the read rule does not hide; a catalog key with capitals passing the close while its own folder stays readable.
 -- guard A's renewal scan name in a key folder
 create function pg_temp.rn_path(p_folder text, p_file text) returns text language sql as
   $f$ select 'renewals/d0c2e000-0000-4000-9000-000000000005/' || p_folder || '/' || p_file $f$;
@@ -614,40 +614,42 @@ create function pg_temp.rn_submit(p_type uuid, p_path text) returns void languag
 $f$;
 create function pg_temp.sees(p_name text) returns bigint language sql as
   $f$ select count(*) from storage.objects o where o.bucket_id = 'employee-documents' and o.name = p_name $f$;
--- changes a type's key: 'changed', or the refusal as SQLSTATE, message and DETAIL
-create function pg_temp.cl_rekey(p_id uuid, p_key text) returns text language plpgsql as $f$
-declare s text; m text; d text;
-begin
-  update public.document_types set key = p_key where id = p_id;
-  return 'changed';
-exception when others then
-  get stacked diagnostics s = returned_sqlstate, m = message_text, d = pg_exception_detail;
-  return concat_ws(' ', s, m, d);
-end $f$;
 insert into public.document_types (id, key, label, requires_expiry, hr_only) values
   ('d0c2e000-0000-4000-8000-00000000c301', 'pgtap_cl_key',       'pgTAP key change',             false, false),
   ('d0c2e000-0000-4000-8000-00000000c302', 'pgtap_cl_empty',     'pgTAP key change, no renewal', false, true),
   ('d0c2e000-0000-4000-8000-00000000c303', 'pgtap_cl_w',         'pgTAP write after close',      false, true),
   ('d0c2e000-0000-4000-8000-00000000c304', 'pgtap_cl_MixedCase', 'pgTAP mixed-case key',         false, false),
-  ('d0c2e000-0000-4000-8000-00000000c305', 'pgtap_cl_old',       'pgTAP older row',              false, false);
+  ('d0c2e000-0000-4000-8000-00000000c305', 'pgtap_cl_old',       'pgTAP older row',              false, false),
+  ('d0c2e000-0000-4000-8000-00000000c306', 'pgtap_cl_mv',        'pgTAP rename open',            false, false);
 insert into storage.objects (bucket_id, name)
 select 'employee-documents', pg_temp.rn_path(k, f) from (values ('pgtap_cl_key', 'key.pdf'), ('pgtap_cl_from', 'w-other.pdf'),
   ('pgtap_cl_w', 'w-own.pdf'), ('pgtap_cl_from', 'w-moved.pdf'), ('pgtap_cl_from', 'w-old.pdf'), ('pgtap_cl_zz', 'w-open.pdf'),
   ('pgtap_cl_MixedCase', 'mx.pdf')) v(k, f);
 select pg_temp.rn_submit('d0c2e000-0000-4000-8000-00000000c301', pg_temp.rn_path('pgtap_cl_key', 'key.pdf'));
 update public.document_types set hr_only = true where id = 'd0c2e000-0000-4000-8000-00000000c301';
-select is(pg_temp.cl_rekey('d0c2e000-0000-4000-8000-00000000c301', 'pgtap_cl_key_old'), pg_temp.cl_refused(0, 0, 0, 1, 0),
-  'I30. key change: refused while the closed type has a renewal scan under its current key');
+select throws_ok($$ update public.document_types set key = 'pgtap_cl_key_old' where id = 'd0c2e000-0000-4000-8000-00000000c301' $$,
+  '22023', 'hr_only_type_key_locked', 'I30. key change: refused for a closed type with a renewal scan');
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000002","role":"authenticated"}', true);
 select is(pg_temp.sees(pg_temp.rn_path('pgtap_cl_key', 'key.pdf')), 0::bigint, 'I31. key change: the in-scope supervisor still cannot read that scan');
 reset role;
-select lives_ok($$ update public.document_types set key = 'pgtap_cl_empty_2' where id = 'd0c2e000-0000-4000-8000-00000000c302' $$,
-  'I32. key change: allowed for a closed type with no renewal scan');
+select throws_ok($$ update public.document_types set key = 'pgtap_cl_empty_2' where id = 'd0c2e000-0000-4000-8000-00000000c302' $$,
+  '22023', 'hr_only_type_key_locked', 'I32. key change: refused for a closed type with no renewal row (an upload may not be submitted yet)');
+select lives_ok($$ update public.document_types set key = 'pgtap_cl_mv_2' where id = 'd0c2e000-0000-4000-8000-00000000c306' $$,
+  'I32b. key change: an open type can be renamed');
+select throws_ok($$ update public.document_types set key = 'pgtap_cl_mv_3', hr_only = true where id = 'd0c2e000-0000-4000-8000-00000000c306' $$,
+  '22023', 'hr_only_type_key_locked', 'I32c. key change: refused in the same update that closes the type');
 -- a text check: pgTAP is one transaction, and the isolation level cannot change after its first query
 select ok(pg_get_functiondef('public.document_types_close_scan_check()'::regprocedure)
             ~ $re$current_setting\('transaction_isolation'\) <> 'read committed' THEN\s+RAISE EXCEPTION 'hr_only_close_needs_read_committed'.*LOCK TABLE$re$,
   'I33. close: a transaction that is not READ COMMITTED is refused before anything is counted');
+-- the two folder triggers: refused after the no-change short-circuit, so a status-only update is never blocked
+select ok(pg_get_functiondef('public.doc201_renewal_hr_only_scan_folder()'::regprocedure)
+            ~ $re$RETURN NEW;\s+END IF;\s+END IF;.*current_setting\('transaction_isolation'\) <> 'read committed' THEN\s+RAISE EXCEPTION 'hr_only_scan_folder_needs_read_committed'.*IF EXISTS$re$,
+  'I33b. submission: a transaction that is not READ COMMITTED is refused before the type is read');
+select ok(pg_get_functiondef('public.edr_hr_only_scan_folder()'::regprocedure)
+            ~ $re$RETURN NEW;\s+END IF;\s+END IF;.*IF NEW\.file_path IS NOT NULL AND current_setting\('transaction_isolation'\) <> 'read committed' THEN\s+RAISE EXCEPTION 'hr_only_scan_folder_needs_read_committed'.*EXISTS$re$,
+  'I33c. record with a scan: a transaction that is not READ COMMITTED is refused before the type is read');
 set local role service_role;
 select throws_ok($$ select pg_temp.rn_submit('d0c2e000-0000-4000-8000-00000000c303', pg_temp.rn_path('pgtap_cl_from', 'w-other.pdf')) $$,
   '22023', 'hr_only_scan_folder', 'I34. submission after the close: a scan in another type''s renewals folder is refused');

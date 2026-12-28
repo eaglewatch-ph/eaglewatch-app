@@ -25,6 +25,7 @@ import { diffFields } from '@/lib/detachments/diff-fields'
 import { shouldBlockDelete, withoutCascadeLedgers, type DeleteBlocker } from '@/lib/detachments/delete-guard'
 import { duplicateBlockError, loadNameCandidates } from '@/lib/detachments/similar-names'
 import { isPermanentOutStatus } from '@/lib/employee-statuses'
+import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { parseEmailDayInput } from '@/lib/ddo/cadence'
 import { MCDO_CLIENT_ID } from '@/lib/mcdo-stores/constants'
 import { changeClassificationCore } from '@/lib/mcdo-stores/classify-detachment'
@@ -827,7 +828,7 @@ export async function updateDetachment(
       .select('employee_id, position, shift, promotion_order_label, employees!employee_id(status)')
       .eq('detachment_id', id)
     const rosterUnverified = 'Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.'
-    if (currentSupErr) {
+    if (currentSupErr || !currentSupRows) {
       // Fail CLOSED: without this read we can't preserve hidden permanent-out
       // assignments, and syncSupervisors' wipe-and-replace would destroy them
       // irreversibly. Aborting is cheap — the admin just retries. The
@@ -840,27 +841,27 @@ export async function updateDetachment(
 
     // #452: someone marked permanently out while this form was open has lost their assignment (DB trigger), but the
     // stale form still posts them. Only people this save would ADD are checked: current assignments stay as they are.
-    const currentIds = new Set(((currentSupRows ?? []) as any[]).map((r) => r.employee_id as string))
+    const currentIds = new Set((currentSupRows as any[]).map((r) => r.employee_id as string))
     const addedIds = [...new Set(assigned.map((a) => a.employee_id).filter((e) => !currentIds.has(e)))]
     const departed = new Map<string, string>()
-    if (addedIds.length > 0) {
-      const { data: addedRows, error: addedErr } = await (supabase as any)
-        .from('employees')
-        .select('id, full_name, status')
-        .in('id', addedIds)
-      if (addedErr) {
-        console.error('[updateDetachment] save-guard: failed to read the status of newly added supervisors:', addedErr)
-        return done({ error: rosterUnverified })
-      }
-      for (const r of ((addedRows ?? []) as any[])) {
+    try {
+      const addedRows = await selectInChunksStrict<any>(addedIds, (chunk) =>
+        (supabase as any).from('employees').select('id, full_name, status').in('id', chunk))
+      // Every id must come back: an error-less null or short reply would read as "nobody is out".
+      const found = new Set(addedRows.map((r) => r.id))
+      if (addedIds.some((e) => !found.has(e))) throw new Error('Employee rows missing from the reply')
+      for (const r of addedRows) {
         if (isPermanentOutStatus(r.status)) departed.set(r.id, r.full_name || 'One person')
       }
+    } catch (e) {
+      console.error('[updateDetachment] save-guard: failed to read the status of newly added supervisors:', e)
+      return done({ error: rosterUnverified })
     }
     if (departed.size > 0) {
       rosterNote = `${[...departed.values()].join(', ')} ${departed.size === 1 ? 'is' : 'are'} ${DEPARTED_SUPERVISOR_WARNING_TAIL}`
     }
 
-    for (const r of ((currentSupRows ?? []) as any[])) {
+    for (const r of (currentSupRows as any[])) {
       if (postedIds.has(r.employee_id)) continue
       if (!isPermanentOutStatus(r.employees?.status)) continue
       assigned.push({

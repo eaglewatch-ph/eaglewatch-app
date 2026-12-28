@@ -272,6 +272,23 @@ describe('updateDetachment — stale roster save (#452)', () => {
     expect(r.warning).toBeUndefined()
   })
 
+  // A network failure can resolve with no error and no (or too few) rows: read as "nobody is out", it writes them back.
+  it.each([
+    ['a null employees reply', 'employees.select', null],
+    ['a short employees reply', 'employees.select', [{ id: NEW, full_name: 'Synthetic New', status: 'on_duty' }]],
+    ['a null current-roster reply', 'detachment_supervisors.select', null],
+  ])('writes nothing about the roster on %s without an error', async (_case, read, data) => {
+    m.results['employees.select'] = {
+      data: [{ id: GONE, full_name: 'Synthetic Gone', status: 'on_duty' }, { id: NEW, full_name: 'Synthetic New', status: 'on_duty' }],
+      error: null,
+    }
+    m.results[read] = { data, error: null }
+    const r = await updateDetachment(POST, {}, rosterForm([GONE, NEW]))
+    expect(r.error).toBe('Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.')
+    expect(syncedIds()).toEqual([])
+    expect(m.upserts).toEqual([])
+  })
+
   it('changes no assignment when the added people cannot be checked', async () => {
     m.results['employees.select'] = { data: null, error: { message: 'boom' } }
     const r = await updateDetachment(POST, {}, rosterForm([NEW]))

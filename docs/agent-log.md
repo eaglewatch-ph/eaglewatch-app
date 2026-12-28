@@ -253,3 +253,4 @@ full record.
 - 2026-12-28 · #433 · Guards on the old address move to the new one by themselves when nothing is waiting to be sent (#397) · risk high · rounds 4 · arbiter 4 (opus 1) · awaiting-owner-merge · Codex 7d: 301 runs (116 high)
 - 2026-12-28 · #354 · Build(deps): Bump papaparse from 5.5.3 to 5.7.1 in the security group across 1 directory · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 306 runs (117 high)
 - 2026-12-28 · #461 · Transfer undo: the note above the loan rule says what the rule does (#317) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 310 runs (120 high)
+- 2026-12-28 · #463 · Promotions search finds everyone who matches, not only the first 100 (#457) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 310 runs (120 high)

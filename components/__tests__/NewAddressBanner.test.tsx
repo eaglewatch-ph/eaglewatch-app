@@ -24,7 +24,10 @@ vi.mock('@/lib/offline/queue', () => ({
   },
 }))
 
-import { NewAddressBanner, NEW_ADDRESS_DISMISSED_KEY, NEW_ADDRESS_SNOOZE_MS } from '../NewAddressBanner'
+import {
+  NewAddressBanner, AUTO_MOVE_DELAY_MS, NEW_ADDRESS_DISMISSED_KEY, NEW_ADDRESS_MOVED_KEY, NEW_ADDRESS_SNOOZE_MS,
+} from '../NewAddressBanner'
+import InstallPrompt from '@/components/pwa/InstallPrompt'
 
 const NOW = Date.parse('2026-11-20T08:00:00Z')
 
@@ -32,8 +35,10 @@ function setHost(hostname: string) {
   vi.stubGlobal('location', { ...window.location, hostname, href: `https://${hostname}/dashboard` })
 }
 
-async function mount() {
-  await act(async () => { render(<NewAddressBanner />) })
+async function mount(autoMove = true) {
+  let view!: ReturnType<typeof render>
+  await act(async () => { view = render(<NewAddressBanner autoMove={autoMove} />) })
+  return view
 }
 
 const rowsOf = (...statuses: string[]): Checked => ({ ok: true, rows: statuses.map((status) => ({ status })) })
@@ -359,11 +364,185 @@ describe('NewAddressBanner — content', () => {
   })
 })
 
+describe('NewAddressBanner — auto-move (#397)', () => {
+  const replace = vi.fn()
+  const probe = vi.fn<(url: string, init: RequestInit) => Promise<unknown>>()
+  const TARGET = 'https://ewiapp.eaglewatch.ph/dashboard/reports/guard?tab=mine'
+  const MOVING = /Taking you there in a few seconds/
+  const PLAIN = /Tap to switch/
+  const IOS_SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
+
+  const setUA = (ua: string) => vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(ua)
+  const setVisibility = (v: DocumentVisibilityState) => vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(v)
+  const goTo = (pathname: string) => {
+    nav.pathname = pathname
+    vi.stubGlobal('location', { ...window.location, pathname, search: '?tab=mine', hash: '#top', replace })
+  }
+  const wait = async (ms = AUTO_MOVE_DELAY_MS) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
+  const queueChanges = async (checked: Checked) => {
+    queue.listQueueChecked.mockResolvedValue(checked)
+    await act(async () => { queue.listeners.forEach((cb) => cb()) })
+  }
+
+  beforeEach(() => {
+    // Timers only: Date.now stays the NOW spy above.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    replace.mockReset()
+    probe.mockReset().mockResolvedValue({})
+    vi.stubGlobal('fetch', probe)
+    goTo('/dashboard/reports/guard')
+  })
+
+  afterEach(() => {
+    cleanup()
+    document.querySelectorAll('[data-test-dialog]').forEach((el) => el.remove())
+    vi.useRealTimers()
+  })
+
+  it.each<[string, () => Promise<void> | void]>([
+    ['a clean browser tab', () => {}],
+    ['a tab last moved over 3 days ago', () => window.localStorage.setItem(NEW_ADDRESS_MOVED_KEY, String(NOW - NEW_ADDRESS_SNOOZE_MS - 1))],
+    // The real banner: it is a role="dialog" that most browser-tab phones have on screen.
+    ['a tab showing the install prompt', async () => { setUA(IOS_SAFARI); await act(async () => { render(<InstallPrompt />) }) }],
+  ])('moves %s once, after the delay, to the same path and query', async (_name, arrange) => {
+    await arrange()
+    await mount()
+    expect(screen.getByText(MOVING)).toBeTruthy()
+    await wait(AUTO_MOVE_DELAY_MS - 1)
+    expect(replace).not.toHaveBeenCalled()
+    await wait(1)
+    expect(replace.mock.calls).toEqual([[TARGET]])
+    expect(window.localStorage.getItem(NEW_ADDRESS_MOVED_KEY)).toBe(String(NOW))
+    expect(probe.mock.calls[0]).toEqual([
+      'https://ewiapp.eaglewatch.ph/api/public/health',
+      expect.objectContaining({ mode: 'no-cors', cache: 'no-store', credentials: 'omit' }),
+    ])
+  })
+
+  it.each<[string, 'plain' | 'hidden', () => void]>([
+    ['a pending report', 'hidden', () => { queue.listQueueChecked.mockResolvedValue(rowsOf('pending')) }],
+    ['a sending report', 'hidden', () => { queue.listQueueChecked.mockResolvedValue(rowsOf('sending')) }],
+    ['a failed report', 'hidden', () => { queue.listQueueChecked.mockResolvedValue(rowsOf('failed')) }],
+    ['an unreadable queue', 'hidden', () => { queue.listQueueChecked.mockResolvedValue({ ok: false, unavailable: false }) }],
+    ['another account\'s draft', 'hidden', () => window.localStorage.setItem(`${DRAFT_PREFIX}uir:someone-else`, '{}')],
+    ['no connection', 'hidden', () => { setOnline(false) }],
+    ['a form page', 'hidden', () => goTo('/dashboard/reports/guard/uir/new')],
+    ['another host', 'hidden', () => setHost('ewiapp.eaglewatch.ph')],
+    ['"Later" within 3 days', 'hidden', () => window.localStorage.setItem(NEW_ADDRESS_DISMISSED_KEY, String(NOW - 60_000))],
+    ['an installed copy', 'plain', () => setStandalone(true)],
+    ['an in-app browser', 'plain', () => { setUA('Mozilla/5.0 (Linux; Android 13) [FB_IAB/FB4A;FBAV/440.0]') }],
+    ['a move within 3 days', 'plain', () => window.localStorage.setItem(NEW_ADDRESS_MOVED_KEY, String(NOW - NEW_ADDRESS_SNOOZE_MS + 60_000))],
+  ])('never moves with %s', async (_name, banner, arrange) => {
+    arrange()
+    await mount()
+    await wait(3 * AUTO_MOVE_DELAY_MS)
+    expect(replace).not.toHaveBeenCalled()
+    expect(probe).not.toHaveBeenCalled()
+    expect(screen.queryByText(MOVING)).toBeNull()
+    expect(screen.queryByRole('status') !== null).toBe(banner === 'plain')
+  })
+
+  it('never moves under View as (autoMove false)', async () => {
+    await mount(false)
+    await wait(3 * AUTO_MOVE_DELAY_MS)
+    expect(replace).not.toHaveBeenCalled()
+    if (screen.queryByText(PLAIN) === null) throw new Error('plain banner missing')
+  })
+
+  type View = Awaited<ReturnType<typeof mount>>
+  const DRAFT = `${DRAFT_PREFIX}uir:u1`
+  const openDialog = () => {
+    const el = document.createElement('div')
+    el.setAttribute('role', 'dialog')
+    el.setAttribute('data-test-dialog', '')
+    document.body.appendChild(el)
+  }
+  it.each<[string, (view: View) => unknown, (view: View) => unknown]>([
+    ['a draft', () => act(async () => { writeDraft(DRAFT, { a: 1 }, NOW) }), () => act(async () => { removeDraft(DRAFT) })],
+    ['a queued report', () => queueChanges(rowsOf('pending')), () => queueChanges(rowsOf())],
+    ['a move to a form page',
+      (view) => { goTo('/dashboard/settings'); return act(async () => { view.rerender(<NewAddressBanner autoMove />) }) },
+      (view) => { goTo('/dashboard/reports/guard'); return act(async () => { view.rerender(<NewAddressBanner autoMove />) }) }],
+    ['a hidden tab',
+      () => { setVisibility('hidden'); return act(async () => { document.dispatchEvent(new Event('visibilitychange')) }) },
+      () => { setVisibility('visible'); return act(async () => { document.dispatchEvent(new Event('visibilitychange')) }) }],
+    ['an open dialog', () => openDialog(), () => document.querySelector('[data-test-dialog]')!.remove()],
+  ])('holds back for %s during the wait, and waits again once it is gone', async (_name, appear, clear) => {
+    const view = await mount()
+    await wait(AUTO_MOVE_DELAY_MS / 2)
+    await appear(view)
+    await wait(AUTO_MOVE_DELAY_MS)
+    expect(replace).not.toHaveBeenCalled()
+    await clear(view)
+    await wait(AUTO_MOVE_DELAY_MS / 2 - 1)
+    expect(replace).not.toHaveBeenCalled()
+    await wait(AUTO_MOVE_DELAY_MS)
+    expect(replace).toHaveBeenCalledTimes(1)
+  })
+
+  it('"Later" during the wait blocks the move', async () => {
+    await mount()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /later/i })) })
+    await wait(3 * AUTO_MOVE_DELAY_MS)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, 'queue' | 'probe', () => unknown]>([
+    ['a report queued during the last queue read', 'queue', () => queueChanges(rowsOf('pending'))],
+    ['a report queued during the probe', 'probe', () => queueChanges(rowsOf('pending'))],
+    // Written straight to storage: no event announces it, only the re-read after the awaits sees it.
+    ['a draft that appears unannounced during the probe', 'probe', () => window.localStorage.setItem(DRAFT, '{}')],
+  ])('does not move for %s', async (_name, step, appear) => {
+    await mount()
+    let release!: () => void
+    const held = new Promise<void>((r) => { release = r })
+    if (step === 'queue') queue.listQueueChecked.mockReturnValueOnce(held.then(() => rowsOf()))
+    else probe.mockReturnValueOnce(held)
+    await wait()
+    await appear()
+    await act(async () => { release() })
+    await wait(3 * AUTO_MOVE_DELAY_MS)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, (url: string, init: RequestInit) => Promise<unknown>]>([
+    ['fails', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['never answers', (_url, init) => new Promise((_resolve, reject) => {
+      init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+    })],
+  ])('stays, with the plain banner and no retry, when the new address %s', async (_name, answer) => {
+    probe.mockImplementation(answer)
+    await mount()
+    await wait()
+    await wait(5_000)
+    expect(screen.getByText(PLAIN)).toBeTruthy()
+    await wait(3 * AUTO_MOVE_DELAY_MS)
+    expect(replace).not.toHaveBeenCalled()
+    expect(probe).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not move when the stamp does not stick (no way to stop a loop)', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {})
+    await mount()
+    await wait()
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(replace).not.toHaveBeenCalled()
+    expect(screen.getByText(PLAIN)).toBeTruthy()
+  })
+
+  it('unmounting cancels the move', async () => {
+    const view = await mount()
+    view.unmount()
+    await wait(3 * AUTO_MOVE_DELAY_MS)
+    expect(replace).not.toHaveBeenCalled()
+  })
+})
+
 describe('NewAddressBanner — where it is mounted', () => {
   it('sits in the dashboard layout inside its own RootWidgetBoundary', async () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const src = readFileSync(resolve(__dirname, '../../app/dashboard/layout.tsx'), 'utf8')
-    expect(src).toMatch(/<RootWidgetBoundary label="NewAddressBanner">\s*<NewAddressBanner \/>\s*<\/RootWidgetBoundary>/)
+    expect(src).toMatch(/<RootWidgetBoundary label="NewAddressBanner">\s*<NewAddressBanner autoMove=\{!impersonating\} \/>\s*<\/RootWidgetBoundary>/)
   })
 })

@@ -254,9 +254,10 @@ export default async function DashboardLayout({
                 <RetroGateBanner reason={retro.reason} curriculumName={retro.curriculumName} daysLeft={retroDaysLeft(retro.graceEndsAt, getRequestNow())} />
               )}
               {/* Move off eaglewatch.vercel.app (#2087): renders only on that address, and only while this phone has no
-                  unsent report or draft. Below the gate banners so it never outranks them; own boundary like its neighbours. */}
+                  unsent report or draft; in a browser tab it then moves there by itself (#397), never under View as.
+                  Below the gate banners so it never outranks them; own boundary like its neighbours. */}
               <RootWidgetBoundary label="NewAddressBanner">
-                <NewAddressBanner />
+                <NewAddressBanner autoMove={!impersonating} />
               </RootWidgetBoundary>
               {/* Reports (never fixes) whatever makes a dashboard page wider
                   than the window — this <main> has no x-clip, so it is visible

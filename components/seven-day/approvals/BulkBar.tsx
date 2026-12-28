@@ -12,8 +12,8 @@ export function BulkBar({ selection, onApprove, onClear }: { selection: readonly
   const tooMany = selection.length > SEVEN_DAY_MAX_BULK_CASES
   return (
     <div role="region" aria-label="Selected cases" className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
-      <p className="mr-auto text-sm font-medium">{plural(selection.length, 'case')}, {plural(days, 'day')} selected</p>
-      <Button type="button" className={TAP_MD} disabled={tooMany} onClick={onApprove}>
+      <p className="w-full text-sm font-medium sm:mr-auto sm:w-auto">{plural(selection.length, 'case')}, {plural(days, 'day')} selected</p>
+      <Button type="button" className={`${TAP_MD} flex-1 sm:flex-none`} disabled={tooMany} onClick={onApprove}>
         {tooMany ? `Approve up to ${SEVEN_DAY_MAX_BULK_CASES} at a time` : 'Approve selected'}
       </Button>
       <Button type="button" variant="outline" className={TAP_MD} onClick={onClear}>Clear</Button>

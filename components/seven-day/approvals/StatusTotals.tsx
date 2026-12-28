@@ -25,13 +25,13 @@ export function StatusTotals({ view, onView, waiting, truncated, others, month, 
   onMonth: (month: string) => void
   monthPending: boolean
 }) {
-  const total = (key: ApprovalView, label: string, value: string) => (
+  const total = (key: ApprovalView, label: string, value: string, className?: string) => (
     <Button
       type="button"
       variant="outline"
       aria-pressed={view === key}
       onClick={() => onView(key)}
-      className={cn(TAP_MD, 'h-auto flex-col items-start gap-0 whitespace-normal py-2 text-left aria-pressed:border-primary aria-pressed:bg-muted aria-pressed:ring-1 aria-pressed:ring-primary')}
+      className={cn(TAP_MD, 'h-auto flex-col items-start gap-0 whitespace-normal py-2 text-left aria-pressed:border-primary aria-pressed:bg-muted aria-pressed:ring-1 aria-pressed:ring-primary', className)}
     >
       <span className="text-xs font-normal text-muted-foreground">{label}</span>
       <span className="text-base font-semibold tabular-nums">{value}</span>
@@ -42,14 +42,14 @@ export function StatusTotals({ view, onView, waiting, truncated, others, month, 
     : truncated ? `${waiting.cases} shown` : `${plural(waiting.cases, 'case')}, ${plural(waiting.days, 'day')}`
 
   return (
-    <div className="flex flex-wrap items-stretch gap-2">
-      {total('for_approval', VIEW_LABELS.for_approval, waitingText)}
+    <div className="grid grid-cols-2 items-stretch gap-2 sm:flex sm:flex-wrap">
+      {total('for_approval', VIEW_LABELS.for_approval, waitingText, 'col-span-2')}
       {total('pending_sa', VIEW_LABELS.pending_sa, count('pending_sa'))}
       {total('returned', VIEW_LABELS.returned, count('returned'))}
-      <div className="flex flex-wrap items-stretch gap-2" aria-busy={monthPending}>
+      <div className="col-span-2 grid grid-cols-2 items-stretch gap-2 sm:flex sm:flex-wrap" aria-busy={monthPending}>
         {total('approved', `${VIEW_LABELS.approved}, duties in ${monthLabel(month)}`, count('approved'))}
         {total('rejected', `${VIEW_LABELS.rejected}, duties in ${monthLabel(month)}`, count('rejected'))}
-        <select aria-label="Month of approved and rejected duties" value={pickedMonth} onChange={(e) => onMonth(e.target.value)} className={`${TAP_SELECT_MD} self-center rounded-lg border bg-background px-3 py-2 text-base md:text-sm`}>
+        <select aria-label="Month of approved and rejected duties" value={pickedMonth} onChange={(e) => onMonth(e.target.value)} className={`${TAP_SELECT_MD} col-span-2 self-center rounded-lg border bg-background px-3 py-2 text-base md:text-sm`}>
           {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
         </select>
       </div>

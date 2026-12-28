@@ -1518,8 +1518,8 @@ select is((select string_agg(c.schemaname || '.' || c.relname || ' +' || (c.n_tu
               and c.relname not in ('s_after', 'i_after')
               and (c.n_tup_ins, c.n_tup_upd, c.n_tup_del) is distinct from (coalesce(b.n_tup_ins, 0), coalesce(b.n_tup_upd, 0), coalesce(b.n_tup_del, 0))
               and c.relname not in ('deployment_stat_daily', 'deployment_stat_import_state')),
-  'public.guard_movement_audit +20/0/0, public.guard_movement_reports +20/0/0, public.roster_import_movements +20/0/0',
-  'the whole transaction between the snapshot and now wrote only the 20 movements and their audit and provenance rows: no other table was touched (the recompute''s own statistics tables aside)');
+  'public.ao_control_no_days +4/15/0, public.guard_movement_audit +20/0/0, public.guard_movement_reports +20/0/0, public.roster_import_movements +20/0/0',
+  'the whole transaction between the snapshot and now wrote only the 20 movements, their audit and provenance rows and the AO day counters (#396: the 19 returned orders are numbered): no other table was touched (the recompute''s own statistics tables aside)');
 
 -- ---- 9f. idempotent; a second call by service_role files nothing ----
 select set_config('t5.movements', (select count(*) from public.guard_movement_reports)::text, true);

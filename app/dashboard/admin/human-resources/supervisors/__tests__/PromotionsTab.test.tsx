@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { __resetUrlParamsOptimistic } from '@/lib/use-url-params'
 
 // The failure caught: a direction or page link built from the last rendered URL dropped a search that was still loading.
-const { push, url } = vi.hoisted(() => ({ push: vi.fn(), url: new URLSearchParams('view=promotions&page=2') }))
+const { push, url, loader, history } = vi.hoisted(() => ({
+  push: vi.fn(),
+  url: new URLSearchParams('view=promotions&page=2'),
+  loader: vi.fn(),
+  history: { rows: [] as Array<Record<string, unknown>> },
+}))
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push, replace: vi.fn() }),
@@ -37,9 +42,23 @@ vi.mock('../PromotionsFilterBar', async () => {
     },
   }
 })
-vi.mock('@/lib/employees/reclassification-history', () => ({
-  loadReclassificationHistory: async () => ({ rows: [], total: 120, pageSize: 50 }),
+vi.mock('@/lib/employees/reclassification-history', () => ({ loadReclassificationHistory: loader }))
+vi.mock('server-only', () => ({}))
+// Stands in for PostgREST with an exact count: a range starting past the total is an error (PGRST103) with no rows and no count.
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => ({
+    from: () => {
+      const b: Record<string, unknown> = {}
+      for (const f of ['select', 'order']) b[f] = () => b
+      b.range = async (from: number, to: number) =>
+        from > history.rows.length
+          ? { data: null, count: null, error: { code: 'PGRST103' } }
+          : { data: history.rows.slice(from, to + 1), count: history.rows.length, error: null }
+      return b
+    },
+  }),
 }))
+vi.mock('@/components/datetime/PhtDateTime', () => ({ PhtDateTime: () => null }))
 vi.mock('@/components/admin/queue-page/ExportCsvButton', () => ({ default: () => null }))
 
 import PromotionsTab from '../PromotionsTab'
@@ -49,6 +68,7 @@ const pushed = () => Object.fromEntries(new URL(push.mock.lastCall![0] as string
 beforeEach(() => {
   __resetUrlParamsOptimistic()
   push.mockClear()
+  loader.mockReset().mockResolvedValue({ rows: [], total: 120, pageSize: 50, page: 2 })
 })
 
 describe('Promotions tab links', () => {
@@ -62,5 +82,28 @@ describe('Promotions tab links', () => {
     fireEvent.click(screen.getByText('3'))
     expect(pushed()).toEqual({ view: 'promotions', q: 'sample', dir: 'demote', page: '3' })
     expect(push.mock.lastCall![1]).toEqual({ scroll: true })
+  })
+})
+
+describe('Promotions tab page past the end of the list', () => {
+  // Caught: a page number taken from a longer list showed "No reclassifications yet." with no pager although rows match.
+  // 100 rows is the edge where the database answers with an empty page instead of an error.
+  it.each([
+    { matching: 5, shown: 5, lastPage: null },
+    { matching: 100, shown: 50, lastPage: '2' },
+  ])('page 3 of $matching rows shows the last page that exists', async ({ matching, shown, lastPage }) => {
+    const actual = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>('@/lib/employees/reclassification-history')
+    loader.mockImplementation(actual.loadReclassificationHistory)
+    history.rows = Array.from({ length: matching }, (_, i) => ({
+      id: `r${i}`, employee_id: `e${i}`, guard_code: null, from_type: 'guard', to_type: 'supervisor', direction: 'promote',
+      reason: null, changed_at: '2026-01-05T00:00:00Z', changed_by: null, employees: { full_name: `Sample Person ${i}` }, detachments: null,
+    }))
+
+    render(await PromotionsTab({ page: 3 }))
+
+    expect(screen.getAllByText(/^Sample Person/)).toHaveLength(shown)
+    // Five rows are one page, so there is no pager; with 100 rows the pager marks page 2.
+    if (lastPage) expect(screen.getByText(lastPage, { selector: 'a' }).getAttribute('aria-current')).toBe('page')
+    else expect(screen.queryByText('1', { selector: 'a' })).toBeNull()
   })
 })

@@ -21,7 +21,7 @@ export default async function PromotionsTab({
   to?: string
   q?: string
 }) {
-  const { rows, total, pageSize } = await loadReclassificationHistory({ page, direction, from, to, q })
+  const { rows, total, pageSize, page: shownPage } = await loadReclassificationHistory({ page, direction, from, to, q })
   const pages = Math.max(1, Math.ceil(total / pageSize))
 
   return (
@@ -72,7 +72,7 @@ export default async function PromotionsTab({
           </tbody>
         </table>
       </div>
-      {pages > 1 && <PromotionsPager page={page} pages={pages} />}
+      {pages > 1 && <PromotionsPager page={shownPage} pages={pages} />}
     </div>
   )
 }

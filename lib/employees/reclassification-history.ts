@@ -25,7 +25,7 @@ export async function loadReclassificationHistory(opts: {
   from?: string   // 'YYYY-MM-DD'
   to?: string     // 'YYYY-MM-DD'
   q?: string
-}): Promise<{ rows: ReclassificationRow[]; total: number; pageSize: number }> {
+}): Promise<{ rows: ReclassificationRow[]; total: number; pageSize: number; page: number }> {
   const supabase = await createClient()
   const page = Math.max(1, opts.page ?? 1)
   const fromIdx = (page - 1) * PAGE_SIZE
@@ -67,7 +67,15 @@ export async function loadReclassificationHistory(opts: {
       : query.eq('id', '00000000-0000-0000-0000-000000000000') // no possible match
   }
 
-  const { data, count } = await query.range(fromIdx, toIdx)
+  const { data, count, error } = await query.range(fromIdx, toIdx)
+
+  // A page past the end of the list: an error (PGRST103) with no count, or an empty page when it starts exactly at the end.
+  // Show the last page that exists; page 1 is always readable and carries the total.
+  if (page > 1 && (error?.code === 'PGRST103' || (!error && data.length === 0))) {
+    const first = await loadReclassificationHistory({ ...opts, page: 1 })
+    const last = Math.ceil(first.total / PAGE_SIZE)
+    return last > 1 ? loadReclassificationHistory({ ...opts, page: last }) : first
+  }
 
   // Resolve changed_by UUIDs → emails via a single profiles query.
   const rawRows = (data ?? []) as any[]
@@ -98,5 +106,5 @@ export async function loadReclassificationHistory(opts: {
     changed_at: r.changed_at,
     changed_by_email: r.changed_by ? (emailById.get(r.changed_by) ?? null) : null,
   }))
-  return { rows, total: count ?? 0, pageSize: PAGE_SIZE }
+  return { rows, total: count ?? 0, pageSize: PAGE_SIZE, page }
 }

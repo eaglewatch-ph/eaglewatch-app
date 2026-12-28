@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation'
 import MenuLink from './MenuLink'
 import TabPendingIndicator from './TabPendingIndicator'
 import { NavBadge } from './NavBadge'
+import { LiveCountBadge } from './LiveCountBadge'
 import { TAP } from '@/lib/ui/tap-target'
 import type { LiveCountKey } from '@/lib/nav/nav-count'
 import { isNavLinkActive } from '@/lib/nav/active'
@@ -36,7 +37,7 @@ interface NavItemProps {
   badgeCappedSource?: NavBadgeCappedKey
   /** Badge colour. 'red' = alert (default), 'gray' = neutral at-a-glance count. */
   badgeTone?: 'red' | 'gray'
-  /** When set, the badge keeps itself current after its first value lands. */
+  /** When set, the badge keeps itself current after its first value lands. Without `badgeSource` it is the only source. */
   liveBadgeSource?: LiveCountKey
 }
 
@@ -70,6 +71,10 @@ export default function NavItem({ href, target, label, icon, matchPrefixes, excl
             tone={badgeTone ?? 'red'}
           />
         </Suspense>
+      )}
+      {/* A live source alone: no server count, the badge reads it after mount. */}
+      {!badgeSource && liveBadgeSource && (
+        <LiveCountBadge initialCount={null} source={liveBadgeSource} noun={badgeNoun ?? 'pending'} tone={badgeTone ?? 'red'} fetchOnMount />
       )}
       <TabPendingIndicator />
     </MenuLink>

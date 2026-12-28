@@ -77,6 +77,7 @@ export const SEGMENT_LABELS: Record<string, string> = {
   mcdonalds: "McDonald's",
   'planet-sports': 'Planet Sports',
   'seven-day-duty': '7th-Day Duty',
+  'seven-day-approvals': '7th-Day Approvals',
   'beyond-12-hours': 'Beyond 12 Hours',
   'awol-90d': 'AWOL 90 Days',
   'reports-trash': 'Reports Trash',

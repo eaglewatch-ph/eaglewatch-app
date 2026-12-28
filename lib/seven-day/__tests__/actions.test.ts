@@ -110,6 +110,14 @@ describe('audit', () => {
   })
 })
 
+describe('pages refreshed after a write', () => {
+  // Without it, Back to the approvals list shows the decided case still waiting (Next 16 keeps the old data).
+  it('includes the approvals list', async () => {
+    await decideSevenDay([DAY], [1], 'approved', null)
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/dashboard/reports/securityassistant/seven-day-approvals')
+  })
+})
+
 describe('the day re-read after a write', () => {
   const approved = { id: DAY, version: 3, status: 'approved', current_decision: { decided_by_name: 'Approver Uno' } }
   beforeEach(() => {

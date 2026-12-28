@@ -14,7 +14,7 @@ import type { DutyStreakWarning } from '@/components/reports/NonComplianceDashbo
 import type { SevenDayRights } from '@/lib/seven-day/rights'
 import type { SevenDayAdvance } from '@/lib/seven-day/types'
 import { TAP_MD } from '@/lib/ui/tap-target'
-import { ADVANCE_STATUS_LABELS } from './helpers'
+import { AdvanceRequestRow } from './AdvanceRequestRow'
 import type { DecideOutcome } from './DecideDialog'
 
 const FIRST_ROWS = 10
@@ -79,28 +79,7 @@ export function DutyStreakWarningPanel({ rows, advance, requestedGuards, rights,
           <div className="mt-4 space-y-2">
             <h3 className="text-sm font-semibold">Advance requests</h3>
             <ul className="space-y-2">
-              {advance.map((a) => {
-                const own = a.current_submission?.submitted_by_login === viewerId
-                return (
-                  <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border p-2 text-sm">
-                    <span className="font-medium break-words">{a.guard_full_name ?? '—'}</span>
-                    <span className="text-muted-foreground">day 7 expected <PhtDate ymd={a.expected_date} /></span>
-                    <StatusChip tone={a.status === 'approved' ? 'success' : a.status === 'rejected' ? 'danger' : 'warning'}>{ADVANCE_STATUS_LABELS[a.status]}</StatusChip>
-                    {a.current_submission && <span className="text-muted-foreground break-words">{a.current_submission.reason_text}</span>}
-                    {a.status === 'returned' && a.current_decision?.note && <span className="break-words">Returned: {a.current_decision.note}</span>}
-                    <span className="ml-auto flex flex-wrap gap-2">
-                      {rights.canSubmit && a.status === 'returned' && <Button type="button" className={TAP_MD} onClick={() => onResubmit(a)}>Resubmit</Button>}
-                      {rights.canDecide && a.status === 'for_approval' && !own && (
-                        <>
-                          <Button type="button" variant="success" className={TAP_MD} onClick={() => onDecide(a, 'approved')}>Approve</Button>
-                          <Button type="button" variant="outline" className={TAP_MD} onClick={() => onDecide(a, 'returned')}>Return</Button>
-                          <Button type="button" variant="destructive" className={TAP_MD} onClick={() => onDecide(a, 'rejected')}>Reject</Button>
-                        </>
-                      )}
-                    </span>
-                  </li>
-                )
-              })}
+              {advance.map((a) => <AdvanceRequestRow key={a.id} request={a} rights={rights} viewerId={viewerId} onResubmit={onResubmit} onDecide={onDecide} />)}
             </ul>
           </div>
         )}

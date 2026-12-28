@@ -7,7 +7,7 @@
 //   - input checks before the round trip: a text under 10 or over 1000 characters never reaches the database;
 //   - the answer in fixed words (errors.ts), never database or exception text (h34); NEXT_REDIRECT is rethrown;
 //   - one audit row per write with ids, counts and enums only: never a reason or a note;
-//   - one batched revalidate at the end (both clients' tab and Non-Compliance page, and the guard's deviations page).
+//   - one batched revalidate at the end (both clients' tab and Non-Compliance page, the approvals list, and the guard's deviations page).
 import * as Sentry from '@sentry/nextjs'
 import { revalidatePath } from 'next/cache'
 import { assertSectionView, requireSectionEdit } from '@/lib/admin-rbac/require'
@@ -63,12 +63,13 @@ function failed(action: string, text: string = SEVEN_DAY_GENERIC_ERROR): { error
   return { error: text }
 }
 
-/** One revalidate pass, after the write: both clients' tab and Non-Compliance page, plus the guard's deviations page when the guard is known. */
+/** One revalidate pass, after the write: both clients' tab and Non-Compliance page, the approvals list, plus the guard's deviations page when the guard is known. */
 function revalidateSevenDay(guardId: string | null): void {
   for (const client of ['mcdonalds', 'planet-sports']) {
     revalidatePath(`${BASE}/${client}/seven-day-duty`)
     revalidatePath(`${BASE}/${client}/noncompliance`)
   }
+  revalidatePath(`${BASE}/seven-day-approvals`)
   if (guardId) revalidatePath(`/dashboard/employees/${guardId}/deviations`)
 }
 

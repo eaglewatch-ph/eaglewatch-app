@@ -11,6 +11,7 @@ import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { isNextControlFlowError } from '@/lib/pdf/error-response'
 import { isUuid } from '@/lib/uuid'
 import { loadFailedText } from '@/lib/ui/failure-text'
+import { APPROVAL_CLIENTS, approvalKey, mergeApprovals, type ApprovalClientRead, type SevenDayApprovalList } from './approvals'
 import type {
   SevenDayAdvance,
   SevenDayClientKind,
@@ -28,6 +29,11 @@ import type {
 export const SEVEN_DAY_LOOKUP_CHUNK = 500
 const DEFAULT_LIMIT = 25
 const SEARCH_MAX = 200
+export const APPROVALS_PAGE_SIZE = 100
+/** Per client: 1,000 streaks waiting at once is far past anything real, so the loop stops there and says the list is cut. */
+export const APPROVALS_MAX_PAGES = 10
+/** Passes over a list of several pages before giving up on two equal ones. */
+const APPROVALS_MAX_PASSES = 4
 
 const loadError = (what: string) => ({ error: loadFailedText(what) })
 
@@ -119,6 +125,54 @@ export async function loadSevenDayPage(input: SevenDayPageInput): Promise<SevenD
     rethrowControlFlow(e)
     return loadError('the 7th-day duty list')
   }
+}
+
+/** One pass over every page of a client. */
+async function readApprovalPages(clientKind: SevenDayClientKind): Promise<SevenDayLoadResult<ApprovalClientRead & { pages: number }>> {
+  const read = { groups: [] as SevenDayGroup[], totalGroups: 0, truncated: false, advance: [] as SevenDayAdvance[], advanceForApproval: 0, pages: 0 }
+  do {
+    const page = await loadSevenDayPage({ clientKind, statuses: ['for_approval'], offset: read.pages * APPROVALS_PAGE_SIZE, limit: APPROVALS_PAGE_SIZE })
+    if ('error' in page) return page
+    // The advance list and its count are the same on every page of one client.
+    if (read.pages === 0) {
+      read.advance = page.data.advance.filter((a) => a.status === 'for_approval')
+      read.advanceForApproval = page.data.counts.advance_for_approval
+    }
+    read.groups.push(...page.data.groups)
+    read.totalGroups = page.data.total_groups
+    read.pages++
+  } while (read.pages * APPROVALS_PAGE_SIZE < read.totalGroups && read.pages < APPROVALS_MAX_PAGES)
+  read.truncated = read.pages * APPROVALS_PAGE_SIZE < read.totalGroups
+  return { ok: true, data: read }
+}
+
+/** What a pass saw: which cases, in which order, at which version. */
+const passSignature = (read: ApprovalClientRead) => JSON.stringify([read.totalGroups, read.groups.map((g) => [approvalKey(g), g.days.map((d) => [d.id, d.version])])])
+
+/** Each page is its own database read, so a decision or a new reason in between can move a waiting case into neither page. A list of more than one
+ *  page therefore counts only when two passes in a row saw exactly the same, each case once; if it never settles, it is passed on as cut. */
+async function readClientApprovals(clientKind: SevenDayClientKind): Promise<SevenDayLoadResult<ApprovalClientRead>> {
+  let last = await readApprovalPages(clientKind)
+  for (let pass = 2; pass <= APPROVALS_MAX_PASSES; pass++) {
+    if ('error' in last || last.data.pages === 1 || last.data.truncated) return last
+    const next = await readApprovalPages(clientKind)
+    if ('error' in next) return next
+    const eachOnce = new Set(next.data.groups.map(approvalKey)).size === next.data.totalGroups
+    if (eachOnce && passSignature(next.data) === passSignature(last.data)) return next
+    last = next
+  }
+  return 'error' in last ? last : { ok: true, data: { ...last.data, truncated: true } }
+}
+
+/** Everything waiting for an approver's decision, both clients merged (see approvals.ts). One client failing fails the whole list: half a list would look complete. */
+export async function loadSevenDayApprovals(): Promise<SevenDayLoadResult<SevenDayApprovalList>> {
+  const results = await Promise.all(APPROVAL_CLIENTS.map((c) => readClientApprovals(c)))
+  const reads: ApprovalClientRead[] = []
+  for (const r of results) {
+    if ('error' in r) return r
+    reads.push(r.data)
+  }
+  return { ok: true, data: mergeApprovals(reads) }
 }
 
 /** The group a `?case=<dutyId>` deep link points at, even when it is outside the list's filter. `data` is null when the day is not readable (not found or no access). */

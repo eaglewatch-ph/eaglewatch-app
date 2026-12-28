@@ -18,8 +18,8 @@ import type { SevenDayClientKind, SevenDayGroup, SevenDayStatus } from '@/lib/se
 import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import PlanetSportsTabBar from '@/components/nav/PlanetSportsTabBar'
 import { PageHeading } from '@/components/ui/page-heading'
+import { SevenDaySwitchAlerts } from '@/components/seven-day/SwitchAlerts'
 import { Button } from '@/components/ui/button'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import SevenDayQueue from '@/components/seven-day/SevenDayQueue'
 import { PayrollListButton } from '@/components/seven-day/PayrollListButton'
 import { loadPayrollPickerOptions } from '@/lib/seven-day/payroll-options'
@@ -99,13 +99,13 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
       <div className={cn(WIDE_PAGE, 'py-6 space-y-4')}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <PageHeading title="7th-Day Duty" caption="Every 7th straight duty day needs a reason from the SA and a decision from management." />
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-3">
+            {rights.canDecide && <Link href="/dashboard/reports/securityassistant/seven-day-approvals" className={`${TAP_MD} inline-flex items-center text-sm text-link hover:underline`}>All waiting for approval</Link>}
             <Button asChild variant="outline" className={TAP_MD}><Link href={`/dashboard/reports/securityassistant/${clientKind}/seven-day-duty/summary`}>Monthly summary</Link></Button>
             <PayrollListButton clientKind={clientKind} batches={'error' in payrollOptions ? [] : payrollOptions.data} loadError={'error' in payrollOptions ? payrollOptions.error : null} />
           </div>
         </div>
-        {switchUnread && <Alert role="status"><AlertDescription>We couldn&apos;t check whether 7th-Day Duty is switched on, so recording reasons and decisions is hidden for now. Reload the page to try again.</AlertDescription></Alert>}
-        {!switchUnread && !switchOn && <Alert role="status"><AlertDescription>7th-Day Duty is not switched on yet. Reasons and decisions can be recorded once it is.</AlertDescription></Alert>}
+        <SevenDaySwitchAlerts unread={switchUnread} on={switchOn} />
         <SevenDayQueue
           clientKind={clientKind} today={today} viewerId={user.id} rights={rights}
           page={pageData} loadError={'error' in page ? page.error : null}

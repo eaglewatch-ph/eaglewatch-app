@@ -58,6 +58,7 @@ exports[`admin palette output is pinned > admin pagesForViewer output is unchang
   "/dashboard/admin/training/compliance",
   "/kiosk",
   "/dashboard/reports/admin/sa-payroll",
+  "/dashboard/reports/securityassistant/seven-day-approvals",
   "/dashboard/admin/mcdo-uir-stats",
   "/dashboard/admin/reports-trash",
   "/dashboard/reports/securityassistant/uir/approved",

@@ -1,8 +1,7 @@
 'use client'
 
 // The 7th-Day Duty tab: sections by status, filters (all in the URL, read by the server), the deep-link banner, bulk copy, the dialogs and
-// the history drawer. Everything it receives is plain data. A finished write paints the day it re-read (else its new status and version) here
-// first (h22), so Copy right after a write has the new decision / reason; the action has already revalidated the page, so no refresh runs on success.
+// the history drawer. Everything it receives is plain data. A finished write is painted here first (use-painted-writes.ts); no refresh runs on success.
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -22,7 +21,8 @@ import { DutyStreakWarningPanel } from './DutyStreakWarningPanel'
 import { HistoryDrawer } from './HistoryDrawer'
 import { StreakGroupRow, type RowActions } from './StreakGroupRow'
 import { SubmitDialog, type SubmitTarget } from './SubmitDialog'
-import { SECTION_ORDER, SECTION_TITLES, guardLabel, type WriteDone } from './helpers'
+import { SECTION_ORDER, SECTION_TITLES, guardLabel } from './helpers'
+import { usePaintedWrites } from './use-painted-writes'
 
 const FATAL = { sources: [] as string[], fatal: true, timedOut: false, detail: null }
 const SEARCH_DEBOUNCE_MS = 400
@@ -61,33 +61,14 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
     startTransition(() => writeParams((p) => { for (const [k, v] of Object.entries(u)) { if (v === null || v === '') p.delete(k); else p.set(k, v) } }, opts))
   }, [writeParams])
 
-  // Painted results: day id -> new status / version (and the re-read day when the action had one), dropped as soon as the server sends fresh data.
-  const [overrides, setOverrides] = useState<Record<string, { status: SevenDayStatus; version: number; day: SevenDayDay | null }>>({})
-  const [advanceOverrides, setAdvanceOverrides] = useState<Record<string, { status: SevenDayAdvance['status']; version: number }>>({})
-  const [requestedGuards, setRequestedGuards] = useState<Set<string>>(new Set())
-  useEffect(() => { setOverrides({}); setAdvanceOverrides({}); setRequestedGuards(new Set()) }, [page, linkedGroup])
-
-  const paint = useCallback((g: SevenDayGroup): SevenDayGroup => ({
-    ...g, days: g.days.map((d) => {
-      const o = overrides[d.id]
-      return o ? (o.day ?? { ...d, status: o.status, version: o.version }) : d
-    }),
-  }), [overrides])
+  const { paint, paintAdvance, onDone, requestedGuards } = usePaintedWrites(page, linkedGroup)
   const groups = useMemo(() => (page?.groups ?? []).map(paint), [page, paint])
   const linked = useMemo(() => (linkedGroup ? paint(linkedGroup) : null), [linkedGroup, paint])
-  const advance = useMemo(() => (page?.advance ?? []).map((a) => (advanceOverrides[a.id] ? { ...a, ...advanceOverrides[a.id] } : a)), [page, advanceOverrides])
+  const advance = useMemo(() => (page?.advance ?? []).map(paintAdvance), [page, paintAdvance])
 
   const [submit, setSubmit] = useState<SubmitTarget | null>(null)
   const [decide, setDecide] = useState<{ target: DecideTarget; outcome: DecideOutcome } | null>(null)
   const [history, setHistory] = useState<SevenDayGroup | null>(null)
-
-  const onDone = (done: WriteDone) => {
-    if (done.kind === 'days') setOverrides((o) => ({ ...o, ...Object.fromEntries(done.rows.map((r) => [r.id, { status: r.status, version: r.version, day: r.day ?? null }])) }))
-    else {
-      setAdvanceOverrides((o) => ({ ...o, [done.row.id]: { status: done.row.status, version: done.row.version } }))
-      setRequestedGuards((s) => new Set(s).add(done.guardId))
-    }
-  }
 
   const actions: RowActions = {
     onJustify: (group, days) => setSubmit({ kind: 'days', group, days }),

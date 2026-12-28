@@ -319,6 +319,7 @@ export const PAGE_ROUTES: readonly string[] = [
   '/dashboard/reports/securityassistant/planet-sports/uir',
   '/dashboard/reports/securityassistant/planet-sports/uir/approved',
   '/dashboard/reports/securityassistant/planet-sports/uir/compliance',
+  '/dashboard/reports/securityassistant/seven-day-approvals',
   '/dashboard/reports/securityassistant/soundoff',
   '/dashboard/reports/securityassistant/soundoff/[id]',
   '/dashboard/reports/securityassistant/soundoff/[id]/edit',

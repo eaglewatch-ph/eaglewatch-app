@@ -139,8 +139,10 @@ export type DtrCellUir = {
    * none_owed     UIRs are required here but this guard has no counted duty day (no start recorded), so nothing is owed
    */
   state: 'lacking' | 'ok' | 'not_required' | 'none_owed'
-  /** UIRs filed for the guard's duty day (counted by the database view when the day counts). */
+  /** UIRs filed for the guard's duty day: at any site when the day counts (uir_guard_day_counts), else the listed ones. */
   filed: number
+  /** How many of `filed` are not in the viewer's own list: filed at a site the viewer cannot read. */
+  elsewhere: number
   /** The UIRs the viewer may read: id (detail page `/dashboard/reports/securityassistant/uir/<id>`), reference and review status. */
   uirs: { id: string; ref: string | null; status: string }[]
 }

@@ -6,6 +6,8 @@ type Row = Record<string, unknown>
 const h = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   rpcRows: [] as Row[],
+  countRows: [] as Row[],
+  countError: null as { message: string } | null,
   fromTables: [] as string[],
   requireSectionView: vi.fn(),
   requireSupervisorOrAdmin: vi.fn(),
@@ -37,9 +39,13 @@ vi.mock('@/lib/supabase/server', () => ({
         res({ data: cap === null ? rows() : rows().slice(0, cap), error: null, ...(wantCount ? { count: rows().length } : {}) })
       return q
     },
-    rpc: () => {
-      const q: Record<string, unknown> = { eq: () => q }
-      q.then = (res: (v: { data: unknown[]; error: null }) => unknown) => res({ data: h.rpcRows, error: null })
+    rpc: (fn: string) => {
+      const q: Record<string, unknown> = {}
+      for (const m of ['eq', 'order', 'range']) q[m] = () => q
+      q.then = (res: (v: { data: unknown[] | null; error: unknown }) => unknown) => res(
+        fn !== 'uir_guard_day_counts' ? { data: h.rpcRows, error: null }
+          : h.countError ? { data: null, error: h.countError }
+          : { data: h.countRows, error: null })
       return q
     },
   }),
@@ -80,6 +86,8 @@ beforeEach(() => {
     guard_uirs: [{ id: 'u1', uir_ref: 'UIR-1', review_status: 'pending' }],
   }
   h.rpcRows = []
+  h.countRows = []
+  h.countError = null
   h.loadAnchors.mockResolvedValue([{ id: 's1', guard_id: GUARD, type: 'start', submitted_at: '2026-10-05T07:32:00+08:00' }])
   h.requireSectionView.mockResolvedValue({ ok: true, access: { userId: 'u1', roles: ['sa'], isAdmin: false } })
   h.getSaActionableDetachmentIds.mockResolvedValue([DET])
@@ -99,7 +107,27 @@ describe('loadDtrCellCompliance', () => {
     expect(r.data.ownShift).toBe('DS')
     expect(r.data.violations.map((v) => v.text)).toEqual(['Late by 32 min (started 7:32 AM, store start 7:00 AM)'])
     expect(r.data.lateStartUnchecked).toBe(false)
-    expect(r.data.uir).toEqual({ state: 'lacking', filed: 1, uirs: [{ id: 'u1', ref: 'UIR-1', status: 'pending' }] })
+    expect(r.data.uir).toEqual({ state: 'lacking', filed: 1, elsewhere: 0, uirs: [{ id: 'u1', ref: 'UIR-1', status: 'pending' }] })
+  })
+
+  // Issue 411: the second report was filed at another SA's site, so the viewer's own list holds only one.
+  it('counts a UIR filed at another site: 2 filed / ok, one of them elsewhere, only the readable one linked', async () => {
+    h.countRows = [{ guard_id: GUARD, duty_date: DATE, uir_count: 2 }]
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir).toEqual({ state: 'ok', filed: 2, elsewhere: 1, uirs: [{ id: 'u1', ref: 'UIR-1', status: 'pending' }] })
+  })
+
+  it('keeps the list\'s own count when the function returns no row for the guard-day, never 0', async () => {
+    h.countRows = [{ guard_id: GUARD, duty_date: '2026-10-04', uir_count: 0 }]
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir).toMatchObject({ state: 'lacking', filed: 1, elsewhere: 0 })
+  })
+
+  it('a failed count read is the error result, never the viewer\'s own count shown as the total', async () => {
+    h.countError = { message: 'boom' }
+    expect(await loadDtrCellCompliance(input())).toEqual({ error: expect.stringContaining("Couldn't load") })
   })
 
   it('refuses a detachment outside the caller\'s scope and reads none of the cell data (a leak of another store\'s UIRs / hours)', async () => {

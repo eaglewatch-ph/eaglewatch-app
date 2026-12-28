@@ -1,13 +1,10 @@
 'use client'
 
+// The main action ("Open roster") and the "Action ···" menu of a Supervisors roster row.
 import Link from 'next/link'
-import { useState } from 'react'
-import { useResetTimer } from '@/lib/hooks/use-reset-timer'
-import { MoreHorizontal, Copy, Printer, CheckCircle2 } from 'lucide-react'
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { cn } from '@/lib/utils'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import RowMenu, { type RowMenuItem } from '@/components/admin/list/RowMenu'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
 export interface ClusterDetachment {
@@ -21,7 +18,18 @@ export interface ClusterDetachment {
   duty_ds_start: string | null
 }
 
-interface Props {
+export function SupervisorMainAction({ employeeId, supervisorName }: { employeeId: string; supervisorName: string | null }) {
+  return (
+    <Button asChild variant="outline" className={TAP_MD}>
+      {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
+      <Link href={`/dashboard/supervisors-portal/roster?view=${employeeId}`} aria-label={`Open roster of ${supervisorName ?? 'supervisor'}`}>
+        Open roster
+      </Link>
+    </Button>
+  )
+}
+
+interface MenuProps {
   employeeId: string
   supervisorName: string | null
   supervisorContact: string | null
@@ -56,19 +64,13 @@ function buildClipboardText(
   ].join('\n')
 }
 
-export default function SupervisorRowActions({
-  employeeId, supervisorName, supervisorContact, cluster,
-}: Props) {
-  const [copied, setCopied] = useState(false)
-  const flashTimer = useResetTimer()
-
+export function SupervisorMenu({ employeeId, supervisorName, supervisorContact, cluster }: MenuProps) {
   async function onCopy() {
     try {
       await navigator.clipboard.writeText(buildClipboardText(cluster, supervisorName, supervisorContact))
-      setCopied(true)
-      flashTimer.after(() => setCopied(false), 2000)
+      toast.success('Details copied.')
     } catch {
-      alert('Copy failed. Your browser may not allow clipboard access.')
+      toast.error('Copy failed. Your browser may not allow clipboard access.')
     }
   }
 
@@ -77,49 +79,9 @@ export default function SupervisorRowActions({
     ? `/dashboard/admin/human-resources/employees/${employeeId}/promotion-order?dets=${detIds}&print=1`
     : `/dashboard/admin/human-resources/employees/${employeeId}/promotion-order?print=1`
 
-  return (
-    <div className="flex justify-end gap-1.5">
-      <Link
-        href={`/dashboard/supervisors-portal/roster?view=${employeeId}`}
-        className={cn('px-2 py-0.5 bg-blue-600 text-white rounded text-xs hover:bg-blue-700 inline-flex items-center', TAP_MD)}
-      >
-        View
-      </Link>
-
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            aria-label={`${supervisorName ?? 'Supervisor'} actions`}
-            className={cn('px-2 py-0.5 bg-gray-100 text-gray-700 rounded text-xs hover:bg-gray-200 inline-flex items-center gap-1', TAP_MD)}
-          >
-            Action
-            <MoreHorizontal className="w-3 h-3" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-56">
-          <DropdownMenuItem asChild>
-            {/* tap-ok: DropdownMenuItem asChild merges flex items-center + TAP_MD onto this <a> via Radix Slot — verified in components/ui/dropdown-menu.tsx */}
-            <a href={printHref} target="_blank" rel="noreferrer">
-              <Printer className="w-3.5 h-3.5 mr-2" />
-              Print Promotion Order
-            </a>
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={onCopy}>
-            {copied ? (
-              <>
-                <CheckCircle2 className="w-3.5 h-3.5 mr-2 text-green-600" />
-                Copied!
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5 mr-2" />
-                Copy Detachment Details
-              </>
-            )}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
-  )
+  const items: RowMenuItem[] = [
+    { key: 'print', label: 'Print promotion order', href: printHref, newTab: true },
+    { key: 'copy', label: 'Copy detachment details', onSelect: () => { void onCopy() } },
+  ]
+  return <RowMenu who={supervisorName ?? 'supervisor'} items={items} />
 }

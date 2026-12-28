@@ -22,13 +22,13 @@ export default function PermanentOutBookmarkNotice({
   return (
     <div
       role="status"
-      className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800"
+      className="mb-3 flex items-start gap-2 rounded-lg border bg-warning-bg px-3 py-2.5 text-sm text-warning-fg"
     >
       <svg
         aria-hidden="true"
         viewBox="0 0 20 20"
         fill="currentColor"
-        className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-500"
+        className="mt-0.5 h-4 w-4 flex-shrink-0 text-warning-fg"
       >
         <path
           fillRule="evenodd"
@@ -40,13 +40,13 @@ export default function PermanentOutBookmarkNotice({
         <p className="font-medium">
           “{label}” personnel now live in the Permanent Out tab.
         </p>
-        <p className="mt-0.5 text-amber-700">
+        <p className="mt-0.5">
           This roster hides permanent-out supervisors, so filtering it by
           “{label}” always shows nothing.{' '}
           {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
           <Link
             href={permanentOutHref}
-            className="font-semibold underline underline-offset-2 hover:text-amber-900"
+            className="font-semibold underline underline-offset-2 hover:no-underline"
           >
             Open the Permanent Out tab →
           </Link>

@@ -1,5 +1,7 @@
 'use client'
 
+import { useId } from 'react'
+import { Button } from '@/components/ui/button'
 import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 import { TAP_SELECT_MD, TAP_MD } from '@/lib/ui/tap-target'
@@ -19,6 +21,8 @@ export default function SupervisorsToolbar({
   initial: { city?: string; sort?: string }
 }) {
   const { writeParams } = useUrlParams()
+  const sortId = useId()
+  const cityId = useId()
 
   function pushParam(key: string, value: string) {
     writeParams((sp) => {
@@ -28,21 +32,17 @@ export default function SupervisorsToolbar({
     })
   }
 
-  const selectCls = cn(
-    'text-base md:text-sm rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-slate-700 ' +
-    'focus:outline-none focus:ring-2 focus:ring-blue-400 hover:border-slate-400 transition-colors',
-    TAP_SELECT_MD,
-  )
+  const selectCls = cn('rounded-md border border-input bg-background px-2.5 text-base md:text-sm', TAP_SELECT_MD)
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mt-3">
-      <div className="flex items-center gap-1.5">
-        <label className="text-xs uppercase tracking-wide font-semibold text-slate-500">Sort</label>
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex items-center gap-2">
+        <label htmlFor={sortId} className="text-xs font-medium text-muted-foreground">Sort</label>
         <select
+          id={sortId}
           value={initial.sort ?? 'asc'}
           onChange={(e) => pushParam('sort', e.target.value === 'asc' ? '' : e.target.value)}
           className={selectCls}
-          aria-label="Sort supervisors"
         >
           {SORT_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
@@ -52,13 +52,13 @@ export default function SupervisorsToolbar({
         </select>
       </div>
 
-      <div className="flex items-center gap-1.5">
-        <label className="text-xs uppercase tracking-wide font-semibold text-slate-500">City</label>
+      <div className="flex items-center gap-2">
+        <label htmlFor={cityId} className="text-xs font-medium text-muted-foreground">City</label>
         <select
+          id={cityId}
           value={initial.city ?? ''}
           onChange={(e) => pushParam('city', e.target.value)}
           className={selectCls}
-          aria-label="Filter by city"
         >
           <option value="">All cities</option>
           {cities.map((c) => (
@@ -70,8 +70,10 @@ export default function SupervisorsToolbar({
       </div>
 
       {(initial.city || (initial.sort && initial.sort !== 'asc')) && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={() => {
             writeParams((sp) => {
               sp.delete('city')
@@ -79,10 +81,10 @@ export default function SupervisorsToolbar({
               sp.delete('page')
             })
           }}
-          className={cn(TAP_MD, 'text-xs text-slate-500 hover:text-slate-800 underline-offset-2 hover:underline')}
+          className={TAP_MD}
         >
           Reset sort &amp; city
-        </button>
+        </Button>
       )}
     </div>
   )

@@ -8,7 +8,8 @@ const { push, replace, url, loader, history } = vi.hoisted(() => ({
   replace: vi.fn(),
   url: new URLSearchParams('view=promotions&page=2'),
   loader: vi.fn(),
-  history: { rows: [] as Array<Record<string, unknown>>, firstPageFails: false },
+  // `dropped` names a table whose read gets no reply: status 0 with neither data nor error.
+  history: { rows: [] as Array<Record<string, unknown>>, firstPageFails: false, dropped: '' },
 }))
 
 vi.mock('next/navigation', () => ({
@@ -49,11 +50,17 @@ vi.mock('server-only', () => ({}))
 // Stands in for PostgREST with an exact count: a range starting past the total is an error (PGRST103) with no rows and no count.
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
-    from: () => {
+    from: (table: string) => {
       const b: Record<string, unknown> = {}
-      for (const f of ['select', 'order']) b[f] = () => b
+      const reply = () => history.dropped === table
+        ? { data: null, count: null, error: null, status: 0 }
+        : { data: [], error: null, status: 200 }
+      for (const f of ['select', 'order', 'ilike', 'or', 'eq']) b[f] = () => b
+      for (const f of ['limit', 'in']) b[f] = async () => reply()
       b.range = async (from: number, to: number) =>
-        from === 0 && history.firstPageFails
+        history.dropped === table
+          ? reply()
+          : from === 0 && history.firstPageFails
           ? { data: null, count: null, error: { code: '57014' } }
           : from > history.rows.length
           ? { data: null, count: null, error: { code: 'PGRST103' } }
@@ -62,19 +69,24 @@ vi.mock('@/lib/supabase/server', () => ({
     },
   }),
 }))
+vi.mock('@/lib/export-auth', () => ({ requireAdminExportAccess: async () => null }))
 vi.mock('@/components/datetime/PhtDateTime', () => ({ PhtDateTime: () => null }))
 vi.mock('@/components/admin/queue-page/ExportCsvButton', () => ({ default: () => null }))
 
+import { NextRequest } from 'next/server'
+import { GET as exportPromotions } from '../export-promotions/route'
 import PromotionsTab from '../PromotionsTab'
 
 const pushed = () => Object.fromEntries(new URL(push.mock.lastCall![0] as string, 'http://localhost').searchParams)
 
 beforeEach(() => {
   __resetUrlParamsOptimistic()
+  for (const k of ['dir', 'q', 'from', 'to']) url.delete(k)
   push.mockClear()
   replace.mockClear()
   history.rows = []
   history.firstPageFails = false
+  history.dropped = ''
   loader.mockReset().mockResolvedValue({ rows: [], total: 120, pageSize: 50, page: 2 })
 })
 
@@ -96,7 +108,8 @@ describe('Promotions tab with a filter that matches nothing', () => {
   // Caught: Clear filters dropped the tab from the URL (the page fell back to the roster) or left a filter on.
   it('offers Clear filters, which keeps the tab', async () => {
     loader.mockResolvedValue({ rows: [], total: 0, pageSize: 50, page: 1 })
-    render(await PromotionsTab({ page: 1, direction: 'demote' }))
+    for (const [k, v] of Object.entries({ dir: 'demote', q: 'nobody', from: '2026-01-05', to: '2026-01-09' })) url.set(k, v)
+    render(await PromotionsTab({ page: 1, direction: 'demote', q: 'nobody', from: '2026-01-05', to: '2026-01-09' }))
     fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
     expect(replace.mock.lastCall![0]).toBe('/dashboard/admin/human-resources/supervisors?view=promotions')
   })
@@ -139,5 +152,30 @@ describe('Promotions tab when a read fails', () => {
     expect(screen.getByRole('alert').textContent).toContain('the promotions history')
     expect(screen.queryByText('No promotions, demotions or role changes yet.')).toBeNull()
     log.mockRestore()
+  })
+})
+
+describe('Promotions history when a read gets no reply', () => {
+  // Caught: a dropped request read as an empty result: "0 changes", a false "no match", or a dash for every Changed by.
+  it.each([
+    { table: 'employee_classification_changes', q: undefined },
+    { table: 'employees', q: 'sample' },
+    { table: 'detachments', q: 'sample' },
+    { table: 'profiles', q: undefined },
+  ])('a dropped $table read fails the load', async ({ table, q }) => {
+    const actual = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>('@/lib/employees/reclassification-history')
+    history.rows = [{ id: 'r1', employee_id: 'e1', changed_by: 'u1', changed_at: '2026-01-05T00:00:00Z' }]
+    history.dropped = table
+
+    await expect(actual.loadReclassificationHistory({ q })).rejects.toThrow('Could not read the promotions history')
+  })
+
+  // Caught: the CSV of a search whose lookup was dropped downloaded as "no match".
+  it.each(['employees', 'detachments'])('a dropped %s search lookup fails the export', async (table) => {
+    history.dropped = table
+
+    const res = await exportPromotions(new NextRequest('http://localhost/export-promotions?q=sample'))
+
+    expect(res.status).toBe(500)
   })
 })

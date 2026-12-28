@@ -47,15 +47,15 @@ export async function loadReclassificationHistory(opts: {
   const search = opts.q?.trim()
   if (search) {
     const like = `%${search}%`
-    const [{ data: emps, error: empsError }, { data: dets, error: detsError }] = await Promise.all([
+    const [{ data: emps, error: empsError, status: empsStatus }, { data: dets, error: detsError, status: detsStatus }] = await Promise.all([
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any).from('employees').select('id').ilike('full_name', like).limit(100),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any).from('detachments').select('id').ilike('name', like).limit(100),
     ])
     const lookupError = empsError ?? detsError
-    // A failed lookup must not look like "no match".
-    if (lookupError) throw new Error('Could not read the promotions history', { cause: lookupError })
+    // A failed lookup must not look like "no match". Status 0 with no error is a request that got no reply.
+    if (lookupError || empsStatus === 0 || detsStatus === 0) throw new Error('Could not read the promotions history', { cause: lookupError })
     const empIds = ((emps ?? []) as { id: string }[]).map((e) => e.id)
     const detIds = ((dets ?? []) as { id: string }[]).map((d) => d.id)
     // Build the .or() over base-table columns. Two gotchas: inside .or() the
@@ -71,9 +71,9 @@ export async function loadReclassificationHistory(opts: {
       : query.eq('id', '00000000-0000-0000-0000-000000000000') // no possible match
   }
 
-  const { data, count, error } = await query.range(fromIdx, toIdx)
+  const { data, count, error, status } = await query.range(fromIdx, toIdx)
   // A failed read must not look like an empty list. PGRST103 is the page past the end, handled below.
-  if (error && error.code !== 'PGRST103') throw new Error('Could not read the promotions history', { cause: error })
+  if ((error && error.code !== 'PGRST103') || status === 0) throw new Error('Could not read the promotions history', { cause: error })
 
   // A page past the end of the list: an error (PGRST103) with no count, or an empty page when it starts exactly at the end.
   // Show the last page that exists; page 1 is always readable and carries the total.
@@ -90,12 +90,12 @@ export async function loadReclassificationHistory(opts: {
   )
   let emailById = new Map<string, string>()
   if (changedByIds.length > 0) {
-    const { data: profiles, error: profilesError } = await (supabase as any)
+    const { data: profiles, error: profilesError, status: profilesStatus } = await (supabase as any)
       .from('profiles')
       .select('id, email')
       .in('id', changedByIds)
     // A failed lookup must not look like "nobody on record".
-    if (profilesError) throw new Error('Could not read the promotions history', { cause: profilesError })
+    if (profilesError || profilesStatus === 0) throw new Error('Could not read the promotions history', { cause: profilesError })
     for (const p of (profiles ?? []) as { id: string; email: string | null }[]) {
       if (p.email) emailById.set(p.id, p.email)
     }

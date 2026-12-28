@@ -263,7 +263,7 @@ type ApplyNoticeArgs = { p_notice_id: string; p_batch_id: string; p_approved_by:
 
 /**
  * Record one approved letter through the database function awol_apply_notice: ONE all-or-nothing, idempotent call (it stamps the notice and
- * moves / closes the case together; a closed case, a notice of another batch, a wrong sequence or a 4th notice whose filing no longer stands writes nothing). Asked up to 3 times while the
+ * moves / closes the case together; a closed case, a notice of another batch, a wrong sequence or a 1st / 4th notice whose filing no longer stands writes nothing). Asked up to 3 times while the
  * call itself errors: an attempt whose reply was lost is simply asked again (a replay answers already_applied), and the row locks make a retry
  * wait for an earlier attempt still in flight. Three errors, or an answer this code does not know, is 'unverified': the record may or may not exist.
  */
@@ -503,7 +503,7 @@ export async function approveBatch(
       // notice advances awol_confirmed → awol_notice_sent; the 4th → awol_permanent.
       // On failure, skip the notice (leave approved_at NULL) and defer it below so
       // it re-surfaces in a later batch — never a "sent" notice without the move.
-      let closingMovementId: string | null = null
+      let filedMovementId: string | null = null // the filing behind a 1st or 4th notice; the record checks it still stands
       if (seq === 1 || seq === 4) {
         const movementType = seq === 1 ? 'awol_notice_sent' : 'awol_permanent'
 
@@ -535,7 +535,7 @@ export async function approveBatch(
             failMovement(BATCH_MOVEMENT_CHANGED_MESSAGE)
             continue
           }
-          closingMovementId = found.id
+          filedMovementId = found.id
           reusedMovements++
         } else {
           const fd = new FormData()
@@ -567,7 +567,7 @@ export async function approveBatch(
             failMovement(BATCH_MOVEMENT_CHANGED_MESSAGE)
             continue
           }
-          closingMovementId = (mvResult as any).id ?? null
+          filedMovementId = (mvResult as any).id ?? null
         }
       }
 
@@ -578,7 +578,7 @@ export async function approveBatch(
         p_batch_id: batchId,
         p_approved_by: user?.id ?? null,
         p_approved_at: now,
-        p_closing_movement_id: seq === 4 ? closingMovementId : null,
+        p_closing_movement_id: filedMovementId, // null for the 2nd and 3rd; only the 4th stores it on the case
       }
       const outcome = await applyNotice(sbActor, args)
       if (outcome === 'unverified') unverified.push({ notice, args })

@@ -12,11 +12,13 @@
 --   'already_applied' an earlier call already did it (a replay after a lost reply), nothing changes
 --   'off_ramped'      the case closed meanwhile (guard returned / cleared): nothing is written
 --   'stale'           the notice no longer matches its case or batch (another batch took it, or its sequence is not the
---                     next one), or the filing behind a 1st or 4th notice no longer stands (1st: the guard is not at
---                     awol_notice_sent; 4th: the guard is not at awol_permanent, or p_closing_movement_id is not that guard's
---                     applied awol_permanent movement): nothing is written
+--                     next one), or the filing behind a 1st or 4th notice no longer stands (the guard is not at the status
+--                     that filing sets, awol_notice_sent for the 1st and awol_permanent for the 4th, or p_closing_movement_id
+--                     is not that guard's applied movement of that type): nothing is written
 --   'not_found'       no such notice or case
 -- A NULL p_batch_id or p_approved_at raises (22004): approved_at is what tells a replay from a first call.
+-- p_closing_movement_id names the filing behind the letter: required for the 1st and 4th, ignored for the 2nd and 3rd.
+-- Only the 4th closes the case, so only there is it stored (awol_cases.closing_movement_id).
 --
 -- Callers are service_role only (the batch approve action), which bypasses RLS, so the function is SECURITY INVOKER.
 
@@ -39,6 +41,7 @@ DECLARE
   v_case_seq     smallint;
   v_case_closed  timestamptz;
   v_status       text;
+  v_filed_type   text;
 BEGIN
   IF p_approved_at IS NULL OR p_batch_id IS NULL THEN
     RAISE EXCEPTION 'awol_apply_notice: approval time and batch are required' USING ERRCODE = '22004';
@@ -75,15 +78,18 @@ BEGIN
   -- Never move a sequence backwards or skip one.
   IF v_case_seq <> v_seq - 1 THEN RETURN 'stale'; END IF;
 
-  -- The 1st and 4th notices rest on a movement filed by an earlier call: it must still stand (a cancel in between restores
-  -- the guard without closing the case). No lock on the movement: gm_revert_movement locks the employee first, so the
-  -- employee lock already held serialises the two.
-  IF v_seq = 1 AND v_status IS DISTINCT FROM 'awol_notice_sent' THEN RETURN 'stale'; END IF;
-  IF v_seq = 4 AND (v_status IS DISTINCT FROM 'awol_permanent' OR NOT EXISTS (
-       SELECT 1 FROM guard_movement_reports
-        WHERE id = p_closing_movement_id AND guard_id = v_employee_id AND movement_type = 'awol_permanent'
-          AND applied_to_status AND review_status IN ('acknowledged', 'flagged'))) THEN
-    RETURN 'stale';
+  -- The 1st and 4th notices rest on a movement filed by an earlier call: it must still stand. A cancel in between does not
+  -- close the case, and may leave the guard's status as it is (a movement with no prior status, or filed on a guard already
+  -- at that status), so both the status and the movement itself are checked. No lock on the movement: gm_revert_movement
+  -- locks the employee first, so the employee lock already held serialises the two.
+  IF v_seq IN (1, 4) THEN
+    v_filed_type := CASE v_seq WHEN 1 THEN 'awol_notice_sent' ELSE 'awol_permanent' END;
+    IF v_status IS DISTINCT FROM v_filed_type OR NOT EXISTS (
+         SELECT 1 FROM guard_movement_reports
+          WHERE id = p_closing_movement_id AND guard_id = v_employee_id AND movement_type = v_filed_type
+            AND applied_to_status AND review_status IN ('acknowledged', 'flagged')) THEN
+      RETURN 'stale';
+    END IF;
   END IF;
 
   UPDATE awol_notices

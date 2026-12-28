@@ -150,14 +150,15 @@ async function readApprovalPages(clientKind: SevenDayClientKind): Promise<SevenD
 const passSignature = (read: ApprovalClientRead) => JSON.stringify([read.totalGroups, read.groups.map((g) => [approvalKey(g), g.days.map((d) => [d.id, d.version])])])
 
 /** Each page is its own database read, so a decision or a new reason in between can move a waiting case into neither page. A list of more than one
- *  page therefore counts only when two passes in a row saw exactly the same; if it never settles, it is passed on as cut. */
+ *  page therefore counts only when two passes in a row saw exactly the same, each case once; if it never settles, it is passed on as cut. */
 async function readClientApprovals(clientKind: SevenDayClientKind): Promise<SevenDayLoadResult<ApprovalClientRead>> {
   let last = await readApprovalPages(clientKind)
   for (let pass = 2; pass <= APPROVALS_MAX_PASSES; pass++) {
     if ('error' in last || last.data.pages === 1 || last.data.truncated) return last
     const next = await readApprovalPages(clientKind)
     if ('error' in next) return next
-    if (passSignature(next.data) === passSignature(last.data)) return next
+    const eachOnce = new Set(next.data.groups.map(approvalKey)).size === next.data.totalGroups
+    if (eachOnce && passSignature(next.data) === passSignature(last.data)) return next
     last = next
   }
   return 'error' in last ? last : { ok: true, data: { ...last.data, truncated: true } }

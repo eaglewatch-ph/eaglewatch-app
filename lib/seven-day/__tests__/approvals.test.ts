@@ -131,6 +131,16 @@ describe('loadSevenDayApprovals', () => {
     expect((await load()).truncated).toBe(true)
   })
 
+  // The same case can hop over the page edge in both passes: they agree with each other, but a case is listed twice and one is missing.
+  it('does not accept two equal passes that list a case twice', async () => {
+    const waiting = groups(101)
+    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string; p_offset: number }) => {
+      if (args.p_client_kind !== 'mcdonalds') return page([], 0)
+      return page(args.p_offset === 0 ? waiting.slice(0, 100) : [waiting[99]], 101)
+    })
+    expect((await load()).truncated).toBe(true)
+  })
+
   // One page is one database read: reading it twice would only slow the usual case down.
   it('reads a client with a single page once', async () => {
     serve(groups(100))

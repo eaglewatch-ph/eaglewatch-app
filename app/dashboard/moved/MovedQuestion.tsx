@@ -31,12 +31,16 @@ const COPY: Record<GuardLang, {
 
 /** The question for a phone signed in here as someone other than the account that moved. */
 export default function MovedQuestion({ userId, name, to }: { userId: string; name: string; to: string }) {
-  const t = COPY[useGuardLang()]
+  const lang = useGuardLang()
+  const t = COPY[lang]
+  // The language choice is saved per address, so a phone's first visit here starts in English: say it in both.
+  const other = COPY[lang === 'en' ? 'tl' : 'en']
   return (
     <div className="mx-auto w-full max-w-md px-4 py-6 md:py-8">
       <Panel className="space-y-4">
         <PageHeading title={t.title} />
         <p className="break-words text-sm">{t.body(name)}</p>
+        <p className="break-words text-sm text-muted-foreground">{other.body(name)}</p>
         <div className="flex flex-col gap-2">
           {/* The app's one sign-out: its offline block and waiting-reports warning come with it. */}
           <SignOutMenuItem userId={userId} label={t.own} className={cn(buttonVariants(), 'h-auto justify-center whitespace-normal text-center hover:text-primary-foreground')} />

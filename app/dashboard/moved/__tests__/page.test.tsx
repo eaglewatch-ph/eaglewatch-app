@@ -41,6 +41,8 @@ describe('/dashboard/moved', () => {
     render(await open({ to: '/dashboard/notifications', who: accountTag('account-b') }))
     expect(screen.getByRole('heading', { name: 'Is this you?' })).toBeTruthy()
     expect(screen.getByText(/signed in to the new EagleWatch address as Demo Guard A/)).toBeTruthy()
+    // The language choice did not come along from the old address: a Taglish reader must not get English only.
+    expect(screen.getByText(/Naka-sign in ang phone na ito .* bilang Demo Guard A/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Sign in with my own account' }).getAttribute('type')).toBe('submit')
     expect(screen.getByRole('link', { name: 'Continue as Demo Guard A' }).getAttribute('href')).toBe('/dashboard/notifications')
   })

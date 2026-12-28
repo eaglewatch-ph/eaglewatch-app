@@ -19,14 +19,15 @@
 --     A failure here puts a missed shift in the wrong client's calendar/list, drops it for the SA who supervises the host, or turns a covered
 --     shift into an owned one.
 --   * an SA session does not count a guard outside its scope; anon has no EXECUTE.
---   * TWO SITES, ONE DAY (issue 405): the 2-UIR target is per guard and duty day at ANY site. On an SA session row security hides the UIR filed at
---     another SA's site and the day reads short, which is why the app also calls both readers with the service role for a non-admin, only to
---     correct the counts of the guards and days the session call returns (lib/uir/shortfall-reader.ts). Under the service role the scope arrays
---     limit the duty rows (a guard on duty only at the other site stays out, empty arrays return nothing).
+--   * TWO SITES, ONE DAY (issue 405, migration 20270311100000): the 2-UIR target is per guard and duty day at ANY site, so both readers take their
+--     counts from uir_guard_day_counts (SECURITY DEFINER). An SA session must get the admin's answer for the same arrays although row security
+--     hides the other site's UIR (a), its night-shift start that moves an early UIR to the day before (b), and its live start that cancels a
+--     DTR-only day (c). Called directly (d) the function returns a row only for a guard-day the caller may see: anything else it returned would
+--     tell an SA, a guard or a signed-out caller about duty and UIRs at sites they cannot read.
 -- Synthetic data only; everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(19);
+select plan(33);
 
 -- The readers as text: "<date>:<duty>/<zero>/<one>" per day and "<guard n>" per guard (only this file's guards, g1..g10 = ...01 .. ...10).
 create function pg_temp.byday(p_s uuid[], p_d uuid[], p_from date, p_to date, p_client uuid, p_excl uuid[]) returns text language sql stable as $$
@@ -238,23 +239,113 @@ select results_eq(
 reset role;
 
 -- ---- two sites, one duty day (issue 405) -----------------------------------------------------------------------------------------------------
-select set_config('request.jwt.claims', '{"role":"authenticated","sub":"c5c50000-0000-4000-8000-0000000000a2"}', true);
+-- f1 (SA a2) reads store e1 / det d1; store e2 / det d2 is another SA's site. g11..g16 are written as decimals, like g9 and g10.
+set local session_replication_role = replica;
+insert into auth.users (id, email, aud, role) values
+  ('c5c50000-0000-4000-8000-0000000000a5', 'pgtap-usd-guard@pgtap.invalid', 'authenticated', 'authenticated')
+  on conflict (id) do nothing;
+insert into public.profiles (id, roles, status) values ('c5c50000-0000-4000-8000-0000000000a5', array['guard'], 'active')
+  on conflict (id) do update set roles = excluded.roles, status = excluded.status;
+update public.employees set user_id = 'c5c50000-0000-4000-8000-0000000000a5' where id = 'c5c50000-0000-4000-8000-000000000001';
+insert into public.employees (id, employee_type)
+select ('c5c50000-0000-4000-8000-0000000000' || n)::uuid, 'guard' from generate_series(11, 16) n;
+insert into public.guard_soundoffs (guard_id, submitted_by, store_id, detachment_id, shift, type, submitted_at) values
+  -- g11: night shift from 06-14 at the hidden site, day shift 06-15 at the SA's
+  ('c5c50000-0000-4000-8000-000000000011', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e2', 'c5c50000-0000-4000-8000-0000000000d2', 'NS', 'start', '2026-06-14 20:00+08'),
+  ('c5c50000-0000-4000-8000-000000000011', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', 'DS', 'start', '2026-06-15 09:00+08'),
+  -- g12: a live start at the hidden site on 06-18, the day of its manual DTR at the SA's site
+  ('c5c50000-0000-4000-8000-000000000012', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e2', 'c5c50000-0000-4000-8000-0000000000d2', 'DS', 'start', '2026-06-18 09:00+08'),
+  -- g13: an ordinary two-site day on 06-18
+  ('c5c50000-0000-4000-8000-000000000013', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', 'DS', 'start', '2026-06-18 09:00+08'),
+  -- g14 / g15 at d4, covered by f3 until 06-30: before noon the next day (the 12 h tail) and two days later
+  ('c5c50000-0000-4000-8000-000000000014', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e4', 'c5c50000-0000-4000-8000-0000000000d4', 'DS', 'start', '2026-07-01 06:00+08'),
+  ('c5c50000-0000-4000-8000-000000000015', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e4', 'c5c50000-0000-4000-8000-0000000000d4', 'DS', 'start', '2026-07-02 09:00+08');
+-- confirmed manual DTR days: g12 at the SA's site 06-18; g16 at d4 the day after the cover window
+insert into public.dtr_entries (guard_id, store_id, detachment_id, work_date, shift, status, hours_worked, hours_rendered, manually_edited_by, manually_edited_at, confirmed_by, confirmed_at) values
+  ('c5c50000-0000-4000-8000-000000000012', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', '2026-06-18', 'DS', 'present', 8, 8, 'c5c50000-0000-4000-8000-0000000000a1', '2026-06-18 18:00+08', 'c5c50000-0000-4000-8000-0000000000a1', '2026-06-18 19:00+08'),
+  ('c5c50000-0000-4000-8000-000000000016', 'c5c50000-0000-4000-8000-0000000000e4', 'c5c50000-0000-4000-8000-0000000000d4', '2026-07-01', 'DS', 'present', 8, 8, 'c5c50000-0000-4000-8000-0000000000a1', '2026-07-01 18:00+08', 'c5c50000-0000-4000-8000-0000000000a1', '2026-07-01 19:00+08');
+insert into public.guard_uirs (guard_id, submitted_by, store_id, detachment_id, incident_date) values
+  -- g11: 07:00 belongs to the night shift of 06-14, so 06-15 has one UIR only
+  ('c5c50000-0000-4000-8000-000000000011', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', '2026-06-15 07:00+08'),
+  ('c5c50000-0000-4000-8000-000000000011', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', '2026-06-15 12:00+08'),
+  ('c5c50000-0000-4000-8000-000000000013', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000d1', '2026-06-18 10:00+08'),
+  ('c5c50000-0000-4000-8000-000000000013', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e2', 'c5c50000-0000-4000-8000-0000000000d2', '2026-06-18 11:00+08');
+set local session_replication_role = origin;
+
+-- one day of the SA's site as both readers report it: "<by_day> | <by_guard>"
+create function pg_temp.sa_site(p_day date) returns text language sql stable as $$
+  select pg_temp.byday(array['c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1']::uuid[], p_day, p_day, null, null)
+         || ' | ' || pg_temp.byguard(array['c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1']::uuid[], p_day, p_day, null, null) $$;
+-- a direct call: "<guard n>:<MM-DD>=<UIRs>" per returned row
+create function pg_temp.counts(p_guards int[], p_from date, p_to date) returns text language sql stable as $$
+  select coalesce(string_agg(right(c.guard_id::text, 2)::int || ':' || to_char(c.duty_date, 'MM-DD') || '=' || c.uir_count, ',' order by c.guard_id, c.duty_date), '')
+    from public.uir_guard_day_counts(array(select ('c5c50000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid from unnest(p_guards) n), p_from, p_to) c $$;
+grant execute on function pg_temp.sa_site(date), pg_temp.counts(int[], date, date) to public;
+
+select set_config('request.jwt.claims', '{"role":"authenticated","sub":"c5c50000-0000-4000-8000-0000000000a1"}', true);
 set local role authenticated;
 select results_eq(
-  $$select pg_temp.byday(array['c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1']::uuid[], '2026-06-10', '2026-06-10', null, null), pg_temp.byguard(array['c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1']::uuid[], '2026-06-10', '2026-06-10', null, null)$$,
-  $$values ('2026-06-10:1/0/1', '9')$$,
-  'SA session: the UIR g9 filed at another SA''s site is hidden, so the day reads one short (why the app reads with the service role)');
+  $$select pg_temp.sa_site('2026-06-10'), pg_temp.sa_site('2026-06-15'), pg_temp.sa_site('2026-06-18')$$,
+  $$values ('2026-06-10:1/0/0 | ', '2026-06-15:1/0/1 | 11', '2026-06-18:1/0/0 | ')$$,
+  'admin, the SA''s arrays: g9 complete on 06-10, g11 one short on 06-15, only g13 (complete) on duty on 06-18');
+select is(pg_temp.counts(array[7, 10, 14, 15, 16], '2026-06-05', '2026-07-02'), '7:06-05=0,10:06-10=0,14:07-01=0,15:07-02=0,16:07-01=0',
+  'direct, admin: every guard-day that is denied to somebody below does exist');
 reset role;
+
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 set local role service_role;
-select results_eq(
-  $$select pg_temp.byday(array['c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1']::uuid[], '2026-06-10', '2026-06-10', null, null), pg_temp.byguard(array['c5c50000-0000-4000-8000-0000000000e1']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1']::uuid[], '2026-06-10', '2026-06-10', null, null), pg_temp.byguard(array['c5c50000-0000-4000-8000-0000000000e1', 'c5c50000-0000-4000-8000-0000000000e2']::uuid[], array['c5c50000-0000-4000-8000-0000000000d1', 'c5c50000-0000-4000-8000-0000000000d2']::uuid[], '2026-06-10', '2026-06-10', null, null)$$,
-  $$values ('2026-06-10:1/0/0', '', '10')$$,
-  'service_role with the SA''s arrays: g9 is complete (both sites count); g10, on duty only at the other site, is not returned although he is short');
-select results_eq(
-  $$select pg_temp.byday('{}'::uuid[], '{}'::uuid[], '2026-06-10', '2026-06-10', null, null), pg_temp.byguard('{}'::uuid[], '{}'::uuid[], '2026-06-10', '2026-06-10', null, null)$$,
-  $$values ('', '')$$,
-  'service_role with empty scope arrays returns nothing');
+select is(pg_temp.counts(array[7, 10, 14, 15, 16], '2026-06-05', '2026-07-02'), '7:06-05=0,10:06-10=0,14:07-01=0,15:07-02=0,16:07-01=0',
+  'direct, service_role: everything');
+reset role;
+
+select set_config('request.jwt.claims', '{"role":"authenticated","sub":"c5c50000-0000-4000-8000-0000000000a2"}', true);
+set local role authenticated;
+-- a
+select is(pg_temp.sa_site('2026-06-10'), '2026-06-10:1/0/0 | ',
+  'SA session: g9''s two-site day is complete in by_day and by_guard, as for the admin');
+-- b
+select is(pg_temp.sa_site('2026-06-15'), '2026-06-15:1/0/1 | 11',
+  'SA session: the hidden night-shift start moves g11''s 07:00 UIR to 06-14, so 06-15 reads one short, as for the admin');
+-- c
+select is(pg_temp.sa_site('2026-06-18'), '2026-06-18:1/0/0 | ',
+  'SA session: a live start at the hidden site cancels g12''s DTR-only day (not a duty day here, as for the admin); g13 still reads complete');
+-- d
+select is(pg_temp.counts(array[1, 9], '2026-06-01', '2026-06-10'), '1:06-01=0,1:06-02=1,1:06-03=2,9:06-10=2',
+  'direct, SA allow: own guard-days with 0, 1 and 2 UIRs, the other site''s UIR counted');
+select is(pg_temp.counts(array[10], '2026-06-10', '2026-06-10'), '', 'direct, SA deny: a guard-day only at another site returns no row');
+reset role;
+
+select set_config('request.jwt.claims', '{"role":"authenticated","sub":"c5c50000-0000-4000-8000-0000000000a4"}', true);
+set local role authenticated;
+select is(pg_temp.counts(array[7], '2026-06-05', '2026-06-05'), '7:06-05=0', 'direct, covering SA allow: a covered day inside the window');
+select is(pg_temp.counts(array[14], '2026-07-01', '2026-07-01'), '14:07-01=0', 'direct, covering SA allow: a start before noon the day after the window (12 h tail)');
+select is(pg_temp.counts(array[15], '2026-07-02', '2026-07-02'), '', 'direct, covering SA deny: the covered site outside the window');
+select is(pg_temp.counts(array[16], '2026-07-01', '2026-07-01'), '', 'direct, covering SA deny: a DTR-only day the day after the window (no tail for DTR)');
+reset role;
+update public.dar_supervisor_coverage set revoked_at = now() where covering_employee_id = 'c5c50000-0000-4000-8000-0000000000f3';
+set local role authenticated;
+select is(pg_temp.counts(array[7], '2026-06-05', '2026-06-05'), '', 'direct, deny: a revoked cover');
+reset role;
+
+select set_config('request.jwt.claims', '{"role":"authenticated","sub":"c5c50000-0000-4000-8000-0000000000a5"}', true);
+set local role authenticated;
+select is(pg_temp.counts(array[1], '2026-06-01', '2026-06-03'), '', 'direct, deny: a guard login, even for its own guard-days');
+reset role;
+
+update public.profiles set status = 'inactive' where id = 'c5c50000-0000-4000-8000-0000000000a2';
+select set_config('request.jwt.claims', '{"role":"authenticated","sub":"c5c50000-0000-4000-8000-0000000000a2"}', true);
+set local role authenticated;
+select is(pg_temp.counts(array[1, 9], '2026-06-01', '2026-06-10'), '', 'direct, deny: an inactive SA');
+reset role;
+
+select set_config('request.jwt.claims', '', true);
+set local role authenticated;
+select is(pg_temp.counts(array[1, 9], '2026-06-01', '2026-06-10'), '', 'direct, deny: no JWT claims');
+reset role;
+set local role anon;
+select throws_ok(
+  $$select * from public.uir_guard_day_counts('{}'::uuid[], '2026-06-01', '2026-06-10')$$,
+  '42501', null, 'direct, deny: anon has no EXECUTE');
 reset role;
 
 -- ---- catalog ---------------------------------------------------------------------------------------------------------------------------------

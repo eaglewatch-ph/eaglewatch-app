@@ -8,11 +8,10 @@ import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import ExportCsvButton from '@/components/admin/queue-page/ExportCsvButton'
-import { noUirWindow } from '@/lib/uir/queue-filters'
+import { noUirWindow, type NoUirDayRow } from '@/lib/uir/queue-filters'
 import { UIR_SECTIONS, type UirSectionDef, type UirSectionKey } from '@/lib/uir/sections'
 import { loadSectionUirRequirement, resolveShortfallScope, parseHistoryMonth, shiftHistoryMonth, guardMonthCells } from '@/lib/uir/shortfall-scope'
 import { coveredReadGroups, mergeShortfallByDay } from '@/lib/uir/coverage-scope'
-import { readShortfallByDay } from '@/lib/uir/shortfall-reader'
 import MissedDaysMonthGrid from '@/components/uir/MissedDaysMonthGrid'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { addDaysPHT, monthBoundsPHT, phtNowLocal } from '@/lib/datetime/pht'
@@ -75,10 +74,13 @@ async function loadGuardCalendar(
   const monthEnd = addDaysPHT(bounds.to, -1)
   const to = monthEnd < lastCountable ? monthEnd : lastCountable
   if (bounds.from > to) return { kind: 'ready', from: bounds.from, to: monthEnd, lastCountable, cells: new Map(), shortDays: 0, none: 0, one: 0 }
-  // Counts a UIR filed at any site, also one the viewer's row security hides (lib/uir/shortfall-reader.ts).
-  const read = (storeIds: string[], detIds: string[], from: string, end: string) => readShortfallByDay(supabase, access, {
-    p_store_ids: storeIds, p_detachment_ids: detIds, p_from: from, p_to: end, p_guard_id: guardId, ...scope.clientParams,
-  })
+  const read = async (storeIds: string[], detIds: string[], from: string, end: string): Promise<NoUirDayRow[]> => {
+    const { data, error } = await supabase.rpc('uir_shortfall_by_day', {
+      p_store_ids: storeIds, p_detachment_ids: detIds, p_from: from, p_to: end, p_guard_id: guardId, ...scope.clientParams,
+    })
+    if (error) throw error
+    return (data ?? []) as NoUirDayRow[]
+  }
   try {
     const [own, ...covered] = await Promise.all([
       read(scope.ownStoreIds, scope.ownDetIds, bounds.from, to),

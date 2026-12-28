@@ -10,7 +10,7 @@ vi.mock('@/lib/ai-grammar/pending', () => ({
   listUirAiPendingIds: async (scope: Record<string, unknown>) => { ai.scopes.push(scope); return { ok: true, ids: [] } },
 }))
 
-const rpcCalls = vi.hoisted(() => [] as Array<{ name: string; args: Record<string, unknown>; via: 'session' | 'service' }>)
+const rpcCalls = vi.hoisted(() => [] as Array<{ name: string; args: Record<string, unknown> }>)
 // The viewer's own store ids in the mocked client scope; the RPC ORs store ids with detachment ids like the real one.
 const scopeStores = vi.hoisted(() => ({ ids: [] as string[], dets: ['det-own'] as string[] }))
 // Rows answered by the chunked reads (selectAllInChunks), keyed by the table the chunk callback queries; empty unless a test sets them.
@@ -45,32 +45,27 @@ const makeBuilder = (table: string): any => new Proxy({}, {
   get: (_t, k) => (k === 'then' ? (res: (v: unknown) => void) => res({ data: directRows.byTable[table] ?? [], count: 0, error: directRows.failTables.includes(table) ? { message: 'boom' } : null }) : () => makeBuilder(table)),
 })
 const builder: any = makeBuilder('')
-// One answering function for both clients; `via` records which client asked (#405).
-const answerRpc = (via: 'session' | 'service', name: string, args: Record<string, unknown>) => {
-  rpcCalls.push({ name, args, via })
-  if (name === 'uir_shortfall_by_guard') return shortfallChain(args)
-  if (name === 'uir_shortfall_by_day') {
-    try { return thenable(shortOverride.byDay ? shortOverride.byDay(args) : []) } catch { return { then: (res: (v: unknown) => void) => res({ data: null, error: { message: 'boom' } }) } }
-  }
-  if (name === 'uir_queue_section' && args.p_status === 'pending') {
-    // The own-scope count call (#2171) asks with the own detachments only: 1 row matches there, 3 with the covered site.
-    const withCovered = (args.p_detachment_ids as string[]).includes('det-cov')
-    if (withCovered) return thenable(PENDING_ROWS)
-    // Row-scope rule in the RPC: the covered row filed from an own store (a detachment-bearing row) does not match the STORE arm any more.
-    return thenable([{ ...PENDING_ROWS[0], total_count: 1 }])
-  }
-  return thenable([])
-}
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: (t: string) => { chunkRows.lastTable = t; return makeBuilder(t) },
-    rpc: (name: string, args: Record<string, unknown>) => answerRpc('session', name, args),
+    rpc: (name: string, args: Record<string, unknown>) => {
+      rpcCalls.push({ name, args })
+      if (name === 'uir_shortfall_by_guard') return shortfallChain(args)
+      if (name === 'uir_shortfall_by_day') {
+        try { return thenable(shortOverride.byDay ? shortOverride.byDay(args) : []) } catch { return { then: (res: (v: unknown) => void) => res({ data: null, error: { message: 'boom' } }) } }
+      }
+      if (name === 'uir_queue_section' && args.p_status === 'pending') {
+        // The own-scope count call (#2171) asks with the own detachments only: 1 row matches there, 3 with the covered site.
+        const withCovered = (args.p_detachment_ids as string[]).includes('det-cov')
+        if (withCovered) return thenable(PENDING_ROWS)
+        // Row-scope rule in the RPC: the covered row filed from an own store (a detachment-bearing row) does not match the STORE arm any more.
+        return thenable([{ ...PENDING_ROWS[0], total_count: 1 }])
+      }
+      return thenable([])
+    },
   }),
 }))
-vi.mock('@/lib/supabase/admin', () => ({
-  hasAdminClient: () => true,
-  createAdminClient: () => ({ from: () => builder, rpc: (name: string, args: Record<string, unknown>) => answerRpc('service', name, args) }),
-}))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: () => builder }) }))
 const sa = { userId: 'sa-1', isAdmin: false, roles: ['sa'], employeeId: 'emp-1', headClientIds: [] as string[], stores: [], storeIds: ['store-own'] as string[], detachmentIds: ['det-own'] }
 vi.mock('@/lib/auth', () => ({
   requireSaOrAdminPage: async () => sa,
@@ -110,8 +105,7 @@ const run = async (sp: URLSearchParams = new URLSearchParams()) => findClient(aw
 const listCall = () => rpcCalls.find((c) => c.name === 'uir_queue_section')!
 const shortfallCall = () => rpcCalls.find((c) => c.name === 'uir_shortfall_by_guard')
 
-// The session's calls only: a non-admin's service-role twin carries the same args (asserted in the #405 test).
-const shortfallCalls = () => rpcCalls.filter((c) => c.name === 'uir_shortfall_by_guard' && c.via === 'session')
+const shortfallCalls = () => rpcCalls.filter((c) => c.name === 'uir_shortfall_by_guard')
 
 beforeEach(() => { shortOverride.coveredByCall = null; shortOverride.ownByCall = null; shortOverride.byDay = null; rpcCalls.length = 0; loadWindows.mockReset(); scopeStores.ids = []; scopeStores.dets = ['det-own']; chunkRows.byTable = {}; directRows.byTable = {}; directRows.failTables = []; sa.headClientIds = []; ai.hint = false; ai.scopes.length = 0 })
 
@@ -214,31 +208,6 @@ describe('UIR queue for a covering SA', () => {
     expect(calls[1]).toMatchObject({ p_store_ids: [], p_detachment_ids: ['det-cov'] })
     // g-own (own detachment) is still counted as own; g-cov is NOT swallowed by the own row (no `seen` discard of the bounded covered row)
     expect(client.props.shortfalls.map((s: { guard_id: string; view_only?: boolean }) => [s.guard_id, !!s.view_only])).toEqual([['g-own', false], ['g-cov', true]])
-  })
-
-  // #405: on the SA's session, row security hid a UIR filed at another SA's site, so the guard's day read short.
-  it('#405: each shortfall read runs on the service client and again on the session with the same args, the covered reads still bounded to the covered detachments and window dates', async () => {
-    loadWindows.mockResolvedValue({ ok: true, windows: [{ detachmentId: 'det-cov', from: '2026-11-02', until: '2026-11-10' }] })
-    await run(new URLSearchParams({ nuview: 'calendar', nuday: '2026-11-02' }))
-    // The McDo send-progress card has its own service-role read (lib/mcdo-form/card-data.ts), not part of this rule.
-    const service = rpcCalls.filter((c) => c.via === 'service' && c.name !== 'uir_mcdo_progress')
-    const session = rpcCalls.filter((c) => c.via === 'session' && c.name.startsWith('uir_shortfall'))
-    expect(new Set(service.map((c) => c.name))).toEqual(new Set(['uir_shortfall_by_guard', 'uir_shortfall_by_day']))
-    const shape = (cs: typeof rpcCalls) => cs.map((c) => JSON.stringify([c.name, c.args])).sort()
-    expect(shape(session)).toEqual(shape(service))
-    const covered = service.filter((c) => (c.args.p_detachment_ids as string[]).includes('det-cov')).map((c) => c.args)
-    expect(covered.length).toBeGreaterThan(0)
-    for (const a of covered) expect(a).toMatchObject({ p_store_ids: [], p_detachment_ids: ['det-cov'], p_from: '2026-11-02', p_to: '2026-11-02' })
-    for (const c of service.filter((x) => !covered.includes(x.args))) expect(c.args).toMatchObject({ p_detachment_ids: ['det-own'] })
-  })
-
-  it('#405: an admin\'s shortfall reads stay on the session client', async () => {
-    loadWindows.mockResolvedValue({ ok: true, windows: [] })
-    sa.isAdmin = true
-    try { await run(new URLSearchParams({ nuview: 'calendar' })) } finally { sa.isAdmin = false }
-    const short = rpcCalls.filter((c) => c.name.startsWith('uir_shortfall'))
-    expect(short.length).toBeGreaterThan(0)
-    expect(short.every((c) => c.via === 'session')).toBe(true)
   })
 
   it('a non-coverer\'s No-UIR shortfall is exactly the own read', async () => {
@@ -386,7 +355,7 @@ describe('UIR queue for a covering SA', () => {
 
 // The team calendar and the day pick read the same scope as the list; the FULL-window ownership decision (own over covered) holds for both.
 describe('UIR queue: team calendar and day pick (nuview / nuday)', () => {
-  const byDayCalls = () => rpcCalls.filter((c) => c.name === 'uir_shortfall_by_day' && c.via === 'session').map((c) => c.args)
+  const byDayCalls = () => rpcCalls.filter((c) => c.name === 'uir_shortfall_by_day').map((c) => c.args)
   const cover = () => loadWindows.mockResolvedValue({ ok: true, windows: [{ detachmentId: 'det-cov', from: '2026-11-01', until: '2026-11-10' }] })
   // Default window 2026-11-01..11-02. One guard (g1): short on day 1 at an own site, short on day 2 at a covered site.
   const g1 = () => {

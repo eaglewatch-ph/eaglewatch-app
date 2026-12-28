@@ -134,6 +134,14 @@ describe('201 Files combined PDF route', () => {
     decode.mockRestore()
   })
 
+  // Failure caught: a file only labelled WebP (an SVG) is handed to sharp, which picks another decoder from its bytes and renders it.
+  it('never renders a file that is labelled WebP but is something else', async () => {
+    const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>')
+    const { included, skipped } = await buildCombinedPdf({ guardCode: null, generatedAtText: 'now', items: [{ label: 'fake', mimeType: 'image/webp', bytes }] })
+    expect(included).toEqual([])
+    expect(skipped).toEqual([{ label: 'fake', reason: 'File could not be read' }])
+  })
+
   // Failure caught: a small PNG shut out by the pack's running total is reported as too large itself, so HR never downloads it alone.
   it('says the total limit for a PNG only the running total shuts out, and "too large" for one over the limit by itself', async () => {
     const decode = vi.spyOn(PDFDocument.prototype, 'embedPng').mockRejectedValue(new Error('stub'))

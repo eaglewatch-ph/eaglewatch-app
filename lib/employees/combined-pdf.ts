@@ -18,6 +18,9 @@ const pngPixels = (b: Uint8Array) => {
   return v.getUint32(16) * v.getUint32(20)
 }
 
+/** RIFF container holding a WebP. sharp picks its decoder from the bytes, so a file only LABELLED image/webp (an SVG, a TIFF) must not reach it. */
+const isWebp = (b: Uint8Array) => b.length >= 12 && String.fromCharCode(...b.subarray(0, 4), ...b.subarray(8, 12)) === 'RIFFWEBP'
+
 /** `note`: a plain warning printed beside the label on the cover. */
 export type CombinedPdfItem = { label: string; mimeType: string | null; bytes: Uint8Array; note?: string }
 export type CombinedPdfSkipped = { label: string; reason: string }
@@ -64,6 +67,7 @@ export async function buildCombinedPdf(input: {
           if (pixels === null) throw new Error('not a PNG')
           if (!fits(it.label, pixels)) continue
         } else if (it.mimeType === 'image/webp') {
+          if (!isWebp(bytes)) throw new Error('not a WebP')
           const sharp = (await import('sharp')).default
           const photo = sharp(bytes)
           const { width, height } = await photo.metadata() // header only: nothing is decoded yet

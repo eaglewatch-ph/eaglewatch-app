@@ -1,3 +1,4 @@
+import { startTransition } from 'react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, configure, cleanup } from '@testing-library/react'
 import { stubPing, resetSafeRefresh } from '@/__tests__/helpers/safe-refresh'
@@ -153,6 +154,14 @@ const two: ExamDrawResult = {
 }
 const PASSED = { scorePct: 100, passed: true, total: 2, correct: 2, attemptNumber: 1, showAnswersPolicy: 'after_pass' }
 
+// The result screen renders while the submit transition is still pending, so "Try again" can be on screen but disabled,
+// and a click on a disabled button does nothing: wait for the button to exist and be enabled before clicking.
+async function clickTryAgain() {
+  const btn = await screen.findByRole('button', { name: 'Try again' })
+  await waitFor(() => expect(btn).toBeEnabled())
+  fireEvent.click(btn)
+}
+
 describe('ExamFlow unanswered check and failed result', () => {
   // Failure caught: Submit on the last question sent blank answers with no warning, so a guard lost a pass to a skipped
   // question; or the dialog's "Submit anyway" never submitted.
@@ -207,7 +216,7 @@ describe('ExamFlow unanswered check and failed result', () => {
     await msg('Almost there')
 
     expect(screen.getByRole('link', { name: 'Review lessons' }).getAttribute('href')).toBe('/dashboard/training/lesson/l1')
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await clickTryAgain()
     await waitFor(() => expect(h.startExamAttempt).toHaveBeenCalledTimes(2))
     expect(await screen.findByText('Where is the exit?')).toBeTruthy()
   })
@@ -226,10 +235,38 @@ describe('ExamFlow unanswered check and failed result', () => {
     expect(await screen.findByRole('alertdialog')).toBeTruthy()
 
     await msg('Almost there') // the countdown reaches 0:00 and submits on its own
-    // #261: wait for the button, not just the result text. The closing confirm marks the rest of the page hidden from role
-    // queries until its cleanup runs; on a loaded CI runner that can land after "Almost there" shows, and a bare getByRole missed it.
-    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    // #261, #444: wait for the button, not just the result text. The result renders while the submit transition is still
+    // pending, so the button is disabled for a moment (and until #444 was also named "Starting…", which a bare getByRole missed).
+    await clickTryAgain()
     expect(await screen.findByText('Where is the exit?')).toBeTruthy()
     expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  // Failure caught (#444): the result screen's button read "Starting…" right after Submit, although nobody had clicked it
+  // (on the first result, and again on a retake's result after an earlier Try again click).
+  it('"Try again" does not read "Starting…" on a new result before anyone clicks it', async () => {
+    h.startExamAttempt.mockResolvedValue({ ok: true, data: draw })
+    h.submitExamAttempt.mockResolvedValue({ ok: true, data: { scorePct: 0, passed: false, total: 1, correct: 0, attemptNumber: 1, showAnswersPolicy: 'after_pass' } })
+    let release = () => {}
+    // Submits with another async transition still running. React keeps every transition pending until all of them
+    // finish, so the result screen stays in the state that otherwise lasts only a moment.
+    const submitAndCheckLabel = async () => {
+      fireEvent.click(await screen.findByLabelText('Left'))
+      startTransition(() => new Promise<void>((done) => { release = done }))
+      fireEvent.click(screen.getByRole('button', { name: 'Submit exam' }))
+      await msg('Almost there')
+      expect(screen.queryByText('Starting…')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled() // still pending: the check above means something
+      release()
+    }
+    try {
+      render(<ExamFlow intro={intro} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Start exam' }))
+      await submitAndCheckLabel()
+      await clickTryAgain()
+      await submitAndCheckLabel()
+    } finally {
+      release() // a held transition would leave every later test pending
+    }
   })
 })

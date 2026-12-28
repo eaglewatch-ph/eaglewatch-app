@@ -255,3 +255,4 @@ full record.
 - 2026-12-28 · #461 · Transfer undo: the note above the loan rule says what the rule does (#317) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 310 runs (120 high)
 - 2026-12-28 · #463 · Promotions search finds everyone who matches, not only the first 100 (#457) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 310 runs (120 high)
 - 2026-12-28 · #451 · Accessibility: the Needs an HR check list no longer times out; Address flags is now Profile flags · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 314 runs (121 high)
+- 2026-12-28 · #461 · Transfer undo: the note above the loan rule says what the rule does (#317) · risk high · rounds 2 · arbiter 2 · merged · Codex 7d: 325 runs (124 high)

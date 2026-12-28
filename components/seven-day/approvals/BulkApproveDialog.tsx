@@ -39,7 +39,7 @@ export function BulkApproveDialog({ items, running, changed, onConfirm, onClose 
     >
       {changed && <p role="alert" className="text-sm text-danger-fg">This list changed. Close and check it again.</p>}
       {running && <p role="status" className="text-sm font-medium">Approving {plural(items.length, 'case')}. Keep this page open.</p>}
-      <div className="max-h-[45vh] min-w-0 space-y-3 overflow-y-auto text-sm">
+      <div className="max-h-[45dvh] min-w-0 space-y-3 overflow-y-auto text-sm">
         {byReason(items).map((group) => (
           <div key={group.reason} className="space-y-1">
             <p className="break-words font-medium">{group.items.length > 1 ? `${group.items.length} cases, same reason: ` : 'Reason: '}{group.reason}</p>

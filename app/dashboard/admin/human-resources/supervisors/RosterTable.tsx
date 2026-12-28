@@ -4,21 +4,21 @@
 // The page resolves everything a row shows; this file only lays it out.
 
 import { Fragment, type ReactNode } from 'react'
-import Link from 'next/link'
-import { Phone } from 'lucide-react'
 import DerivedCell from '@/app/dashboard/admin/clients/detachments/[id]/supervisors-tab/DerivedCell'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { PhoneNumber } from '@/components/PhoneNumber'
-import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ListCard } from '@/components/ui/list-card'
 import { ScrollHintRow } from '@/components/ui/ScrollHintRow'
 import { StatusChip } from '@/components/ui/status-chip'
 import type { DemandSection } from '@/lib/demand/city-rules'
-import { TAP_MD } from '@/lib/ui/tap-target'
 import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 import type { EmployeeStatus } from '@/types/master-lists'
+import {
+  contactDetail, dash, day, detachmentLinks, GRID_FRAME, HeaderCell, nameLink, PIN_END_TD, PIN_END_TH, PIN_START_TD, PIN_START_TH,
+  RegionRow, siteContacts, statusPill, TD, TD_MONEY, TD_TEXT, THEAD,
+} from './roster-parts'
 import { SupervisorMainAction, SupervisorMenu, type ClusterDetachment } from './SupervisorRowActions'
 
 export type RosterAllowance = {
@@ -65,19 +65,6 @@ export type RosterRow = {
 
 const COLUMN_COUNT = 20
 
-// Pinned cells: opaque, with a soft shadow on the side the other columns scroll under.
-const PIN_START_TD = 'sticky left-0 z-[1] bg-inherit shadow-[6px_0_6px_-6px_rgba(0,0,0,0.12)]'
-const PIN_START_TH = 'sticky left-0 z-10 !shadow-[inset_0_-1px_0_hsl(var(--border)),6px_0_6px_-6px_rgba(0,0,0,0.12)]'
-const PIN_END_TD = 'sticky right-0 z-[1] bg-inherit shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.12)]'
-const PIN_END_TH = 'sticky right-0 z-10 !shadow-[inset_0_-1px_0_hsl(var(--border)),-6px_0_6px_-6px_rgba(0,0,0,0.12)]'
-const TD = 'px-3 py-1.5'
-const TD_TEXT = 'px-3 py-1.5 text-xs whitespace-nowrap tabular-nums'
-const TD_MONEY = 'px-3 py-1.5 text-right text-xs whitespace-nowrap tabular-nums'
-
-const dash = <span className="text-muted-foreground">—</span>
-
-const day = (ymd: string | null): ReactNode => (ymd ? <PhtDate ymd={ymd} /> : null)
-
 function startDate(r: RosterRow): ReactNode {
   if (!r.startDate) return null
   return (
@@ -88,52 +75,9 @@ function startDate(r: RosterRow): ReactNode {
   )
 }
 
-function nameLink(r: RosterRow): ReactNode {
-  return (
-    <span className="inline-flex flex-wrap items-center gap-2">
-      <Link
-        href={`/dashboard/admin/human-resources/employees/${r.employeeId}`}
-        className={cn(TAP_MD, 'inline-flex items-center break-words font-medium hover:underline')}
-      >
-        {r.name ?? '—'}
-      </Link>
-      {r.nonConfirming && <StatusChip tone="warning" icon="attention">Non-confirming</StatusChip>}
-    </span>
-  )
-}
-
 function positionChip(r: RosterRow): ReactNode {
   if (!r.position) return <span className="text-xs text-muted-foreground">{r.typeLabel}</span>
   return <StatusChip tone={r.support ? 'info' : 'neutral'}>{r.position}</StatusChip>
-}
-
-const statusPill = (r: RosterRow) => <EmployeeStatusPill status={r.status} noticeSequence={r.noticeNumber ?? undefined} />
-
-function detachmentLinks(r: RosterRow): ReactNode {
-  return r.detachments.map((d) => (
-    <Link
-      key={d.id}
-      href={`/dashboard/admin/clients/detachments/${d.id}`}
-      className={cn(TAP_MD, 'inline-flex items-center break-words text-xs font-semibold text-link hover:underline')}
-    >
-      {d.name}
-    </Link>
-  ))
-}
-
-function siteContacts(r: RosterRow): ReactNode {
-  if (r.siteContacts.length === 0) return null
-  return (
-    <span className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-      {r.siteContacts.map((c) => (
-        <span key={c} className="flex items-center gap-1">
-          <Phone className="size-3 shrink-0" aria-hidden="true" />
-          <span className="tabular-nums">{c}</span>
-          <span className="sr-only">Site contact number</span>
-        </span>
-      ))}
-    </span>
-  )
 }
 
 function standardCell({ allowance: a }: RosterRow): ReactNode {
@@ -169,7 +113,7 @@ function excessCell({ allowance: a }: RosterRow): ReactNode {
 function rowActions(r: RosterRow) {
   return {
     main: <SupervisorMainAction employeeId={r.employeeId} supervisorName={r.name} />,
-    menu: <SupervisorMenu employeeId={r.employeeId} supervisorName={r.name} supervisorContact={r.contact} cluster={r.detachments} />,
+    menu: <SupervisorMenu employeeId={r.employeeId} personName={r.name} personContact={r.contact} cluster={r.detachments} />,
   }
 }
 
@@ -186,23 +130,14 @@ function spans(rows: RosterRow[], key: (r: RosterRow) => string): Map<number, nu
   return out
 }
 
-function HeaderCell({ children, rowSpan = 2, className, title }: { children: ReactNode; rowSpan?: number; className?: string; title?: string }) {
-  return (
-    <th scope="col" rowSpan={rowSpan} title={title} className={cn('text-left', className)}>
-      {children}
-    </th>
-  )
-}
-
 function RosterGrid({ rows }: { rows: RosterRow[] }) {
   const clusterSpans = spans(rows, (r) => r.clusterKey)
   // Per region: the same city name (or none) at the end of one region and the start of the next must not span the region row between them.
   const citySpans = spans(rows, (r) => `${r.section}|${r.city}`)
   return (
-    <ScrollHintRow className="max-h-[75dvh] overflow-y-auto overscroll-contain rounded-lg border bg-card">
+    <ScrollHintRow className={GRID_FRAME}>
       <table className="w-full text-sm">
-        {/* Two 36 px header rows: the region rows stick exactly under them (top-[72px]). */}
-        <thead className="sticky top-0 z-30 text-xs text-muted-foreground [&_th]:bg-muted [&_th]:px-3 [&_th]:font-semibold [&_th]:whitespace-nowrap [&_th]:shadow-[inset_0_-1px_0_hsl(var(--border))]">
+        <thead className={THEAD}>
           <tr className="h-9">
             <HeaderCell>City</HeaderCell>
             <HeaderCell>Detachment</HeaderCell>
@@ -237,13 +172,7 @@ function RosterGrid({ rows }: { rows: RosterRow[] }) {
             const actions = rowActions(r)
             return (
               <Fragment key={r.id}>
-                {r.section !== rows[idx - 1]?.section && (
-                  <tr>
-                    <th scope="colgroup" colSpan={COLUMN_COUNT} className="sticky top-[72px] z-20 border-y-2 bg-muted px-3 py-1.5 text-left text-xs font-bold">
-                      <span className="sticky left-3 inline-block">{r.section}</span>
-                    </th>
-                  </tr>
-                )}
+                {r.section !== rows[idx - 1]?.section && <RegionRow section={r.section} colSpan={COLUMN_COUNT} />}
                 <tr className={cn('bg-card hover:bg-muted', isClusterStart ? 'border-t-2' : 'border-t')}>
                   {citySpans.has(idx) && (
                     <td rowSpan={citySpans.get(idx)} className={cn(TD, 'border-r bg-muted align-middle font-bold whitespace-nowrap')}>
@@ -253,8 +182,8 @@ function RosterGrid({ rows }: { rows: RosterRow[] }) {
                   {isClusterStart && (
                     <td rowSpan={clusterSpans.get(idx)} className={cn(TD, 'min-w-44 border-r bg-card align-middle')}>
                       <div className="flex flex-col items-start gap-0.5">
-                        {detachmentLinks(r)}
-                        {siteContacts(r)}
+                        {detachmentLinks(r.detachments)}
+                        {siteContacts(r.siteContacts)}
                       </div>
                     </td>
                   )}
@@ -306,14 +235,14 @@ function RosterCards({ rows }: { rows: RosterRow[] }) {
               fact={
                 <span className="flex flex-wrap items-center gap-x-2">
                   <span>{r.city || '—'} ·</span>
-                  {detachmentLinks(r)}
+                  {detachmentLinks(r.detachments)}
                 </span>
               }
               mainAction={actions.main}
               menu={actions.menu}
               details={[
-                { id: 'contact', label: 'Contact', value: r.contact ? <PhoneNumber value={r.contact} compact className="[&_a]:inline-flex [&_a]:min-h-[44px] [&_a]:items-center" /> : null },
-                ...(r.siteContacts.length > 0 ? [{ id: 'site-contacts', label: 'Site contacts', value: siteContacts(r) }] : []),
+                { id: 'contact', label: 'Contact', value: contactDetail(r.contact) },
+                ...(r.siteContacts.length > 0 ? [{ id: 'site-contacts', label: 'Site contacts', value: siteContacts(r.siteContacts) }] : []),
                 { id: 'license-type', label: 'License type', value: r.licenseType },
                 { id: 'license-expiry', label: 'License expiry', value: day(r.licenseExpiry) },
                 { id: 'screening-start', label: 'Screening start', value: day(r.screeningStart) },

@@ -61,7 +61,7 @@ three prints when editing this runner for a new round.
 A retry after an unfinished or not-ok run can replace a phone / civil status a guard confirmed. So with --accept-run, and on a dry run while the
 newest run is unfinished or not ok, the runner first lists those guards (code + sheet row + which field; never a name or a value), before anything
 is opened. Who could be hit: the app still holds the value the guard last confirmed and a sheet row differs; who would be: the import's own answer
-to a read-only question about all of the guard's rows. A guard a later chunk reaches only through a code an earlier chunk changes is
+to a read-only question about all of the guard's rows. A guard a row matches only because an earlier chunk changes a guard code is
 listed as not checked. If the list cannot be built, the apply is refused (a dry run notes it and goes on). Values
 the unfinished run already replaced are not in it. KEEP when editing this runner for a new round.
 """
@@ -318,16 +318,44 @@ def _newest(records: list, stamp: str, keep) -> dict:
 
 def confirmed_candidates(rows: list[dict], payload: list[dict], url: str, key: str, chunk_size: int) -> tuple[list[dict], list[tuple]]:
     """The guards the import COULD overwrite: the app holds a phone / civil status as the guard last confirmed it, and a sheet row of theirs differs.
-    One dict per guard: `label` (code + sheet row), `fields`, and `entries` = all of the guard's payload rows. Read-only.
-    Second, [(label, [printed field names])] of the guards that question cannot judge: an earlier chunk re-codes the guard and a later chunk's row
-    carries one of the codes linked to theirs, so before the import it matches someone else or nobody."""
+    One dict per guard: `label` (code + sheet row), `fields`, and `entries` = the guard's payload rows that match them both before the import and in
+    their own chunk. Read-only.
+    Second, [(label, [printed field names])] of the guards that question cannot judge: a differing row matches them only in its chunk, because an
+    earlier chunk has changed who holds a code (before the import it matches someone else or nobody)."""
     by_code, by_name = r.fetch_employee_index(url, key, rpc_order=True)
-    guards: dict = {}  # employee id -> [(position, row, payload entry)], in sheet order
-    for i, (row, entry) in enumerate(zip(rows, payload)):
-        match = r.match_employee(row, by_code, by_name)
-        if match:
-            guards.setdefault(match["id"], []).append((i, row, entry))
-    components = build_code_components(payload)
+    # The apply commits chunk by chunk, so walk the sheet the same way over a copy of the index (as reseed_name_code_guard does): a chunk is matched
+    # against the employees as the earlier chunks leave them, then its previous-code matches re-code and its unmatched rows insert.
+    copies: dict = {}
+    codes = {c: copies.setdefault(e["id"], dict(e)) for c, e in by_code.items()}
+    names = {n: copies.setdefault(e["id"], dict(e)) for n, e in by_name.items()}
+    guards: dict = {}  # employee id -> [(row, payload entry)] matching them before the import and in their chunk, in sheet order
+    moved: dict = {}  # employee id -> rows that match them only in their chunk
+    size = max(1, int(chunk_size))
+    for start in range(0, len(rows), size):
+        chunk = []
+        for row, entry in zip(rows[start:start + size], payload[start:start + size]):
+            coded = r.match_employee(row, codes, {})  # by the code or a previous code
+            now = coded or r.match_employee(row, codes, names)
+            first = r.match_employee(row, by_code, by_name)
+            if now and first and now["id"] == first["id"]:
+                guards.setdefault(now["id"], []).append((row, entry))
+            elif now and now["id"] is not None:
+                moved.setdefault(now["id"], []).append(row)
+            chunk.append((row, coded, now))
+        for row, coded, now in chunk:
+            code = str(row.get("guard_code") or "").strip()
+            if coded:
+                old = str(coded.get("guard_code") or "").strip()
+                if old != code and codes.get(old) is coded:  # previous-code match: re-coded to the row's code
+                    del codes[old]
+                    coded["guard_code"] = code
+                    codes[code] = coded
+            elif not now:  # insert: a new holder of the row's code and name, with no existing id
+                new = {"id": None, "guard_code": code}
+                if code:
+                    codes[code] = new
+                if row.get("name"):
+                    names.setdefault(row["name"].strip().lower(), new)
     people = {e["id"]: e for e in r.http_get_all(url, key, "employees?select=id,guard_code,user_id,linked_user_ids,contact_number,civil_status&order=id")}
 
     def by_own_account(x: dict) -> bool:
@@ -341,30 +369,29 @@ def confirmed_candidates(rows: list[dict], payload: list[dict], url: str, key: s
                      "confirmed_at", lambda x: True)
     out: list = []
     unchecked: list = []
-    for emp_id, pairs in guards.items():
+    for emp_id in [*guards, *(k for k in moved if k not in guards)]:
+        pairs = guards.get(emp_id, [])
         e = people.get(emp_id) or {}
-        code = str(e.get("guard_code") or "").strip()
-        # the first chunk that re-codes this guard (a row of theirs under another code that names their current one as previous)
-        recoded = min((i // chunk_size for i, row, _ in pairs if row.get("guard_code") not in ("", None, code) and code in (row.get("prev_codes") or [])),
-                      default=None)
-        mine = {i for i, _, _ in pairs}
-        later = [] if recoded is None else [row for i, row in enumerate(rows)
-                                            if i // chunk_size > recoded and i not in mine and components.get(row.get("guard_code")) == components[code]]
-        judged = [row for _, row, _ in pairs] + later
-        fields = []
+        confirmed = {}  # field -> meaning of the value the app holds as the guard last confirmed it
         for field, _ in CONFIRMABLE:
             now_held = _meaning(field, e.get(field))
             # an account link confirms the phone only
             sources = [reports, linked] if field == "contact_number" else [reports]
-            if (now_held and any(_meaning(field, s.get(emp_id, {}).get(field)) == now_held for s in sources)
-                    and any(_meaning(field, row.get(field)) not in (now_held, _meaning(field, None)) for row in judged)):
-                fields.append(field)
-        if fields and later:
-            unchecked.append((r.who(e.get("guard_code"), later[0].get("_sheet_row")), [name for field, name in CONFIRMABLE if field in fields]))
+            if now_held and any(_meaning(field, s.get(emp_id, {}).get(field)) == now_held for s in sources):
+                confirmed[field] = now_held
+
+        def differing(row: dict) -> set:
+            return {f for f, held in confirmed.items() if _meaning(f, row.get(f)) not in (held, _meaning(f, None))}
+
+        gained = next((row for row in moved.get(emp_id, []) if differing(row)), None)
+        judged = [row for row, _ in pairs] + moved.get(emp_id, [])
+        fields = [f for f, _ in CONFIRMABLE if any(f in differing(row) for row in judged)]
+        if gained:
+            unchecked.append((r.who(e.get("guard_code"), gained.get("_sheet_row")), [name for field, name in CONFIRMABLE if field in fields]))
         elif fields:
             # The import counts a change by text, and the confirmed value typed another way is none: send such a cell as the app writes it.
-            entries = [{**entry, **{f: e[f] for f in fields if _meaning(f, entry.get(f)) == _meaning(f, e[f])}} for _, _, entry in pairs]
-            out.append({"label": r.who(e.get("guard_code"), pairs[0][1].get("_sheet_row")), "fields": fields, "entries": entries})
+            entries = [{**entry, **{f: e[f] for f in fields if _meaning(f, entry.get(f)) == _meaning(f, e[f])}} for _, entry in pairs]
+            out.append({"label": r.who(e.get("guard_code"), pairs[0][0].get("_sheet_row")), "fields": fields, "entries": entries})
     return out, unchecked
 
 
@@ -402,8 +429,8 @@ def print_would_replace(run_id: int, hits: list[tuple], unchecked: list[tuple]) 
     for label, names in hits:
         print(f"  {label}: {', '.join(names)}")
     if unchecked:
-        print(f"  {len(unchecked)} guard(s) not checked for a replaced phone / civil status: a later part of the sheet reaches them through a code an "
-              "earlier part changes")
+        print(f"  {len(unchecked)} guard(s) not checked for a replaced phone / civil status: a later part of the sheet reaches them only after an "
+              "earlier part changes a guard code")
         for label, names in unchecked:
             print(f"  {label}: {', '.join(names)}, not checked")
     if hits or unchecked:

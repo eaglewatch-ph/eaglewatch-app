@@ -429,6 +429,21 @@ describe('before a retry the runner lists the guards whose confirmed phone / civ
     expect(r.out).not.toMatch(/0900|Synthetic/)
   })
 
+  // bug caught: chunk one moves A off 90000, so a later row lands on B (through its other previous code, or by name) although before the import it
+  // matched A: B's confirmed phone is replaced and B is in neither list
+  it.each([
+    ['through another previous code', '70000', ['90000', '10000']],
+    ['by name, its own code released', '90000', []],
+  ])('lists as not checked a guard a later row reaches %s once an earlier chunk moved another guard off a code', (_label, code, prev_codes) => {
+    const people = [person('90000', null), person('10000', '09000000001')]
+    const rows = [
+      { ...sheetRow('80000', 2, {}), name: nameOf('90000'), prev_codes: ['90000'] },
+      { ...sheetRow(code, 3, { contact_number: '09000000099' }), name: nameOf('10000'), prev_codes },
+    ]
+    const r = retry(rows, { index: indexOf(people), details: { employees: people, reports: [report(1, '10000', '09000000001')] }, answers: {} })
+    expect(listed(r.out)).toEqual(['  code 10000 (sheet row 3): phone, not checked'])
+  })
+
   // bug caught: every normal import (and preview) paying the detail reads, or printing a list that reads as if something were about to be lost
   it('a normal apply and a dry run after an ok run make no detail reads and print no list', () => {
     const { rows, extra } = two()

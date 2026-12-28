@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 const m = vi.hoisted(() => ({
   eq: vi.fn(),
+  order: vi.fn(),
   failTable: '',
   loader: vi.fn(),
   gate: vi.fn(async (): Promise<Response | null> => null),
@@ -36,7 +37,8 @@ vi.mock('@/lib/supabase/server', () => ({
         const likes = new Map<string, string>()
         const ors: string[] = []
         const b: Record<string, unknown> = {}
-        for (const f of ['order', 'gte', 'lte', 'in']) b[f] = () => b
+        for (const f of ['gte', 'lte', 'in']) b[f] = () => b
+        b.order = (...a: unknown[]) => { m.order(...a); return b }
         b.select = (columns: string) => { selected = columns; return b }
         b.limit = (n: number) => { limit = n; return b }
         b.ilike = (column: string, pattern: string) => { likes.set(column, pattern); return b }
@@ -198,6 +200,40 @@ describe('a failed search read', () => {
   it('the CSV export answers 500 without the database message', async () => {
     m.failTable = 'employee_classification_changes'
     const res = await GET({ nextUrl: new URL('http://x/api?q=Test') } as never)
+    expect(res.status).toBe(500)
+    const text = await res.text()
+    expect(text).toContain('Export failed:')
+    expect(text).not.toContain('synthetic db failure')
+  })
+})
+
+describe('the history pages', () => {
+  // Failure caught: rows sharing a changed_at have no fixed order, so a row repeats on one page and vanishes from another (h17).
+  it('the history read orders by a unique second column', async () => {
+    const load = await actualLoader()
+    await load({})
+    expect(m.order.mock.calls).toEqual([['changed_at', { ascending: false }], ['id', { ascending: false }]])
+  })
+})
+
+describe('a failed "Changed by" lookup', () => {
+  const changed = {
+    id: 'r1', employee_id: 'e1', guard_code: 'G-1', from_type: 'guard', to_type: 'supervisor', direction: 'promote',
+    reason: null, changed_at: '2026-11-10T00:00:00Z', changed_by: 'u1', employees: { full_name: 'Test Person' }, detachments: null,
+  }
+
+  // Failure caught: the ignored error showed a dash, as if nobody were on record for the change.
+  it('the history loader throws instead of showing nobody', async () => {
+    m.rows = [changed]
+    m.failTable = 'profiles'
+    const load = await actualLoader()
+    await expect(load({})).rejects.toThrow('Could not read the promotions history')
+  })
+
+  it('the CSV export answers 500 without the database message', async () => {
+    m.rows = [changed]
+    m.failTable = 'profiles'
+    const res = await GET({ nextUrl: new URL('http://x/api') } as never)
     expect(res.status).toBe(500)
     const text = await res.text()
     expect(text).toContain('Export failed:')

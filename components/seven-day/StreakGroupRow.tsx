@@ -53,7 +53,7 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
   // A day the viewer cannot decide (their own justification, or for a reopen their own decision) is shown but not selectable.
   const blocked = (d: SevenDayDay) => decisionSection && rights.canDecide && (isOwnSubmission(d, viewerId) || (status !== 'for_approval' && isOwnDecision(d, viewerId)))
   const [selected, setSelected] = useState<Set<string>>(() => new Set(days.filter((d) => !blocked(d) && (!siteFilter || d.detachment_id === siteFilter) && (!saSites || saSites.includes(d.detachment_id))).map((d) => d.id)))
-  const picked = days.filter((d) => selected.has(d.id))
+  const picked = days.filter((d) => selected.has(d.id) && !blocked(d))
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const tooMany = days.length > MAX_DAYS_PER_WRITE
   const siteNames = [...new Set(days.map((d) => d.detachment_name ?? '—'))]
@@ -97,7 +97,7 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
       <ul className="flex flex-wrap gap-2" aria-label="Days">
         {days.map((d) => (
           <li key={d.id} className="flex items-center gap-2 rounded-md border px-2 py-1 text-sm">
-            <Checkbox checked={selected.has(d.id)} disabled={blocked(d)} onCheckedChange={() => toggle(d.id)} aria-label={`Select ${d.work_date}`} />
+            <Checkbox checked={selected.has(d.id) && !blocked(d)} disabled={blocked(d)} onCheckedChange={() => toggle(d.id)} aria-label={`Select ${d.work_date}`} />
             <PhtDate ymd={d.work_date} /> <span className="text-xs text-muted-foreground">day {d.day_number}</span>
             {multiSite && <span className="text-xs text-muted-foreground">{d.detachment_name ?? '—'}</span>}
             {d.overdue && <StatusChip tone="danger">Overdue</StatusChip>}

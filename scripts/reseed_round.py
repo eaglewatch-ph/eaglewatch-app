@@ -17,7 +17,8 @@ tracked per file path carry over), dry-run them, and taken the backup `backups.e
 
 Steps:
   1. APPLY         reseed_run_chunked.py --sheet PATH --apply   (the only apply path)
-  2. CONFIRM       the same runner without --apply: a settled round reads 0 everywhere
+  2. CONFIRM       the same runner without --apply: a settled round reads 0 everywhere (phone / civil status read `unknown`
+                   when the sheet is split into chunks)
   3. NAME BACKFILL backfill_name_parts_0923.mjs --confirm
 
 Refuses to start when the sheet name has no export date, when --backup does not name that date's
@@ -43,7 +44,8 @@ summary shows it as a `stats refresh` row (✗ when any day failed; the exit cod
 The database refuses to start an import while the previous run is unfinished or did not end ok (the runner then
 stops at once with `… so no new import was started`). Check that run (what it already changed); if it is safe to
 carry on, run THIS SAME command again adding `--accept-run N` (N = the run's number, named in the summary). It goes
-to step 1 (the apply) only; steps 2 and 3 run as usual, so the round still confirms and backfills.
+to step 1 (the apply) only; steps 2 and 3 run as usual, so the round still confirms and backfills. The runner first lists the
+guards whose confirmed phone / civil status the retry would replace; the summary counts them in an `overwritten` row.
 
     /usr/bin/python3 scripts/reseed_round.py --sheet PATH --backup employees_backup_YYYYMMDD --accept-run N
 
@@ -248,6 +250,11 @@ def protected_line(text: str) -> str:
     return "⚠ no 'protected by guard confirmation' line in the apply log — was the protection block removed from the runner?"
 
 
+# the count line of the runner's retry list (printed for 0 too), read from the APPLY output
+_WOULD_REPLACE = re.compile(r"^\s*(\d+) guard\(s\) with a confirmed phone / civil status this import would replace\s*$", re.M)
+_NOT_CHECKED = re.compile(r"^\s*(\d+) guard\(s\) not checked for a replaced phone / civil status", re.M)
+
+
 _STATS_REFRESHED = re.compile(r"^stats refreshed (\d+) days \((\S+) … (\S+)\)\s*$", re.M)
 _STATS_INCOMPLETE = re.compile(r"STATS REFRESH INCOMPLETE: (\d+) of (\d+) days failed \(([^)]*)\)")
 
@@ -289,6 +296,8 @@ def dry_run_plan(rname: str, rdate: str, sheet: Path, backup: str, accept_run: i
 
 _ZERO_WHEN_SETTLED_CASCADE = ("prev_code", "inserted")
 _IGNORED_CHANGE_ROWS = ("matched",)
+# the WOULD CHANGE rows the runner prints as `unknown` in a preview split into chunks: not residue, and not a checked 0 either
+_UNKNOWN_DETAIL_ROW = re.compile(r"^\s{2}(?:contact_number|civil_status)\s+unknown\s*$", re.M)
 # Every marker a complete dry run prints, in order. A run missing any of them crashed or
 # was cut short, and must never read as settled.
 _DRY_RUN_MARKERS = ("=== MATCH CASCADE ===", "=== WOULD CHANGE", "=== MOVEMENT ROWS",
@@ -434,6 +443,15 @@ def run_round(run: RunStep, runner_cmd: list[str], backfill_cmd: list[str],
              "export day   " + export_day_line(apply_text),
              "protected    " + protected_line(apply_text),
              "stats refresh " + stats_refresh_line(apply_text)]
+    replaced = _WOULD_REPLACE.search(apply_text)
+    if accept_run is not None and replaced:  # a retry: the runner listed these guards before it opened the run
+        n = int(replaced.group(1))
+        skipped = _NOT_CHECKED.search(apply_text)
+        parts = [f"{n} guard(s) predicted, before the run opened, to lose a confirmed phone / civil status"] if n else []
+        if skipped:
+            parts.append(f"{skipped.group(1)} guard(s) not checked")
+        lines.append("overwritten  " + ("; ".join(parts) + ": listed in the apply log; compare the current value with the backup before restoring" if parts
+                                        else "none predicted before the run opened"))
 
     code, text = run("2/3 CONFIRM (dry run)", runner_cmd, logs["confirm"])
     try:
@@ -444,6 +462,8 @@ def run_round(run: RunStep, runner_cmd: list[str], backfill_cmd: list[str],
     if residue:
         lines.append("confirm      ✗ NOT SETTLED — the re-run still finds: "
                      + ", ".join(f"{k}={v}" for k, v in residue.items()))
+    elif _UNKNOWN_DETAIL_ROW.search(text):
+        lines.append("confirm      ✓ settled (0 on every field it can check; phone / civil status: unknown in a split preview)")
     else:
         lines.append("confirm      ✓ settled (0 on every field)")
 
@@ -624,6 +644,39 @@ def self_test() -> int:
     check("failed sweep → exit 1", run_round(run, ["runner"], ["backfill"], logs)[0] == 1)
     run, _ = fake([(0, ""), (0, SETTLED), (3, BACKFILL_OK.replace("PATCH failures 0", "PATCH failures 1"))])
     check("backfill failure → exit 1", run_round(run, ["runner"], ["backfill"], logs)[0] == 1)
+
+    # a split preview prints `unknown` for phone / civil status: not residue, and the summary may not claim a checked 0 for them
+    for field in ("contact_number", "civil_status"):
+        split = SETTLED.replace("  net_worth                0\n", f"  net_worth                0\n  {field:24} unknown\n")
+        run, _ = fake([(0, ""), (0, split), (3, BACKFILL_OK)])
+        code, summary = run_round(run, ["runner"], ["backfill"], logs)
+        check(f"an unknown {field} row settles without claiming 0 on every field", code == 0
+              and "confirm      ✓ settled (0 on every field it can check; phone / civil status: unknown in a split preview)" in summary
+              and "confirm      ✓ settled (0 on every field)" not in summary)
+    run, _ = fake([(0, ""), (0, SETTLED), (3, BACKFILL_OK)])
+    check("a preview with numbers keeps the plain settled line",
+          "confirm      ✓ settled (0 on every field)" in run_round(run, ["runner"], ["backfill"], logs)[1])
+
+    # --- the overwritten row (a retry): read from the apply log's count line, only with --accept-run; the exit code is unchanged
+    for n, want in ((2, "overwritten  2 guard(s) predicted, before the run opened, to lose a confirmed phone / civil status: listed in the apply log; "
+                        "compare the current value with the backup before restoring"),
+                    (0, "overwritten  none predicted before the run opened")):
+        counted = f"  {n} guard(s) with a confirmed phone / civil status this import would replace\n"
+        run, _ = fake([(0, counted), (0, SETTLED), (3, BACKFILL_OK)])
+        code, summary = run_round(run, ["runner"], ["backfill"], logs, accept_run=7)
+        check(f"a retry that would replace {n} confirmed value(s) says so in the summary", code == 0 and want in summary)
+        run, _ = fake([(0, counted), (0, SETTLED), (3, BACKFILL_OK)])
+        check(f"no overwritten row without --accept-run ({n})", not any(
+            l.startswith("overwritten") for l in run_round(run, ["runner"], ["backfill"], logs)[1]))
+    skipped = ("  0 guard(s) with a confirmed phone / civil status this import would replace\n"
+               "  1 guard(s) not checked for a replaced phone / civil status: a later part of the sheet\n")
+    run, _ = fake([(0, skipped), (0, SETTLED), (3, BACKFILL_OK)])
+    row = [l for l in run_round(run, ["runner"], ["backfill"], logs, accept_run=7)[1] if l.startswith("overwritten")]
+    check("a guard the retry list could not check is counted, never summarised as none",
+          len(row) == 1 and "1 guard(s) not checked" in row[0] and "none" not in row[0])
+    run, _ = fake([(0, ""), (0, SETTLED), (3, BACKFILL_OK)])
+    check("no count line in the apply log, no overwritten row", not any(
+        l.startswith("overwritten") for l in run_round(run, ["runner"], ["backfill"], logs, accept_run=7)[1]))
 
     # --- pre-flight refusals
     today = date(2026, 10, 21)  # the pinned run day: the live window is checked against it

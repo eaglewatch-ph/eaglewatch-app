@@ -119,8 +119,12 @@ describe('roster reseed — the fixed runner records the import run', () => {
     const b = block!
     const head = b.lines.slice(0, b.start).join('\n')
     expect(head).toContain('suppress_stale_exit_dates(rows, url, key)')
-    // the only RPC call before the run opens is the read-only question an apply asks first (p_apply False, #2987 R6-B1): no call that can write
-    expect(head.match(/r\.call_rpc\([^\n]*/g) ?? []).toEqual(['r.call_rpc(url, key, payload[:args.chunk], False, export_day=EXPORT_DAY)'])
+    // the only RPC calls before the run opens are read-only (p_apply a literal False): the list a retry prints, and the question an apply asks
+    // first (#2987 R6-B1). No call that can write
+    expect(head.match(/r\.call_rpc\([^\n]*/g) ?? []).toEqual([
+      'r.call_rpc(url, key, batch, False, export_day=EXPORT_DAY)',
+      'r.call_rpc(url, key, payload[:args.chunk], False, export_day=EXPORT_DAY)',
+    ])
   })
 
   it('turns an aborted begin into a non-zero exit before any chunk', () => {

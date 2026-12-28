@@ -103,6 +103,22 @@ describe('buttons follow the matrix', () => {
     expect(names()).toContain('Reopen')
   })
 
+  // A second login of the same employee: the login ids differ, the database still refuses the decision (P0403), so only its flag can say so.
+  it("does not let the viewer select or decide a day the database calls their own, whatever login filed it", () => {
+    renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: true } })])]) })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeDisabled()
+    expect(names()).not.toContain('Approve')
+    cleanup()
+    renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: false } })])]) })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeEnabled()
+    expect(names()).toContain('Approve')
+  })
+
+  it('does not offer Reopen when the database calls the decision the viewer\'s own, whatever login made it', () => {
+    renderQueue({ rights: ADMIN, page: pageOf([group([day('c', 'approved', { current_submission: SUB, current_decision: { ...DEC, outcome: 'approved', decided_by_login: 'other', viewer_is_decider: true } })])]) })
+    expect(names()).not.toContain('Reopen')
+  })
+
   it('shows "Too many days" instead of Justify when a streak has more than 100 open days', () => {
     const many = Array.from({ length: 101 }, (_, i) => day(`d${i}`, 'pending_sa', { work_date: '2026-10-07' }))
     renderQueue({ page: pageOf([group(many)]) })
@@ -216,6 +232,13 @@ describe('the day 5-6 panel and advance requests follow the matrix', () => {
     expect(names()).not.toContain('Approve')
   })
 
+  it('shows no Approve on an advance request the database calls the viewer\'s own, filed from another login', () => {
+    const r = request('for_approval')
+    renderQueue({ rights: ADMIN, page: pageOf([], [{ ...r, current_submission: { ...SUB, viewer_is_submitter: true } }]) })
+    expect(names()).not.toContain('Approve')
+    expect(names()).not.toContain('Reject')
+  })
+
   it('opens the form in advance mode from Request ahead', async () => {
     renderQueue({ dutyWarnings: [warn] })
     fireEvent.click(screen.getByRole('button', { name: 'Request ahead' }))
@@ -266,6 +289,23 @@ describe('what an approver sees before deciding, and paging and search after a w
       filters={{ ...open, sa: 'sa1' }} />)
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
+  })
+
+  // A pre-ticked day that turns out to be the viewer's own on the same mounted row stayed ticked and disabled: every decision then failed with P0403.
+  it('unticks a day that becomes the viewer\'s own after a refresh, and Approve sends only the other day', async () => {
+    m.decideSevenDay.mockResolvedValue({ ok: true, data: [{ id: 'b', status: 'approved', version: 4 }] })
+    const b = day('b', 'for_approval', { day_number: 8, work_date: '2026-10-08', current_submission: sub2 })
+    const page = (own: boolean) => pageOf([group([day('a', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: own } }), b])])
+    const open = { status: '', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }
+    const { rerender } = renderQueue({ rights: ADMIN, page: page(false), filters: open })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
+    rerender(<SevenDayQueue clientKind="mcdonalds" today="2026-10-09" viewerId={ME} rights={ADMIN} page={page(true)} loadError={null} linkedGroup={null} caseRequested={false}
+      legacy={{}} linkedLoadFailed={false} legacyLoadFailed={false} saSites={null} dutyWarnings={[]} warningsLoadFailed={false} saOptions={[]} canFilterBySa={false} filters={open} />)
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    fireEvent.click(await dialogBtn('Approve'))
+    await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['b'], [3], 'approved', null))
   })
 
   it('keeps Previous when the last page emptied after a decision (offset past the total)', () => {
@@ -371,6 +411,15 @@ describe('the approvals list (both clients)', () => {
     expect(screen.getByText('Nothing matches these filters.')).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
     expect(cases()).toHaveLength(2)
+  })
+
+  // The menu number counts waiting days, not cases: a total that also counted a case's decided days would still not explain it.
+  it('counts the cases shown and only their days still waiting', () => {
+    renderList(listOf([group([day('a', 'for_approval'), day('c', 'for_approval', { work_date: '2026-10-08' }), day('d', 'approved', { work_date: '2026-10-09' })]), planet()]))
+    const total = () => screen.getByRole('button', { name: /^Waiting/ })
+    expect(total()).toHaveTextContent('2 cases, 3 days')
+    fireEvent.change(screen.getByLabelText('Client'), { target: { value: 'planet-sports' } })
+    expect(total()).toHaveTextContent('1 case, 1 day')
   })
 
   // "Nothing is waiting" after a failed read would leave cases unseen.

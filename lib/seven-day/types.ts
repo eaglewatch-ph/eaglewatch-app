@@ -34,6 +34,8 @@ export type SevenDaySubmission = {
   reason_text: string
   submitted_by_login: string
   submitted_by_employee: string | null
+  /** The database's own rule: the viewer is the person who filed this, by any of their logins. Absent until the migration is live. */
+  viewer_is_submitter?: boolean
   /** An admin filed it for the SA. */
   on_behalf: boolean
   created_at: string
@@ -48,6 +50,8 @@ export type SevenDayDecision = {
   note: string | null
   decided_by_login: string
   decided_by_employee: string | null
+  /** The database's own rule: the viewer is the person who made this decision, by any of their logins. Absent until the migration is live. */
+  viewer_is_decider?: boolean
   created_at: string
   /** Added by the loader. */
   decided_by_name: string | null

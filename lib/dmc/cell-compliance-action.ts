@@ -89,7 +89,7 @@ async function loadUir(
   if (counted.length > 0) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, uirs }
 
   // No counted duty day: either the store's client does not require UIRs on this date, or there is nothing owed (no start). The
-  // switch is read from the same map the view joins (uir_required_since_map), not re-derived.
+  // switch is read from uir_required_since_map, the same rule v_uir_shortfall_daily writes out as client joins, not re-derived.
   const map = rows<{ since: string | null }>(await sb.rpc('uir_required_since_map').eq('detachment_id', p.detachmentId))
   const since = map[0]?.since ?? null
   const required = since !== null && (since === '-infinity' || since <= p.date)

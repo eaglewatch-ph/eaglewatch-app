@@ -17,7 +17,7 @@
 -- be called from a test. Synthetic data only; everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(38);
 
 -- ---- fixtures (privileged connection) ------------------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -88,6 +88,48 @@ select set_config('request.jwt.claims', '{"role":"authenticated","sub":"e1e10000
 select is(public.uir_day_required_since('e1e10000-0000-4000-8000-0000000000e1', 'e1e10000-0000-4000-8000-0000000000d1'), null,
   'helper as an INACTIVE authenticated session: NULL (it reads stores/detachments/clients under the caller''s RLS)');
 reset role;
+
+-- ---- v_uir_shortfall_daily writes the same rule out as direct client joins (20270312110100; fixtures still as inserted) ------------------
+-- A failure here adds or drops a guard-day on the compliance boards: the store's client no longer decides first, or the view and
+-- uir_required_since_map drift apart.
+insert into public.stores (id, name, area, detachment_id, client_id) values
+  ('e1e10000-0000-4000-8000-0000000000e6', 'PGTAP-URS store own on', 'NCR', 'e1e10000-0000-4000-8000-0000000000d2', 'e1e10000-0000-4000-8000-0000000c0001');
+insert into public.employees (id, employee_type)
+select ('e1e10000-0000-4000-8000-00000000f00' || n)::uuid, 'guard' from generate_series(1, 4) n;
+set local session_replication_role = replica;
+insert into public.guard_soundoffs (guard_id, submitted_by, store_id, detachment_id, shift, type, submitted_at) values
+  -- f001: own client ON under an OFF detachment. f002: own client OFF under an ON detachment. f003: a store that resolves no client, ON row detachment.
+  ('e1e10000-0000-4000-8000-00000000f001', 'e1e10000-0000-4000-8000-0000000000a1', 'e1e10000-0000-4000-8000-0000000000e6', 'e1e10000-0000-4000-8000-0000000000d2', 'DS', 'start', '2026-03-10 09:00+08'),
+  ('e1e10000-0000-4000-8000-00000000f002', 'e1e10000-0000-4000-8000-0000000000a1', 'e1e10000-0000-4000-8000-0000000000e5', 'e1e10000-0000-4000-8000-0000000000d1', 'DS', 'start', '2026-03-10 09:00+08'),
+  ('e1e10000-0000-4000-8000-00000000f003', 'e1e10000-0000-4000-8000-0000000000a1', 'e1e10000-0000-4000-8000-0000000000e4', 'e1e10000-0000-4000-8000-0000000000d1', 'DS', 'start', '2026-03-10 09:00+08');
+-- f004: every fixture store (and none) with every fixture detachment (and none), the day before and the day of the since date
+insert into public.guard_soundoffs (guard_id, submitted_by, store_id, detachment_id, shift, type, submitted_at)
+select 'e1e10000-0000-4000-8000-00000000f004', 'e1e10000-0000-4000-8000-0000000000a1', s.id, d.id, 'DS', 'start', t.ts
+from (select id from public.stores where id::text like 'e1e10000%' union all select null) s
+cross join (select id from public.detachments where id::text like 'e1e10000%' union all select null) d
+cross join (values ('2026-03-04 09:00+08'::timestamptz), ('2026-03-05 09:00+08'::timestamptz)) t(ts);
+set local session_replication_role = origin;
+
+select results_eq(
+  $$select guard_id from public.v_uir_shortfall_daily
+     where guard_id between 'e1e10000-0000-4000-8000-00000000f001' and 'e1e10000-0000-4000-8000-00000000f003' order by guard_id$$,
+  $$values ('e1e10000-0000-4000-8000-00000000f001'::uuid), ('e1e10000-0000-4000-8000-00000000f003'::uuid)$$,
+  'view: the store''s own client decides (ON under an OFF detachment counts, OFF under an ON one does not); with no store client the row''s detachment decides');
+select is((
+  with by_map as (
+    select distinct a.guard_id, a.store_id, a.detachment_id, a.shift, a.report_date
+    from public.v_uir_guard_attendance a
+    left join public.uir_required_since_map() rs on rs.store_id = a.store_id
+    left join public.uir_required_since_map() rd on rd.detachment_id = a.detachment_id
+    where a.guard_id::text like 'e1e10000%'
+      and (case when rs.store_id is not null then rs.since else rd.since end) <= a.report_date
+  ), by_view as (
+    select guard_id, store_id, detachment_id, shift, report_date from public.v_uir_shortfall_daily where guard_id::text like 'e1e10000%'
+  )
+  select count(*)::int from (
+    (select * from by_map except select * from by_view) union all (select * from by_view except select * from by_map)
+  ) diff),
+  0, 'view: the same guard-days as the uir_required_since_map joins, for every store / detachment pair of the fixture');
 
 -- ---- the trigger (privileged connection; today = Manila today) -----------------------------------------------------------------------
 -- Insert: since = Manila today when the flag is true, else NULL, whatever date was supplied.

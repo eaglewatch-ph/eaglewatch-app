@@ -1,7 +1,7 @@
 import 'server-only'
 import { createClient } from '@/lib/supabase/server'
-import { phtDayBoundsUtc } from '@/lib/datetime/pht'
 import type { ReclassifyDirectionFilter } from './reclassify-pure'
+import { promotionsHistoryQuery } from './promotions-query'
 
 export interface ReclassificationRow {
   id: string
@@ -31,44 +31,10 @@ export async function loadReclassificationHistory(opts: {
   const fromIdx = (page - 1) * PAGE_SIZE
   const toIdx = fromIdx + PAGE_SIZE - 1
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let query = (supabase as any)
-    .from('employee_classification_changes')
-    .select('id, employee_id, guard_code, from_type, to_type, direction, reason, changed_at, changed_by, employees!employee_id(full_name), detachments!detachment_id(name)', { count: 'exact' })
+  const query = promotionsHistoryQuery(supabase, opts, { count: 'exact' })
+    // The id tiebreak gives pages a unique order, so a record cannot sit on neither side of a page break.
     .order('changed_at', { ascending: false })
-
-  if (opts.direction) query = query.eq('direction', opts.direction)
-  // Date range — PHT-day bounds (CLAUDE.md invariant #5: phtDayBoundsUtc).
-  if (opts.from) query = query.gte('changed_at', phtDayBoundsUtc(opts.from).gteUtc)
-  if (opts.to)   query = query.lte('changed_at', phtDayBoundsUtc(opts.to).lteUtc)
-
-  // Search across person name / guard code / detachment name.
-  const search = opts.q?.trim()
-  if (search) {
-    const like = `%${search}%`
-    const [{ data: emps, error: empsError }, { data: dets, error: detsError }] = await Promise.all([
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (supabase as any).from('employees').select('id').ilike('full_name', like).limit(100),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (supabase as any).from('detachments').select('id').ilike('name', like).limit(100),
-    ])
-    const lookupError = empsError ?? detsError
-    // A failed lookup must not look like "no match".
-    if (lookupError) throw new Error('Could not read the promotions history', { cause: lookupError })
-    const empIds = ((emps ?? []) as { id: string }[]).map((e) => e.id)
-    const detIds = ((dets ?? []) as { id: string }[]).map((d) => d.id)
-    // Build the .or() over base-table columns. Two gotchas: inside .or() the
-    // ilike wildcard is `*` (PostgREST), NOT `%`; and reserved chars ( ) , "
-    // break the .or() grammar — so only add the guard_code branch for
-    // code-like input (free-text names match via empIds from the .ilike above).
-    const ors: string[] = []
-    if (/^[A-Za-z0-9 ._-]+$/.test(search)) ors.push(`guard_code.ilike.*${search}*`)
-    if (empIds.length) ors.push(`employee_id.in.(${empIds.join(',')})`)
-    if (detIds.length) ors.push(`detachment_id.in.(${detIds.join(',')})`)
-    query = ors.length
-      ? query.or(ors.join(','))
-      : query.eq('id', '00000000-0000-0000-0000-000000000000') // no possible match
-  }
+    .order('id', { ascending: false })
 
   const { data, count, error } = await query.range(fromIdx, toIdx)
   // A failed read must not look like an empty list. PGRST103 is the page past the end, handled below.

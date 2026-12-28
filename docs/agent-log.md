@@ -249,3 +249,4 @@ full record.
 - 2026-12-28 · #451 · Accessibility: the Needs an HR check list no longer times out; Address flags is now Profile flags · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 282 runs (109 high)
 - 2026-12-28 · #454 · End of Duty form: a refresh no longer undoes the guard's corrections or unties the saved draft from its Start (#453) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 283 runs (110 high)
 - 2026-12-28 · #456 · Saving a store form opened before a supervisor left no longer puts them back on the list (#452) · risk medium · rounds 3 · arbiter 1 · awaiting-owner-merge · Codex 7d: 298 runs (115 high)
+- 2026-12-28 · #459 · 7th-Day Approvals menu entry shows only to admins who can approve (#435) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 299 runs (115 high)

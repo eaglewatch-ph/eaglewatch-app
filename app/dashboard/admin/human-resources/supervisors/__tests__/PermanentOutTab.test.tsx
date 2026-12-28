@@ -1,5 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { __resetUrlParamsOptimistic } from '@/lib/use-url-params'
 
 // The failures caught: (1) a failed read of the record rendered it as empty or short with no warning;
 // (2) paging on full_name alone repeats or drops people who share a name across pages (h17); (3) a failed allowance / assignment / status-audit
@@ -67,10 +69,12 @@ const builder = (table: string) => {
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (t: string) => builder(t) }) }))
 vi.mock('@/lib/export-auth', () => ({ requireAdminExportAccess: (section: string) => exportGate(section) }))
 vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }))
+const nav = vi.hoisted(() => ({ query: '', replace: vi.fn() }))
 vi.mock('next/navigation', () => ({
-  useSearchParams: () => new URLSearchParams(),
-  usePathname: () => '/',
-  useRouter: () => ({ push: () => {}, replace: () => {} }),
+  useSearchParams: () => new URLSearchParams(nav.query),
+  usePathname: () => '/supervisors', // not jsdom's own "/": the URL writer would read window.location instead
+  useRouter: () => ({ push: () => {}, replace: nav.replace }),
+  unstable_rethrow: () => {},
 }))
 vi.mock('@/components/status/EmployeeStatusPill', () => ({ default: () => null }))
 
@@ -79,7 +83,13 @@ import { GET } from '../export-permanent-out/route'
 
 const exportCsv = (query = '') => GET({ nextUrl: new URL(`http://localhost/export-permanent-out${query}`) } as never)
 
+/** The desktop table alone: the phone cards repeat every row. */
+const tableOf = (html: string) => html.match(/<table[\s\S]*<\/table>/)?.[0] ?? ''
+
 beforeEach(() => {
+  nav.query = ''
+  nav.replace.mockClear()
+  __resetUrlParamsOptimistic()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   orderCalls.length = 0
   state.employeesError = null
@@ -113,10 +123,11 @@ describe('PermanentOutTab', () => {
   it('people sharing a name neither repeat nor vanish across pages', async () => {
     // 60 people with one name, handed over in reverse id order: only the id tiebreak makes the two pages a partition
     state.emps = Array.from({ length: 60 }, (_, i) => ({ ...EMP, id: `e${i}`, full_name: 'Same Name', guard_code: `G-${String(i).padStart(3, '0')}` })).reverse()
-    const render = async (page: number) => renderToStaticMarkup(await PermanentOutTab({ page, q: 'same' }))
-    const codes = async (page: number) => (await render(page)).match(/G-\d{3}/g) ?? []
+    nav.query = 'view=permanent_out&q=same'
+    const markup = async (page: number) => renderToStaticMarkup(await PermanentOutTab({ page, q: 'same' }))
+    const codes = async (page: number) => tableOf(await markup(page)).match(/G-\d{3}/g) ?? []
     // page links that drop the search would jump back to the unfiltered record
-    expect(await render(1)).toContain('href="?view=permanent_out&amp;page=2&amp;q=same"')
+    expect(await markup(1)).toContain('href="/supervisors?view=permanent_out&amp;q=same&amp;page=2"')
     const first = await codes(1)
     state.emps = [...state.emps].reverse()
     const second = await codes(2)
@@ -132,12 +143,20 @@ describe('PermanentOutTab', () => {
     ]
     state.allowance = [{ employee_id: 'e2', detachment_id: 'd-1', client_subsidized: null, agency_subsidized: null, detachments: { name: 'North Gate Post' } }]
     const names = async (filters: { q?: string; status?: string }) =>
-      renderToStaticMarkup(await PermanentOutTab({ page: 1, ...filters })).match(/(Ana|Ben) Sample/g) ?? []
+      tableOf(renderToStaticMarkup(await PermanentOutTab({ page: 1, ...filters }))).match(/(Ana|Ben) Sample/g) ?? []
     expect(await names({ q: 'old-77' })).toEqual(['Ana Sample'])
     expect(await names({ q: 'north gate' })).toEqual(['Ben Sample'])
     expect(await names({ status: 'dismissed' })).toEqual(['Ben Sample'])
     expect(await names({ status: 'on_duty' })).toEqual(['Ana Sample', 'Ben Sample'])
     expect(renderToStaticMarkup(await PermanentOutTab({ page: 1, q: 'nobody' }))).toContain('match these filters')
+  })
+
+  // Caught: Clear filters dropped the tab from the URL (the page fell back to the roster) or left the filter on.
+  it('a filter that matches nobody offers Clear filters, which keeps the tab', async () => {
+    nav.query = 'view=permanent_out&q=nobody&status=dismissed&sort=name&page=2'
+    render(await PermanentOutTab({ page: 2, q: 'nobody', status: 'dismissed', sort: 'name' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
+    expect(nav.replace.mock.lastCall![0]).toBe('/supervisors?view=permanent_out')
   })
 
   it('lists the newest date out first and people with no date last', async () => {
@@ -151,7 +170,7 @@ describe('PermanentOutTab', () => {
       { employee_id: 'e3', new_status: 'resigned', changed_at: '2026-06-05T02:00:00Z' },
     ]
     const names = async (sort?: string) =>
-      renderToStaticMarkup(await PermanentOutTab({ page: 1, sort })).match(/Abe Undated|Bea Earlier|Cal Later/g)
+      tableOf(renderToStaticMarkup(await PermanentOutTab({ page: 1, sort }))).match(/Abe Undated|Bea Earlier|Cal Later/g)
     expect(await names()).toEqual(['Cal Later', 'Bea Earlier', 'Abe Undated'])
     expect(await names('name')).toEqual(['Abe Undated', 'Bea Earlier', 'Cal Later'])
   })

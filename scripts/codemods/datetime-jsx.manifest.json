@@ -261,7 +261,7 @@
       "opts": {}
     },
     {
-      "id": "app/dashboard/admin/human-resources/supervisors/PromotionsTab.tsx:68:61",
+      "id": "app/dashboard/admin/human-resources/supervisors/PromotionsTable.tsx:20:42",
       "valueText": "r.changed_at",
       "preset": "medium",
       "opts": {}

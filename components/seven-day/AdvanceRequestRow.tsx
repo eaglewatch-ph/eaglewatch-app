@@ -9,7 +9,7 @@ import { PhtDate } from '@/components/datetime/PhtDate'
 import type { SevenDayRights } from '@/lib/seven-day/rights'
 import type { SevenDayAdvance } from '@/lib/seven-day/types'
 import { TAP_MD } from '@/lib/ui/tap-target'
-import { ADVANCE_STATUS_LABELS } from './helpers'
+import { ADVANCE_STATUS_LABELS, isOwnSubmission } from './helpers'
 import type { DecideOutcome } from './DecideDialog'
 
 export function AdvanceRequestRow({ request: a, rights, viewerId, chip, onResubmit, onDecide }: {
@@ -22,7 +22,7 @@ export function AdvanceRequestRow({ request: a, rights, viewerId, chip, onResubm
   onResubmit?: (request: SevenDayAdvance) => void
   onDecide: (request: SevenDayAdvance, outcome: Exclude<DecideOutcome, 'reopen'>) => void
 }) {
-  const own = a.current_submission?.submitted_by_login === viewerId
+  const own = isOwnSubmission(a, viewerId)
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border p-2 text-sm">
       <span className="font-medium break-words">{a.guard_full_name ?? '—'}</span>

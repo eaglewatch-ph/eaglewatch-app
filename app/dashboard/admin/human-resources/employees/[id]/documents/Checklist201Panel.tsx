@@ -58,8 +58,7 @@ export default function Checklist201Panel({
 
   const { counts } = checklist
   const uploadText = (recordId: string) => {
-    if (uploads === null) return <span className="text-muted-foreground"> · who uploaded it could not be loaded</span>
-    const u = uploads[recordId]
+    const u = uploads?.[recordId]
     return u ? <> · uploaded <PhtDate instant={u.at} />{u.byName ? ` by ${u.byName}` : ''}</> : null
   }
   const scansFor = (row: ChecklistRow) => {
@@ -275,6 +274,9 @@ export default function Checklist201Panel({
                   ? <Button type="button" variant="outline" size="sm" className={TAP_MD} onClick={() => openFile(versionsRow.record!)}>View</Button>
                   : <span className="text-muted-foreground">No scan attached</span>}
               </div>
+              {uploads === null && ((versionsRow.hasFile && versionsRow.record) || scansFor(versionsRow).length > 0) && (
+                <p className="text-muted-foreground">Who uploaded these scans could not be loaded — reload to try again.</p>
+              )}
               {scans === null
                 ? <p className="text-muted-foreground">The earlier versions could not be loaded — reload to try again.</p>
                 : scansFor(versionsRow).length === 0

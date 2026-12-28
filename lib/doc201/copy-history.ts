@@ -29,14 +29,13 @@ export type ScanUpload = { byName: string | null; at: string }
  * submission-sourced event written in that same transaction (same now()) names the person who sent it, and wins.
  */
 export async function loadScanUploads(supabase: any, admin: any, employeeId: string): Promise<Map<string, ScanUpload>> {
-  const [writes, renewals] = await Promise.all([
-    fetchAllRows<any>(() => supabase.from('employee_document_records_audit')
-      .select('op, changed_at, changed_by, changed_fields, file_path:new_row->>file_path, updated_by:new_row->>updated_by, document_type_id:new_row->>document_type_id')
-      .eq('employee_id', employeeId).order('changed_at', { ascending: true })),
-    fetchAllRows<any>(() => supabase.from('employee_document_events')
-      .select('created_at, document_type_id, submission:doc201_renewal_submissions!submission_id(submitted_by, submitted_at)')
-      .eq('employee_id', employeeId).not('submission_id', 'is', null)),
-  ])
+  // Audit rows first, then events (never in parallel): an approval writes both in one transaction, so every write already read has its event.
+  const writes = await fetchAllRows<any>(() => supabase.from('employee_document_records_audit')
+    .select('op, changed_at, changed_by, changed_fields, file_path:new_row->>file_path, updated_by:new_row->>updated_by, document_type_id:new_row->>document_type_id')
+    .eq('employee_id', employeeId).order('changed_at', { ascending: true }))
+  const renewals = await fetchAllRows<any>(() => supabase.from('employee_document_events')
+    .select('created_at, document_type_id, submission:doc201_renewal_submissions!submission_id(submitted_by, submitted_at)')
+    .eq('employee_id', employeeId).not('submission_id', 'is', null))
   const sent = new Map<string, any>(renewals.filter((e) => e.submission).map((e) => [`${e.document_type_id} ${e.created_at}`, e.submission]))
   const first = new Map<string, { by: string | null; at: string }>()
   for (const w of writes) {

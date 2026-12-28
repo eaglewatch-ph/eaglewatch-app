@@ -14,7 +14,8 @@
 // The rules live in pure modules: cell-compliance.ts (violations) and store-duty-info.ts (windows, counts, manhours). The UIR answer
 // is read from the database, never re-derived: whether the day is counted from v_uir_shortfall_daily, the linked reports from the ones
 // the caller may read (v_uir_duty_day), and a counted day's total from uir_guard_day_counts, which counts UIRs filed at any site
-// (lib/uir/guard-day-counts.ts). Only that number leaves it: a report at another site is never linked.
+// (lib/uir/guard-day-counts.ts); a day it returns no row for is not counted. Only that number leaves it: a report at another site is
+// never linked.
 import { createClient } from '@/lib/supabase/server'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { gateFor, inScope, isRealDate, type DtrCellSurface } from '@/lib/dmc/cell-scope'
@@ -73,32 +74,57 @@ async function loadUir(
   p: { guardId: string; detachmentId: string; date: string },
 ): Promise<DtrCellUir> {
   // v_uir_shortfall_daily only decides whether UIRs are owed on the day; the links come from v_uir_duty_day -> guard_uirs.
+  const listQuery = () =>
+    sb.from('v_uir_duty_day').select('uir_id', { count: 'exact' }).eq('guard_id', p.guardId).eq('duty_date', p.date).is('deleted_at', null)
+      .order('uir_id').limit(50)
+  const readList = (res: { data: unknown; error: unknown; count?: number | null }) => {
+    const ids = rows<{ uir_id: string }>(res).map((r) => r.uir_id)
+    return { ids, listed: typeof res.count === 'number' ? res.count : ids.length }
+  }
+  // The details read fetches exactly the listed ids WITHOUT a deleted_at filter (the read policy has none), so a report deleted after the
+  // list cannot drop its link.
+  const detailsOf = (ids: string[]) =>
+    ids.length === 0 ? null : sb.from('guard_uirs').select('id, uir_ref, review_status').in('id', ids).order('incident_date', { ascending: true })
+
   const [shortfall, dutyDay] = await Promise.all([
     sb.from('v_uir_shortfall_daily').select('uir_count').eq('guard_id', p.guardId).eq('detachment_id', p.detachmentId).eq('report_date', p.date),
-    sb.from('v_uir_duty_day').select('uir_id', { count: 'exact' }).eq('guard_id', p.guardId).eq('duty_date', p.date).is('deleted_at', null).limit(50),
+    listQuery(),
   ])
   const counted = rows<{ uir_count: number | null }>(shortfall)
-  const uirIds = rows<{ uir_id: string }>(dutyDay).map((r) => r.uir_id)
-  // The links are the first read's moment: the details read fetches exactly those ids WITHOUT a deleted_at filter (the read policy has
-  // none), so a report deleted or a filing made in between cannot split them. A counted day's total is read AFTER that list, so a filing
-  // in between can only raise it: it never prints fewer than the links because of timing.
-  const listed = typeof dutyDay.count === 'number' ? dutyDay.count : uirIds.length
-  const [details, dayCounts] = await Promise.all([
-    uirIds.length === 0
-      ? null
-      : sb.from('guard_uirs').select('id, uir_ref, review_status').in('id', uirIds).order('incident_date', { ascending: true }),
-    counted.length > 0 ? loadUirGuardDayCounts(sb, [p.guardId], p.date, p.date) : null,
-  ])
+  let list = readList(dutyDay)
+  let details
+  let total: number | undefined
+  if (counted.length === 0) {
+    details = await detailsOf(list.ids)
+  } else {
+    // A counted day's total is a separate read, so the list is read on both sides of it: the same ids and exact count before and after
+    // mean the visible reports did not change around the count, and the three agree. A changed list is tried once more, then refused.
+    for (let attempt = 1; ; attempt++) {
+      const dayCounts = await loadUirGuardDayCounts(sb, [p.guardId], p.date, p.date)
+      const [after, found] = await Promise.all([listQuery(), detailsOf(list.ids)])
+      const next = readList(after)
+      const before = new Set(list.ids)
+      if (next.listed === list.listed && next.ids.length === before.size && next.ids.every((id) => before.has(id))) {
+        total = guardDayCount(dayCounts, p.guardId, p.date)
+        details = found
+        break
+      }
+      if (attempt === 2) throw new Error('UIR list kept changing while it was counted')
+      list = next
+    }
+  }
   const uirs = details === null
     ? []
     : rows<{ id: string; uir_ref: string | null; review_status: string | null }>(details)
         .map((u) => ({ id: u.id, ref: u.uir_ref ?? null, status: u.review_status ?? 'pending' }))
-  // No returned row (not a counted day, or the function does not show it) keeps the list's exact count.
-  const filed = (dayCounts && guardDayCount(dayCounts, p.guardId, p.date)) ?? listed
-  // A difference of the two totals: a hidden report and a listed report that belongs to another duty day cancel out, so neither line shows.
-  const elsewhere = Math.max(0, filed - listed)
+  // No total (the view does not count the day, or the function returns no row: a start the viewer cannot see cancels it) = not a counted
+  // day, and the list's exact count stands.
+  const filed = total ?? list.listed
+  // A difference of the two totals, so it names no site: the two reads can also put a report on different duty days. A hidden report and a
+  // listed report that belongs to another duty day cancel out, so neither line shows.
+  const elsewhere = Math.max(0, filed - list.listed)
 
-  if (counted.length > 0) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, elsewhere, uirs }
+  if (total !== undefined) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, elsewhere, uirs }
 
   // No counted duty day: either the store's client does not require UIRs on this date, or there is nothing owed (no start). The
   // switch is read from the same map the view joins (uir_required_since_map), not re-derived.

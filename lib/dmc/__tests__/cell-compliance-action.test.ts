@@ -8,6 +8,8 @@ const h = vi.hoisted(() => ({
   rpcRows: [] as Row[],
   countRows: [] as Row[],
   countError: null as { message: string } | null,
+  /** v_uir_duty_day as each successive list read sees it (the last entry repeats); empty = h.tables every time. */
+  listReads: [] as Row[][],
   fromTables: [] as string[],
   requireSectionView: vi.fn(),
   requireSupervisorOrAdmin: vi.fn(),
@@ -19,6 +21,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: (table: string) => {
       h.fromTables.push(table)
+      const listRead = table !== 'v_uir_duty_day' ? undefined : h.listReads.length > 1 ? h.listReads.shift() : h.listReads[0]
       let ids: string[] | null = null
       let idCol = 'id'
       let cap: number | null = null
@@ -31,7 +34,7 @@ vi.mock('@/lib/supabase/server', () => ({
       q.limit = (n: number) => { cap = n; return q }
       q.in = (col: string, v: string[]) => { if (col === 'id' || col === 'detachment_id') { ids = v; idCol = col } return q }
       const rows = () => {
-        const all = (h.tables[table] ?? []).filter((r) => !liveOnly || r.deleted_at == null)
+        const all = (listRead ?? h.tables[table] ?? []).filter((r) => !liveOnly || r.deleted_at == null)
         return ids ? all.filter((r) => ids!.includes(r[idCol] as string)) : all
       }
       q.maybeSingle = () => Promise.resolve({ data: rows()[0] ?? null, error: null })
@@ -71,6 +74,10 @@ const detRow = (id: string): Row => ({
 const idofRow: Row = { id: 'i1', detachment_id: DET, request_type: 'increase', post_type: 'permanent', start_date: '2026-01-01', end_date: null, hours_per_day: 12,
   ...Object.fromEntries(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].flatMap((d) => [[`${d}_ds_count`, 2], [`${d}_ns_count`, 1]])) }
 
+const counted = (uir_count: number, duty_date = DATE): Row => ({ guard_id: GUARD, duty_date, uir_count })
+const list = (...ids: string[]): Row[] => ids.map((uir_id) => ({ uir_id }))
+const reports = (...ids: string[]): Row[] => ids.map((id) => ({ id, uir_ref: `UIR-${id}`, review_status: 'pending' }))
+
 let errorSpy: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   vi.clearAllMocks()
@@ -86,8 +93,9 @@ beforeEach(() => {
     guard_uirs: [{ id: 'u1', uir_ref: 'UIR-1', review_status: 'pending' }],
   }
   h.rpcRows = []
-  h.countRows = []
+  h.countRows = [counted(1)]
   h.countError = null
+  h.listReads = []
   h.loadAnchors.mockResolvedValue([{ id: 's1', guard_id: GUARD, type: 'start', submitted_at: '2026-10-05T07:32:00+08:00' }])
   h.requireSectionView.mockResolvedValue({ ok: true, access: { userId: 'u1', roles: ['sa'], isAdmin: false } })
   h.getSaActionableDetachmentIds.mockResolvedValue([DET])
@@ -112,17 +120,20 @@ describe('loadDtrCellCompliance', () => {
 
   // Issue 411: the second report was filed at another SA's site, so the viewer's own list holds only one.
   it('counts a UIR filed at another site: 2 filed / ok, one of them elsewhere, only the readable one linked', async () => {
-    h.countRows = [{ guard_id: GUARD, duty_date: DATE, uir_count: 2 }]
+    h.countRows = [counted(2)]
     const r = await loadDtrCellCompliance(input())
     if (!('ok' in r)) throw new Error('expected ok')
     expect(r.data.uir).toEqual({ state: 'ok', filed: 2, elsewhere: 1, uirs: [{ id: 'u1', ref: 'UIR-1', status: 'pending' }] })
   })
 
-  it('keeps the list\'s own count when the function returns no row for the guard-day, never 0', async () => {
-    h.countRows = [{ guard_id: GUARD, duty_date: '2026-10-04', uir_count: 0 }]
+  // No row = the day is cancelled by a start the viewer cannot see, so it is not a duty day and nothing is lacking.
+  it('a day the view counts but the function returns no row for reads "none owed" with the list\'s own count, never "lacking"', async () => {
+    h.countRows = [counted(0, '2026-10-04')]
+    h.rpcRows = [{ since: '-infinity' }]
     const r = await loadDtrCellCompliance(input())
     if (!('ok' in r)) throw new Error('expected ok')
-    expect(r.data.uir).toMatchObject({ state: 'lacking', filed: 1, elsewhere: 0 })
+    expect(r.data.uir).toMatchObject({ state: 'none_owed', filed: 1, elsewhere: 0 })
+    expect(r.data.uir.uirs).toHaveLength(1)
   })
 
   it('a failed count read is the error result, never the viewer\'s own count shown as the total', async () => {
@@ -155,10 +166,11 @@ describe('loadDtrCellCompliance', () => {
     expect(r.data.uir.state).toBe('not_required')
   })
 
-  it('takes the UIR count and verdict from the linked list: a stale shortfall row of 1 beside two linked UIRs reads "2 filed, ok", never "1 of 2 lacking"', async () => {
+  it('takes the UIR count and verdict from the count read, not the shortfall row: a stale shortfall row of 1 beside two linked UIRs reads "2 filed, ok", never "1 of 2 lacking"', async () => {
     h.tables.v_uir_shortfall_daily = [{ uir_count: 1 }]
     h.tables.v_uir_duty_day = [{ uir_id: 'u1' }, { uir_id: 'u2' }]
     h.tables.guard_uirs = [{ id: 'u1', uir_ref: 'UIR-1', review_status: 'pending' }, { id: 'u2', uir_ref: 'UIR-2', review_status: 'pending' }]
+    h.countRows = [counted(2)]
     const r = await loadDtrCellCompliance(input())
     if (!('ok' in r)) throw new Error('expected ok')
     expect(r.data.uir.state).toBe('ok')
@@ -171,6 +183,7 @@ describe('loadDtrCellCompliance', () => {
     h.tables.v_uir_shortfall_daily = [{ uir_count: 60 }]
     h.tables.v_uir_duty_day = Array.from({ length: 60 }, (_, i) => ({ uir_id: `u${i}` }))
     h.tables.guard_uirs = Array.from({ length: 60 }, (_, i) => ({ id: `u${i}`, uir_ref: `UIR-${i}`, review_status: 'pending' }))
+    h.countRows = [counted(60)]
     const r = await loadDtrCellCompliance(input())
     if (!('ok' in r)) throw new Error('expected ok')
     expect(r.data.uir.state).toBe('ok')
@@ -181,7 +194,8 @@ describe('loadDtrCellCompliance', () => {
   it('a UIR deleted after the first read still counts and links: count, verdict and links describe one moment, so 2 filed / ok with 2 links (never 2 filed beside 1 link)', async () => {
     h.tables.v_uir_shortfall_daily = [{ uir_count: 2 }]
     h.tables.v_uir_duty_day = [{ uir_id: 'u1' }, { uir_id: 'u2' }]
-    // u2 was soft-deleted after the duty-day read: the details read must not filter deleted_at (the fake client drops it if it does).
+    h.countRows = [counted(2)]
+    // u2 was soft-deleted after the duty-day reads: the details read must not filter deleted_at (the fake client drops it if it does).
     h.tables.guard_uirs = [
       { id: 'u1', uir_ref: 'UIR-1', review_status: 'pending', deleted_at: null },
       { id: 'u2', uir_ref: 'UIR-2', review_status: 'pending', deleted_at: '2026-10-05T10:00:00Z' },
@@ -193,19 +207,40 @@ describe('loadDtrCellCompliance', () => {
     expect(r.data.uir.uirs.map((u) => u.id)).toEqual(['u1', 'u2'])
   })
 
-  it('one report deleted and another filed between the reads still reads 2 filed / ok, never 1 / lacking', async () => {
-    h.tables.v_uir_shortfall_daily = [{ uir_count: 2 }]
-    h.tables.v_uir_duty_day = [{ uir_id: 'a' }, { uir_id: 'b' }] // the first read's moment: A and B active
-    h.tables.guard_uirs = [
-      { id: 'a', uir_ref: 'UIR-A', review_status: 'pending', deleted_at: '2026-10-05T10:00:00Z' }, // A deleted afterwards
-      { id: 'b', uir_ref: 'UIR-B', review_status: 'pending', deleted_at: null },
-      { id: 'c', uir_ref: 'UIR-C', review_status: 'pending', deleted_at: null }, // C filed afterwards: not in the first read
-    ]
+  it('one report deleted and another filed between the list and the count: the newer list with its count, 2 filed / ok', async () => {
+    h.listReads = [list('a', 'b'), list('b', 'c')]
+    h.tables.guard_uirs = reports('a', 'b', 'c')
+    h.countRows = [counted(2)]
     const r = await loadDtrCellCompliance(input())
     if (!('ok' in r)) throw new Error('expected ok')
-    expect(r.data.uir.state).toBe('ok')
-    expect(r.data.uir.filed).toBe(2)
-    expect(r.data.uir.uirs.map((u) => u.id)).toEqual(['a', 'b'])
+    expect(r.data.uir).toMatchObject({ state: 'ok', filed: 2, elsewhere: 0 })
+    expect(r.data.uir.uirs.map((u) => u.id)).toEqual(['b', 'c'])
+  })
+
+  it('one report deleted between the list and the count: the new list and its count, never 2 links beside "1 of 2"', async () => {
+    h.listReads = [list('u1', 'u2'), list('u1')]
+    h.tables.guard_uirs = reports('u1', 'u2')
+    h.countRows = [counted(1)]
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir).toMatchObject({ state: 'lacking', filed: 1, elsewhere: 0 })
+    expect(r.data.uir.uirs.map((u) => u.id)).toEqual(['u1'])
+  })
+
+  it('a same-site filing between the list and the count: 2 links, nothing reported as not listed', async () => {
+    h.listReads = [list('u1'), list('u1', 'u2')]
+    h.tables.guard_uirs = reports('u1', 'u2')
+    h.countRows = [counted(2)]
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir).toMatchObject({ state: 'ok', filed: 2, elsewhere: 0 })
+    expect(r.data.uir.uirs.map((u) => u.id)).toEqual(['u1', 'u2'])
+  })
+
+  it('a list that keeps changing around the count is the error result, never a count beside another moment\'s links', async () => {
+    h.listReads = [list('u1'), list('u1', 'u2'), list('u1', 'u2', 'u3')]
+    h.tables.guard_uirs = reports('u1', 'u2', 'u3')
+    expect(await loadDtrCellCompliance(input())).toEqual({ error: expect.stringContaining("Couldn't load") })
   })
 
   it('a store with no saved shift times gets no Late flag and says so (a false Late judged against the 7 AM default)', async () => {

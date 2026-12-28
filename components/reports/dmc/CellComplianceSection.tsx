@@ -148,7 +148,7 @@ function Ready({ data }: { data: DtrCellCompliance }) {
             ))}
           </ul>
         )}
-        {uir.elsewhere > 0 && <p className="mt-1 text-muted-foreground">{uir.elsewhere} more filed at another site.</p>}
+        {uir.elsewhere > 0 && <p className="mt-1 text-muted-foreground">{uir.elsewhere} more counted for this day, not listed here (another site, or filed on another duty day).</p>}
         {(uir.state === 'lacking' || uir.state === 'ok') && uir.uirs.length > uir.filed && (
           <p className="mt-1 text-muted-foreground">A report listed here counts toward another duty day.</p>
         )}

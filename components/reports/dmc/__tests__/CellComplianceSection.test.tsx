@@ -55,7 +55,7 @@ describe('CellComplianceSection', () => {
     expect(screen.getByText('No sound-off violations on this date.')).toBeInTheDocument()
   })
 
-  it('a report filed only at another site shows as "1 more filed", never as "No UIRs filed"', async () => {
+  it('a report counted but not listed shows as "1 more counted", claiming no site, never as "No UIRs filed"', async () => {
     load.mockResolvedValue({
       ok: true,
       data: {
@@ -64,7 +64,7 @@ describe('CellComplianceSection', () => {
       },
     })
     render(<CellComplianceSection {...props} />)
-    expect(await screen.findByText('1 more filed at another site.')).toBeInTheDocument()
+    expect(await screen.findByText('1 more counted for this day, not listed here (another site, or filed on another duty day).')).toBeInTheDocument()
     expect(screen.queryByText('No UIRs filed for this duty date.')).toBeNull()
   })
 

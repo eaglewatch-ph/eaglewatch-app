@@ -258,3 +258,4 @@ full record.
 - 2026-12-28 · #461 · Transfer undo: the note above the loan rule says what the rule does (#317) · risk high · rounds 2 · arbiter 2 · merged · Codex 7d: 325 runs (124 high)
 - 2026-12-28 · #465 · 7th-Day Approvals: an approver can't pick their own request through a second login (#434) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 325 runs (124 high)
 - 2026-12-28 · #474 · Roster import: four store names go to the right open store; 28 Dec round figures · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 327 runs (125 high)
+- 2026-12-28 · #473 · 7th-Day Approvals shows cases and days; McDo store import reads past blank first rows; charts library part updated (#464, #467, #469) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 341 runs (128 high)

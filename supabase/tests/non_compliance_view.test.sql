@@ -27,7 +27,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(158);
+select plan(159);
 
 set local timezone = 'UTC';
 
@@ -775,6 +775,7 @@ reset role;
 --   H3 07-07 E2 only, no UIR                                                    -> not SA1's guard-day
 --   H4 07-07 E1 only, no UIR                                                    -> none
 --   H5 NS 07-08 at E2, DS 07-09 at E1, UIRs at E1 07:00 and 12:00 on 07-09      -> the 07:00 one belongs to 07-08: 07-09 is 1 of 2
+--   H6 07-07 confirmed manual DTR at E1, live start at E2, no UIR                -> the start cancels the DTR day: nothing at E1
 insert into public.detachments (id, name, area, city, client_id, start_date) values
   ('a9c00003-0000-4000-8000-0000000000a1', 'pgTAP NC Site E1', 'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01'),
   ('a9c00003-0000-4000-8000-0000000000a2', 'pgTAP NC Site E2', 'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01');
@@ -788,7 +789,8 @@ insert into public.employees (id, employee_type, full_name, guard_code) values
   ('a9c00002-0000-4000-8000-0000000000b2', 'guard', 'Anysite, Ana Two',   'NC-H2'),
   ('a9c00002-0000-4000-8000-0000000000b3', 'guard', 'Anysite, Ana Three', 'NC-H3'),
   ('a9c00002-0000-4000-8000-0000000000b4', 'guard', 'Anysite, Ana Four',  'NC-H4'),
-  ('a9c00002-0000-4000-8000-0000000000b5', 'guard', 'Anysite, Ana Five',  'NC-H5');
+  ('a9c00002-0000-4000-8000-0000000000b5', 'guard', 'Anysite, Ana Five',  'NC-H5'),
+  ('a9c00002-0000-4000-8000-0000000000b6', 'guard', 'Anysite, Ana Six',   'NC-H6');
 alter table public.guard_soundoffs disable trigger user;
 insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, shift, type, submitted_at)
 select ('a9c00002-0000-4000-8000-0000000000' || g)::uuid, 'a9c00001-0000-4000-8000-000000000001',
@@ -796,7 +798,7 @@ select ('a9c00002-0000-4000-8000-0000000000' || g)::uuid, 'a9c00001-0000-4000-80
   from (values ('b1', 'a1', 'DS', '2025-07-07 08:00+08'), ('b1', 'a2', 'DS', '2025-07-07 13:00+08'),
                ('b2', 'a1', 'DS', '2025-07-07 08:00+08'), ('b3', 'a2', 'DS', '2025-07-07 08:00+08'),
                ('b4', 'a1', 'DS', '2025-07-07 08:00+08'), ('b5', 'a2', 'NS', '2025-07-08 19:00+08'),
-               ('b5', 'a1', 'DS', '2025-07-09 08:00+08')) v(g, det, shift, at);
+               ('b5', 'a1', 'DS', '2025-07-09 08:00+08'), ('b6', 'a2', 'DS', '2025-07-07 08:00+08')) v(g, det, shift, at);
 alter table public.guard_soundoffs enable trigger user;
 insert into public.guard_uirs (guard_id, submitted_by, detachment_id, review_status, incident_date)
 select ('a9c00002-0000-4000-8000-0000000000' || g)::uuid, 'a9c00001-0000-4000-8000-000000000001',
@@ -804,6 +806,12 @@ select ('a9c00002-0000-4000-8000-0000000000' || g)::uuid, 'a9c00001-0000-4000-80
   from (values ('b1', 'a1', 'for_revision', '2025-07-07 10:00+08'), ('b1', 'a2', 'pending', '2025-07-07 14:00+08'),
                ('b2', 'a1', 'rejected', '2025-07-07 10:00+08'), ('b5', 'a1', 'pending', '2025-07-09 07:00+08'),
                ('b5', 'a1', 'pending', '2025-07-09 12:00+08')) v(g, det, status, at);
+alter table public.dtr_entries disable trigger user;
+insert into public.dtr_entries (guard_id, detachment_id, work_date, shift, status, hours_worked, hours_rendered,
+                                manually_edited_by, manually_edited_at, confirmed_by, confirmed_at) values
+  ('a9c00002-0000-4000-8000-0000000000b6', 'a9c00003-0000-4000-8000-0000000000a1', '2025-07-07', 'DS', 'present', 8, 8,
+   'a9c00001-0000-4000-8000-000000000001', '2025-07-07 18:00+08', 'a9c00001-0000-4000-8000-000000000001', '2025-07-07 19:00+08');
+alter table public.dtr_entries enable trigger user;
 
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"a9c00001-0000-4000-8000-000000000001","role":"authenticated"}', true);
@@ -821,7 +829,10 @@ select is((select string_agg(concat_ws(' ', guard_code, row_date, kind, uir_coun
              from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000a1']::uuid[], '2025-07-07', '2025-07-09', 'mcdonalds')
             where category = 'uir'),
           'NC-H1 2025-07-07 for_revision; NC-H2 2025-07-07 lacking 1; NC-H2 2025-07-07 rejected; NC-H4 2025-07-07 lacking 0; NC-H5 2025-07-09 lacking 1',
-          'any site, SA of E1: the same rows as the admin (UIR and night shift at the other SA''s site both count)');
+          'any site, SA of E1: the same rows as the admin (UIR and night shift at the other SA''s site both count, H6''s cancelled DTR day is dropped)');
+select is((select count(*)::int from public.v_uir_shortfall_daily
+            where guard_id = 'a9c00002-0000-4000-8000-0000000000b6' and detachment_id = 'a9c00003-0000-4000-8000-0000000000a1'),
+          1, 'any site, SA of E1: the view still lists H6''s DTR day (the cancelling start is hidden), so dropping it is not vacuous');
 select is((select count(*)::int
              from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000a1', 'a9c00003-0000-4000-8000-0000000000a2']::uuid[],
                                              '2025-07-07', '2025-07-09', 'mcdonalds')

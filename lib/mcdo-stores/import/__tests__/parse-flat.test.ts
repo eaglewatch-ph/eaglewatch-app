@@ -64,6 +64,17 @@ describe('parseFlatStores headers and blank rows (#2259)', () => {
     expect(r.rows[0]).toMatchObject({ store_code: 'A1', store_name: 'Foo', region: 'NCR' })
     expect(r.warnings).toHaveLength(0)
   })
+  // A spreadsheet's blank rows above the table export as rows of commas; read as the header, they bring in no stores.
+  it.each([
+    ['only commas', ',,\r\n'],
+    ['commas, spaces, tabs and nothing after a byte-order mark', '﻿ , ,\t\r\n\r\n,,\r\n'],
+    ['quoted empty cells', '"","",""\r\n'],
+  ])('reads the headers below leading rows of %s', (_, lead) => {
+    const r = parseFlatStores(`${lead}Store Code,Store Name,Region\r\nA1,Foo,NCR\r\n`)
+    expect(r.rows).toHaveLength(1)
+    expect(r.rows[0]).toMatchObject({ store_code: 'A1', store_name: 'Foo', region: 'NCR' })
+    expect(r.warnings).toHaveLength(0)
+  })
   it('says once that the headers are not recognised, instead of one warning per row', () => {
     const r = parseFlatStores('Code,Name\nA1,Foo\nA2,Bar\nA3,Baz\n')
     expect(r.rows).toHaveLength(0)

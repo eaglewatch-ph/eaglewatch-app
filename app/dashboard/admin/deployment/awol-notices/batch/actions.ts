@@ -259,17 +259,15 @@ async function findEpisodeMovement(
 }
 
 type ApplyNoticeOutcome = 'applied' | 'off_ramped' | 'stale' | 'unverified'
+type ApplyNoticeArgs = { p_notice_id: string; p_batch_id: string; p_approved_by: string | null; p_approved_at: string; p_closing_movement_id: string | null }
 
 /**
  * Record one approved letter through the database function awol_apply_notice: ONE all-or-nothing, idempotent call (it stamps the notice and
- * moves / closes the case together; a closed case, a notice of another batch or a wrong sequence write nothing). Asked up to 3 times while the
+ * moves / closes the case together; a closed case, a notice of another batch, a wrong sequence or a 4th notice whose filing no longer stands writes nothing). Asked up to 3 times while the
  * call itself errors: an attempt whose reply was lost is simply asked again (a replay answers already_applied), and the row locks make a retry
  * wait for an earlier attempt still in flight. Three errors, or an answer this code does not know, is 'unverified': the record may or may not exist.
  */
-async function applyNotice(
-  sbActor: any,
-  args: { p_notice_id: string; p_batch_id: string; p_approved_by: string | null; p_approved_at: string; p_closing_movement_id: string | null },
-): Promise<ApplyNoticeOutcome> {
+async function applyNotice(sbActor: any, args: ApplyNoticeArgs): Promise<ApplyNoticeOutcome> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const { data, error } = await sbActor.rpc('awol_apply_notice', args)
     if (error) continue
@@ -285,15 +283,16 @@ async function applyNotice(
  * Approve the batch. Resilient by design (findings 1, 2, 4):
  * - Atomic claim: flips draft→approved in one conditional UPDATE so two
  *   simultaneous approvals can't both run (status is the lock; released back to
- *   draft on a total failure so a retry is possible).
+ *   draft on a total failure so a retry is possible, never while a letter's record is unconfirmed: a draft does not load a recorded
+ *   notice again).
  * - Movement-first: for the 1st/4th notice the status movement is filed BEFORE
  *   the notice is recorded, so a failed movement never leaves a "sent" notice
  *   with the guard's status unchanged.
  * - One record per notice (public issue #345): every notice (1st to 4th) is then recorded by ONE call to the database function
  *   awol_apply_notice: the notice stamp and the case move (the 4th also closes the case, permanent) commit together or not at all, and a
  *   case that closed meanwhile (the roster import's off-ramp) writes nothing (`offRampedLate`, for the 2nd / 3rd notice too). The call is
- *   idempotent and retried up to 3 times when it errors, so a reply lost after the commit is simply asked again; three errors leave the
- *   notice 'unverified' (counted in `unknownOutcome`).
+ *   idempotent and retried up to 3 times when it errors, so a reply lost after the commit is simply asked again; after three errors the
+ *   notice is asked once more when the others are done, and still unconfirmed it counts in `unknownOutcome`.
  * - Partial approve: notices with no generated PDF (e.g. missing address) or a
  *   failed movement are DEFERRED — detached from this batch so they re-surface
  *   in a later batch — instead of blocking the whole batch. The detach is conditional (`approved_at IS NULL` and still in THIS
@@ -355,6 +354,28 @@ export async function approveBatch(
   const succeededRiders: any[] = []
   let riderStampFailures = 0
   let firstRiderError: string | undefined
+  const failed: { noticeId: string; employeeId: string; sequence: number; error: string; outcomeUnknown?: true }[] = []
+  // Notices whose record three errors left unconfirmed (applyNotice): each is asked once more after the loop, and one still listed means "a
+  // record may exist". Declared here, with the two closures below, because the catch block reads them too.
+  const unverified: { notice: any; args: ApplyNoticeArgs }[] = []
+  // A failed notice stays unrecorded (approved_at NULL) and is detached below, unless it turns out to be recorded; a movement whose reply was lost carries the flag so the
+  // report never calls it a plain failure.
+  // `code`: a constant that lets a person find a specific residue in the audit log (only the unverified notice record sets one).
+  const failureFor = (notice: any) => (error: string, unknown = false, code?: string) => {
+    void logAuditEvent({
+      action: AUDIT_ACTIONS.awol.notice_movement_error,
+      resourceType: 'awol_notice',
+      resourceId: notice.id,
+      metadata: { sequence: notice.sequence, error, ...(unknown ? { outcome: 'unknown' } : {}), ...(code ? { code } : {}) },
+    }).catch(() => {})
+    failed.push({ noticeId: notice.id, employeeId: notice.awol_cases.employee_id, sequence: notice.sequence, error, ...(unknown ? { outcomeUnknown: true as const } : {}) })
+  }
+  // Residue: the record may exist (an attempt committed and its reply was lost). It stays in the batch if it does (the detach only takes
+  // unrecorded notices), so a person finds it by this code.
+  const failUnverified = (notice: any) => {
+    console.error('[awol-batch] notice record unverified', { noticeId: notice.id, caseId: notice.case_id, code: 'notice_apply_unverified' })
+    failureFor(notice)(BATCH_APPLY_UNVERIFIED_MESSAGE, true, 'notice_apply_unverified')
+  }
 
   try {
     // Load the batch's un-approved notices + their case off-ramp state.
@@ -401,7 +422,6 @@ export async function approveBatch(
       }
     }
 
-    const failed: { noticeId: string; employeeId: string; sequence: number; error: string; outcomeUnknown?: true }[] = []
     // Notices whose case closed after the batch loaded it (the movement may be filed or reused, but nothing was stamped / bumped / closed; a 2nd / 3rd notice has no movement): in neither
     // `failed` nor `succeeded`, counted and reported on their own.
     const offRampedLate: any[] = []
@@ -438,22 +458,46 @@ export async function approveBatch(
       console.error('[awol-batch] sub-reason carry-forward lookup failed', e)
     }
 
-    for (const notice of ready) {
+    // What one answer of awol_apply_notice means for a notice: used by the loop and by the second asking after it.
+    const settle = (notice: any, outcome: ApplyNoticeOutcome) => {
       const c = notice.awol_cases
       const seq: number = notice.sequence
-
-      // A failed notice stays unrecorded (approved_at NULL) and is detached below, unless it turns out to be recorded; a movement whose reply was lost carries the flag so the
-      // report never calls it a plain failure.
-      // `code`: a constant that lets a person find a specific residue in the audit log (only the unverified notice record sets one).
-      const failMovement = (error: string, unknown = false, code?: string) => {
+      if (outcome === 'off_ramped') {
+        // The case closed after the batch loaded it: nothing was stamped, bumped or closed; the off-ramp's outcome stands.
         void logAuditEvent({
           action: AUDIT_ACTIONS.awol.notice_movement_error,
           resourceType: 'awol_notice',
           resourceId: notice.id,
-          metadata: { sequence: seq, error, ...(unknown ? { outcome: 'unknown' } : {}), ...(code ? { code } : {}) },
+          metadata: { sequence: seq, error: OFF_RAMPED_LATE_EVENT_TEXT },
         }).catch(() => {})
-        failed.push({ noticeId: notice.id, employeeId: c.employee_id, sequence: seq, error, ...(unknown ? { outcomeUnknown: true as const } : {}) })
+        offRampedLate.push(notice)
+        return
       }
+      if (outcome === 'stale') {
+        console.error('[awol-batch] notice no longer matches its case', { noticeId: notice.id, caseId: notice.case_id, code: 'notice_stale' })
+        failureFor(notice)(BATCH_NOTICE_STALE_MESSAGE)
+        return
+      }
+      if (outcome === 'unverified') {
+        failUnverified(notice)
+        return
+      }
+      if (seq === 4) {
+        void logAuditEvent({
+          action: AUDIT_ACTIONS.awol.permanent,
+          resourceType: 'awol_case',
+          resourceId: notice.case_id,
+          metadata: { employee_id: c.employee_id, batch_id: batchId },
+        }).catch(() => {})
+        permanentGuards.push({ employeeId: c.employee_id, detachmentId: c.detachment_id ?? null, caseId: notice.case_id })
+      }
+      succeeded.push(notice)
+    }
+
+    for (const notice of ready) {
+      const c = notice.awol_cases
+      const seq: number = notice.sequence
+      const failMovement = failureFor(notice)
 
       // Finding 1 — file the status movement BEFORE stamping the notice. The 1st
       // notice advances awol_confirmed → awol_notice_sent; the 4th → awol_permanent.
@@ -529,47 +573,24 @@ export async function approveBatch(
 
       // Record the notice: one all-or-nothing, idempotent database call for every sequence (see applyNotice). Sent as the approver, so the
       // employee edit history that awol_sync_seq_trg writes names them.
-      const outcome = await applyNotice(sbActor, {
+      const args: ApplyNoticeArgs = {
         p_notice_id: notice.id,
         p_batch_id: batchId,
         p_approved_by: user?.id ?? null,
         p_approved_at: now,
         p_closing_movement_id: seq === 4 ? closingMovementId : null,
-      })
-      if (outcome === 'off_ramped') {
-        // The case closed after the batch loaded it: nothing was stamped, bumped or closed; the off-ramp's outcome stands.
-        void logAuditEvent({
-          action: AUDIT_ACTIONS.awol.notice_movement_error,
-          resourceType: 'awol_notice',
-          resourceId: notice.id,
-          metadata: { sequence: seq, error: OFF_RAMPED_LATE_EVENT_TEXT },
-        }).catch(() => {})
-        offRampedLate.push(notice)
-        continue
       }
-      if (outcome === 'stale') {
-        console.error('[awol-batch] notice no longer matches its case', { noticeId: notice.id, caseId: notice.case_id, code: 'notice_stale' })
-        failMovement(BATCH_NOTICE_STALE_MESSAGE)
-        continue
-      }
-      if (outcome === 'unverified') {
-        // Residue: the record may exist (an attempt committed and its reply was lost). It stays in the batch if it does (the detach below only
-        // takes unrecorded notices), so a person finds it by this code.
-        console.error('[awol-batch] notice record unverified', { noticeId: notice.id, caseId: notice.case_id, code: 'notice_apply_unverified' })
-        failMovement(BATCH_APPLY_UNVERIFIED_MESSAGE, true, 'notice_apply_unverified')
-        continue
-      }
+      const outcome = await applyNotice(sbActor, args)
+      if (outcome === 'unverified') unverified.push({ notice, args })
+      else settle(notice, outcome)
+    }
 
-      if (seq === 4) {
-        void logAuditEvent({
-          action: AUDIT_ACTIONS.awol.permanent,
-          resourceType: 'awol_case',
-          resourceId: notice.case_id,
-          metadata: { employee_id: c.employee_id, batch_id: batchId },
-        }).catch(() => {})
-        permanentGuards.push({ employeeId: c.employee_id, detachmentId: c.detachment_id ?? null, caseId: notice.case_id })
-      }
-      succeeded.push(notice)
+    // The three attempts run back to back, so a short outage fails all three and may be over by now: ask once more (the call is
+    // idempotent) before anything below decides on these notices.
+    for (const held of [...unverified]) {
+      const outcome = await applyNotice(sbActor, held.args)
+      settle(held.notice, outcome)
+      if (outcome !== 'unverified') unverified.splice(unverified.indexOf(held), 1)
     }
 
     // Re-mail riders (PR8): a bounced letter is simply back in the mail — no
@@ -625,7 +646,9 @@ export async function approveBatch(
     // Finding 1 — if every ready notice failed its movement (systemic problem),
     // nothing was committed; release the claim so the batch stays retryable.
     // (Off-ramped-late notices are in neither list: they are counted here, or an all-zero-row batch would read "0 movement(s) failed".)
-    if (succeeded.length === 0 && succeededRiders.length === 0) {
+    // Never while a record is unconfirmed: then carry on below, so a recorded letter stays in an approved batch and an unrecorded one is
+    // detached for the next.
+    if (succeeded.length === 0 && succeededRiders.length === 0 && unverified.length === 0) {
       await release()
       let error: string
       if (failureCount === 0 && offRampedLate.length > 0) {
@@ -775,13 +798,15 @@ export async function approveBatch(
     const msg = err instanceof Error ? err.message : 'unexpected error'
     console.error('[approveBatch] interrupted', err)
     try {
-      if (succeeded.length === 0 && succeededRiders.length === 0) {
+      // An interruption can land before the second asking: a notice still held leaves the same trace.
+      for (const { notice } of unverified) if (!failed.some((f) => f.noticeId === notice.id)) failUnverified(notice)
+      if (succeeded.length === 0 && succeededRiders.length === 0 && unverified.length === 0) {
         // Nothing was sent — release the claim so the batch stays retryable
         // (without this, a crash here left the batch stuck in 'approved').
         await release()
         return { ok: false, error: `Approve failed before any letter was sent (${msg}). The batch stays open — retry once the issue clears.` }
       }
-      // Some letters were sent (movements filed) — the batch must stay approved.
+      // Some letters were sent (movements filed), or one may be recorded — the batch must stay approved.
       // Finish the bookkeeping: detach everything unsent so it re-surfaces in a
       // future batch, fix the postage count, and regenerate the transmittal.
       const sentIds = new Set(succeeded.map((n) => n.id))
@@ -799,9 +824,13 @@ export async function approveBatch(
         await sbAdmin.from('awol_notice_remails').update({ batch_id: null })
           .in('id', leftoverRiderIds).is('remailed_at', null)
       }
-      await sbAdmin.from('awol_batches').update({ postage_count: succeeded.length + succeededRiders.length }).eq('id', batchId)
+      const sent = succeeded.length + succeededRiders.length
+      await sbAdmin.from('awol_batches').update({ postage_count: sent }).eq('id', batchId)
       void generateAndStoreTransmittal(batchId).catch(() => {})
-      return { ok: false, error: `Approve was interrupted (${msg}) — ${succeeded.length + succeededRiders.length} letter(s) were sent; the rest will re-appear in a future batch.` }
+      const done = sent > 0
+        ? `${sent} letter(s) were sent`
+        : 'no letter could be confirmed as recorded. Any that was recorded stays in this batch'
+      return { ok: false, error: `Approve was interrupted (${msg}) — ${done}; the rest will re-appear in a future batch.` }
     } catch {
       return { ok: false, error: `Approve failed (${msg}). Check the batch status before retrying.` }
     }

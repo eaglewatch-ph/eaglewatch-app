@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // small IN-MEMORY database that really applies the filters it is given (eq / is / in / not / gte / order / limit) to the notice and case rows,
 // and answers `rpc('awol_apply_notice')` with the SAME contract as the SQL function (supabase/migrations/20270313100000_awol_apply_notice.sql, proved
 // by supabase/tests/awol_apply_notice.test.sql): stamped -> already_applied / stale, batch mismatch -> stale, closed case -> off_ramped, sequence
-// mismatch -> stale, else stamp + bump / close. Most assertions read the FINAL fake-DB state, so they do not depend on how the writes are made;
+// mismatch -> stale, a 4th notice whose filing does not stand -> stale, else stamp + bump / close. Most assertions read the FINAL fake-DB state, so they do not depend on how the writes are made;
 // each control keeps the fake honest.
 //
 // Not covered here on purpose: the SQL side (pgTAP) and the status-conflict basics (approve-conflict.test.ts).
@@ -65,6 +65,9 @@ vi.mock('@/lib/supabase/admin', () => {
     if (n.awol_batch_id !== args.p_batch_id) return 'stale'
     if (c.closed_at != null) return 'off_ramped'
     if (c.current_notice_sequence !== n.sequence - 1) return 'stale'
+    if (n.sequence === 4 && (m.employees.get(n.employee_id)?.status !== 'awol_permanent' || !m.movements.some((r) =>
+      r.id === args.p_closing_movement_id && r.guard_id === n.employee_id && r.movement_type === 'awol_permanent'
+      && r.applied_to_status === true && ['acknowledged', 'flagged'].includes(r.review_status)))) return 'stale'
     Object.assign(n, { approved_by: args.p_approved_by, approved_at: args.p_approved_at, date_sent: '2026-11-02' })
     Object.assign(c, n.sequence === 4
       ? { current_notice_sequence: 4, closed_at: args.p_approved_at, outcome: 'permanent', closing_movement_id: args.p_closing_movement_id }
@@ -554,6 +557,7 @@ describe.each([1, 2, 3, 4] as const)('(v) load -> the off-ramp closes the case -
 
   it('CONTROL: the fake database follows the function\'s contract: the same call on a case that is still open records it (so the "not recorded" assertions can fail)', async () => {
     addNotice('n1', seq)
+    if (seq === 4) seedMovement('n1', 4, { id: 'mov-x' })
     const sb = createAdminClient() as any
     expect((await sb.rpc('awol_apply_notice', { p_notice_id: 'n1', p_batch_id: 'batch-1', p_approved_by: null, p_approved_at: 'now', p_closing_movement_id: 'mov-x' })).data).toBe('applied')
     expect(m.cases.get('case-n1')).toMatchObject({ current_notice_sequence: seq })
@@ -627,15 +631,64 @@ describe('(xiii) a notice is recorded by ONE idempotent call that is retried whe
     expect(detached()).toEqual([])
   })
 
-  it('three errors and the FIRST attempt committed (replies lost): outcome unknown, but the recorded notice STAYS in its batch with its record (the detach only takes unrecorded notices); no permanent filing, a constant log and an audit code', async () => {
+  it('a single 4th notice: it commits, the three replies are lost, the second asking answers -> counted as sent with its follow-ups (else: no permanent audit, discipline filing or notice, and the batch released over a recorded letter)', async () => {
+    addNotice('n4', 4)
+    rpcFailOn('n4', 3, { commits: true })
+
+    const res = await approveBatch('batch-1')
+    expect(res).toMatchObject({ ok: true, data: { approved: 1, failed: 0, unknownOutcome: 0, disciplineFiled: 1 } })
+
+    expect(rpcFor('n4').map((c) => c.result)).toEqual([undefined, undefined, undefined, 'already_applied'])
+    expect(released()).toBe(false)
+    expect(stamped()).toEqual(['n4'])
+    expect(eventFor('n4')).toEqual([])
+    expect(permanentEvents().map((e) => e.resourceId)).toEqual(['case-n4'])
+    expect(m.createIasFromAwolCase).toHaveBeenCalledWith('case-n4', 'user-1', { auto: true })
+    expect(notifiedTypes()).toContain('awol.guard_permanent')
+  })
+
+  it('a single letter whose every reply is lost, the second asking too: the batch is NOT released to draft and the recorded letter stays in it (a draft never loads a recorded notice again)', async () => {
+    addNotice('n4', 4)
+    rpcFailOn('n4', 6, { commits: true })
+
+    const res = await approveBatch('batch-1')
+    expect(res).toMatchObject({ ok: true, data: { approved: 0, failed: 0, unknownOutcome: 1 } })
+
+    expect(released()).toBe(false)
+    expect(stamped()).toEqual(['n4'])
+    expect(m.live.get('n4')!.awol_batch_id).toBe('batch-1')
+    expect(m.updates.filter((u) => u.table === 'awol_batches' && 'postage_count' in u.patch).map((u) => u.patch.postage_count)).toEqual([0])
+    const approveEvent = m.logAuditEvent.mock.calls.map(([a]) => a).find((a) => a.action === AUDIT_ACTIONS.awol.notice_approve)
+    expect(approveEvent.metadata).toMatchObject({ unknown_outcome: 1 })
+  })
+
+  it('an interruption after an unconfirmed record, nothing confirmed sent: NOT released, no sent letter claimed, the audit code still written', async () => {
+    addNotice('n2', 2)
+    addNotice('ny', 1)
+    rpcFailOn('n2', 3, { commits: true })
+    m.throwOnStampOf = 'ny' // an unexpected throw on the next notice, before the second asking
+
+    const res = await approveBatch('batch-1')
+    expect(res).toEqual({
+      ok: false,
+      error: 'Approve was interrupted (injected throw) — no letter could be confirmed as recorded. Any that was recorded stays in this batch; the rest will re-appear in a future batch.',
+    })
+
+    expect(released()).toBe(false)
+    expect(m.live.get('n2')!.awol_batch_id).toBe('batch-1')
+    expect(detached()).toEqual(['ny'])
+    expect(eventFor('n2')).toEqual([expect.objectContaining({ metadata: { sequence: 2, error: UNVERIFIED, outcome: 'unknown', code: 'notice_apply_unverified' } })])
+  })
+
+  it('every reply lost, both askings, and the FIRST attempt committed: outcome unknown, but the recorded notice STAYS in its batch with its record (the detach only takes unrecorded notices); no permanent filing, a constant log and an audit code', async () => {
     addNotice('n4', 4)
     addNotice('nx', 1)
-    rpcFailOn('n4', 3, { commits: true })
+    rpcFailOn('n4', 6, { commits: true })
 
     const res = await approveBatch('batch-1')
     expect(res).toMatchObject({ ok: true, data: { approved: 1, failed: 0, unknownOutcome: 1, offRampedLate: 0 } })
 
-    expect(rpcFor('n4')).toHaveLength(3)
+    expect(rpcFor('n4')).toHaveLength(6)
     expect(stamped().sort()).toEqual(['n4', 'nx'])
     expect(detached()).toEqual([])
     expect(m.live.get('n4')!.awol_batch_id).toBe('batch-1')
@@ -648,14 +701,14 @@ describe('(xiii) a notice is recorded by ONE idempotent call that is retried whe
     expectNoRawErrorText()
   })
 
-  it.each([1, 2, 3, 4] as const)('seq %i: three errors and NOTHING committed: outcome unknown, unstamped, detached (the next batch picks it up), the case untouched', async (seq) => {
+  it.each([1, 2, 3, 4] as const)('seq %i: every reply lost, both askings, and NOTHING committed: outcome unknown, unstamped, detached (the next batch picks it up), the case untouched', async (seq) => {
     addNotice('n1', seq)
     addNotice('nx', 1)
-    rpcFailOn('n1', 3)
+    rpcFailOn('n1', 6)
 
     const res = await approveBatch('batch-1')
     expect(res).toMatchObject({ ok: true, data: { approved: 1, failed: 0, unknownOutcome: 1 } })
-    expect(rpcFor('n1')).toHaveLength(3)
+    expect(rpcFor('n1')).toHaveLength(6)
     expect(stamped()).toEqual(['nx'])
     expect(detached()).toEqual(['n1'])
     expect(m.cases.get('case-n1')).toMatchObject({ current_notice_sequence: seq - 1, closed_at: null, outcome: null })
@@ -764,10 +817,10 @@ describe('(xiii) a notice is recorded by ONE idempotent call that is retried whe
 })
 
 describe('(viii) a notice whose record could not be confirmed is picked up by the next batch', () => {
-  it.each([1, 4] as const)('seq %i: three errors, nothing committed -> detached; the NEXT batch reuses the movement (never filed twice) and records it', async (seq) => {
+  it.each([1, 4] as const)('seq %i: every reply lost, nothing committed -> detached; the NEXT batch reuses the movement (never filed twice) and records it', async (seq) => {
     addNotice('n1', seq)
     addNotice('nx', 1)
-    failOn('awol_apply_notice', 'rpc', 3, ({ args }) => args?.p_notice_id === 'n1')
+    failOn('awol_apply_notice', 'rpc', 6, ({ args }) => args?.p_notice_id === 'n1')
 
     const first = await approveBatch('batch-1')
     expect(first).toMatchObject({ ok: true, data: { approved: 1, failed: 0, unknownOutcome: 1, offRampedLate: 0 } })
@@ -858,7 +911,7 @@ describe('(x-b) a GENUINE duplicate: submitMovement returns ok with isDuplicate:
   it.each([1, 4] as const)('CONTROL seq %i: the same batch with isDuplicate false stamps and bumps (the flag is the only difference)', async (seq) => {
     addNotice('n1', seq)
     seedMovement('n1', seq, { id: 'M1', review_status: 'needs_review', applied_to_status: false, created_at: BEFORE_EPISODE }, false)
-    m.submitMovement.mockResolvedValue({ ok: true, id: 'M2', isDuplicate: false })
+    m.submitMovement.mockImplementation(async () => ({ ok: true, id: seedMovement('n1', seq, { id: 'M2' }).id, isDuplicate: false }))
     const res = await approveBatch('batch-1')
     expect(res).toMatchObject({ ok: true, data: { approved: 1, failed: 0 } })
     expect(stamped()).toEqual(['n1'])

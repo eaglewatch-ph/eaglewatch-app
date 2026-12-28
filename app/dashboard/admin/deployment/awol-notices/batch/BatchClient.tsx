@@ -309,7 +309,10 @@ export function BatchClient({
         if (!r.ok) { setStatus(`Approve failed: ${r.error}`); return }
         setLocalBatchStatus('approved')
         const d = r.data
-        let msg = `Batch approved — ${d?.approved ?? 0} letter(s) ready to print${d?.remailed ? `, ${d.remailed} re-mailed` : ''}.`
+        // Nothing confirmed, yet the batch was kept because a letter may be recorded in it: "0 ready to print" would read as nothing to mail.
+        let msg = d?.unknownOutcome && !d.approved && !d.remailed
+          ? 'Batch approved, but no letter could be confirmed. Any letter still listed in this batch was recorded and needs mailing.'
+          : `Batch approved — ${d?.approved ?? 0} letter(s) ready to print${d?.remailed ? `, ${d.remailed} re-mailed` : ''}.`
         if (d?.deferred) msg += ` ${d.deferred} deferred (no mailing address/PDF — fix it, then Generate again).`
         if (d?.failed) msg += ` ${d.failed} could not be sent (movement error) and will re-appear next batch.`
         if (d?.unknownOutcome) msg += ` ${d.unknownOutcome} could not be confirmed (outcome unknown) and are re-checked before the next batch files them.`

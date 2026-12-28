@@ -1,0 +1,72 @@
+// The monthly summary's counting. Failures caught: management reading days as cases (a 3-day reason counted three times), two separate unexplained
+// streaks folded into one, a two-site case missing from one site, decision shares that do not add up, void days counted, and a month-end streak
+// counted with the other month's days.
+import { describe, expect, it } from 'vitest'
+import { buildSummaryCases, shareText, summarizeSevenDay, summaryMonths, type SummaryDuty, type SummaryRef } from '../summary'
+
+let n = 0
+const duty = (over: Partial<SummaryDuty> = {}): SummaryDuty => ({
+  id: `d${++n}`, guardId: 'g1', guardName: 'Sample, Guard', guardCode: 'G-0001', workDate: '2027-01-10', streakStart: '2027-01-04',
+  status: 'pending_sa', submissionId: null, reason: null, siteId: 's1', siteName: 'Store One', ...over,
+})
+const sas = new Map<string, SummaryRef[]>([['s1', [{ id: 'sa1', name: 'Sample SA' }]]])
+const counts = (buckets: { key: string; cases: unknown[] }[]) => Object.fromEntries(buckets.filter((b) => b.cases.length).map((b) => [b.key, b.cases.length]))
+
+describe('7th-day monthly summary counting', () => {
+  it('counts a 3-day submission once, and two streaks with no reason twice', () => {
+    const submitted = ['10', '11', '12'].map((d) => duty({ workDate: `2027-01-${d}`, submissionId: 'sub1', reason: 'emergency', status: 'for_approval' }))
+    const cases = buildSummaryCases([
+      ...submitted,
+      duty({ guardId: 'g2', workDate: '2027-01-10' }), duty({ guardId: 'g2', workDate: '2027-01-11' }),
+      duty({ guardId: 'g2', workDate: '2027-01-20', streakStart: '2027-01-14' }),
+    ], sas)
+    const s = summarizeSevenDay(cases)
+    expect(s.total).toBe(3)
+    expect(counts(s.reason)).toEqual({ emergency: 1, none: 2 })
+    expect(cases.find((c) => c.reason === 'emergency')?.dates).toEqual(['2027-01-10', '2027-01-11', '2027-01-12'])
+  })
+
+  it('counts a two-site case at each site and each of those sites’ SAs, a site with no SA under "No SA assigned"', () => {
+    const s = summarizeSevenDay(buildSummaryCases([
+      duty({ submissionId: 'sub1', reason: 'other', status: 'approved' }),
+      duty({ submissionId: 'sub1', reason: 'other', status: 'approved', workDate: '2027-01-11', siteId: 's2', siteName: 'Store Two' }),
+    ], sas))
+    expect(s.total).toBe(1)
+    expect(s.site.map((b) => [b.label, b.cases.length])).toEqual([['Store One', 1], ['Store Two', 1]])
+    expect(s.sa.map((b) => [b.label, b.cases.length])).toEqual([['No SA assigned', 1], ['Sample SA', 1]])
+  })
+
+  it('calls days of one case with different statuses Mixed, and the decision buckets add up to the total', () => {
+    const s = summarizeSevenDay(buildSummaryCases([
+      duty({ submissionId: 'sub1', reason: 'other', status: 'approved' }),
+      duty({ submissionId: 'sub1', reason: 'other', status: 'rejected', workDate: '2027-01-11' }),
+      duty({ guardId: 'g2', submissionId: 'sub2', reason: 'other', status: 'returned' }),
+      duty({ guardId: 'g3', submissionId: 'sub3', reason: 'other', status: 'rejected' }),
+      duty({ guardId: 'g4' }),
+    ], sas))
+    expect(counts(s.decision)).toEqual({ pending_sa: 1, returned: 1, rejected: 1, mixed: 1 })
+    expect(s.decision.reduce((sum, b) => sum + b.cases.length, 0)).toBe(s.total)
+  })
+
+  it('never counts a void day', () => {
+    const cases = buildSummaryCases([duty({ status: 'void' }), duty({ guardId: 'g2', status: 'void' }), duty({ guardId: 'g2', workDate: '2027-01-11' })], sas)
+    expect(cases.map((c) => c.dates)).toEqual([['2027-01-11']])
+  })
+
+  it('a streak across a month end is one case in each month, with that month’s days only', () => {
+    const all = ['2027-01-31', '2027-02-01', '2027-02-02'].map((workDate) => duty({ workDate, streakStart: '2027-01-25' }))
+    const month = (m: string) => buildSummaryCases(all.filter((d) => d.workDate.startsWith(m)), sas).map((c) => c.dates)
+    expect(month('2027-01')).toEqual([['2027-01-31']])
+    expect(month('2027-02')).toEqual([['2027-02-01', '2027-02-02']])
+  })
+
+  it('offers the months from the floor to the current one across a year end, and only the current one without a floor', () => {
+    expect(summaryMonths('2026-12-03', '2027-02-15')).toEqual(['2027-02', '2027-01', '2026-12'])
+    expect(summaryMonths(null, '2027-02-15')).toEqual(['2027-02'])
+  })
+
+  it('never shows a real share as 0%', () => {
+    expect(shareText(1, 256)).toBe('<1%')
+    expect(shareText(240, 256)).toBe('94%')
+  })
+})

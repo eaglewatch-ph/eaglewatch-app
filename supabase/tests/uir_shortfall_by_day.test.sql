@@ -240,12 +240,10 @@ reset role;
 
 -- ---- two sites, one duty day (issue 405) -----------------------------------------------------------------------------------------------------
 -- f1 (SA a2) reads store e1 / det d1; store e2 / det d2 is another SA's site. g11..g16 are written as decimals, like g9 and g10.
-set local session_replication_role = replica;
 insert into auth.users (id, email, aud, role) values
-  ('c5c50000-0000-4000-8000-0000000000a5', 'pgtap-usd-guard@pgtap.invalid', 'authenticated', 'authenticated')
-  on conflict (id) do nothing;
-insert into public.profiles (id, roles, status) values ('c5c50000-0000-4000-8000-0000000000a5', array['guard'], 'active')
-  on conflict (id) do update set roles = excluded.roles, status = excluded.status;
+  ('c5c50000-0000-4000-8000-0000000000a5', 'pgtap-usd-guard@pgtap.invalid', 'authenticated', 'authenticated');
+update public.profiles set roles = array['guard'], status = 'active' where id = 'c5c50000-0000-4000-8000-0000000000a5';
+set local session_replication_role = replica;
 update public.employees set user_id = 'c5c50000-0000-4000-8000-0000000000a5' where id = 'c5c50000-0000-4000-8000-000000000001';
 insert into public.employees (id, employee_type)
 select ('c5c50000-0000-4000-8000-0000000000' || n)::uuid, 'guard' from generate_series(11, 16) n;

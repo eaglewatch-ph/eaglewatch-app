@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { filedDaysAfterIncident, isFiledLate, captureFiledAtIso, parseFiledAt, lateFilingMarker } from './late-filing'
+import { filedDaysAfterIncident, isFiledLate, captureFiledAtIso, parseFiledAt, lateFilingMarker, nextDayIncidentSuggestion } from './late-filing'
 
 describe('filedDaysAfterIncident', () => {
   it('same Manila day = 0, next day = 1, two days = 2', () => {
@@ -95,5 +95,37 @@ describe('lateFilingMarker', () => {
   it('missing or invalid instants: no marker', () => {
     expect(lateFilingMarker(null, '2026-11-13T02:00:00Z', '2026-11-13T02:00:00Z')).toBeNull()
     expect(lateFilingMarker(incident, 'not-a-date', null)).toBeNull()
+  })
+})
+
+describe('nextDayIncidentSuggestion', () => {
+  // Typed 2026-11-10 02:00 Manila = 2026-11-09T18:00Z.
+  const typed = '2026-11-10T02:00'
+  const filedAfter = (hours: number, minutes: number) =>
+    new Date(Date.UTC(2026, 10, 9, 18) + (hours * 60 + minutes) * 60_000).toISOString()
+
+  it('asks only from 23 h 50 min to 25 h 30 min after the typed time', () => {
+    // failure caught: ordinary reports (same night, or genuinely days late) being questioned, or the slip being missed
+    expect(nextDayIncidentSuggestion(typed, filedAfter(23, 49))).toBeNull()
+    expect(nextDayIncidentSuggestion(typed, filedAfter(23, 50))).toBe('2026-11-11T02:00')
+    expect(nextDayIncidentSuggestion(typed, filedAfter(25, 30))).toBe('2026-11-11T02:00')
+    expect(nextDayIncidentSuggestion(typed, filedAfter(25, 31))).toBeNull()
+    expect(nextDayIncidentSuggestion(typed, filedAfter(1, 0))).toBeNull()
+    expect(nextDayIncidentSuggestion(typed, filedAfter(48, 0))).toBeNull()
+  })
+
+  it('moves to the next PHT day across a month end, keeping the clock time', () => {
+    // failure caught: an impossible date such as 2026-11-31, or the day shifted in UTC (00:30 PHT is the previous UTC day)
+    expect(nextDayIncidentSuggestion('2026-11-30T00:30', '2026-11-30T17:00:00Z')).toBe('2026-12-01T00:30')
+  })
+
+  it('blank, time-less or invalid input gives null', () => {
+    // failure caught: a question showing "Invalid Date", or a throw inside the submit handler
+    const filed = filedAfter(24, 0)
+    expect(nextDayIncidentSuggestion('', filed)).toBeNull()
+    expect(nextDayIncidentSuggestion('2026-11-10', filed)).toBeNull()
+    expect(nextDayIncidentSuggestion('not a date', filed)).toBeNull()
+    expect(nextDayIncidentSuggestion(typed, '')).toBeNull()
+    expect(nextDayIncidentSuggestion(typed, 'not a date')).toBeNull()
   })
 })

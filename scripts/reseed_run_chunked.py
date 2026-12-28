@@ -54,17 +54,27 @@ as a WARNING line naming only the code). KEEP BOTH when editing this runner for 
 Since 20270216100100 an --apply does not start while the previous import run is unfinished or not ok: the database refuses, and the runner
 stops before any chunk with a message naming that run. After checking it, `--accept-run N` (apply only) names that run and the apply goes on.
 KEEP `--accept-run` and `accept_run_id=args.accept_run` on tracked_import_run when editing this runner for a new round. A dry run whose sheet goes in more than one chunk
-prints import_run.preview_detail_counts_note next to the phone / civil-status counts and again before it ends (a dry-run chunk cannot see an
-earlier dry-run chunk's rows, so those two counts may read low): KEEP the three prints when editing this runner for a new round.
+cannot know the phone / civil-status figures (a dry-run chunk cannot see an earlier dry-run chunk's rows, so they could be wrong either way):
+it prints `unknown` for them, and import_run.preview_detail_counts_note next to each block and again before it ends. KEEP the `unknown` and the
+three prints when editing this runner for a new round.
+
+A retry after an unfinished or not-ok run can replace a phone / civil status a guard confirmed. So with --accept-run, and on a dry run while the
+newest run is unfinished or not ok, the runner first lists those guards (code + sheet row + which field; never a name or a value), before anything
+is opened. Who could be hit: the app still holds the value the guard last confirmed and a sheet row differs; who would be: the import's own answer
+to a read-only question about all of the guard's rows. A guard a row matches only because an earlier chunk changes a guard code is
+listed as not checked. If the list cannot be built, the apply is refused (a dry run notes it and goes on). Values
+the unfinished run already replaced are not in it. KEEP when editing this runner for a new round.
 """
 from __future__ import annotations
 
 import argparse
 import importlib.util
 import json
+import re
 import sys
 import urllib.error
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 _HERE_DIR = str(Path(__file__).resolve().parent)
@@ -257,6 +267,180 @@ def older_than_last_import_problem(export_day: str, url: str, key: str) -> str |
     return None
 
 
+# The two fields a guard can confirm, with the words the retry list prints for them.
+CONFIRMABLE = (("contact_number", "phone"), ("civil_status", "civil status"))
+
+
+def _phone_key(value) -> tuple:
+    """A phone cell by meaning: every comma segment (so a second number the sheet would drop still differs), the spellings of one number alike."""
+    key = []
+    for seg in str(value or "").split(","):
+        seg = r.clean(seg)
+        if not seg:
+            continue
+        d = re.sub(r"[^0-9]", "", seg)
+        if len(d) == 12 and d.startswith("63"):
+            d = "0" + d[2:]
+        elif len(d) == 10 and d.startswith("9"):
+            d = "0" + d
+        key.append(d or seg.lower())
+    return tuple(key)
+
+
+def _civil_key(value) -> str:
+    return r.clean(value).lower()
+
+
+def _meaning(field: str, value):
+    return _phone_key(value) if field == "contact_number" else _civil_key(value)
+
+
+def _stamp(text) -> datetime:
+    """A PostgREST timestamptz as an aware datetime. Python 3.9's fromisoformat takes neither `Z` nor any length of fraction."""
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)$", str(text))
+    if not m:
+        raise ValueError("unreadable timestamp")
+    day, clock, frac, zone = m.groups()
+    zone = "+00:00" if zone == "Z" else f"{zone[:3]}:{zone[3:].lstrip(':') or '00'}"
+    return datetime.fromisoformat(f"{day}T{clock}.{(frac or '')[:6]:0<6}{zone}")
+
+
+def _newest(records: list, stamp: str, keep) -> dict:
+    """employee_id -> the newest (time, id) record `keep` accepts; one dated later than now is ignored."""
+    now = datetime.now(timezone.utc)
+    best: dict = {}
+    for x in records:
+        rank = (_stamp(x[stamp]), x["id"])
+        if rank[0] <= now and keep(x) and (x["employee_id"] not in best or rank > best[x["employee_id"]][0]):
+            best[x["employee_id"]] = (rank, x)
+    return {k: v[1] for k, v in best.items()}
+
+
+def confirmed_candidates(rows: list[dict], payload: list[dict], url: str, key: str, chunk_size: int) -> tuple[list[dict], list[tuple]]:
+    """The guards the import COULD overwrite: the app holds a phone / civil status as the guard last confirmed it, and a sheet row of theirs differs.
+    One dict per guard: `label` (code + sheet row), `fields`, and `entries` = the guard's payload rows that match them both before the import and in
+    their own chunk. Read-only.
+    Second, [(label, [printed field names])] of the guards that question cannot judge: a differing row matches them only in its chunk, because an
+    earlier chunk has changed who holds a code (before the import it matches someone else or nobody)."""
+    by_code, by_name = r.fetch_employee_index(url, key, rpc_order=True)
+    # The apply commits chunk by chunk, so walk the sheet the same way over a copy of the index (as reseed_name_code_guard does): a chunk is matched
+    # against the employees as the earlier chunks leave them, then its previous-code matches re-code and its unmatched rows insert.
+    copies: dict = {}
+    codes = {c: copies.setdefault(e["id"], dict(e)) for c, e in by_code.items()}
+    names = {n: copies.setdefault(e["id"], dict(e)) for n, e in by_name.items()}
+    guards: dict = {}  # employee id -> [(row, payload entry)] matching them before the import and in their chunk, in sheet order
+    moved: dict = {}  # employee id -> rows that match them only in their chunk
+    size = max(1, int(chunk_size))
+    for start in range(0, len(rows), size):
+        chunk = []
+        for row, entry in zip(rows[start:start + size], payload[start:start + size]):
+            coded = r.match_employee(row, codes, {})  # by the code or a previous code
+            now = coded or r.match_employee(row, codes, names)
+            first = r.match_employee(row, by_code, by_name)
+            if now and first and now["id"] == first["id"]:
+                guards.setdefault(now["id"], []).append((row, entry))
+            elif now and now["id"] is not None:
+                moved.setdefault(now["id"], []).append(row)
+            code = str(row.get("guard_code") or "").strip()
+            # decided before the chunk's effects: a match is by previous code when no employee holds the row's own code
+            chunk.append((row, code, coded if code not in codes else None, now))
+        for row, code, recoded, now in chunk:
+            if recoded:  # the import writes a guard code for previous-code matches only; a direct match keeps the code
+                old = str(recoded.get("guard_code") or "").strip()
+                if codes.get(old) is recoded:
+                    del codes[old]
+                    recoded["guard_code"] = code
+                    codes[code] = recoded
+            elif not now:  # insert: a new holder of the row's code and name, with no existing id
+                new = {"id": None, "guard_code": code}
+                if code:
+                    codes[code] = new
+                if row.get("name"):
+                    names.setdefault(row["name"].strip().lower(), new)
+    people = {e["id"]: e for e in r.http_get_all(url, key, "employees?select=id,guard_code,user_id,linked_user_ids,contact_number,civil_status&order=id")}
+
+    def by_own_account(x: dict) -> bool:
+        e = people.get(x["employee_id"])
+        # a deleted account leaves submitted_by empty, which must not equal the empty user_id of a guard with no account (as in the import's SQL)
+        return bool(e) and x["submitted_by"] is not None and x["submitted_by"] in [e.get("user_id"), *(e.get("linked_user_ids") or [])]
+
+    reports = _newest(r.http_get_all(url, key, "accessibility_reports?select=id,employee_id,submitted_by,submitted_at,contact_number,civil_status"
+                                     "&submitted_at_repaired=is.false&order=id"), "submitted_at", by_own_account)
+    linked = _newest(r.http_get_all(url, key, "employee_contact_confirmations?select=id,employee_id,contact_number,confirmed_at&order=id"),
+                     "confirmed_at", lambda x: True)
+    out: list = []
+    unchecked: list = []
+    for emp_id in [*guards, *(k for k in moved if k not in guards)]:
+        pairs = guards.get(emp_id, [])
+        e = people.get(emp_id) or {}
+        confirmed = {}  # field -> meaning of the value the app holds as the guard last confirmed it
+        for field, _ in CONFIRMABLE:
+            now_held = _meaning(field, e.get(field))
+            # an account link confirms the phone only
+            sources = [reports, linked] if field == "contact_number" else [reports]
+            if now_held and any(_meaning(field, s.get(emp_id, {}).get(field)) == now_held for s in sources):
+                confirmed[field] = now_held
+
+        def differing(row: dict) -> set:
+            return {f for f, held in confirmed.items() if _meaning(f, row.get(f)) not in (held, _meaning(f, None))}
+
+        gained = next((row for row in moved.get(emp_id, []) if differing(row)), None)
+        judged = [row for row, _ in pairs] + moved.get(emp_id, [])
+        fields = [f for f, _ in CONFIRMABLE if any(f in differing(row) for row in judged)]
+        if gained:
+            unchecked.append((r.who(e.get("guard_code"), gained.get("_sheet_row")), [name for field, name in CONFIRMABLE if field in fields]))
+        elif fields:
+            # The import counts a change by text, and the confirmed value typed another way is none: send such a cell as the app writes it.
+            entries = [{**entry, **{f: e[f] for f in fields if _meaning(f, entry.get(f)) == _meaning(f, e[f])}} for _, entry in pairs]
+            out.append({"label": r.who(e.get("guard_code"), pairs[0][0].get("_sheet_row")), "fields": fields, "entries": entries})
+    return out, unchecked
+
+
+def would_replace(candidates: list[dict], url: str, key: str) -> list[tuple]:
+    """[(label, [printed field names])] of the candidates the import would really overwrite. The verdict is the import's own, asked read-only
+    (p_apply False writes nothing and reads the same earlier state the apply would): 50 guards at once, halved while the answer counts a change.
+    All rows of one guard are always in the same call, so the split-preview blind spot does not apply."""
+    def ask(group: list) -> list:
+        batch = [entry for g in group for entry in g["entries"]]
+        res = r.call_rpc(url, key, batch, False, export_day=EXPORT_DAY)
+        changes = res["changes"]
+        if not any(changes[field] for field, _ in CONFIRMABLE):
+            return []
+        if len(group) > 1:
+            return ask(group[:len(group) // 2]) + ask(group[len(group) // 2:])
+        names = [name for field, name in CONFIRMABLE if changes[field] and field in group[0]["fields"]]
+        return [(group[0]["label"], names)] if names else []
+
+    return [hit for i in range(0, len(candidates), 50) for hit in ask(candidates[i:i + 50])]
+
+
+def unfinished_newest_run(url: str, key: str) -> int | None:
+    """The newest import run's id when it is unfinished or not ok, else None."""
+    runs = r.http_get_all(url, key, "roster_import_runs?select=run_id,ok,finished_at&order=run_id")
+    newest = max(runs, key=lambda x: x["run_id"], default=None)
+    if newest is None or (newest.get("finished_at") is not None and newest.get("ok") is True):
+        return None
+    return newest["run_id"]
+
+
+def print_would_replace(run_id: int, hits: list[tuple], unchecked: list[tuple]) -> None:
+    """The retry list. Code, sheet row and field words only: never a name or a value."""
+    print(f"\n=== CONFIRMED DETAILS THIS IMPORT WOULD REPLACE (import run #{run_id} is unfinished or not ok) ===")
+    print(f"  {len(hits)} guard(s) with a confirmed phone / civil status this import would replace")
+    for label, names in hits:
+        print(f"  {label}: {', '.join(names)}")
+    if unchecked:
+        print(f"  {len(unchecked)} guard(s) not checked for a replaced phone / civil status: a later part of the sheet reaches them only after an "
+              "earlier part changes a guard code")
+        for label, names in unchecked:
+            print(f"  {label}: {', '.join(names)}, not checked")
+    if hits or unchecked:
+        print("  Note the app's values before the import (the round's backup table has them) and put them back afterwards. A value put back by hand "
+              "is replaced again by the next import unless the guard confirms it again in the app or the old site is corrected.")
+        print("  This list is a prediction: compare the current value with the backup before putting one back.")
+    print("  Values the unfinished run already replaced are not in this list.")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     add_sheet_args(ap, report=False)
@@ -412,7 +596,7 @@ def main() -> int:
     unconfirmed_moves = r.list_unconfirmed_alias_moves(rows, dets, url, key)
 
     payload = [r._row_to_json(x) for x in rows]
-    # A dry-run chunk cannot see an earlier dry-run chunk's rows, so the phone / civil-status counts of a multi-chunk preview may read low. KEEP when editing this runner for a new round.
+    # A dry-run chunk cannot see an earlier dry-run chunk's rows, so a multi-chunk preview does not know the phone / civil-status figures and prints `unknown`. KEEP when editing this runner for a new round.
     preview_note = import_run.preview_detail_counts_note(args.apply, -(-len(payload) // args.chunk))
 
     mode = "APPLY (LIVE)" if args.apply else "DRY RUN"
@@ -431,6 +615,20 @@ def main() -> int:
             print("!!! STATUS PROTECTION UNAVAILABLE - the database still runs the old import (no app_status_kept in the result): a status changed in the "
                   "app after the export day WOULD be overwritten. NOTHING WAS APPLIED: apply the import's migrations first, then run again.")
             return 1
+
+    # A retry after an unfinished run can replace a phone / civil status a guard confirmed: list those guards BEFORE anything is opened (--accept-run,
+    # or a preview while the newest run is unfinished or not ok). KEEP when editing this runner for a new round.
+    try:
+        retried_run = args.accept_run if args.apply else unfinished_newest_run(url, key)
+        if retried_run is not None:
+            candidates, unchecked = confirmed_candidates(rows, payload, url, key, args.chunk)
+            print_would_replace(retried_run, would_replace(candidates, url, key), unchecked)
+    except Exception as e:  # noqa: BLE001 - only the exception type is ever printed (a message can carry row values)
+        why = f"could not build the list of confirmed details this import would replace ({type(e).__name__})"
+        if args.apply:
+            print(f"REFUSED: {why}; nothing was imported, try again", file=sys.stderr)
+            return 2
+        print(f"NOTE: {why}; the preview goes on")
 
     # Right before the run opens (apply only): the day window again with a fresh Manila today (the checks above may have crossed midnight), and
     # the "older than the last imported sheet" refusal the database raises only after the run is open.
@@ -557,7 +755,7 @@ def main() -> int:
                  "atm_number", "net_worth", "start_date", "height"]
         for k in order:
             if k in changes:
-                print(f"  {k:24} {changes[k]}")
+                print(f"  {k:24} {'unknown' if preview_note and k in ('civil_status', 'contact_number') else changes[k]}")
         if preview_note:
             print(f"  {preview_note}")
 
@@ -626,11 +824,11 @@ def main() -> int:
         if app_kept_missing:
             print("!!! STATUS PROTECTION UNAVAILABLE - the database still runs the old import (no app_status_kept in the result): a status changed in the app after the export day WOULD be overwritten")
         # guards = guard-rows: a guard repeated across chunks counts once per chunk
-        print("  protected by guard confirmation: " + " · ".join(f"{label} {prot.get(k, 0)}" for k, label in r.PROTECTED_COUNTS)
+        print("  protected by guard confirmation: " + " · ".join(f"{label} {'unknown' if preview_note else prot.get(k, 0)}" for k, label in r.PROTECTED_COUNTS)
               + " (a guard repeated across chunks counts once per chunk)")
         print(f"  old-site conflicts (duplicate rows whose raw cells differ): {conflicts}"
               + ("" if args.apply else " (a pair split across chunks is counted on apply only)"))
-        if prot_codes:
+        if prot_codes and not preview_note:
             print(f"  e.g. {', '.join(prot_codes[:12])}")
         if preview_note:
             print(f"  {preview_note}")

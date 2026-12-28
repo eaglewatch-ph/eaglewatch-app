@@ -78,13 +78,13 @@ MISSING_WARNING = ("import-run tracking not available yet — the statistics wil
 EXPORT_DAY_MISSING_WARNING = "export day NOT recorded — the window ends on the run day"
 
 
-PREVIEW_DETAIL_COUNTS_NOTE = ("NOTE: the phone / civil-status change counts in this preview may be low when the sheet is split into chunks "
-                              "(a dry-run chunk cannot see an earlier dry-run chunk's rows); the apply decides per guard across all chunks")
+PREVIEW_DETAIL_COUNTS_NOTE = ("NOTE: the phone / civil-status counts are not known in a preview split into chunks (a preview chunk cannot see "
+                              "an earlier one); a preview with a --chunk as large as the sheet, or the import itself, gives them")
 
 
 def preview_detail_counts_note(apply: bool, chunk_count: int) -> Optional[str]:
     """One warning line for a DRY RUN whose sheet goes in more than one chunk, else None. A dry-run chunk writes nothing, so it cannot see
-    what an earlier chunk would have changed; the phone and civil-status counts of the preview can therefore read low."""
+    what an earlier chunk would have changed; the phone and civil-status counts of the preview can therefore be wrong either way."""
     if apply or chunk_count <= 1:
         return None
     return PREVIEW_DETAIL_COUNTS_NOTE

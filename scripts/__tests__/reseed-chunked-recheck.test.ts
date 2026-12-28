@@ -27,9 +27,12 @@ const DRIVER = [
   'spec.loader.exec_module(m)',
   'case = json.loads(sys.argv[3])',
   'reads = case["db_reads"]',
-  'calls = {"get": 0, "rpc": [], "prev": [], "det": [], "det_reads": 0, "touch": 0, "sweep": [], "probe": 0, "rpc_days": [], "run_days": []}',
+  'calls = {"get": 0, "rpc": [], "prev": [], "det": [], "det_reads": 0, "touch": 0, "sweep": [], "probe": 0, "rpc_days": [], "run_days": [], "read_only": [], "detail_reads": []}',
   'chunk_results = case.get("chunk_results") or []',
   'def http_get(url, key, path):',
+  '    # the match index (fetch_employee_index) is served apart from the wrong-person guard\'s employees reads',
+  '    if path.startswith("employees?select=id,guard_code,full_name,detachment_id"):',
+  '        return case.get("index", [])',
   '    if "offset=0" not in path:',
   '        return []',
   '    i = min(calls["get"], len(reads) - 1)',
@@ -37,6 +40,8 @@ const DRIVER = [
   '    return reads[i]',
   'def call_rpc(url, key, batch, apply, export_day=None, import_run_id=None):',
   '    calls["rpc_days"].append(export_day)',
+  '    if not apply:',
+  '        calls["read_only"].append([b["guard_code"] for b in batch])',
   '    # the read-only question an apply asks before its first write is counted apart: calls["rpc"] stays the chunks the run itself sends',
   '    if case["apply"] and not apply:',
   '        calls["probe"] += 1',
@@ -51,13 +56,24 @@ const DRIVER = [
   '        extra = chunk_results[len(calls["rpc"]) - 1]',
   '        res["licence_blocked_on_duty"] = extra.get("licence", [])',
   '        res["licence_blocked_total"] = len(extra.get("licence", []))',
-  '        res["samples"] = {"app_status_kept": extra.get("kept", [])}',
+  '        res["samples"] = {"app_status_kept": extra.get("kept", []), "protected": extra.get("protected_sample", [])}',
+  '        for k in ("changes", "protected_by_confirmation"):',
+  '            if k in extra:',
+  '                res[k] = extra[k]',
+  '    # what the import would write for a read-only question: per field, the guards of the batch it would change',
+  '    if not apply and case.get("answers") is not None:',
+  '        res["changes"] = {f: sum(case["answers"].get(c, {}).get(f, 0) for c in {b["guard_code"] for b in batch}) for f in ("contact_number", "civil_status")}',
+  '    # the change count as the import makes it: the last row of a guard wins, compared with what the app holds by text',
+  '    if not apply and case.get("app_cells") is not None:',
+  '        last = {b["guard_code"]: b for b in batch}',
+  '        res["changes"] = {f: sum(bool(b.get(f)) and b.get(f) != case["app_cells"][c].get(f) for c, b in last.items()) for f in ("contact_number", "civil_status")}',
   '    return res',
   'def touch(url, key, run_id):',
   '    calls["touch"] += 1',
   '@contextlib.contextmanager',
   'def tracked(url, key, apply, export_day=None, accept_run_id=None):',
   '    calls["run_days"].append(export_day)',
+  '    print("<run opened>")',
   '    yield 7',
   'r = m.r',
   'r.http_get = http_get',
@@ -87,6 +103,12 @@ const DRIVER = [
   '        if case.get("runs_error"):',
   '            raise runs_errors[case["runs_error"]]()',
   '        return case.get("runs", [])',
+  '    for prefix, table in (("employees?select=id,guard_code,user_id", "employees"), ("accessibility_reports?", "reports"), ("employee_contact_confirmations?", "confirmations")):',
+  '        if path.startswith(prefix):',
+  '            calls["detail_reads"].append(table)',
+  '            if case.get("detail_error") == table:',
+  '                raise RuntimeError("boom 09000000001")',
+  '            return case.get("details", {}).get(table, [])',
   '    return [{"id": e.get("id"), "full_name": e["full_name"], "is_placeholder": e.get("is_placeholder", False), "guard_code": e.get("guard_code"), "previous_guard_codes": e.get("previous_guard_codes", [])} for e in case.get("employees", [])]',
   'r.http_get_all = http_get_all',
   'r.DetachmentResolver = lambda dets: types.SimpleNamespace(matched_exact=0, matched_strip=0, matched_alias=0,',
@@ -104,22 +126,26 @@ const DRIVER = [
   'today_calls = {"n": 0}',
   'def today_pht():',
   '    today_calls["n"] += 1',
+  '    # a Manila day that ends while the retry list reads and asks',
+  '    if case.get("today_after_scan") and calls["detail_reads"]:',
+  '        return __import__("datetime").date.fromisoformat(case["today_after_scan"])',
   '    later = case.get("today_later")',
   '    return __import__("datetime").date.fromisoformat(later if later and today_calls["n"] > 1 else case["today"])',
   'm.import_run.today_pht = today_pht',
   'm.import_run.touch_roster_import_run = touch',
   'm.run_stale_leave_sweep = lambda url, key, apply: calls["sweep"].append([url, key, apply])',
-  'sys.argv = ["runner", "--sheet", case["sheet"], "--chunk", str(case["chunk"])] + (["--apply"] if case["apply"] else [])',
-  'buf = io.StringIO()',
-  'with contextlib.redirect_stdout(buf):',
+  'sys.argv = ["runner", "--sheet", case["sheet"], "--chunk", str(case["chunk"])] + (["--apply"] if case["apply"] else []) + (["--accept-run", str(case["accept_run"])] if case.get("accept_run") else [])',
+  'buf, errbuf = io.StringIO(), io.StringIO()',
+  'with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(errbuf):',
   '    code = m.main()',
-  'print(json.dumps({"code": code, "calls": calls, "out": buf.getvalue()}))',
+  'print(json.dumps({"code": code, "calls": calls, "out": buf.getvalue(), "err": errbuf.getvalue()}))',
 ].join('\n')
 
 type Out = {
   code: number
-  calls: { get: number; rpc: string[][]; prev: string[][][]; det: Array<Array<string | null>>; det_reads: number; touch: number; sweep: Array<[string, string, boolean]>; probe: number; rpc_days: string[]; run_days: string[] }
+  calls: { get: number; rpc: string[][]; prev: string[][][]; det: Array<Array<string | null>>; det_reads: number; touch: number; sweep: Array<[string, string, boolean]>; probe: number; rpc_days: string[]; run_days: string[]; read_only: string[][]; detail_reads: string[] }
   out: string
+  err: string
 }
 
 // the runner reads the export day from the sheet's name, so the stubbed sheet carries a fixed synthetic one
@@ -152,7 +178,7 @@ function run(
   appReassigns: Array<Record<string, string>> = [],
   oldRpc = false,
   expectCode = 0,
-  chunkResults: Array<{ licence?: Array<Record<string, string | null>>; kept?: Array<Record<string, string | null>> }> = [],
+  chunkResults: Array<{ licence?: Array<Record<string, string | null>>; kept?: Array<Record<string, string | null>>; changes?: Record<string, number>; protected_by_confirmation?: Record<string, number>; protected_sample?: Array<Record<string, string>> }> = [],
   detReads: Array<Array<{ id: string }>> = [],
   realDedupe = false,
   sheetDay = EXPORT_DAY,
@@ -207,12 +233,12 @@ describe('the chunked runner re-checks each later chunk against a fresh DB read 
     expect(r.calls.rpc).toEqual([['10000'], ['20001']])
     expect(r.calls.touch).toBe(0)
     expect(dropped(r.out)).toEqual([])
-    // bug caught: a multi-chunk preview shows low phone / civil-status counts with no hint (a dry-run chunk cannot see an earlier one); said next to the counts (twice) and once more before the end
-    expect(r.out.split('may be low when the sheet is split into chunks').length - 1).toBe(3)
+    // bug caught: a multi-chunk preview prints `unknown` for phone / civil status with no reason or way out (a dry-run chunk cannot see an earlier one); said next to the counts (twice) and once more before the end
+    expect(r.out.split('are not known in a preview split into chunks').length - 1).toBe(3)
   })
 
-  it('an apply prints no preview-counts warning', () => {
-    expect(run([A(), Q()], [[], [emp('14600', TAVOLO)]], true).out).not.toContain('may be low when the sheet is split into chunks')
+  it('an apply prints no preview-counts note', () => {
+    expect(run([A(), Q()], [[], [emp('14600', TAVOLO)]], true).out).not.toContain('are not known in a preview split into chunks')
   })
 
   it('three chunks: one re-read before each later chunk (3 reads in all), the first chunk never', () => {
@@ -237,6 +263,246 @@ describe('the chunked runner re-checks each later chunk against a fresh DB read 
     expect(r.calls.rpc).toEqual([['10000', '30000'], ['40000']])
     expect(r.calls.get).toBe(2)
     expect(dropped(r.out)).toHaveLength(1)
+  })
+})
+
+describe('the phone / civil-status figures of a preview split into chunks are unknown, never a number', () => {
+  const chunk = {
+    changes: { status: 2, civil_status: 0, contact_number: 3 },
+    protected_by_confirmation: { contact_number: 1, civil_status: 0, guards: 1 },
+    protected_sample: [{ guard_code: '10000' }],
+  }
+  const figures = (out: string) => out.split('\n').filter((l) => /^ {2}(status|civil_status|contact_number|protected by guard confirmation|e\.g\.)[ :]/.test(l))
+  const numbers = (status: number, civil: number, phone: number, guards: number) => [
+    `  ${'status'.padEnd(24)} ${status}`,
+    `  ${'civil_status'.padEnd(24)} ${civil}`,
+    `  ${'contact_number'.padEnd(24)} ${phone}`,
+    `  protected by guard confirmation: contact ${guards} · civil status 0 · guard-rows ${guards} (a guard repeated across chunks counts once per chunk)`,
+    '  e.g. 10000' + (guards > 1 ? ', 10000' : ''),
+  ]
+
+  // bug caught: a split preview printing "0" (the apply then changes one) or a count (nothing is left to change) for figures it cannot know
+  it('a split dry run prints unknown for the two fields and the protected figures, lists no example codes, and keeps the other numbers', () => {
+    const r = run([A(), R()], [[]], false, 1, [], [], false, 0, [chunk, chunk])
+    expect(figures(r.out)).toEqual([
+      `  ${'status'.padEnd(24)} 4`,
+      `  ${'civil_status'.padEnd(24)} unknown`,
+      `  ${'contact_number'.padEnd(24)} unknown`,
+      '  protected by guard confirmation: contact unknown · civil status unknown · guard-rows unknown (a guard repeated across chunks counts once per chunk)',
+    ])
+  })
+
+  // bug caught: `unknown` leaking into a preview that does know, or into the apply log (the round summary reads the protected figures from it)
+  it('a single-chunk dry run and a split apply print the numbers', () => {
+    expect(figures(run([A(), R()], [[]], false, 2, [], [], false, 0, [chunk]).out)).toEqual(numbers(2, 0, 3, 1))
+    expect(figures(run([A(), R()], [[]], true, 1, [], [], false, 0, [chunk, chunk]).out)).toEqual(numbers(4, 0, 6, 2))
+  })
+})
+
+describe('before a retry the runner lists the guards whose confirmed phone / civil status the import would replace', () => {
+  const HEADING = '=== CONFIRMED DETAILS THIS IMPORT WOULD REPLACE (import run #5 is unfinished or not ok) ==='
+  const nameOf = (code: string) => `Synthetic, ${code}`
+  const sheetRow = (code: string, n: number, cells: { contact_number?: string; civil_status?: string }) => ({ ...row(code, nameOf(code), [], n), ...cells })
+  const person = (code: string, contact_number: string | null, civil_status: string | null = null) => ({
+    id: `emp-${code}`, guard_code: code, user_id: `user-${code}`, linked_user_ids: [] as string[], contact_number, civil_status,
+  })
+  const indexOf = (people: Array<{ id: string; guard_code: string | null }>) =>
+    people.map((p) => ({ id: p.id, guard_code: p.guard_code, full_name: nameOf(p.guard_code ?? 'NoCode'), detachment_id: null, status: 'on_duty' }))
+  const report = (id: number, code: string, contact_number: string | null, civil_status: string | null = null, over: Record<string, string> = {}) => ({
+    id: `rep-${id}`, employee_id: `emp-${code}`, submitted_by: `user-${code}`, submitted_at: '2026-11-01T08:00:00.123456+00:00', contact_number, civil_status, ...over,
+  })
+  const PHONE = { contact_number: 1, civil_status: 0 }
+  const listed = (out: string) => out.split('\n').filter((l) => /^ {2}(code \S+ \()?sheet row \d+\)?: /.test(l))
+  const retry = (rows: Array<Record<string, unknown>>, extra: Record<string, unknown>, apply = true, expectCode = 0, employees: Array<{ full_name: string }> = []) =>
+    run(rows, [[]], apply, 1, employees, [], false, expectCode, [], [], false, EXPORT_DAY, { accept_run: apply ? 5 : undefined, ...extra })
+
+  const two = () => {
+    const people = [person('10000', '09000000001'), person('30000', '09000000002')]
+    return {
+      rows: [sheetRow('10000', 2, { contact_number: '09000000099' }), sheetRow('30000', 3, { contact_number: '09000000098' })],
+      extra: {
+        index: indexOf(people),
+        details: { employees: people, reports: [report(1, '10000', '09000000001'), report(2, '30000', '09000000002')] },
+        answers: { '10000': PHONE },
+      },
+    }
+  }
+
+  // bug caught: a retry after an unfinished run silently replaces numbers guards confirmed, or lists them only after the writes;
+  // a guard the import protects (it would change nothing) reported as replaced; a phone or a name in the console
+  it('lists a guard the import would overwrite, by code and sheet row, before the run opens; not a protected one; no phone or name', () => {
+    const { rows, extra } = two()
+    const r = retry(rows, extra)
+    expect(listed(r.out)).toEqual(['  code 10000 (sheet row 2): phone'])
+    expect(r.out).toContain(HEADING)
+    expect(r.out).toContain('  1 guard(s) with a confirmed phone / civil status this import would replace')
+    expect(r.out).toContain('put them back afterwards')
+    expect(r.out).toContain('Values the unfinished run already replaced are not in this list.')
+    expect(r.out.indexOf(HEADING)).toBeLessThan(r.out.indexOf('<run opened>'))
+    expect(r.out).not.toMatch(/0900|Synthetic/)
+    // the status probe (first chunk), then the questions: both guards together, then halved; every one read-only
+    expect(r.calls.read_only).toEqual([['10000'], ['10000', '30000'], ['10000'], ['30000']])
+    expect(r.calls.rpc).toEqual([['10000'], ['30000']])
+  })
+
+  // bug caught: the split-preview blind spot (#3236): a guard's two sheet rows asked in separate calls get a verdict the apply does not share
+  it('sends every sheet row of one guard in the same read-only question, although the rows go in different chunks', () => {
+    const { rows, extra } = two()
+    const r = retry([rows[0], rows[1], sheetRow('10000', 9, { contact_number: '09000000097' })], { ...extra, details: { ...extra.details, reports: [report(1, '10000', '09000000001')] } })
+    expect(r.calls.read_only.slice(1)).toEqual([['10000', '10000']])
+    expect(listed(r.out)).toEqual(['  code 10000 (sheet row 2): phone'])
+  })
+
+  // bugs caught: the list full of false alarms (a value the guard no longer holds, the same number typed another way, a stranger's report), or missing a
+  // real loss (a second number the sheet drops, an admin's link-time confirmation, a civil status, a codeless guard); a `Z` / short-fraction timestamp
+  // that Python 3.9 cannot parse would refuse every retry; a future-dated report deciding
+  it('lists only values the app holds as the guard last confirmed them, compared by meaning', () => {
+    const people = [
+      person('10003', '09000000003'), person('10004', '0900-000-0004'), person('10005', '09000000005'),
+      person('10006', '09000000006, 09000000066'), person('10007', '09000000007'), person('10008', null, 'married'),
+      person('10009', '09000000009', 'Widowed'), { ...person('NoCode', '09000000010'), guard_code: null },
+      { ...person('10011', '09000000011'), user_id: null },
+    ]
+    const rows = [
+      sheetRow('10003', 3, { contact_number: '09000000093' }),
+      sheetRow('10004', 4, { contact_number: '+63 900 000 0004' }),
+      sheetRow('10005', 5, { contact_number: '09000000095' }),
+      sheetRow('10006', 6, { contact_number: '09000000006' }),
+      sheetRow('10007', 7, { contact_number: '09000000097' }),
+      sheetRow('10008', 8, { civil_status: 'single' }),
+      sheetRow('10009', 9, { contact_number: '09000000099', civil_status: 'single' }),
+      { ...row('', nameOf('NoCode'), [], 10), contact_number: '09000000090' },
+      // no account, and a report whose submitter account was deleted: not the guard's own confirmation
+      sheetRow('10011', 11, { contact_number: '09000000091' }),
+    ]
+    const reports = [
+      report(1, '10003', '09000000003', null, { submitted_at: '2026-10-01T08:00:00+00:00' }),
+      report(2, '10003', '09000000030'),
+      report(3, '10004', '9000000004'),
+      report(4, '10005', '09000000005', null, { submitted_by: 'user-stranger' }),
+      report(5, '10006', '09000000006, 09000000066'),
+      report(6, '10008', null, 'Married', { submitted_at: '2026-11-01T08:00:00.5Z' }),
+      report(7, '10008', null, 'single', { submitted_at: '2999-01-01T00:00:00+00:00' }),
+      report(8, '10009', '09000000009', 'widowed'),
+      { ...report(9, 'NoCode', '09000000010') },
+      { ...report(10, '10011', '09000000011'), submitted_by: null },
+    ]
+    const confirmations = [{ id: 1, employee_id: 'emp-10007', contact_number: '09000000007', confirmed_at: '2026-11-02T08:00:00.12+08:00' }]
+    const answers = Object.fromEntries(['10003', '10004', '10005', '10006', '10007', '10008', '10009', '10011', ''].map((c) => [c, { contact_number: 1, civil_status: 1 }]))
+    const r = retry(rows, { index: indexOf(people), details: { employees: people, reports, confirmations }, answers }, true, 0, [{ full_name: nameOf('NoCode') }])
+    expect(listed(r.out)).toEqual([
+      '  code 10006 (sheet row 6): phone',
+      '  code 10007 (sheet row 7): phone',
+      '  code 10008 (sheet row 8): civil status',
+      '  code 10009 (sheet row 9): phone, civil status',
+      '  sheet row 10: phone',
+    ])
+    expect(r.out).not.toMatch(/0900|Synthetic|married|widowed/i)
+  })
+
+  // bug caught: a guard with two sheet rows whose winning row holds the confirmed value typed another way (the import counts that by text) reported as replaced
+  it('does not list a guard whose winning row holds the confirmed value in another format, and lists one whose winning row does not', () => {
+    const people = [person('10000', '0900-000-0001', 'Married'), person('30000', '09000000002')]
+    const rows = [
+      sheetRow('10000', 2, { contact_number: '09000000099', civil_status: 'single' }),
+      sheetRow('10000', 3, { contact_number: '+63 900 000 0001', civil_status: 'married' }),
+      sheetRow('30000', 4, { contact_number: '09000000002' }),
+      sheetRow('30000', 5, { contact_number: '09000000098' }),
+    ]
+    const reports = [report(1, '10000', '0900-000-0001', 'Married'), report(2, '30000', '09000000002')]
+    const app_cells = Object.fromEntries(people.map((p) => [p.guard_code, p]))
+    const r = retry(rows, { index: indexOf(people), details: { employees: people, reports }, app_cells })
+    expect(listed(r.out)).toEqual(['  code 30000 (sheet row 4): phone'])
+  })
+
+  // bug caught: a later chunk's row that reaches a guard only through a code an earlier chunk promotes is judged by nobody, and the list says none
+  it('lists as not checked a guard that a later chunk reaches through a code an earlier chunk promotes', () => {
+    const people = [person('10000', '09000000001')]
+    const rows = [
+      { ...sheetRow('20000', 2, { contact_number: '09000000001' }), name: nameOf('10000'), prev_codes: ['10000'] },
+      { ...sheetRow('30000', 3, { contact_number: '09000000099' }), name: `${nameOf('10000')} X`, prev_codes: ['20000'] },
+    ]
+    const r = retry(rows, { index: indexOf(people), details: { employees: people, reports: [report(1, '10000', '09000000001')] }, answers: {} })
+    expect(listed(r.out)).toEqual(['  code 10000 (sheet row 3): phone, not checked'])
+    expect(r.out).toContain('  1 guard(s) not checked for a replaced phone / civil status')
+    expect(r.out).toContain('put them back afterwards')
+    expect(r.out).not.toMatch(/0900|Synthetic/)
+  })
+
+  // bug caught: chunk one moves A off 90000, so a later row lands on B (through its other previous code, or by name) although before the import it
+  // matched A: B's confirmed phone is replaced and B is in neither list
+  it.each([
+    ['through another previous code', '70000', ['90000', '10000']],
+    ['by name, its own code released', '90000', []],
+  ])('lists as not checked a guard a later row reaches %s once an earlier chunk moved another guard off a code', (_label, code, prev_codes) => {
+    const people = [person('90000', null), person('10000', '09000000001')]
+    const rows = [
+      { ...sheetRow('80000', 2, {}), name: nameOf('90000'), prev_codes: ['90000'] },
+      { ...sheetRow(code, 3, { contact_number: '09000000099' }), name: nameOf('10000'), prev_codes },
+    ]
+    const r = retry(rows, { index: indexOf(people), details: { employees: people, reports: [report(1, '10000', '09000000001')] }, answers: {} })
+    expect(listed(r.out)).toEqual(['  code 10000 (sheet row 3): phone, not checked'])
+  })
+
+  // bug caught: a direct row in the same chunk as a previous-code row moves the guard back to the old code in the walk (the import writes a guard code for
+  // previous-code matches only), so a later row reaching them through the new code is judged by nobody
+  it('keeps the new code when the same chunk also has a direct row for the old one, and lists the guard a later chunk reaches through it', () => {
+    const people = [person('90000', '09000000001')]
+    const rows = [
+      { ...sheetRow('80000', 2, { contact_number: '09000000001' }), name: nameOf('90000'), prev_codes: ['90000'] },
+      sheetRow('90000', 3, { contact_number: '09000000001' }),
+      { ...sheetRow('70000', 4, { contact_number: '09000000099' }), name: `${nameOf('90000')} X`, prev_codes: ['80000'] },
+    ]
+    const r = retry(rows, { chunk: 2, index: indexOf(people), details: { employees: people, reports: [report(1, '90000', '09000000001')] }, answers: {} })
+    expect(listed(r.out)).toEqual(['  code 90000 (sheet row 4): phone, not checked'])
+  })
+
+  // bug caught: every normal import (and preview) paying the detail reads, or printing a list that reads as if something were about to be lost
+  it('a normal apply and a dry run after an ok run make no detail reads and print no list', () => {
+    const { rows, extra } = two()
+    const runs = [{ run_id: 3, ok: false, finished_at: '2026-12-01T00:00:00+00:00' }, { run_id: 4, ok: true, finished_at: '2026-12-08T00:00:00+00:00' }]
+    for (const r of [retry(rows, { ...extra, runs, accept_run: undefined }), retry(rows, { ...extra, runs }, false)]) {
+      expect(r.calls.detail_reads).toEqual([])
+      expect(r.out).not.toContain('CONFIRMED DETAILS')
+    }
+  })
+
+  // bug caught: the preview the operator reads before accepting a run saying nothing about what the retry will replace
+  it.each([
+    ['not ok', { run_id: 5, ok: false, finished_at: '2026-12-10T00:00:00+00:00' }],
+    ['unfinished', { run_id: 5, ok: null, finished_at: null }],
+  ])('a dry run whose newest import run is %s prints the list', (_label, newest) => {
+    const { rows, extra } = two()
+    const r = retry(rows, { ...extra, runs: [{ run_id: 4, ok: true, finished_at: '2026-12-01T00:00:00+00:00' }, newest] }, false)
+    expect(r.out).toContain(HEADING)
+    expect(listed(r.out)).toEqual(['  code 10000 (sheet row 2): phone'])
+  })
+
+  // bug caught: the list's reads running between the last day check and the run opening: a sheet at the edge of the window passes, the Manila day ends
+  // during the scan, and the database refuses it only after the run is open
+  it('checks the sheet day after the list is built, so a day that ends during the scan refuses before the run opens', () => {
+    const { rows, extra } = two()
+    const r = retry(rows, { ...extra, today_after_scan: '2026-12-30' }, true, 2)
+    expect(r.out).toContain(HEADING)
+    expect(r.err).toContain('REFUSED')
+    expect(r.calls.run_days).toEqual([])
+    expect(r.calls.rpc).toEqual([])
+  })
+
+  // bug caught: a retry that goes ahead without the list it owes (or prints the error text, which can carry row values); a preview lost to the same error
+  it('a read error refuses an accept-run apply before anything is opened or sent; a dry run notes it and goes on', () => {
+    const { rows, extra } = two()
+    const applied = retry(rows, { ...extra, detail_error: 'reports' }, true, 2)
+    expect(applied.calls.run_days).toEqual([])
+    expect(applied.calls.rpc).toEqual([])
+    expect(applied.err).toContain('REFUSED')
+    expect(applied.err).toContain('(RuntimeError); nothing was imported, try again')
+    expect(applied.out + applied.err).not.toMatch(/boom|0900/)
+
+    const preview = retry(rows, { ...extra, detail_error: 'reports', runs: [{ run_id: 5, ok: false, finished_at: '2026-12-10T00:00:00+00:00' }] }, false)
+    expect(preview.out).toContain('NOTE: could not build the list of confirmed details this import would replace (RuntimeError)')
+    expect(preview.out).toContain('DRY RUN only — no rows modified.')
+    expect(preview.calls.rpc).toEqual([['10000'], ['30000']])
   })
 })
 

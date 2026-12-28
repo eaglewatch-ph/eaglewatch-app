@@ -132,7 +132,7 @@ describe('201 Files checklist: download selected', () => {
 })
 
 describe('201 Files checklist: licence date mismatch', () => {
-  const type = { id: 't3', key: 'security_license', label: 'Security License', default_validity_months: null, requires_expiry: false, is_required: false, applies_to: 'all' as const, reminder_days: [], sort_order: 1, is_active: true }
+  const type = { id: 't3', key: 'security_license', label: 'Security License', default_validity_months: null, requires_expiry: true, is_required: false, applies_to: 'all' as const, reminder_days: [], sort_order: 1, is_active: true }
   const record = { id: 'r3', employee_id: 'e1', document_type_id: 't3', document_number: null, issue_date: null, expiry_date: '2029-03-01', file_path: null, file_name: null, file_size: null, mime_type: null, remarks: null }
   async function row(licence: string) {
     const { default: Panel } = await vi.importActual<typeof import('../Checklist201Panel')>('../Checklist201Panel')

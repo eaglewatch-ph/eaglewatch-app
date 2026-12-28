@@ -5,7 +5,7 @@
 -- Each assertion names the production failure it catches. Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(28);
+select plan(40);
 
 insert into auth.users (id, email, aud, role) values ('c9c9c9c9-0000-4000-8000-0000000000a1', 'pgtap-awolapply-admin@pgtap.invalid', 'authenticated', 'authenticated');
 update public.profiles set roles = array['admin'], status = 'active' where id = 'c9c9c9c9-0000-4000-8000-0000000000a1';
@@ -34,6 +34,11 @@ create function pg_temp.st(n int) returns text language sql as $f$
     from public.awol_cases c join public.employees e on e.id = c.employee_id join public.awol_notices nt on nt.case_id = c.id where c.id = pg_temp.u('ca5ca5ca', n)
 $f$;
 grant execute on function pg_temp.ap(int, uuid, uuid), pg_temp.st(int) to service_role;
+-- guard n's awol_permanent filing (the movement a 4th notice closes on), applied unless told otherwise
+create function pg_temp.mv(n int, p_review text default 'acknowledged', p_applied boolean default true) returns void language sql as $f$
+  insert into public.guard_movement_reports (id, guard_id, detachment_id, movement_type, effective_date, review_status, submitted_by, applied_to_status)
+    values (pg_temp.u('f9f9f9f9', n), pg_temp.u('e9e9e9e9', n), 'c9c9c9c9-0000-4000-8000-000000000001', 'awol_permanent', '2027-03-01', p_review,
+            'c9c9c9c9-0000-4000-8000-0000000000a1', p_applied) $f$;
 
 -- ===== grants ========================================================================================================================
 select ok(not has_function_privilege('anon', 'public.awol_apply_notice(uuid, uuid, uuid, timestamptz, uuid)', 'execute'),
@@ -54,9 +59,17 @@ select pg_temp.mk(4, 1, 2);                       -- 2nd letter on the normal pa
 select pg_temp.mk(5, 0, 2);                       -- 2nd letter on a case still at 0: out of order
 select pg_temp.mk(6, 0, 1, 'b9b9b9b9-0000-4000-8000-00000000000b'); -- a letter that belongs to ANOTHER batch
 select pg_temp.mk(7, 0, 1);                       -- for the all-or-nothing arm
-insert into public.guard_movement_reports (id, guard_id, detachment_id, movement_type, effective_date, review_status, submitted_by, applied_to_status)
-  values (pg_temp.u('f9f9f9f9', 3), pg_temp.u('e9e9e9e9', 3), 'c9c9c9c9-0000-4000-8000-000000000001', 'awol_permanent', '2027-03-01', 'pending',
-          'c9c9c9c9-0000-4000-8000-0000000000a1', false);
+select pg_temp.mv(3);                              -- its filing stands: applied, and the guard is at awol_permanent (below)
+select pg_temp.mk(8, 3, 4);                       -- 4th letter whose filing was cancelled
+select pg_temp.mv(8, 'cancelled', false);
+select pg_temp.mk(9, 3, 4);                       -- 4th letter given ANOTHER guard's filing
+select pg_temp.mk(10, 3, 4);                      -- 4th letter whose guard is no longer at awol_permanent (left at awol_notice_sent)
+select pg_temp.mv(10);
+select pg_temp.mk(11, 3, 4);                      -- 4th letter given no filing at all
+select pg_temp.mv(11);
+update public.employees set status = 'awol_permanent' where id in (pg_temp.u('e9e9e9e9', 3), pg_temp.u('e9e9e9e9', 8), pg_temp.u('e9e9e9e9', 9), pg_temp.u('e9e9e9e9', 11));
+select pg_temp.mk(12, 0, 1, null);                -- a detached letter, for the missing-batch arm
+select pg_temp.mk(13, 0, 1);                      -- for the missing-approval-time arm
 
 set local role service_role;
 
@@ -85,6 +98,25 @@ select is((select closing_movement_id from public.awol_cases where id = pg_temp.
 select is(pg_temp.ap(3, pg_temp.u('f9f9f9f9', 3)), 'already_applied',
           'seq 4 replay: already_applied, not off_ramped (the call itself closed the case; a replay must not read as a late off-ramp)');
 select is(pg_temp.st(3), '4|true|permanent|0|true|2027-03-01|true', 'seq 4 replay: nothing changed');
+
+-- ===== 4th letter whose filing does not stand ========================================================================================
+select is(pg_temp.ap(8, pg_temp.u('f9f9f9f9', 8)), 'stale', 'seq 4, filing cancelled: refused (it would close the case on a movement that was undone)');
+select is(pg_temp.st(8), '3|false|-|3|false|-|true', 'seq 4, filing cancelled: no writes');
+select is(pg_temp.ap(9, pg_temp.u('f9f9f9f9', 3)), 'stale', 'seq 4, another guard''s filing: refused (the case would point at someone else''s movement)');
+select is(pg_temp.st(9), '3|false|-|3|false|-|true', 'seq 4, another guard''s filing: no writes');
+select is(pg_temp.ap(10, pg_temp.u('f9f9f9f9', 10)), 'stale', 'seq 4, guard no longer at awol_permanent: refused (a permanent case on a guard who is not)');
+select is(pg_temp.st(10), '3|false|-|3|false|-|true', 'seq 4, guard not at awol_permanent: no writes');
+select is(pg_temp.ap(11), 'stale', 'seq 4, no filing id: refused (a permanent closure with no closing movement)');
+select is(pg_temp.st(11), '3|false|-|3|false|-|true', 'seq 4, no filing id: no writes');
+
+-- ===== missing arguments =============================================================================================================
+select throws_ok($$select public.awol_apply_notice(pg_temp.u('d9d9d9d9', 13), 'b9b9b9b9-0000-4000-8000-00000000000a', null, null, null)$$,
+                 '22004', 'awol_apply_notice: approval time and batch are required', 'no approval time: raises (approved_at is the only replay marker)');
+select is(pg_temp.st(13), '0|false|-|0|false|-|true', 'no approval time: no writes');
+select throws_ok($$select public.awol_apply_notice(pg_temp.u('d9d9d9d9', 12), null, null, now(), null)$$,
+                 '22004', 'awol_apply_notice: approval time and batch are required', 'no batch: raises (a detached letter would match a null batch)');
+select is((select count(*)::int from public.awol_notices n join public.awol_cases c on c.id = n.case_id
+            where n.id = pg_temp.u('d9d9d9d9', 12) and n.approved_at is null and c.current_notice_sequence = 0), 1, 'no batch: no writes');
 
 -- ===== stale / not found =============================================================================================================
 select is(pg_temp.ap(5), 'stale', 'stale: a 2nd letter on a case still at 0 is refused (a sequence is never skipped)');

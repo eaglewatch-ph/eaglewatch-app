@@ -1,8 +1,8 @@
 -- #317: the comment above the loan gate inside gm_revert_request_bound says what the gate does since #275. COMMENT LINES ONLY: no statement, condition, grant or SET changes.
 --
 -- BEFORE: 20270301100000 (#241) put a comment block above the gate that repoints a kept loan's return store. 20270303100000 (#275) then widened the condition (any real move INTO the transfer's store, not only one out of the home
--- store) but replaced only the condition line, so the live body still said that a transfer from another store leaves the loan alone. It also said the movement and ledger repoints happen "together or not at all", which since #275 holds only
--- for a home -> store transfer: for a guard who came from another store the loan's return store moves while the ledger row keeps the stricter proof (the licence trade-off settled in 20270303100000, point 4).
+-- store) but replaced only the condition line, so the live body still said that a transfer from another store leaves the loan alone. It also said the movement and ledger repoints happen "together or not at all", but the
+-- ledger repoint has its own, stricter proof (20270223100000 #216; the licence trade-off settled in 20270303100000, point 4), so the loan's return store can move while the ledger row stays.
 -- NOW: the block states both. Whoever next edits this body by an anchored replacement reads the live text, so the text has to match the rule.
 -- One anchored replacement of the live body (pg_get_functiondef: every SET, SECURITY mode and ACL carried). It refuses unless the body without its comment lines is identical before and after.
 SET LOCAL lock_timeout = '5s';
@@ -21,8 +21,9 @@ $anc$;
   v_ins    constant text := $ins$        -- #241 / #275: only when the transfer really MOVED the guard into its store: its own licence ledger row (written by every real status/store change, any licence mode) shows a prior store different from the
         -- transfer's store: the home store, any other store, or none. The loan then returns to the home store, wherever the guard came from. A no-op transfer (the guard already sat at its store) wrote no row, a status-only
         -- transfer's row names its store on both sides, and a transfer with no row left (made before the ledger, or its superseded row pruned) cannot be told from a no-op: for those the loan keeps returning where it did (no repoint, no raise).
-        -- The #216 ledger repoint below keeps the stricter home -> store proof on purpose: for a guard who came from another store only the loan's return store moves, never the ledger row.
-        -- FOR SHARE: the daily licence_posting_prune deletes ledger rows under FOR UPDATE SKIP LOCKED, so holding the row keeps it until this undo ends and the #216 ledger repoint below still finds it (a home -> store transfer: movement and ledger repoint together or not at all).
+        -- The #216 ledger repoint below has its own, stricter proof on purpose: a home -> store row superseded by the loan's live ledger row, which still names the transfer's store. Where that does not hold (the guard came from another
+        -- store or had none, or the loan has no such live row) only the loan's return store moves, never the ledger row.
+        -- FOR SHARE: the daily licence_posting_prune deletes ledger rows under FOR UPDATE SKIP LOCKED, so holding the row keeps it until this undo ends: the prune cannot take it between this check and the #216 ledger repoint below, which reads the same row.
 $ins$;
 BEGIN
   v_def := pg_get_functiondef(v_oid);   -- header, every SET and SECURITY mode exactly as live: CREATE OR REPLACE restates them, grants and comment survive

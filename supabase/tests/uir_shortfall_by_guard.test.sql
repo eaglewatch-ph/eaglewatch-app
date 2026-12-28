@@ -12,6 +12,8 @@
 --   function's result equals the same aggregation over v_uir_shortfall_daily run under the SAME identity with the SAME arrays. Scope is
 --   narrowed by the server-built arrays WITHIN the viewer's RLS scope (guard_soundoffs, dtr_entries and guard_uirs are row-scoped by RLS to the
 --   viewer's detachments, 20261201100100/200); this test documents the array narrowing and does not claim RLS hides out-of-scope rows.
+--   One thing is not the viewer's own view (issue 405, 20270311100000): the UIR count of a listed duty day includes UIRs filed at any site, so
+--   an SA is not told a day is short when its second UIR sits at another SA's site.
 -- Synthetic data only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
@@ -132,7 +134,7 @@ select ('b6b60000-0000-4000-8000-0000000000' || lpad(to_hex(g), 2, '0'))::uuid, 
 from (values
   (1,  '1', 'DS', '2026-04-12 09:00+08'),   -- g01: one visible UIR the same day: one_days
   (2,  '1', 'DS', '2026-04-12 09:00+08'),   -- g02: two visible UIRs: never listed
-  (3,  '1', 'DS', '2026-04-13 09:00+08'),   -- g03: two UIRs, one HIDDEN from the SA: admin sees 2 (not listed), the SA sees 1 (one_days)
+  (3,  '1', 'DS', '2026-04-13 09:00+08'),   -- g03: two UIRs, one HIDDEN from the SA: both count for both (not listed, issue 405)
   (4,  '1', 'NS', '2026-04-14 20:00+08'),   -- g04: NS, 02:00 and 03:00 next morning: duty day 04-14 at 2 (not listed)
   (5,  '1', 'NS', '2026-04-14 20:00+08'),   -- g05: NS, UIRs 07:59 (counts) and 08:00 (own day) next morning: 04-14 has 1
   (6,  '1', 'NS', '2026-04-16 20:00+08'),   -- g06: NS on p_to, UIR p_to+1 07:59 counts, 08:00 does not: 04-16 has 1
@@ -479,23 +481,23 @@ select results_eq(
     ('b6b60000-0000-4000-8000-000000000010'::uuid, 1, 0, '2026-04-10'::date)$$,
   'admin: the fixture''s expected rows (g03 and g04 have two UIRs a duty day and are absent; g15 starts after p_to)');
 
--- assigned SA (UIR, sound-off and DTR visibility are all scoped to detachment d1 since 20261201100100; g02's store-2 day at d2 is hidden from the SA)
+-- assigned SA (UIR, sound-off and DTR visibility are all scoped to detachment d1 since 20261201100100; g02's store-2 day at d2 is hidden from the SA.
+-- g03's hidden second UIR still counts (issue 405), so g03 is the one guard where the old body, which counted only visible UIRs, differs.)
 reset role;
 select set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6b60000-0000-4000-8000-0000000000a2"}', true);
 set local role authenticated;
 select results_eq(
-  $$select r.* from pgtap_matrix m, lateral public.uir_shortfall_by_guard(m.store_ids, m.det_ids, m.p_from, m.p_to, m.store_id) r order by m.n, r.guard_id$$,
-  $$select r.* from pgtap_matrix m, lateral public.pgtap_uir_old_body(m.store_ids, m.det_ids, m.p_from, m.p_to, m.store_id) r order by m.n, r.guard_id$$,
-  'assigned SA: all seven columns equal the old body for every scope shape, window and p_store_id of the matrix');
+  $$select r.* from pgtap_matrix m, lateral public.uir_shortfall_by_guard(m.store_ids, m.det_ids, m.p_from, m.p_to, m.store_id) r where r.guard_id <> 'b6b60000-0000-4000-8000-000000000003' order by m.n, r.guard_id$$,
+  $$select r.* from pgtap_matrix m, lateral public.pgtap_uir_old_body(m.store_ids, m.det_ids, m.p_from, m.p_to, m.store_id) r where r.guard_id <> 'b6b60000-0000-4000-8000-000000000003' order by m.n, r.guard_id$$,
+  'assigned SA: all seven columns equal the old body for every scope shape, window and p_store_id of the matrix, for every guard except g03 (the old body missed its hidden second UIR)');
 select results_eq(
   $$select guard_id, zero_days, one_days from public.uir_shortfall_by_guard(
       array['b6b60000-0000-4000-8000-0000000000e1','b6b60000-0000-4000-8000-0000000000e2','b6b60000-0000-4000-8000-0000000000e3']::uuid[],
       array['b6b60000-0000-4000-8000-0000000000d1','b6b60000-0000-4000-8000-0000000000d2']::uuid[], '2026-04-10', '2026-04-16')
      where guard_id in ('b6b60000-0000-4000-8000-000000000001', 'b6b60000-0000-4000-8000-000000000002', 'b6b60000-0000-4000-8000-000000000003', 'b6b60000-0000-4000-8000-000000000004', 'b6b60000-0000-4000-8000-000000000005') order by guard_id$$,
   $$values ('b6b60000-0000-4000-8000-000000000001'::uuid, 0, 1),
-           ('b6b60000-0000-4000-8000-000000000003'::uuid, 0, 1),
            ('b6b60000-0000-4000-8000-000000000005'::uuid, 0, 1)$$,
-  'SA: a visible 1-UIR day is listed (g01), a 2-UIR day is excluded and g02 is absent (its UIR-less store-2 day is a d2 sound-off: invisible to the SA since the row scope, so that zero day disappears for the SA but is still listed for an admin), g04 is absent via the overnight attribution, and g03''s hidden second UIR is not counted (the SA sees a shortfall the admin does not)');
+  'SA: a visible 1-UIR day is listed (g01), a 2-UIR day is excluded and g02 is absent (its UIR-less store-2 day is a d2 sound-off: invisible to the SA since the row scope, so that zero day disappears for the SA but is still listed for an admin), g04 is absent via the overnight attribution, and g03 is absent because its second UIR, hidden from the SA, counts too');
 select is((select count(*)::int from public.uir_shortfall_by_guard(
     array['b6b60000-0000-4000-8000-0000000000e1']::uuid[], '{}'::uuid[], '2026-04-10', '2026-04-16') where guard_id::text like 'b6b60000%'),
   (select count(*)::int from public.pgtap_uir_old_body(array['b6b60000-0000-4000-8000-0000000000e1']::uuid[], '{}'::uuid[], '2026-04-10', '2026-04-16') where guard_id::text like 'b6b60000%'),
@@ -552,6 +554,8 @@ select is((select count(*)::int from public.v_uir_guard_attendance where guard_i
   'switch fixture: the OFF-client guard has a duty row (so the absences below are the switch, not missing data)');
 
 -- by-guard: required-client zero days listed (gA, gD at its ON post only, gE once for DS + NS); the OFF-client guard (gB) is absent
+-- service_role claims: uir_guard_day_counts returns nothing without claims (the anon claims of the deny test above are still set)
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select results_eq(
   $$select guard_id, zero_days, one_days, last_store_id from public.uir_shortfall_by_guard(
       array['c4c40000-0000-4000-8000-0000000000e1','c4c40000-0000-4000-8000-0000000000e2','c4c40000-0000-4000-8000-0000000000e3','c4c40000-0000-4000-8000-0000000000e4']::uuid[],
@@ -561,6 +565,7 @@ select results_eq(
     ('c4c40000-0000-4000-8000-000000000004'::uuid, 1, 0, 'c4c40000-0000-4000-8000-0000000000e1'::uuid),
     ('c4c40000-0000-4000-8000-000000000005'::uuid, 1, 0, 'c4c40000-0000-4000-8000-0000000000e1'::uuid)$$,
   'by-guard: required-client zero days listed; OFF client absent; one guard with an ON and an OFF post counts only the ON post; DS + NS at a required client is ONE day');
+select set_config('request.jwt.claims', '{"role":"anon"}', true);  -- back to what the view assertions below ran with
 
 -- the view (compliance boards): same rule, per-shift rows kept (gE has two)
 select results_eq(
@@ -584,6 +589,7 @@ select results_eq(
   $$select report_date from public.v_uir_shortfall_daily where guard_id = 'c4c40000-0000-4000-8000-000000000003'$$,
   $$values ((now() at time zone 'Asia/Manila')::date)$$,
   'v_uir_shortfall_daily: a client switched on today counts today and not yesterday');
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);  -- uir_guard_day_counts returns nothing without claims
 select results_eq(
   $$select zero_days, one_days, last_missed_date from public.uir_shortfall_by_guard(
       array['c4c40000-0000-4000-8000-0000000000e4']::uuid[], array['c4c40000-0000-4000-8000-0000000000d3']::uuid[],

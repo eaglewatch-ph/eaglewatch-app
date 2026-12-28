@@ -8,6 +8,7 @@ vi.mock('@/components/ui/sheet', async () => {
 })
 import AllowanceMathDrawer from '../AllowanceMathDrawer'
 import type { ComputedSupervisorRow } from '@/lib/allowance/compute'
+import { formatDatePHT } from '@/lib/datetime/pht'
 
 afterEach(cleanup)
 const row = (over: Partial<ComputedSupervisorRow>): ComputedSupervisorRow => ({
@@ -36,5 +37,15 @@ describe('AllowanceMathDrawer on a pool', () => {
     expect(screen.getByText(/judged once, on Omega Ortigas/i)).toBeInTheDocument()
     expect(screen.queryByText('Tier schedule')).toBeNull()
     expect(screen.queryByText('Excess / Lacking')).toBeNull()
+  })
+})
+
+describe('AllowanceMathDrawer for another date', () => {
+  // The figure is the headcount AT the review date; calling it today's let an old count be read as the current one.
+  it('names the date the headcount is for, not today', () => {
+    render(<AllowanceMathDrawer asOf="2026-09-01" headcount={{ ds_count: 1, ns_count: 3 }} tiers={tiers} onClose={() => {}} row={row({})} />)
+    const heading = screen.getByRole('heading', { name: /headcount/i })
+    expect(heading.textContent).toContain(formatDatePHT('2026-09-01'))
+    expect(heading.textContent).not.toMatch(/today/i)
   })
 })

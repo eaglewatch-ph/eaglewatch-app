@@ -1,12 +1,26 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup, within } from '@testing-library/react'
-const h = vi.hoisted(() => ({ rows: [] as unknown[] }))
-vi.mock('@/lib/allowance/review', () => ({ getAllowanceReview: async () => ({ rows: h.rows, headcountByDet: new Map(), tiers: [], clients: [{ id: 'c1', name: 'Omega Corp' }], cities: ['Makati', 'Pasig'] }) }))
+const h = vi.hoisted(() => ({ rows: [] as unknown[], fails: false }))
+vi.mock('@/lib/allowance/review', () => ({
+  getAllowanceReview: async () => {
+    if (h.fails) throw new Error('synthetic read failure')
+    return { rows: h.rows, headcountByDet: new Map(), tiers: [], clients: [{ id: 'c1', name: 'Omega Corp' }], cities: ['Makati', 'Pasig'] }
+  },
+}))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-14' }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => undefined }))
 vi.mock('@/lib/admin-rbac/require', () => ({ assertSectionView: async () => undefined }))
 vi.mock('../FiltersBar', () => ({ default: () => null }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: () => {}, replace: () => {} }),
+  usePathname: () => '/dashboard/admin/human-resources/supervisors',
+  useSearchParams: () => new URLSearchParams('view=allowance&tab=by-client&asOf=2026-10-14&city=Pasig&position=DC'),
+  unstable_rethrow: () => {},
+}))
 import { exportByClientCsv } from '../actions'
 import ByClientTab from '../ByClientTab'
+import AllowanceTab from '../AllowanceTab'
+import { getAllowanceReview } from '@/lib/allowance/review'
 import type { ReviewFilters } from '@/lib/allowance/review-filters'
 
 afterEach(cleanup)
@@ -25,12 +39,53 @@ describe('pooled roll-up through the CSV and the page', () => {
     expect((await exportByClientCsv(filters('makati'))).split('\n')[1]).toMatch(/^Omega Corp,1,1,0,0,0,0,/)
   })
   it('page, main-only: the row shows ₱2,700 client and ₱2,700 total; sub-only: ₱0 / ₱0', async () => {
-    render(await ByClientTab({ filters: filters('pasig') }))
-    const cells = within(screen.getByRole('link', { name: 'Omega Corp' }).closest('tr') as HTMLElement).getAllByRole('cell').map((c) => c.textContent ?? '')
+    const review = await getAllowanceReview('2026-10-14')
+    // The table and the phone cards are both in the DOM: read the table.
+    const omegaRow = () => within(screen.getByRole('table')).getByRole('link', { name: 'Omega Corp' }).closest('tr') as HTMLElement
+    render(ByClientTab({ filters: filters('pasig'), review }))
+    const cells = within(omegaRow()).getAllByRole('cell').map((c) => c.textContent ?? '')
     expect(cells[3]).toMatch(/2,700/); expect(cells[4]).toMatch(/₱0/); expect(cells[5]).toMatch(/2,700/)
     cleanup()
-    render(await ByClientTab({ filters: filters('makati') }))
-    const zero = within(screen.getByRole('link', { name: 'Omega Corp' }).closest('tr') as HTMLElement).getAllByRole('cell').map((c) => c.textContent ?? '')
+    render(ByClientTab({ filters: filters('makati'), review }))
+    const zero = within(omegaRow()).getAllByRole('cell').map((c) => c.textContent ?? '')
     expect(zero[3]).toMatch(/₱0/); expect(zero[5]).toMatch(/₱0/)
+    expect(zero[7]).toBe('₱0') // nobody was graded: "Matches standard" would be untrue
+  })
+})
+
+describe('the client link of the roll-up', () => {
+  // The list it opened was for today and every city and position, so it did not add up to the row that was clicked.
+  it('keeps As of, city and position', async () => {
+    render(ByClientTab({ filters: { ...filters('pasig'), position: 'Detachment Commander' }, review: await getAllowanceReview('2026-10-14') }))
+    const link = screen.getAllByRole('link', { name: 'Omega Corp' })[0]
+    const params = Object.fromEntries(new URL(link.getAttribute('href')!, 'http://localhost').searchParams)
+    expect(params).toEqual({ view: 'allowance', client: 'c1', nonzero: '0', asOf: '2026-10-14', city: 'Pasig', position: 'DC' })
+  })
+})
+
+describe('the Allowance tab', () => {
+  // A failed read took the whole Supervisors page to the error screen.
+  it('a failed read shows the alert', async () => {
+    h.fails = true
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(await AllowanceTab({ searchParams: { view: 'allowance' } }))
+    expect(screen.getByRole('alert')).toHaveTextContent('load the allowance review')
+    h.fails = false
+    vi.restoreAllMocks()
+  })
+
+  // A slice off by one, or a page number that is ignored, hides assignments for good.
+  it('page 2 starts at the 51st assignment', async () => {
+    const before = h.rows
+    h.rows = Array.from({ length: 51 }, (_, i) => ({
+      ...common, detachment_id: `d${i}`, detachment_name: `Post ${i + 1}`, employee_id: `e${i}`, full_name: `Guard ${i + 1}`, guard_code: null,
+      city: 'Pasig', shift: null, handled: 1, standard: '1000', client_subsidized: null, agency_subsidized: null, total_actual: null,
+      excess_lacking: -(1000 - i),
+    }))
+    render(await AllowanceTab({ searchParams: { view: 'allowance', page: '2' } }))
+    const table = within(screen.getByRole('table'))
+    expect(table.getByRole('link', { name: 'Guard 51' })).toBeInTheDocument()
+    expect(table.getAllByRole('row')).toHaveLength(2) // the headings and that one
+    h.rows = before
   })
 })

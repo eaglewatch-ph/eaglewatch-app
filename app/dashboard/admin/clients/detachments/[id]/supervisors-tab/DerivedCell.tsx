@@ -1,5 +1,6 @@
 'use client'
 import { ReactNode } from 'react'
+import { Info } from 'lucide-react'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { TAP_ICON_MD } from '@/lib/ui/tap-target'
@@ -18,7 +19,7 @@ export default function DerivedCell({ display, tooltip, onClickDrawer, className
         <button
           type="button"
           onClick={onClickDrawer}
-          className={cn(TAP_ICON_MD, `relative inline-flex items-baseline justify-end gap-0.5 cursor-help focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 rounded ${className ?? ''}`)}
+          className={cn(TAP_ICON_MD, `relative inline-flex items-baseline justify-end gap-0.5 cursor-help rounded ${className ?? ''}`)}
           aria-label={tooltip}
         >
           {/* Explicit keys: `display` is often built server-side (e.g. the
@@ -31,7 +32,7 @@ export default function DerivedCell({ display, tooltip, onClickDrawer, className
               "Each child in a list should have a unique key prop" warning
               attributed to Primitive.button.SlotClone. */}
           <span key="derived-cell-display">{display}</span>
-          <span key="derived-cell-icon" aria-hidden className="text-[9px] text-slate-400 align-super">ⓘ</span>
+          <Info key="derived-cell-icon" aria-hidden="true" className="size-3 shrink-0 self-start text-muted-foreground" />
         </button>
       </TooltipTrigger>
       <TooltipContent side="top" align="end">

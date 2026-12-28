@@ -26,7 +26,8 @@ update public.profiles set roles = array['admin'], status = 'active', full_name 
 insert into public.clients (id, name) values ('d0c24b00-0000-4000-8000-0000000000d1', 'pgTAP MP Client');
 insert into public.detachments (id, name, area, city, client_id, start_date)
 values ('d0c24b00-0000-4000-8000-000000000001', 'pgTAP MP D1', 'NCR', 'Pgtap City', 'd0c24b00-0000-4000-8000-0000000000d1', '2025-01-01');
-insert into public.document_types (id, key, label, requires_expiry) values (pg_temp.ta(), 'pgtap_mp_a', 'pgTAP MP A', true);
+-- open types, like every type renewed today (a new type is HR-only unless said otherwise)
+insert into public.document_types (id, key, label, requires_expiry, hr_only) values (pg_temp.ta(), 'pgtap_mp_a', 'pgTAP MP A', true, false);
 insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name)
 select pg_temp.eid(n), 'guard', 'on_duty', 'd0c24b00-0000-4000-8000-000000000001', 'pgtap', 'mp-' || n from generate_series(1, 50) n;
 insert into public.employees (id, employee_type, status, detachment_id, first_name, last_name)
@@ -213,7 +214,7 @@ select is(pg_temp.status(43), 'confirmed_by_import', 'R3. a legacy plan (no stor
 
 -- R2-B2: a rejected submission's marker displaced onto ANOTHER type's record (a hand type change): the import holds K only for the submission's type, so
 -- it may only null that marker, never delete the other type's bare stub (the release rule is for the canonical record).
-insert into public.document_types (id, key, label, requires_expiry) values ('d0c24b00-0000-4000-8000-00000000a002', 'pgtap_mp_b', 'pgTAP MP B', true);
+insert into public.document_types (id, key, label, requires_expiry, hr_only) values ('d0c24b00-0000-4000-8000-00000000a002', 'pgtap_mp_b', 'pgTAP MP B', true, false);
 select pg_temp.sub(50, 50, 'rejected'); select pg_temp.rec(50, 50, null, null, 'd0c24b00-0000-4000-8000-00000000a002');
 select pg_temp.imp(jsonb_build_object('confirmSubmissionIds', '[]'::jsonb, 'clearMarkerSubmissionIds', pg_temp.ids(50)));
 select is(pg_temp.marker(50, 'd0c24b00-0000-4000-8000-00000000a002'), 'null',

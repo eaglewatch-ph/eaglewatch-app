@@ -41,7 +41,8 @@ update public.profiles set roles = array['super_admin', 'admin'], status = 'acti
 update public.profiles set roles = array['supervisor'], status = 'active', full_name = 'F5 Sup', email = 'F5-Sup@PGTAP.invalid' where id = f5t.uid(3);
 update public.profiles set roles = array['guard'], status = 'active', full_name = 'F5 Guard', last_accessibility_at = '2026-01-01 00:00:00+00' where id = f5t.uid(4);
 
-insert into public.document_types (id, key, label, requires_expiry) values (f5t.tb(), 'pgtap_f5_b', 'pgTAP F5 B (not an address document)', true);
+-- open types, like every type renewed today (a new type is HR-only unless said otherwise)
+insert into public.document_types (id, key, label, requires_expiry, hr_only) values (f5t.tb(), 'pgtap_f5_b', 'pgTAP F5 B (not an address document)', true, false);
 -- employees 1..60, each with its own address on file; 59 has none; 60 has a 250-character historical street; employee 1 is user 4 (guard)
 insert into public.employees (id, employee_type, status, first_name, last_name, user_id, street, barangay, city, province)
 select f5t.eid(n), 'guard', 'on_duty', 'pgtap', 'f5-' || n, case n when 1 then f5t.uid(4) end,

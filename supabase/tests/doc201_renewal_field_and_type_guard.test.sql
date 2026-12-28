@@ -19,9 +19,10 @@ insert into auth.users (id, email, aud, role) values
 insert into public.clients (id, name) values ('d0c20600-0000-4000-8000-0000000000d1', 'pgTAP RFTG Client');
 insert into public.detachments (id, name, area, city, client_id, start_date) values
   ('d0c20600-0000-4000-8000-000000000001', 'pgTAP RFTG D1', 'NCR', 'Pgtap City', 'd0c20600-0000-4000-8000-0000000000d1', '2025-01-01');
-insert into public.document_types (id, key, label) values
-  ('d0c20600-0000-4000-8000-00000000a001', 'pgtap_rftg_a', 'pgTAP RFTG A'),
-  ('d0c20600-0000-4000-8000-00000000a002', 'pgtap_rftg_b', 'pgTAP RFTG B');
+-- open types, like every type renewed today (a new type is HR-only unless said otherwise)
+insert into public.document_types (id, key, label, hr_only) values
+  ('d0c20600-0000-4000-8000-00000000a001', 'pgtap_rftg_a', 'pgTAP RFTG A', false),
+  ('d0c20600-0000-4000-8000-00000000a002', 'pgtap_rftg_b', 'pgTAP RFTG B', false);
 insert into public.doc201_import_batches (id, status) values ('d0c20600-0000-4000-8000-0000000000b1', 'committed');
 
 create function pg_temp.eid(n int) returns uuid language sql immutable as

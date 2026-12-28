@@ -386,8 +386,11 @@ select 'd0c2e000-0000-4000-9000-000000000005', id, key, gen_random_uuid(), 'rece
 union all select 'd0c2e000-0000-4000-9000-000000000005'::uuid, null::uuid, 'lesc', gen_random_uuid(), 'received', '2026-06-01'::date, 'd0c2e000-0000-4000-b000-000000000001'::uuid;
 insert into public.employee_document_events (batch_id, employee_id, document_type_id, kind, new_expiry)
 select 'd0c2e000-0000-4000-8000-0000000000b1', 'd0c2e000-0000-4000-9000-000000000005', id, 'renewed', '2028-06-01' from drs_h where key <> 'unknown';
+-- in the type's own renewals folder: an HR-only type's submission takes no other path (20270311110000), and its object must exist
+insert into storage.objects (bucket_id, name)
+select 'employee-documents', 'renewals/d0c2e000-0000-4000-9000-000000000005/' || key || '/R.pdf' from drs_h where key <> 'unknown';
 insert into public.doc201_renewal_submissions (employee_id, document_type_id, detachment_id, status, proposed_expiry, file_path, submitted_by)
-select 'd0c2e000-0000-4000-9000-000000000005', id, 'd0c2e000-0000-4000-8000-000000000001', 'rejected', '2031-01-01', 'renewals/pgtap-drs-hr-' || key, 'd0c2e000-0000-4000-b000-000000000001'
+select 'd0c2e000-0000-4000-9000-000000000005', id, 'd0c2e000-0000-4000-8000-000000000001', 'rejected', '2031-01-01', 'renewals/d0c2e000-0000-4000-9000-000000000005/' || key || '/R.pdf', 'd0c2e000-0000-4000-b000-000000000001'
   from drs_h where key <> 'unknown';
 insert into storage.objects (bucket_id, name)
 select 'employee-documents', 'd0c2e000-0000-4000-9000-000000000005/' || id || '/H.pdf' from drs_h where key <> 'unknown';

@@ -82,6 +82,7 @@ on:
       - 'lib/movements/status-transitions.ts'
       - 'lib/option-lists/normalisation-cases.json'
       - 'lib/movements/attachment-ref.fixture.json'
+      - 'lib/storage/media-ref.fixture.json'
       - '__tests__/fixtures/sa-corrections/golden.json'
       # Test input, NOT documentation: an operational rollback script (referenced by
       # migration 20261006170100 and the owner runbook) that a SQL arm loads. It stays

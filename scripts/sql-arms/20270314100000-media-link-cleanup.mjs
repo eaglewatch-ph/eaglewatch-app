@@ -1,0 +1,332 @@
+// replay-ok: assertions run only against a disposable fixture with synthetic rows; this does not generate migrations.
+//
+// 20270314100000_media_link_cleanup + 20270314100100_media_access_log. Stored photo clean-up can no longer remove a photo that is still in use by a
+// row that names it with the app link form /media/<bucket>/<key>. Proved on top of the fixture chain of 20270128100300-selfie-retention-mark-prefilter.mjs
+// (imported, never edited: everything up to that file is applied) plus the live get_orphan_storage_paths of 20261019122000, so every body the
+// migration's guard names is in place when the payload runs:
+//   1. PARITY: storage_ref_candidates returns exactly the `sql` set of every row of lib/storage/media-ref.fixture.json (shared with the TypeScript reader).
+//   2. CLAIM: aged objects named only by an app link (scalar, array, absolute, percent-encoded, two rows, a trashed row, the thumbnail only) cannot be
+//      claimed, an aged true orphan can, the same key in photos and videos stays two objects, and the read-only pre-filter never lists a named object.
+//   3. SHARED PHOTO: one public link and one app link; deleting either one of the two rows still refuses the claim, deleting both allows it.
+//   4. BARRIER, two real sessions, both orders: writer first -> the claim skips the pair; claim first -> EW410, a sound-off keeps its time.
+//   5. RETENTION: selfie_retention_eligible at a fixed cutoff and selfie_retention_mark read app links.
+//   6. the predecessor guard, a re-apply (a switch turned off stays off), and media_access_log's grants and uniqueness.
+// PREDECESSOR RED: the same rows on the old bodies (the chain without the migration) must fail each of 1 to 5.
+import fs from 'node:fs'
+import chain from './20270128100300-selfie-retention-mark-prefilter.mjs'
+import { asService, asAuth, asPostgres, assert } from './lib/kit.mjs'
+
+const MIG = fs.readFileSync('supabase/migrations/20270314100000_media_link_cleanup.sql', 'utf8')
+const LOG_MIG = fs.readFileSync('supabase/migrations/20270314100100_media_access_log.sql', 'utf8')
+const THUMB_SRC = fs.readFileSync('supabase/migrations/20261019122000_photo_thumbnails.sql', 'utf8')
+const ROWS = JSON.parse(fs.readFileSync('lib/storage/media-ref.fixture.json', 'utf8'))
+
+const between = (src, from, to) => {
+  const a = src.indexOf(from)
+  const b = src.indexOf(to, a)
+  if (a < 0 || b < 0) throw new Error(`marker not found: ${from} .. ${to}`)
+  return src.slice(a, b + to.length)
+}
+const ORPHAN_FN = between(THUMB_SRC, 'CREATE OR REPLACE FUNCTION public.get_orphan_storage_paths', 'TO service_role;')
+const PRED = `${chain.payload}\n${ORPHAN_FN}`   // the live bodies, without the migration under test
+const NEW = `${PRED}\n${MIG}`
+
+const q = (s) => `'${String(s).replace(/'/g, "''")}'`
+const arr = (names) => `ARRAY[${names.map(q).join(', ')}]::text[]`
+const tn = (name) => `${name}.thumb.jpg`
+const app = (name, bucket = 'photos') => `/media/${bucket}/${name}`
+const pub = (name) => `http://127.0.0.1:54321/storage/v1/object/public/photos/${name}`
+const RUN = '00000000-0000-0000-0000-00000000aaaa'
+const AGED = "now() - interval '30 days'"
+const obj = (name, created = AGED, bucket = 'photos') => `(${q(bucket)}, ${q(name)}, '{"size": 1000}'::jsonb, ${created}, ${created})`
+const insObjs = (...rows) => `INSERT INTO storage.objects (bucket_id, name, metadata, created_at, updated_at) VALUES ${rows.join(', ')};`
+const claim = (names, bucket = 'photos') => `public.storage_retire_claim(${q(bucket)}, ${arr(names)}, 'orphan', '${RUN}')`
+const claimStr = (names, bucket = 'photos') => `coalesce(array_to_string(${claim(names, bucket)}, ','), '')`
+const sameSet = (expr, names) => `(SELECT coalesce(array_agg(n ORDER BY n COLLATE "C"), ARRAY[]::text[]) FROM unnest(${expr}) n) = ${arr([...names].sort())}`
+// a claim as service_role that must return exactly `names` (the message must not hold a quote)
+const claims = (names, want, msg, bucket = 'photos') => `${asService}
+DO $x$ DECLARE r text[]; BEGIN r := ${claim(names, bucket)}; IF NOT (${sameSet('r', want)}) THEN RAISE EXCEPTION '${msg}: %', r; END IF; END $x$;
+${asPostgres}`
+
+// ---- 1. parity with the shared fixture --------------------------------------------------------------------------------------------------------
+if (ROWS.length < 50) throw new Error(`fixture: expected the full shared fixture, got ${ROWS.length} rows`)
+const parityChecks = `
+DO $parity$
+DECLARE
+  e jsonb;
+  v_got jsonb;
+  v_want jsonb;
+  n integer := 0;
+BEGIN
+  FOR e IN SELECT x FROM jsonb_array_elements($fixture$${JSON.stringify(ROWS)}$fixture$::jsonb) AS t(x) LOOP
+    SELECT coalesce(jsonb_agg(jsonb_build_array(c.bucket_id, c.name) ORDER BY c.bucket_id COLLATE "C", c.name COLLATE "C"), '[]'::jsonb) INTO v_got
+      FROM (SELECT DISTINCT bucket_id, name FROM public.storage_ref_candidates(e->>'value', e->>'default')) c;
+    SELECT coalesce(jsonb_agg(p ORDER BY (p->>0) COLLATE "C", (p->>1) COLLATE "C"), '[]'::jsonb) INTO v_want FROM jsonb_array_elements(e->'sql') AS p;
+    IF v_got IS DISTINCT FROM v_want THEN
+      RAISE EXCEPTION 'fixture parity: row [%] returned % instead of %', e->>'name', v_got, v_want;
+    END IF;
+    n := n + 1;
+  END LOOP;
+  IF n <> ${ROWS.length} THEN RAISE EXCEPTION 'fixture parity: compared % rows of ${ROWS.length}', n; END IF;
+END $parity$;
+`
+
+// ---- 2. claim and pre-filter ------------------------------------------------------------------------------------------------------------------
+const A = (n) => `mlink/a/${n}.jpg`
+const SPACED = 'mlink/a/my photo.jpg'
+const CASES = [
+  // [label, object names that exist, the statement that names one of them with an app link]
+  ['scalar column', [A('scalar'), tn(A('scalar'))], `INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(A('scalar')))});`],
+  ['array column', [A('array')], `INSERT INTO public.guard_uirs (photo_urls) VALUES (${arr([app(A('array'))])});`],
+  ['absolute app link', [A('absolute')], `INSERT INTO public.employees (photo_url) VALUES (${q(`https://app.example.test${app(A('absolute'))}`)});`],
+  ['percent-encoded app link', [SPACED], `INSERT INTO public.dar_entries (photo_urls) VALUES (${arr([app(encodeURI(SPACED))])});`],
+  ['one photo on two rows', [A('shared')], `INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(A('shared')))}); INSERT INTO public.ias_records (guard_explanation_url) VALUES (${q(app(A('shared')))});`],
+  ['trashed row', [A('trashed')], `INSERT INTO public.guard_soundoffs (photo_url, deleted_at) VALUES (${q(app(A('trashed')))}, now());`],
+  ['thumbnail only', [A('thumbonly'), tn(A('thumbonly'))], `INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(tn(A('thumbonly'))))});`],
+]
+const ORPHAN = [A('orphan'), tn(A('orphan'))]
+const BOTH_V = 'mlink/b/named-in-videos.jpg'    // a videos link stored in a photos column
+const BOTH_P = 'mlink/b/named-in-photos.jpg'    // a photos link stored in the videos column
+const claimSetup = `
+${insObjs(...[...CASES.flatMap(([, names]) => names), ...ORPHAN].map((n) => obj(n)), ...[BOTH_V, BOTH_P].flatMap((n) => [obj(n), obj(n, AGED, 'videos')]))}
+${CASES.map(([, , sql]) => sql).join('\n')}
+INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(BOTH_V, 'videos'))});
+INSERT INTO public.sa_critical_incidents (video_urls) VALUES (${arr([app(BOTH_P, 'photos')])});
+`
+const claimChecks = `
+${CASES.map(([label, names]) => claims(names, [], `claim: an object named only by an app link (${label}) was claimed`)).join('\n')}
+${claims(ORPHAN, ORPHAN, 'claim: an aged true orphan and its thumbnail must still be claimed')}
+${claims([BOTH_V], [], 'buckets: the videos object the link names was claimed', 'videos')}
+${claims([BOTH_V], [BOTH_V], 'buckets: the photos object of the same key is not named and must be claimed')}
+${claims([BOTH_P], [], 'buckets: the photos object the link names was claimed')}
+${claims([BOTH_P], [BOTH_P], 'buckets: the videos object of the same key is not named and must be claimed', 'videos')}
+`
+// the pre-filter lists a thumbnail-only reference's ORIGINAL (nothing names it); the claim above is what protects it
+const LISTED = [...ORPHAN, A('thumbonly'), BOTH_V]
+const listed = `(SELECT coalesce(array_agg(name), ARRAY[]::text[]) FROM public.get_orphan_storage_paths() WHERE name LIKE 'mlink/%')`
+const listChecks = `
+${asService}
+DO $x$ DECLARE r text[]; BEGIN r := ${listed}; IF NOT (${sameSet('r', LISTED)}) THEN RAISE EXCEPTION 'pre-filter: it must never list an object an app link names, and must still list the orphans: %', r; END IF; END $x$;
+${asPostgres}
+`
+
+// ---- 3. a shared photo, one public link and one app link ------------------------------------------------------------------------------------------
+const C1 = ['mlink/c/public-first.jpg', tn('mlink/c/public-first.jpg')]
+const C2 = ['mlink/c/app-first.jpg', tn('mlink/c/app-first.jpg')]
+const sharedSetup = `
+${insObjs(...[...C1, ...C2].map((n) => obj(n)))}
+${[C1, C2].map(([o]) => `INSERT INTO public.guard_uirs (photo_url) VALUES (${q(pub(o))});\nINSERT INTO public.employees (photo_url) VALUES (${q(app(o))});`).join('\n')}
+`
+const sharedChecks = `
+${claims(C1, [], 'shared photo: claimed while two rows name it')}
+DELETE FROM public.guard_uirs WHERE photo_url = ${q(pub(C1[0]))};
+${claims(C1, [], 'shared photo: claimed while the app link row still names it')}
+DELETE FROM public.employees WHERE photo_url = ${q(app(C1[0]))};
+${claims(C1, C1, 'shared photo: with both rows gone the pair must be claimed')}
+DELETE FROM public.employees WHERE photo_url = ${q(app(C2[0]))};
+${claims(C2, [], 'shared photo: claimed while the public link row still names it')}
+DELETE FROM public.guard_uirs WHERE photo_url = ${q(pub(C2[0]))};
+${claims(C2, C2, 'shared photo: with both rows gone the second pair must be claimed')}
+`
+
+// ---- 4. two sessions (the shape of the helpers in 20261215100000-storage-claim-hardening.mjs) ------------------------------------------------------
+const raceGate = `DO $g$ DECLARE i int; BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid()) THEN RETURN; END IF;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+  RAISE EXCEPTION 'race setup: s1 never took the advisory lock';
+END $g$;`
+const raceWait = `RESET ROLE; DO $w$ DECLARE i int; BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF EXISTS (SELECT 1 FROM public.race_results WHERE session = 's2') THEN RETURN; END IF;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+  RAISE EXCEPTION 'race: s2 never finished';
+END $w$;`
+const waitForS2 = `RESET ROLE; DO $w$ DECLARE i int; BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.application_name = 'race_s2' AND pg_backend_pid() = ANY (pg_blocking_pids(a.pid))
+               AND a.wait_event_type = 'Lock' AND a.wait_event = 'advisory') THEN RETURN; END IF;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+  RAISE EXCEPTION 'race did not happen: s2 never blocked on s1 on an advisory lock';
+END $w$;`
+const pair = (tag) => [`mlink/r/${tag}.jpg`, tn(`mlink/r/${tag}.jpg`)]
+const outcome = (session, want, msg) => assert(`(SELECT outcome FROM public.race_results WHERE session = '${session}') = ${q(want)}`, msg)
+const led = (names) => `(SELECT count(*) FROM public.storage_retirements WHERE bucket_id = 'photos' AND name = ANY (${arr(names)}))`
+const WF = pair('writer-first')
+const writerFirst = {
+  setup: insObjs(...WF.map((n) => obj(n))),
+  race: {
+    s1: `BEGIN; ${asAuth(1)} INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(WF[0]))}); ${raceWait} COMMIT;`,
+    s2: `${raceGate} ${asService} INSERT INTO public.race_results SELECT 's2', ${claimStr(WF)}; ${asPostgres}`,
+  },
+  check: `${outcome('s2', '', 'writer first: the claim must not take a photo a writer is saving with an app link')}
+${assert(`${led(WF)} = 0`, 'writer first: nothing may reach the ledger')}
+${claims(WF, [], 'writer first: after the commit the pair must be protected')}`,
+}
+const claimFirst = (P, write, s2, rowCheck) => ({
+  setup: insObjs(...P.map((n) => obj(n))),
+  race: {
+    s1: `BEGIN; ${asService} INSERT INTO public.race_results SELECT 's1', ${claimStr(P)}; ${waitForS2} COMMIT;`,
+    s2: `${raceGate} ${asAuth(1)}
+      DO $x$ BEGIN ${write} PERFORM set_config('arm.err', 'NO ERROR', false);
+      EXCEPTION WHEN OTHERS THEN PERFORM set_config('arm.err', SQLSTATE, false); END $x$;
+      RESET ROLE; INSERT INTO public.race_results SELECT 's2', current_setting('arm.err');`,
+  },
+  check: `${outcome('s1', [...P].join(','), 'claim first: the claim must have taken the pair')}
+${outcome('s2', s2, `claim first: the writer outcome must be ${s2}`)}
+${rowCheck}`,
+})
+const CF = pair('claim-first-doc')
+const claimFirstDoc = claimFirst(CF, `INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(CF[0]))});`, 'EW410',
+  assert(`NOT EXISTS (SELECT 1 FROM public.guard_uirs WHERE photo_url = ${q(app(CF[0]))})`, 'claim first: the refused app link must not be saved'))
+const CS = pair('claim-first-soundoff')
+const WHEN = '2026-03-04T05:06:07Z'
+const claimFirstSoundoff = claimFirst(CS, `INSERT INTO public.guard_soundoffs (photo_url, submitted_at) VALUES (${q(app(CS[0]))}, ${q(WHEN)});`, 'NO ERROR',
+  assert(`EXISTS (SELECT 1 FROM public.guard_soundoffs WHERE photo_url = ${q(app(CS[0]))} AND submitted_at = ${q(WHEN)}::timestamptz AND photo_lost_at IS NOT NULL AND photo_lost_reason = 'retired_before_save')`,
+    'claim first: the sound-off must keep its time and be marked retired_before_save'))
+
+// ---- 5. retention at a fixed instant -----------------------------------------------------------------------------------------------------------
+const CUTOFF = `'2026-01-01T00:00:00Z'::timestamptz`
+const G = (n) => `guard-soundoffs/mlink/${n}.jpg`
+const ELIG = [G('eligible'), tn(G('eligible'))]
+const RECENT_APP = G('recent')
+const FOREIGN_APP = G('foreign')
+const RECENT_THUMB = [G('recent-thumb'), tn(G('recent-thumb'))]
+const RECENT_ENC = G('recent enc')
+const ALL_ELIG = [...ELIG, RECENT_APP, FOREIGN_APP, ...RECENT_THUMB, RECENT_ENC]
+const eligibleSetup = `
+${insObjs(...ALL_ELIG.map((n) => obj(n, "'2021-01-01T00:00:00Z'")))}
+INSERT INTO public.guard_soundoffs (photo_url, submitted_at) VALUES (${q(app(ELIG[0]))}, '2022-03-04T05:06:07Z');
+INSERT INTO public.guard_soundoffs (photo_url, submitted_at) VALUES ${[RECENT_APP, FOREIGN_APP, RECENT_THUMB[0], RECENT_ENC].map((n) => `(${q(pub(encodeURI(n)))}, '2021-01-01T00:00:00Z')`).join(', ')};
+INSERT INTO public.sa_soundoffs (photo_url, submitted_at) VALUES (${q(app(RECENT_APP))}, '2026-06-01T00:00:00Z');
+INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(FOREIGN_APP))});
+INSERT INTO public.deployment_soundoffs (photo_url, sounded_off_at, created_at) VALUES (${q(app(RECENT_THUMB[1]))}, '2026-06-01T00:00:00Z', '2026-06-01T00:00:00Z');
+INSERT INTO public.sa_soundoffs (photo_url, submitted_at) VALUES (${q(`https://app.example.test${app(encodeURI(RECENT_ENC))}`)}, '2026-06-01T00:00:00Z');
+`
+const eligibleChecks = `
+${asService}
+DO $x$ DECLARE r text[]; BEGIN
+  r := (SELECT coalesce(array_agg(name), ARRAY[]::text[]) FROM public.selfie_retention_eligible(${arr(ALL_ELIG)}, ${CUTOFF}));
+  IF NOT (${sameSet('r', ELIG)}) THEN RAISE EXCEPTION 'retention eligible: a recent or a foreign app link must protect the pair, and only the old pair is eligible: %', r; END IF;
+END $x$;
+${assert(`(SELECT bool_and(newest_age = '2022-03-04T05:06:07Z'::timestamptz) FROM public.selfie_retention_eligible(${arr(ELIG)}, ${CUTOFF}))`, 'retention eligible: the age must come from the row that names the photo with an app link')}
+${asPostgres}
+`
+const GONE = G('gone')
+const GONE_ENC = G('gone enc')
+const OTHER = G('other')
+const STAMPED = [app(GONE), `https://app.example.test${app(tn(GONE))}`, app(encodeURI(GONE_ENC))]
+const NOT_STAMPED = [app(GONE, 'videos'), app(OTHER)]
+const markSetup = `
+INSERT INTO public.guard_soundoffs (photo_url) VALUES (${q(STAMPED[0])}), (${q(NOT_STAMPED[0])}), (${q(NOT_STAMPED[1])});
+INSERT INTO public.sa_soundoffs (photo_url) VALUES (${q(STAMPED[1])});
+INSERT INTO public.deployment_soundoffs (photo_url) VALUES (${q(STAMPED[2])});
+-- the ledger rows go in AFTER the sound-off rows (the barrier trigger would degrade a row inserted behind an existing ledger row)
+INSERT INTO public.storage_retirements (bucket_id, name, purpose, state, run_id, removed_at) VALUES
+  ${[GONE, tn(GONE), GONE_ENC].map((n) => `('photos', ${q(n)}, 'retention', 'removed', '${RUN}', now())`).join(', ')};
+`
+const stampedRows = `(SELECT coalesce(array_agg(photo_url), ARRAY[]::text[]) FROM (
+  SELECT photo_url FROM public.guard_soundoffs WHERE photo_lost_reason = 'retention'
+  UNION ALL SELECT photo_url FROM public.sa_soundoffs WHERE photo_lost_reason = 'retention'
+  UNION ALL SELECT photo_url FROM public.deployment_soundoffs WHERE photo_lost_reason = 'retention') u)`
+const markChecks = `
+${asService}
+SELECT public.selfie_retention_mark('${RUN}'::uuid);
+${asPostgres}
+DO $x$ DECLARE r text[]; BEGIN r := ${stampedRows}; IF NOT (${sameSet('r', STAMPED)}) THEN RAISE EXCEPTION 'retention mark: exactly the rows naming a removed photo with an app link must be stamped: %', r; END IF; END $x$;
+`
+
+// ---- 6. switch, guard, access log ----------------------------------------------------------------------------------------------------------------
+const SWITCH = `(SELECT enabled FROM public.notification_registry WHERE source = 'admin' AND key = 'storage.orphan_cleanup')`
+const seededOn = `
+${assert(`${SWITCH} IS TRUE`, 'the clean-up switch must be seeded ON')}
+${assert(`(SELECT count(*) FROM public.notification_registry WHERE key = 'storage.orphan_cleanup') = 1`, 'exactly one clean-up switch row')}
+`
+const switchOff = `UPDATE public.notification_registry SET enabled = false WHERE source = 'admin' AND key = 'storage.orphan_cleanup';`
+const staysOff = assert(`${SWITCH} IS FALSE`, 're-apply: a switch the owner turned off must stay off')
+const mutate = (src, from, to, label) => {
+  const parts = src.split(from)
+  if (parts.length !== 2) throw new Error(`control ${label}: expected exactly one occurrence of: ${from.slice(0, 80)}, found ${parts.length - 1}`)
+  return parts.join(to)
+}
+const switchOverwritten = mutate(MIG, 'ON CONFLICT (source, key) DO NOTHING;', 'ON CONFLICT (source, key) DO UPDATE SET enabled = EXCLUDED.enabled;', 'switch-overwrite')
+const foreignCandidates = `CREATE OR REPLACE FUNCTION public.storage_ref_candidates(p_ref text, p_default_bucket text) RETURNS TABLE(bucket_id text, name text) LANGUAGE sql IMMUTABLE STRICT SET search_path TO 'pg_catalog', 'pg_temp'
+AS $f$ SELECT p_default_bucket, lower(p_ref) $f$;`
+const foreignOrphan = `CREATE OR REPLACE FUNCTION public.get_orphan_storage_paths(limit_n integer DEFAULT 5000) RETURNS TABLE(name text, size_bytes bigint, created_at timestamptz, folder text) LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
+AS $f$ SELECT NULL::text, NULL::bigint, NULL::timestamptz, NULL::text WHERE false $f$;`
+const foreignRefs = `CREATE OR REPLACE FUNCTION public.storage_refs_among(p_bucket text, p_names text[]) RETURNS SETOF text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
+AS $f$ SELECT NULL::text WHERE false $f$;`
+
+// Supabase's default privileges hand new tables and sequences to the API roles: the world the log migration must close.
+const openDefaults = `
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+`
+const logRow = (req, bucket = 'photos') => `INSERT INTO public.media_access_log (request_id, user_id, bucket, object_name) VALUES ('${req}', '00000000-0000-0000-0000-000000000001', '${bucket}', 'mlink/a/scalar.jpg');`
+const REQ = '00000000-0000-0000-0000-00000000f001'
+const refused = (sql, code, label) => `DO $x$ BEGIN ${sql} RAISE EXCEPTION 'not refused: ${label}'; EXCEPTION WHEN SQLSTATE '${code}' THEN NULL; END $x$;`
+const asAnon = `RESET ROLE; SET ROLE anon; SELECT set_config('request.jwt.claims', '{"role":"anon"}', false);`
+const sessionDenied = (who, label) => `${who}
+${refused('PERFORM 1 FROM public.media_access_log;', '42501', `${label} read`)}
+${refused(logRow('00000000-0000-0000-0000-00000000f002'), '42501', `${label} insert`)}
+${refused('DELETE FROM public.media_access_log;', '42501', `${label} delete`)}`
+const logChecks = `
+${asService}
+${logRow(REQ)}
+${refused(logRow(REQ), '23505', 'the same request_id twice')}
+${refused(logRow('00000000-0000-0000-0000-00000000f003', 'movement-documents'), '23514', 'a bucket that is not photos or videos')}
+${refused('UPDATE public.media_access_log SET object_name = object_name;', '42501', 'service_role update')}
+${assert(`(SELECT count(*) FROM public.media_access_log WHERE request_id = '${REQ}' AND at IS NOT NULL) = 1`, 'access log: one row for one request, readable by the service role')}
+${sessionDenied(asAuth(1), 'authenticated')}
+${sessionDenied(asAnon, 'anon')}
+${asService}
+DELETE FROM public.media_access_log WHERE request_id = '${REQ}';
+${assert(`NOT EXISTS (SELECT 1 FROM public.media_access_log)`, 'access log: the service role must be able to prune')}
+${asPostgres}
+`
+const logOpen = mutate(LOG_MIG, 'REVOKE ALL ON public.media_access_log FROM PUBLIC, anon, authenticated, service_role;', '', 'log-revoke')
+
+const PREDARM = (name, rest) => ({ name: `PREDECESSOR red: ${name}`, payload: PRED, ...rest })
+
+export default {
+  fixture: chain.fixture,
+  payload: NEW,
+  arms: [
+    { name: 'parity: storage_ref_candidates returns exactly the shared fixture set for every stored form', check: parityChecks, expect: 'pass' },
+    { name: 'claim: an aged object named only by an app link cannot be claimed, an aged true orphan can, photos and videos stay apart', setup: claimSetup, check: claimChecks, expect: 'pass' },
+    { name: 'pre-filter: get_orphan_storage_paths never lists an object an app link names', setup: claimSetup, check: listChecks, expect: 'pass' },
+    { name: 'shared photo: deleting one of two rows still refuses the claim, deleting both allows it', setup: sharedSetup, check: sharedChecks, expect: 'pass' },
+    { name: 'barrier, writer first: the claim skips a pair a writer is saving with an app link', ...writerFirst, expect: 'pass' },
+    { name: 'barrier, claim first: an app link to a claimed photo is refused EW410', ...claimFirstDoc, expect: 'pass' },
+    { name: 'barrier, claim first: a sound-off keeps its time with retired_before_save', ...claimFirstSoundoff, expect: 'pass' },
+    { name: 'retention eligible at a fixed cutoff: a recent or a foreign app link protects the pair', setup: eligibleSetup, check: eligibleChecks, expect: 'pass' },
+    { name: 'retention mark: the rows naming a removed photo with an app link are stamped, no other', setup: markSetup, check: markChecks, expect: 'pass' },
+    { name: 'the clean-up switch is seeded ON', check: seededOn, expect: 'pass' },
+    { name: 're-apply is a no-op: the guard accepts this file own bodies and a switch turned off stays off', payload: `${NEW}\n${switchOff}\n${MIG}`, check: `${staysOff}\n${parityChecks}`, expect: 'pass' },
+    { name: 'predecessor guard: a foreign storage_ref_candidates makes the migration raise and change nothing', payload: `${PRED}\n${foreignCandidates}\n${MIG}`, check: '', expectError: 'guard_media_link_cleanup: storage_ref_candidates is not the body' },
+    { name: 'predecessor guard: a foreign get_orphan_storage_paths is refused', payload: `${PRED}\n${foreignOrphan}\n${MIG}`, check: '', expectError: 'guard_media_link_cleanup: get_orphan_storage_paths is not the body' },
+    { name: 'predecessor guard: a foreign storage_refs_among (a body the claim leans on) is refused', payload: `${PRED}\n${foreignRefs}\n${MIG}`, check: '', expectError: 'guard_media_link_cleanup: storage_refs_among is not the body' },
+
+    { name: 'access log: a signed-in role and anon can do nothing, the service role appends once per request and prunes', payload: `${NEW}\n${openDefaults}\n${LOG_MIG}`, check: logChecks, expect: 'pass' },
+    { name: 'access log: a re-apply is a no-op', payload: `${NEW}\n${openDefaults}\n${LOG_MIG}\n${LOG_MIG}`, check: logChecks, expect: 'pass' },
+
+    // ===== CONTROLS: each must go RED ===========================================================================================================
+    PREDARM('parity', { check: parityChecks, expectError: 'fixture parity:' }),
+    PREDARM('an app-linked object is claimed', { setup: claimSetup, check: claimChecks, expectError: 'claim: an object named only by an app link' }),
+    PREDARM('the pre-filter lists app-linked objects', { setup: claimSetup, check: listChecks, expectError: 'pre-filter: it must never list' }),
+    PREDARM('a shared photo is claimed once its public row is deleted', { setup: sharedSetup, check: sharedChecks, expectError: 'shared photo: claimed while the app link row still names it' }),
+    PREDARM('writer first: the claim takes a photo being saved with an app link', { ...writerFirst, expectError: 'writer first: the claim must not take' }),
+    // on the old bodies the writer never waits for the claim, so the two sessions cannot interleave as the fixed code makes them
+    PREDARM('claim first: the writer is not stopped', { ...claimFirstDoc, expectError: 'race did not happen', alsoExpect: ['claim first:'] }),
+    PREDARM('retention eligible ignores app links', { setup: eligibleSetup, check: eligibleChecks, expectError: 'retention eligible:' }),
+    PREDARM('retention mark stamps nothing behind an app link', { setup: markSetup, check: markChecks, expectError: 'retention mark:' }),
+    { name: 'CONTROL a switch row that is overwritten on re-apply turns a switched-off job back on', payload: `${NEW}\n${switchOff}\n${switchOverwritten}`, check: staysOff, expectError: 're-apply: a switch the owner turned off must stay off' },
+    { name: 'CONTROL the log migration without its REVOKE is refused by its own postcondition under the default privileges', payload: `${NEW}\n${openDefaults}\n${logOpen}`, check: '', expectError: 'holds a privilege on media_access_log' },
+  ],
+}

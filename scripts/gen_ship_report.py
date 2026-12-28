@@ -15,7 +15,7 @@ import hashlib, importlib.util, sys
 from pathlib import Path
 
 # The export day the figures below were captured from; update with the figures each round.
-CAPTURED_FOR = "2026-12-15"
+CAPTURED_FOR = "2026-12-28"
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -69,9 +69,9 @@ raw_rows = m.load_rows(resolver)
 # captured from the CAPTURED_FOR apply log: the detachment-resolver counters the apply ran with. This script
 # re-resolves against TODAY's detachments, so a detachment added or renamed since would make the report
 # describe counts the apply never had: refuse unless every counter still matches.
-_apply_resolver = {"exact": 1963, "strip": 9068, "alias": 81, "redirect": 35, "none": 256, "unmatched": 41,
-                   # sha256 of the apply-time unmatched names + counts (9 distinct names, 41 guards); the names stay out of the repo
-                   "unmatched_names": "41ca86ae024e9d4abb63b3c8a53dea9dabadbc5889bdc07671f3bba7e14e0111"}
+_apply_resolver = {"exact": 1973, "strip": 9054, "alias": 86, "redirect": 46, "none": 259, "unmatched": 40,
+                   # sha256 of the apply-time unmatched names + counts (8 distinct names, 40 guards); the names stay out of the repo
+                   "unmatched_names": "3d692f22e7cc6c14652cde0ae12b20b91a5e0c0cf7e29195c8aa1fd6f0bf6ca4"}
 _local_resolver = {"exact": resolver.matched_exact, "strip": resolver.matched_strip,
                    "alias": resolver.matched_alias, "redirect": resolver.matched_redirect,
                    "none": resolver.none_or_blank, "unmatched": sum(resolver.unmatched.values()),
@@ -92,57 +92,58 @@ rows, skipped_same_code, merged_same_name, _kept_namesakes = m.dedupe(raw_rows) 
 shadow_codeless = m.drop_codeless_shadow_rows(rows)
 
 # --- captured from the CAPTURED_FOR chunked --apply run ---
-match = {"direct": 11284, "prev_code": 1, "name": 94, "inserted": 3}
+match = {"direct": 11301, "prev_code": 2, "name": 94, "inserted": 14}
 changes = {
-    "matched": 11379, "status": 100, "detachment": 14, "detach_newly_set": 3,
-    "detach_moved": 11, "gender": 0, "civil_status": 0,
+    "matched": 11397, "status": 142, "detachment": 21, "detach_newly_set": 1,
+    "detach_moved": 20, "gender": 0, "civil_status": 0,
     "religion": 0,
     "birth_date": 0,
-    "educational_attainment": 0, "contact_number": 2, "email": 1, "sss_number": 0,
-    "bir_tin": 0, "philhealth_prn": 0, "atm_number": 13, "net_worth": 726,
-    "start_date": 3, "height": 1,
+    "educational_attainment": 0, "contact_number": 0, "email": 0, "sss_number": 3,
+    "bir_tin": 3, "philhealth_prn": 3, "atm_number": 11, "net_worth": 1787,
+    "start_date": 2, "height": 0,
 }
-post = {"total_guards": 11198, "with_detachment": 1802, "with_atm": 9561,
-        "with_prev_codes": 900, "with_sss": 9256, "with_gender": 10467,
+post = {"total_guards": 11212, "with_detachment": 1776, "with_atm": 9567,
+        "with_prev_codes": 902, "with_sss": 9260, "with_gender": 10481,
         "prior_code_orphans": 0, "prior_code_underived": 0, "terminal_no_end_date": 0}
 trans = [
-    {"from": "for_interview", "to": "on_duty", "n": 12},
-    {"from": "suspended", "to": "on_duty", "n": 10},
-    {"from": "on_duty", "to": "on_sick_leave", "n": 8},
+    {"from": "on_duty", "to": "resigned", "n": 18},
+    {"from": "on_duty", "to": "on_sick_leave", "n": 17},
+    {"from": "on_duty", "to": "awol_unverified", "n": 12},
+    {"from": "on_duty", "to": "dismissed", "n": 12},
+    {"from": "on_duty", "to": "awol_confirmed", "n": 11},
+    {"from": "suspended", "to": "on_duty", "n": 9},
+    {"from": "on_duty", "to": "on_emergency_leave", "n": 8},
     {"from": "on_sick_leave", "to": "on_duty", "n": 8},
-    {"from": "for_interview", "to": "backout", "n": 6},
-    {"from": "on_emergency_leave", "to": "on_duty", "n": 6},
-    {"from": "new_guard", "to": "backout", "n": 4},
+    {"from": "for_interview", "to": "on_duty", "n": 4},
     {"from": "on_duty", "to": "suspended", "n": 4},
-    {"from": "on_duty", "to": "dismissed", "n": 3},
+    {"from": "awol_notice_sent", "to": "awol_permanent", "n": 3},
     {"from": "on_duty", "to": "under_investigation", "n": 3},
-    {"from": "on_sick_leave", "to": "suspended", "n": 3},
-    {"from": "awol_permanent", "to": "dismissed", "n": 2},
-    {"from": "awol_unverified", "to": "awol_notice_sent", "n": 2},
-    {"from": "on_duty", "to": "awol_unverified", "n": 2},
-    {"from": "on_duty", "to": "on_emergency_leave", "n": 2},
-    {"from": "on_duty", "to": "resigned", "n": 2},
-    {"from": "on_vacation_leave", "to": "on_duty", "n": 2},
-    {"from": "under_investigation", "to": "resigned", "n": 2},
+    {"from": "on_vacation_leave", "to": "on_duty", "n": 3},
+    {"from": "for_ojt", "to": "on_duty", "n": 2},
+    {"from": "new_guard", "to": "awol_unverified", "n": 2},
+    {"from": "on_duty", "to": "awol_notice_sent", "n": 2},
+    {"from": "on_duty", "to": "for_interview", "n": 2},
+    {"from": "on_emergency_leave", "to": "on_duty", "n": 2},
+    {"from": "awol_confirmed", "to": "on_duty", "n": 1},
+    {"from": "awol_confirmed", "to": "resigned", "n": 1},
+    {"from": "awol_notice_sent", "to": "dismissed", "n": 1},
     {"from": "awol_notice_sent", "to": "resigned", "n": 1},
-    {"from": "awol_notice_sent", "to": "suspended", "n": 1},
-    {"from": "awol_unverified", "to": "awol_confirmed", "n": 1},
-    {"from": "awol_unverified", "to": "for_interview", "n": 1},
-    {"from": "awol_unverified", "to": "on_duty", "n": 1},
-    {"from": "awol_unverified", "to": "on_vacation_leave", "n": 1},
-    {"from": "dismissed", "to": "for_interview", "n": 1},
-    {"from": "for_ojt", "to": "on_duty", "n": 1},
-    {"from": "new_guard", "to": "awol_unverified", "n": 1},
-    {"from": "new_guard", "to": "for_interview", "n": 1},
-    {"from": "new_guard", "to": "for_ojt", "n": 1},
-    {"from": "new_guard", "to": "on_duty", "n": 1},
-    {"from": "on_duty", "to": "awol_confirmed", "n": 1},
-    {"from": "on_duty", "to": "for_interview", "n": 1},
-    {"from": "on_duty", "to": "on_maternity_leave", "n": 1},
-    {"from": "on_maternity_leave", "to": "on_duty", "n": 1},
-    {"from": "on_vacation_leave", "to": "for_interview", "n": 1},
-    {"from": "suspended", "to": "resigned", "n": 1},
-    {"from": "under_investigation", "to": "suspended", "n": 1},
+    {"from": "awol_permanent", "to": "dismissed", "n": 1},
+    {"from": "awol_unverified", "to": "awol_notice_sent", "n": 1},
+    {"from": "awol_unverified", "to": "resigned", "n": 1},
+    {"from": "dismissed", "to": "on_duty", "n": 1},
+    {"from": "for_interview", "to": "on_vacation_leave", "n": 1},
+    {"from": "on_paternity_leave", "to": "on_duty", "n": 1},
+    {"from": "on_sick_leave", "to": "awol_notice_sent", "n": 1},
+    {"from": "on_sick_leave", "to": "resigned", "n": 1},
+    {"from": "on_vacation_leave", "to": "awol_confirmed", "n": 1},
+    {"from": "suspended", "to": "awol_unverified", "n": 1},
+    {"from": "suspended", "to": "dismissed", "n": 1},
+    {"from": "suspended", "to": "under_investigation", "n": 1},
+    {"from": "under_investigation", "to": "awol_confirmed", "n": 1},
+    {"from": "under_investigation", "to": "awol_notice_sent", "n": 1},
+    {"from": "under_investigation", "to": "dismissed", "n": 1},
+    {"from": "under_investigation", "to": "on_duty", "n": 1},
 ]
 
 stale_exits = []
@@ -151,7 +152,7 @@ m.write_report(
     raw_count=len(raw_rows), survivor_count=len(rows),
     skipped_same_code=skipped_same_code, merged_same_name=merged_same_name,
     resolver=resolver, match=match, changes=changes, trans=trans,
-    samples={}, post=post, applied=True, code_supp=1, markers=0,
+    samples={}, post=post, applied=True, code_supp=1, markers=1,
     stale_exits=stale_exits,
     # captured from the CAPTURED_FOR apply: 0 name/code conflicts dropped, 0 app reassignments protected
     name_code_conflicts=[],

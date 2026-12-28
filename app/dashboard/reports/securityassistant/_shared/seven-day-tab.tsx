@@ -1,5 +1,6 @@
 // The 7th-Day Duty tab, shared by the McDonald's and Planet Sports pages. Server component: gate (reports-sa view, then the matrix), then the
 // queue read, the `?case=` deep link, the old Non-Compliance reasons for the history drawer, and the day 5-6 warning list.
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser } from '@/lib/auth'
@@ -17,12 +18,13 @@ import type { SevenDayClientKind, SevenDayGroup, SevenDayStatus } from '@/lib/se
 import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import PlanetSportsTabBar from '@/components/nav/PlanetSportsTabBar'
 import { PageHeading } from '@/components/ui/page-heading'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { SevenDaySwitchAlerts } from '@/components/seven-day/SwitchAlerts'
 import SevenDayQueue from '@/components/seven-day/SevenDayQueue'
 import { PayrollListButton } from '@/components/seven-day/PayrollListButton'
 import { loadPayrollPickerOptions } from '@/lib/seven-day/payroll-options'
 import { SECTION_ORDER, legacyKeyFor } from '@/components/seven-day/helpers'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { defaultPeriod, loadNonComplianceData } from './noncompliance-loader'
 
@@ -96,10 +98,12 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
       <div className={cn(WIDE_PAGE, 'py-6 space-y-4')}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <PageHeading title="7th-Day Duty" caption="Every 7th straight duty day needs a reason from the SA and a decision from management." />
-          <PayrollListButton clientKind={clientKind} batches={'error' in payrollOptions ? [] : payrollOptions.data} loadError={'error' in payrollOptions ? payrollOptions.error : null} />
+          <div className="flex flex-wrap items-center gap-3">
+            {rights.canDecide && <Link href="/dashboard/reports/securityassistant/seven-day-approvals" className={`${TAP_MD} inline-flex items-center text-sm text-link hover:underline`}>All waiting for approval</Link>}
+            <PayrollListButton clientKind={clientKind} batches={'error' in payrollOptions ? [] : payrollOptions.data} loadError={'error' in payrollOptions ? payrollOptions.error : null} />
+          </div>
         </div>
-        {switchUnread && <Alert role="status"><AlertDescription>We couldn&apos;t check whether 7th-Day Duty is switched on, so recording reasons and decisions is hidden for now. Reload the page to try again.</AlertDescription></Alert>}
-        {!switchUnread && !switchOn && <Alert role="status"><AlertDescription>7th-Day Duty is not switched on yet. Reasons and decisions can be recorded once it is.</AlertDescription></Alert>}
+        <SevenDaySwitchAlerts unread={switchUnread} on={switchOn} />
         <SevenDayQueue
           clientKind={clientKind} today={today} viewerId={user.id} rights={rights}
           page={pageData} loadError={'error' in page ? page.error : null}

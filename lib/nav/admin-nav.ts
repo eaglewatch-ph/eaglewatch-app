@@ -383,6 +383,7 @@ export const NAV_SECTIONS: NavSection[] = [
         ungated: true,
         paths: [
           '/dashboard/reports/admin/sa-payroll',
+          '/dashboard/reports/securityassistant/seven-day-approvals',
           '/dashboard/admin/soundoff-duplicates',
           '/dashboard/admin/mcdo-uir-stats',
           '/dashboard/admin/reports/share-links',
@@ -391,6 +392,8 @@ export const NAV_SECTIONS: NavSection[] = [
         ],
         items: [
           { id: 'sa-payroll-approval', label: 'SA Payroll Approval', href: '/dashboard/reports/admin/sa-payroll', badgeSource: 'pendingSaPayroll', badgeNoun: 'pending' },
+          // Both clients' 7th-day cases waiting for a decision (issue #393). Live badge only, so no count joins every page load's badge wave.
+          { label: '7th-Day Approvals', href: '/dashboard/reports/securityassistant/seven-day-approvals', gated: true, liveBadgeSource: 'sevenDayPending', badgeNoun: 'waiting', palette: { keywords: ['7th day', 'seventh day', 'approval', 'duty'] } },
           { label: 'McDo UIR Stats', href: '/dashboard/admin/mcdo-uir-stats', gated: true, palette: { keywords: ['mcdonalds', 'uir', 'form', 'auto-send'] } },
           { label: 'Trash', href: '/dashboard/admin/reports-trash', superAdminOnly: true, badgeSource: 'trashed', badgeTone: 'gray', badgeNoun: 'in trash' },
           // UIR left the sidebar here (reached via Security Assistant → McDonald's →
@@ -496,6 +499,8 @@ export const NAV_SECTIONS: NavSection[] = [
         // the group only if canSeeSectionLink(reports-sa) — a classification that can view it, or
         // the 'sa' role. A non-admin sa is authorised by the role (see isGroupVisible).
         gatePaths: ['/dashboard/reports/securityassistant'],
+        // The approvals list lives under this URL but has its own row in the Management group: it must not light or open this one.
+        excludePaths: ['/dashboard/reports/securityassistant/seven-day-approvals'],
         paths: [
           '/dashboard/reports/securityassistant',
           '/dashboard/reports/securityassistant/soundoff',

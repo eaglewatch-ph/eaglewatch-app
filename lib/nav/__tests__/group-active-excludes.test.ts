@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { isGroupActive } from '@/lib/nav/active'
-import { visibleGroupDescriptors, groupPaths, type NavViewer } from '@/lib/nav/visibility'
+import { isGroupActive, isNavLinkActive } from '@/lib/nav/active'
+import { visibleGroupDescriptors, visibleNavLinks, groupPaths, type NavViewer } from '@/lib/nav/visibility'
 import { NAV_SECTIONS, isGroup, type NavGroupDef } from '@/lib/nav/admin-nav'
 
 // Sidebar clean-up 2 (R1-B1): a page that moved to the Discipline group must light ONLY that group,
@@ -21,6 +21,13 @@ describe('group-level excludePaths (sidebar group highlight + auto-expand)', () 
 
   it('AWOL 90-Day List lights Discipline only, not Human Resources', () => {
     expect(lit(AWOL)).toEqual(['Discipline'])
+  })
+
+  // The URL sits under Security Assistant's prefix: without the exclusion two groups light for one page.
+  it('7th-Day Approvals lights Management and its one row only', () => {
+    const page = '/dashboard/reports/securityassistant/seven-day-approvals'
+    expect(lit(page)).toEqual(['Management'])
+    expect(visibleNavLinks(admin).filter(({ link }) => isNavLinkActive(page, link)).map(({ link }) => link.label)).toEqual(['7th-Day Approvals'])
   })
 
   it('the old groups still light on their other pages', () => {

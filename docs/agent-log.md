@@ -247,3 +247,4 @@ full record.
 - 2026-12-28 · #450 · Promotions search: a failed lookup shows an error, not an empty history or CSV (#446) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 276 runs (105 high)
 - 2026-12-28 · #417 · A guard's day counts UIRs from every site for an SA (#405) · risk high · rounds 4 · arbiter 4 · awaiting-owner-merge · Codex 7d: 278 runs (107 high)
 - 2026-12-28 · #451 · Accessibility: the Needs an HR check list no longer times out; Address flags is now Profile flags · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 282 runs (109 high)
+- 2026-12-28 · #454 · End of Duty form: a refresh no longer undoes the guard's corrections or unties the saved draft from its Start (#453) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 283 runs (110 high)

@@ -60,3 +60,15 @@ describe('get_orphan_storage_paths restated in 20261019122000', () => {
     expect(NEXT).toContain('GRANT  EXECUTE ON FUNCTION public.get_orphan_storage_paths(integer) TO service_role;')
   })
 })
+
+// 20270314100000 restates it once more, adding the app link form to the `referenced` CTE only. Same proof: an arm altered on the way through
+// would make the clean-up delete photos in use.
+const LINK_NEXT_FN = fnOf(readFileSync(p('../../supabase/migrations/20270314100000_media_link_cleanup.sql'), 'utf8'))
+const LINK_EDIT = /    -- 20270314100000: [^\n]*\n    UNION SELECT regexp_replace\(path, [\s\S]*?AND position\('%' IN path\) > 0\n/
+
+describe('get_orphan_storage_paths restated in 20270314100000', () => {
+  it('is byte-identical to 20261019122000 once the app link union is undone', () => {
+    expect(LINK_NEXT_FN).toMatch(LINK_EDIT)
+    expect(LINK_NEXT_FN.replace(LINK_EDIT, '')).toBe(NEXT_FN)
+  })
+})

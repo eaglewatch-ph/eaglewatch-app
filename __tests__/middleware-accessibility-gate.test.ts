@@ -353,3 +353,53 @@ describe('profile verdict cookie', () => {
     expect(reads).toHaveBeenCalledTimes(1)
   })
 })
+
+// A phone moved from the old address may be signed in here as someone else (#397). Any forced form shown before the
+// "Is this you?" page is filled in by the moved guard under that other account.
+describe('the moved-phone identity check comes before anything account-specific', () => {
+  const CHECK = '/dashboard/moved?to=%2Fdashboard%2Fnotifications&who=0123456789abcdef'
+  const toLogin = (next: string) => `/login?next=${encodeURIComponent(next)}`
+  const path = (res: NextResponse) => {
+    const loc = res.headers.get('location')
+    return loc ? new URL(loc).pathname + new URL(loc).search : null
+  }
+
+  it('lets an account that owes the report reach the check, without caching it as clear', async () => {
+    signedInAs({ lastAccessibilityAt: LONG_AGO, refreshedCookie: true })
+    const res = await middleware(makeReq(CHECK))
+
+    expect(path(res)).toBeNull()
+    expect(res.cookies.get(PROFILE_COOKIE_NAME)).toBeUndefined()
+    expect(res.cookies.get('sb-access-token')?.value).toBe('refreshed')
+    expect(path(await middleware(makeReq('/dashboard')))).toBe('/accessibility/new')
+  })
+
+  it('lets a non-active account reach the check and nothing else', async () => {
+    signedInAs({ lastAccessibilityAt: null, status: 'pending' })
+    const res = await middleware(makeReq(CHECK))
+
+    expect(path(res)).toBeNull()
+    expect(res.cookies.get(PROFILE_COOKIE_NAME)).toBeUndefined()
+    expect(path(await middleware(makeReq('/dashboard/notifications')))).toBe('/pending')
+  })
+
+  it.each([
+    ['owes the report', { lastAccessibilityAt: LONG_AGO }],
+    ['is not active', { lastAccessibilityAt: null, status: 'pending' }],
+  ])('a signed-in visit to /login for the check goes straight there when the account %s', async (_label, opts) => {
+    signedInAs(opts)
+    expect(path(await middleware(makeReq(toLogin(CHECK))))).toBe(CHECK)
+  })
+
+  it('any other /login next still goes to the form first', async () => {
+    signedInAs({ lastAccessibilityAt: LONG_AGO })
+    const res = await middleware(makeReq(toLogin('/dashboard/moved-something')))
+
+    expect(path(res)).toBe('/accessibility/new?next=%2Fdashboard%2Fmoved-something')
+  })
+
+  it.each(['/dashboard/moved-something', '/dashboard/moved/x'])('does not exempt %s', async (other) => {
+    signedInAs({ lastAccessibilityAt: LONG_AGO })
+    expect(new URL((await middleware(makeReq(other))).headers.get('location')!).pathname).toBe('/accessibility/new')
+  })
+})

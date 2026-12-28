@@ -23,6 +23,11 @@ export function movedUrl(pathname: string, search: string, who: string | null): 
   return (sanitizeNextPath(full.pathname + full.search) ? full : build(pathname)).href
 }
 
+/** True when `path` (already through sanitizeNextPath) is the check page itself. */
+export function isMovedCheck(path: string | null): boolean {
+  return !!path && new URL(path, 'http://localhost').pathname === MOVED_PATH
+}
+
 /** `to` as the check page may follow it: an in-app path, never the check page itself. */
 export function movedDestination(to: unknown): string {
   const path = typeof to === 'string' ? sanitizeNextPath(to) : null

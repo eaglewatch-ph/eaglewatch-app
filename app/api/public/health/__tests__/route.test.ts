@@ -170,6 +170,19 @@ describe('GET /api/public/health', () => {
     })
   })
 
+  // The old address reads this status before moving a guard (NewAddressBanner): without the header the browser
+  // hides every answer from it, and no phone ever moves.
+  it.each<[number, () => void]>([
+    [200, () => {}],
+    [429, () => { checkRateLimit.mockResolvedValue({ allowed: false, retryAfter: 17, limit: 30 }) }],
+    [503, () => { dbResult.mockResolvedValue({ error: { message: 'x' }, status: 500 }) }],
+  ])('lets the old address read a %i answer', async (status, arrange) => {
+    arrange()
+    const res = await GET(req())
+    expect(res.status).toBe(status)
+    expect(res.headers.get('access-control-allow-origin')).toBe('https://eaglewatch.vercel.app')
+  })
+
   it('fails open when the rate-limit store itself errors', async () => {
     checkRateLimit.mockRejectedValue(new Error('limiter down'))
     const res = await GET(req())

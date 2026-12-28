@@ -6,7 +6,8 @@
 // move to ewiapp is gradual (issue #2087). Two consumers share this mapping:
 //   - Sentry's constant `app_host` tag (lib/monitoring/sentry-lazy.ts), so the
 //     share of events per address is measurable;
-//   - components/NewAddressBanner.tsx, which nudges guards on the old address.
+//   - components/NewAddressBanner.tsx, which moves guards off the old address (to the identity check,
+//     lib/moved-address.ts); app/api/public/health allows the old address to read its status.
 // Pure and client-safe: no browser globals read at import time.
 
 export const VERCEL_HOST = 'eaglewatch.vercel.app'

@@ -16,10 +16,11 @@ import { isLoginRedirect } from '@/lib/http/redirect-digest'
 /**
  * If `err` is the "session already gone" rejection (the middleware's 401 text or the EW_SIGNED_OUT digest), hard-navigate
  * to /login and return true. Otherwise return false and do nothing: that includes a redirect('/login') error, which is
- * the normal success of signOutAction and is already being navigated by Next.
+ * the normal success of signOutAction and is already being navigated by Next. `next` is the return path the sign-out
+ * form carried, kept so this way out ends on the same /login as the success path (the login page sanitizes it).
  */
-export function leaveIfAlreadySignedOut(err: unknown): boolean {
+export function leaveIfAlreadySignedOut(err: unknown, next?: string): boolean {
   if (isLoginRedirect(err) || !isSignedOutRejection(err)) return false
-  window.location.assign('/login')
+  window.location.assign(next ? `/login?next=${encodeURIComponent(next)}` : '/login')
   return true
 }

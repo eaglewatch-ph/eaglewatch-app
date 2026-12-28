@@ -3,6 +3,7 @@
 import { createClient } from '@/lib/supabase/client'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { loginNextCookieWrite } from '@/lib/auth/login-next-cookie'
+import { isMovedCheck } from '@/lib/moved-address'
 
 /** `next` is already sanitised by the login page (sanitizeNextPath). */
 export default function LoginButton({ next = null }: { next?: string | null }) {
@@ -15,6 +16,9 @@ export default function LoginButton({ next = null }: { next?: string | null }) {
       provider: 'google',
       options: {
         redirectTo: `${window.location.origin}/auth/callback`,
+        // Back to the moved-phone check (#397): a phone holding only the other person's Google session would otherwise
+        // sign straight back in as them.
+        ...(isMovedCheck(next) ? { queryParams: { prompt: 'select_account' } } : {}),
       },
     })
   }

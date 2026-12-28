@@ -2,10 +2,10 @@
 
 // components/NewAddressBanner.tsx
 //
-// Nudges a guard who opened EagleWatch at the old address (eaglewatch.vercel.app)
-// to switch to ewiapp.eaglewatch.ph (issue #2087, phase 2). A phone keeps its
-// sign-in, unsent offline reports and form drafts PER ADDRESS, so the nudge is
-// only ever shown when nothing is waiting on this phone:
+// Moves a guard who opened EagleWatch at the old address (eaglewatch.vercel.app)
+// to ewiapp.eaglewatch.ph (issue #2087 phase 2; auto-move #397). A phone keeps its
+// sign-in, unsent offline reports and form drafts PER ADDRESS, so the banner is
+// only ever shown, and the tab only ever moved, when nothing is waiting on this phone:
 //   - the page is on eaglewatch.vercel.app (nothing on ewiapp, previews, localhost);
 //   - the route is a landing page (SAFE_PATHS), never a form-entry page: "no draft key" does
 //     not prove an open form is clean (unsaved fields, failed or debounced draft writes);
@@ -21,7 +21,23 @@
 // unavailable) hides it: when we cannot see what is waiting we must not send the guard anywhere.
 // It re-checks on draft / queue changes, `online` / `offline`, a cross-tab `storage` event and
 // when the tab becomes visible, so it disappears the moment a draft appears or a report is
-// queued, and returns once the queue is sent. Never redirects: the guard taps a plain link.
+// queued, and returns once the queue is sent.
+//
+// AUTO-MOVE (#397): in a plain browser tab the banner says it is moving and, after AUTO_MOVE_DELAY_MS,
+// replaces the page with the identity check on the new address (lib/moved-address.ts: /dashboard/moved, which
+// carries the same path and query, never the hash, plus a tag of this account). "Switch now" goes there too: a
+// phone still signed in there as someone else is asked before it continues. No auto-move when any of
+// these hold; the guard then gets the plain banner with its link:
+//   - installed copy: its icon keeps opening the old address, and on iPhone the sign-in would happen in
+//     an in-app view the browser does not share, so the guard would be stranded;
+//   - in-app browser (Messenger, Facebook…): Google refuses sign-in there;
+//   - `autoMove` is false (an admin using View as);
+//   - the sign-in cookie no longer names the account the page was rendered for (`accountId`), or cannot be read;
+//   - already moved in the last 3 days (NEW_ADDRESS_MOVED_KEY, stored on the old address): a guard who
+//     comes back, for example unable to sign in, can keep working instead of looping.
+// Any re-check (the events above, a route change, the tab hidden) cancels the wait; a clean one starts a
+// fresh wait. When it ends every gate is read again, an open dialog restarts it, and the new address must
+// say it is healthy (/api/public/health answering 2xx). The move is stamped first; if the stamp cannot be read back there is no move. Any failure = no move.
 // Installed (standalone) copies get different steps: "Switch now" opens the new address in the
 // app's own out-of-scope view, so the steps say to choose Open in Chrome / Safari there, sign in in
 // the browser, and add the home-screen icon from it.
@@ -31,16 +47,25 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { useGuardLang, type GuardLang } from '@/lib/guard-lang'
 import { EWIAPP_HOST, appHostLabel } from '@/lib/app-host'
+import { movedUrl } from '@/lib/moved-address'
+import { detectInAppBrowser } from '@/lib/in-app-browser'
 import { DEFAULT_TTL_MS, DRAFT_PREFIX, subscribeDraftChange } from '@/lib/forms/draft-storage'
+import { localSessionUser } from '@/lib/offline/local-session'
 import { listQueueChecked, subscribeQueueChange } from '@/lib/offline/queue'
 import { readStorage, writeStorage } from '@/lib/safe-storage'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
 export const NEW_ADDRESS_DISMISSED_KEY = 'ew-new-address-dismissed-at'
-/** After "Later" the banner stays away this long, then comes back (it must keep nudging until the hand-off). */
+/** After "Later" the banner stays away this long, then comes back (it must keep nudging until the hand-off).
+ *  Also how long after an auto-move the tab is left alone. */
 export const NEW_ADDRESS_SNOOZE_MS = 3 * 24 * 60 * 60 * 1000
-export const NEW_ADDRESS_LOGIN_URL = `https://${EWIAPP_HOST}/login`
+export const NEW_ADDRESS_MOVED_KEY = 'ew-new-address-moved-at'
+export const AUTO_MOVE_DELAY_MS = 10_000
+const PROBE_TIMEOUT_MS = 5_000
+/** An open dialog may hold input. The PWA install banner (components/pwa/InstallPrompt.tsx) is a bare
+ *  role="dialog" that is always-on chrome, so it does not count. */
+const OPEN_DIALOG_SELECTOR = '[role="alertdialog"], [role="dialog"]:not([data-install-prompt])'
 
 /**
  * Routes the banner may show on: landing / list pages with no form on them. Everything else
@@ -130,19 +155,59 @@ function isOffline(): boolean {
   return navigator.onLine === false
 }
 
-function snoozed(): boolean {
-  const raw = readStorage(NEW_ADDRESS_DISMISSED_KEY)
+/** A time stored under `key` less than NEW_ADDRESS_SNOOZE_MS ago. */
+function stampedRecently(key: string): boolean {
+  const raw = readStorage(key)
   if (raw === null) return false
   const at = Number(raw)
   if (!Number.isFinite(at)) return false
   const age = Date.now() - at
-  // A stored time in the future (clock changed) is treated as "dismissed just now" only up to the snooze length.
+  // A stored time in the future (clock changed) is treated as "stamped just now" only up to the snooze length.
   return age < NEW_ADDRESS_SNOOZE_MS && age > -NEW_ADDRESS_SNOOZE_MS
+}
+
+/** Every gate that needs no await, except the route (the render and the move check it). `later` = "Later" tapped this load. */
+function phoneIsQuiet(later: boolean): boolean {
+  return appHostLabel(window.location.hostname) === 'vercel' && !isOffline() &&
+    !later && !stampedRecently(NEW_ADDRESS_DISMISSED_KEY) && !hasAnyDraft()
+}
+
+/** The auth cookie still names the account this page was rendered for. Another window can change it. */
+function cookieStillNames(accountId: string | null): boolean {
+  const session = localSessionUser()
+  return accountId !== null && session.kind === 'user' && session.id === accountId
+}
+
+/** An unreadable queue (the helper reports it, it does not throw) owes. So does every row except 'noted':
+ *  it still holds a report or photos (pending, sending, failed, or stale-failed). */
+async function queueOwes(): Promise<boolean> {
+  const q = await listQueueChecked()
+  return !q.ok || q.rows.some((r) => r.status !== 'noted')
+}
+
+/** Whether the new address says it is healthy (database and sign-in up). The route allows the old address
+ *  (CORS), so the status is readable: anything but a 2xx, an unreadable reply or the timeout says no. The
+ *  endpoint is rate limited per IP, so this runs only when a wait ends. */
+async function newAddressHealthy(): Promise<boolean> {
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), PROBE_TIMEOUT_MS)
+  try {
+    const res = await fetch(`https://${EWIAPP_HOST}/api/public/health`, {
+      mode: 'cors', cache: 'no-store', credentials: 'omit', signal: abort.signal,
+    })
+    return res.ok
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 const COPY: Record<GuardLang, {
   title: string
   body: string
+  movingBody: string
+  sharedPhone: string
   go: string
   later: string
   laterLabel: string
@@ -159,6 +224,8 @@ const COPY: Record<GuardLang, {
   en: {
     title: 'EagleWatch has a new address',
     body: 'Tap to switch — you will sign in once with Google. Then add the new page to your home screen and remove the old icon.',
+    movingBody: 'Taking you there in a few seconds. You will sign in once with Google, and your phone may ask again to allow the camera and location. Then add the new page to your home screen and remove the old icon.',
+    sharedPhone: 'On a shared phone, sign out here too when you are done.',
     go: 'Switch now',
     later: 'Later',
     laterLabel: 'Remind me about the new address later',
@@ -175,6 +242,8 @@ const COPY: Record<GuardLang, {
   tl: {
     title: 'May bagong address na ang EagleWatch',
     body: 'I-tap para lumipat — isang beses ka lang mag-sign in gamit ang Google. Pagkatapos, idagdag ang bagong page sa home screen at alisin ang lumang icon.',
+    movingBody: 'Dadalhin ka namin doon sa loob ng ilang segundo. Isang beses ka lang mag-sign in gamit ang Google, at baka magtanong ulit ang phone mo para sa camera at location. Pagkatapos, idagdag ang bagong page sa home screen at alisin ang lumang icon.',
+    sharedPhone: 'Kung shared ang phone, mag-sign out ka rin dito kapag tapos ka na.',
     go: 'Lumipat na',
     later: 'Mamaya na',
     laterLabel: 'Ipaalala ulit ang bagong address mamaya',
@@ -190,49 +259,104 @@ const COPY: Record<GuardLang, {
   },
 }
 
-export function NewAddressBanner() {
+/** `autoMove` false (an admin using View as) keeps the banner but never navigates by itself. `accountId` is the
+ *  account the layout rendered for, `accountTag` its lib/auth/account-tag value. */
+export function NewAddressBanner({ autoMove, accountId, accountTag }: {
+  autoMove: boolean
+  accountId: string | null
+  accountTag: string | null
+}) {
   const lang = useGuardLang()
   const pathname = usePathname()
   const [show, setShow] = useState(false)
   const [standalone, setStandalone] = useState(false)
-  // Newest check wins: an older async countPending() must not show a banner a later check hid.
+  // A move is pending (the banner says so).
+  const [moving, setMoving] = useState(false)
+  // This phone already left within the snooze: the old address is still signed in, on purpose.
+  const [movedBefore, setMovedBefore] = useState(false)
+  // Newest check wins: an older one must neither show a banner a later check hid nor move the tab.
   const runId = useRef(0)
   // "Later" must hold even if the dismissal could not be stored (storage write dropped).
   const dismissedNow = useRef(false)
 
+  const mayMove = useCallback(() => (
+    autoMove && accountTag !== null && !isStandalone() && !detectInAppBrowser(navigator.userAgent || '').blocked &&
+    !stampedRecently(NEW_ADDRESS_MOVED_KEY) && document.visibilityState === 'visible' &&
+    onSafePath(pathname) && onSafePath(window.location.pathname) && cookieStillNames(accountId)
+  ), [autoMove, pathname, accountId, accountTag])
+
+  /** The wait for run `id` is over: check everything again, then leave. A newer run makes this one do nothing. */
+  const move = useCallback(async function attempt(id: number) {
+    const stale = () => id !== runId.current
+    const waitAgain = () => { setTimeout(() => { void attempt(id) }, AUTO_MOVE_DELAY_MS) }
+    const dialogOpen = () => document.querySelector(OPEN_DIALOG_SELECTOR) !== null
+    const hide = () => { setShow(false); setMoving(false) }
+    if (stale()) return
+    try {
+      if (!phoneIsQuiet(dismissedNow.current)) { hide(); return }
+      if (!mayMove()) { setMoving(false); return }
+      if (dialogOpen()) { waitAgain(); return }
+      const healthy = await newAddressHealthy()
+      if (stale()) return
+      if (!healthy) { setMoving(false); return }
+      // The queue is read AFTER the probe: another tab's report may have no event to announce it, so this read
+      // is the last await before leaving.
+      const owes = await queueOwes()
+      if (stale()) return
+      if (owes) { hide(); return }
+      // Read the synchronous gates again after the awaits. Nothing async from here to replace().
+      if (!phoneIsQuiet(dismissedNow.current)) { hide(); return }
+      if (!mayMove()) { setMoving(false); return }
+      if (dialogOpen()) { waitAgain(); return }
+      const stamp = String(Date.now())
+      writeStorage(NEW_ADDRESS_MOVED_KEY, stamp)
+      // Without the stamp we cannot rule out a loop.
+      if (readStorage(NEW_ADDRESS_MOVED_KEY) !== stamp) { setMoving(false); return }
+      window.location.replace(movedUrl(window.location.pathname, window.location.search, accountTag))
+    } catch {
+      if (!stale()) setMoving(false)
+    }
+  }, [mayMove, accountTag])
+
   const evaluate = useCallback(async () => {
+    // A new run cancels any pending wait; a clean result below starts a fresh one.
     const id = ++runId.current
     const stale = () => id !== runId.current
+    const hide = () => { setShow(false); setMoving(false) }
     try {
-      if (appHostLabel(window.location.hostname) !== 'vercel') { setShow(false); return }
-      if (isOffline()) { setShow(false); return }
-      if (dismissedNow.current || snoozed() || hasAnyDraft()) { setShow(false); return }
+      if (!phoneIsQuiet(dismissedNow.current)) { hide(); return }
       // Not shown while the check runs; only a clean result shows it.
-      const q = await listQueueChecked()
+      const owes = await queueOwes()
       if (stale()) return
-      // An unreadable queue (the helper reports it, it does not throw) hides the banner. Every row
-      // except 'noted' still holds a report or photos (pending, sending, failed, or stale-failed).
-      const owes = !q.ok || q.rows.some((r) => r.status !== 'noted')
       // Re-read the synchronous gates: a draft may have appeared while IndexedDB answered.
+      if (owes || !phoneIsQuiet(dismissedNow.current)) { hide(); return }
+      const next = mayMove()
       setStandalone(isStandalone())
-      setShow(!owes && !isOffline() && !dismissedNow.current && !snoozed() && !hasAnyDraft())
+      setMovedBefore(stampedRecently(NEW_ADDRESS_MOVED_KEY))
+      setShow(true)
+      setMoving(next)
+      if (next) setTimeout(() => { void move(id) }, AUTO_MOVE_DELAY_MS)
     } catch {
-      if (!stale()) setShow(false)
+      if (!stale()) hide()
     }
-  }, [])
+  }, [mayMove, move])
 
   useEffect(() => {
     // The cleanup bumps the counter so a check still in flight cannot show the banner after unmount.
     const run = runId
     void evaluate()
-    const onVisible = () => { if (document.visibilityState === 'visible') void evaluate() }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') { void evaluate(); return }
+      run.current++
+      setMoving(false)
+    }
     const onChange = () => { void evaluate() }
     const unsubDraft = subscribeDraftChange(onChange)
     const unsubQueue = subscribeQueueChange(onChange)
     window.addEventListener('online', onChange)
     window.addEventListener('offline', onChange)
     window.addEventListener('storage', onChange)
-    document.addEventListener('visibilitychange', onVisible)
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       run.current++
       unsubDraft()
@@ -240,12 +364,13 @@ export function NewAddressBanner() {
       window.removeEventListener('online', onChange)
       window.removeEventListener('offline', onChange)
       window.removeEventListener('storage', onChange)
-      document.removeEventListener('visibilitychange', onVisible)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [evaluate])
 
   if (!show || !onSafePath(pathname)) return null
   const t = COPY[lang]
+  const target = () => movedUrl(window.location.pathname, window.location.search, accountTag)
 
   function dismiss() {
     dismissedNow.current = true
@@ -254,21 +379,32 @@ export function NewAddressBanner() {
     setShow(false)
   }
 
+  /** The guard is leaving by the link: counts as the move, so coming Back does not send them off again. */
+  function switchNow(e: React.MouseEvent<HTMLAnchorElement>) {
+    // The query may have changed since the last render (shallow URL updates).
+    e.currentTarget.href = target()
+    writeStorage(NEW_ADDRESS_MOVED_KEY, String(Date.now()))
+    runId.current++
+    setMoving(false)
+  }
+
   return (
     <div
       role="status"
       className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-900"
     >
       <p className="font-semibold">{t.title}</p>
-      <p className="mt-0.5">{standalone ? t.standaloneBody : t.body}</p>
+      <p className="mt-0.5">{moving ? t.movingBody : standalone ? t.standaloneBody : t.body}</p>
+      {movedBefore && !moving && <p className="mt-0.5">{t.sharedPhone}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {/* A plain link, same tab: the guard decides; nothing here ever navigates by itself. Installed copies
+        {/* A plain link, same tab, for a guard who will not wait (or is not auto-moved). Installed copies
             keep it same-tab too (nothing else in the app opens external links with target=_blank). From an
             installed app that link lands in an in-app view, not the browser, so the standalone steps below
             tell the guard to tap it, choose Open in Chrome / Safari from that screen, and sign in and add
             the home-screen icon from the browser. */}
         <a
-          href={NEW_ADDRESS_LOGIN_URL}
+          href={target()}
+          onClick={switchNow}
           className={cn(TAP_MD, 'inline-flex items-center rounded bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700')}
         >
           {t.go}

@@ -32,3 +32,28 @@ describe('signOutAction', () => {
     expect(mockSignOut).toHaveBeenCalledTimes(1)
   })
 })
+
+// Without `next`, "Sign in with my own account" on /dashboard/moved signs in straight to a dashboard, never asking who
+// is on the phone again (#397).
+describe('signOutAction return path', () => {
+  const form = (next?: string) => {
+    const data = new FormData()
+    if (next !== undefined) data.set('next', next)
+    return data
+  }
+  const landing = (data?: FormData) => signOutAction(data).then(() => 'resolved', (e: Error) => e.message)
+
+  it('keeps an in-app next on the login redirect', async () => {
+    const next = '/dashboard/moved?to=%2Fdashboard&who=0123456789abcdef'
+    expect(await landing(form(next))).toBe(`NEXT_REDIRECT:/login?next=${encodeURIComponent(next)}`)
+    expect(mockSignOut).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([['an absolute URL', 'https://evil.example/dashboard'], ['//host', '//evil.example/dashboard']])('drops %s', async (_label, next) => {
+    expect(await landing(form(next))).toBe('NEXT_REDIRECT:/login')
+  })
+
+  it('goes to bare /login when the form carries no next', async () => {
+    expect(await landing(form())).toBe('NEXT_REDIRECT:/login')
+  })
+})

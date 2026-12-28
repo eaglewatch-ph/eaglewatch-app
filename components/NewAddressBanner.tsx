@@ -273,14 +273,16 @@ export function NewAddressBanner({ autoMove }: { autoMove: boolean }) {
     if (stale()) return
     try {
       if (!phoneIsQuiet(dismissedNow.current)) { hide(); return }
-      const owes = await queueOwes()
-      if (stale()) return
-      if (owes) { hide(); return }
       if (!mayMove()) { setMoving(false); return }
       if (dialogOpen()) { waitAgain(); return }
       const answers = await newAddressAnswers()
       if (stale()) return
       if (!answers) { setMoving(false); return }
+      // The queue is read AFTER the probe: another tab's report may have no event to announce it, so this read
+      // is the last await before leaving.
+      const owes = await queueOwes()
+      if (stale()) return
+      if (owes) { hide(); return }
       // Read the synchronous gates again after the awaits. Nothing async from here to replace().
       if (!phoneIsQuiet(dismissedNow.current)) { hide(); return }
       if (!mayMove()) { setMoving(false); return }

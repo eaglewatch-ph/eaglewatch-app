@@ -500,6 +500,8 @@ describe('NewAddressBanner — auto-move (#397)', () => {
   it.each<[string, 'queue' | 'probe', () => unknown]>([
     ['a report queued during the last queue read', 'queue', () => queueChanges(rowsOf('pending'))],
     ['a report queued during the probe', 'probe', () => queueChanges(rowsOf('pending'))],
+    // Another tab's report with no BroadcastChannel message: only a queue read made after the probe sees it.
+    ['a report queued during the probe that no listener announces', 'probe', () => { queue.listQueueChecked.mockResolvedValue(rowsOf('pending')) }],
     // Written straight to storage: no event announces it, only the re-read after the awaits sees it.
     ['a draft that appears unannounced during the probe', 'probe', () => window.localStorage.setItem(DRAFT, '{}')],
   ])('does not move for %s', async (_name, step, appear) => {

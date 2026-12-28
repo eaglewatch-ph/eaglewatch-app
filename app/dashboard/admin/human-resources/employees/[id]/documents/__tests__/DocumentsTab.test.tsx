@@ -168,7 +168,7 @@ describe('201 Files checklist: licence date mismatch', () => {
   async function row(licence: string) {
     const { default: Panel } = await vi.importActual<typeof import('../Checklist201Panel')>('../Checklist201Panel')
     const { buildChecklist201 } = await import('@/lib/employees/checklist-201')
-    render(<Panel employeeId="e1" checklist={buildChecklist201([type], [record], { isSupervisor: false, licenseExpiry: licence }, '2026-11-05')} scans={[]} documentTypes={[type]} canEdit licenseExpiry={{ known: true, value: licence }} licenseGeneration={{ known: false }} />)
+    render(<Panel employeeId="e1" checklist={buildChecklist201([type], [record], { isSupervisor: false, licenseExpiry: licence }, '2026-11-05')} scans={[]} uploads={{}} documentTypes={[type]} canEdit licenseExpiry={{ known: true, value: licence }} licenseGeneration={{ known: false }} />)
   }
 
   // Catches: the wrong licence date is only flagged inside the collapsed "Edit or delete records" list, so HR never sees it.

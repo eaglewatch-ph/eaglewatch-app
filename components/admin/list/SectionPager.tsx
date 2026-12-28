@@ -1,4 +1,4 @@
-// The pager under a list section whose page size is fixed by the server (Travel, Address fix, Address flags): real prev / next hrefs, no size choice.
+// The pager under a list section whose page size is fixed by the server (Travel, Address fix, Profile flags): real prev / next hrefs, no size choice.
 'use client'
 
 import PaginationFooter from '@/components/admin/queue-page/PaginationFooter'

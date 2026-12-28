@@ -78,7 +78,7 @@ export default async function AdminAccessibilityPage({
   const overdueView = normalizeOverdueView(sp.view)
   // The chain SA groups, read ONCE per request for whichever view needs them (the All submissions filter picker + the By detachment grouping).
   const saGroupsPromise = tab === 'submissions' || (tab === 'overdue' && overdueView === 'detachments') ? createClient().then(loadChainSaGroups) : null
-  // The numbers sit on the three list tabs only: the Form and Address flags tabs are not about them, so they skip the strip's reads
+  // The numbers sit on the three list tabs only: the Form and Profile flags tabs are not about them, so they skip the strip's reads
   // (a failed roster read must not take a healthy saved form or flag list down).
   const stripShown = tab === 'overdue' || tab === 'submissions' || tab === 'travel'
   const [metrics, complianceTrend, chase, overdueRows, submissionsTab, travelTab, saGroups] = await Promise.all([
@@ -131,7 +131,7 @@ export default async function AdminAccessibilityPage({
         items={ACCESSIBILITY_TABS.map((t) => ({ id: t.id, label: t.label, href: `?tab=${t.id}` }))}
       />
 
-      {/* The numbers sit on the three list tabs only: the Form and Address flags tabs are not about them. */}
+      {/* The numbers sit on the three list tabs only: the Form and Profile flags tabs are not about them. */}
       {metrics && complianceTrend && chase && (
         <div className="space-y-3">
           <AccessibilityMetricStrip metrics={metrics} rate={rate} trend={complianceTrend.points} noAccountTotal={chase.noAccountTotal} />

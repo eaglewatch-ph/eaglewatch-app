@@ -235,7 +235,7 @@ describe('the registry describes routes that exist', () => {
   const KEYLESS_ADMIN_ROOTS: Record<string, string> = {
     '/dashboard/admin/activity': 'cross-cutting awareness feed; rows self-filter via canSeeClassification',
     '/dashboard/admin/anomalies': 'cross-cutting awareness feed; rules self-filter via canSeeClassification',
-    '/dashboard/admin/address-flags': 'HR address flags: reachable by ANY active admin whatever their classification (owner 2026-12-05, HR = any admin), so it must not carry the Deployment key',
+    '/dashboard/admin/address-flags': 'HR profile flags: reachable by ANY active admin whatever their classification (owner 2026-12-05, HR = any admin), so it must not carry the Deployment key',
     '/dashboard/admin/audit-log': 'read-only audit trail, spans every section by design',
     '/dashboard/admin/ewds-preview': 'dev-only design-system preview; 404s in production, not a business section',
     '/dashboard/admin/cron-health': 'platform health, not a business section',

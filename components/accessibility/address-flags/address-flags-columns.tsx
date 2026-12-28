@@ -1,4 +1,4 @@
-// Columns of the Address flags list, as ResponsiveTable columns: the table shows every column, the phone card takes name / code / chip / fact / main action
+// Columns of the Profile flags list, as ResponsiveTable columns: the table shows every column, the phone card takes name / code / chip / fact / main action
 // / menu from the tagged ones and puts the rest in Details. Client-side render functions only (imported by AddressFlagsPanel).
 import type { ReactNode } from 'react'
 import type { RTColumn } from '@/components/cards/responsive-table'

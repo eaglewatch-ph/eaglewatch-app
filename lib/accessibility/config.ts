@@ -18,7 +18,7 @@ export const ACCESSIBILITY_TABS: QueryTab[] = [
   { id: 'submissions', label: 'All submissions' },
   { id: 'travel', label: 'Travel grades' },
   { id: 'form', label: 'Form' },
-  { id: 'flags', label: 'Address flags' },
+  { id: 'flags', label: 'Profile flags' },
 ]
 
 /** Resolve raw ?tab= to a valid tab (default overdue — it's the action list). */
@@ -31,10 +31,10 @@ export function normalizeAccessibilityTab(raw: string | string[] | undefined): A
   return 'overdue'
 }
 
-/** Address flags tab views: `cases` = open flags (default); `needs-hr` = updates no supervisor handled in time (?view=needs-hr); `old-site` = guards whose contact number, civil status or address differs from the old site's, one row per detail (?view=old-site). */
+/** Profile flags tab views: `cases` = open flags (default); `needs-hr` = updates no supervisor handled in time (?view=needs-hr); `old-site` = guards whose contact number, civil status or address differs from the old site's, one row per detail (?view=old-site). */
 export type FlagsView = 'cases' | 'needs-hr' | 'old-site'
 
-/** Resolve raw ?view= to an Address flags view (default cases; any other value, e.g. the Travel tab's `addresses`, is the default). */
+/** Resolve raw ?view= to a Profile flags view (default cases; any other value, e.g. the Travel tab's `addresses`, is the default). */
 export function normalizeFlagsView(raw: string | string[] | undefined): FlagsView {
   const v = Array.isArray(raw) ? raw[0] : raw
   return v === 'needs-hr' || v === 'old-site' ? v : 'cases'

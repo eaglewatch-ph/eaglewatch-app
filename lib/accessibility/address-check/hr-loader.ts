@@ -37,7 +37,7 @@ export async function loadHrAddressList(
   const refusal = raw.find((r) => r.code !== 'ok')
   if (refusal) {
     console.error('[accessibility/address-check] HR list refused', { code: refusal.code, view })
-    return { error: refusal.code === 'not_allowed' ? 'Only an admin can see address flags.' : HR_LIST_UNAVAILABLE }
+    return { error: refusal.code === 'not_allowed' ? 'Only an admin can see profile flags.' : HR_LIST_UNAVAILABLE }
   }
   const rows = raw.map(mapHrRow).filter((r): r is HrAddressRow => r !== null)
   return { ok: true, rows, total: raw[0]?.total_count ?? null, liveSince: raw[0]?.live_since ?? null }

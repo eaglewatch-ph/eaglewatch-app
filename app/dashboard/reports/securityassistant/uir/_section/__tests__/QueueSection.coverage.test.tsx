@@ -110,7 +110,8 @@ const run = async (sp: URLSearchParams = new URLSearchParams()) => findClient(aw
 const listCall = () => rpcCalls.find((c) => c.name === 'uir_queue_section')!
 const shortfallCall = () => rpcCalls.find((c) => c.name === 'uir_shortfall_by_guard')
 
-const shortfallCalls = () => rpcCalls.filter((c) => c.name === 'uir_shortfall_by_guard')
+// The session's calls only: a non-admin's service-role twin carries the same args (asserted in the #405 test).
+const shortfallCalls = () => rpcCalls.filter((c) => c.name === 'uir_shortfall_by_guard' && c.via === 'session')
 
 beforeEach(() => { shortOverride.coveredByCall = null; shortOverride.ownByCall = null; shortOverride.byDay = null; rpcCalls.length = 0; loadWindows.mockReset(); scopeStores.ids = []; scopeStores.dets = ['det-own']; chunkRows.byTable = {}; directRows.byTable = {}; directRows.failTables = []; sa.headClientIds = []; ai.hint = false; ai.scopes.length = 0 })
 
@@ -216,13 +217,15 @@ describe('UIR queue for a covering SA', () => {
   })
 
   // #405: on the SA's session, row security hid a UIR filed at another SA's site, so the guard's day read short.
-  it('#405: only the two shortfall RPCs run on the service client, the covered reads still bounded to the covered detachments and window dates', async () => {
+  it('#405: each shortfall read runs on the service client and again on the session with the same args, the covered reads still bounded to the covered detachments and window dates', async () => {
     loadWindows.mockResolvedValue({ ok: true, windows: [{ detachmentId: 'det-cov', from: '2026-11-02', until: '2026-11-10' }] })
     await run(new URLSearchParams({ nuview: 'calendar', nuday: '2026-11-02' }))
     // The McDo send-progress card has its own service-role read (lib/mcdo-form/card-data.ts), not part of this rule.
     const service = rpcCalls.filter((c) => c.via === 'service' && c.name !== 'uir_mcdo_progress')
+    const session = rpcCalls.filter((c) => c.via === 'session' && c.name.startsWith('uir_shortfall'))
     expect(new Set(service.map((c) => c.name))).toEqual(new Set(['uir_shortfall_by_guard', 'uir_shortfall_by_day']))
-    expect(rpcCalls.filter((c) => c.via === 'session' && c.name.startsWith('uir_shortfall'))).toEqual([])
+    const shape = (cs: typeof rpcCalls) => cs.map((c) => JSON.stringify([c.name, c.args])).sort()
+    expect(shape(session)).toEqual(shape(service))
     const covered = service.filter((c) => (c.args.p_detachment_ids as string[]).includes('det-cov')).map((c) => c.args)
     expect(covered.length).toBeGreaterThan(0)
     for (const a of covered) expect(a).toMatchObject({ p_store_ids: [], p_detachment_ids: ['det-cov'], p_from: '2026-11-02', p_to: '2026-11-02' })
@@ -383,7 +386,7 @@ describe('UIR queue for a covering SA', () => {
 
 // The team calendar and the day pick read the same scope as the list; the FULL-window ownership decision (own over covered) holds for both.
 describe('UIR queue: team calendar and day pick (nuview / nuday)', () => {
-  const byDayCalls = () => rpcCalls.filter((c) => c.name === 'uir_shortfall_by_day').map((c) => c.args)
+  const byDayCalls = () => rpcCalls.filter((c) => c.name === 'uir_shortfall_by_day' && c.via === 'session').map((c) => c.args)
   const cover = () => loadWindows.mockResolvedValue({ ok: true, windows: [{ detachmentId: 'det-cov', from: '2026-11-01', until: '2026-11-10' }] })
   // Default window 2026-11-01..11-02. One guard (g1): short on day 1 at an own site, short on day 2 at a covered site.
   const g1 = () => {

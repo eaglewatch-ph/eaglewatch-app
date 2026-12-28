@@ -20,8 +20,9 @@
 --     shift into an owned one.
 --   * an SA session does not count a guard outside its scope; anon has no EXECUTE.
 --   * TWO SITES, ONE DAY (issue 405): the 2-UIR target is per guard and duty day at ANY site. On an SA session row security hides the UIR filed at
---     another SA's site and the day reads short, which is why the app calls both readers with the service role for a non-admin; there the scope
---     arrays alone limit the duty rows (a guard on duty only at the other site stays out, empty arrays return nothing).
+--     another SA's site and the day reads short, which is why the app also calls both readers with the service role for a non-admin, only to
+--     correct the counts of the guards and days the session call returns (lib/uir/shortfall-reader.ts). Under the service role the scope arrays
+--     limit the duty rows (a guard on duty only at the other site stays out, empty arrays return nothing).
 -- Synthetic data only; everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;

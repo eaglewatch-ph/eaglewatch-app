@@ -20,7 +20,7 @@ import { parseUirQueueParams, phtDayStart, phtDayEnd, resolveUirSqlOrder, noUirW
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { resolveClientUirScopeChecked, uirClientRpcParams } from '@/lib/uir/scope'
 import { loadSectionUirRequirement, loadViewerFullScope } from '@/lib/uir/shortfall-scope'
-import { shortfallRpcClient } from '@/lib/uir/shortfall-reader'
+import { readShortfallByGuard, readShortfallByDay } from '@/lib/uir/shortfall-reader'
 import { storeDetachmentIdsWithin, isHeadSelfPick, loadPickedSaSites } from '@/lib/uir/store-detachments'
 import { loadDeviationsLinkAccess } from '@/lib/uir/deviations-link-loader'
 import { uirScopeSubtitle, type UirSectionDef } from '@/lib/uir/sections'
@@ -364,20 +364,15 @@ export default async function UirQueueSection({
   // another client still counts here (R3-F1), and a covered detachment of another client is read too (R3-B1). The own read passes the own stores and
   // detachments whether or not covered sites are listed (#2278). Shortfall-only variables below: the lists, counts, AI filter and bulk select keep effStoreIds / effDetIds.
   const clientParams = uirClientRpcParams(scopeRes.scope)
-  // Both shortfall RPCs count a UIR filed at any site, also one the viewer's row security hides (see shortfallRpcClient).
-  const shortfallDb = shortfallRpcClient(supabase, access)
-  const readShortfall = (storeIds: string[], detIds: string[], from: string, to: string) => fetchAllRows<NoUirShortfallRow>(
-    () => shortfallDb.rpc('uir_shortfall_by_guard', {
-      p_store_ids: storeIds,
-      p_detachment_ids: detIds,
-      p_from: from,
-      p_to: to,
-      p_store_id: params.storeId ?? null,
-      ...clientParams,
-    }),
-    1000,
-    { tiebreak: 'guard_id' },
-  )
+  // Both shortfall reads count a UIR filed at any site, also one the viewer's row security hides (lib/uir/shortfall-reader.ts).
+  const readShortfall = (storeIds: string[], detIds: string[], from: string, to: string) => readShortfallByGuard(supabase, access, {
+    p_store_ids: storeIds,
+    p_detachment_ids: detIds,
+    p_from: from,
+    p_to: to,
+    p_store_id: params.storeId ?? null,
+    ...clientParams,
+  })
   /**
    * The shortfall scope: the viewer's full scope (admin: every site), narrowed to the SA picked in the dropdown across ALL clients (the `sas` entries only
    * hold this client's sites). Reads of the picked SA's assignments are checked: a failure fails the shortfall read, never "no restriction" (h19).
@@ -412,19 +407,15 @@ export default async function UirQueueSection({
   // the covered Tuesday, and picking a day never changes the card or `shortfalls`. By-day reads are days (<= 366 rows), under the 1000-row cap.
   const noUirCalendar = sp.get('nuview') === 'calendar'
   const noUirDay = parseNoUirDay(sp.get('nuday') ?? undefined, shortWindow)
-  const readShortfallByDay = async (storeIds: string[], detIds: string[], from: string, to: string, excludeGuardIds?: string[]) => {
-    const { data, error } = await shortfallDb.rpc('uir_shortfall_by_day', {
-      p_store_ids: storeIds,
-      p_detachment_ids: detIds,
-      p_from: from,
-      p_to: to,
-      p_store_id: params.storeId ?? null,
-      ...(excludeGuardIds ? { p_exclude_guard_ids: excludeGuardIds } : {}),
-      ...clientParams,
-    })
-    if (error) throw error
-    return (data ?? []) as NoUirDayRow[]
-  }
+  const readByDay = (storeIds: string[], detIds: string[], from: string, to: string, excludeGuardIds?: string[]) => readShortfallByDay(supabase, access, {
+    p_store_ids: storeIds,
+    p_detachment_ids: detIds,
+    p_from: from,
+    p_to: to,
+    p_store_id: params.storeId ?? null,
+    ...(excludeGuardIds ? { p_exclude_guard_ids: excludeGuardIds } : {}),
+    ...clientParams,
+  })
   type ShortfallRes = {
     rows: NoUirShortfallRow[]; error: boolean
     byDay: { rows: NoUirDayRow[]; error: boolean } | null
@@ -460,9 +451,9 @@ export default async function UirQueueSection({
 
     const byDayP = noUirCalendar
       ? Promise.all([
-          readShortfallByDay(short.storeIds, short.detIds, shortWindow.from, shortWindow.to),
+          readByDay(short.storeIds, short.detIds, shortWindow.from, shortWindow.to),
           ...coveredReadGroups(allCovWindows, short.covered, shortWindow.from, shortWindow.to)
-            .map((g) => readShortfallByDay([], g.detachmentIds, g.from, g.to, ownGuardIds)),
+            .map((g) => readByDay([], g.detachmentIds, g.from, g.to, ownGuardIds)),
         ]).then(
           (results) => ({ rows: mergeShortfallByDay(results), error: false }),
           (error) => { console.error('[uir-queue] no-UIR by-day failed', { error }); return { rows: [] as NoUirDayRow[], error: true } },

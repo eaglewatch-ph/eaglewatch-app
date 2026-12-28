@@ -41,8 +41,13 @@ vi.mock('@/lib/supabase/server', () => ({
     },
   }),
 }))
-// No service key here: the shortfall reads stay on the recorded session client (the service-role routing is asserted in QueueSection.coverage).
-vi.mock('@/lib/supabase/admin', () => ({ hasAdminClient: () => false, createAdminClient: () => ({ from: () => plain }) }))
+// The service client answers the same rows, unrecorded: the calls asserted here are the session's (the two-client routing is asserted in QueueSection.coverage).
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: () => plain,
+    rpc: () => { const chain: any = { order: () => chain, range: (from: number, to: number) => Promise.resolve(h.shortfall(from, to)) }; return chain },
+  }),
+}))
 vi.mock('@/lib/auth', () => ({ requireSaOrAdminPage: async () => h.access }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({ isAdmin: true }), canEditSection: () => true }))
 vi.mock('@/lib/uir/scope', async (orig) => ({

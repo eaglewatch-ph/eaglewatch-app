@@ -103,7 +103,8 @@ export async function GET(req: NextRequest) {
       return query
     }, { sort: { column: 'changed_at', ascending: false }, maxRows: MAX_ROWS })
   } catch (e) {
-    return new Response(`Export failed: ${e instanceof Error ? e.message : 'read failed'}`, { status: 500 })
+    console.error('[export-promotions] could not read the promotions history', { error: e })
+    return new Response('Export failed: could not read the promotions history', { status: 500 })
   }
 
   type RawRow = {

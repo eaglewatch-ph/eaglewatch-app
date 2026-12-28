@@ -128,6 +128,18 @@ describe('a failed search lookup', () => {
   })
 })
 
+describe('a failed history read', () => {
+  // Failure caught: the export answered with the raw database message.
+  it('the CSV export answers 500 without the database message', async () => {
+    m.failTable = 'employee_classification_changes'
+    const res = await GET({ nextUrl: new URL('http://x/api') } as never)
+    expect(res.status).toBe(500)
+    const text = await res.text()
+    expect(text).toContain('Export failed:')
+    expect(text).not.toContain('synthetic db failure')
+  })
+})
+
 describe('the history pages', () => {
   // Failure caught: rows sharing a changed_at have no fixed order, so a row repeats on one page and vanishes from another (h17).
   it('the history read orders by a unique second column', async () => {

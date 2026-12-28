@@ -252,6 +252,7 @@ def protected_line(text: str) -> str:
 
 # the count line of the runner's retry list (printed for 0 too), read from the APPLY output
 _WOULD_REPLACE = re.compile(r"^\s*(\d+) guard\(s\) with a confirmed phone / civil status this import would replace\s*$", re.M)
+_NOT_CHECKED = re.compile(r"^\s*(\d+) guard\(s\) not checked for a replaced phone / civil status", re.M)
 
 
 _STATS_REFRESHED = re.compile(r"^stats refreshed (\d+) days \((\S+) … (\S+)\)\s*$", re.M)
@@ -445,8 +446,12 @@ def run_round(run: RunStep, runner_cmd: list[str], backfill_cmd: list[str],
     replaced = _WOULD_REPLACE.search(apply_text)
     if accept_run is not None and replaced:  # a retry: the runner listed these guards before it opened the run
         n = int(replaced.group(1))
-        lines.append("overwritten  " + (f"{n} guard(s) had a confirmed phone / civil status this import replaced: listed in the apply log" if n
-                                        else "none: this import replaced no confirmed phone / civil status"))
+        skipped = _NOT_CHECKED.search(apply_text)
+        row = (f"{n} guard(s) had a confirmed phone / civil status this import replaced: listed in the apply log" if n
+               else "none: this import replaced no confirmed phone / civil status")
+        if skipped:
+            row = (f"{row}; " if n else "") + f"{skipped.group(1)} guard(s) not checked: listed in the apply log"
+        lines.append("overwritten  " + row)
 
     code, text = run("2/3 CONFIRM (dry run)", runner_cmd, logs["confirm"])
     try:
@@ -662,6 +667,12 @@ def self_test() -> int:
         run, _ = fake([(0, counted), (0, SETTLED), (3, BACKFILL_OK)])
         check(f"no overwritten row without --accept-run ({n})", not any(
             l.startswith("overwritten") for l in run_round(run, ["runner"], ["backfill"], logs)[1]))
+    skipped = ("  0 guard(s) with a confirmed phone / civil status this import would replace\n"
+               "  1 guard(s) not checked for a replaced phone / civil status: a later part of the sheet\n")
+    run, _ = fake([(0, skipped), (0, SETTLED), (3, BACKFILL_OK)])
+    row = [l for l in run_round(run, ["runner"], ["backfill"], logs, accept_run=7)[1] if l.startswith("overwritten")]
+    check("a guard the retry list could not check is counted, never summarised as none",
+          len(row) == 1 and "1 guard(s) not checked" in row[0] and "none" not in row[0])
     run, _ = fake([(0, ""), (0, SETTLED), (3, BACKFILL_OK)])
     check("no count line in the apply log, no overwritten row", not any(
         l.startswith("overwritten") for l in run_round(run, ["runner"], ["backfill"], logs, accept_run=7)[1]))

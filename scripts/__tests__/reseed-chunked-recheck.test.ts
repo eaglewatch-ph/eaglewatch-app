@@ -389,6 +389,20 @@ describe('before a retry the runner lists the guards whose confirmed phone / civ
     expect(r.out).not.toMatch(/0900|Synthetic|married|widowed/i)
   })
 
+  // bug caught: a later chunk's row that reaches a guard only through a code an earlier chunk promotes is judged by nobody, and the list says none
+  it('lists as not checked a guard that a later chunk reaches through a code an earlier chunk promotes', () => {
+    const people = [person('10000', '09000000001')]
+    const rows = [
+      { ...sheetRow('20000', 2, { contact_number: '09000000001' }), name: nameOf('10000'), prev_codes: ['10000'] },
+      { ...sheetRow('30000', 3, { contact_number: '09000000099' }), name: `${nameOf('10000')} X`, prev_codes: ['20000'] },
+    ]
+    const r = retry(rows, { index: indexOf(people), details: { employees: people, reports: [report(1, '10000', '09000000001')] }, answers: {} })
+    expect(listed(r.out)).toEqual(['  code 10000 (sheet row 3): phone, not checked'])
+    expect(r.out).toContain('  1 guard(s) not checked for a replaced phone / civil status')
+    expect(r.out).toContain('put them back afterwards')
+    expect(r.out).not.toMatch(/0900|Synthetic/)
+  })
+
   // bug caught: every normal import (and preview) paying the detail reads, or printing a list that reads as if something were about to be lost
   it('a normal apply and a dry run after an ok run make no detail reads and print no list', () => {
     const { rows, extra } = two()

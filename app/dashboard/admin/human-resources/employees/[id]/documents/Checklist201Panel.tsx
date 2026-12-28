@@ -7,6 +7,7 @@ import { useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { DocumentRecordDialog } from '@/components/employees/DocumentRecordDialog'
 import ScanHistoryPanel from '@/components/doc201/ScanHistoryPanel'
+import LicenseMismatchNote from './LicenseMismatchNote'
 import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -140,6 +141,9 @@ export default function Checklist201Panel({
         <span className="font-medium text-foreground">{r.type.label}</span>
         {r.record && !r.hasFile && <span className="block text-xs text-muted-foreground">Recorded without a scan</span>}
         {r.oldScan && <span className="block text-xs text-warning-fg">Older scan: the details changed after it was uploaded</span>}
+        {r.record && r.type.key === SECURITY_LICENSE_DOC_KEY && (
+          <LicenseMismatchNote employeeId={employeeId} recordId={r.record.id} recordExpiry={r.record.expiry_date} licenseExpiry={licenseExpiry.known ? licenseExpiry.value : undefined} canEdit={canEdit} onError={setError} />
+        )}
         {showMissing && r.status === 'not_on_file' && <span className="mt-1 block"><StatusChip tone="info">Not on file</StatusChip></span>}
       </span>
     </span>

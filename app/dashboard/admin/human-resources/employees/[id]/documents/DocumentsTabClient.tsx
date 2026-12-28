@@ -9,13 +9,13 @@ import { DaysToExpiryChip } from '@/components/employees/DaysToExpiryChip'
 import {
   deleteDocumentRecord,
   getDocumentSignedUrl,
-  syncLicenseFromRecord,
   type DocumentRecord,
 } from '@/lib/employees/documents'
 import type { DocumentType } from '@/lib/employees/document-types'
 import { SECURITY_LICENSE_DOC_KEY } from '@/lib/employees/documents-pure'
 import type { AuditEntry, LicenseHistory as LicenseHistoryData } from './queries'
 import LicenseHistory from './LicenseHistory'
+import LicenseMismatchNote from './LicenseMismatchNote'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -82,12 +82,6 @@ export default function DocumentsTabClient({
   const [openingId, setOpeningId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showAudit, setShowAudit] = useState(false)
-  // "Sync licence from this record": its own transition and confirm. The licence value the user was shown is frozen
-  // into the target when the button is clicked, so the action's compare-and-swap checks exactly what the dialog said.
-  const [isSyncing, startSync] = useTransition()
-  const [syncOpen, setSyncOpen] = useState(false)
-  const [syncTarget, setSyncTarget] = useState<{ recordId: string; recordExpiry: string; licenseOnFile: string | null } | null>(null)
-
   const typeLabel = useMemo(() => {
     const m = new Map<string, string>()
     for (const t of documentTypes) m.set(t.id, t.label)
@@ -168,51 +162,6 @@ export default function DocumentsTabClient({
   }
 
   const lescTypeId = documentTypes.find((t) => t.key === SECURITY_LICENSE_DOC_KEY)?.id ?? null
-  // The record's expiry differs from a KNOWN licence: show the mismatch (and, with edit rights, the sync button).
-  const licenseMismatch = (r: DocumentRecord): boolean =>
-    licenseExpiry !== undefined && lescTypeId !== null && r.document_type_id === lescTypeId &&
-    r.expiry_date != null && r.expiry_date !== licenseExpiry
-
-  const openSync = (r: DocumentRecord) => {
-    if (!r.expiry_date || licenseExpiry === undefined) return
-    setError(null)
-    setSyncTarget({ recordId: r.id, recordExpiry: r.expiry_date, licenseOnFile: licenseExpiry })
-    setSyncOpen(true)
-  }
-
-  const runSync = () => {
-    if (!syncTarget) return
-    const t = syncTarget
-    startSync(async () => {
-      try {
-        const result = await syncLicenseFromRecord({
-          employeeId, recordId: t.recordId, recordExpiry: t.recordExpiry, expectedLicenseExpiry: t.licenseOnFile,
-        })
-        noteServerReached() // both branches below refresh
-        // The sync is compare-and-swap on the licence value the list showed, so each refresh is awaited inside the sync transition: the lock holds until the refreshed list lands.
-        if (!result.ok) {
-          setError(result.error)
-          toast.error(result.error)
-          // A stale-data refusal means the list is out of date; re-read it once.
-          await safeRefresh({ startTransition: startSync })
-          return
-        }
-        toast.success(result.data?.synced === false ? 'The licence expiry already matches this record' : 'Licence expiry updated')
-        await safeRefresh({ startTransition: startSync })
-      } catch (e) {
-        if (isNextRedirect(e)) return // navigation in progress — no toast
-        addBreadcrumbLazy('action.rejected', 'employee-documents:license-sync')
-        // Fixed text, never e.message. The sync may have landed before the connection dropped, so re-read the list.
-        const msg = actionFailureText(e, 'Sync failed — check your connection and try again. It may already be synced.')
-        setError(msg)
-        toast.error(msg)
-        if (!isSignedOutRejection(e)) await safeRefresh({ startTransition: startSync })
-      } finally {
-        setSyncOpen(false)
-      }
-    })
-  }
-
   const isOpening = (r: DocumentRecord) => isPending && openingId === r.id
   const columns: RTColumn<DocumentRecord>[] = [
     { id: 'type', label: 'Document type', card: 'name', render: (r) => <span className="font-medium text-foreground">{typeLabel(r.document_type_id)}</span> },
@@ -225,20 +174,8 @@ export default function DocumentsTabClient({
       render: (r) => (
         <>
           <span className="whitespace-nowrap">{day(r.expiry_date)}</span>
-          {licenseMismatch(r) && (
-            <div className="mt-0.5 text-xs text-warning-fg">
-              Licence on file: {licenseExpiry ? <PhtDate ymd={licenseExpiry} /> : 'none'}
-              {canEdit && (
-                <button
-                  type="button"
-                  onClick={() => openSync(r)}
-                  disabled={isSyncing}
-                  className={cn(TAP_MD, 'ml-2 text-xs text-success-fg hover:underline disabled:opacity-50')}
-                >
-                  Sync licence from this record
-                </button>
-              )}
-            </div>
+          {lescTypeId !== null && r.document_type_id === lescTypeId && (
+            <LicenseMismatchNote employeeId={employeeId} recordId={r.id} recordExpiry={r.expiry_date} licenseExpiry={licenseExpiry} canEdit={canEdit} onError={setError} />
           )}
         </>
       ),
@@ -411,20 +348,6 @@ export default function DocumentsTabClient({
         onConfirm={runDelete}
       />
 
-      <ConfirmActionDialog
-        open={syncOpen}
-        onOpenChange={setSyncOpen}
-        title={`Set the licence expiry on file from ${syncTarget?.licenseOnFile ?? 'none'} to ${syncTarget?.recordExpiry ?? ''}?`}
-        description={
-          syncTarget?.licenseOnFile != null && syncTarget.recordExpiry < syncTarget.licenseOnFile
-            ? `This date is EARLIER than the licence on file (${syncTarget.licenseOnFile}) — the record may be older than the licence. The change is recorded in the 201 history as edited by hand.`
-            : 'The change is recorded in the 201 history as edited by hand.'
-        }
-        confirmLabel="Sync licence"
-        pendingLabel="Syncing…"
-        pending={isSyncing}
-        onConfirm={runSync}
-      />
     </div>
   )
 }

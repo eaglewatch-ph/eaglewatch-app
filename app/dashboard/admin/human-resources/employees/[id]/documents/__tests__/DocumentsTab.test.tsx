@@ -30,6 +30,7 @@ vi.mock('@/lib/doc201/read', () => ({
 }))
 vi.mock('../DocumentsTabClient', () => ({ default: () => <div>documents table</div> }))
 vi.mock('../Checklist201Panel', () => ({ default: () => <div>201 checklist</div> }))
+vi.mock('@/components/employees/DocumentRecordDialog', () => ({ DocumentRecordDialog: () => null }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
 
 import DocumentsTab from '../DocumentsTab'
@@ -127,5 +128,29 @@ describe('201 Files checklist: download selected', () => {
     view.rerender(await panel([]))
     expect(screen.getByRole('button', { name: /Download selected/ })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Download selected/ })).not.toHaveTextContent('(1)')
+  })
+})
+
+describe('201 Files checklist: licence date mismatch', () => {
+  const type = { id: 't3', key: 'security_license', label: 'Security License', default_validity_months: null, requires_expiry: false, is_required: false, applies_to: 'all' as const, reminder_days: [], sort_order: 1, is_active: true }
+  const record = { id: 'r3', employee_id: 'e1', document_type_id: 't3', document_number: null, issue_date: null, expiry_date: '2029-03-01', file_path: null, file_name: null, file_size: null, mime_type: null, remarks: null }
+  async function row(licence: string) {
+    const { default: Panel } = await vi.importActual<typeof import('../Checklist201Panel')>('../Checklist201Panel')
+    const { buildChecklist201 } = await import('@/lib/employees/checklist-201')
+    render(<Panel employeeId="e1" checklist={buildChecklist201([type], [record], { isSupervisor: false, licenseExpiry: licence }, '2026-11-05')} scans={[]} documentTypes={[type]} canEdit licenseExpiry={{ known: true, value: licence }} licenseGeneration={{ known: false }} />)
+  }
+
+  // Catches: the wrong licence date is only flagged inside the collapsed "Edit or delete records" list, so HR never sees it.
+  it('shows the mismatch and the sync button on the checklist row without opening anything', async () => {
+    await row('2026-03-01')
+    expect(screen.getAllByText(/Licence on file:/)[0]).toHaveTextContent('Licence on file: March 1, 2026')
+    expect(screen.getAllByRole('button', { name: 'Sync licence from this record' }).length).toBeGreaterThan(0)
+  })
+
+  // Catches: every Security License row nagging HR to sync a licence that already matches the record.
+  it('shows neither when the dates are equal', async () => {
+    await row('2029-03-01')
+    expect(screen.queryByText(/Licence on file/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sync licence from this record' })).toBeNull()
   })
 })

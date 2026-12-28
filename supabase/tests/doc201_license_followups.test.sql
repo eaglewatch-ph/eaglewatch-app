@@ -195,9 +195,12 @@ select ok((select batch_id is null and submission_id is null from public.employe
             where employee_id = pg_temp.eid(11) and document_type_id = pg_temp.tl()), '4l. ...the event has no import / submission source');
 
 -- 4.2 type resolution
+-- the key is locked (20270311110000): off while the rename stands for "no such type"
+alter table public.document_types disable trigger zz_dt_close_scan_check;
 update public.document_types set key = 'security_license_x' where key = 'security_license';
 select throws_ok(pg_temp.wsql(pg_temp.w(12, '2027-01-01', pg_temp.pl(null))), '22023', 'doc201_lesc_type_missing', '4m. no security_license type row: raises doc201_lesc_type_missing');
 update public.document_types set key = 'security_license' where key = 'security_license_x';
+alter table public.document_types enable trigger zz_dt_close_scan_check;
 
 -- 4.3 set / change / clear, equal no-op, CAS
 select pg_temp.setlic(13, '2026-01-01');
@@ -375,11 +378,14 @@ update public.document_types set default_validity_months = null where key = 'sec
 select is(pg_temp.la(c.n), c.anull::bigint, 'NULL validity, asof case ' || c.n || ': ' || c.label) from lc_cases c order by c.n;
 select is(pg_temp.lb(c.n), c.bnull::bigint, 'NULL validity, backlog case ' || c.n || ': ' || c.label) from lc_cases c order by c.n;
 -- 5.2 NO security_license row at all: the scalar subqueries are NULL, the current arm survives (never an emptied LESC branch)
+-- the key is locked (20270311110000): off while the rename stands for "no such type"
+alter table public.document_types disable trigger zz_dt_close_scan_check;
 update public.document_types set key = 'security_license_x' where key = 'security_license';
 select is(pg_temp.la(7), 1::bigint, '5c. no security_license row: asof still counts a licence expired before C (current arm intact)');
 select is(pg_temp.lb(7), 1::bigint, '5d. no security_license row: backlog still counts it');
 select is((select count(*)::int from lc_cases c where c.n <> 7 and (pg_temp.la(c.n) <> 0 or pg_temp.lb(c.n) <> 0)), 0, '5e. ...and no history case counts');
 update public.document_types set key = 'security_license' where key = 'security_license_x';
+alter table public.document_types enable trigger zz_dt_close_scan_check;
 -- 5.3 validity 60 (what the owner sets): the matrix
 update public.document_types set default_validity_months = 60 where key = 'security_license';
 select is(pg_temp.la(c.n), c.a60::bigint, '60 months, asof case ' || c.n || ': ' || c.label) from lc_cases c order by c.n;

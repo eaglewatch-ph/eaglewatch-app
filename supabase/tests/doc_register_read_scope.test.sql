@@ -11,8 +11,8 @@
 --     HR-only type's folder, on insert, type change and file change
 --   closing a type to HR only (20270311110000): refused while a scan of it, or one in its folder (record, unpurged old scan, renewal
 --     submission outside its renewals/ folder), would stay readable outside HR; a clean type closes and the supervisor loses its scan;
---     opening and other edits pass. The key of a closed type cannot change (also not in the update that closes it); an open type's can.
---     A transaction that is not READ COMMITTED cannot close, nor write a record scan or a renewal submission
+--     opening and other edits pass. No type's key can change, open or closed: after a rename, a close would leave an uploaded, not yet
+--     submitted renewal scan outside the read rule. A transaction that is not READ COMMITTED cannot close, nor write a record scan or a renewal submission
 --   renewal submission writes (same file): for an HR-only type a new or repointed scan path outside renewals/<emp>/<key>/ is refused; a
 --     status change of an older row and an open type are not checked
 --   renewal scans of an HR-only type (same file): renewals/<emp>/<key>/f (the licence: lesc), folder or catalog key in any case -> in-scope
@@ -21,7 +21,7 @@
 --          covering supervisor -> the covered detachment; an sa-role account with a plain link -> that detachment
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(168);
+select plan(169);
 -- deletes the matching scans as the caller (the delete section at the end runs as a supervisor)
 create function pg_temp.del_scans(p_like text) returns bigint language plpgsql as $f$
 declare n bigint;
@@ -602,7 +602,7 @@ reset role;
 update public.document_types set hr_only = false where key = 'security_license';
 
 -- ---- I (after the close). a key change, a later submission and a mixed-case key (20270311110000) ------------------------------
--- Catches: renaming a closed type (an uploaded, not yet submitted scan has no row) or writing a submission after the close, leaving a
+-- Catches: renaming a type, before or after its close (an uploaded, not yet submitted scan has no row) or writing a submission after the close, leaving a
 -- renewal scan of an HR-only type in a folder the read rule does not hide; a catalog key with capitals passing the close while its own folder stays readable.
 -- guard A's renewal scan name in a key folder
 create function pg_temp.rn_path(p_folder text, p_file text) returns text language sql as
@@ -624,21 +624,27 @@ insert into public.document_types (id, key, label, requires_expiry, hr_only) val
 insert into storage.objects (bucket_id, name)
 select 'employee-documents', pg_temp.rn_path(k, f) from (values ('pgtap_cl_key', 'key.pdf'), ('pgtap_cl_from', 'w-other.pdf'),
   ('pgtap_cl_w', 'w-own.pdf'), ('pgtap_cl_from', 'w-moved.pdf'), ('pgtap_cl_from', 'w-old.pdf'), ('pgtap_cl_zz', 'w-open.pdf'),
-  ('pgtap_cl_MixedCase', 'mx.pdf')) v(k, f);
+  ('pgtap_cl_MixedCase', 'mx.pdf'), ('pgtap_cl_mv', 'mv.pdf')) v(k, f);
 select pg_temp.rn_submit('d0c2e000-0000-4000-8000-00000000c301', pg_temp.rn_path('pgtap_cl_key', 'key.pdf'));
 update public.document_types set hr_only = true where id = 'd0c2e000-0000-4000-8000-00000000c301';
 select throws_ok($$ update public.document_types set key = 'pgtap_cl_key_old' where id = 'd0c2e000-0000-4000-8000-00000000c301' $$,
-  '22023', 'hr_only_type_key_locked', 'I30. key change: refused for a closed type with a renewal scan');
+  '22023', 'document_type_key_locked', 'I30. key change: refused for a closed type with a renewal scan');
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"d0c2e000-0000-4000-b000-000000000002","role":"authenticated"}', true);
 select is(pg_temp.sees(pg_temp.rn_path('pgtap_cl_key', 'key.pdf')), 0::bigint, 'I31. key change: the in-scope supervisor still cannot read that scan');
 reset role;
 select throws_ok($$ update public.document_types set key = 'pgtap_cl_empty_2' where id = 'd0c2e000-0000-4000-8000-00000000c302' $$,
-  '22023', 'hr_only_type_key_locked', 'I32. key change: refused for a closed type with no renewal row (an upload may not be submitted yet)');
-select lives_ok($$ update public.document_types set key = 'pgtap_cl_mv_2' where id = 'd0c2e000-0000-4000-8000-00000000c306' $$,
-  'I32b. key change: an open type can be renamed');
+  '22023', 'document_type_key_locked', 'I32. key change: refused for a closed type with no renewal row (an upload may not be submitted yet)');
+select throws_ok($$ update public.document_types set key = 'pgtap_cl_mv_2' where id = 'd0c2e000-0000-4000-8000-00000000c306' $$,
+  '22023', 'document_type_key_locked', 'I32b. key change: refused for an open type too');
 select throws_ok($$ update public.document_types set key = 'pgtap_cl_mv_3', hr_only = true where id = 'd0c2e000-0000-4000-8000-00000000c306' $$,
-  '22023', 'hr_only_type_key_locked', 'I32c. key change: refused in the same update that closes the type');
+  '22023', 'document_type_key_locked', 'I32c. key change: refused in the same update that closes the type');
+-- mv.pdf is uploaded and never submitted
+update public.document_types set hr_only = true where id = 'd0c2e000-0000-4000-8000-00000000c306';
+set local role authenticated;
+select is(pg_temp.sees(pg_temp.rn_path('pgtap_cl_mv', 'mv.pdf')), 0::bigint,
+  'I32d. rename then close in two updates: stopped at the rename, so the close hides the unsubmitted scan');
+reset role;
 -- a text check: pgTAP is one transaction, and the isolation level cannot change after its first query
 select ok(pg_get_functiondef('public.document_types_close_scan_check()'::regprocedure)
             ~ $re$current_setting\('transaction_isolation'\) <> 'read committed' THEN\s+RAISE EXCEPTION 'hr_only_close_needs_read_committed'.*LOCK TABLE$re$,

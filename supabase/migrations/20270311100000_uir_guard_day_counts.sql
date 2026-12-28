@@ -187,7 +187,7 @@ $fn$;
 revoke all on function public.uir_shortfall_by_guard(uuid[], uuid[], date, date, uuid, uuid, uuid[]) from public, anon;
 grant execute on function public.uir_shortfall_by_guard(uuid[], uuid[], date, date, uuid, uuid, uuid[]) to authenticated, service_role;
 comment on function public.uir_shortfall_by_guard(uuid[], uuid[], date, date, uuid, uuid, uuid[]) is
-  'Guards with a short UIR day (0 or 1 UIR) in the window, per guard. Scope = the 12-19 row-scope rule over the viewer''s own arrays; the section''s client is a separate filter on the row''s resolved client (p_client_id, or p_exclude_client_ids for the catch-all; both NULL = none). SECURITY INVOKER.';
+  'Guards with a short UIR day (0 or 1 UIR) in the window, per guard. Scope = the 12-19 row-scope rule over the viewer''s own arrays; the section''s client is a separate filter on the row''s resolved client (p_client_id, or p_exclude_client_ids for the catch-all; both NULL = none). A direct database session without JWT claims gets no rows: set request.jwt.claims to {"role":"service_role"} first. SECURITY INVOKER.';
 
 create or replace function public.uir_shortfall_by_day(
   p_store_ids          uuid[],
@@ -265,7 +265,7 @@ $fn$;
 revoke all on function public.uir_shortfall_by_day(uuid[], uuid[], date, date, uuid, uuid, uuid[], uuid, uuid[]) from public, anon;
 grant execute on function public.uir_shortfall_by_day(uuid[], uuid[], date, date, uuid, uuid, uuid[], uuid, uuid[]) to authenticated, service_role;
 comment on function public.uir_shortfall_by_day(uuid[], uuid[], date, date, uuid, uuid, uuid[], uuid, uuid[]) is
-  'Per duty day: distinct guards on duty, with no UIR, with one UIR (the missed-days calendars). Same scope (12-19 row-scope rule), client filter (p_client_id / p_exclude_client_ids on the row''s resolved client), window and UIRs-required rule as uir_shortfall_by_guard; duty_guards only tells that the day had duty.';
+  'Per duty day: distinct guards on duty, with no UIR, with one UIR (the missed-days calendars). Same scope (12-19 row-scope rule), client filter (p_client_id / p_exclude_client_ids on the row''s resolved client), window and UIRs-required rule as uir_shortfall_by_guard; duty_guards only tells that the day had duty. A direct database session without JWT claims gets no rows: set request.jwt.claims to {"role":"service_role"} first.';
 
 -- ---- postconditions (every run) ------------------------------------------------------------------------------------------------------------
 do $post$

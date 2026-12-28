@@ -27,7 +27,7 @@
 -- Synthetic data only; everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(33);
+select plan(35);
 
 -- The readers as text: "<date>:<duty>/<zero>/<one>" per day and "<guard n>" per guard (only this file's guards, g1..g10 = ...01 .. ...10).
 create function pg_temp.byday(p_s uuid[], p_d uuid[], p_from date, p_to date, p_client uuid, p_excl uuid[]) returns text language sql stable as $$
@@ -241,9 +241,19 @@ reset role;
 -- ---- two sites, one duty day (issue 405) -----------------------------------------------------------------------------------------------------
 -- f1 (SA a2) reads store e1 / det d1; store e2 / det d2 is another SA's site. g11..g16 are written as decimals, like g9 and g10.
 insert into auth.users (id, email, aud, role) values
-  ('c5c50000-0000-4000-8000-0000000000a5', 'pgtap-usd-guard@pgtap.invalid', 'authenticated', 'authenticated');
+  ('c5c50000-0000-4000-8000-0000000000a5', 'pgtap-usd-guard@pgtap.invalid', 'authenticated', 'authenticated'),
+  ('c5c50000-0000-4000-8000-0000000000a6', 'pgtap-usd-sa-store@pgtap.invalid', 'authenticated', 'authenticated');
 update public.profiles set roles = array['guard'], status = 'active' where id = 'c5c50000-0000-4000-8000-0000000000a5';
+update public.profiles set roles = array['sa'], status = 'active' where id = 'c5c50000-0000-4000-8000-0000000000a6';
 set local session_replication_role = replica;
+-- f4 (SA a6) is scoped by a store assignment only: store e5, which also puts e5's detachment d5 in scope. g17 starts at e5 with no
+-- detachment; g18 starts at e5 too, but hosted at d2, another SA's detachment.
+insert into public.employees (id, employee_type, user_id) values ('c5c50000-0000-4000-8000-0000000000f4', 'sa', 'c5c50000-0000-4000-8000-0000000000a6');
+insert into public.sa_store_assignments (sa_id, store_id) values ('c5c50000-0000-4000-8000-0000000000f4', 'c5c50000-0000-4000-8000-0000000000e5');
+insert into public.employees (id, employee_type) values ('c5c50000-0000-4000-8000-000000000017', 'guard'), ('c5c50000-0000-4000-8000-000000000018', 'guard');
+insert into public.guard_soundoffs (guard_id, submitted_by, store_id, detachment_id, shift, type, submitted_at) values
+  ('c5c50000-0000-4000-8000-000000000017', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e5', null, 'DS', 'start', '2026-08-10 09:00+08'),
+  ('c5c50000-0000-4000-8000-000000000018', 'c5c50000-0000-4000-8000-0000000000a1', 'c5c50000-0000-4000-8000-0000000000e5', 'c5c50000-0000-4000-8000-0000000000d2', 'DS', 'start', '2026-08-10 09:00+08');
 update public.employees set user_id = 'c5c50000-0000-4000-8000-0000000000a5' where id = 'c5c50000-0000-4000-8000-000000000001';
 insert into public.employees (id, employee_type)
 select ('c5c50000-0000-4000-8000-0000000000' || n)::uuid, 'guard' from generate_series(11, 16) n;
@@ -311,6 +321,14 @@ select is(pg_temp.sa_site('2026-06-18'), '2026-06-18:1/0/0 | ',
 select is(pg_temp.counts(array[1, 9], '2026-06-01', '2026-06-10'), '1:06-01=0,1:06-02=1,1:06-03=2,9:06-10=2',
   'direct, SA allow: own guard-days with 0, 1 and 2 UIRs, the other site''s UIR counted');
 select is(pg_temp.counts(array[10], '2026-06-10', '2026-06-10'), '', 'direct, SA deny: a guard-day only at another site returns no row');
+reset role;
+
+select set_config('request.jwt.claims', '{"role":"authenticated","sub":"c5c50000-0000-4000-8000-0000000000a6"}', true);
+set local role authenticated;
+select is(pg_temp.counts(array[17], '2026-08-10', '2026-08-10'), '17:08-10=0',
+  'direct, store-assigned SA allow: a start with no detachment at the assigned store');
+select is(pg_temp.counts(array[18], '2026-08-10', '2026-08-10'), '',
+  'direct, store-assigned SA deny: the assigned store, but hosted at another SA''s detachment');
 reset role;
 
 select set_config('request.jwt.claims', '{"role":"authenticated","sub":"c5c50000-0000-4000-8000-0000000000a4"}', true);

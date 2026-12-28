@@ -1,13 +1,27 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 // The orphan cleanup deletes storage objects for good, so the tests pin the ORDER of the protocol (recovery sweep -> pre-filter -> claim
 // -> remove -> finish -> log) and that only names the claim call RETURNED ever reach storage.remove.
-const h = vi.hoisted(() => ({ rpc: vi.fn(), remove: vi.fn(), insert: vi.fn(), storageFrom: vi.fn(), from: vi.fn(), calls: [] as string[], removals: [] as Array<{ bucket: string; names: string[] }> }))
+const h = vi.hoisted(() => ({
+  rpc: vi.fn(), remove: vi.fn(), insert: vi.fn(), storageFrom: vi.fn(), from: vi.fn(), calls: [] as string[], removals: [] as Array<{ bucket: string; names: string[] }>,
+  reg: { data: null as unknown, error: null as unknown },
+  prune: { error: null as unknown, count: 0, cutoffs: [] as Array<[string, string]> },
+}))
 vi.mock('@/lib/cron-health/with-cron-health', () => ({
   withCronHealth: (_cron: unknown, handler: (sb: unknown, req: Request) => unknown) => (req: Request) =>
     handler({
       rpc: (fn: string, args: unknown) => { h.calls.push(`rpc:${fn}`); return h.rpc(fn, args) },
       storage: { from: (bucket: string) => { h.storageFrom(bucket); return { remove: (p: string[]) => { h.calls.push('remove'); h.removals.push({ bucket, names: p }); return h.remove(p) } } } },
-      from: (table: string) => { h.from(table); return { insert: (row: unknown) => { h.calls.push('log'); return h.insert(row) } } },
+      from: (table: string) => {
+        h.from(table)
+        const chain: Record<string, unknown> = {
+          select: () => chain,
+          eq: () => chain,
+          maybeSingle: async () => h.reg,
+          delete: () => ({ lt: async (col: string, value: string) => { h.prune.cutoffs.push([col, value]); return { error: h.prune.error, count: h.prune.count } } }),
+          insert: (row: unknown) => { h.calls.push('log'); return h.insert(row) },
+        }
+        return chain
+      },
     }, req),
 }))
 import { GET } from '../route'
@@ -72,6 +86,11 @@ beforeEach(() => {
   h.calls.length = 0
   h.removals.length = 0
   h.insert.mockResolvedValue({ error: null })
+  h.reg.data = { enabled: true }
+  h.reg.error = null
+  h.prune.error = null
+  h.prune.count = 0
+  h.prune.cutoffs.length = 0
 })
 
 describe('pairWithThumbs / batchGroups (F5)', () => {
@@ -244,6 +263,80 @@ describe('cleanup-orphan-storage route', () => {
     await run()
     expect(h.insert).toHaveBeenCalledWith({ folder: 'guard-soundoffs', deleted_count: 2, deleted_bytes: 7 })   // original + its thumbnail
     expect(h.insert).toHaveBeenCalledWith({ folder: 'sa-soundoffs', deleted_count: 2, deleted_bytes: 9 })
+  })
+})
+
+describe('cleanup-orphan-storage route: the switch and the dry run', () => {
+  const work = (): World => ({
+    stale: ['a/crashed.jpg'], staleMovement: ['ias/u/crashed.pdf'],
+    orphans: [row('guard-soundoffs/1.jpg'), row('guard-soundoffs/2.jpg')], movementOrphans: [row('ias/u/3.pdf')],
+  })
+  const nothingRemoved = () => {
+    expect(callsTo('storage_retire_claim')).toEqual([])
+    expect(h.remove).not.toHaveBeenCalled()
+    expect(h.insert).not.toHaveBeenCalled()
+    expect(callsTo('storage_retire_prune')).toEqual([])
+    expect(callsTo('storage_retire_finish').every((c) => (c.p_removed as boolean[]).every((x) => x === false))).toBe(true)
+  }
+
+  // Failure caught: the owner switches the clean-up off and the next night still removes files (a claim, or the recovery sweep's retry).
+  for (const [label, data] of [['enabled false', { enabled: false }], ['enabled null', { enabled: null }], ['enabled the string "true"', { enabled: 'true' }]] as const) {
+    it(`${label}: a healthy skip that reads what it would remove, with no claim and no removal (recovery sweep included)`, async () => {
+      world(work())
+      h.reg.data = data
+      const res = await run()
+      nothingRemoved()
+      expect(res).toEqual({
+        skipped: true, dry_run: true, reason: 'switch_off', recovered: 0, stale_pending: 2, access_log_pruned: 0,
+        candidates_sample: { 'guard-soundoffs': 2, 'movement-documents/ias': 1 },
+      })
+    })
+  }
+
+  // Failure caught: a migration that never added the row leaves the clean-up off for good while Cron Health stays green.
+  it('a missing row: the same dry run, reported degraded', async () => {
+    world(work())
+    h.reg.data = null
+    const res = await run()
+    nothingRemoved()
+    expect(res).toMatchObject({ skipped: true, dry_run: true, reason: 'switch_missing', degraded: true })
+    expect(String(res.degraded_detail)).toContain('switch row is missing')
+  })
+
+  // Failure caught: a failed read of the switch is taken as "on" and files are removed.
+  it('a failed read fails the run before anything is read, pruned or removed', async () => {
+    world(work())
+    h.reg.error = { message: 'boom' }
+    await expect(run()).rejects.toThrow('switch could not be read')
+    expect(h.rpc).not.toHaveBeenCalled()
+    expect(h.remove).not.toHaveBeenCalled()
+    expect(h.prune.cutoffs).toEqual([])
+  })
+
+  // Failure caught: the access log grows for ever (never pruned while the switch is off), or recent rows are pruned.
+  it.each([true, false])('prunes access log rows older than 180 days (switch enabled: %s)', async (enabled) => {
+    world()
+    h.reg.data = { enabled }
+    h.prune.count = 3
+    const res = await withClock(run)
+    expect(h.from).toHaveBeenCalledWith('media_access_log')
+    expect(h.prune.cutoffs).toEqual([['at', new Date(1_000_000 - 180 * 86_400_000).toISOString()]])
+    expect(res.access_log_pruned).toBe(3)
+  })
+
+  // Failure caught: a prune problem fails the whole night's clean-up, is swallowed, or a database without the table reads as degraded.
+  it('a failed prune is reported, never fatal; a missing table is silent', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    world({ orphans: [row('a/1.jpg')] })
+    removeAll()
+    h.prune.error = { code: '57014', message: 'timeout' }
+    const res = await run()
+    expect(res).toMatchObject({ deleted: 2, degraded: true, failures: ['access log prune failed'] })
+    h.prune.error = { code: 'PGRST205', message: 'no table' }
+    const quiet = await run()
+    expect(quiet).toMatchObject({ failures: [] })
+    expect(quiet.degraded).toBeUndefined()
+    err.mockRestore()
   })
 })
 

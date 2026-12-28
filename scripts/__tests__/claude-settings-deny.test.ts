@@ -293,6 +293,8 @@ describe('commands the pipeline relies on are not denied', () => {
     'gh issue list -R o/r --state open --search "-label:in-progress Retry"',
     'gh issue list -R o/r --search "--repo"',
     'gh issue close 5 -R o/r --comment "Fixed ABC-Regression"',
+    'gh issue list --repo o/r --search "--repo"',
+    'gh issue close 5 --repo o/r --comment "Fixed ABC-Regression"',
   ]
 
   it.each(MUST_ALLOW)('does not deny: %s', (command) => {

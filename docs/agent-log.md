@@ -228,3 +228,4 @@ full record.
 - 2026-12-28 · #418 · Guard incident report: asks the guard to check a date that looks 24 hours too early (#395) · risk medium · rounds 2 · arbiter 1 · awaiting-owner-merge · Codex 7d: 213 runs (83 high)
 - 2026-12-28 · #426 · Name and role badge come back right after View as user is stopped (#409) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 208 runs (77 high)
 - 2026-12-28 · #406 · Save a supervisor's last post, position and allowance rate when they leave · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 209 runs (77 high)
+- 2026-12-28 · #408 · Supervisors roster: every column, phone cards, and filters that keep each other (EWDS H8) · risk high · rounds 3 · arbiter 3 (opus 1) · merged · Codex 7d: 213 runs (80 high)

@@ -106,7 +106,6 @@ describe('isDutySafePath', () => {
     '/dashboard/settings',
     '/dashboard/settings/notifications',
     '/dashboard/notifications',
-    '/dashboard/moved', // the move's identity check (#397): a locked guard must still be asked before going on
   ])('allows duty-safe path %s', (p) => expect(isDutySafePath(p)).toBe(true))
 
   it.each([

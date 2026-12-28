@@ -1,8 +1,10 @@
-// The Permanent Out filter bar's controls against the URL: an outside change (Back, the tab link) must win, the bar's own echo must not.
+// The Permanent Out and Promotions filter bars' controls against the URL: an outside change (Back, the tab link) must win, the bar's
+// own echo must not.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import PermanentOutFilterBar from '../PermanentOutFilterBar'
+import PromotionsFilterBar from '../PromotionsFilterBar'
 
 // Like the real writer: each write builds on the latest one still in flight, else on the URL.
 const nav = vi.hoisted(() => {
@@ -25,10 +27,10 @@ const type = (value: string) => fireEvent.change(control('Search'), { target: { 
 const wait = () => act(() => { vi.advanceTimersByTime(1000) })
 /** The query the nth write asked for. */
 const written = (n: number) => new URLSearchParams(nav.writes[n])
-const mount = (query: string) => {
+const mount = (query: string, Bar = PermanentOutFilterBar) => {
   nav.query = nav.latest = query
-  const view = render(<PermanentOutFilterBar />)
-  return (next: string) => { nav.query = nav.latest = next; view.rerender(<PermanentOutFilterBar />) }
+  const view = render(<Bar />)
+  return (next: string) => { nav.query = nav.latest = next; view.rerender(<Bar />) }
 }
 
 beforeEach(() => { vi.useFakeTimers(); nav.writeParams.mockClear(); nav.writes.length = 0 })
@@ -150,5 +152,41 @@ describe('PermanentOutFilterBar and the URL', () => {
     go(written(4).toString())
     go(earlier)
     expect(control('Status').value).toBe(OTHER)
+  })
+})
+
+describe('PromotionsFilterBar and the URL', () => {
+  const PROMOTIONS = 'view=promotions'
+  const pick = (label: 'From' | 'To', value: string) => fireEvent.change(control(label), { target: { value } })
+
+  // Clear emptied the filter but a date picked by hand stayed in its box: the box showed a filter that was off.
+  it('empties hand-picked dates on Clear', () => {
+    const go = mount(PROMOTIONS, PromotionsFilterBar)
+    pick('From', '2026-01-05')
+    go(written(0).toString())
+    pick('To', '2026-01-09')
+    go(written(1).toString())
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    go(written(2).toString())
+    expect(control('From').value).toBe('')
+    expect(control('To').value).toBe('')
+  })
+
+  // The same after Back or the tab link: the rows and the CSV link are unfiltered, the boxes must say so.
+  it('empties hand-picked dates on an outside URL change', () => {
+    const go = mount(PROMOTIONS, PromotionsFilterBar)
+    pick('From', '2026-01-05')
+    go(written(0).toString())
+    go(PROMOTIONS)
+    expect(control('From').value).toBe('')
+  })
+
+  // A year typed digit by digit writes once per digit: an earlier write landing must not put the older year back.
+  it('keeps a half-typed year while its own earlier write lands', () => {
+    const go = mount(PROMOTIONS, PromotionsFilterBar)
+    pick('From', '0002-01-05')
+    pick('From', '0020-01-05')
+    go(written(0).toString())
+    expect(control('From').value).toBe('0020-01-05')
   })
 })

@@ -35,12 +35,14 @@ type LicenseProp = { known: true; value: string | null } | { known: false }
 const TONE: Record<ChecklistStatus, StatusTone> = { not_on_file: 'info', expired: 'danger', expiring_soon: 'warning', valid: 'success', on_file: 'success' }
 
 export default function Checklist201Panel({
-  employeeId, checklist, scans, documentTypes, canEdit, licenseExpiry, licenseGeneration,
+  employeeId, checklist, scans, uploads, documentTypes, canEdit, licenseExpiry, licenseGeneration,
 }: {
   employeeId: string
   checklist: Checklist201
   /** Previous scans of every document type (newest first as loaded); matched to a row by `docKey`. `null` = the read failed. */
   scans: ScanHistoryEntry[] | null
+  /** Who uploaded each current file and when, by record id. `null` = the read failed. */
+  uploads: Record<string, { byName: string | null; at: string }> | null
   documentTypes: DocumentType[]
   canEdit: boolean
   licenseExpiry: LicenseProp
@@ -55,6 +57,11 @@ export default function Checklist201Panel({
   const [error, setError] = useState<string | null>(null)
 
   const { counts } = checklist
+  const uploadText = (recordId: string) => {
+    if (uploads === null) return <span className="text-muted-foreground"> · who uploaded it could not be loaded</span>
+    const u = uploads[recordId]
+    return u ? <> · uploaded <PhtDate instant={u.at} />{u.byName ? ` by ${u.byName}` : ''}</> : null
+  }
   const scansFor = (row: ChecklistRow) => {
     const key = row.type.key === SECURITY_LICENSE_DOC_KEY ? DOC201_LESC_KEY : row.type.key
     return (scans ?? []).filter((s) => s.docKey === key)
@@ -253,7 +260,7 @@ export default function Checklist201Panel({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{versionsRow?.type.label}: all versions</DialogTitle>
-            <DialogDescription>The current file, then the scans it replaced, with who replaced them and when.</DialogDescription>
+            <DialogDescription>The current file, then the scans it replaced, with who uploaded them and when.</DialogDescription>
           </DialogHeader>
           {versionsRow && (
             <div className="space-y-3 text-sm">
@@ -262,6 +269,7 @@ export default function Checklist201Panel({
                   <span className="font-medium text-foreground">{versionsRow.oldScan ? 'Latest scan (older than the current details)' : 'Current'}</span>
                   {versionsRow.record?.file_name ? ` · ${versionsRow.record.file_name}` : ''}
                   {versionsRow.expiryDate && <> · expiry <PhtDate ymd={versionsRow.expiryDate} /></>}
+                  {versionsRow.hasFile && versionsRow.record && uploadText(versionsRow.record.id)}
                 </span>
                 {versionsRow.hasFile && versionsRow.record
                   ? <Button type="button" variant="outline" size="sm" className={TAP_MD} onClick={() => openFile(versionsRow.record!)}>View</Button>

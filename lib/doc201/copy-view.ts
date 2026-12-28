@@ -90,6 +90,7 @@ export type ScanHistoryEntry = {
   docLabel: string
   forExpiry: string | null
   uploadedAt: string | null
+  uploadedByName: string | null
   supersededAt: string
   supersededByName: string | null
   reason: 'renewal' | 'replaced' | 'record_deleted' | 'backfill'

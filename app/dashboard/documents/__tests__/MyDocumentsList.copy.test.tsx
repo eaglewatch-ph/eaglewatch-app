@@ -52,7 +52,7 @@ describe('MyDocumentsList: own copy status', () => {
     expect(screen.queryByTestId('my-copy-status')).toBeNull()
   })
   it('previous scans are view-only for the guard', () => {
-    show([doc({ scans: [{ id: 1, docKey: 'nbi_clearance', docLabel: 'NBI', forExpiry: '2026-03-01', uploadedAt: null, supersededAt: '2026-11-06T02:00:00Z', supersededByName: null, reason: 'renewal', purgedAt: null, purgePending: false }] })])
+    show([doc({ scans: [{ id: 1, docKey: 'nbi_clearance', docLabel: 'NBI', forExpiry: '2026-03-01', uploadedAt: null, supersededAt: '2026-11-06T02:00:00Z', uploadedByName: null, supersededByName: null, reason: 'renewal', purgedAt: null, purgePending: false }] })])
     expect(screen.getByText('Previous scans (1)')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'View' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()

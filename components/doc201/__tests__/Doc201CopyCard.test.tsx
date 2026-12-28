@@ -44,7 +44,7 @@ const row = (over: Partial<CopyStatusRow> = {}): CopyStatusRow => ({
 const received = (over: Partial<CopyStatusRow> = {}) => row({ possession: 'with_hr', hard_receipt_id: 7, hard_received_on: '2026-11-06', ...over })
 const scan = (over: Partial<ScanHistoryEntry> = {}): ScanHistoryEntry => ({
   id: 1, docKey: 'nbi_clearance', docLabel: 'NBI', forExpiry: '2026-03-01', uploadedAt: '2026-01-05T02:00:00Z', supersededAt: '2026-11-06T02:00:00Z',
-  supersededByName: 'Ana HR', reason: 'renewal', purgedAt: null, purgePending: false, ...over,
+  uploadedByName: null, supersededByName: 'Ana HR', reason: 'renewal', purgedAt: null, purgePending: false, ...over,
 })
 
 function renderCard(over: Partial<React.ComponentProps<typeof Doc201CopyCard>> = {}) {

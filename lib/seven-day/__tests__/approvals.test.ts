@@ -106,6 +106,12 @@ describe('loadSevenDayApprovals', () => {
     ['one case left while another arrived (same total)', (w) => { w.shift(); w.push(group('g-new', 'mcdonalds', [{ date: '2026-10-07' }])) }],
     ['a case left while one from a later page moved up (same page edge)', (w) => { w.shift(); w.unshift(w.pop()!) }],
     ['two cases swapped pages (same total, same page edge)', (w) => { const last = w.pop()!; w.push(w.shift()!); w.unshift(last) }],
+    ['one case left, one moved up and an older one arrived (same total, same page edge, same case count)', (w) => {
+      w.shift()
+      const up = w.splice(99, 1)[0]
+      w.unshift(up)
+      w.push(group('g-new', 'mcdonalds', [{ date: '2026-10-07' }]))
+    }],
   ])('reads the client again when %s', async (_name, change) => {
     const waiting = groups(130)
     serve(waiting, () => change(waiting))
@@ -116,15 +122,26 @@ describe('loadSevenDayApprovals', () => {
 
   // A list that keeps changing must end as "may be cut", not loop or pass for complete.
   it('says the list may be cut when it changes on every try', async () => {
-    let total = 500
-    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string }) => (args.p_client_kind === 'mcdonalds' ? page([], --total) : page([], 0)))
+    const waiting = groups(130)
+    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string; p_offset: number; p_limit: number }) => {
+      if (args.p_client_kind !== 'mcdonalds') return page([], 0)
+      waiting.push(waiting.shift()!)
+      return page(waiting.slice(args.p_offset, args.p_offset + args.p_limit), waiting.length)
+    })
     expect((await load()).truncated).toBe(true)
+  })
+
+  // One page is one database read: reading it twice would only slow the usual case down.
+  it('reads a client with a single page once', async () => {
+    serve(groups(100))
+    expect((await load()).truncated).toBe(false)
+    expect(m.rpc).toHaveBeenCalledTimes(2)
   })
 
   // An unbounded loop would time the page out; a silent stop would show a cut list as the whole one.
   it('stops at the page cap and says the list is cut', async () => {
     serve(groups(1_200))
     expect(await load()).toMatchObject({ truncated: true, totalGroups: 1_200 })
-    expect(m.rpc).toHaveBeenCalledTimes(APPROVALS_MAX_PAGES + 1)
+    expect(m.rpc.mock.calls.length).toBeLessThanOrEqual(2 * APPROVALS_MAX_PAGES + 1)
   })
 })

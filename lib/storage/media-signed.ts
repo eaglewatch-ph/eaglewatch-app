@@ -3,7 +3,6 @@
 // the caller decides that first, on every request (canOpenMedia), and signSharedMedia decides for a shared report.
 import 'server-only'
 import { unstable_cache } from 'next/cache'
-import { activeRolesOf } from '@/lib/roles'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { isMediaStaff } from './media-access'
@@ -42,12 +41,16 @@ export async function getHourlySignedUrl(bucket: MediaBucket, key: string, now: 
   }
 }
 
-/** Which of these uploaders are active staff. A failed read names nobody. */
-async function activeStaffAmong(ids: string[]): Promise<Set<string>> {
+/**
+ * Which of these uploaders hold a staff role, whatever their account status today: a photo staff put on a report stays on it after
+ * they leave. Nobody signs in through this, it only says whose file a shared report may show. A failed read names nobody.
+ */
+async function staffUploadersAmong(ids: string[]): Promise<Set<string>> {
   try {
-    const rows = await selectInChunksStrict<{ id: string; roles: string[] | null; status: string | null }>(ids, (chunk) =>
-      createAdminClient().from('profiles').select('id, roles, status').in('id', chunk))
-    return new Set(rows.filter((row) => isMediaStaff(activeRolesOf(row))).map((row) => row.id))
+    const rows = await selectInChunksStrict<{ id: string; roles: string[] | null }>(ids, (chunk) =>
+      // profile-roles-ok: the uploader of a stored file, not the caller; no access is granted to that account
+      createAdminClient().from('profiles').select('id, roles').in('id', chunk))
+    return new Set(rows.filter((row) => isMediaStaff(row.roles ?? [])).map((row) => row.id))
   } catch (error) {
     console.error('[media] could not read uploader roles for a shared report', { error })
     return new Set()
@@ -58,7 +61,7 @@ async function activeStaffAmong(ids: string[]): Promise<Set<string>> {
  * The media of ONE shared report, in order: an address, or null for "left out". Call it only after the share token is checked.
  * A public link, a bare name or an external link is shown as before. The app's own link is signed only when the object belongs to
  * the report: the right bucket, a folder allowed for this kind of report, and an uploader who is the report's submitter (or, where
- * staff may edit the report, any active staff member). Left out means left out: there is no other address to fall back to.
+ * staff may edit the report, anyone holding a staff role). Left out means left out: there is no other address to fall back to.
  */
 export async function signSharedMedia({ values, bucket, allowedFolders, ownerId, staffUploaderAllowed }: {
   values: readonly (string | null | undefined)[]
@@ -82,7 +85,7 @@ export async function signSharedMedia({ values, bucket, allowedFolders, ownerId,
   const others = staffUploaderAllowed
     ? [...new Set(items.flatMap((item) => ('uploader' in item && item.uploader !== ownerId ? [item.uploader] : [])))]
     : []
-  const staff = others.length > 0 ? await activeStaffAmong(others) : new Set<string>()
+  const staff = others.length > 0 ? await staffUploadersAmong(others) : new Set<string>()
 
   const shown = await Promise.all(items.map(async (item) => {
     if ('shown' in item) return item.shown

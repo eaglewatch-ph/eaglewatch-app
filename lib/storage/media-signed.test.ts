@@ -60,19 +60,22 @@ describe('signSharedMedia', () => {
     expect(console.warn).toHaveBeenCalledWith('[media] left stored files out of a shared report', { kind: 'photos', count: 5 })
   })
 
-  // Failure caught: a staff-replaced photo vanishes from a shared report, or the CCTV form / a guard's or deactivated account's
-  // file is shown because the report kind lets staff edit it.
-  it('also accepts an active staff uploader where staff may edit, and never the CCTV folder', async () => {
+  // Failure caught: a staff-replaced photo vanishes from a shared report (also once that person has left), or the CCTV form / a
+  // guard's file is shown because the report kind lets staff edit it.
+  it('also accepts a staff uploader, departed or not, where staff may edit, and never the CCTV folder', async () => {
     const out = await signSharedMedia({
       values: [
         `/media/photos/incidents/${ADMIN}/replaced.jpg`,
         `/media/photos/incidents/cctv/${GUARD}/form.jpg`,
         `/media/photos/incidents/${OTHER_GUARD}/foreign.jpg`,
-        `/media/photos/incidents/${GONE_ADMIN}/inactive.jpg`,
+        `/media/photos/incidents/${GONE_ADMIN}/departed.jpg`,
       ],
       bucket: 'photos', allowedFolders: ['incidents'], ownerId: GUARD, staffUploaderAllowed: true,
     })
-    expect(out).toEqual([`https://signed.example.test/photos/incidents/${ADMIN}/replaced.jpg`, null, null, null])
-    expect(signed).toEqual([`photos/incidents/${ADMIN}/replaced.jpg`])
+    expect(out).toEqual([
+      `https://signed.example.test/photos/incidents/${ADMIN}/replaced.jpg`, null, null,
+      `https://signed.example.test/photos/incidents/${GONE_ADMIN}/departed.jpg`,
+    ])
+    expect(signed).toEqual([`photos/incidents/${ADMIN}/replaced.jpg`, `photos/incidents/${GONE_ADMIN}/departed.jpg`])
   })
 })

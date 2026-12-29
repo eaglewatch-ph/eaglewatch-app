@@ -10,6 +10,7 @@ import Link from 'next/link'
 import { GraduationCap, ArrowRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { cn } from '@/lib/utils'
 
 export default function TrainingEmptyState({
   isAdminSurface,
@@ -41,8 +42,8 @@ export default function TrainingEmptyState({
             one <span className="font-medium">required</span> module to start tracking
             completion. Until then, completion figures aren&apos;t meaningful.
           </p>
-          <Button asChild className="mt-5">
-            <Link href="/dashboard/admin/training" className={TAP_MD}>
+          <Button asChild className={cn(TAP_MD, 'mt-5')}>
+            <Link href="/dashboard/admin/training">
               Open Training editor
               <ArrowRight aria-hidden="true" />
             </Link>

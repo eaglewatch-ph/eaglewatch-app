@@ -9,6 +9,7 @@ import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { SEVEN_DAY_ALREADY_SENT } from '@/lib/seven-day/errors'
 import { noteServerReached, UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 import { guardLabel, type WriteDone } from '../helpers'
 import { useWriteOutcome } from '../use-write-outcome'
@@ -54,6 +55,14 @@ function readResults(items: readonly FileItem[], results: readonly SevenDayCaseR
   return { outcome, rows }
 }
 
+/** What the form shows when it must stay open with the typed words: nothing was filed, and not only because the cases moved on. */
+function formError(o: FileOutcome): string | null {
+  if (o.sent) return null
+  if (o.unknown.length) return LOST_TEXT
+  const refused = o.refused.find((r) => r.error !== SEVEN_DAY_ALREADY_SENT)
+  return refused ? refused.error : null
+}
+
 export function useFileReasons({ onDone }: { onDone: (done: WriteDone) => void }) {
   const { onReturnedError, safeRefresh } = useWriteOutcome()
   // A ref, not state: a double tap comes before the re-render.
@@ -80,7 +89,8 @@ export function useFileReasons({ onDone }: { onDone: (done: WriteDone) => void }
       const read = readResults(items, r.data)
       if (read.rows.length) onDone({ kind: 'days', rows: read.rows, filing: true })
       setOutcome(read.outcome)
-      return { ok: true }
+      const error = via === 'form' ? formError(read.outcome) : null
+      return error ? { error } : { ok: true }
     } catch (e) {
       if (isNextRedirect(e)) return null
       addBreadcrumbLazy('action.rejected', 'seven-day:submit-cases')

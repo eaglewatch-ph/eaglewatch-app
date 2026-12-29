@@ -348,7 +348,7 @@ export default function DtrPivotTable({
   }, [search])
   const [editTarget, setEditTarget] = useState<
     | { mode: 'edit'; entryId: string; guardId: string; detachmentId: string; storeId: string | null; timeIn: string | null; timeOut: string | null; editedAt: string | null; rev: number | null; guardName: string; workDate: string; currentHours: number | null; currentStatus: string; currentShift: 'DS' | 'NS' | null; currentConfirmed: boolean; currentManuallyEdited: boolean }
-    | { mode: 'create'; guardId: string; guardName: string; detachmentId: string; workDate: string }
+    | { mode: 'create'; guardId: string; guardName: string; detachmentId: string; workDate: string; shift?: 'DS' | 'NS' }
     | null
   >(null)
   const [cardTarget, setCardTarget] = useState<{
@@ -542,7 +542,8 @@ export default function DtrPivotTable({
   const darHref = (date: string, det: string, guardId: string | null) =>
     portalScopeHref(darHrefPath(date), Object.fromEntries(searchParams.entries()), { det, guard: guardId ?? undefined })
 
-  function openEdit(guard: GuardRow, detachmentId: string, date: string) {
+  /** `sectionShift`: the Day / Night section the cell was clicked in; a new entry starts on it. */
+  function openEdit(guard: GuardRow, detachmentId: string, date: string, sectionShift?: 'DS' | 'NS') {
     const cell = guard.days[date]
     // A no-post Day-Off shown under its home store's site is read-only: no card, editor or DAR route opens for it.
     if (cell?.readOnly) return
@@ -585,6 +586,7 @@ export default function DtrPivotTable({
         guardName: guard.guardName,
         detachmentId,
         workDate: date,
+        shift: sectionShift,
       })
       return
     }
@@ -752,7 +754,7 @@ export default function DtrPivotTable({
         </td>
         {dates.map((d) => {
           const cell = guard.days[d]
-          const onClick = () => openEdit(guard, block.detachmentId, d)
+          const onClick = () => openEdit(guard, block.detachmentId, d, split && split.section !== 'none' ? split.section : undefined)
 
           const other = split?.otherShift[d]
           if (other) {

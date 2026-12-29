@@ -12,8 +12,8 @@ vi.mock('@/lib/dmc-add-guard', () => ({ removeAddedGuard: vi.fn() }))
 vi.mock('@/components/reports/AddGuardToDmcModal', () => ({ default: () => null }))
 vi.mock('@/components/reports/dmc/SoundoffCellCard', () => ({ default: () => null }))
 vi.mock('@/components/reports/dmc/EditCellModal', () => ({
-  default: ({ target }: { target: { entryId?: string; guardName: string; workDate: string } }) => (
-    <div data-testid="edit-modal" data-entry={target.entryId} data-guard={target.guardName} data-date={target.workDate} />
+  default: ({ target }: { target: { entryId?: string; guardName: string; workDate: string; shift?: string } }) => (
+    <div data-testid="edit-modal" data-entry={target.entryId} data-guard={target.guardName} data-date={target.workDate} data-shift={target.shift} />
   ),
 }))
 const download = vi.fn()
@@ -100,6 +100,31 @@ describe('DtrPivotTable split by shift', () => {
       ['Branch A', 'DS', 'Guard B', '12', 'NS', 'x', '12'],
       ['Branch A', 'NS', 'Guard B', 'DS', '12', 'x', '12'],
     ])
+  })
+
+  it('starts a new entry on the shift of the section whose empty cell was clicked, and on no shift elsewhere', () => {
+    // Guard B has nothing on D2; Guard E has no duty at all yet (No shift yet).
+    const b = guard('b', 'Guard B', 'DS', 'NS')
+    const guards = [
+      { ...b, days: { [D1]: b.days[D1] } },
+      { ...guard('c', 'Guard C', 'NS', 'NS'), days: { [D1]: cell('c-1', 'NS') } },
+      { guardId: 'e', guardName: 'Guard E', totalHours: 0, days: {} },
+    ]
+    const detachmentBlocks = [{ ...props.detachmentBlocks[0], guards }]
+    /** Clicks the D2 cell of the grid row carrying this label and returns the shift the modal was handed. */
+    const clickD2 = (label: string) => {
+      fireEvent.click(rows().find((r) => r.querySelector('td')!.textContent === label)!.querySelectorAll('td')[2])
+      expect(screen.getByTestId('edit-modal').dataset).toMatchObject({ guard: label, date: D2 })
+      return screen.getByTestId('edit-modal').dataset.shift
+    }
+    renderIt({ splitByShift: true, detachmentBlocks })
+    expect(clickD2('Guard B')).toBe('DS')
+    expect(clickD2('Guard C')).toBe('NS')
+    expect(clickD2('Guard E')).toBeUndefined()
+    cleanup()
+
+    renderIt({ detachmentBlocks })
+    expect(clickD2('Guard C')).toBeUndefined()
   })
 
   it('without the prop keeps one list per site, both Auth rows together', () => {

@@ -25,7 +25,8 @@
 -- admin-tier-ok: get_consecutive_streaks — the unchanged page gate (is_active_user() and is_sa_supervisor_or_admin(), 20260908000000) stays; the admin tier is then tested with is_admin_tier() to decide scoping
 -- admin-tier-ok: get_current_duty_streaks — same: unchanged gate, scoping decided by is_admin_tier()
 --
--- ROLLBACK (by hand):
+-- ROLLBACK (by hand), database first, then the app: older app versions do not know the new values and would leave those guards off the
+-- fatigue alarms, while this app version reads the old values correctly.
 --   1. Rebuild the matview and current view with section 5 of 20260907220000_retire_dtr_holiday_status.sql (indexes, grants,
 --      and the app_settings key delete included).
 --   2. Restore duty_streak_start_evidence() from 20260818140000 (then REVOKE from PUBLIC, anon, authenticated),

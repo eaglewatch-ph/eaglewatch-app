@@ -277,3 +277,4 @@ full record.
 - 2026-12-29 · #491 · Filters and searches keep your latest click; Tick all per Security Assistant on 7th-Day Approvals (#485, #486, #482) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · merged · Codex 7d: 416 runs (158 high)
 - 2026-12-29 · #493 · Allowance tiers settings: confirm before saving, errors under the right box, and support rates that cannot be wiped (EWDS H12) · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 2) · awaiting-owner-merge · Codex 7d: 426 runs (162 high)
 - 2026-12-29 · #500 · Reset filters no longer loses to a search you just typed (#494) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 432 runs (165 high)
+- 2026-12-29 · #497 · DAR posts: decided requests clear, empty requests refused, readable sign-in sheet · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 436 runs (168 high)

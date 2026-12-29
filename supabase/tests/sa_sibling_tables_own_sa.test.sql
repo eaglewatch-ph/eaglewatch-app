@@ -189,11 +189,30 @@ select results_eq($$ with u as (update public.sa_critical_incidents set what_tex
 select throws_ok($$ update public.sa_critical_incidents set sa_id = 'f10e0000-0000-4000-8000-0000000000e3' where id = 'f10c0000-0000-4000-8000-000000000002' $$,
                  '42501', 'Only an admin can move a critical incident to another SA.', 'a non-admin assignee cannot re-point the case to another SA');
 
+-- ===== critical incidents: who may file, each into its OWN record (the SA and admin-tier logins are the allow arms) ======
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"f10a0000-0000-4000-8000-0000000000a5","role":"authenticated"}', true);
+select throws_ok($$ insert into public.sa_critical_incidents (id, submitted_by, sa_id, incident_date, risk_category)
+                    values ('f10c0000-0000-4000-8000-000000000022', 'f10a0000-0000-4000-8000-0000000000a5', 'f10e0000-0000-4000-8000-0000000000e5', now(), 'blue') $$,
+                 '42501', 'new row violates row-level security policy for table "sa_critical_incidents"',
+                 'an active guard cannot file a critical incident, not even into its own record');
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"f10a0000-0000-4000-8000-0000000000a6","role":"authenticated"}', true);
+select throws_ok($$ insert into public.sa_critical_incidents (id, submitted_by, sa_id, incident_date, risk_category)
+                    values ('f10c0000-0000-4000-8000-000000000023', 'f10a0000-0000-4000-8000-0000000000a6', 'f10e0000-0000-4000-8000-0000000000e6', now(), 'blue') $$,
+                 '42501', 'new row violates row-level security policy for table "sa_critical_incidents"',
+                 'a supervisor-only account cannot file a critical incident, not even into its own record');
+
 -- ===== as the admin tier (a4: super_admin + admin) =========================================================================
 reset role;
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"f10a0000-0000-4000-8000-0000000000a4","role":"authenticated"}', true);
 
+select lives_ok($$ insert into public.sa_critical_incidents (id, submitted_by, sa_id, incident_date, risk_category)
+                   values ('f10c0000-0000-4000-8000-000000000021', 'f10a0000-0000-4000-8000-0000000000a4', 'f10e0000-0000-4000-8000-0000000000e4', now(), 'blue') $$,
+                'an admin-tier login files a critical incident into its own record');
 select lives_ok(format($q$ insert into public.%I (id, submitted_by, sa_id) values (%L, 'f10a0000-0000-4000-8000-0000000000a4', null) $q$, v.tbl, v.id),
                 'an admin-tier login files ' || v.tbl || ' with sa_id NULL')
   from (values ('sa_inspections_sp', 'f10b0000-0000-4000-8000-000000000502'::uuid),
@@ -213,25 +232,6 @@ select results_eq(format($q$ with u as (update public.%I set sa_id = 'f10e0000-0
                ('sa_inspections_sp', 'f10b0000-0000-4000-8000-000000009002'::uuid),
                ('sa_inspections_planet_sports_det', 'f10b0000-0000-4000-8000-000000009003'::uuid),
                ('sa_inspections_planet_sports_sp', 'f10b0000-0000-4000-8000-000000009004'::uuid)) v(tbl, id);
-
--- ===== critical incidents: who may file, each into its OWN record (the SA logins are the allow arms above) ================
-select lives_ok($$ insert into public.sa_critical_incidents (id, submitted_by, sa_id, incident_date, risk_category)
-                   values ('f10c0000-0000-4000-8000-000000000021', 'f10a0000-0000-4000-8000-0000000000a4', 'f10e0000-0000-4000-8000-0000000000e4', now(), 'blue') $$,
-                'an admin-tier login files a critical incident into its own record');
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claims', '{"sub":"f10a0000-0000-4000-8000-0000000000a5","role":"authenticated"}', true);
-select throws_ok($$ insert into public.sa_critical_incidents (id, submitted_by, sa_id, incident_date, risk_category)
-                    values ('f10c0000-0000-4000-8000-000000000022', 'f10a0000-0000-4000-8000-0000000000a5', 'f10e0000-0000-4000-8000-0000000000e5', now(), 'blue') $$,
-                 '42501', 'new row violates row-level security policy for table "sa_critical_incidents"',
-                 'an active guard cannot file a critical incident, not even into its own record');
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claims', '{"sub":"f10a0000-0000-4000-8000-0000000000a6","role":"authenticated"}', true);
-select throws_ok($$ insert into public.sa_critical_incidents (id, submitted_by, sa_id, incident_date, risk_category)
-                    values ('f10c0000-0000-4000-8000-000000000023', 'f10a0000-0000-4000-8000-0000000000a6', 'f10e0000-0000-4000-8000-0000000000e6', now(), 'blue') $$,
-                 '42501', 'new row violates row-level security policy for table "sa_critical_incidents"',
-                 'a supervisor-only account cannot file a critical incident, not even into its own record');
 
 -- ===== state afterwards, as the privileged connection =======================================================================
 reset role;

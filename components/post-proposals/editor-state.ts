@@ -243,11 +243,33 @@ function contentKey(item: ProposalItem): string {
   return JSON.stringify([op, postId, ...fields])
 }
 
+/** True while the live post still shows what the approved update wrote (mirrors apply_post_proposal's trims, "null = unchanged" and area rules).
+ *  Anything else means the post was changed after the approval. */
+function stillAsWritten(written: ProposalItem, post: LivePost): boolean {
+  if (written.op !== 'update') return false // an approved deactivation leaves no active post
+  const wrote = itemFieldSnapshot(written)
+  const now = liveFieldSnapshot(post)
+  // An area typed by name got its id from the approval, so only the name can be compared.
+  const typedArea = wrote.area_id === null ? (wrote.area_name ?? '').trim().toLowerCase() : ''
+  if (typedArea && (now.area_name ?? '').trim().toLowerCase() !== typedArea) return false
+  const tidy = (f: EditableProposalFields): EditableProposalFields => ({
+    ...f, post_code: f.post_code?.trim() ?? null, post_name: f.post_name?.trim() ?? null,
+    ds_start: normTime(f.ds_start), ds_end: normTime(f.ds_end), ns_start: normTime(f.ns_start), ns_end: normTime(f.ns_end),
+  })
+  return fieldsEqual(tidy({
+    ...wrote,
+    post_code: wrote.post_code ?? now.post_code, post_name: wrote.post_name ?? now.post_name, shift_filter: wrote.shift_filter ?? now.shift_filter,
+    days_active: wrote.days_active ?? now.days_active, post_type: wrote.post_type ?? now.post_type,
+    area_id: typedArea ? now.area_id : wrote.area_id, area_name: now.area_name,
+  }), tidy(now))
+}
+
 /**
  * The open request was approved or rejected while the editor held it. Nothing unsaved: start clean. Unsaved rows are
  * kept as the start of a new request. After a rejection the live posts did not move, so every row stands. After an
  * approval, a row still equal to what the request held is live now and goes; a change to a post that is no longer
- * active goes; and a row on a post the approval itself wrote takes that post's new version.
+ * active goes; and a row on a post the approval itself wrote takes that post's new version, unless the post has been
+ * changed since (then it keeps the old one, so a later approval is refused instead of overwriting that change).
  * `closedItems` = the request's rows as last saved or loaded.
  */
 function handleRequestClosed(
@@ -257,14 +279,15 @@ function handleRequestClosed(
   let items = state.items
   if (!rejected) {
     const applied = new Set(closedItems.map(contentKey))
-    const writtenPosts = new Set(closedItems.map(i => i.post_id))
+    const writtenByPost = new Map(closedItems.map(i => [i.post_id, i]))
     const activeById = new Map(live.filter(p => p.is_active).map(p => [p.id, p]))
     items = items.flatMap(item => {
       if (applied.has(contentKey(item))) return []
       if (!item.post_id) return [item]
       const post = activeById.get(item.post_id)
       if (!post) return []
-      return [writtenPosts.has(item.post_id) ? { ...item, expected_updated_at: post.updated_at } : item]
+      const written = writtenByPost.get(item.post_id)
+      return [written && stillAsWritten(written, post) ? { ...item, expected_updated_at: post.updated_at } : item]
     })
   }
   return items.length ? { items, dirty: true } : initialEditorState

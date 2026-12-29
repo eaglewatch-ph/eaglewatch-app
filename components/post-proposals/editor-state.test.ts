@@ -259,12 +259,21 @@ describe('requestClosed', () => {
       item({ clientKey: 'new:def', post_code: 'LATER', sort_order: 4 }),
     ],
   }
-  const after = [live({ id: 'p1', updated_at: 't1' }), live({ id: 'p2', updated_at: 't1' }), live({ id: 'p3', updated_at: 't1', is_active: false })]
+  // p2 as the approval left it.
+  const written = live({ id: 'p2', updated_at: 't1', post_code: 'X', post_name: 'Also approved', days_active: ['monday'] })
+  const after = [live({ id: 'p1', updated_at: 't1' }), written, live({ id: 'p3', updated_at: 't1', is_active: false })]
 
   it('approved: drops what is live now and what points at a gone post, and re-versions the kept change', () => {
     const state = dispatch(dirty, after, editorActions.requestClosed(closed, false))
     expect(state.dirty).toBe(true)
     expect(state.items.map(i => [i.clientKey, i.expected_updated_at])).toEqual([['srv-3', 't1'], ['new:def', null]])
+  })
+
+  // Catches: a kept row taking the version of a later edit by someone else, so approving it silently overwrites that edit.
+  it('approved: a post changed again after the approval keeps the old version', () => {
+    const changed = after.map(p => (p.id === 'p2' ? { ...p, post_name: 'Changed by someone else', updated_at: 't2' } : p))
+    const state = dispatch(dirty, changed, editorActions.requestClosed(closed, false))
+    expect(state.items.map(i => [i.clientKey, i.expected_updated_at])).toEqual([['srv-3', 't0'], ['new:def', null]])
   })
 
   it('rejected: the live posts did not move, so every row stays as it is', () => {

@@ -41,7 +41,9 @@ function initialDraft(target: SubmitTarget): ReasonDraft {
   if (target.kind === 'resubmit') return draftFrom(target.request.current_submission)
   if (target.kind !== 'cases' || target.items.length !== 1) return draftFrom(null)
   const [item] = target.items
-  return draftFrom(newestReason(item.days.filter((d) => d.status === 'returned')) ?? item.last)
+  // Only the days that start ticked: another site's words must not be sent for them. None ticked = nothing to start from.
+  const ticked = item.days.filter((d) => !target.unticked?.includes(d.id))
+  return draftFrom(ticked.length ? newestReason(ticked.filter((d) => d.status === 'returned')) ?? item.last : null)
 }
 
 export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
@@ -62,7 +64,7 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
   const unticked = target.kind === 'cases' ? target.unticked ?? [] : []
   const [dropped, setDropped] = useState<ReadonlySet<string>>(() => new Set(unticked))
 
-  const notes = only ? returnNotes(only.days).map((n) => n.note) : target.kind === 'resubmit' && target.request.current_decision?.note ? [target.request.current_decision.note] : []
+  const notes = only ? returnNotes(only.days.filter((d) => !dropped.has(d.id))).map((n) => n.note) :target.kind === 'resubmit' && target.request.current_decision?.note ? [target.request.current_decision.note] : []
   const len = text.trim().length
   const required = !!preset && needsTypedReason(preset)
   const badText = len > 0 && (len < 10 || len > REASON_TEXT_MAX)

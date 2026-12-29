@@ -434,6 +434,50 @@ describe('what is sent is what the person saw', () => {
     await waitFor(() => expect(sent()).toEqual([{ ids: ['b'], versions: [3], preset: 'client_request', text: '' }]))
   })
 
+  // Another site's words, filled in by the form, would be filed for the ticked day by one press of Send.
+  it('fills a linked case\'s form only from the days that start ticked, and shows a return note only while its day is ticked', async () => {
+    const newer = { ...SUB, id: 's2', reason_preset: 'client_request' as never, reason_text: 'Store Two asked for cover.', created_at: '2026-10-08T05:00:00Z' }
+    const own = day('a', 'returned', { current_submission: SUB, current_decision: DEC })
+    const other = day('b', 'returned', { day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two', current_submission: newer, current_decision: { ...DEC, id: 'd2', note: 'Say who asked' } })
+    const notes = (dlg: HTMLElement) => within(dlg).queryAllByTestId('return-note').map((n) => n.textContent)
+    const tickSecond = (dlg: HTMLElement) => fireEvent.click(within(within(dlg).getByRole('group', { name: 'Which days?' })).getAllByRole('checkbox').at(-1)!)
+    const linked = { rights: ADMIN, ownList: false, caseRequested: true, filters: { ...FILTERS, detachment: 'det1', detachmentName: 'Store One' } }
+    renderQueue({ ...linked, linkedGroup: group([own, other]) })
+    click('Fix the reason')
+    let dlg = await form()
+    expect(within(dlg).getByRole('textbox')).toHaveValue('Reliever did not report for duty.')
+    expect(notes(dlg)).toEqual(['Returned: Name the reliever please'])
+    tickSecond(dlg)
+    expect(notes(dlg)).toEqual(['Returned: Name the reliever please', 'Returned: Say who asked'])
+    cleanup()
+    // No day starts ticked: nothing is filled in, not even the chosen store's last reason, until the person chooses.
+    renderQueue({ ...linked, linkedGroup: group([day('c', 'approved', { current_submission: SUB }), other]) })
+    click('Fix the reason')
+    dlg = await form()
+    expect(within(dlg).getByRole('textbox')).toHaveValue('')
+    for (const radio of within(dlg).getAllByRole('radio')) expect(radio).not.toBeChecked()
+    expect(notes(dlg)).toEqual([])
+    tickSecond(dlg)
+    expect(notes(dlg)).toEqual(['Returned: Say who asked'])
+  })
+
+  it('takes a linked case\'s last reason from the chosen SA\'s sites only, and from any site with no filter', async () => {
+    const newer = { ...SUB, id: 's2', reason_text: 'Store Two had no reliever.', created_at: '2026-10-08T05:00:00Z' }
+    const linkedGroup = group([
+      day('a', 'approved', { current_submission: SUB }),
+      day('b', 'approved', { day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two', current_submission: newer }),
+      open7('c', { day_number: 9 }),
+    ])
+    const linked = { rights: ADMIN, ownList: false, caseRequested: true, linkedGroup }
+    renderQueue({ ...linked, saSites: ['det1'], filters: { ...FILTERS, sa: 'sa1' } })
+    click('Give a reason')
+    expect(within(await form()).getByRole('textbox')).toHaveValue('Reliever did not report for duty.')
+    cleanup()
+    renderQueue(linked)
+    click('Give a reason')
+    expect(within(await form()).getByRole('textbox')).toHaveValue('Store Two had no reliever.')
+  })
+
   // The open days did not change, but what one tap would now send did: the old tick would file a reason the admin never picked.
   it('drops a hand tick when the case moves to another block or gets another last reason', () => {
     const earlier = (over: Partial<SevenDayDay>) => guard(1, 'Alpha', [day('f1', 'approved', { current_submission: SUB, ...over }), open7('o1', { day_number: 8 })])

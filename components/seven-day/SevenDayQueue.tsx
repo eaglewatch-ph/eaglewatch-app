@@ -131,7 +131,9 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   const actions: RowActions = {
     onJustify: (group, days: SevenDayDay[], unticked) => giveReason([{
       key: approvalKey(group), group, days, tooMany: days.length > MAX_DAYS_PER_WRITE, block: null,
-      last: newestReason(group.days.filter((d) => !fileSites || fileSites.includes(d.detachment_id))),
+      // The form may start with this reason, so the chosen store and SA limit it as they limit the ticks.
+      last: newestReason(group.days.filter((d) => (!fileSites || fileSites.includes(d.detachment_id))
+        && (!filters.detachment || d.detachment_id === filters.detachment) && (!saSites || saSites.includes(d.detachment_id)))),
     }], unticked),
     onDecide: (group, days, result) => setDecide({ target: { kind: 'days', days, guardName: guardLabel(group) }, outcome: result }),
     onHistory: setHistory,

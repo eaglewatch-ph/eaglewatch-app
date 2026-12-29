@@ -71,7 +71,7 @@ const GATE_CHIP: Record<ProposalGateKey, { label: string; className: string }> =
   ready: { label: '✓ ready', className: 'bg-emerald-100 text-emerald-800' },
   blocked: { label: 'IDOF needed', className: 'bg-rose-100 text-rose-800' },
   'needs-idof': { label: 'hours — link IDOF', className: 'bg-amber-100 text-amber-800' },
-  empty: { label: 'empty', className: 'bg-zinc-100 text-zinc-700' },
+  empty: { label: 'empty', className: 'bg-muted text-muted-foreground' },
 }
 
 export function GateChip({ gateKey }: { gateKey: ProposalGateKey | null }) {

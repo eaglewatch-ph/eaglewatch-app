@@ -527,7 +527,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
   const controlsLocked = busy !== null || cloneKind !== null || templateOpen
   // An empty request cannot be sent (submitProposal refuses it too): say why beside the disabled button.
   const nothingToSend = state.items.length === 0
-  const nothingToSendNote = nothingToSend && <span className="text-xs text-zinc-500">Add or change a post to submit.</span>
+  const nothingToSendNote = nothingToSend && <span className="text-xs text-muted-foreground">Add or change a post to submit.</span>
 
   function scrollToRow(clientKey: string) {
     for (const id of [`prow-${clientKey}`, `pcard-${clientKey}`]) {

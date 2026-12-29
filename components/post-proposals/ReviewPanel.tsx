@@ -377,7 +377,7 @@ export function ReviewPanel(props: ReviewPanelProps) {
             <span className="text-xs text-zinc-500">Your admin classification has read-only access here.</span>
           )}
           {noChanges && (
-            <span className="text-xs text-zinc-500">No post changes, so there is nothing to approve. Reject it with a note instead.</span>
+            <span className="text-xs text-muted-foreground">No post changes, so there is nothing to approve. Reject it with a note instead.</span>
           )}
         </div>
       )}

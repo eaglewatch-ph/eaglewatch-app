@@ -279,3 +279,4 @@ full record.
 - 2026-12-29 · #500 · Reset filters no longer loses to a search you just typed (#494) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 432 runs (165 high)
 - 2026-12-29 · #497 · DAR posts: decided requests clear, empty requests refused, readable sign-in sheet · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 436 runs (168 high)
 - 2026-12-29 · #505 · Manhour Deviation counts finished days only, leaves out closed stores, and shows why hours differ · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 461 runs (179 high)
+- 2026-12-29 · #492 · A blank day with no duty anywhere now shows as a day off that was not filed · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 465 runs (180 high)

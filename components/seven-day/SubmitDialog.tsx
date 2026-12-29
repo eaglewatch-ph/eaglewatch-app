@@ -124,7 +124,7 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
             <div className="break-words">
               {target.kind === 'cases' && (only
                 ? <p>{sitesOf(only)} · <CaseDays days={only.days} /></p>
-                : <ul className="space-y-1">{target.items.map((c) => <li key={c.key}>{guardLabel(c.group)}, {sitesOf(c)} · <CaseDays days={c.days} /></li>)}</ul>)}
+                : <ul className="max-h-[25dvh] space-y-1 overflow-y-auto text-left">{target.items.map((c) => <li key={c.key}>{guardLabel(c.group)}, {sitesOf(c)} · <CaseDays days={c.days} /></li>)}</ul>)}
               {target.kind === 'advance' && <p>{target.guardName} · day 7 is expected after <PhtDate ymd={target.latestWorkDate} /> · {target.detachmentName}</p>}
               {target.kind === 'resubmit' && <p>{target.request.guard_full_name ?? '—'} · day 7 expected <PhtDate ymd={target.request.expected_date} /></p>}
             </div>

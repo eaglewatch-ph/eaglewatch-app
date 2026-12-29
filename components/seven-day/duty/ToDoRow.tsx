@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { StatusChip } from '@/components/ui/status-chip'
-import { TAP_MD } from '@/lib/ui/tap-target'
+import { TAP_ICON_MD, TAP_MD } from '@/lib/ui/tap-target'
 import { guardLabel } from '../helpers'
 import { CaseDays } from './CaseDays'
 import type { ToDoCase } from './model'
@@ -40,9 +40,9 @@ export function ToDoRow({ item: c, canFile, busy, tick, button, menuGive, overdu
   return (
     <li className="flex flex-wrap items-start gap-x-3 gap-y-2 border-b py-2 last:border-b-0">
       {writable && tick && (
-        <span className={`${TAP_MD} inline-flex items-center`}>
+        <label className={`${TAP_ICON_MD} inline-flex shrink-0 items-center justify-center`}>
           <Checkbox checked={tick.on} disabled={busy} onCheckedChange={(v) => tick.onChange(v === true)} aria-label={`Tick ${name}`} />
-        </span>
+        </label>
       )}
       <div className="min-w-0 flex-1 basis-40 space-y-0.5 text-sm break-words">
         <p>

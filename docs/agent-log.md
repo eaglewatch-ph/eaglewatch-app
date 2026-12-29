@@ -309,3 +309,4 @@ full record.
 - 2026-12-29 · #550 · Not-counted-yet notice follows the filters; the DMC check notices a day moved to night (#529, #546) · risk high · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 583 runs (227 high)
 - 2026-12-29 · #509 · 7th-Day Duty: one approval notice per Security Assistant, not one per guard (#501) · risk high · rounds 5 · arbiter 5 · awaiting-owner-merge · Codex 7d: 584 runs (227 high)
 - 2026-12-29 · #563 · Training dashboard: sorting a lower section no longer jumps the screen up (#520) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 590 runs (227 high)
+- 2026-12-29 · #568 · Roster import: HR's report shows same-name rows the import held back (#527) · risk high · rounds 1 · arbiter 0 · blocked · Codex 7d: 591 runs (228 high)

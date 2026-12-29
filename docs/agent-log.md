@@ -265,3 +265,4 @@ full record.
 - 2026-12-28 · #466 · Permanent Out and Promotions tabs: phone cards, plain words, and date boxes that clear (EWDS H10) · risk high · rounds 4 · arbiter 4 (opus 2) · merged · Codex 7d: 354 runs (132 high)
 - 2026-12-28 · #449 · 201 Files: scans of an HR-only document type stay hidden from supervisors, moved and renewal scans included (#399) · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 353 runs (131 high)
 - 2026-12-28 · #479 · Settings: harmless issue commands are no longer refused; the guard checks two-repository ones (#282 #283) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 357 runs (133 high)
+- 2026-12-29 · #470 · SAs see a guard's UIRs from every site on four more screens (#411) · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 364 runs (136 high)

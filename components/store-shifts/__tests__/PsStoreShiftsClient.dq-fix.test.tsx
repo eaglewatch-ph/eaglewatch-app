@@ -70,7 +70,7 @@ const trend: DashboardTrend = {
   clampedToEarliest: false, points: [], live: [],
 }
 
-function renderPs(over: Partial<{ fixContext: DqFixContext | null; canEditMasterLists: boolean; canEditClients: boolean }> = {}) {
+function renderPs(over: Partial<{ dq: DqItem[]; fixContext: DqFixContext | null; canEditMasterLists: boolean; canEditClients: boolean }> = {}) {
   return render(
     <PsStoreShiftsClient
       stores={[]} dq={[GROUPED, FLAT, FLAT_TERM]} agg={agg} matrix={matrix} authMatrix={matrix} auth={auth} authAdjusted={false}
@@ -107,6 +107,15 @@ describe('PsStoreShiftsClient — To fix panel Fix buttons', () => {
     expect(within(li).getByRole('link', { name: 'PS Glorietta' }).getAttribute('href'))
       .toBe('/dashboard/reports/securityassistant/planet-sports/manpower')
     expect(within(li).getByRole('button', { name: 'Fix PS Glorietta day shift' })).toBeTruthy()
+  })
+
+  it('the funnel beside an SA name filters the To fix panel itself', async () => {
+    const mine = { ...GROUPED, saRefs: [{ name: 'Sample, Ana', employeeId: null }] }
+    const other = { ...FLAT, saRefs: [{ name: 'Example, Ben', employeeId: null }] }
+    renderPs({ dq: [mine, other] })
+    await userEvent.click(screen.getByRole('button', { name: 'Filter to Sample, Ana' }))
+    expect((screen.getByRole('combobox', { name: 'To fix: filter by SA' }) as HTMLSelectElement).value).toBe('Sample, Ana')
+    expect(screen.getByRole('heading', { name: 'To fix: 1 store' })).toBeTruthy()
   })
 
   it('shows no Fix buttons without a fix context (viewer cannot edit)', async () => {

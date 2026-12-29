@@ -409,7 +409,8 @@ export default function StoreShiftsClient({
   // the name button used to provide. Otherwise (no id — e.g. resolved only
   // via the sa_name_raw fallback — or the viewer can't see employee
   // profiles) the name stays a plain filter button, unchanged from before.
-  function renderSaNames(refs: SaRef[], stopPropagation = false) {
+  // `onFilter`: the To fix panel passes its own SA filter; everywhere else the funnel filters the store list.
+  function renderSaNames(refs: SaRef[], stopPropagation = false, onFilter = (name: string) => updateFilters({ sa: name })) {
     return refs.map((ref, i) => {
       const stop = (e: ReactMouseEvent) => { if (stopPropagation) e.stopPropagation() }
       const canLink = canViewEmployees && ref.employeeId != null
@@ -430,7 +431,7 @@ export default function StoreShiftsClient({
               </Link>
               <button
                 type="button"
-                onClick={(e) => { stop(e); updateFilters({ sa: ref.name }) }}
+                onClick={(e) => { stop(e); onFilter(ref.name) }}
                 title={`Filter to ${ref.name}`}
                 aria-label={`Filter to ${ref.name}`}
                 // Reached by a thumb wherever this renders outside the
@@ -444,7 +445,7 @@ export default function StoreShiftsClient({
           ) : (
             <button
               type="button"
-              onClick={(e) => { stop(e); updateFilters({ sa: ref.name }) }}
+              onClick={(e) => { stop(e); onFilter(ref.name) }}
               title={`Filter to ${ref.name}`}
               aria-label={`Filter to ${ref.name}`}
               className={`inline-flex items-center text-gray-600 hover:text-blue-700 hover:underline ${TAP_MD}`}
@@ -668,7 +669,7 @@ export default function StoreShiftsClient({
         scheduledHours={agg.manHoursTotal} authorizedHours={agg.authManHoursTotal}
         canEditMasterLists={canEditMasterLists} canEditClients={canEditClients} canViewDetachments={canViewDetachments}
         manpowerHref={`${BASE}/manpower`} manhourHref={(d) => mhd({ det: d.detId, shift: d.shift })}
-        renderSa={(refs) => renderSaNames(refs)}
+        renderSa={(refs, onFilter) => renderSaNames(refs, false, onFilter)}
       />
 
       <DateRangeBar from={trend.range.from} to={trend.range.to} today={trend.today} earliest={trend.earliest} adjusted={trend.adjusted} clampedToEarliest={trend.clampedToEarliest} />

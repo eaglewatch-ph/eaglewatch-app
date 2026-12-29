@@ -65,10 +65,10 @@ export default function ToFixPanel({
   /** The store link for a viewer who cannot open the detachment page; also the footer link. */
   manpowerHref: string
   manhourHref: (item: DqItem) => string
-  /** The page's own SA names (with its profile link and filter control). */
-  renderSa: (refs: SaRef[]) => ReactNode
+  /** The page's own SA names (with its profile link and filter control); `onFilter` sets THIS panel's SA filter. */
+  renderSa: (refs: SaRef[], onFilter: (name: string) => void) => ReactNode
 }) {
-  const [sa, setSa] = useState('all')
+  const [pickedSa, setSa] = useState('all')
   const [q, setQ] = useState('')
   const [showAll, setShowAll] = useState<ReadonlySet<ToFixStep>>(() => new Set())
   const [preset, setPreset] = useState<BackfillPreset>()
@@ -76,6 +76,8 @@ export default function ToFixPanel({
 
   const saNames = useMemo(() => [...new Set(dq.flatMap((d) => d.saRefs.map((r) => r.name)))].sort((a, b) => a.localeCompare(b, 'en-PH')), [dq])
   const hasUnassigned = dq.some((d) => d.saRefs.length === 0)
+  // A refresh can drop the picked option (that SA's last problem is fixed): filter on nothing the select cannot show.
+  const sa = (pickedSa === 'none' ? hasUnassigned : saNames.includes(pickedSa)) ? pickedSa : 'all'
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return dq.filter((d) =>
@@ -249,7 +251,7 @@ export default function ToFixPanel({
                         </Link>
                         <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                           <span>{row.region}</span>
-                          <span>{row.saRefs.length > 0 ? renderSa(row.saRefs) : 'no SA'}</span>
+                          <span>{row.saRefs.length > 0 ? renderSa(row.saRefs, setSa) : 'no SA'}</span>
                         </div>
                       </div>
                       <div className="min-w-0 space-y-2">

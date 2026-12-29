@@ -53,6 +53,17 @@ describe('ToFixPanel', () => {
     expect(backfill).toHaveBeenCalledWith({ dayOnly: true, items: [{ detId: 'one', dsStart: '10:00', dsEnd: '22:00' }] })
   })
 
+  it.each([['Sample, Ana', 'Sample, Ana'], ['none', '']])('an SA filter (%s) that a refresh leaves without stores falls back to all SAs', async (value, name) => {
+    const gone: DqItem = { ...item('one', name), saRefs: name ? [{ name, employeeId: null }] : [] }
+    const { rerender } = render(ui([gone, DQ[1]], CTX))
+    const select = screen.getByRole('combobox', { name: 'To fix: filter by SA' }) as HTMLSelectElement
+    await userEvent.selectOptions(select, value)
+    rerender(ui([DQ[1]], CTX))
+    expect(screen.getByRole('heading', { name: 'To fix: 1 store' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Store two' })).toBeTruthy()
+    expect(select.value).toBe('all')
+  })
+
   it('keeps the Undo after the fill empties the list, and says nothing is left', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, failed: [], undo: { token: 'tok-A' } })
     undo.mockResolvedValue({ ok: true, applied: 2, skipped: 0 })

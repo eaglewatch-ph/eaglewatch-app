@@ -78,6 +78,16 @@ beforeEach(() => {
   bulk.mockResolvedValue({ ok: true, sent: [], skipped: [], buckets: { already_sent: [], no_login: [], other: [], not_started: [] } })
 })
 
+describe('StoreShiftsClient — SA names in the To fix panel', () => {
+  it('the funnel beside an SA name filters the To fix panel itself', () => {
+    const by = (detId: string, name: string): DqItem => ({ ...item(detId), saRefs: [{ name, employeeId: null }] })
+    renderMcdo({ dq: [by('zero', 'Sample, Ana'), by('some', 'Example, Ben')] })
+    fireEvent.click(screen.getByRole('button', { name: 'Filter to Sample, Ana' }))
+    expect((screen.getByRole('combobox', { name: 'To fix: filter by SA' }) as HTMLSelectElement).value).toBe('Sample, Ana')
+    expect(screen.getByRole('heading', { name: 'To fix: 1 store' })).toBeTruthy()
+  })
+})
+
 describe('StoreShiftsClient — Ask SAs in the To fix panel', () => {
   it('the "Ask the SA" step offers Ask SAs for known zero sound-offs only, with the right targets', async () => {
     renderMcdo()

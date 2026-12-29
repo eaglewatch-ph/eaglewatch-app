@@ -15,7 +15,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { resubmitAdvance, submitAdvance } from '@/lib/seven-day/actions'
 import { REASON_PRESETS, REASON_PRESET_LABELS, REASON_TEXT_MAX, needsTypedReason, reasonTextToStore } from '@/lib/seven-day/presets'
-import type { SevenDayAdvance } from '@/lib/seven-day/types'
+import type { SevenDayAdvance, SevenDaySubmission } from '@/lib/seven-day/types'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
@@ -29,8 +29,9 @@ import { countWords, newestReason, returnNotes, type ToDoCase } from './duty/mod
 import type { FileItem, FileResult } from './duty/use-file-reasons'
 
 export type SubmitTarget =
-  /** `unticked` = days of a single case the form starts without (outside the chosen store or SA); they can be ticked by hand. */
-  | { kind: 'cases'; items: ToDoCase[]; unticked?: string[] }
+  /** `unticked` = days of a single case the form starts without (outside the chosen store or SA); they can be ticked by hand.
+   *  `startWith` = the reason a single case's form falls back on, already limited to the chosen store and SA. */
+  | { kind: 'cases'; items: ToDoCase[]; unticked?: string[]; startWith: SevenDaySubmission | null }
   /** `latestWorkDate` = the guard's latest duty date as the SA saw it (a stale date answers "changed since you opened it"). */
   | { kind: 'advance'; guardId: string; guardName: string; latestWorkDate: string; detachmentName: string }
   | { kind: 'resubmit'; request: SevenDayAdvance }
@@ -43,7 +44,7 @@ function initialDraft(target: SubmitTarget): ReasonDraft {
   const [item] = target.items
   // Only the days that start ticked: another site's words must not be sent for them. None ticked = nothing to start from.
   const ticked = item.days.filter((d) => !target.unticked?.includes(d.id))
-  return draftFrom(ticked.length ? newestReason(ticked.filter((d) => d.status === 'returned')) ?? item.last : null)
+  return draftFrom(ticked.length ? newestReason(ticked.filter((d) => d.status === 'returned')) ?? target.startWith : null)
 }
 
 export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {

@@ -478,6 +478,31 @@ describe('what is sent is what the person saw', () => {
     expect(within(await form()).getByRole('textbox')).toHaveValue('Store Two had no reliever.')
   })
 
+  // The to-do row lists the chosen store's days only: another store's returned reason in its form would be filed for them, with no note shown.
+  it('starts a to-do case\'s form blank when only another store has a reason, and keeps its hand tick after a refused send', async () => {
+    const newer = { ...SUB, id: 's2', reason_preset: 'client_request' as never, reason_text: 'Store Two asked for cover.' }
+    const other = day('b', 'returned', { detachment_id: 'det2', detachment_name: 'Store Two', current_submission: newer, current_decision: DEC })
+    answer({ outcome: 'refused', error: "You can't file a reason for this case." })
+    renderQueue({ rights: ADMIN, ownList: false, open: openOf([group([other, open7('a', { day_number: 8 })])]), filters: { ...FILTERS, detachment: 'det1', detachmentName: 'Store One' } })
+    const blank = (dlg: HTMLElement) => {
+      expect(within(dlg).getByRole('textbox')).toHaveValue('')
+      for (const radio of within(dlg).getAllByRole('radio')) expect(radio).not.toBeChecked()
+    }
+    click('Give a reason')
+    let dlg = await form()
+    blank(dlg)
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(tickOf('Dela Cruz, Juan'))
+    click('Give a reason for 1 guard')
+    dlg = await form()
+    blank(dlg)
+    pick(dlg, 'Client request')
+    send(dlg)
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent("You can't file a reason for this case.")
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }))
+    expect(tickOf('Dela Cruz, Juan')).toBeChecked()
+  })
+
   // The open days did not change, but what one tap would now send did: the old tick would file a reason the admin never picked.
   it('drops a hand tick when the case moves to another block or gets another last reason', () => {
     const earlier = (over: Partial<SevenDayDay>) => guard(1, 'Alpha', [day('f1', 'approved', { current_submission: SUB, ...over }), open7('o1', { day_number: 8 })])

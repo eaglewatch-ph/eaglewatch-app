@@ -127,13 +127,17 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
     void send(chosen.flatMap((c) => (c.last ? [{ case: c, days: c.days, preset: c.last.reason_preset, text: c.last.reason_text }] : [])), 'confirm')
   }
 
-  const giveReason = (items: ToDoCase[], unticked?: string[]) => setSubmit({ kind: 'cases', items, unticked })
+  // One case's form may start with a reason. A streak can span sites, so it comes only from the viewer's sites, the chosen store and the chosen
+  // SA. Not `last` on the case: the tick's signature and "Confirm today" stand on that one. Void days are left out, as buildToDo does.
+  const giveReason = (items: ToDoCase[], unticked?: string[]) => setSubmit({
+    kind: 'cases', items, unticked,
+    startWith: items.length === 1 ? newestReason(items[0].group.days.filter((d) => d.status !== 'void' && (!fileSites || fileSites.includes(d.detachment_id))
+      && (!filters.detachment || d.detachment_id === filters.detachment) && (!saSites || saSites.includes(d.detachment_id)))) : null,
+  })
   const actions: RowActions = {
     onJustify: (group, days: SevenDayDay[], unticked) => giveReason([{
       key: approvalKey(group), group, days, tooMany: days.length > MAX_DAYS_PER_WRITE, block: null,
-      // The form may start with this reason, so the chosen store and SA limit it as they limit the ticks.
-      last: newestReason(group.days.filter((d) => (!fileSites || fileSites.includes(d.detachment_id))
-        && (!filters.detachment || d.detachment_id === filters.detachment) && (!saSites || saSites.includes(d.detachment_id)))),
+      last: newestReason(group.days.filter((d) => !fileSites || fileSites.includes(d.detachment_id))),
     }], unticked),
     onDecide: (group, days, result) => setDecide({ target: { kind: 'days', days, guardName: guardLabel(group) }, outcome: result }),
     onHistory: setHistory,

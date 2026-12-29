@@ -244,6 +244,10 @@ export default async function DutyPatternPanel({
   // Below it, only breaks between two duties the viewer can read themselves (any other break would tell them when the
   // guard was on duty at another site), and only the viewer's own rows take a date out of one.
   const noDutyLabel = isAdmin ? 'No duty (day off, not filed)' : 'No duty'
+  // Blue means a day off. Below the admin tier the row does not say why there was no duty, so it is grey.
+  const noDutyTone = isAdmin
+    ? 'bg-sky-50 text-sky-700 border-sky-300 border-dashed'
+    : 'bg-muted text-muted-foreground border-border border-dashed'
   if (!leaveRes.error) {
     const ownDates = new Set(readRows.map((r) => r.work_date))
     const mayBound = (date: string) => isAdmin || ownDates.has(date)
@@ -254,7 +258,7 @@ export default async function DutyPatternPanel({
       view.push({
         workDate: date,
         statusLabel: noDutyLabel,
-        statusCls: 'bg-sky-50 text-sky-700 border-sky-300 border-dashed',
+        statusCls: noDutyTone,
         rowCls: date === focusDate ? 'hover:bg-muted border-l-4 border-l-amber-500' : 'hover:bg-muted',
         isFocus: date === focusDate,
         dutyStreak: null,
@@ -317,7 +321,7 @@ export default async function DutyPatternPanel({
             3+ day-off
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block w-4 h-4 rounded bg-sky-50 border border-dashed border-sky-300" />
+            <span className={`inline-block w-4 h-4 rounded border ${noDutyTone}`} />
             {noDutyLabel}
           </span>
           <span className="inline-flex items-center gap-1.5">

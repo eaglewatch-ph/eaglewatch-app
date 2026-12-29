@@ -1083,7 +1083,7 @@ describe('purge: photos are removed only through the retirement claim', () => {
     expect(await purgeUirs(['r0'])).toEqual({ ok: true, count: 1 })
     expect(storageRemoved).toEqual([['uir/a.jpg']])
     audited({ media_removed: 1, media_failed: 0, media_deferred: 1 })
-    expect(cleanupLog).toEqual([{ folder: 'trash/uir', deleted_count: 1, deleted_bytes: 0 }])
+    expect(cleanupLog).toEqual([{ folder: 'trash/uir', deleted_count: 1, deleted_bytes: null }])   // size unknown, not zero
   })
 
   // Failure caught: the owner's off switch (or a switch that cannot be read) does not stop the purge from removing files.

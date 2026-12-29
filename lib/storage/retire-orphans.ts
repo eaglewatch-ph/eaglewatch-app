@@ -465,7 +465,8 @@ export async function retireNow(
       }
     }
     for (const [folder, f] of progress.perFolder) {
-      const { error } = await sb.from('storage_cleanup_log').insert({ folder, deleted_count: f.count, deleted_bytes: f.bytes })
+      // deleted_bytes null: nothing was listed first, so the size is unknown (not zero)
+      const { error } = await sb.from('storage_cleanup_log').insert({ folder, deleted_count: f.count, deleted_bytes: null })
       if (error) console.error('[storage] immediate photo removal: log failed', { error })
     }
   } catch (e) {

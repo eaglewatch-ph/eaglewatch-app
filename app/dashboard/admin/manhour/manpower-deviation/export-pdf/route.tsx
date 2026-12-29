@@ -15,8 +15,9 @@ import { formatDatePHT, todayPHT } from '@/lib/datetime/pht'
 
 export const runtime = 'nodejs'
 
+// Hours print to one decimal (half-hour duty is common). toFixed rounds both signs alike, so −0.5 h never prints as 0.
 function round(n: number): number {
-  return Math.round(n)
+  return Number(n.toFixed(1))
 }
 
 async function handleGET(req: Request) {
@@ -59,7 +60,7 @@ async function handleGET(req: Request) {
     const actual     = round(rawActual)
     const deviation  = round(rawActual - effective)
     // No percentage over a zero requirement — rendered as "—", never 0%.
-    const pct        = effective > 0 ? round(((rawActual - effective) / effective) * 100) : null
+    const pct        = effective > 0 ? Math.round(((rawActual - effective) / effective) * 100) : null
     return {
       detachment: b.name,
       authorized,

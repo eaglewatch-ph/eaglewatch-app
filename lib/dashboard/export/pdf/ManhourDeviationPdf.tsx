@@ -42,6 +42,10 @@ const COL = {
   drift:       '7%',
 }
 
+// Hours to one decimal; a difference carries its sign, zero carries none.
+const hrs = (n: number) => n.toFixed(1)
+const signed = (n: number) => (n > 0 ? '+' : '') + hrs(n)
+
 export function ManhourDeviationPdf({
   rows,
   generatedAt,
@@ -57,13 +61,13 @@ export function ManhourDeviationPdf({
   /** No day of the period has finished yet: there are no figures to print. */
   nothingCounted?: boolean
 }) {
+  const showRows = !nothingCounted && rows.length > 0
   const meta: { label: string; value: string }[] = [
     { label: 'Generated', value: generatedAt },
     ...(periodNote ? [{ label: 'Period', value: periodNote }] : []),
     ...(countedThroughNote ? [{ label: 'Counted through', value: countedThroughNote }] : []),
-    { label: 'Total Rows', value: String(rows.length) },
+    { label: 'Total Rows', value: String(showRows ? rows.length : 0) },
   ]
-  const showRows = !nothingCounted && rows.length > 0
 
   return (
     <Document>
@@ -97,23 +101,23 @@ export function ManhourDeviationPdf({
               <View key={i} style={i % 2 === 1 ? pdfStyles.rowAlt : pdfStyles.tableRow}>
                 <Text style={[pdfStyles.td, { width: COL.detachment }]}>{row.detachment}</Text>
                 <Text style={[pdfStyles.td, { width: COL.authorized, textAlign: 'right' }]}>
-                  {row.authorized}
+                  {hrs(row.authorized)}
                 </Text>
                 <Text style={[pdfStyles.td, { width: COL.temporary, textAlign: 'right' }]}>
-                  {row.temporary === 0 ? '—' : row.temporary > 0 ? `+${row.temporary}` : String(row.temporary)}
+                  {row.temporary ? signed(row.temporary) : '—'}
                 </Text>
                 <Text style={[pdfStyles.td, { width: COL.actual, textAlign: 'right' }]}>
-                  {row.actual}
+                  {hrs(row.actual)}
                 </Text>
                 <Text style={[pdfStyles.td, { width: COL.deviation, textAlign: 'right' }]}>
-                  {row.deviation >= 0 ? `+${row.deviation}` : String(row.deviation)}
+                  {signed(row.deviation)}
                 </Text>
                 <Text style={[pdfStyles.td, { width: COL.pct, textAlign: 'right' }]}>
                   {row.pct == null ? '—' : row.pct >= 0 ? `+${row.pct}%` : `${row.pct}%`}
                 </Text>
-                <Text style={[pdfStyles.td, { width: COL.noRecord, textAlign: 'right' }]}>{row.noRecord || '—'}</Text>
-                <Text style={[pdfStyles.td, { width: COL.short, textAlign: 'right' }]}>{row.short || '—'}</Text>
-                <Text style={[pdfStyles.td, { width: COL.extra, textAlign: 'right' }]}>{row.extra || '—'}</Text>
+                <Text style={[pdfStyles.td, { width: COL.noRecord, textAlign: 'right' }]}>{row.noRecord ? hrs(row.noRecord) : '—'}</Text>
+                <Text style={[pdfStyles.td, { width: COL.short, textAlign: 'right' }]}>{row.short ? hrs(row.short) : '—'}</Text>
+                <Text style={[pdfStyles.td, { width: COL.extra, textAlign: 'right' }]}>{row.extra ? hrs(row.extra) : '—'}</Text>
                 <Text style={[pdfStyles.td, { width: COL.drift, textAlign: 'center' }]}>
                   {row.drift ? '⚠' : '—'}
                 </Text>

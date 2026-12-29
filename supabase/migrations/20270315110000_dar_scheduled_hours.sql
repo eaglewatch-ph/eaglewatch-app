@@ -6,7 +6,7 @@
 --   * approved extra = a supervisor's FINAL Beyond 12 report for that guard, site, date and shift, acknowledged by both departments (review_status 'acknowledged'): time_out_at - regular_end_at.
 --   * a short shift keeps its clock hours (undertime unchanged); is_extension is still judged from the clock hours, so a capped cell is an extension, not a mismatch.
 -- WHEN IT IS RE-COUNTED: a DAR save; an acknowledgement or a reopen of the report (never in a closed pay period, never a hand-edited cell); the admin "Recalculate" after an IDOF fix (same limits).
--- The past cells are re-counted by 20270315100100.
+-- The past cells are re-counted by 20270315110100.
 SET LOCAL lock_timeout = '5s';
 
 -- 1. The counted hours of a DAR shift.

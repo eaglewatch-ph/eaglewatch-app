@@ -30,7 +30,7 @@ export type Beyond12View = {
   /** Departments this caller may acknowledge right now (Final, not yet acknowledged by that department). */
   canAck: Beyond12Dept[]
   canReopen: boolean
-  /** What pay counts for this shift when its time record comes from the DAR (20270315100000); null = nothing to say, or unreadable. */
+  /** What pay counts for this shift when its time record comes from the DAR (20270315110000); null = nothing to say, or unreadable. */
   darHours: { counted: number; onDuty: number; periodClosed: boolean } | null
 }
 

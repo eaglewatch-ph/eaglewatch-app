@@ -120,7 +120,7 @@ type DerivedFlag = {
   category: 'over' | 'under' | 'attention' | 'duplicate'
 }
 
-// A DAR day counts the scheduled hours, not the time on duty (20270315100000): both figures, when they differ on a DAR-owned cell.
+// A DAR day counts the scheduled hours, not the time on duty (20270315110000): both figures, when they differ on a DAR-owned cell.
 function darCapped(target: ResolvedTarget): { onDuty: string; counted: string } | null {
   if (!target.darOwned || target.hours == null || !target.timeIn || !target.timeOut) return null
   const onDuty = Math.round((Date.parse(target.timeOut) - Date.parse(target.timeIn)) / 36_000) / 100

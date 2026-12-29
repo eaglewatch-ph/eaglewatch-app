@@ -1,4 +1,4 @@
--- Re-count the past DAR shifts by the rule of 20270315100000 (owner decision 2026-12-29: the ones in closed pay periods too).
+-- Re-count the past DAR shifts by the rule of 20270315110000 (owner decision 2026-12-29: the ones in closed pay periods too).
 -- Target: a present, not hand-edited DAR cell with both times, at a (site, date) the DAR OWNS (dar_owns_hours), that counts MORE than its credited hours. DAR cells at other dates are left alone.
 -- Reversible: hours_worked keeps the clock hours, only hours_rendered changes (and the confirmation tick on a changed cell is cleared).
 -- No target rows = a no-op.

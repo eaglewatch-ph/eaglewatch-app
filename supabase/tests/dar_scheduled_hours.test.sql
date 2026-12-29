@@ -1,5 +1,5 @@
 -- A DAR shift counts its scheduled hours; extra time counts only with an acknowledged Beyond 12 report
--- (20270315100000_dar_scheduled_hours, ..100100_..recount). hours_worked = clock hours, hours_rendered = counted hours.
+-- (20270315110000_dar_scheduled_hours, ..110100_..recount). hours_worked = clock hours, hours_rendered = counted hours.
 -- Acknowledge and reopen go through the real RPCs as signed-in admins. Synthetic data only; all rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
@@ -169,7 +169,7 @@ select ok(not has_function_privilege('authenticated', 'public.dar__credited_hour
 select ok(not has_function_privilege('anon', 'public.dar__credited_hours(uuid,uuid,date,text,numeric)', 'execute')
   and not has_function_privilege('anon', 'public.dar__recredit_cell(uuid,date,boolean)', 'execute'), 'deny: anon cannot execute the internals');
 
--- 11. the recount of the past. The block below is a COPY of the DO block in 20270315100100 (a pgTAP file cannot include a migration).
+-- 11. the recount of the past. The block below is a COPY of the DO block in 20270315110100 (a pgTAP file cannot include a migration).
 select pg_temp.day_line(10, 1, '2026-08-12');
 select pg_temp.day_line(11, 1, '2025-12-15');
 select pg_temp.day_line(12, 1, '2026-08-13');

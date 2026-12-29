@@ -207,6 +207,13 @@ export default function TrainingDashboardClient(props: Props) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(sp.getAll('row')))
   /** The address the page was opened with; while it stands, the linked row's section shows the page holding it. Null once the person pages. */
   const [arrival, setArrival] = useState<string | null>(() => sp.toString())
+  /** The last page turn made with a section's own pager, and the address it produced. Only that turn may move the window; Back/Forward forgets it. */
+  const [turned, setTurned] = useState<{ id: string; at: string } | null>(null)
+  useEffect(() => {
+    const forget = () => setTurned(null)
+    window.addEventListener('popstate', forget)
+    return () => window.removeEventListener('popstate', forget)
+  }, [])
   /** Complete, folded or open by the person's own click; `q` ties the choice to the search it was made under. */
   const [fold, setFold] = useState<{ q: string; open: boolean } | null>(null)
   const searchReset = useRef<(() => void) | null>(null)
@@ -383,7 +390,10 @@ export default function TrainingDashboardClient(props: Props) {
     // Page 1 drops `complete_page`, which would otherwise fold the section under the person's thumb.
     if (id === 'complete') setFold({ q, open: true })
     const key = `${id}_page`
-    writeParams((p) => { if (n <= 1) p.delete(key); else p.set(key, String(n)) }, { push: true, shallow: true })
+    writeParams((p) => {
+      if (n <= 1) p.delete(key); else p.set(key, String(n))
+      setTurned({ id, at: p.toString() })
+    }, { push: true, shallow: true })
   }
 
   const listShown = !props.loadFailed && !props.noRequiredCurriculum
@@ -501,6 +511,7 @@ export default function TrainingDashboardClient(props: Props) {
                         rowPadClass="py-3"
                         tableMinWidth={office ? '1200px' : '1400px'}
                         page={page}
+                        holdScreen={!(turned?.id === t.id && turned.at === sp.toString())}
                         cardDetails={{ open: (r) => expanded.has(trainingRowId(r)), onToggle: (r) => onToggle(trainingRowId(r)) }}
                         expandedRow={(r) => (expanded.has(trainingRowId(r)) ? <div id={modulesId(r)}><TrainingModuleChecklist row={r} /></div> : null)}
                         emptyState={filtersActive

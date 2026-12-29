@@ -28,7 +28,7 @@ const UI: Record<Lang, {
 }> = {
   en: {
     title: 'Supervisors Portal — Guide',
-    intro: 'How to use the portal day to day: the DAR, inspection rounds, your roster, movements and requests, and everything else — written for field supervisors. Last updated 17 November 2026.',
+    intro: 'How to use the portal day to day: the DAR, inspection rounds, your roster, movements and requests, and everything else — written for field supervisors. Last updated 29 December 2026.',
     tocLabel: 'Guide contents',
     tocHeading: 'On this page',
     print: 'Print / save as PDF',
@@ -38,7 +38,7 @@ const UI: Record<Lang, {
   },
   tl: {
     title: 'Gabay sa Supervisors Portal',
-    intro: 'Paano gamitin ang portal araw-araw: ang DAR, inspection rounds, ang roster mo, movements at requests, at iba pa — isinulat para sa mga field supervisor. Huling update: 17 Nobyembre 2026.',
+    intro: 'Paano gamitin ang portal araw-araw: ang DAR, inspection rounds, ang roster mo, movements at requests, at iba pa — isinulat para sa mga field supervisor. Huling update: 29 Disyembre 2026.',
     tocLabel: 'Nilalaman ng gabay',
     tocHeading: 'Nasa page na ito',
     print: 'I-print / i-save as PDF',

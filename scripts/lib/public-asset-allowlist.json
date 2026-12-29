@@ -25,14 +25,14 @@
     "reason": "print of the in-app Post Proposals admin guide (scripts/guides/render-guide-pdfs.mjs), text and tables only, rendered on a local stack (#1444) — figures unchanged since the real-data list check (0 hits, 2026-10-14); re-rendered 2026-10-19 with reworded text only (no real-data OCR re-run)"
   },
   {
-    "path": "docs/guides/2026-11-17-supervisors-portal-guide-en.pdf",
-    "sha256": "07ffba235420650195373597fbd1cf7745c2503f060847af18f41287d64f464c",
-    "reason": "print of the in-app Supervisors Portal guide, English (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); synthetic guide world; OCR vs real-data lists: 0 hits, 2026-11-17 (#1444)"
+    "path": "docs/guides/2026-12-29-supervisors-portal-guide-en.pdf",
+    "sha256": "60584ea732302af3b93a5cc68ceb1a92b22211008d30fe399ef8cddd9f84f7a8",
+    "reason": "print of the in-app Supervisors Portal guide, English (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); synthetic guide world; OCR vs real-data lists: 0 hits, 2026-11-17 (#1444); re-rendered 2026-12-29 with new DMC text and two recaptured DMC figures of the same invented world, looked at (no real-data OCR re-run)"
   },
   {
-    "path": "docs/guides/2026-11-17-supervisors-portal-guide-tl.pdf",
-    "sha256": "1535a96d0325325ea85a2a792086511ba69c88159e24d9e258906401c98e50a2",
-    "reason": "print of the in-app Supervisors Portal guide, Tagalog (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); synthetic guide world; OCR vs real-data lists: 0 hits, 2026-11-17 (#1444)"
+    "path": "docs/guides/2026-12-29-supervisors-portal-guide-tl.pdf",
+    "sha256": "35a7cb391bd00b1b4e7842070f79982baeaa0360a2ee7d3302a124d6d4f6a725",
+    "reason": "print of the in-app Supervisors Portal guide, Tagalog (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); synthetic guide world; OCR vs real-data lists: 0 hits, 2026-11-17 (#1444); re-rendered 2026-12-29 with new DMC text and two recaptured DMC figures of the same invented world, looked at (no real-data OCR re-run)"
   },
   {
     "path": "lib/idof-import/__tests__/fixtures/idof-history-synthetic.csv",
@@ -181,13 +181,13 @@
   },
   {
     "path": "public/guides/supervisors-portal/dmc-cell-card.png",
-    "sha256": "00e8831da8b9a9456149f48ccc011846561df096525f86ca74e30f8dc565217a",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "03bfc424b3da445d1286b978484cc6be1992b86646ef19529b6bc3598e334758",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-29"
   },
   {
     "path": "public/guides/supervisors-portal/dmc-pivot.png",
-    "sha256": "b28c3013b7535351c327ea0f6ef784880f5940a009f4b172979407ff1e315644",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "bdb2edeed4fa10e29a6c91bb8c564658bee2a6549f717df30d75f8bac4b8b4ef",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-29"
   },
   {
     "path": "public/guides/supervisors-portal/home-cards.png",

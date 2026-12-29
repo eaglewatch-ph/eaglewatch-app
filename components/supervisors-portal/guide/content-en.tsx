@@ -528,7 +528,7 @@ export const EN_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="dmc-pivot.png" narrow
           alt="The DMC pivot grid with its legend"
-          caption="The DMC pivot. The legend above the grid is the key to every color and mark. This picture still shows the older single list; the page now lists Day shift and Night shift separately." />
+          caption="The DMC pivot. The legend above the grid is the key to every color and mark." />
         <p>Cell colors and marks (from the on-page legend):</p>
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Amber</strong> — over authorized hours (a duty extension).</li>

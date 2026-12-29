@@ -1009,15 +1009,15 @@ function DarDayBlock({ target, surface }: { target: TargetBase; surface: DtrSoun
   }, [surface, detachmentId, workDate, guardId])
   return (
     <div className="px-6 pt-4 pb-2 text-sm">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">From the daily report (DAR)</h3>
-      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-gray-800">
-        <dt className="text-gray-500">Time in</dt>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">From the daily report (DAR)</h3>
+      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-foreground">
+        <dt className="text-muted-foreground">Time in</dt>
         <dd><PhtDateTime value={target.timeIn} preset="medium" fallback="—" /></dd>
-        <dt className="text-gray-500">Time out</dt>
+        <dt className="text-muted-foreground">Time out</dt>
         <dd><PhtDateTime value={target.timeOut} preset="medium" fallback="—" /></dd>
-        <dt className="text-gray-500">Hours</dt>
+        <dt className="text-muted-foreground">Hours</dt>
         <dd>{target.hours ?? '—'}</dd>
-        {surface && (<><dt className="text-gray-500">Post</dt><dd>{post ?? 'Loading…'}</dd></>)}
+        {surface && (<><dt className="text-muted-foreground">Post</dt><dd>{post ?? 'Loading…'}</dd></>)}
       </dl>
     </div>
   )

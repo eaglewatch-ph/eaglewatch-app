@@ -17,7 +17,7 @@ import { diffDaysPHT } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 
 export function PositionCell({ g, compact = false }: { g: GuardRow; compact?: boolean }) {
-  const size = compact ? 'px-1.5 text-[11px] leading-4' : 'px-2 py-0.5 text-xs'
+  const size = compact ? 'px-1.5 text-xs leading-4' : 'px-2 py-0.5 text-xs'
   if (g.roleLabel) {
     return <span className={`inline-block rounded bg-purple-100 text-purple-800 font-medium whitespace-nowrap ${size}`}>{g.roleLabel}</span>
   }

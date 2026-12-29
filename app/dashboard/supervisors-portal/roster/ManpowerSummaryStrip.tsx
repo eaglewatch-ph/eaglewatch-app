@@ -14,13 +14,14 @@ import ManpowerMatrix, {
 function Figure({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</dt>
-      <dd className="flex items-center gap-1.5 text-lg font-bold leading-tight tabular-nums text-slate-900">{children}</dd>
+      <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</dt>
+      <dd className="flex items-center gap-1.5 text-lg font-bold leading-tight tabular-nums text-foreground">{children}</dd>
     </div>
   )
 }
 
-const PILL = 'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide'
+// ewds-ok: the computation table's own state pill (STATE_TOKENS colours), so the two read the same.
+const PILL = 'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-wide'
 
 export default function ManpowerSummaryStrip({
   matrix,
@@ -44,15 +45,15 @@ export default function ManpowerSummaryStrip({
     <section className="space-y-2" aria-label="Manpower summary">
       {/* The open table shows the same banners itself. */}
       {!open && <PoolBanners matrix={matrix} />}
-      <div className="rounded-xl border border-slate-200 bg-white px-4 py-2 shadow-sm">
+      <div className="rounded-xl border bg-card px-4 py-2 shadow-sm">
         <dl className="flex flex-wrap items-center gap-x-8 gap-y-2">
           <Figure label="Required">{matrix.requiredRegularManpower}</Figure>
           <Figure label="On duty">
             {matrix.displayOnDuty}
-            {matrix.incoming > 0 && <span className="text-xs font-medium text-slate-500">· incoming {matrix.incoming}</span>}
+            {matrix.incoming > 0 && <span className="text-xs font-medium text-muted-foreground">· incoming {matrix.incoming}</span>}
           </Figure>
           {matrix.verdictHidden ? (
-            <p className="text-[12px] italic text-slate-500">Pooled with {pooledMainName(matrix)} — no verdict here</p>
+            <p className="text-xs italic text-muted-foreground">Pooled with {pooledMainName(matrix)} — no verdict here</p>
           ) : (
             <>
               <Figure label="Lacking / With day-off">
@@ -60,7 +61,7 @@ export default function ManpowerSummaryStrip({
                 <span className={lacking.accent}>{formatDelta(matrix.lackingOrDayoff)}</span>
               </Figure>
               <Figure label="Relievers">
-                <span>{matrix.netRequiredRelievers} <span className="text-xs font-medium text-slate-500">needed</span></span>
+                <span>{matrix.netRequiredRelievers} <span className="text-xs font-medium text-muted-foreground">needed</span></span>
                 <span className={`${PILL} ${relievers.pill}`}>{matrix.relieverDeltaLabel}</span>
                 <span className={relievers.accent}>{formatDelta(matrix.relieverDelta)}</span>
               </Figure>
@@ -74,7 +75,7 @@ export default function ManpowerSummaryStrip({
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className={`flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 ${TAP_ALWAYS}`}
+          className={`flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground ${TAP_ALWAYS}`}
         >
           <span className={`transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden>▸</span>
           How this is computed

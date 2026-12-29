@@ -22,7 +22,7 @@
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager · DAY 6: 2 SA of C · 9 supervisor of C
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(77);
+select plan(78);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -388,6 +388,8 @@ update public.notification_registry set enabled = true where source = 'personal'
 select is(pg_temp.up(), '{"notices": 3, "guards": 4, "no_sa": 1}'::jsonb, 'day 6: the run reports its notices, its guards and the guard whose site has no SA');
 select is(pg_temp.warned(41), array[pg_temp.u(2)], 'day 6: today''s duty reaches the site SA only, not the supervisor nor another site''s SA');
 select is(pg_temp.warned(42), array[pg_temp.u(2)], 'day 6: a night duty dated yesterday is still running and is included');
+-- guard 42 has no duty before this run (start evidence after_break, 20270314110000): the notice must not drop it
+select is((select streak_start_evidence from public.v_dtr_duty_streak_current where guard_id = pg_temp.e(42)), 'after_break', 'day 6: the run of guard 42 starts after a break, and the notice above still reached the SA');
 select is(pg_temp.warned(47), array[pg_temp.u(2)], 'day 6: an expired advance request does not silence the notice');
 select is(pg_temp.warned(43), '{}'::uuid[], 'day 6: a day-shift row from yesterday is not included');
 select is(pg_temp.warned(44), '{}'::uuid[], 'day 6: a 5th day makes no notice');

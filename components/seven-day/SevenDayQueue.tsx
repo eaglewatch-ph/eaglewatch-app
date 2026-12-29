@@ -108,8 +108,8 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   const [decide, setDecide] = useState<{ target: DecideTarget; outcome: DecideOutcome } | null>(null)
   const [history, setHistory] = useState<SevenDayGroup | null>(null)
 
-  // Ticks. A case nobody touched has the default; one ticked by hand, or sent, is on only while the days and versions are the ones ticked or
-  // sent ('' = off for good).
+  // Ticks. A case nobody touched has the default; one ticked by hand, or sent, is on only while what was ticked or sent still stands
+  // (caseSignature; '' = off for good).
   const [picks, setPicks] = useState<ReadonlyMap<string, string>>(new Map())
   const defaultOn = new Set(props.ownList && rights.canSubmit ? lists.confirm.filter((c) => !c.tooMany).slice(0, SEVEN_DAY_MAX_BULK_CASES).map((c) => c.key) : [])
   const isOn = (c: ToDoCase) => !c.tooMany && (picks.has(c.key) ? picks.get(c.key) === caseSignature(c) : defaultOn.has(c.key))
@@ -130,7 +130,7 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   const giveReason = (items: ToDoCase[]) => setSubmit({ kind: 'cases', items })
   const actions: RowActions = {
     onJustify: (group, days: SevenDayDay[]) => giveReason([{
-      key: approvalKey(group), group, days, tooMany: days.length > MAX_DAYS_PER_WRITE,
+      key: approvalKey(group), group, days, tooMany: days.length > MAX_DAYS_PER_WRITE, block: null,
       last: newestReason(group.days.filter((d) => !fileSites || fileSites.includes(d.detachment_id))),
     }]),
     onDecide: (group, days, result) => setDecide({ target: { kind: 'days', days, guardName: guardLabel(group) }, outcome: result }),

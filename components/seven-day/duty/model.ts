@@ -12,6 +12,8 @@ export type ToDoCase = {
   /** The newest reason on a day listed for this viewer. */
   last: SevenDaySubmission | null
   tooMany: boolean
+  /** The block it is listed in; null = a case opened from a link. */
+  block: keyof ToDoLists | null
 }
 export type ToDoLists = { confirm: ToDoCase[]; fresh: ToDoCase[]; older: ToDoCase[]; returned: ToDoCase[] }
 
@@ -71,11 +73,10 @@ export function buildToDo(
     const overdue = days.some((d) => d.overdue)
     if (o.overdueOnly && !overdue) continue
     const last = newestReason(listed)
-    const item: ToDoCase = { key: approvalKey(group), group, days, last, tooMany: days.length > MAX_DAYS_PER_WRITE }
-    if (days.some((d) => d.status === 'returned')) lists.returned.push(item)
-    else if (last && sameReasonStands(listed, live.filter((d) => !listed.includes(d)), days, last, o.today)) lists.confirm.push(item)
-    else if (overdue) lists.older.push(item)
-    else lists.fresh.push(item)
+    const block = days.some((d) => d.status === 'returned') ? 'returned'
+      : last && sameReasonStands(listed, live.filter((d) => !listed.includes(d)), days, last, o.today) ? 'confirm'
+        : overdue ? 'older' : 'fresh'
+    lists[block].push({ key: approvalKey(group), group, days, last, tooMany: days.length > MAX_DAYS_PER_WRITE, block })
   }
   lists.confirm.sort(byName)
   lists.fresh.sort(newestFirst)
@@ -89,9 +90,9 @@ export function toDoTotals(l: ToDoLists): { cases: number; days: number } {
   return { cases: all.length, days: all.reduce((n, c) => n + c.days.length, 0) }
 }
 
-/** The exact days and versions a tick stands for. */
+/** What a tick stands for: the exact days and versions, the block, and the reason one tap would file again. */
 export function caseSignature(c: ToDoCase): string {
-  return c.days.map((d) => `${d.id}.${d.version}`).join(',')
+  return `${c.block}|${c.last?.id ?? ''}|${c.days.map((d) => `${d.id}.${d.version}`).join(',')}`
 }
 
 /** "1 guard" / "3 guards"; "cases" when one guard has two streaks among them, so the number never reads as people. */

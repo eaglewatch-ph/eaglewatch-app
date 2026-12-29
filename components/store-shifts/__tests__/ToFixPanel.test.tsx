@@ -25,7 +25,7 @@ const item = (detId: string, sa: string): DqItem => ({
 const DQ = [item('one', 'Sample, Ana'), item('two', 'Example, Ben')]
 const sg = (detId: string): BackfillSuggestion => ({
   detId, missing: { day: true, night: false }, day: { start: '10:00', end: '22:00' }, night: null,
-  evidence: { day: { starts: 20, startShare: 0.7, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong' } },
+  evidence: { day: { starts: 20, startShare: 0.7, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong', lateShare: 0, weekendStartHour: null } },
   strength: 'strong',
 })
 const CTX: DqFixContext = { fixes: {}, driftingStores: {}, today: '2026-10-06', backfill: { one: sg('one'), two: sg('two') } }
@@ -75,6 +75,13 @@ describe('ToFixPanel', () => {
     expect(screen.getByText('Nothing to fix')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Undo fill of 2 stores' }))
     expect(undo).toHaveBeenCalledWith({ token: 'tok-A' })
+  })
+
+  it('shows on the row that the suggested time would mark starts late and that weekends differ', () => {
+    const one = sg('one')
+    one.evidence.day = { ...one.evidence.day!, lateShare: 0.14, weekendStartHour: 9 }
+    render(ui([DQ[0]], { ...CTX, backfill: { one } }))
+    expect(screen.getByText('would mark 14% of recent starts late · weekends usually start 09:00')).toBeTruthy()
   })
 
   it('a viewer without edit rights sees the stores and no action buttons, and nothing once the list is empty', () => {

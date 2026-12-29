@@ -6,7 +6,7 @@
 // output the dialog sends, so the confirm copy can never disagree with the write.
 
 import { hoursBetween, dutyWindowError } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
-import { EVIDENCE_LOOKBACK_DAYS } from './dq-evidence'
+import { EVIDENCE_LOOKBACK_DAYS, hhmm } from './dq-evidence'
 import {
   TIER_ORDER, MIN_SHARE, SOME_MIN_STARTS, isPreticked,
   type ShiftConfidence,
@@ -89,8 +89,25 @@ export function matchesChip(s: ModelSite, chip: Chip): boolean {
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 
+/** What the suggested start alone would hide. Shared by the To fix row and the fill dialog. */
+export function startNotes(c: ShiftConfidence): string[] {
+  const latePct = Math.round((c.lateShare ?? 0) * 100)
+  return [
+    ...(latePct >= 1 ? [`would mark ${latePct}% of recent starts late`] : []),
+    ...(c.weekendStartHour != null ? [`weekends usually start ${hhmm(c.weekendStartHour)}`] : []),
+  ]
+}
+
 /** One shift's evidence sentence. No date — the row renders `<PhtDate ymd={c.lastDate} />` beside it. */
 export function evidenceText(
+  c: ShiftConfidence,
+  shift: 'day' | 'night',
+  window: { start: string; end: string } | null,
+): string {
+  return [timesText(c, shift, window), ...startNotes(c)].join(' · ')
+}
+
+function timesText(
   c: ShiftConfidence,
   _shift: 'day' | 'night',
   window: { start: string; end: string } | null,

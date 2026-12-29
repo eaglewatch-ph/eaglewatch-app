@@ -130,7 +130,7 @@ function detachmentHref(detId: string): string {
 function evidenceLines(shift: EvShift, ev: StoreEvidence): string[] {
   const s = ev.shifts[shift]
   const lines = [`${s.soundoffs45d} ${shift} sound-off${s.soundoffs45d === 1 ? '' : 's'} in ${EVIDENCE_LOOKBACK_DAYS} days`]
-  if (s.modalStartHour != null) lines.push(`clock-in usually ${hhmm(s.modalStartHour)}`)
+  if (s.modalStartHour != null) lines.push(`start time that fits best: ${hhmm(s.modalStartHour)}`)
   if (s.modalEndHour != null) lines.push(`clock-out usually ${hhmm(s.modalEndHour)}`)
   const rates = ev.authorizedHours[shift]
   if (rates.length > 0) lines.push(`authorized ${rates.map((r) => `${r}h`).join(', ')}`)

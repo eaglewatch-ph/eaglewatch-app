@@ -9,7 +9,7 @@ import type { ShiftConfidence, Tier } from '../evidence-strength'
 import type { BackfillSuggestion } from '../load-dq-fix-context'
 
 const conf = (o: Partial<ShiftConfidence> = {}): ShiftConfidence => ({
-  starts: 48, startShare: 0.81, ends: 0, endShare: null, lastDate: '2026-10-08', endBasis: 'rate', tier: 'strong', ...o,
+  starts: 48, startShare: 0.81, ends: 0, endShare: null, lastDate: '2026-10-08', endBasis: 'rate', tier: 'strong', lateShare: 0, weekendStartHour: null, ...o,
 })
 
 function site(detId: string, store: string, strength: Tier | null, missing = { day: true, night: false }): ModelSite {
@@ -76,6 +76,13 @@ describe('evidenceText', () => {
   })
   it('none', () => {
     expect(evidenceText(conf({ starts: 0, startShare: null, tier: 'none' }), 'night', null)).toBe('No sound-offs in 45 days — enter hours')
+  })
+  it('warns about late marks and a different weekend hour, which the suggested time alone would hide', () => {
+    expect(evidenceText(conf({ lateShare: 0.14, weekendStartHour: 10 }), 'day', win))
+      .toBe('48 sound-offs · 81% start 09:00 · ends start + 12 h (authorized) · would mark 14% of recent starts late · weekends usually start 10:00')
+    expect(evidenceText(conf({ starts: 20, startShare: 0.41, lateShare: 0.5, tier: 'mixed' }), 'day', win))
+      .toBe('Start times vary (41% at 09:00) · would mark 50% of recent starts late')
+    expect(evidenceText(conf({ lateShare: 0.004 }), 'day', win)).not.toContain('late')
   })
 })
 

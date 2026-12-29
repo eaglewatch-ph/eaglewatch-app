@@ -34,7 +34,7 @@ let ping: ReturnType<typeof stubPing>
 beforeEach(() => { vi.clearAllMocks(); ping = stubPing() })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetSafeRefresh() })
 
-const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong' })
+const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong', lateShare: 0, weekendStartHour: null })
 
 const SITES = [
   {

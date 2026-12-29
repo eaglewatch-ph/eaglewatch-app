@@ -140,8 +140,8 @@ describe('buildDqFixContext', () => {
       detId: 'nlex', missing: { day: true, night: true },
       day: { start: '06:00', end: '18:00' }, night: { start: '18:00', end: '06:00' },
       evidence: {
-        day: { starts: 1, startShare: 1, ends: 0, endShare: null, lastDate: '2026-09-24', endBasis: 'rate', tier: 'few' },
-        night: { starts: 1, startShare: 1, ends: 0, endShare: null, lastDate: '2026-09-26', endBasis: 'rate', tier: 'few' },
+        day: { starts: 1, startShare: 1, ends: 0, endShare: null, lastDate: '2026-09-24', endBasis: 'rate', tier: 'few', lateShare: 0, weekendStartHour: null },
+        night: { starts: 1, startShare: 1, ends: 0, endShare: null, lastDate: '2026-09-26', endBasis: 'rate', tier: 'few', lateShare: 0, weekendStartHour: null },
       },
       strength: 'few',
     })

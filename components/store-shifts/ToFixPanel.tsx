@@ -19,7 +19,7 @@ import BackfillWindowsDialog, {
 } from '@/components/reports/BackfillWindowsDialog'
 import DqFixButton from '@/components/reports/dq-fix/DqFixButton'
 import AskSasButton from '@/components/store-shifts/AskSasButton'
-import { distinctStores, partitionAskSaTargets } from '@/lib/store-shifts/backfill-dialog-model'
+import { distinctStores, partitionAskSaTargets, startNotes } from '@/lib/store-shifts/backfill-dialog-model'
 import { EVIDENCE_LOOKBACK_DAYS } from '@/lib/store-shifts/dq-evidence'
 import { dqFixKey } from '@/lib/store-shifts/dq-fix-suggest'
 import { SOME_MIN_STARTS } from '@/lib/store-shifts/evidence-strength'
@@ -34,7 +34,7 @@ import { cn } from '@/lib/utils'
 
 /** Rows a step shows before "Show all". Print shows every row. */
 const ROWS_SHOWN = 5
-/** Under this share of sound-offs at the suggested start, the match is flagged. */
+/** Under this share of sound-offs fitting the suggested start, the match is flagged. */
 const LOW_MATCH_PCT = 75
 
 const STEP_TEXT: Record<ToFixStep, { title: string; hint: string }> = {
@@ -154,6 +154,7 @@ export default function ToFixPanel({
     const noSoundoffs = evidence?.starts === 0
     const pct = evidence?.startShare == null ? null : Math.round(evidence.startShare * 100)
     const count = evidence && evidence.starts < SOME_MIN_STARTS ? ` (${evidence.starts} sound-off${evidence.starts === 1 ? '' : 's'})` : ''
+    const notes = evidence && !noSoundoffs ? startNotes(evidence).join(' · ') : ''
     return (
       <div key={item.shift} className="flex flex-wrap items-center gap-2 text-sm">
         {!dayOnly && <span className="font-medium md:w-12">{item.shift === 'day' ? 'Day' : 'Night'}</span>}
@@ -172,6 +173,7 @@ export default function ToFixPanel({
           </>
         )}
         {fixButton(item, noSoundoffs ? 'Ask' : 'Set times')}
+        {notes && <span className="basis-full text-muted-foreground">{notes}</span>}
       </div>
     )
   }

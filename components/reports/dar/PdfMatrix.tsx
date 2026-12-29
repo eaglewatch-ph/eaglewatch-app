@@ -38,7 +38,7 @@ const s = StyleSheet.create({
   brandTagline: { fontSize: 8, color: '#475569' },
   titleBand: {
     marginTop: 4, paddingTop: 6, paddingBottom: 6,
-    borderTop: 1.5, borderBottom: 0.75, borderColor: '#0b2545',
+    borderTopWidth: 1.5, borderTopColor: '#0b2545', borderBottomWidth: 0.75, borderBottomColor: '#0b2545',
   },
   title: { fontSize: 13, fontWeight: 'bold', color: '#0b2545' },
   subtitle: { fontSize: 9, color: '#475569', marginTop: 1 },
@@ -50,27 +50,33 @@ const s = StyleSheet.create({
     paddingVertical: 5, paddingHorizontal: 8,
     backgroundColor: '#f1f5f9',
     borderRadius: 2,
-    borderLeft: 3, borderColor: '#0b2545',
+    borderLeftWidth: 3, borderLeftColor: '#0b2545',
   },
   metaCol: { flexDirection: 'column', marginRight: 14, marginBottom: 2 },
   metaLabel: { fontSize: 7, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.4 },
   metaValue: { fontSize: 10, fontWeight: 'bold', color: '#0b2545' },
 
   // --- table ---
-  table: { borderTop: 1, borderLeft: 1, borderRight: 1, borderColor: '#1a1a1a' },
-  row: { flexDirection: 'row', borderBottom: 1, borderColor: '#1a1a1a', minHeight: 22 },
+  // The outer border is drawn by the rows themselves: a border on the table View runs on to the foot of every
+  // page it spills over. react-pdf does not draw the numeric `borderTop: 1` shorthand, so widths are spelled out.
+  row: {
+    flexDirection: 'row', minHeight: 22,
+    borderBottomWidth: 1, borderBottomColor: '#1a1a1a',
+    borderLeftWidth: 1, borderLeftColor: '#1a1a1a',
+    borderRightWidth: 1, borderRightColor: '#1a1a1a',
+  },
   headerRow: { backgroundColor: '#0b2545', minHeight: 18 },
   hcell: {
     paddingVertical: 3, paddingHorizontal: 4,
     fontWeight: 'bold', fontSize: 8,
     color: '#ffffff',
-    borderRight: 0.75, borderColor: '#ffffff',
+    borderRightWidth: 0.75, borderRightColor: '#ffffff',
     justifyContent: 'center',
   },
   cell: {
     paddingVertical: 4, paddingHorizontal: 4,
     fontSize: 9,
-    borderRight: 1, borderColor: '#1a1a1a',
+    borderRightWidth: 1, borderRightColor: '#1a1a1a',
     justifyContent: 'center',
   },
   rowAlt: { backgroundColor: '#fafafa' },
@@ -80,7 +86,7 @@ const s = StyleSheet.create({
   numCol:  { width: 22, textAlign: 'right' },
   postCol: { width: 200 },
   dsCol:   { width: 232 },
-  nsCol:   { width: 232 },
+  nsCol:   { width: 232, flexGrow: 1, borderRightWidth: 0 },
 
   smallNote: { fontSize: 8, color: '#94a3b8' },
 
@@ -92,13 +98,14 @@ const s = StyleSheet.create({
     backgroundColor: '#e2e8f0',
     borderBottomWidth: 1, borderBottomColor: '#1a1a1a',
     borderLeftWidth: 3, borderLeftColor: '#0b2545',
+    borderRightWidth: 1, borderRightColor: '#1a1a1a',
   },
   areaBandText: { fontSize: 8, fontWeight: 'bold', color: '#0b2545', textTransform: 'uppercase', letterSpacing: 0.4 },
 
   emptyState: {
     marginTop: 12, paddingVertical: 24,
     textAlign: 'center', fontSize: 10, color: '#94a3b8',
-    border: 1, borderColor: '#cbd5e1', borderStyle: 'dashed',
+    borderWidth: 1, borderColor: '#cbd5e1', borderStyle: 'dashed',
   },
 
   // --- signatures ---
@@ -109,7 +116,7 @@ const s = StyleSheet.create({
   signBox: { width: 240, alignItems: 'center' },
   signLine: {
     width: 240,
-    borderTop: 1, borderColor: '#1a1a1a',
+    borderTopWidth: 1, borderTopColor: '#1a1a1a',
     paddingTop: 3, marginTop: 28,
     textAlign: 'center', fontSize: 9, fontWeight: 'bold',
   },
@@ -121,7 +128,7 @@ const s = StyleSheet.create({
     bottom: 16, left: 28, right: 28,
     flexDirection: 'row', justifyContent: 'space-between',
     fontSize: 7, color: '#94a3b8',
-    borderTop: 0.5, borderColor: '#cbd5e1',
+    borderTopWidth: 0.5, borderTopColor: '#cbd5e1',
     paddingTop: 4,
   },
 });
@@ -295,7 +302,7 @@ function MatrixPage({ data }: { data: PdfMatrixData }) {
       {data.rows.length === 0 ? (
         <Text style={s.emptyState}>No posts configured for this detachment on this date.</Text>
       ) : (
-        <View style={s.table}>
+        <View>
           <View style={[s.row, s.headerRow]} fixed>
             <Text style={[s.hcell, s.numCol]}>#</Text>
             <Text style={[s.hcell, s.postCol]}>Post</Text>

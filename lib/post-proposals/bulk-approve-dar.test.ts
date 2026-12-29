@@ -108,6 +108,17 @@ describe('bulkApproveProposals — enable_dar reaches apply_post_proposal', () =
     expect(idof?.eq).toEqual([['detachment_id', 'site-on']])
   })
 
+  // Catches: bulk approval closing an empty request (the gate calls "no change" approvable).
+  it('skips a request with no items, saying why, and approves the rest', async () => {
+    mocks.proposals['p-empty'] = { ...proposal('p-empty', 'site-on', false), items: [] }
+    const res = await bulkApproveProposals(['p-empty', 'p-on'])
+    expect(res).toEqual({ ok: true, data: { results: [
+      { id: 'p-empty', ok: false, error: expect.stringContaining('no post changes') },
+      { id: 'p-on', ok: true },
+    ] } })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+  })
+
   it('an unknown proposal id never reaches the RPC', async () => {
     const res = await bulkApproveProposals(['p-missing'])
     expect(res).toEqual({ ok: true, data: { results: [{ id: 'p-missing', ok: false, error: 'Proposal not found.' }] } })

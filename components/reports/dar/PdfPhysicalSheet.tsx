@@ -19,9 +19,24 @@
 //                                                Page X of Y
 
 import { Document, Page, Text, View, Image, StyleSheet } from '@react-pdf/renderer'
+import type { ComponentProps } from 'react'
 import path from 'node:path'
 
 const LOGO_PATH = path.join(process.cwd(), 'public', 'logo.png')
+
+// Every Text on this sheet goes through SheetText: no hyphenation. A word too long for its column is cut into pieces
+// with an empty syllable between them (react-pdf's break without a hyphen), so it wraps instead of spilling into the
+// next column. Per Text on purpose: Font.registerHyphenationCallback would change every other PDF in the process.
+function SheetText({ longWord = 12, ...props }: ComponentProps<typeof Text> & { longWord?: number }) {
+  return (
+    <Text
+      {...props}
+      hyphenationCallback={(word: string) => word.length <= longWord
+        ? [word]
+        : (word.match(new RegExp(`.{1,${longWord}}`, 'g')) ?? [word]).flatMap((piece, i) => (i ? ['', piece] : [piece]))}
+    />
+  )
+}
 
 const s = StyleSheet.create({
   page: {
@@ -39,23 +54,28 @@ const s = StyleSheet.create({
     marginTop: 4,
     paddingTop: 6,
     paddingBottom: 6,
-    borderTop: 1.5,
-    borderBottom: 0.75,
-    borderColor: '#0b2545',
+    borderTopWidth: 1.5, borderTopColor: '#0b2545',
+    borderBottomWidth: 0.75, borderBottomColor: '#0b2545',
   },
   title: { fontSize: 13, fontWeight: 'bold', color: '#0b2545' },
   subtitle: { fontSize: 9, color: '#475569', marginTop: 1 },
 
   // --- meta strip ---
-  metaRow: {
-    flexDirection: 'row',
+  metaStrip: {
     marginTop: 8, marginBottom: 6,
     paddingVertical: 5, paddingHorizontal: 8,
     backgroundColor: '#f1f5f9',
-    borderRadius: 2,
-    borderLeft: 3, borderColor: '#0b2545',
+    borderLeftWidth: 3, borderLeftColor: '#0b2545',
   },
-  metaCol: { flexDirection: 'column', marginRight: 14 },
+  // Fixed-width columns, so a long value wraps inside its own box. Row 1: site + client. Row 2: date + payroll period.
+  metaRow: { flexDirection: 'row' },
+  metaRowSecond: { marginTop: 4 },
+  metaCol: { flexDirection: 'column', paddingRight: 10 },
+  metaHalf: { width: '50%' },
+  metaDate: { width: 150 },
+  metaBatch: { width: 60 },
+  metaPeriod: { width: 70 },
+  metaCutoff: { flex: 1 },
   metaLabel: { fontSize: 7, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.4 },
   metaValue: { fontSize: 10, fontWeight: 'bold', color: '#0b2545' },
 
@@ -76,34 +96,41 @@ const s = StyleSheet.create({
   // --- table ---
   // Row min-height tuned for 100-guard detachments: each row is tall enough
   // to write in legibly but small enough to fit ~20 rows per portrait page.
-  table: { borderTop: 1, borderLeft: 1, borderRight: 1, borderColor: '#1a1a1a' },
-  row: { flexDirection: 'row', borderBottom: 1, borderColor: '#1a1a1a', minHeight: 22 },
+  // The outer border is drawn by the rows themselves: a border on the table View runs on to the foot of every
+  // page it spills over, below the last row.
+  row: {
+    flexDirection: 'row', minHeight: 22,
+    borderBottomWidth: 1, borderBottomColor: '#1a1a1a',
+    borderLeftWidth: 1, borderLeftColor: '#1a1a1a',
+    borderRightWidth: 1, borderRightColor: '#1a1a1a',
+  },
   headerRow: { backgroundColor: '#0b2545', minHeight: 18 },
   hcell: {
     paddingVertical: 3, paddingHorizontal: 3,
     fontWeight: 'bold', fontSize: 7,
     color: '#ffffff',
-    borderRight: 0.75, borderColor: '#ffffff',
+    borderRightWidth: 0.75, borderRightColor: '#ffffff',
     justifyContent: 'center',
   },
   cell: {
     paddingVertical: 3, paddingHorizontal: 3,
     fontSize: 8,
-    borderRight: 1, borderColor: '#1a1a1a',
+    borderRightWidth: 1, borderRightColor: '#1a1a1a',
     justifyContent: 'center',
   },
   // alternate row tint for readability — keep subtle so handwriting reads clean.
   rowAlt: { backgroundColor: '#fafafa' },
 
-  // Column widths sum: 18 + 52 + 68 + 78 + 46 + 88 + 46 + 88 + 54 = 538pt.
-  // LETTER portrait = 612pt wide; 28pt page margin × 2 = usable 556pt. Fits.
+  // Column widths sum: 18 + 80 + 78 + 80 + 40 + 80 + 40 + 80 + 54 = 550pt.
+  // LETTER portrait = 612pt wide; 28pt page margin × 2 = usable 556pt, 554pt inside the table's 1pt side borders.
+  // Keep the sum within 554: react-pdf silently compresses an over-wide row.
   numCol:    { width: 18, textAlign: 'right' },
-  postCol:   { width: 52 },
-  guardCol:  { width: 68 },
-  actualCol: { width: 78 },
-  timeCol:   { width: 46, textAlign: 'center' },
-  signCol:   { width: 88 },
-  noteCol:   { width: 54 },
+  postCol:   { width: 80 },
+  guardCol:  { width: 78 },
+  actualCol: { width: 80 },
+  timeCol:   { width: 40, textAlign: 'center' },
+  signCol:   { width: 80 },
+  noteCol:   { width: 54, borderRightWidth: 0 },
 
   smallNote: { fontSize: 7, color: '#94a3b8' },
 
@@ -115,6 +142,7 @@ const s = StyleSheet.create({
     backgroundColor: '#e2e8f0',
     borderBottomWidth: 1, borderBottomColor: '#1a1a1a',
     borderLeftWidth: 3, borderLeftColor: '#0b2545',
+    borderRightWidth: 1, borderRightColor: '#1a1a1a',
   },
   areaBandText: { fontSize: 7, fontWeight: 'bold', color: '#0b2545', textTransform: 'uppercase', letterSpacing: 0.4 },
 
@@ -126,7 +154,7 @@ const s = StyleSheet.create({
   signBox: { width: 220, alignItems: 'center' },
   signLine: {
     width: 220,
-    borderTop: 1, borderColor: '#1a1a1a',
+    borderTopWidth: 1, borderTopColor: '#1a1a1a',
     paddingTop: 3, marginTop: 28,
     textAlign: 'center', fontSize: 9, fontWeight: 'bold',
   },
@@ -138,7 +166,7 @@ const s = StyleSheet.create({
     bottom: 16, left: 28, right: 28,
     flexDirection: 'row', justifyContent: 'space-between',
     fontSize: 7, color: '#94a3b8',
-    borderTop: 0.5, borderColor: '#cbd5e1',
+    borderTopWidth: 0.5, borderTopColor: '#cbd5e1',
     paddingTop: 4,
   },
 })
@@ -186,39 +214,43 @@ function MetaStrip(props: {
     : null
   const dateLabel = formatWorkDateWithDay(props.workDate)
   return (
-    <View style={s.metaRow}>
-      <View style={s.metaCol}>
-        <Text style={s.metaLabel}>Detachment</Text>
-        <Text style={s.metaValue}>{props.detachmentName}</Text>
+    <View style={s.metaStrip}>
+      <View style={s.metaRow}>
+        <View style={[s.metaCol, s.metaHalf]}>
+          <SheetText style={s.metaLabel}>Detachment</SheetText>
+          <SheetText style={s.metaValue} longWord={30}>{props.detachmentName}</SheetText>
+        </View>
+        {props.clientName && (
+          <View style={[s.metaCol, s.metaHalf]}>
+            <SheetText style={s.metaLabel}>Client</SheetText>
+            <SheetText style={s.metaValue} longWord={30}>{props.clientName}</SheetText>
+          </View>
+        )}
       </View>
-      {props.clientName && (
-        <View style={s.metaCol}>
-          <Text style={s.metaLabel}>Client</Text>
-          <Text style={s.metaValue}>{props.clientName}</Text>
+      <View style={[s.metaRow, s.metaRowSecond]}>
+        <View style={[s.metaCol, s.metaDate]}>
+          <SheetText style={s.metaLabel}>Date</SheetText>
+          <SheetText style={s.metaValue} longWord={30}>{dateLabel}</SheetText>
         </View>
-      )}
-      <View style={s.metaCol}>
-        <Text style={s.metaLabel}>Date</Text>
-        <Text style={s.metaValue}>{dateLabel}</Text>
+        {props.batchNumber != null && (
+          <View style={[s.metaCol, s.metaBatch]}>
+            <SheetText style={s.metaLabel}>Batch</SheetText>
+            <SheetText style={s.metaValue} longWord={30}>B{props.batchNumber}</SheetText>
+          </View>
+        )}
+        {props.periodCode && (
+          <View style={[s.metaCol, s.metaPeriod]}>
+            <SheetText style={s.metaLabel}>Period</SheetText>
+            <SheetText style={s.metaValue} longWord={30}>{props.periodCode}</SheetText>
+          </View>
+        )}
+        {cutoff && (
+          <View style={[s.metaCol, s.metaCutoff]}>
+            <SheetText style={s.metaLabel}>Cut-off</SheetText>
+            <SheetText style={s.metaValue} longWord={30}>{cutoff}</SheetText>
+          </View>
+        )}
       </View>
-      {props.batchNumber != null && (
-        <View style={s.metaCol}>
-          <Text style={s.metaLabel}>Batch</Text>
-          <Text style={s.metaValue}>B{props.batchNumber}</Text>
-        </View>
-      )}
-      {props.periodCode && (
-        <View style={s.metaCol}>
-          <Text style={s.metaLabel}>Period</Text>
-          <Text style={s.metaValue}>{props.periodCode}</Text>
-        </View>
-      )}
-      {cutoff && (
-        <View style={s.metaCol}>
-          <Text style={s.metaLabel}>Cut-off</Text>
-          <Text style={s.metaValue}>{cutoff}</Text>
-        </View>
-      )}
     </View>
   )
 }
@@ -298,15 +330,15 @@ function ShiftPage(props: PdfPhysicalSheetData & { shift: 'DS' | 'NS'; rows: Phy
       <View style={s.brandRow}>
         <Image src={LOGO_PATH} style={s.logo} />
         <View style={s.brandText}>
-          <Text style={s.brandName}>EAGLEWATCH SECURITY SERVICES</Text>
-          <Text style={s.brandTagline}>Operations · Daily Activity Report</Text>
+          <SheetText longWord={30} style={s.brandName}>EAGLEWATCH SECURITY SERVICES</SheetText>
+          <SheetText longWord={30} style={s.brandTagline}>Operations · Daily Activity Report</SheetText>
         </View>
       </View>
 
       {/* Title band */}
       <View style={s.titleBand}>
-        <Text style={s.title}>Daily Activity Report — Physical Sign-In Sheet</Text>
-        <Text style={s.subtitle}>Paper backup for guards to record actual time in / out and sign.</Text>
+        <SheetText longWord={30} style={s.title}>Daily Activity Report — Physical Sign-In Sheet</SheetText>
+        <SheetText longWord={30} style={s.subtitle}>Paper backup for guards to record actual time in / out and sign.</SheetText>
       </View>
 
       {/* Meta strip */}
@@ -321,27 +353,27 @@ function ShiftPage(props: PdfPhysicalSheetData & { shift: 'DS' | 'NS'; rows: Phy
         clientName={props.clientName}
       />
 
-      <Text style={s.shiftBadge}>
+      <SheetText style={s.shiftBadge}>
         {props.shift === 'DS' ? 'DAY SHIFT' : 'NIGHT SHIFT'}
-      </Text>
+      </SheetText>
 
-      <Text style={s.legend}>
+      <SheetText longWord={30} style={s.legend}>
         Guards: write your actual time in / time out, then sign. The pre-printed guard is the assigned roster — if you covered for someone else, write your own name in the Actual Guard column.
-      </Text>
+      </SheetText>
 
-      <View style={s.table}>
+      <View>
         {/* `fixed` so the header row repeats on every page when the table
             spills (large detachments with 100+ guards). */}
         <View style={[s.row, s.headerRow]} fixed>
-          <Text style={[s.hcell, s.numCol]}>#</Text>
-          <Text style={[s.hcell, s.postCol]}>Post</Text>
-          <Text style={[s.hcell, s.guardCol]}>Assigned (forecast)</Text>
-          <Text style={[s.hcell, s.actualCol]}>Actual (printed name)</Text>
-          <Text style={[s.hcell, s.timeCol]}>Time In</Text>
-          <Text style={[s.hcell, s.signCol]}>Signature In</Text>
-          <Text style={[s.hcell, s.timeCol]}>Time Out</Text>
-          <Text style={[s.hcell, s.signCol]}>Signature Out</Text>
-          <Text style={[s.hcell, s.noteCol]}>Notes</Text>
+          <SheetText style={[s.hcell, s.numCol]}>#</SheetText>
+          <SheetText style={[s.hcell, s.postCol]}>Post</SheetText>
+          <SheetText style={[s.hcell, s.guardCol]}>Assigned (forecast)</SheetText>
+          <SheetText style={[s.hcell, s.actualCol]}>Actual (printed name)</SheetText>
+          <SheetText style={[s.hcell, s.timeCol]}>Time In</SheetText>
+          <SheetText style={[s.hcell, s.signCol]}>Signature In</SheetText>
+          <SheetText style={[s.hcell, s.timeCol]}>Time Out</SheetText>
+          <SheetText style={[s.hcell, s.signCol]}>Signature Out</SheetText>
+          <SheetText style={[s.hcell, s.noteCol]}>Notes</SheetText>
         </View>
 
         {buildSheetItems(props.rows).map((item, idx) => {
@@ -353,7 +385,7 @@ function ShiftPage(props: PdfPhysicalSheetData & { shift: 'DS' | 'NS'; rows: Phy
                 minPresenceAhead={44}
                 style={[s.areaBand, { borderLeftColor: bandAccentColor(item.areaColor) }]}
               >
-                <Text style={s.areaBandText}>{item.areaName}</Text>
+                <SheetText longWord={30} style={s.areaBandText}>{item.areaName}</SheetText>
               </View>
             )
           }
@@ -364,45 +396,45 @@ function ShiftPage(props: PdfPhysicalSheetData & { shift: 'DS' | 'NS'; rows: Phy
               wrap={false}
               style={[s.row, num % 2 === 0 ? s.rowAlt : {}]}
             >
-              <Text style={[s.cell, s.numCol]}>{num}</Text>
+              <SheetText style={[s.cell, s.numCol]}>{num}</SheetText>
               <View style={[s.cell, s.postCol]}>
-                <Text>{r.post_code}</Text>
-                <Text style={s.smallNote}>{r.post_name}</Text>
-                {r.is_historical && <Text style={s.smallNote}>Deactivated post — historical only</Text>}
+                <SheetText>{r.post_code}</SheetText>
+                <SheetText style={s.smallNote}>{r.post_name}</SheetText>
+                {r.is_historical && <SheetText style={s.smallNote}>Deactivated post — historical only</SheetText>}
               </View>
               <View style={[s.cell, s.guardCol]}>
-                <Text>{r.forecastGuard ?? '(unassigned)'}</Text>
+                <SheetText>{r.forecastGuard ?? '(unassigned)'}</SheetText>
                 {r.forecastStatus && r.forecastStatus !== 'present' && (
-                  <Text style={s.smallNote}>{r.forecastStatus}</Text>
+                  <SheetText style={s.smallNote}>{r.forecastStatus}</SheetText>
                 )}
               </View>
-              <Text style={[s.cell, s.actualCol]}> </Text>
-              <Text style={[s.cell, s.timeCol]}> </Text>
-              <Text style={[s.cell, s.signCol]}> </Text>
-              <Text style={[s.cell, s.timeCol]}> </Text>
-              <Text style={[s.cell, s.signCol]}> </Text>
-              <Text style={[s.cell, s.noteCol]}> </Text>
+              <SheetText style={[s.cell, s.actualCol]}> </SheetText>
+              <SheetText style={[s.cell, s.timeCol]}> </SheetText>
+              <SheetText style={[s.cell, s.signCol]}> </SheetText>
+              <SheetText style={[s.cell, s.timeCol]}> </SheetText>
+              <SheetText style={[s.cell, s.signCol]}> </SheetText>
+              <SheetText style={[s.cell, s.noteCol]}> </SheetText>
             </View>
           )
         })}
       </View>
 
       {/* Signatures */}
-      <View style={s.signRow}>
+      <View style={s.signRow} wrap={false}>
         <View style={s.signBox}>
-          <Text style={s.signLine}>Detachment Supervisor</Text>
-          <Text style={s.signCaption}>Signature over printed name</Text>
+          <SheetText style={s.signLine}>Detachment Supervisor</SheetText>
+          <SheetText style={s.signCaption}>Signature over printed name</SheetText>
         </View>
         <View style={s.signBox}>
-          <Text style={s.signLine}>Client Acknowledgement</Text>
-          <Text style={s.signCaption}>Signature over printed name</Text>
+          <SheetText style={s.signLine}>Client Acknowledgement</SheetText>
+          <SheetText style={s.signCaption}>Signature over printed name</SheetText>
         </View>
       </View>
 
       {/* Footer */}
       <View style={s.pageFooter} fixed>
-        <Text>Eaglewatch Security Services · DAR Physical Sign-In Sheet</Text>
-        <Text render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
+        <SheetText>Eaglewatch Security Services · DAR Physical Sign-In Sheet</SheetText>
+        <SheetText render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
       </View>
     </Page>
   )

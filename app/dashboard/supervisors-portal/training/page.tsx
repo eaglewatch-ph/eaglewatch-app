@@ -29,11 +29,14 @@ export default async function SupervisorTrainingPage({
   // One `now` for the loader AND the client's metric recomputation, so the
   // server-derived row states and the client-derived KPI cards can't disagree.
   const now = new Date(getRequestNow())
-  const list = await loadTrainingDashboard({ scopeDetachmentIds: scope, detachmentId, now }).catch((error: unknown) => {
-    if (isNextRedirect(error)) throw error
-    console.error('[supervisor-training] the training list did not load', { error })
-    return null
-  })
+  // A site lookup that did not load is not "no sites": say so, never show an empty roster.
+  const list = !access.isAdmin && access.readFailed
+    ? null
+    : await loadTrainingDashboard({ scopeDetachmentIds: scope, detachmentId, now }).catch((error: unknown) => {
+        if (isNextRedirect(error)) throw error
+        console.error('[supervisor-training] the training list did not load', { error })
+        return null
+      })
   // An admin browsing the portal can open the records behind the names; real supervisors get plain text.
   const adminAccess = access.isAdmin ? await getAdminAccess() : null
   return (

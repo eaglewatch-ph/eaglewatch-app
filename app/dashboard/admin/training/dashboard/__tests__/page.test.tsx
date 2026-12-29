@@ -4,7 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, screen } from '@testing-library/react'
 import type { TrainingDashboardRow } from '@/lib/training/dashboard-loader'
 
-const { loadList, loadCoverage } = vi.hoisted(() => ({ loadList: vi.fn(), loadCoverage: vi.fn() }))
+const { loadList, loadCoverage, requireViewer } = vi.hoisted(() => ({ loadList: vi.fn(), loadCoverage: vi.fn(), requireViewer: vi.fn() }))
+vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdminPage: requireViewer }))
 vi.mock('@/lib/training/dashboard-loader', () => ({ loadTrainingDashboard: loadList }))
 vi.mock('@/lib/training/coverage-queries', () => ({ loadTrainingCoverage: loadCoverage }))
 vi.mock('@/lib/training/bulk-invite-candidates', () => ({ getBulkInviteCandidates: async () => ({}) }))
@@ -22,6 +23,7 @@ vi.mock('next/navigation', () => ({
 }))
 
 import TrainingHrDashboardPage from '../page'
+import SupervisorTrainingPage from '@/app/dashboard/supervisors-portal/training/page'
 
 const ROW: TrainingDashboardRow = {
   employeeId: 'e1', guardCode: 'G-1', fullName: 'Olivia Overdue', status: 'for_ojt', detachmentId: 'det-1', detachmentName: 'Det One',
@@ -58,5 +60,27 @@ describe('HR training page: a read that does not load', () => {
     await open()
     expect(screen.getByRole('alert').textContent).toContain('load the training coverage')
     expect(screen.getAllByText('Olivia Overdue').length).toBeGreaterThan(0)
+  })
+})
+
+describe('Supervisors portal training page: the site lookup', () => {
+  async function openPortal(readFailed: boolean) {
+    requireViewer.mockResolvedValue({ isAdmin: false, detachmentIds: [], readFailed })
+    loadList.mockResolvedValue({ rows: [], noRequiredCurriculum: false, modules: [] })
+    render(await SupervisorTrainingPage({ searchParams: Promise.resolve({}) }))
+  }
+
+  // The failure caught: a lost site lookup read as "you have no guards": an empty roster saying nobody is overdue.
+  it('says the list did not load when the lookup did not', async () => {
+    await openPortal(true)
+    expect(screen.getByRole('alert').textContent).toContain('load the training list')
+    expect(screen.queryByText('Nobody is overdue or stuck.')).toBeNull()
+  })
+
+  // The failure caught: a supervisor who truly has no site is told the list broke.
+  it('keeps the empty list for a supervisor with no site', async () => {
+    await openPortal(false)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getAllByText('Nobody is overdue or stuck.').length).toBeGreaterThan(0)
   })
 })

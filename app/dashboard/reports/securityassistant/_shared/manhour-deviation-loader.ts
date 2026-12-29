@@ -317,8 +317,9 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
 
       if (det.status === 'terminated') {
         if (hours.hasUnservedAuth) closedStoresWithIdofHours.push({ id: det.id, name: det.name })
-        // A closed store with nothing authorized and nothing worked in the counted days is not listed at all.
-        if (!hasAuthorization(hours) && !dsActualHrs && !nsActualHrs) continue
+        // A closed store with nothing authorized and nothing worked in the counted days, and no shift still to count,
+        // is not listed at all.
+        if (!hasAuthorization(hours) && !dsActualHrs && !nsActualHrs && !hours.hasOpenShift) continue
       }
       if (hours.hasOpenShift) shiftsStillOpen++
 

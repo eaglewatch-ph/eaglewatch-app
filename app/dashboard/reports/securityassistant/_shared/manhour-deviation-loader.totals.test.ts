@@ -364,6 +364,20 @@ describe('loadManhourDeviationData — what is counted', () => {
     expect({ auth: alpha.nsAuthHrs, noRecord: alpha.nsGap?.noRecordHrs, open: r.shiftsStillOpen }).toEqual({ auth: 72, noRecord: 60, open: 3 })
   })
 
+  it('a just-closed store whose only shift is still running is counted as waiting', async () => {
+    const w = world()
+    w.tables.detachments = [det('d-fox', 'Foxtrot', { status: 'terminated', end_date: '2026-09-20', duty_ns_start: '18:00:00', duty_ns_end: '06:00:00' })]
+    w.tables.idof_entries = [idof('d-fox', 0, 1)]
+    clock.now = Date.parse('2026-09-21T07:00:00+08:00')
+    const r = await loadManhourDeviationData({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      supabase: fakeSupabase(w) as any,
+      userId: 'u1', isAdmin: true, isSA: false, clientName: null, periodStart: '2026-09-20', periodEnd: '2026-09-20',
+    })
+    clock.now = Date.parse('2026-09-21T12:00:00+08:00')
+    expect({ listed: r.blocks.map((b) => b.name), open: r.shiftsStillOpen }).toEqual({ listed: ['Foxtrot'], open: 1 })
+  })
+
   it('a closed store with an open IDOF adds nothing after its last served day, is dropped when idle, and is named', async () => {
     const closed = (id: string, name: string, end_date: string | null) => det(id, name, { status: 'terminated', end_date })
     const w = world()

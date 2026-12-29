@@ -148,8 +148,9 @@ export async function computeDeviationBlocks(
     )
     if (det.status === 'terminated') {
       if (hasUnservedAuth) closedStoresWithIdofHours.push({ id: det.id, name: det.name })
-      // A closed store with nothing authorized and nothing worked in the counted days is not listed at all.
-      if (!hasAuthorization(hours) && !hours.dsActualHrs && !hours.nsActualHrs) continue
+      // A closed store with nothing authorized and nothing worked in the counted days, and no shift still to count,
+      // is not listed at all.
+      if (!hasAuthorization(hours) && !hours.dsActualHrs && !hours.nsActualHrs && !hasOpenShift) continue
     }
     if (hasOpenShift) shiftsStillOpen++
     blocks.push({

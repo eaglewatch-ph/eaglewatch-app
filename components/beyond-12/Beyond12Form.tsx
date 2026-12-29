@@ -476,10 +476,10 @@ function Beyond12FormInner({
 
         {beyond && (
           <fieldset>
-            <legend className="block text-sm font-medium text-gray-700 mb-2">Was a replacement guard called?</legend>
+            <legend className="block text-sm font-medium text-foreground mb-2">Was a replacement guard called?</legend>
             <div className="flex flex-wrap gap-6">
               {([['yes', 'Yes, a guard was recalled'], ['no', 'No guard was recalled']] as const).map(([value, label]) => (
-                <label key={value} className="flex items-center gap-2 text-sm text-gray-700">
+                <label key={value} className="flex items-center gap-2 text-sm text-foreground">
                   <input type="radio" name="guard_recalled" value={value} checked={s.noRecall === (value === 'no')}
                     onChange={() => { setMissing([]); setCheckOnly([]); update(value === 'no' ? { noRecall: true, stayReason: s.stayReason || s.reason } : { noRecall: false }) }} />
                   {label}

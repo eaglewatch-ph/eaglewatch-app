@@ -8,7 +8,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { parseReviewFilters, type ReviewTab } from '@/lib/allowance/review-filters'
 import type { Position } from '@/lib/allowance/types'
-import { useToday } from '@/lib/datetime/today-context'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { download } from '@/lib/share-or-download'
 import { actionFailureText, failedText } from '@/lib/ui/failure-text'
@@ -53,7 +52,6 @@ export default function FiltersBar({ tab, clients, cities, today }: {
 }) {
   const sp = useSearchParams()
   const { readParams, writeParams } = useUrlParams()
-  const liveToday = useToday() // moves on at midnight; the rows on screen stay on `today`
   const urlFilters = filtersIn(sp)
   const [picks, setPicks] = useState(urlFilters)
   // What the date box holds while it is being typed; null = the date in the filters.
@@ -113,7 +111,7 @@ export default function FiltersBar({ tab, clients, cities, today }: {
   // A date box reports every keystroke: typing a year passes through 0002, 0020 and 0202.
   function typeDate(value: string) {
     setTypedDate(value)
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value) && value >= '2000') change({ asOf: value === liveToday && value === today ? '' : value })
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value) && value >= '2000') change({ asOf: value })
   }
 
   async function downloadCsv() {

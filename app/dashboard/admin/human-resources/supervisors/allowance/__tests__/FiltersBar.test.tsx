@@ -21,7 +21,6 @@ vi.mock('next/navigation', () => ({
 vi.mock('../actions', () => ({ exportBySupervisorCsv: h.bySupervisor, exportByClientCsv: h.byClient }))
 vi.mock('@/lib/share-or-download', () => ({ download: h.download }))
 vi.mock('sonner', () => ({ toast: { error: h.toastError } }))
-vi.mock('@/lib/datetime/today-context', () => ({ useToday: () => '2026-10-14' }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: () => {} }))
 import FiltersBar from '../FiltersBar'
 
@@ -73,6 +72,13 @@ describe('Allowance FiltersBar', () => {
     expect(control('As of').value).toBe('2026-10-13')
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Download CSV' })) })
     expect(h.bySupervisor).toHaveBeenCalledWith(expect.objectContaining({ asOf: '2026-10-13' }))
+    pick('As of', '2026-10-14')
+    expect(lastPushed()).toEqual({ view: 'allowance', asOf: '2026-10-14' })
+  })
+
+  // Just after midnight the picked day can still look like today here, and a dropped date loaded the server's next day.
+  it('picking the page day writes it in the URL', () => {
+    mount('view=allowance&asOf=2026-09-01')
     pick('As of', '2026-10-14')
     expect(lastPushed()).toEqual({ view: 'allowance', asOf: '2026-10-14' })
   })

@@ -848,7 +848,8 @@ export function ProposalEditor(props: ProposalEditorProps) {
       </ul>
 
       {!readOnly && (
-        <div className={cn('sticky bottom-0 border-t border-zinc-200 bg-white/95 backdrop-blur', selectedRows.length === 0 && 'md:hidden', mode === 'supervisor' && 'bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-0')}>
+        <div className={cn('sticky bottom-0 border-t border-zinc-200 bg-white/95 backdrop-blur', selectedRows.length === 0 && 'md:hidden', mode === 'supervisor' ? 'bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-0'
+          : 'pr-16 md:pr-0' /* room for the admin quick-actions button, which sits over this corner on phones */)}>
           {selectedRows.length > 0 && (
             <PostBulkBar
               count={selectedRows.length} areas={areas} disabled={controlsLocked}

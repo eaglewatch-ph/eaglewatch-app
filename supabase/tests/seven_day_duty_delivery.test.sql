@@ -1,4 +1,4 @@
--- Proof for the 7th-Day Duty notice delivery (migrations 20270227100000_seven_day_duty_delivery.sql, 20270309100000_seven_day_upcoming_notice.sql). Run by `supabase test db`. Everything rolls back; synthetic fixtures only.
+-- Proof for the 7th-Day Duty notice delivery (migrations 20270227100000_seven_day_duty_delivery.sql, 20270309100000_seven_day_upcoming_notice.sql, 20270315100000_seven_day_grouped_approver_notices.sql). Run by `supabase test db`. Everything rolls back; synthetic fixtures only.
 --
 -- What each block catches (the production failure):
 --   BACKLOG     the first run flooding people with days-old events instead of skipping them.
@@ -6,6 +6,8 @@
 --               a re-run after a crash (cursor put back) inserting every notice a second time.
 --   DECISIONS   one decide over several submissions telling a submitter once per day or not at all; a former SA of the site (transferred) being told about a decision.
 --   SUBMITTED   an approver who is the submitter (or the submitter's second login) being asked to approve their own reason.
+--   GROUPED     each approver getting one notice per guard when one Security Assistant sends reasons for several guards; two submitters merged into one notice; a link filtered to an SA
+--               who does not hold every site in it; a day decided before delivery still counted.
 --   DISABLED    a disabled notice sending, or leaving the cursor behind so a backlog builds.
 --   RETRY       a group that always errors blocking delivery forever instead of being given up after 5 attempts; two erroring groups resetting each other's count so neither is ever given up.
 --   SCOPE       a decision, a site correction or a void telling a login about days at a site it cannot read (names, dates, case link); a notice about a reason already decided, an overdue
@@ -22,7 +24,7 @@
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager · DAY 6: 2 SA of C · 9 supervisor of C
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(77);
+select plan(84);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -319,6 +321,63 @@ select pg_temp.run();
 select is((select coalesce(array_agg(n.recipient_id order by n.recipient_id), '{}'::uuid[]) from public.notifications n
             where n.kind = 'seven_day.advance_resubmitted' and n.payload ->> 'event_id' = pg_temp.first_after('adv2')::text and n.recipient_id in (select pg_temp.u(i) from generate_series(1, 11) i)),
           array[pg_temp.u(4)]::uuid[], 'advance resubmitted twice: the approvers are told for the current submission, minus its own submitter and their second login');
+
+-- ===== GROUPED: the approvers get one notice per submitter and delivery run, not one per guard ===================================================
+delete from public.notifications where kind like 'seven_day.%';
+set local session_replication_role = replica;
+update public.employees set full_name = 'Sample, SA 1' where id = pg_temp.e(1);
+update public.employees set full_name = 'Sample, Admin 5' where id = pg_temp.e(5);
+insert into public.employees (id, employee_type, status, linked_user_ids, full_name) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[], 'Sample, Guard ' || n from generate_series(31, 32) n;
+set local session_replication_role = origin;
+-- submissions 11 and 12 by the admin 5 (two guards, two presses), 13 by the SA 1
+insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set) values
+  (pg_temp.sub(11), 'emergency', 'a valid justification', pg_temp.u(5), pg_temp.e(5), array[pg_temp.e(5)]),
+  (pg_temp.sub(12), 'emergency', 'a valid justification', pg_temp.u(5), pg_temp.e(5), array[pg_temp.e(5)]),
+  (pg_temp.sub(13), 'emergency', 'a valid justification', pg_temp.u(1), pg_temp.e(1), array[pg_temp.e(1)]);
+insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, current_submission_id) values
+  (pg_temp.dut(20), pg_temp.e(31), '2027-05-10', pg_temp.d(1), 'mcdonalds', 'DS', '2027-05-04', true, 7, 'for_approval', pg_temp.sub(11)),
+  (pg_temp.dut(21), pg_temp.e(32), '2027-05-10', pg_temp.d(1), 'mcdonalds', 'DS', '2027-05-04', true, 7, 'for_approval', pg_temp.sub(12)),
+  (pg_temp.dut(22), pg_temp.e(32), '2027-05-11', pg_temp.d(1), 'mcdonalds', 'DS', '2027-05-04', true, 8, 'for_approval', pg_temp.sub(12));
+select pg_temp.mk('grp');
+select pg_temp.ev('submitted', 20, 11, null, 5, p_at => now() - interval '2 minutes');
+select pg_temp.ev('submitted', 21, 12, null, 5, p_at => now() - interval '1 minute');
+select pg_temp.ev('submitted', 22, 12, null, 5, p_at => now() - interval '1 minute');
+select pg_temp.run();
+select is((select string_agg(concat_ws('|', payload ->> 'guard_count', payload ->> 'day_count', (select string_agg(g ->> 'name', '; ') from jsonb_array_elements(payload -> 'guards') g),
+                                        payload ->> 'more', payload ->> 'sa_id', payload ->> 'submitted_by_name'), ' + ') from public.notifications where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)),
+          '2|3|Sample, Guard 31; Sample, Guard 32|0|' || pg_temp.e(1)::text || '|Sample, Admin 5', 'grouped: two submissions of one submitter are ONE notice naming both guards and the site SA');
+select is((select payload -> 'guards' -> 1 from public.notifications where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4) and payload ->> 'event_id' = pg_temp.first_after('grp')::text),
+          jsonb_build_object('guard_id', pg_temp.e(32), 'name', 'Sample, Guard 32', 'first_work_date', '2027-05-10', 'last_work_date', '2027-05-11'), 'grouped: each guard carries their own first and last date');
+select is((select array_agg(recipient_id order by recipient_id) from public.notifications where kind = 'seven_day.submitted' and recipient_id in (pg_temp.u(4), pg_temp.u(5), pg_temp.u(10))),
+          array[pg_temp.u(4)]::uuid[], 'grouped: the submitter and their second login still get nothing');
+select pg_temp.cur((select v from pg_temp.mark where k = 'grp'));
+select pg_temp.run();
+select is((select count(*)::int from public.notifications where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), 1, 'grouped: a re-run after the cursor was put back adds nothing');
+
+-- two submitters in one run stay two notices
+delete from public.notifications where kind like 'seven_day.%';
+update public.seven_day_duties set current_submission_id = pg_temp.sub(13) where id = pg_temp.dut(21);
+select pg_temp.ev('submitted', 20, 11, null, 5); select pg_temp.ev('submitted', 21, 13, null, 1);
+select pg_temp.run();
+select is((select string_agg((payload ->> 'guard_count') || '/' || (payload ->> 'submitted_by_name'), ',' order by payload ->> 'submitted_by_name') from public.notifications
+            where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), '1/Sample, Admin 5,1/Sample, SA 1', 'grouped: two submitters are two notices');
+
+-- one submitter over the sites of two different SAs: no single SA to filter the approvals page to (returned reasons sent again group the same way)
+delete from public.notifications where kind like 'seven_day.%';
+update public.seven_day_duties set current_submission_id = pg_temp.sub(12), detachment_id = pg_temp.d(2) where id = pg_temp.dut(21);
+select pg_temp.ev('resubmitted', 20, 11, null, 5, p_at => now() - interval '2 minutes');
+select pg_temp.ev('resubmitted', 21, 12, null, 5, p_det => 2);
+select pg_temp.run();
+select is((select string_agg((payload ->> 'guard_count') || '/' || coalesce((payload -> 'sa_id')::text, 'missing'), ',') from public.notifications
+            where kind = 'seven_day.resubmitted' and recipient_id = pg_temp.u(4)), '2/null', 'grouped: sites of two different SAs make one notice with sa_id null');
+
+-- one guard decided before delivery: only the waiting one is named and counted
+delete from public.notifications where kind like 'seven_day.%';
+update public.seven_day_duties set status = 'approved' where id = pg_temp.dut(21);
+select pg_temp.ev('submitted', 20, 11, null, 5); select pg_temp.ev('submitted', 21, 12, null, 5, p_det => 2);
+select pg_temp.run();
+select is((select string_agg(concat_ws('|', payload ->> 'guard_count', payload ->> 'day_count', payload -> 'guards' -> 0 ->> 'name', payload ->> 'sa_id'), ' + ') from public.notifications
+            where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), '1|1|Sample, Guard 31|' || pg_temp.e(1)::text, 'grouped: a day decided before delivery is neither named nor counted');
 
 -- ===== DATED COVER ===========================================================================================================================
 -- user 8 is an SA of site B only: no permanent scope at A. Coverage rows are added here, after every delivery block above, so they cannot change an earlier result.

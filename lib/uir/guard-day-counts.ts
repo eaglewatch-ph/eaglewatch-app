@@ -6,7 +6,7 @@
 //
 // Ask for EVERY guard-day on screen, not only the short ones: a hidden night shift can also move a UIR to another day. A guard-day the
 // caller may not see returns NO row. A day the view lists can still get none, for one of two reasons:
-//   1. a live start the viewer cannot see cancels it (a DTR-only day), so it is not a duty day; or
+//   1. a live start or day-off the viewer cannot see cancels it (a DTR-only day), so it is not a duty day; or
 //   2. the viewer reads it only through an own-row arm of the read policies (e.g. an SA who filed the start for a guard at a site
 //      outside their own). The function leaves those arms out on purpose: the day is real, and that site's SA and admins see it.
 // Either way it is left out, as the SQL readers of 20270311100000 do, and never read as 0. So "no row" does not prove "cancelled".

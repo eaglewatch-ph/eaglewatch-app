@@ -223,8 +223,8 @@ export default async function UirComplianceSection({
     .map((r) => ({ ...r, ...(isCoveredViewOnly(access, coveredSet, r) && { view_only: true }) }))
 
   // The view counts only what the viewer's row security shows; a guard's UIR filed at another SA's site still counts (issue 411). A day with
-  // no count row leaves the board: a hidden live start cancels it, or the start is at a host site outside the viewer's own (listed only
-  // because the guard's home store matches and the viewer filed it). See lib/uir/guard-day-counts.ts.
+  // no count row leaves the board: a hidden live start or day-off cancels it, or the start is at a host site outside the viewer's own
+  // (listed only because the guard's home store matches and the viewer filed it). See lib/uir/guard-day-counts.ts.
   let rows = viewRows
   try {
     const counts = await loadUirGuardDayCounts(supabase, viewRows.map((r) => r.guard_id), reportDate, reportDate)

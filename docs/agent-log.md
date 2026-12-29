@@ -268,3 +268,4 @@ full record.
 - 2026-12-29 · #470 · SAs see a guard's UIRs from every site on four more screens (#411) · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 364 runs (136 high)
 - 2026-12-29 · #347 · AWOL letters: each approved letter is recorded all-or-nothing, so a final letter is never left unsent (#345) · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 371 runs (141 high)
 - 2026-12-29 · #484 · Roster import check: keep following a guard's new code within one part of the sheet (#478) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 372 runs (141 high)
+- 2026-12-29 · #480 · 7th-Day Approvals: totals per Security Assistant, filters and approving several cases at once · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 378 runs (142 high)

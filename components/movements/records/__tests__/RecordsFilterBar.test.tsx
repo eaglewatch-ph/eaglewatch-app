@@ -131,6 +131,20 @@ describe.each(['Records', 'Requests'] as const)('%s bar reset', (which) => {
     expect(nameBox(container)).toHaveValue('')
     expect(statusSelect(container)).toHaveValue('')
   })
+
+  it('writes nothing more after Reset when the search was already sent and its page has not landed', async () => {
+    // Failure caught: emptying the box counts as a new search, whose write ~250 ms later can replace the user's next navigation.
+    vi.useFakeTimers()
+    window.history.replaceState(null, '', PATH)
+    const { container } = render(BARS[which]('mv_'))
+    fireEvent.change(nameBox(container), { target: { value: 'Pgtap' } })
+    await wait(250)
+    expect(navigations).toEqual([`${PATH}?mv_q=Pgtap`])
+    reset(container)
+    await wait(1000)
+    expect(navigations).toEqual([`${PATH}?mv_q=Pgtap`, PATH])
+    expect(nameBox(container)).toHaveValue('')
+  })
 })
 
 describe.each([

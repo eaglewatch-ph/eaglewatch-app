@@ -9,6 +9,7 @@
 
 import type { ArrivalStatus, ArrivalSatisfier } from './arrival-status'
 import type { StatusTone } from '@/components/ui/status-chip'
+import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 
 /**
  * Maps an ArrivalSatisfier to the subtle method suffix shown on confirmed pills.
@@ -73,6 +74,18 @@ export function arrivalPillLabel(status: ArrivalStatus): ArrivalPill {
       tone: 'danger',
       methodSuffix: null,
       title: 'Arrival not confirmed past the deadline.',
+    }
+  }
+
+  if (status.arrivalUnrecorded) {
+    const through = status.satisfiedBy === 'dar' ? 'the DAR' : 'a daily sound-off'
+    return {
+      label: 'Arrival not recorded',
+      tone: 'neutral',
+      methodSuffix: null,
+      title: status.satisfiedAt
+        ? `First seen on duty ${formatPhtDateTime(status.satisfiedAt, 'medium')} through ${through}.`
+        : 'Arrival not recorded.',
     }
   }
 

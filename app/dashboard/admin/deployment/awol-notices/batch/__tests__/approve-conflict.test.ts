@@ -7,7 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // must stay unstamped (approved_at NULL), the sequence must not be bumped, the case must not be closed, the notice is detached into a
 // later batch (`failed`), an `awol.notice.movement_error` event is logged, and the loop goes on with the next notice. A conflict is
 // never retried. submitMovement is mocked (its own compare is pinned in __tests__/lib/movements/submit-atomic.test.ts); a control
-// proves the fake database does record the stamp and the bump when the filing commits, so the "not stamped" assertions can fail.
+// proves the fake database does record the notice (the one awol_apply_notice call, which stamps and bumps / closes together) when the
+// filing commits, so the "not recorded" assertions can fail.
 
 const m = vi.hoisted(() => ({
   submitMovement: vi.fn(),
@@ -16,6 +17,8 @@ const m = vi.hoisted(() => ({
   createIasFromAwolCase: vi.fn(),
   notices: [] as Array<Record<string, unknown>>,
   updates: [] as Array<{ table: string; patch: Record<string, unknown>; filters: Array<[string, string, unknown]> }>,
+  /** Every awol_apply_notice call (the fake answers 'applied'; its contract is exercised in approve-unknown.test.ts). */
+  rpcCalls: [] as Array<{ name: string; args: Record<string, unknown> }>,
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -38,6 +41,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 vi.mock('@/lib/supabase/admin', () => { const mod = {
   createAdminClient: () => ({
+    async rpc(name: string, args: Record<string, unknown>) { m.rpcCalls.push({ name, args }); return { data: 'applied', error: null } },
     from(table: string) {
       const filters: Array<[string, string, unknown]> = []
       let patch: Record<string, unknown> | null = null
@@ -104,13 +108,10 @@ const optsFor = (guardId: string): Opts => {
 }
 const callsFor = (guardId: string) => m.submitMovement.mock.calls.filter(([fd]) => (fd as FormData).get('guardId') === guardId)
 
-const idEq = (u: { filters: Array<[string, string, unknown]> }) => u.filters.find(([op, col]) => op === 'eq' && col === 'id')?.[2]
-/** Updates of `awol_notices` that stamp the letter as approved. */
-const stamps = () => m.updates.filter((u) => u.table === 'awol_notices' && 'approved_at' in u.patch)
-/** Updates of `awol_cases` that bump the sequence mirror. */
-const bumps = () => m.updates.filter((u) => u.table === 'awol_cases' && 'current_notice_sequence' in u.patch)
-/** Updates of `awol_cases` that close the case (the 4th notice). */
-const closes = () => m.updates.filter((u) => u.table === 'awol_cases' && 'closed_at' in u.patch)
+/** The notices recorded as approved (stamped, case bumped / closed): one awol_apply_notice call each. */
+const recorded = () => m.rpcCalls.filter((c) => c.name === 'awol_apply_notice').map((c) => c.args.p_notice_id)
+/** Direct writes to a case: approve records through the one function, so there are none. */
+const caseWrites = () => m.updates.filter((u) => u.table === 'awol_cases')
 /** The ids detached from the approved batch. */
 const detached = () =>
   m.updates
@@ -130,6 +131,7 @@ beforeEach(() => {
   m.createIasFromAwolCase.mockReset()
   m.notices = []
   m.updates.length = 0
+  m.rpcCalls.length = 0
 })
 
 describe('approveBatch: expectedGuardStatus comes from the embed', () => {
@@ -140,8 +142,8 @@ describe('approveBatch: expectedGuardStatus comes from the embed', () => {
 
     expect(optsFor('guard-n1')).toEqual({ audience: 'admin', revalidate: false, expectedGuardStatus: 'awol_confirmed' })
     expect(optsFor('guard-n2').expectedGuardStatus).toBe('awol_unverified')
-    expect(stamps().map(idEq).sort()).toEqual(['n1', 'n2'])
-    expect(bumps().map(idEq).sort()).toEqual(['case-n1', 'case-n2'])
+    expect(recorded()).toEqual(['n1', 'n2']) // one all-or-nothing record each: stamp and bump are not separate writes any more
+    expect(caseWrites()).toEqual([])
     expect(movementErrorEvents()).toEqual([])
   })
 
@@ -168,9 +170,7 @@ describe('approveBatch: a status conflict on the movement', () => {
     // The conflicted notice: nothing was written for it.
     expect(callsFor('guard-n1')).toHaveLength(1) // a conflict is never retried
     expect(optsFor('guard-n1').expectedGuardStatus).toBe('awol_confirmed')
-    expect(stamps().map(idEq)).not.toContain('n1')
-    expect(bumps().map(idEq)).not.toContain('case-n1')
-    expect(closes()).toEqual([])
+    expect(recorded()).not.toContain('n1')
     // ... it is detached so it re-surfaces in a later batch, and the event carries the fixed message.
     expect(detached()).toEqual(['n1'])
     expect(movementErrorEvents()).toEqual([
@@ -179,8 +179,7 @@ describe('approveBatch: a status conflict on the movement', () => {
 
     // The loop went on: the next notice was filed, stamped and bumped.
     expect(m.submitMovement).toHaveBeenCalledTimes(2)
-    expect(stamps().map(idEq)).toEqual(['n2'])
-    expect(bumps().map(idEq)).toEqual(['case-n2'])
+    expect(recorded()).toEqual(['n2'])
   })
 
   it('every notice conflicts: the claim is released back to draft, nothing is stamped, bumped or detached, and the error carries the message', async () => {
@@ -197,9 +196,7 @@ describe('approveBatch: a status conflict on the movement', () => {
 
     expect(m.submitMovement).toHaveBeenCalledTimes(1) // no second submitMovement call, no retry
     expect(optsFor('guard-n1').expectedGuardStatus).toBe('awol_confirmed') // the embed's status, not the live one
-    expect(stamps()).toEqual([])
-    expect(bumps()).toEqual([])
-    expect(closes()).toEqual([])
+    expect(recorded()).toEqual([])
     expect(detached()).toEqual([]) // total failure returns before the detach; the whole batch stays a draft
     expect(m.updates.filter((u) => u.table === 'awol_batches').map((u) => u.patch)).toEqual([
       expect.objectContaining({ status: 'approved' }), // the claim
@@ -222,9 +219,7 @@ describe('approveBatch: a status conflict on the movement', () => {
     expect(res).toMatchObject({ ok: true, data: { approved: 1, failed: 1, disciplineFiled: 0, disciplineFailed: 0 } })
 
     expect(optsFor('guard-n4').expectedGuardStatus).toBe('awol_notice_sent')
-    expect(stamps().map(idEq)).toEqual(['n1'])
-    expect(bumps().map(idEq)).toEqual(['case-n1'])
-    expect(closes()).toEqual([])
+    expect(recorded()).toEqual(['n1']) // the 4th notice's case is never closed
     expect(detached()).toEqual(['n4'])
     expect(m.createIasFromAwolCase).not.toHaveBeenCalled()
     expect(m.logAuditEvent.mock.calls.map(([a]) => (a as { action: string }).action)).not.toContain(AUDIT_ACTIONS.awol.permanent)

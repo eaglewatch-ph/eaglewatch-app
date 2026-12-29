@@ -152,6 +152,13 @@ def compare_sheet_guard_name(sheet_name: str | None, db_full_name: str | None) -
     return "unrelated"
 
 
+def _drop_record(row: dict, emp: dict, matched_by: str) -> dict:
+    """The report row for one sheet row that is not sent; `emp` is the employee it resolved to."""
+    return {"guard_code": str(row.get("guard_code") or "").strip(), "sheet_name": row.get("name"),
+            "db_name": emp["full_name"], "status": row.get("status"),
+            "matched_code": emp["guard_code"], "matched_by": matched_by}
+
+
 def _conflict_record(row: dict, employees_by_code: dict) -> dict | None:
     """The drop record for one sheet row, or None when it is kept (the shared matcher).
 
@@ -163,11 +170,7 @@ def _conflict_record(row: dict, employees_by_code: dict) -> dict | None:
     emp = match_employee(row, employees_by_code, {}) if code else None
     db_name = emp["full_name"] if emp else None
     if db_name and compare_sheet_guard_name(row.get("name"), db_name) == "unrelated":
-        matched_code = emp["guard_code"]
-        return {"guard_code": code, "sheet_name": row.get("name"),
-                "db_name": db_name, "status": row.get("status"),
-                "matched_code": matched_code,
-                "matched_by": "direct" if matched_code == code else "prev_code"}
+        return _drop_record(row, emp, "direct" if emp["guard_code"] == code else "prev_code")
     return None
 
 
@@ -228,10 +231,14 @@ def drop_chunked_name_code_conflicts(rows: list[dict], name_by_code: dict[str, s
     (direct code, then the highest held prev code in TEXT order, then name only when the
     row's code is unheld); (ii) drops a row matched through a code whose name is
     'unrelated' (the DB-pass rule; `matched_by` 'prev_code' when the holder is in the
-    DB snapshot, 'prev_code_sheet' when the simulation created or re-coded it); and
-    (iii) applies the KEPT rows' effects. A dropped row is not sent, so it is neither
-    judged later as a holder nor counted toward the chunk: chunks fill with KEPT rows,
-    exactly as the runner slices the rebuilt payload. Chunk 1 is today's DB pass.
+    DB snapshot, 'prev_code_sheet' when the simulation created or re-coded it);
+    (iii) drops EVERY row of the chunk that reaches an employee another row of the same
+    chunk also reaches by previous code ('prev_code_shared', #487): the prev_code UPDATE
+    would apply one of them and which one is unpredictable, so none is sent and the
+    employee keeps its code; and (iv) applies the KEPT rows' effects. A dropped row is not
+    sent, so it is neither judged later as a holder nor counted toward the chunk: chunks
+    fill with KEPT rows, exactly as the runner slices the rebuilt payload. Chunk 1 is
+    today's DB pass plus (iii).
 
     Effects, read from `reseed_roster`'s write statements (same file, apply block):
       * direct match (`UPDATE ... match_via = 'direct'`, :544-581): updates status, dates,
@@ -264,6 +271,7 @@ def drop_chunked_name_code_conflicts(rows: list[dict], name_by_code: dict[str, s
     pos = 0
     while pos < len(rows):
         chunk: list[tuple[dict, dict | None, bool]] = []  # (kept row, employee matched in the pre-chunk index, by prev code)
+        shared: set[str] = set()       # codes two or more rows of this chunk reach by previous code
         while pos < len(rows) and len(chunk) < size:
             row = rows[pos]
             pos += 1
@@ -276,7 +284,16 @@ def drop_chunked_name_code_conflicts(rows: list[dict], name_by_code: dict[str, s
             code = str(row.get("guard_code") or "").strip()
             emp = match_employee(row, index, {}) if code else None
             # Decided before the chunk's effects: an earlier row of this chunk may re-code `emp` (#478).
-            chunk.append((row, emp, emp is not None and emp["guard_code"] != code))
+            by_prev = emp is not None and emp["guard_code"] != code
+            if by_prev:
+                twin = next((i for i, (_, e, p) in enumerate(chunk) if p and e is emp), None)
+                if twin is not None:            # hold the earlier row back too: its slot is free again
+                    shared.add(emp["guard_code"])
+                    dropped.append(_drop_record(chunk.pop(twin)[0], emp, "prev_code_shared"))
+                if emp["guard_code"] in shared:
+                    dropped.append(_drop_record(row, emp, "prev_code_shared"))
+                    continue
+            chunk.append((row, emp, by_prev))
         # Effects, applied together: the whole chunk was judged against the pre-chunk state.
         inserted_names: set[str] = set()
         for row, emp, by_prev in chunk:

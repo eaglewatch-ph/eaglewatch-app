@@ -137,7 +137,7 @@ export function ManhourDeviationPdf({
               Deviation is judged against billed + temporary.
             </Text>
             <Text style={pdfStyles.footerText}>
-              No record = authorized shift with nothing filed. Short = filed below authorized. Extra = above it. Deviation = extra – no record – short.
+              No record = authorized shift with nothing filed. Short = filed below authorized. Extra = above it. Deviation = extra – no record – short (each rounded to 0.1 h).
             </Text>
           </View>
         )}

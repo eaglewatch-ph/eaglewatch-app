@@ -240,14 +240,8 @@ export function ReviewPanel(props: ReviewPanelProps) {
   const noPostsForDar = leavesDarWithoutPosts({ live, items: proposal.items, darOn, enableDar })
   const canApprove = canEdit && !noChanges && !noPostsForDar && gate.canApprove && issues.length === 0
 
-  // A server-action call that REJECTS must not escape the handler, or the page falls to the error screen with the busy flag stuck (h34). The write may have
-  // landed, so show the fixed note, unlock, and re-read once (never after a signed-out rejection).
-  function rejected(e: unknown, step: 'link' | 'approve' | 'reject', fallback: string) {
-    addBreadcrumbLazy('action.rejected', `post-proposals:${step}`)
-    setActionError(actionFailureText(e, fallback))
-    setBusy(null)
-    if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
-  }
+  // Each catch below: a server-action call that REJECTS must not escape the handler, or the page falls to the error screen with the busy flag stuck (h34).
+  // The write may have landed, so show the fixed note, unlock, and re-read once (never after a signed-out rejection).
 
   async function handleLinkIdof(value: string) {
     setActionError(null)
@@ -264,7 +258,10 @@ export function ReviewPanel(props: ReviewPanelProps) {
       toast.success(nextId ? 'IDOF linked.' : 'IDOF unlinked.')
     } catch (e) {
       setLinkedIdofId(undefined)
-      rejected(e, 'link', nextId ? maybeDoneText('Link', 'linked') : maybeDoneText('Unlink', 'unlinked'))
+      addBreadcrumbLazy('action.rejected', 'post-proposals:link')
+      setActionError(actionFailureText(e, nextId ? maybeDoneText('Link', 'linked') : maybeDoneText('Unlink', 'unlinked')))
+      setBusy(null)
+      if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
     }
   }
 
@@ -281,7 +278,10 @@ export function ReviewPanel(props: ReviewPanelProps) {
       if (!res.ok) { setActionError(res.error); return }
       toast.success('Proposal approved.')
     } catch (e) {
-      rejected(e, 'approve', maybeDoneText('Approve', 'approved'))
+      addBreadcrumbLazy('action.rejected', 'post-proposals:approve')
+      setActionError(actionFailureText(e, maybeDoneText('Approve', 'approved')))
+      setBusy(null)
+      if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
     }
   }
 
@@ -298,7 +298,10 @@ export function ReviewPanel(props: ReviewPanelProps) {
       if (!res.ok) { setActionError(res.error); return }
       toast.success('Proposal rejected.')
     } catch (e) {
-      rejected(e, 'reject', maybeDoneText('Reject', 'rejected'))
+      addBreadcrumbLazy('action.rejected', 'post-proposals:reject')
+      setActionError(actionFailureText(e, maybeDoneText('Reject', 'rejected')))
+      setBusy(null)
+      if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
     }
   }
 

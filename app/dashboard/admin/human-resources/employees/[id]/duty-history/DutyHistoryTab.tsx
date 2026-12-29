@@ -30,7 +30,7 @@ const STATUS_TONE: Record<string, string> = {
   on_time:   'bg-green-300',
   undertime: 'bg-amber-300',
   day_off:   'bg-gray-200',
-  unfiled_off: 'bg-gray-100 border border-dashed border-gray-400',
+  unfiled_off: 'bg-muted border border-dashed border-muted-foreground',
   leave:     'bg-blue-200',
   absent:    'bg-red-300',
 }

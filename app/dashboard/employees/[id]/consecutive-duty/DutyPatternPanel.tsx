@@ -235,7 +235,7 @@ export default async function DutyPatternPanel({
         workDate: date,
         statusLabel: 'No duty (day off, not filed)',
         statusCls: 'bg-sky-50 text-sky-700 border-sky-300 border-dashed',
-        rowCls: date === focusDate ? 'hover:bg-gray-50 border-l-4 border-l-amber-500' : 'hover:bg-gray-50',
+        rowCls: date === focusDate ? 'hover:bg-muted border-l-4 border-l-amber-500' : 'hover:bg-muted',
         isFocus: date === focusDate,
         dutyStreak: null,
         offStreak: null,

@@ -242,7 +242,7 @@ export const POSITION_OPTIONS = ['Guard', 'CCTV', 'Lobby']
 export const COL_NUM       = 'w-10'
 export const COL_CODE      = 'w-28'
 export const COL_STAT      = 'w-40'
-export const COL_NAME      = 'w-60'
+export const COL_NAME      = 'w-64'
 export const COL_POS       = 'w-32'
 export const COL_DETACH    = 'w-40'
 export const COL_CONTACT   = 'w-36'
@@ -251,15 +251,16 @@ export const COL_HEIGHT    = 'w-20'
 export const COL_AGE       = 'w-16'
 export const COL_EDUCATION = 'w-48'
 export const COL_DATE      = 'w-28'
-export const COL_SOUNDOFF  = 'w-48'
+// Wide enough for the arrival pill and "Record Arrival" on one line (48px rows).
+export const COL_SOUNDOFF  = 'w-64'
 export const COL_PERIOD    = 'w-52'
 export const COL_REASON    = 'w-48'
 export const COL_REMARKS   = 'w-56'
 export const COL_3RD_DAY   = 'w-36'
 export const COL_DAYS_DUE  = 'w-28'
 // Trailing "Action" column — inline quick-file buttons (File movement / File
-// request). On-Duty rows carry both buttons, so it needs room for two.
-export const COL_ACTION    = 'w-52'
+// request). On-Duty rows carry three compact buttons, on ONE line.
+export const COL_ACTION    = 'w-[16.5rem]'
 
 // Service Record columns (PR1 + PR3).
 export const COL_EW_TENURE  = 'w-44'

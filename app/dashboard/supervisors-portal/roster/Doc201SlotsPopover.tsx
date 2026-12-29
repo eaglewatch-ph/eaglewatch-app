@@ -61,7 +61,11 @@ const SLOT_TONE = {
   pending: 'text-gray-400',
 } as const
 
-export default function Doc201SlotsPopover({ g }: { g: GuardRow }) {
+export default function Doc201SlotsPopover({ g, triggerLabel }: {
+  g: GuardRow
+  /** Replaces "all N docs" (the roster table's "+N more"). */
+  triggerLabel?: string
+}) {
   const slots = slotsFor(g)
   if (slots.length === 0) return null
 
@@ -82,7 +86,7 @@ export default function Doc201SlotsPopover({ g }: { g: GuardRow }) {
           // touch-target gap a reviewer flagged on the un-padded original.
           className="relative inline-flex text-[10px] text-gray-400 hover:text-gray-700 underline decoration-dotted underline-offset-2 rounded outline-none focus-visible:ring-2 focus-visible:ring-blue-500 after:absolute after:-inset-3.5 after:content-['']"
         >
-          all {DOC201_DOC_KEYS.length} docs
+          {triggerLabel ?? `all ${DOC201_DOC_KEYS.length} docs`}
         </button>
       </PopoverTrigger>
       {/* This is a Disclosure (ARIA APG), not a Dialog. role="group" (rather

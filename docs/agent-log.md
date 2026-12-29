@@ -282,3 +282,4 @@ full record.
 - 2026-12-29 · #492 · A blank day with no duty anywhere now shows as a day off that was not filed · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 465 runs (180 high)
 - 2026-12-29 · #502 · Roster import: hold back rows that share one previous code (#487) · risk high · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 467 runs (181 high)
 - 2026-12-29 · #492 · A blank day with no duty anywhere now shows as a day off that was not filed · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 474 runs (186 high)
+- 2026-12-29 · #513 · A blank day before a site started filing is no longer called a day off · risk medium · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 480 runs (189 high)

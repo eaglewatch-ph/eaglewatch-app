@@ -17,6 +17,7 @@ vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: breadcrumb }
 vi.mock('../actions', () => ({ saveTierVersion: save }))
 
 import TiersEditor from '../TiersEditor'
+import { dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 import { stubPing, settleProbes, resetSafeRefresh } from '@/__tests__/helpers/safe-refresh'
 import { toast } from '@/__tests__/helpers/sonner-mock'
 import { UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
@@ -30,6 +31,7 @@ function renderEditor() {
 }
 async function clickSave() {
   fireEvent.click(saveBtn())
+  fireEvent.click(await dialogBtn('Save new version'))
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
   expect(save).toHaveBeenCalledWith({
     effectiveFrom: '2026-10-06',
@@ -38,7 +40,11 @@ async function clickSave() {
   })
 }
 // Wait for the transition to settle (control re-enabled) before asserting a count.
-const settled = () => waitFor(() => expect(screen.getByRole('button', { name: 'Save as new version' })).toBeEnabled())
+const settled = () => waitFor(() => {
+  const button = screen.getByRole('button', { name: 'Save as new version' })
+  expect(button).toBeEnabled()
+  expect(button).not.toHaveAttribute('aria-disabled')
+})
 
 let ping: ReturnType<typeof stubPing>
 beforeEach(() => { vi.clearAllMocks(); ping = stubPing() })

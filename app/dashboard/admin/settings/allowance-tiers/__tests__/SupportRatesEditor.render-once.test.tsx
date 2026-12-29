@@ -58,6 +58,57 @@ describe('SupportRatesEditor — one render per click', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
+  // The failure caught: a re-read that did not come back took the editor away, with the typed amount and the message of the refused save.
+  it('a rates read that does not come back keeps the typed amount and the message, with Save held', async () => {
+    save.mockResolvedValue({ error: 'Could not save the support rates. Please try again.' })
+    const { rerender } = render(<SupportRatesEditor rates={{ 'Safety Marshal': '500' }} />)
+    const box = () => screen.getByRole('textbox', { name: /Safety Marshal/ })
+    fireEvent.change(box(), { target: { value: '750' } })
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(screen.getByText('Could not save the support rates. Please try again.')).toBeInTheDocument())
+    await settled()
+    rerender(<SupportRatesEditor rates={null} />)
+    expect(box()).toHaveValue('750')
+    expect(screen.getByText('Could not save the support rates. Please try again.')).toBeInTheDocument()
+    expect(screen.getByText(/load the support role rates/)).toBeInTheDocument()
+    expect(saveBtn()).toBeDisabled()
+  })
+
+  // The failure caught: the untouched box stayed blank after a later read brought a stored rate, and Save then deleted it.
+  it('a later read fills an untouched box and keeps the edited one', async () => {
+    save.mockResolvedValue({ ok: true })
+    const { rerender } = render(<SupportRatesEditor rates={{ 'Safety Marshal': '500' }} />)
+    const box = (name: RegExp) => screen.getByRole('textbox', { name })
+    fireEvent.change(box(/Safety Marshal/), { target: { value: '750' } })
+    rerender(<SupportRatesEditor rates={null} />)
+    rerender(<SupportRatesEditor rates={{ 'Safety Marshal': '500', CCTV: '1500' }} />)
+    expect(box(/Safety Marshal/)).toHaveValue('750')
+    expect(box(/CCTV/)).toHaveValue('1500')
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0]).toEqual({ 'Safety Marshal': '750', CCTV: '1500' })
+    await settled()
+  })
+
+  // The failure caught: a saved blank still counted as an edit, so a rate stored by someone else afterwards was deleted by the next save.
+  it('after a save that landed, a later read fills the saved box', async () => {
+    save.mockResolvedValue({ ok: true })
+    const { rerender } = render(<SupportRatesEditor rates={{ 'Safety Marshal': '500', CCTV: '500' }} />)
+    const box = (name: RegExp) => screen.getByRole('textbox', { name })
+    fireEvent.change(box(/CCTV/), { target: { value: '' } })
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved.'))
+    await settled()
+    rerender(<SupportRatesEditor rates={null} />)
+    rerender(<SupportRatesEditor rates={{ 'Safety Marshal': '500', CCTV: '1500' }} />)
+    expect(box(/CCTV/)).toHaveValue('1500')
+    fireEvent.change(box(/Safety Marshal/), { target: { value: '750' } })
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    expect(save.mock.calls[1][0]).toEqual({ 'Safety Marshal': '750', CCTV: '1500' })
+    await settled()
+  })
+
   it('rejects: PR B message (no raw text), breadcrumb, refresh x1, control re-enabled', async () => {
     save.mockRejectedValue(new Error('socket hang up'))
     renderEditor()

@@ -35,3 +35,15 @@ export function resolveSupportRates(rows: { key: string; value: string | null }[
   }
   return out
 }
+
+/** An amount as typed. Blank = null (clears the default). Stripping the odd characters instead turned
+ *  "abc" into 0, so anything that is not a plain amount (₱ / PHP, spaces, thousands commas allowed) is refused.
+ *  Centavos and nine peso digits at most: past that String() can write an exponent, which this refuses on the next load. */
+export function parseSupportRate(raw: string): { ok: true; value: string | null } | { ok: false } {
+  const trimmed = raw.trim()
+  if (trimmed === '') return { ok: true, value: null }
+  const amount = trimmed.replace(/^(₱|PHP)/i, '').replace(/\s/g, '')
+  if (!/^(\d{1,3}(,\d{3})+(\.\d{0,2})?|\d+(\.\d{0,2})?|\.\d{1,2})$/.test(amount)) return { ok: false }
+  const n = Number(amount.replace(/,/g, ''))
+  return n < 1_000_000_000 ? { ok: true, value: String(n) } : { ok: false }
+}

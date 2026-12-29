@@ -32,6 +32,7 @@ vi.mock('../bulk-invite-actions', () => ({
 }))
 
 import BulkInviteDialog from '../BulkInviteDialog'
+import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 import { BULK_INVITE_COHORT_LABELS, OPEN_BULK_INVITE_EVENT, type BulkInviteCohort } from '@/lib/training/bulk-invite'
 
 const COUNTS = { assigned_track: 1, in_process: 2, all_unprovisioned: 3 }
@@ -132,7 +133,7 @@ describe('<BulkInviteDialog> a list that did not load', () => {
 
   it('after a send whose reload does not load, the old list is not offered again until Retry loads', async () => {
     sendInvites.mockResolvedValue({ ok: true, results: [{ employeeId: 'g1', email: 'g1@example.test', ok: true }] })
-    fetchCandidates.mockResolvedValueOnce({ ok: false, error: 'nope' })
+    fetchCandidates.mockResolvedValueOnce({ ok: false, error: "Couldn't load the people to invite. Please try again." })
     render(<BulkInviteDialog initial={oldList} />)
     await click(/bulk invite/i)
     tickGuard('Sample Guard One')
@@ -162,6 +163,19 @@ describe('<BulkInviteDialog> a list that did not load', () => {
     expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load the people to invite.")
     expect(screen.getByRole('button', { name: /^Send \d/ })).toBeDisabled()
     expect(screen.queryByText(/network down/)).not.toBeInTheDocument()
+  })
+
+  // The failure caught: a refusal the action answered with is shown as a connection problem, so Retry is pressed in vain.
+  it('shows the reason a load was refused, and says signed out when that is the reason', async () => {
+    fetchCandidates.mockResolvedValueOnce({ ok: false, error: 'Read-only access for your classification' })
+    render(<BulkInviteDialog initial={oldList} />)
+    await click(/bulk invite/i)
+    await click(new RegExp(BULK_INVITE_COHORT_LABELS.in_process))
+    expect(screen.getByRole('alert')).toHaveTextContent('Read-only access for your classification')
+
+    fetchCandidates.mockResolvedValueOnce({ ok: false, error: 'Not signed in' })
+    await click('Retry')
+    expect(screen.getByRole('alert')).toHaveTextContent(SIGNED_OUT_NOTE)
   })
 })
 
@@ -249,5 +263,38 @@ describe('<BulkInviteDialog> a run that loses a call', () => {
 
     await click('Done')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  // The failure caught: a call turned away for no session never ran, yet the list and CSV say the invite may have gone out.
+  it('lists a signed-out batch as not sent, not as not confirmed', async () => {
+    sendInvites.mockRejectedValueOnce(new Error(SIGNED_OUT_BODY))
+    render(<BulkInviteDialog initial={oldList} />)
+    await click(/bulk invite/i)
+    tickGuard('Sample Guard One')
+    await click('Send 1 invite')
+
+    expect(screen.getByText('0 sent · 0 failed · 1 not sent')).toBeInTheDocument()
+    expect(screen.queryByText(/Not confirmed means/)).not.toBeInTheDocument()
+  })
+
+  // The failure caught: retrying the failed ones of a complete run drops the sent rows and their notes from the result and CSV.
+  it('keeps the sent rows and their notes when a retry after a complete run loses its call', async () => {
+    sendInvites
+      .mockResolvedValueOnce({
+        ok: true,
+        results: [
+          { employeeId: 'g1', email: 'g1@example.test', ok: true, note: 'The new address was not saved on the profile.' },
+          { employeeId: 'g2', email: 'g2@example.test', ok: false, error: 'Refused' },
+        ],
+      })
+      .mockRejectedValueOnce(new Error('dropped'))
+    render(<BulkInviteDialog initial={{ ...initial, candidates: [guard('g1', 'Sample Guard One'), guard('g2', 'Sample Guard Two')] }} />)
+    await click(/bulk invite/i)
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select all/ }))
+    await click('Send 2 invites')
+    await click('Retry 1 failed')
+
+    expect(screen.getByText('1 sent · 0 failed · 1 not confirmed')).toBeInTheDocument()
+    expect(screen.getByText('The new address was not saved on the profile.')).toBeInTheDocument()
   })
 })

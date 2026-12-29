@@ -169,7 +169,11 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
         return
       }
       if (cohortGenRef.current !== gen) return
-      if (!r.ok) { setLoadError(undefined); setStaleCohort(cohort); return }
+      if (!r.ok) {
+        setLoadError(r.error === 'Not signed in' ? SIGNED_OUT_NOTE : r.error)
+        setStaleCohort(cohort)
+        return
+      }
       setData(r.data)
       setStaleCohort(null)
       onLoaded?.()
@@ -305,8 +309,8 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
         addBreadcrumbLazy('action.rejected', 'training:bulk-invite-send')
         setSignedOut(isSignedOutRejection(e))
         setFatal(actionFailureText(e, maybeDoneText('Sending', 'sent')))
-        // The call may have landed: these people are neither sent nor safe to retry.
-        acc.push(...unanswered(batch, 'not confirmed'))
+        // The call may have landed: these people are neither sent nor safe to retry. A signed-out call never ran.
+        if (!isSignedOutRejection(e)) acc.push(...unanswered(batch, 'not confirmed'))
         break
       }
       if (!r.ok) { setFatal(r.error); break } // rate limit / auth — stop the drive, keep partials
@@ -327,15 +331,14 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
 
   function retryFailed() {
     const failed = results.filter((r) => r.outcome === 'failed' && r.employeeId)
-    // A run that left people unsent or unconfirmed keeps its other rows: replacing them would lose those people.
-    const incomplete = results.some((r) => r.outcome === 'not sent' || r.outcome === 'not confirmed')
     void runSend(
       failed.map((r) => ({
         employeeId: r.employeeId,
         email: r.email,
         guardName: nameById.get(r.employeeId) ?? '',
       })),
-      incomplete ? results.filter((r) => r.outcome !== 'failed') : [],
+      // The other rows stay: replacing them would lose who was sent, their notes and anyone left unsent.
+      results.filter((r) => r.outcome !== 'failed'),
     )
   }
 

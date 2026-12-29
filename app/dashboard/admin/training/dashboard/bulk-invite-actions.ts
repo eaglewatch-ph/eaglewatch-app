@@ -83,7 +83,10 @@ export async function sendBulkTrainingInvites(
     }
 
     const sentTo = t.email.trim().toLowerCase()
-    if (row.ok && currentEmail && sentTo !== currentEmail.get(t.employeeId)) {
+    if (row.ok && !currentEmail) {
+      // Which addresses were typed in is unknown here, so every sent row says it.
+      row.note = 'If you typed a new address, it was not saved on the profile.'
+    } else if (row.ok && currentEmail && sentTo !== currentEmail.get(t.employeeId)) {
       // Apart from the send: a lost profile write must not turn a sent invite into a failed one.
       try {
         // As the operator (x-ew-actor): the employee edit history names them (#2746).

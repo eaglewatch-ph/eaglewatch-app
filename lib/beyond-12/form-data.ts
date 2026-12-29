@@ -6,6 +6,7 @@
 // dependencies that cannot be true. Keys the database owns (stage, acknowledgements, submitted_by ...) are never read from the form.
 
 import { phtLocalToIso } from '@/lib/datetime/pht'
+import { RECALL_FIELDS } from './validate'
 
 export type ReportPayload = Record<string, string | boolean | null>
 
@@ -42,5 +43,7 @@ export function toReportPayload(fd: FormData): ReportPayload {
   for (const [prefix, column] of Object.entries(CLOCK_COLUMNS)) out[column] = clockInstant(fd, prefix)
   const hazard = read(fd, 'hazard_pay')
   out.hazard_pay = hazard === 'yes' ? true : hazard === 'no' ? false : null
+  // "No guard was recalled" (Beyond 12 only): whatever a recalled field holds is not sent.
+  if (read(fd, 'guard_recalled') === 'no' && out.report_type !== 'unmanned_post') for (const f of RECALL_FIELDS) out[f] = null
   return out
 }

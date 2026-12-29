@@ -236,6 +236,19 @@ describe('DtrPivotTable supervisors view: tiles and totals', () => {
     expect(writeParams.mock.calls.map((c) => c[0])).toEqual(['det=det-1&status=unconfirmed', 'det=det-1'])
   })
 
+  // The view prints no other date range, so a period label on a custom range misstates what the grid shows.
+  it('shows a range as custom unless both its ends are the period\'s', () => {
+    const payrollPeriods = [{ id: 'p-1', start: D1, end: '2026-06-15' }]
+    const selected = () =>
+      [...document.querySelectorAll('select')].find((el) => el.querySelector('option[value="p-1"]'))!.selectedOptions[0]
+    renderIt({ ...viewProps(), payrollPeriods })
+    expect(selected().value).toBe('p-1')
+    cleanup()
+
+    renderIt({ ...viewProps(), payrollPeriods, periodEnd: '2026-06-16' })
+    expect(selected().textContent).toMatch(/^Custom: /)
+  })
+
   it('totals each day of every site in the Grand Total row, with thousands separators', () => {
     const big = (id: string, shift: 'DS' | 'NS') => ({ ...guard(id, `Guard ${id}`, shift, shift), totalHours: 1200, days: { [D1]: { ...cell(`${id}-1`, shift), hours: 1200 } } })
     const [first] = viewProps().detachmentBlocks

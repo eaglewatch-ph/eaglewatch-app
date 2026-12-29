@@ -547,7 +547,7 @@ export default function DtrPivotTable({
   const grandTotal = filtered.reduce((acc, b) => acc + b.totalHours, 0)
   const dayTotals = supervisorView ? grandDayTotals(filtered, dates) : {}
   const total = (n: number) => (supervisorView ? formatTotal(n) : n)
-  const selectedPeriodId = payrollPeriods.find((p) => p.start === periodStart)?.id ?? ''
+  const selectedPeriodId = payrollPeriods.find((p) => p.start === periodStart && p.end === periodEnd)?.id ?? ''
 
   function onSearchBlur() {
     if (search !== currentSearch) navigate({ q: search || null })

@@ -49,6 +49,10 @@ const CASES: Case[] = [
   { name: 'one-letter typo in the first name', row: { name: 'Kilo, Alpho Delta' }, employees: [employee({ fullName: 'Kilo, Alpha Delta' })], expected: 'toMark' },
   { name: 'initial as the first given name', row: { name: 'Kilo, A.' }, expected: 'toMark' },
   { name: 'blank sheet name', row: { name: '' }, expected: 'name_differs' },
+  { name: 'an initial does not excuse another full given name', row: { name: 'Kilo, A. Bravo' }, employees: [employee({ fullName: 'Kilo, Alpha Delta' })], expected: 'name_differs' },
+  { name: 'a sheet name without a comma', row: { name: 'Bravo Delta Kilo' }, employees: [employee({ fullName: 'Kilo, Alpha Delta' })], expected: 'name_differs' },
+  { name: 'no surname in the sheet', row: { name: ', Alpha' }, expected: 'name_differs' },
+  { name: 'another surname sharing a particle', row: { name: 'Dela Kilo, Alpha' }, employees: [employee({ fullName: 'Dela Lima, Alpha' })], expected: 'name_differs' },
   { name: 'unreadable date', doc: { passed: null, flags: ['unreadable_date'] }, expected: 'unreadable_date' },
   { name: 'passed tomorrow', doc: { passed: '2026-12-30', expiry: '2027-03-01' }, expected: 'passed_future' },
   { name: 'passed today', doc: { passed: TODAY }, expected: 'toMark' },
@@ -104,6 +108,14 @@ describe('planOriginals', () => {
     expect(planOriginals({ ...input, records: [record()], rows: [row()] }).toMark).toEqual([
       { employeeId: 'e1', docKey: 'nbi_clearance', generation: GEN, receivedOn: '2026-03-10', expiry: '2027-03-01', guardCode: 'G-1', guardName: 'Kilo, Alpha' },
     ])
+  })
+
+  it('a verify-expiry note on one of two rows holds the paper back', () => {
+    const plan = planOriginals({
+      rows: [row({}, { flags: ['verify_expiry'] }), row({ rowNo: 4 })],
+      employees: [employee()], records: [record()], receipts: [], today: TODAY,
+    })
+    expect(plan.toMark).toEqual([])
   })
 
   it('marks a paper listed on two rows once, with the later passed date', () => {

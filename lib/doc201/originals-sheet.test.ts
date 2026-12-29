@@ -127,12 +127,13 @@ describe('readOriginalsWorkbook', () => {
       ['Category', 'Guard code', 'Document', 'Details'],
       ['1. Original not found', 'G-1', 'NBI', 'Sheet says passed: Mar 05, 2026 but no paper'],
       ['1. Original not found', 'G-1', 'Police', 'Sheet says passed Feb 30, 2026 but no paper'],
+      ['1. Original not found', 'G-1', 'Brgy', 'Sheet says passed Mar 05, 20256 but no paper'],
       // A readable date beside an unreadable one does not clear the unreadable one.
       ['1. Original not found', 'G-1', 'Drug', 'passed Jan 02, 2025, later passed 03/05/2026'],
     ]
     const dates = pair('2027-03-01', '2026-03-05')
-    const sheet = await readOriginalsWorkbook(workbook([{ drug: dates, nbi: dates, police: dates }], { toCheck }))
-    expect(sheet.rows[0].docs.map((d) => d.flags)).toEqual([['doubted'], ['doubted'], ['doubted']])
+    const sheet = await readOriginalsWorkbook(workbook([{ drug: dates, nbi: dates, brgy: dates, police: dates }], { toCheck }))
+    expect(sheet.rows[0].docs.map((d) => d.flags)).toEqual([['doubted'], ['doubted'], ['doubted'], ['doubted']])
   })
 
   it('doubts a paper from To Check only while its date is still the sheet date', async () => {

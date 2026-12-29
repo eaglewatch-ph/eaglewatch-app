@@ -123,7 +123,7 @@ const ANY_DATE = '*'
 
 /** Every "passed Mon DD, YYYY" in a To Check details cell, as YYYY-MM-DD; plus ANY_DATE when a "passed" date there is unreadable. */
 function passedDates(details: string): string[] {
-  const read = [...details.matchAll(/passed\s+([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/gi)].flatMap((m) => {
+  const read = [...details.matchAll(/passed\s+([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?!\d)/gi)].flatMap((m) => {
     const month = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1
     const iso = `${m[3]}-${String(month).padStart(2, '0')}-${m[2].padStart(2, '0')}`
     return isIsoDate(iso) ? [iso] : [] // an unknown month or a day like 30 Feb is not a date

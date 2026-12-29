@@ -3,7 +3,7 @@
 // offered to it.
 
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
-import { hasGivenNameEvidence, isDifferentPerson, nameTokens, sameWord } from './code-name-mismatch'
+import { nameTokens, sameWord } from './code-name-mismatch'
 import type { OriginalsDoc, OriginalsDocKey, OriginalsRow } from './originals-sheet'
 
 export interface OriginalsEmployee {
@@ -96,18 +96,21 @@ function twelveMonthsAfter(date: string): string {
 }
 
 /**
- * Stricter than the shared name checks, which forgive what they cannot judge: a receipt is only offered when the sheet's
- * FIRST given name is one of the app's (a shared middle name is not enough). Anything inconclusive is left to a person.
+ * Stricter than the shared name checks, which forgive what they cannot judge: a receipt is only offered when the sheet name
+ * is "Surname, Given", every full surname word is in the app name, the first given name (or initial) is one of the app's and
+ * so is every other full given word. Anything inconclusive is left to a person.
  */
-function givenNameMatches(sheetName: string, appName: string | null): boolean {
-  const app = nameTokens(appName ?? '')
+function sameName(sheetName: string, appName: string | null): boolean {
   const comma = sheetName.indexOf(',')
-  if (comma < 0) return app.length > 0 && nameTokens(sheetName).some((t) => t.length >= 2) && hasGivenNameEvidence(sheetName, appName)
-  const surnames = new Set(nameTokens(sheetName.slice(0, comma)))
-  const first = nameTokens(sheetName.slice(comma + 1))[0]
-  const given = app.filter((t) => !surnames.has(t))
-  if (!first) return false
-  return given.some((a) => (first.length === 1 ? a.startsWith(first) : sameWord(first, a)))
+  if (comma < 0) return false
+  const surnames = nameTokens(sheetName.slice(0, comma))
+  const given = nameTokens(sheetName.slice(comma + 1))
+  const app = nameTokens(appName ?? '')
+  const appGiven = app.filter((t) => !surnames.includes(t))
+  const isGiven = (word: string) => appGiven.some((a) => (word.length === 1 ? a.startsWith(word) : sameWord(word, a)))
+  const full = surnames.filter((t) => t.length >= 2)
+  if (full.length === 0 || !full.every((t) => app.includes(t))) return false
+  return given.length > 0 && isGiven(given[0]) && given.every((w) => w.length === 1 || isGiven(w))
 }
 
 function group<T>(items: T[], keyOf: (item: T) => string[]): Map<string, T[]> {
@@ -150,6 +153,12 @@ export function planOriginals(input: {
     if (r.id > (latest.get(key)?.id ?? 0)) latest.set(key, r)
   }
 
+  // A verify-expiry note on any row of a paper holds it, however many other rows list it without one.
+  const verifyHeld = new Set(input.rows.flatMap((row) => {
+    const guard = row.active ? findGuard(row.guardCode) : null
+    return guard ? row.docs.filter((d) => d.flags.includes('verify_expiry')).map((d) => `${guard.id}|${d.key}`) : []
+  }))
+
   const toMark = new Map<string, OriginalsToMark>()
   const already = new Map<string, OriginalsAlready>()
   const skipped: OriginalsSkipped[] = []
@@ -167,15 +176,15 @@ export function planOriginals(input: {
     if (!guard) return skip('not_found')
     if (guard.status && LEFT.has(guard.status)) return skip('left_in_app')
     // Surname alone is not enough: a reused code may belong to another guard of the same surname.
-    if (isDifferentPerson(row.name, guard.fullName) || !givenNameMatches(row.name, guard.fullName)) return skip('name_differs')
+    if (!sameName(row.name, guard.fullName)) return skip('name_differs')
     const { passed, expiry } = doc
     if (!passed || doc.flags.includes('unreadable_date')) return skip('unreadable_date')
     if (passed > today) return skip('passed_future')
     if (!expiry || expiry <= passed || expiry > twelveMonthsAfter(passed)) return skip('expiry_misfit')
-    if (doc.flags.includes('verify_expiry')) return skip('verify_expiry')
+    const key = `${guard.id}|${doc.key}`
+    if (verifyHeld.has(key)) return skip('verify_expiry')
     if (doc.flags.includes('doubted')) return skip('doubted')
 
-    const key = `${guard.id}|${doc.key}`
     const receipt = latest.get(key)
     const current = !!record?.generation && receipt?.forGeneration === record.generation
     const who = { employeeId: guard.id, docKey: doc.key, guardCode: guard.guardCode ?? row.guardCode, guardName: guard.fullName ?? row.name }

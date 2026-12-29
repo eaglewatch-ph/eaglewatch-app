@@ -160,6 +160,7 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, o
             </div>
           </div>
 
+          {readOnly && <div className="flex justify-end gap-2"><MoveButtons row={row} {...move} /></div>}
           {!readOnly && (
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100 pt-2">
               <MoveButtons row={row} {...move} />

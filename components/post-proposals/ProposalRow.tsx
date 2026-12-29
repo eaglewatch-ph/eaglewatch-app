@@ -279,6 +279,8 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, on
         <PostHoursField fields={f} dutyWindows={dutyWindows} readOnly={readOnly || row.kind === 'deactivate'} disabled={busy} onCommit={commit} />
       </td>
       <td className="px-2 py-2 text-right whitespace-nowrap">
+        {/* A request waiting for approval: nothing to edit, and the move buttons stay, switched off, beside the reason above the table. */}
+        {readOnly && <div className="flex items-center justify-end gap-1"><MoveButtons row={row} {...move} /></div>}
         {!readOnly && row.kind !== 'deactivate' && (
           <div className="flex items-center justify-end gap-1">
             <MoveButtons row={row} {...move} />

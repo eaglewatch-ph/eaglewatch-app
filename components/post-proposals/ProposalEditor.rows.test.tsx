@@ -1,14 +1,15 @@
 // components/post-proposals/ProposalEditor.rows.test.tsx — editor behaviour that
 // lives in the rows themselves (the other editor tests mock the rows away).
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProposalEditor } from './ProposalEditor'
-import { livePost } from '@/lib/post-proposals/test-fixtures'
+import { idofLine, livePost } from '@/lib/post-proposals/test-fixtures'
+import { DAR_TICK_TEXT } from '@/lib/post-proposals/dar-posts'
 import type { Proposal } from '@/lib/post-proposals/types'
 import { resetSafeRefresh, stubPing } from '@/__tests__/helpers/safe-refresh'
 
 const actions = vi.hoisted(() => ({
-  saveProposalDraft: vi.fn(), submitProposal: vi.fn(), withdrawProposal: vi.fn(), reopenFromRejected: vi.fn(),
+  saveProposalDraft: vi.fn(), submitProposal: vi.fn(), applyProposalChanges: vi.fn(), withdrawProposal: vi.fn(), reopenFromRejected: vi.fn(),
 }))
 vi.mock('@/lib/post-proposals/actions', () => actions)
 const posts = vi.hoisted(() => ({ moveDetachmentPost: vi.fn() }))
@@ -20,7 +21,6 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/dashboard/admin/clients/detachments/target/posts',
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
-vi.mock('./ReconciliationCounter', () => ({ ReconciliationCounter: () => null }))
 vi.mock('./SeedFromIdofDialog', () => ({ SeedFromIdofDialog: () => null }))
 vi.mock('./PasteDialog', () => ({ PasteDialog: () => null }))
 vi.mock('./CloneFromDetachmentDialog', () => ({ CloneFromDetachmentDialog: () => null }))
@@ -99,5 +99,92 @@ describe('ProposalEditor — moving posts', () => {
     expect(await screen.findByText('Move failed — check your connection and try again. It may already be moved.')).toBeInTheDocument()
     await waitFor(() => expect(nav.refresh).toHaveBeenCalledTimes(1))
     expect(button('Move DS-1 down')).toBeEnabled()
+  })
+})
+
+// A saved draft that changes DS-1's hours: nothing raises the headcount, and the IDOF link is what Apply needs.
+const hoursDraft = {
+  id: 'draft', status: 'draft', updated_at: 'v1', idof_entry_id: null,
+  items: [{
+    clientKey: live[0].id, id: 'item-1', op: 'update', post_id: live[0].id, expected_updated_at: 't0', sort_order: 10,
+    post_code: 'DS-1', post_name: 'DS-1', shift_filter: 'DS', command_role: null, days_active: live[0].days_active,
+    post_type: 'permanent', area_id: null, area_name: null, ds_start: '08:00:00', ds_end: '20:00:00', ns_start: null, ns_end: null, note: null,
+  }],
+} as unknown as Proposal
+const idofs = [
+  { ...idofLine({ ds: 2, start: '2026-01-01' }), id: 'older' },
+  { ...idofLine({ ds: 2, start: '2026-06-01' }), id: 'current' },
+]
+const openApply = () => fireEvent.click(button('Apply changes'))
+const confirmApply = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Apply changes' }))
+
+describe('ProposalEditor — Apply changes', () => {
+  // Catches: an admin who may edit clients still filing a request to themselves, or a filer without that right offered an apply the server refuses.
+  it('is offered instead of Submit only with the right to apply', () => {
+    renderEditor({ canApply: true })
+    expect(button('Apply changes')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Submit for approval' })).not.toBeInTheDocument()
+    cleanup()
+    renderEditor()
+    expect(button('Submit for approval')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument()
+    cleanup()
+    renderEditor({ canApply: true, mode: 'supervisor' })
+    expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument()
+  })
+
+  // Catches: hours changed against an old IDOF because none was pre-selected, or DAR (and with it payroll) switched on without a tick.
+  it('pre-selects the current IDOF and leaves DAR off unless ticked', async () => {
+    actions.applyProposalChanges.mockResolvedValue({ ok: true, data: { postIds: [] } })
+    renderEditor({ canApply: true, proposal: hoursDraft, idofs })
+    openApply()
+    expect(screen.getByRole('combobox', { name: 'IDOF for the new duty hours' })).toHaveValue('current')
+    expect(screen.getByRole('checkbox', { name: DAR_TICK_TEXT })).not.toBeChecked()
+    confirmApply()
+    await waitFor(() => expect(actions.applyProposalChanges).toHaveBeenCalledWith(expect.objectContaining({
+      proposalId: 'draft', expectedUpdatedAt: 'v1', idofEntryId: 'current', enableDar: false,
+    })))
+  })
+
+  it('offers no DAR tick where DAR is already on', () => {
+    renderEditor({ canApply: true, proposal: hoursDraft, idofs, darOn: true })
+    openApply()
+    expect(screen.queryByRole('checkbox', { name: DAR_TICK_TEXT })).not.toBeInTheDocument()
+  })
+
+  // Catches: the editor keeping the version from before the refused apply, so every later save is refused as stale.
+  it('after a refusal goes on with the returned version of the draft', async () => {
+    actions.applyProposalChanges.mockResolvedValue({ ok: false, error: 'Refused: example reason.', current: { proposalId: 'draft', updatedAt: 'v9' }, pending: false })
+    actions.saveProposalDraft.mockResolvedValue({ ok: true, data: { proposalId: 'draft', updatedAt: 'v10' } })
+    renderEditor({ canApply: true, proposal: hoursDraft, idofs })
+    openApply()
+    confirmApply()
+    expect(await screen.findByText('Refused: example reason.')).toBeInTheDocument()
+    fireEvent.click(button('Save draft'))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'draft', expectedUpdatedAt: 'v9' })))
+  })
+})
+
+describe('ProposalEditor — a submitted request', () => {
+  // Catches: an admin editing rows the database then refuses to save.
+  it('locks the grid for an admin too, and keeps Withdraw', () => {
+    renderEditor({ canApply: true, proposal: { ...hoursDraft, status: 'submitted' } })
+    expect(screen.getByText('Waiting for approval. Approve or reject it above, or withdraw it to make changes.')).toBeInTheDocument()
+    for (const input of screen.getAllByDisplayValue('DS-1')) expect(input).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Save draft' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument()
+    expect(button('Withdraw')).toBeEnabled()
+  })
+})
+
+describe('ProposalEditor — posts on each day', () => {
+  // Catches: the table counting only what is live, so the effect of an edit on a weekday is not seen before it is sent.
+  it('counts the changes not yet saved', () => {
+    renderEditor()
+    const dayShift = () => within(screen.getByRole('table', { name: 'Posts on each day after these changes' }))
+      .getByRole('row', { name: /^DS/ }).textContent
+    expect(dayShift()).toBe('DS2222222')
+    fireEvent.click(button('+ Add row'))
+    expect(dayShift()).toBe('DS3333333')
   })
 })

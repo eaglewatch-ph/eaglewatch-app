@@ -50,6 +50,7 @@ export default async function DetachmentPostsPage({
 
   const { live, idofs, areas, dutyWindows, detachmentName } = editorContext;
   const openProposal = openRead.proposal;
+  const canEditClients = canEditSection(access, 'clients');
 
   return (
     <div className={cn(DOCUMENT_PAGE, 'py-6 space-y-4')}>
@@ -59,7 +60,9 @@ export default async function DetachmentPostsPage({
           <h1 className="text-xl font-semibold">DAR Post Pool — {detachmentName}</h1>
           <p className="text-sm text-zinc-600">
             Posts are the places guards stand; the DAR lists one line for each post.
-            Changes to posts are saved as a request and take effect once it is approved.
+            {canEditClients
+              ? ' Apply changes makes your edits live at once; Save draft keeps them for later. '
+              : ' Changes to posts are saved as a request and take effect once it is approved. '}
             Moving a post up or down takes effect at once.
           </p>
         </div>
@@ -120,7 +123,9 @@ export default async function DetachmentPostsPage({
         latestRejected={rejectedRead.proposal}
         requestReadFailed={openRead.failed || rejectedRead.failed}
         currentUserId={access?.userId}
-        canReorder={canEditSection(access, 'clients')}
+        canReorder={canEditClients}
+        canApply={canEditClients}
+        darOn={editorContext.darOn}
       />
     </div>
   );

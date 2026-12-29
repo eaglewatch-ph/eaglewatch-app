@@ -84,11 +84,11 @@ function isNextRedirect(e: unknown): boolean {
  *   anything else — a short generic message; never a stack trace or a raw uuid.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function friendlyRpcError(error: any): string {
+function friendlyRpcError(error: any, staleText?: string): string {
   if (!error) return 'Could not complete this action. Please try again.'
   const code = error.code ?? ''
   if (code === 'EWT01') {
-    return 'A post was edited since this proposal was captured. Ask the filer to refresh and resubmit.'
+    return staleText ?? 'A post was edited since this proposal was captured. Ask the filer to refresh and resubmit.'
   }
   if (code === 'P0001') {
     const msg = String(error.message ?? '').replace(/^P0001:\s*/, '').trim()
@@ -512,15 +512,20 @@ export async function linkProposalIdof(proposalId: string, idofEntryId: string |
   }
 }
 
+/** Apply's own wording: there is no filer to ask. The saved change keeps the old post version, so reloading alone would be refused again. */
+const APPLY_STALE_POST_TEXT = 'A post was changed by someone else since you started, so nothing was applied. Reload the page, then use Revert or Undo on the posts you changed, make those changes again and apply.'
+
 /** `linkedSite`: the approval was refused after the IDOF link had been written, so that site's pages still owe a revalidation. */
 type ApproveOutcome =
   | { ok: true; data: { postIds: string[]; detachmentId: string | undefined } }
   | { ok: false; error: string; linkedSite?: string }
 
-async function approveSubmitted(proposalId: string, { reviewerId, enableDar, idofEntryId, notify }: {
+async function approveSubmitted(proposalId: string, { reviewerId, enableDar, idofEntryId, notify, staleText }: {
   reviewerId: string
   enableDar: boolean
   idofEntryId: string | null
+  /** Said when a post changed meanwhile; the default speaks to a reviewer. */
+  staleText?: string
   /** Given the login that started the draft: whether to tell the filer it was reviewed. */
   notify: (filedBy: string | null) => boolean
 }): Promise<ApproveOutcome> {
@@ -578,7 +583,7 @@ async function approveSubmitted(proposalId: string, { reviewerId, enableDar, ido
     p_reviewer: reviewerId,
     p_enable_dar: enableDar,
   })
-  if (error) return { ok: false, error: friendlyRpcError(error), linkedSite }
+  if (error) return { ok: false, error: friendlyRpcError(error, staleText), linkedSite }
 
   const ids = (postIds ?? []) as string[]
   for (const id of ids) {
@@ -740,6 +745,7 @@ export async function applyProposalChanges(input: ApplyProposalChangesInput): Pr
           enableDar: input.enableDar === true,
           idofEntryId: input.idofEntryId || null,
           notify: filedBy => filedBy !== gateRes.access.userId,
+          staleText: APPLY_STALE_POST_TEXT,
         })
       : sent
     if (res.ok) {

@@ -4,8 +4,8 @@
 // only — live posts, IDOF rows, areas, duty windows, the proposal (or null),
 // a mode string, todayStr, two ids, and the latest-rejected proposal. No
 // function crosses from the Server Component page into this file. Every
-// server action (saveProposalDraft / submitProposal / withdrawProposal /
-// reopenFromRejected) is imported and called directly from here.
+// server action (saveProposalDraft / submitProposal / applyProposalChanges /
+// withdrawProposal / reopenFromRejected) is imported and called directly from here.
 //
 // Performance at Eton's 134 rows: `evaluateGate` and `validateProposal` each
 // run ONCE per state change (memoised below), never per row. `useEditorRows`
@@ -32,11 +32,12 @@ import type { DetachmentArea, DetachmentDutyWindows } from '@/lib/detachment-are
 import type { IdofEntry } from '@/types/master-lists'
 import type { LivePost, Proposal, ProposalItem } from '@/lib/post-proposals/types'
 import { liveFieldSnapshot, type EditableProposalFields } from '@/lib/post-proposals/fields'
-import { evaluateGate } from '@/lib/post-proposals/gate'
+import { describeCell, evaluateGate } from '@/lib/post-proposals/gate'
+import { DAR_ON_NO_POSTS_TEXT, leavesDarWithoutPosts } from '@/lib/post-proposals/dar-posts'
 import { deactivatedPostCodes, validateProposal } from '@/lib/post-proposals/validate'
 import { hasPermanentAuthorisation, permanentAuthorisation } from '@/lib/post-proposals/compare'
 import { draftToMatchIdof } from '@/lib/post-proposals/match'
-import { saveProposalDraft, submitProposal, withdrawProposal, reopenFromRejected } from '@/lib/post-proposals/actions'
+import { saveProposalDraft, submitProposal, applyProposalChanges, withdrawProposal, reopenFromRejected } from '@/lib/post-proposals/actions'
 import {
   editorActions, editorReducer, initialEditorState, itemToFields, sameSavedContent,
   type EditorAction, type EditorState,
@@ -51,8 +52,10 @@ import { SeedFromIdofDialog } from './SeedFromIdofDialog'
 import { PasteDialog } from './PasteDialog'
 import { CloneFromDetachmentDialog } from './CloneFromDetachmentDialog'
 import { TemplateMenu } from './TemplateMenu'
+import { ApplyChangesDialog } from './ApplyChangesDialog'
 
 const SAVED_NOT_SUBMITTED_TEXT = 'Your changes were saved, but the proposal has not been submitted yet. Press Submit for approval again to submit it.'
+const SAVED_NOT_APPLIED_TEXT = 'Your changes were saved, but they are not live yet. Press Apply changes again.'
 const DRAFT_ARRIVED_WHILE_EDITING_TEXT = 'A draft for this site was saved while you were editing. Your changes are still on screen but cannot be saved over it: copy what you need, then reload the page.'
 const DECIDED_WHILE_EDITING_TEXT = 'This request was approved or rejected while you were editing. Your unsaved changes are still here but are no longer part of a request. Check them, then save them as a new draft.'
 
@@ -81,6 +84,10 @@ export type ProposalEditorProps = {
   currentUserId?: string
   /** An admin who may edit clients: existing posts get Move up / down (the server action checks this itself). */
   canReorder?: boolean
+  /** An admin who may edit clients applies changes at once instead of submitting a request (the server action checks this itself). */
+  canApply?: boolean
+  /** DAR is on at this site. */
+  darOn?: boolean
 }
 
 /** Builds the merged live+proposal row list, reusing the previous render's
@@ -125,7 +132,8 @@ function useEditorRows(live: LivePost[], items: ProposalItem[]): EditorRow[] {
 }
 
 export function ProposalEditor(props: ProposalEditorProps) {
-  const { live, idofs, areas, dutyWindows, mode, todayStr, detachmentId, detachmentName, latestRejected, currentUserId, canReorder } = props
+  const { live, idofs, areas, dutyWindows, mode, todayStr, detachmentId, detachmentName, latestRejected, currentUserId, canReorder, darOn = false } = props
+  const applies = mode === 'admin' && !!props.canApply
   const safeRefresh = useSafeRefresh()
 
   const [state, dispatch] = useReducer(
@@ -229,8 +237,8 @@ export function ProposalEditor(props: ProposalEditorProps) {
   // ruledOut: a reconciled earlier attempt on the same version proves this one did not commit; it stays listed (its error is still reported) but never matches a refreshed draft.
   type SaveAttempt = { items: ProposalItem[]; proposalId: string | null; ruledOut?: boolean }
   const attemptsRef = useRef<SaveAttempt[]>([])
-  // The error text a Submit's save step showed: when the refresh then proves that save landed, the draft is saved but still not submitted, and the note must say so.
-  const submitSaveErrorRef = useRef<string | null>(null)
+  // The error text a Submit's (or Apply's) save step showed: when the refresh then proves that save landed, the draft is saved but went no further, and the note must say so.
+  const saveErrorRef = useRef<{ shown: string; savedNote: string } | null>(null)
   // The last `proposal` prop, to tell "the request was closed" (non-null -> null) from "there never was one in the props".
   const shownProposalRef = useRef(props.proposal)
   // The held request's rows as last saved or loaded: saveProposalDraft does not revalidate the posts page, so a prop can be behind.
@@ -253,7 +261,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
       reopenPendingId.current = null
       draftSeenWhileDirtyId.current = null
       attemptsRef.current = []
-      submitSaveErrorRef.current = null
+      saveErrorRef.current = null
       requestItemsRef.current = []
       setProposalMeta({ id: null, status: null, updatedAt: null, idofEntryId: null })
       setMatchBanner(null)
@@ -277,10 +285,10 @@ export function ProposalEditor(props: ProposalEditorProps) {
       const settledTo = attemptsRef.current.findLastIndex(a => a.proposalId === attempt.proposalId && sameSavedContent(a.items, p.items))
       attemptsRef.current = attemptsRef.current.filter((a, i) => a.proposalId !== attempt.proposalId || i > settledTo)
       for (const a of attemptsRef.current) if (a.proposalId === attempt.proposalId) a.ruledOut = true
-      const submitErr = submitSaveErrorRef.current
-      submitSaveErrorRef.current = null
-      // The "Save failed, retry" note is stale: the save did land and nothing newer is unsaved. After a Submit's save step it becomes "saved, not submitted".
-      if (sameSavedContent(state.items, p.items)) setActionError(cur => (cur !== null && cur === submitErr ? SAVED_NOT_SUBMITTED_TEXT : null))
+      const saveErr = saveErrorRef.current
+      saveErrorRef.current = null
+      // The "Save failed, retry" note is stale: the save did land and nothing newer is unsaved. After a Submit's or Apply's save step it becomes "saved, but ...".
+      if (sameSavedContent(state.items, p.items)) setActionError(cur => (cur !== null && cur === saveErr?.shown ? saveErr.savedNote : null))
       lastProposalId.current = p.id
       requestItemsRef.current = p.items
       setProposalMeta({ id: p.id, status: p.status, updatedAt: p.updated_at, idofEntryId: p.idof_entry_id })
@@ -332,13 +340,17 @@ export function ProposalEditor(props: ProposalEditorProps) {
   const issues = useMemo(() => validateProposal(live, state.items), [live, state.items])
 
   const status = proposalMeta.status
-  const readOnly = mode === 'supervisor' && (status === 'submitted' || status === 'approved')
+  // A save on a submitted request is always refused, for an admin too.
+  const readOnly = status === 'submitted' || (mode === 'supervisor' && status === 'approved')
 
   const [seedOpen, setSeedOpen] = useState(false)
   const [pasteOpen, setPasteOpen] = useState(false)
   const [cloneKind, setCloneKind] = useState<'detachment' | 'template' | null>(null)
   const [templateOpen, setTemplateOpen] = useState(false)
-  const [busy, setBusy] = useState<'save' | 'submit' | 'withdraw' | 'reopen' | 'move' | null>(null)
+  const [busy, setBusy] = useState<'save' | 'submit' | 'apply' | 'withdraw' | 'reopen' | 'move' | null>(null)
+  const [applyOpen, setApplyOpen] = useState(false)
+  // An apply was refused and the saved draft is no longer the one on screen: nothing more may be changed until the page is reloaded.
+  const [reloadNeeded, setReloadNeeded] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
   const currentCodes = useMemo(() => rows.map(r => r.fields.post_code).filter(Boolean), [rows])
@@ -404,7 +416,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
 
   async function handleSaveDraft() {
     setActionError(null)
-    submitSaveErrorRef.current = null
+    saveErrorRef.current = null
     setBusy('save')
     const closedBefore = closedCountRef.current
     const attempt: SaveAttempt = { items: state.items, proposalId: proposalMeta.id }
@@ -459,7 +471,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
         setBusy(null)
         // A refresh already reconciled THIS save: the draft is saved, but submitting by id alone could send a newer revision the user never saw, so they press Submit again.
         if (stale) { setActionError(SAVED_NOT_SUBMITTED_TEXT); return }
-        submitSaveErrorRef.current = saveRes.error
+        saveErrorRef.current = { shown: saveRes.error, savedNote: SAVED_NOT_SUBMITTED_TEXT }
         setActionError(saveRes.error)
         return
       }
@@ -484,7 +496,68 @@ export function ProposalEditor(props: ProposalEditorProps) {
         ? maybeDoneText('Submit', 'submitted')
         : `${failedText('Submit')} Your draft may already be saved, but it has not been submitted yet.`)
       // A rejected save step: if the refresh then proves the save landed, the note must turn into "saved, not submitted" rather than vanish.
-      if (!submitting) submitSaveErrorRef.current = shown
+      if (!submitting) saveErrorRef.current = { shown, savedNote: SAVED_NOT_SUBMITTED_TEXT }
+      setActionError(shown)
+      setBusy(null)
+      if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+    }
+  }
+
+  async function handleApply(choice: { idofEntryId: string | null; enableDar: boolean }) {
+    setApplyOpen(false)
+    setActionError(null)
+    saveErrorRef.current = null
+    setBusy('apply')
+    const closedBefore = closedCountRef.current
+    const sent = state.items
+    const attempt: SaveAttempt = { items: sent, proposalId: proposalMeta.id }
+    attemptsRef.current = [...attemptsRef.current, attempt]
+    try {
+      const res = await applyProposalChanges({
+        detachmentId, proposalId: proposalMeta.id, expectedUpdatedAt: proposalMeta.updatedAt, items: sent, ...choice,
+      })
+      // Refused before anything was saved: the same as a failed Save draft.
+      if (!res.ok && !('current' in res)) {
+        if (await closedMeanwhile(closedBefore)) return
+        const refreshOwed = noteServerReached() // see handleSaveDraft
+        if (refreshOwed || res.unconfirmed) await safeRefresh()
+        const stale = !settleAttempt(attempt, res.unconfirmed)
+        setBusy(null)
+        // A refresh already reconciled this save: the draft is saved, but nothing was applied.
+        if (stale) { setActionError(SAVED_NOT_APPLIED_TEXT); return }
+        saveErrorRef.current = { shown: res.error, savedNote: SAVED_NOT_APPLIED_TEXT }
+        setActionError(res.error)
+        return
+      }
+      // The changes were saved and the server revalidated this page, so no refresh of our own (h21).
+      noteServerReached()
+      attemptsRef.current = []
+      setBusy(null)
+      if (res.ok) {
+        // The request is approved and gone, and these rows are live now.
+        requestItemsRef.current = []
+        lastProposalId.current = null
+        draftSeenWhileDirtyId.current = null
+        dispatch({ type: 'savedItems', items: [] })
+        setProposalMeta({ id: null, status: null, updatedAt: null, idofEntryId: null })
+        setSelected(new Set())
+        setMatchBanner(null)
+        setActionError(null)
+        toast.success('Changes applied. The posts are live.')
+        return
+      }
+      requestItemsRef.current = sent
+      dispatch({ type: 'savedItems', items: sent })
+      setActionError(res.error)
+      const { current, pending } = res
+      if (!current) { setReloadNeeded(true); return }
+      lastProposalId.current = current.proposalId
+      setProposalMeta(m => ({ ...m, id: current.proposalId, status: pending ? 'submitted' : 'draft', updatedAt: current.updatedAt }))
+    } catch (e) {
+      addBreadcrumbLazy('action.rejected', 'post-proposals:apply')
+      const shown = actionFailureText(e, maybeDoneText('Apply', 'applied'))
+      // If the refresh then proves that only the save landed, the note must turn into "saved, not live" rather than vanish.
+      saveErrorRef.current = { shown, savedNote: SAVED_NOT_APPLIED_TEXT }
       setActionError(shown)
       setBusy(null)
       if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
@@ -561,10 +634,18 @@ export function ProposalEditor(props: ProposalEditorProps) {
     toast.success('Posts added to draft.')
   }
 
-  const controlsLocked = busy !== null || cloneKind !== null || templateOpen
+  const controlsLocked = busy !== null || cloneKind !== null || templateOpen || reloadNeeded
   // An empty request cannot be sent (submitProposal refuses it too): say why beside the disabled button.
   const nothingToSend = state.items.length === 0
   const nothingToSendNote = nothingToSend && <span className="text-xs text-muted-foreground">Add or change a post to submit.</span>
+  // Why "Apply changes" is off, in words. The DAR tick's own rule is checked in the dialog.
+  const applyBlock = !applies ? null
+    : nothingToSend ? 'Add or change a post to apply.'
+      : issues.length > 0 ? 'Fix the issues listed below first.'
+        : gate.blocking.length > 0 ? `Over the IDOF headcount: ${describeCell(gate.blocking[0])}.`
+          : leavesDarWithoutPosts({ live, items: state.items, darOn, enableDar: false }) ? DAR_ON_NO_POSTS_TEXT
+            : null
+  const sendNote = applies ? applyBlock && <span className="text-xs text-muted-foreground">{applyBlock}</span> : nothingToSendNote
 
   // A move bumps both posts' updated_at, so a change waiting on either would be refused as stale. A saved draft with no rows holds none.
   const unsaved = state.dirty && (proposalMeta.id !== null || !nothingToSend)
@@ -616,9 +697,12 @@ export function ProposalEditor(props: ProposalEditorProps) {
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ProposalStatusPill status={status} />
           <span className="text-sm text-zinc-500">{detachmentName}</span>
+          {mode === 'admin' && status === 'submitted' && (
+            <span className="text-xs text-muted-foreground">Waiting for approval. Approve or reject it above, or withdraw it to make changes.</span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {!readOnly && (
@@ -626,10 +710,16 @@ export function ProposalEditor(props: ProposalEditorProps) {
               <Button type="button" variant="outline" size="sm" className={TAP_MD} disabled={controlsLocked} onClick={handleSaveDraft}>
                 {busy === 'save' ? 'Saving…' : 'Save draft'}
               </Button>
-              <Button type="button" size="sm" className={TAP_MD} disabled={controlsLocked || issues.length > 0 || nothingToSend} onClick={handleSubmit}>
-                {busy === 'submit' ? 'Submitting…' : 'Submit for approval'}
-              </Button>
-              {nothingToSendNote}
+              {applies ? (
+                <Button type="button" size="sm" className={TAP_MD} disabled={controlsLocked || applyBlock !== null} onClick={() => setApplyOpen(true)}>
+                  {busy === 'apply' ? 'Applying…' : 'Apply changes'}
+                </Button>
+              ) : (
+                <Button type="button" size="sm" className={TAP_MD} disabled={controlsLocked || issues.length > 0 || nothingToSend} onClick={handleSubmit}>
+                  {busy === 'submit' ? 'Submitting…' : 'Submit for approval'}
+                </Button>
+              )}
+              {sendNote}
             </>
           )}
           {status === 'submitted' && (
@@ -642,6 +732,12 @@ export function ProposalEditor(props: ProposalEditorProps) {
 
       {actionError && (
         <p className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{actionError}</p>
+      )}
+      {reloadNeeded && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted px-3 py-2 text-sm text-foreground">
+          <span>Reload this page before editing.</span>
+          <Button type="button" size="sm" variant="outline" className={TAP_MD} onClick={() => window.location.reload()}>Reload page</Button>
+        </div>
       )}
 
       <ReconciliationCounter gate={gate} />
@@ -663,7 +759,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
       {issues.length > 0 && (
         <div className="rounded-md border border-rose-200 bg-rose-50 p-2">
           <p className="mb-1 text-xs font-medium text-rose-800">
-            {issues.length} issue{issues.length === 1 ? '' : 's'} to fix before submitting:
+            {issues.length} issue{issues.length === 1 ? '' : 's'} to fix before {applies ? 'applying' : 'submitting'}:
           </p>
           <ul className="space-y-0.5">
             {issues.map((iss, idx) => (
@@ -697,7 +793,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
             <p className="font-medium">This site has no posts yet — set up posts before drafting to match the IDOF.</p>
           ) : (
             <>
-              <p className="font-medium">Drafted to match the IDOF — review every line before submitting.</p>
+              <p className="font-medium">{`Drafted to match the IDOF — review every line before ${applies ? 'applying' : 'submitting'}.`}</p>
               {matchBanner.summary.length ? (
                 <ul className="mt-1 list-disc pl-5">
                   {matchBanner.summary.map(s => <li key={s}>{s}</li>)}
@@ -771,14 +867,28 @@ export function ProposalEditor(props: ProposalEditorProps) {
           <Button type="button" variant="outline" size="sm" className={TAP_MD} disabled={controlsLocked} onClick={handleSaveDraft}>
             {busy === 'save' ? 'Saving…' : 'Save'}
           </Button>
-          <Button type="button" size="sm" className={TAP_MD} disabled={controlsLocked || issues.length > 0 || nothingToSend} onClick={handleSubmit}>
-            {busy === 'submit' ? 'Submitting…' : 'Submit'}
-          </Button>
-          {nothingToSendNote}
+          {applies ? (
+            <Button type="button" size="sm" className={TAP_MD} disabled={controlsLocked || applyBlock !== null} onClick={() => setApplyOpen(true)}>
+              {busy === 'apply' ? 'Applying…' : 'Apply'}
+            </Button>
+          ) : (
+            <Button type="button" size="sm" className={TAP_MD} disabled={controlsLocked || issues.length > 0 || nothingToSend} onClick={handleSubmit}>
+              {busy === 'submit' ? 'Submitting…' : 'Submit'}
+            </Button>
+          )}
+          {sendNote}
           </div>
         </div>
       )}
 
+      {applyOpen && (
+        <ApplyChangesDialog
+          items={state.items} hoursChanged={gate.hoursChanged} idofs={idofs} todayStr={todayStr}
+          linkedIdofId={proposalMeta.idofEntryId} detachmentId={detachmentId} proposalId={proposalMeta.id} unsaved={state.dirty}
+          darOn={darOn} noPostsIfEnabled={leavesDarWithoutPosts({ live, items: state.items, darOn: false, enableDar: true })}
+          onCancel={() => setApplyOpen(false)} onConfirm={handleApply}
+        />
+      )}
       <CloneFromDetachmentDialog open={cloneKind !== null} onOpenChange={open => { if (!open) setCloneKind(null) }}
         kind={cloneKind ?? 'detachment'} detachmentId={detachmentId}
         version={{ proposalId: proposalMeta.id, expectedUpdatedAt: proposalMeta.updatedAt }} onSaved={handleCloneSaved} />

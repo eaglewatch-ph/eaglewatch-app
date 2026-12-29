@@ -17,11 +17,17 @@ export async function getInviteFunnel(): Promise<InviteFunnel> {
   const admin = createAdminClient()
   const nowIso = new Date().toISOString()
   const base = () => (admin as any).from('training_invites').select('id', { count: 'exact', head: true })
+  // A count that did not load throws, never a 0. An error-less status 0 reply is a network failure.
+  const count = async (query: any): Promise<number> => {
+    const r = await query
+    if (r.error || r.status === 0 || r.count == null) throw new Error('The invite figures read did not load', { cause: r.error })
+    return r.count
+  }
   const [sent, clicked, linked, expiredUnclicked] = await Promise.all([
-    base().then((r: any) => r.count ?? 0),
-    base().or('clicked_at.not.is.null,consumed_at.not.is.null').then((r: any) => r.count ?? 0),
-    base().not('consumed_at', 'is', null).then((r: any) => r.count ?? 0),
-    base().is('consumed_at', null).is('clicked_at', null).lt('expires_at', nowIso).then((r: any) => r.count ?? 0),
+    count(base()),
+    count(base().or('clicked_at.not.is.null,consumed_at.not.is.null')),
+    count(base().not('consumed_at', 'is', null)),
+    count(base().is('consumed_at', null).is('clicked_at', null).lt('expires_at', nowIso)),
   ])
   return { sent, clicked, linked, expiredUnclicked }
 }

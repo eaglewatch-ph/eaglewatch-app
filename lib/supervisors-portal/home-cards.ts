@@ -56,10 +56,12 @@ export async function getHomeCards(
   // the full ~600-detachment company list — keeping every .in() well under the
   // PostgREST URL-length limit (CLAUDE.md) without chunking here.
   const supabase = await createClient()
-  // Card links keep the whole header pick; a scope of exactly one detachment also deep-links with ?det so the target
-  // page lands pre-scoped (esp. daily-reports, which requires ?det).
+  // Card links keep the header keys the counts were resolved with (det / sup / view). ?dets= and ?client= are not
+  // forwarded: the counts ignore them, and a page narrowed by them would not show what was counted. A scope of exactly
+  // one detachment also deep-links with ?det so the target page lands pre-scoped (esp. daily-reports, which requires ?det).
+  const { det, sup, view } = headerScope
   const cardHref = (path: string) =>
-    portalScopeHref(`${BASE}/${path}`, headerScope, scopeIds.length === 1 ? { det: scopeIds[0] } : undefined)
+    portalScopeHref(`${BASE}/${path}`, { det, sup, view }, scopeIds.length === 1 ? { det: scopeIds[0] } : undefined)
 
   const [requests, dar, awol, deviation, addressCount] = await Promise.all([
     // 1. Pending + flagged guard requests (HEAD count).

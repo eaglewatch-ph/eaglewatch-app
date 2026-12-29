@@ -56,4 +56,15 @@ describe('Home card links', () => {
     expect(links.requests).toBe('/dashboard/supervisors-portal/movements-requests?sup=sup-1&view=officer-1')
     expect(links.awol).toBe('/dashboard/supervisors-portal/roster?sup=sup-1&view=officer-1')
   })
+
+  // Failure caught: a count over sites A and B opening a page narrowed to A (the counts never read ?dets= or ?client=).
+  it('no card link forwards a narrowing the count did not use', async () => {
+    const links = await hrefs(['dA', 'dB'], null, { dets: 'dA', client: 'c1' })
+    expect(links).toEqual({
+      requests: '/dashboard/supervisors-portal/movements-requests',
+      dar: '/dashboard/supervisors-portal/daily-reports',
+      awol: '/dashboard/supervisors-portal/roster',
+      deviation: '/dashboard/supervisors-portal/manhour-deviation',
+    })
+  })
 })

@@ -22,7 +22,14 @@ function client(tables: Tables, reads: string[], rpcRows: unknown[] = [], rpcArg
       reads.push(table)
       const res = { data: tables[table] ?? [], error: null, status: 200 }
       const chain: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'is', 'order']) chain[m] = () => chain
+      for (const m of ['select', 'eq', 'in', 'is', 'order']) chain[m] = () => chain
+      // Date bounds are honoured (on rows that have the column), so a read clipped to the window really is clipped.
+      const bound = (keep: (value: string, limit: string) => boolean) => (col: string, limit: string) => {
+        res.data = (res.data as Array<Record<string, string>>).filter((r) => r[col] === undefined || keep(r[col]!, limit))
+        return chain
+      }
+      chain.gte = bound((value, limit) => value >= limit)
+      chain.lte = bound((value, limit) => value <= limit)
       chain.range = async () => res
       chain.then = (ok: (v: unknown) => unknown) => Promise.resolve(res).then(ok)
       return chain
@@ -100,10 +107,10 @@ beforeEach(() => {
 })
 
 describe('DutyPatternPanel row scope', () => {
-  it('day rows come from the session client; the all-site duty-date read and the streak RPC use the admin client', async () => {
+  it('day rows come from the session client; the all-site duty-date and leave reads and the streak RPC use the admin client', async () => {
     await render()
     expect(state.sessionReads.filter((t) => t === 'dtr_entries')).toHaveLength(1) // day rows only, no unbounded duty-dates read
-    expect(state.adminReads).toEqual(['dtr_entries'])
+    expect(state.adminReads).toEqual(['dtr_entries', 'guard_movement_reports'])
     expect(state.adminRpcArgs).toEqual([expect.objectContaining({ p_guard_id: 'g1' })])
   })
 
@@ -134,6 +141,30 @@ describe('DutyPatternPanel row scope', () => {
     state.admin = client({ dtr_entries: [...present, { work_date: '2026-10-08', status: 'absent' }] }, state.adminReads, streakRows, state.adminRpcArgs)
     const { rows } = await render()
     expect(rows.filter((r) => r.statusLabel === UNFILED).map((r) => r.workDate)).toEqual(['2026-10-06'])
+  })
+
+  const ownDay = (d: string) => ({ ...(sessionTables.dtr_entries![0] as object), work_date: d })
+  const onDuty = (d: string) => ({ work_date: d, status: 'present' })
+
+  // Failure caught: a leave filed by someone else is hidden from this viewer by RLS, and its day is stated as a day off nobody filed.
+  it('a leave the viewer cannot read still stops an unfiled day off, and nothing of it is shown', async () => {
+    const duties = ['2026-10-07', '2026-10-05']
+    const hiddenLeave = { movement_type: 'on_sick_leave', effective_date: '2026-10-06', expected_return: '2026-10-07', review_status: 'acknowledged' }
+    state.session = client({ ...sessionTables, guard_movement_reports: [], dtr_entries: duties.map(ownDay) }, state.sessionReads)
+    state.admin = client({ dtr_entries: duties.map(onDuty), guard_movement_reports: [hiddenLeave] }, state.adminReads, streakRows, state.adminRpcArgs)
+    const { rows } = await render()
+    expect(rows.map((r) => [r.workDate, r.statusLabel])).toEqual([['2026-10-07', 'present'], ['2026-10-05', 'present']])
+  })
+
+  // Failure caught: a day off on the first or last day of the window dropped below the admin tier, because the duty on the
+  // other side of it is just outside the window.
+  it('lists a day off at either edge of the window when the viewer own duty just outside bounds it', async () => {
+    const duties = ['2026-10-22', '2026-10-20', '2026-09-24', '2026-09-22'] // window 09-23 .. 10-21
+    state.session = client({ ...sessionTables, guard_movement_reports: [], dtr_entries: duties.map(ownDay) }, state.sessionReads)
+    state.admin = client({ dtr_entries: [...duties].reverse().map(onDuty) }, state.adminReads, streakRows, state.adminRpcArgs)
+    const { rows } = await render()
+    expect(rows.map((r) => r.workDate)).toEqual(['2026-10-21', '2026-10-20', '2026-09-24', '2026-09-23'])
+    expect(rows.filter((r) => r.statusLabel === UNFILED).map((r) => r.workDate)).toEqual(['2026-10-21', '2026-09-23'])
   })
 
   it('only in-scope rendered rows are tinted by the streak output, and the streak numbers still count other sites', async () => {

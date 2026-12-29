@@ -15,7 +15,8 @@
 // all-site calculations read through the admin client and only their RESULT reaches the page (owner decision 2026-11-14):
 // the streak RPC (counts include days worked at other sites; it only tints / labels rendered rows) and the leave-window
 // closure (a leave closes at the guard's first duty day, which may be at another site; the client component receives
-// per-rendered-row "Leave-covered" labels, never the duty dates).
+// per-rendered-row "Leave-covered" labels, never the duty dates). A third all-site read, of the leave movements, only
+// stops an unfiled day off from being listed on a leave the viewer cannot read.
 
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -30,6 +31,8 @@ import { addDaysPHT } from '@/lib/datetime/pht'
 
 // Days of context shown on either side of the focus date.
 const CONTEXT_DAYS = 14
+// An unfiled day off is at most six days long, so the duties bounding one in the window are at most this far outside it.
+const EDGE_DAYS = 7
 
 export default async function DutyPatternPanel({
   guardId,
@@ -51,15 +54,15 @@ export default async function DutyPatternPanel({
 
   const track = createLoadErrorTracker('duty-pattern')
 
-  const [dtrRes, streakRes, leaveRes, dutyDatesRes, detsRes, startSoundoffRes] = await Promise.all([
+  const [dtrRes, streakRes, leaveRes, dutyDatesRes, detsRes, startSoundoffRes, allLeaveRes] = await Promise.all([
     supa
       .from('dtr_entries')
       .select('work_date, status, shift, time_in, time_out, hours_rendered, detachment_id, flag_type, is_extension, is_undertime')
       .eq('guard_id', guardId)
-      .gte('work_date', startStr)
-      .lte('work_date', endStr)
+      .gte('work_date', addDaysPHT(startStr, -EDGE_DAYS))
+      .lte('work_date', addDaysPHT(endStr, EDGE_DAYS))
       .order('work_date', { ascending: false }),
-    // 🚨 SERVICE KEY, for this read and the duty-dates read below ONLY — every other query here stays on the session
+    // 🚨 SERVICE KEY, for this read, the duty-dates read and the last read (all-site leave) ONLY — every other query here stays on the session
     // client so RLS still applies. The RPC reads a matview REVOKE'd from authenticated. For an authenticated
     // non-admin caller it is now row-scoped in SQL (streak-RPC row-scope migration), but the streak COUNTS must still
     // include days worked at other sites (owner "totals only"), which only the service path returns. The gate is
@@ -109,6 +112,14 @@ export default async function DutyPatternPanel({
       .is('deleted_at', null)
       .gte('submitted_at', `${startStr}T00:00:00+08:00`)
       .lte('submitted_at', `${endStr}T23:59:59+08:00`),
+    // Every acknowledged leave, whoever filed it (admin client): RLS hides another user's movements without an error.
+    // Used ONLY to leave a day out of the unfiled days off; rows are labelled from the session read above.
+    adminClient
+      .from('guard_movement_reports')
+      .select('movement_type, effective_date, expected_return, review_status')
+      .eq('guard_id', guardId)
+      .in('movement_type', REST_CREDITING_LEAVE_TYPES as unknown as string[])
+      .eq('review_status', 'acknowledged'),
   ])
 
   // The DTR rows ARE the table: no rows and no error is a genuinely blank
@@ -127,6 +138,7 @@ export default async function DutyPatternPanel({
   track.note('duty dates', dutyDatesRes.error)
   track.note('detachment names', detsRes.error)
   track.note('start sound-offs', startSoundoffRes.error)
+  track.note('leave records for days off', allLeaveRes.error)
   const loadError = track.failure()
 
   const dtrRows = dtrRes.data
@@ -182,7 +194,9 @@ export default async function DutyPatternPanel({
     is_extension: boolean | null
     is_undertime: boolean | null
   }
-  const rows = (dtrRows ?? []) as Row[]
+  // The read reaches past the window to judge the days off at its edges; only the window is rendered.
+  const readRows = (dtrRows ?? []) as Row[]
+  const rows = readRows.filter((r) => r.work_date >= startStr && r.work_date <= endStr)
   const PHT = new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit', hour12: false })
 
   const view: DutyPatternRow[] = rows.map((r) => {
@@ -226,14 +240,17 @@ export default async function DutyPatternPanel({
     }
   })
 
-  // Days off nobody filed, inside the window. A failed leave read would turn leave days into them, so it adds none
-  // (a failed duty-dates read leaves no dates, so none either).
+  // Days off nobody filed, inside the window. A failed all-site leave read would turn leave days into them, so it adds
+  // none (a failed duty-dates read leaves no dates, so none either).
   // Below the admin tier, only breaks between two duties the viewer can read themselves: any other break would tell
   // them when the guard was on duty (or filed something) at another site.
-  if (!leaveRes.error) {
-    const ownDates = new Set(rows.map((r) => r.work_date))
+  if (!allLeaveRes.error) {
+    const allLeave = (allLeaveRes.data ?? []) as LeaveMovement[]
+    const ownDates = new Set(readRows.map((r) => r.work_date))
     const mayUse = (date: string) => isAdmin || ownDates.has(date)
-    for (const date of unfiledDaysOff(dutyDates, new Set(allDays.map((d) => d.work_date)), isOnLeave, mayUse)) {
+    // A row filed between the two DTR reads is only in the viewer's own: it is not a blank day either.
+    const rowDates = new Set([...allDays.map((d) => d.work_date), ...ownDates])
+    for (const date of unfiledDaysOff(dutyDates, rowDates, (d) => isDateOnLeave(d, allLeave, dutyDates), mayUse)) {
       if (date < startStr || date > endStr) continue
       view.push({
         workDate: date,

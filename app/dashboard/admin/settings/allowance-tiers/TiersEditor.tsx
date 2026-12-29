@@ -233,7 +233,7 @@ export default function TiersEditor({ current, currentVersion, canEdit = true, t
       )}
       {savedMsg && <p role="status" className="mt-4 text-sm text-success-fg">{savedMsg}</p>}
 
-      <div className="mt-4 flex justify-end">
+      <div className="mt-4">
         <Button type="button" onClick={handleSave} aria-disabled={isPending || undefined} className={cn(TAP_MD, isPending && SOFT_DISABLED)}>
           {isPending ? 'Saving…' : 'Save as new version'}
         </Button>

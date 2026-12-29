@@ -293,3 +293,4 @@ full record.
 - 2026-12-29 · #522 · A DAR shift counts its scheduled hours; extra time counts only when approved · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 551 runs (217 high)
 - 2026-12-29 · #515 · Rehired guards get their login back · risk high · rounds 3 · arbiter 3 (fix-verify 1) · merged · Codex 7d: 562 runs (220 high)
 - 2026-12-29 · #538 · A site with DAR on keeps at least one active post, and the queue says so (#499) · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 566 runs (221 high)
+- 2026-12-29 · #518 · Training dashboard: standard list look, honest messages when data can't load, and people counted once (EWDS H13) · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 567 runs (222 high)

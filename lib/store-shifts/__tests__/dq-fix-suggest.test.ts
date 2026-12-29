@@ -285,6 +285,22 @@ describe('suggestDqFix — night idof_no_window on a day-only client', () => {
     const fix = suggestDqFix(item({ detId: 'ps', shift: 'night', kind }), { ...e, savedCount: true, savedDs: 1, savedNs: 1 }, { ...CTX, dayOnly: true })
     expect(fix.primary).toMatchObject({ action: 'open_link', label: 'Open the store page', href: '/dashboard/admin/clients/detachments/ps' })
     expect(fix.alternatives).toEqual([])
-    expect(fix.warnings).toEqual(['This store runs on its saved guard count, so filing only a night reduction would also remove its day guards. Sort out its guard orders on the store page.'])
+    expect(fix.warnings).toEqual(['This store runs on its saved guard count, not on a guard order, so a reduction should not be filed on its own. Sort out its guard orders on the store page.'])
+  })
+
+  // Same ledger rule on a client with both shifts: the "post was cut" alternative would drop the OTHER shift's saved guards.
+  it('a saved-count store is not offered a lone "post was cut" reduction while the other shift has saved guards', () => {
+    const both = { ...e, savedCount: true, savedDs: 1, savedNs: 1 }
+    for (const shift of ['day', 'night'] as const) {
+      const fix = suggestDqFix(item({ detId: 'mc', shift, kind: 'idof_no_window' }), both, CTX)
+      expect(fix.primary.action).toBe('fill_window')
+      expect(fix.alternatives.map((o) => o.action)).toEqual(['open_link'])
+    }
+    // half-typed times already lead with the store page: it is not listed twice
+    const half = suggestDqFix(item({ detId: 'mc', shift: 'day', kind: 'idof_no_window' }), { ...both, window: { ...both.window, day: { start: '06:00:00', end: null } } }, CTX)
+    expect([half.primary.action, half.alternatives]).toEqual(['open_link', []])
+    // nothing else to lose: the reduction stays
+    const nightOnly = suggestDqFix(item({ detId: 'mc', shift: 'night', kind: 'idof_no_window' }), { ...both, savedDs: 0 }, CTX)
+    expect(nightOnly.alternatives.map((o) => o.action)).toEqual(['file_idof_decrease'])
   })
 })

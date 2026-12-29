@@ -164,7 +164,7 @@ export function suggestDqFix(item: DqItem, ev: StoreEvidence, ctx: SuggestCtx): 
   // The only real fix is to file the reduction. Not on a saved-count store: one permanent row makes the ledger drop the
   // saved DAY count too (idofCoversStore), so the lone night decrease is never offered there.
   const removeNightPost = (): DqFix => {
-    if (ev.savedCount) warnings.push('This store runs on its saved guard count, so filing only a night reduction would also remove its day guards. Sort out its guard orders on the store page.')
+    if (ev.savedCount) warnings.push('This store runs on its saved guard count, not on a guard order, so a reduction should not be filed on its own. Sort out its guard orders on the store page.')
     return {
       ...base,
       primary: ev.savedCount ? openLink : fileIdof('decrease', 'This client has no night shift — file a reduction'),
@@ -190,12 +190,14 @@ export function suggestDqFix(item: DqItem, ev: StoreEvidence, ctx: SuggestCtx): 
         warnings.push(`No ${shift} sound-offs in the last ${EVIDENCE_LOOKBACK_DAYS} days — confirm with the SA before scheduling this shift.`)
         saNote = buildSaNote(item.store, shift)
       }
+      // Same ledger rule as removeNightPost: a lone reduction on a saved-count store also drops the other shift's saved guards.
+      const dropsOtherShift = ev.savedCount && ((shift === 'day' ? ev.savedNs : ev.savedDs) ?? 0) > 0
       return {
         ...base,
         primary: halfFilled
           ? openLink
           : { action: 'fill_window', label: window ? `Add ${shift} shift times ${window.start}–${window.end}` : `Add ${shift} shift times`, shift, section: 'master-lists', window },
-        alternatives: [fileIdof('decrease', `The ${shift} post was cut — file a reduction`)],
+        alternatives: !dropsOtherShift ? [fileIdof('decrease', `The ${shift} post was cut — file a reduction`)] : halfFilled ? [] : [openLink],
         evidence, warnings, saNote,
       }
     }

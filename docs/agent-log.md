@@ -300,3 +300,4 @@ full record.
 - 2026-12-29 · #551 · Store Shifts: suggested start times fit early sign-ins, cancelled guard orders stop counting (#528, #543, #544) · risk high · rounds 2 · arbiter 0 · blocked · Codex 7d: 573 runs (223 high)
 - 2026-12-29 · #545 · Supervisors roster: shorter rows and one summary line; four wrong-information fixes in the portal · risk high · rounds 1 · arbiter 0 · blocked · Codex 7d: 573 runs (223 high)
 - 2026-12-29 · #552 · CLAUDE.md: the docs allowlist sentence names docs/guides too (#549) · risk medium · rounds 1 · arbiter 0 · blocked · Codex 7d: 573 runs (223 high)
+- 2026-12-29 · #554 · 7th-Day Duty pages load the whole list in one read, and the reason form names the site of each day (#517, #541) · risk high · rounds 1 · arbiter 0 · blocked · Codex 7d: 575 runs (225 high)

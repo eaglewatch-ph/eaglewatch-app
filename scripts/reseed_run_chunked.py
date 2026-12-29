@@ -210,7 +210,8 @@ def run_stale_leave_sweep(url: str, key: str, apply: bool) -> None:
 def recheck_batch(batch_rows: list[dict], chunk_no: int, url: str, key: str,
                   expected: dict | None, name_code_conflicts: list[dict]) -> list[dict]:
     """Layer 2 of #1828 (apply only): re-read the employees and drop, from THIS chunk, the rows whose code now
-    resolves to a different person. Drops are appended to `name_code_conflicts` and printed; the payload is rebuilt
+    resolves to a different person, or that reach one employee by the same previous code (#487; the batch is judged as
+    ONE chunk, as the RPC matches it). Drops are appended to `name_code_conflicts` and printed; the payload is rebuilt
     from the kept rows (`_row_to_json` stays the only serializer). `expected` is the simulated code -> name index
     after the previous chunk: any difference from the re-read is a WARNING line naming only the code (another
     writer, or an RPC effect the simulation modelled wrongly)."""
@@ -222,7 +223,7 @@ def recheck_batch(batch_rows: list[dict], chunk_no: int, url: str, key: str,
         if len(differ) > 20:
             print(f"  WARNING: {len(differ) - 20} more codes differ from the simulated run")
     kept = list(batch_rows)
-    dropped = r.drop_name_code_conflicts(kept, name_by_code)
+    dropped = r.drop_chunked_name_code_conflicts(kept, name_by_code, len(kept))
     r.tag_sheet_rows(dropped, batch_rows)
     if dropped:
         name_code_conflicts.extend(dropped)

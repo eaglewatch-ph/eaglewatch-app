@@ -264,6 +264,23 @@ describe('the chunked runner re-checks each later chunk against a fresh DB read 
     expect(r.calls.get).toBe(2)
     expect(dropped(r.out)).toHaveLength(1)
   })
+
+  // bug caught: the re-check judging rows one by one, so two rows that reach one employee by the same previous code (held only by the re-read) are
+  // both sent and the RPC applies whichever code it picks
+  it('holds back both rows of a later chunk that reach one employee by the same previous code, and sends their neighbour (#487)', () => {
+    const rows = [
+      A(), R(), row('20002', 'Beta, Two'),
+      row('80000', TAVOLO, ['90000'], 5), row('70000', 'Tavolo, Quenti', ['90000'], 6), row('40000', 'Delta, Four'),
+    ]
+    const r = run(rows, [[], [emp('90000', TAVOLO)]], true, 3)
+    expect(r.calls.rpc).toEqual([['10000', '30000', '20002'], ['40000']])
+    expect(r.out).toContain('HELD BACK 2 row(s) before chunk 2: rows in the same part of the sheet name the same previous code.')
+    expect(r.out).toContain('code 80000 (sheet row 5): another row in the same part of the sheet names the same previous code 90000')
+    expect(r.out).toContain('code 70000 (sheet row 6): another row in the same part of the sheet names the same previous code 90000')
+    expect(r.out).toContain('rows held back (same previous code as another row of their chunk): 2')
+    expect(summaryCount(r.out)).toBe(0)
+    expect(r.out).not.toContain('Tavolo')
+  })
 })
 
 describe('the phone / civil-status figures of a preview split into chunks are unknown, never a number', () => {

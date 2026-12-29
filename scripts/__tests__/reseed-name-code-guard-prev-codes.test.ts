@@ -267,13 +267,15 @@ describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', (
   })
 
   it('two rows of one chunk reaching one employee by previous code are both held back, so the employee keeps its code (#487)', () => {
-    // The RPC's UPDATE would apply either row's code, so neither is sent. Q2 then still finds the employee under 90000.
+    // The RPC's UPDATE would apply either row's code, so neither is sent. In the next chunk the employee is still under 90000.
     const a = P({ guard_code: '80000', prev_codes: ['90000'] })
     const b = P({ guard_code: '70000', prev_codes: ['90000'] })
     const q = Q({ prev_codes: ['80000'] })
     const q2 = Q({ guard_code: '20002', prev_codes: ['90000'] })
-    const r = runChunks([a, b, q, q2], { '90000': TAVOLO }, 2)
-    expect(r.kept).toEqual(['20001'])
+    // Two kept rows fill chunk 1, so Q and Q2 are judged against the index AFTER that chunk's effects.
+    const fill = [P({ guard_code: '30000', name: 'Gamma, Three' }), P({ guard_code: '40000', name: 'Delta, Four' })]
+    const r = runChunks([a, b, ...fill, q, q2], { '90000': TAVOLO }, 2)
+    expect(r.kept).toEqual(['30000', '40000', '20001'])
     expect(r.dropped.map((d) => [d.guard_code, d.matched_by, d.matched_code])).toEqual([
       ['80000', 'prev_code_shared', '90000'],
       ['70000', 'prev_code_shared', '90000'],
@@ -285,7 +287,8 @@ describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', (
   it('held-back rows free their chunk slots, and a third sharing row that slides in is held back too (#487)', () => {
     // Chunk size 2: P and Q end up in the SAME chunk (so Q is kept) only if none of the three sharing rows takes a slot.
     const [a, b, c] = ['80000', '70000', '60000'].map((code) => P({ guard_code: code, prev_codes: ['90000'] }))
-    const r = runChunks([a, b, P(), c, Q()], { '90000': TAVOLO }, 2)
+    // P has its own name, so it really creates 14600: a Q in a later chunk would be dropped.
+    const r = runChunks([a, b, P({ name: 'Delta, Four' }), c, Q()], { '90000': TAVOLO }, 2)
     expect(r.kept).toEqual(['14600', '20001'])
     expect(r.dropped.map((d) => [d.guard_code, d.matched_by])).toEqual([
       ['80000', 'prev_code_shared'],

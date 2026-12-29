@@ -1,3 +1,5 @@
+'use client'
+
 // Shown on the Supervisors / Security Assistants roster when the URL carries a
 // `?status=<permanent-out>` filter (e.g. an old `?status=resigned` bookmark).
 // Those rosters hide permanent-out personnel (their detachment_supervisors rows
@@ -7,6 +9,7 @@
 import Link from 'next/link'
 import { STATUS_LABELS } from '@/lib/employees'
 import { isPermanentOutStatus } from '@/lib/employee-statuses'
+import { cancelUrlDraftsOnTab } from '@/lib/url-draft-registry'
 import type { EmployeeStatus } from '@/types/master-lists'
 
 export default function PermanentOutBookmarkNotice({
@@ -46,6 +49,7 @@ export default function PermanentOutBookmarkNotice({
           {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
           <Link
             href={permanentOutHref}
+            onNavigate={() => cancelUrlDraftsOnTab(permanentOutHref)}
             className="font-semibold underline underline-offset-2 hover:no-underline"
           >
             Open the Permanent Out tab →

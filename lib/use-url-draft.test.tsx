@@ -1,6 +1,21 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { renderHook, act, cleanup } from '@testing-library/react'
+import { renderHook, act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { LinkTabs } from '@/components/ui/link-tabs'
+import PermanentOutBookmarkNotice from '@/app/dashboard/admin/human-resources/PermanentOutBookmarkNotice'
+import { onRouterTransitionStart } from '@/instrumentation-client'
 import { useUrlDraft, flushPendingUrlDrafts } from './use-url-draft'
+
+// instrumentation-client starts error monitoring when imported; only its navigation hook is under test.
+vi.mock('@/lib/monitoring/sentry-lazy', () => ({ loadSentry: async () => {}, onSentryReady: () => {} }))
+vi.mock('@/lib/monitoring/pre-init-capture', () => ({ installPreInitCapture: () => {} }))
+vi.mock('@/lib/monitoring/hydration-signal', () => ({ installHydrationTap: () => {} }))
+vi.mock('@/lib/monitoring/hydration-redraw', () => ({ installRedrawRecorder: () => ({ take: () => null, stop: () => {} }) }))
+// Stands in for the real Link: onNavigate runs on a plain click.
+vi.mock('next/link', () => ({
+  default: ({ href, onNavigate, scroll: _scroll, children, ...rest }: React.ComponentProps<'a'> & { href: string; scroll?: boolean; onNavigate?: () => void }) => (
+    <a {...rest} href={href} onClick={(e) => { e.preventDefault(); onNavigate?.() }}>{children}</a>
+  ),
+}))
 
 // The shared FilterBar's own suite (components/admin/queue-page/__tests__/
 // FilterBar.search.test.tsx) already covers the debounced path end-to-end.
@@ -130,5 +145,79 @@ describe('useUrlDraft', () => {
     await act(async () => { flushPendingUrlDrafts() })
     await act(async () => { vi.advanceTimersByTime(1000) })
     expect(onCommit).toHaveBeenCalledExactlyOnceWith('ana')
+  })
+
+  // The box stays mounted while the next page loads: its late write pushed the old page over the one just chosen.
+  // A filter, sort or page write is a navigation too, and dropping the search then would lose what was typed.
+  it.each([
+    { to: '/dashboard/other', writes: 0 },
+    { to: 'http://localhost:3000/dashboard/other?q=x', writes: 0 },
+    { to: '/dashboard/list?page=2', writes: 1 },
+    { to: '?sort=name', writes: 1 },
+  ])('a navigation to $to leaves $writes waiting write(s)', async ({ to, writes }) => {
+    window.history.replaceState(null, '', '/dashboard/list')
+    const onCommit = vi.fn()
+    const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
+
+    await act(async () => { result.current.setDraft('ana') })
+    await act(async () => { onRouterTransitionStart(to, 'push') })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+
+    expect(onCommit).toHaveBeenCalledTimes(writes)
+    window.history.replaceState(null, '', '/')
+  })
+
+  // On Back the address has already moved when the navigation starts, so the late write pulled the user forward again,
+  // or put the search on the view gone back to when both share the pathname.
+  it.each(['/dashboard/home', '/dashboard/list?view=promotions'])('Back to %s drops a waiting search', async (back) => {
+    window.history.replaceState(null, '', '/dashboard/list')
+    const onCommit = vi.fn()
+    const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
+
+    await act(async () => { result.current.setDraft('ana') })
+    window.history.replaceState(null, '', back)
+    await act(async () => { onRouterTransitionStart(window.location.href, 'traverse') })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+
+    expect(onCommit).not.toHaveBeenCalled()
+    window.history.replaceState(null, '', '/')
+  })
+
+  // The tabs keep the pathname, so the navigation itself cannot tell them from a filter write.
+  // The current tab's own link changes nothing, and dropping the search there left typed text that never ran.
+  // With another param in the URL that link does reset it: the search is dropped, and its text must go too.
+  it.each([
+    { at: '/list?view=a', tab: 'Other tab', writes: 0, box: '' },
+    { at: '/list?view=a', tab: 'This tab', writes: 1, box: 'ana' },
+    { at: '/list?view=a&page=2', tab: 'This tab', writes: 0, box: '' },
+  ])('at $at a click on $tab leaves $writes waiting write(s)', async ({ at, tab, writes, box }) => {
+    window.history.replaceState(null, '', at)
+    const onCommit = vi.fn()
+    const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
+    render(<LinkTabs label="Views" current="a" items={[{ id: 'a', label: 'This tab', href: '/list?view=a' }, { id: 'b', label: 'Other tab', href: '/list?view=b' }]} />)
+
+    await act(async () => { result.current.setDraft('ana') })
+    await act(async () => { fireEvent.click(screen.getByRole('link', { name: tab })) })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+
+    expect(onCommit).toHaveBeenCalledTimes(writes)
+    expect(result.current.draft).toBe(box)
+    window.history.replaceState(null, '', '/')
+  })
+
+  // The roster's notice opens a tab without LinkTabs: the late search wrote the roster view back over it.
+  it('the Permanent Out notice link drops a waiting search', async () => {
+    window.history.replaceState(null, '', '/list?status=resigned')
+    const onCommit = vi.fn()
+    const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
+    render(<PermanentOutBookmarkNotice status="resigned" permanentOutHref="/list?view=permanent_out" />)
+
+    await act(async () => { result.current.setDraft('ana') })
+    await act(async () => { fireEvent.click(screen.getByRole('link', { name: /Permanent Out tab/ })) })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+
+    expect(onCommit).not.toHaveBeenCalled()
+    expect(result.current.draft).toBe('')
+    window.history.replaceState(null, '', '/')
   })
 })

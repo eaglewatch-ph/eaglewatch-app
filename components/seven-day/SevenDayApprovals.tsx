@@ -5,6 +5,7 @@
 // Waiting comes from the approval list, every other status from the overview read: no number mixes the two.
 import { useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { StatusChip } from '@/components/ui/status-chip'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
@@ -16,8 +17,8 @@ import {
 } from '@/lib/seven-day/overview'
 import type { SevenDayRights } from '@/lib/seven-day/rights'
 import type { SummaryRef } from '@/lib/seven-day/summary'
-import type { SevenDayAdvance, SevenDayClientKind, SevenDayDay, SevenDayGroup } from '@/lib/seven-day/types'
-import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
+import { SEVEN_DAY_MAX_BULK_CASES, type SevenDayAdvance, type SevenDayClientKind, type SevenDayDay, type SevenDayGroup } from '@/lib/seven-day/types'
+import { TAP_ICON_MD, TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { AdvanceRequestRow } from './AdvanceRequestRow'
 import { DecideDialog, type DecideOutcome, type DecideTarget } from './DecideDialog'
 import { HistoryDrawer } from './HistoryDrawer'
@@ -27,7 +28,7 @@ import { BulkBar, BulkOutcomeNotice } from './approvals/BulkBar'
 import { OverviewCaseList } from './approvals/OverviewCaseList'
 import { SaTable } from './approvals/SaTable'
 import { StatusTotals } from './approvals/StatusTotals'
-import { casesAtSa, groupBySa, groupCaseKey, matchesGuard, VIEW_LABELS, waitingRows, type SaGroup, type Ticks, type WaitingRow } from './approvals/model'
+import { casesAtSa, groupBySa, groupCaseKey, matchesGuard, saTick, VIEW_LABELS, waitingRows, type SaGroup, type Ticks, type WaitingRow } from './approvals/model'
 import { useApprovalFilters } from './approvals/use-approval-filters'
 import { useBulkApprove } from './approvals/use-bulk-approve'
 import { CLIENT_LABELS, guardLabel } from './helpers'
@@ -131,6 +132,25 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
     }
   }
 
+  function saHeading(group: SaGroup<WaitingRow>, sa: SummaryRef) {
+    const all = rights.canDecide ? saTick(group.items, bulk.selection, bulk.ticks, viewerId, excluded) : null
+    return (
+      <div>
+        <div className="flex flex-wrap items-center gap-x-3">
+          <h3 className="min-w-0 break-words text-sm font-semibold">{sa.name}</h3>
+          {all && (
+            <label className={`${TAP_ICON_MD} inline-flex shrink-0 items-center gap-2 text-sm`}>
+              <Checkbox aria-label={`Tick all cases of ${sa.name}`} checked={all.state} disabled={!all.add.length && all.state === false}
+                onCheckedChange={() => bulk.tick(all.add.length ? all.add : all.days, all.add.length > 0)} />
+              Tick all
+            </label>
+          )}
+        </div>
+        {all?.limited && <p className="text-sm text-muted-foreground">One approval takes up to {SEVEN_DAY_MAX_BULK_CASES} cases. Approve the ticked ones, then tick the rest.</p>}
+      </div>
+    )
+  }
+
   const hiddenAdvance = !!list && list.advanceForApproval > list.advance.length
   const nothingWaiting = waiting.length === 0 && waitingAdvance.length === 0 && !hiddenAdvance && !list?.truncated
 
@@ -148,7 +168,7 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
           {rows.length === 0 && <p className="text-sm text-muted-foreground">No duty cases to show.</p>}
           {rowGroups.map((g) => (
             <div key={g.sa?.id ?? 'all'} className="space-y-2">
-              {g.sa && <h3 className="text-sm font-semibold">{g.sa.name}</h3>}
+              {g.sa && saHeading(g, g.sa)}
               <div className="hidden rounded-lg border bg-card md:block">
                 <table aria-label={g.sa ? `Duty cases of ${g.sa.name}` : 'All duty cases'} className="w-full table-fixed text-sm">
                   <thead>
@@ -220,7 +240,7 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
       />
       <p className="text-xs text-muted-foreground">A case is one guard&apos;s straight duty, counted once at each stage its days are in.</p>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {sasOk && (
           <select aria-label="Security Assistant" value={sa} onChange={(e) => setFilter({ sa: e.target.value })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
             <option value="">All SAs</option>

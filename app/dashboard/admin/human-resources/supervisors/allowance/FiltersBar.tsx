@@ -1,7 +1,6 @@
 'use client'
 
-import { useSearchParams } from 'next/navigation'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -12,9 +11,10 @@ import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { download } from '@/lib/share-or-download'
 import { actionFailureText, failedText } from '@/lib/ui/failure-text'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
-import { flushPendingUrlDrafts, useUrlDraft } from '@/lib/use-url-draft'
+import { flushPendingUrlDrafts } from '@/lib/use-url-draft'
 import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
+import { useFilterBar } from '../use-filter-bar'
 import { exportByClientCsv, exportBySupervisorCsv } from './actions'
 
 // The URL codes parseReviewFilters reads, with their full names.
@@ -39,8 +39,6 @@ const filtersIn = (sp: Pick<URLSearchParams, 'get'>): Filters => ({
   nonzero: sp.get('nonzero') === '0' ? '0' : '',
   asOf: sp.get('asOf') ?? '',
 })
-const keyOf = (f: Filters) => JSON.stringify([f.q, f.client, f.city, f.position, f.nonzero, f.asOf])
-
 const SELECT_CLASS = cn(TAP_SELECT_MD, 'w-full rounded-md border border-input bg-background px-2 py-1 text-base md:w-auto md:max-w-64 md:text-sm')
 
 export default function FiltersBar({ tab, clients, cities, today }: {
@@ -50,63 +48,11 @@ export default function FiltersBar({ tab, clients, cities, today }: {
   /** The server's day when it rendered the rows: what a URL with no As of shows. */
   today: string
 }) {
-  const sp = useSearchParams()
-  const { readParams, writeParams } = useUrlParams()
-  const urlFilters = filtersIn(sp)
-  const [picks, setPicks] = useState(urlFilters)
+  const { readParams } = useUrlParams()
   // What the date box holds while it is being typed; null = the date in the filters.
   const [typedDate, setTypedDate] = useState<string | null>(null)
   const [downloading, setDownloading] = useState(false)
-  const url = sp.toString()
-  const sent = useRef(keyOf(urlFilters)) // the filters this bar last wrote or took from the URL
-
-  function push(next: Filters) {
-    writeParams((params) => {
-      params.set('view', 'allowance')
-      for (const [k, v] of Object.entries(next)) {
-        if (v.trim()) params.set(k, v.trim()); else params.delete(k)
-      }
-      params.delete('page') // any filter change resets to page 1
-      sent.current = keyOf(filtersIn(params))
-    }, { push: true })
-  }
-
-  // The shared draft hook, so Download CSV can write a search still inside the debounce.
-  const search = useUrlDraft(urlFilters.q, (q) => push({ ...picks, q }), { debounceMs: 400 })
-
-  // Puts the controls on `next` and drops a search still waiting.
-  function adopt(next: Filters) {
-    sent.current = keyOf(next)
-    search.markCommitted(next.q)
-    search.setDraft(next.q)
-    setPicks(next)
-    setTypedDate(null)
-  }
-
-  // Back / Forward drops a waiting search even when the filters stay the same; a link fires no popstate.
-  const adoptRef = useRef(adopt)
-  adoptRef.current = adopt
-  useEffect(() => {
-    const onPopState = () => adoptRef.current(filtersIn(new URLSearchParams(window.location.search)))
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
-  }, [])
-
-  // Follow an outside change (a link, Clear filters). Where the URL is heading is this URL, or a newer write still
-  // loading: while it carries the filters this bar sent, its own write or a page link landed, so newer typing and picks
-  // stay. Clear filters replaces that write, also when it lands on an older one.
-  useEffect(() => {
-    if (keyOf(filtersIn(readParams())) !== sent.current) adopt(filtersIn(sp))
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- URL changes only: a fresh pick must not be reverted before it lands
-  }, [url])
-
-  function change(update: Partial<Filters>) {
-    const next = { ...picks, q: search.draft, ...update }
-    setPicks(next)
-    search.setDraft(next.q)
-    search.markCommitted(next.q) // this write carries the typed search too
-    push(next)
-  }
+  const { picks, search, change } = useFilterBar({ view: 'allowance', filtersIn, onAdopt: () => setTypedDate(null) })
 
   // A date box reports every keystroke: typing a year passes through 0002, 0020 and 0202.
   function typeDate(value: string) {

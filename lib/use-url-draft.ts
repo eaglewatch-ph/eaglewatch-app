@@ -39,13 +39,9 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { registerUrlDraft } from '@/lib/url-draft-registry'
 
-const pendingFlushes = new Set<() => void>()
-
-/** Commit every debounced draft that has not been written yet, for an action that reads the URL right now. */
-export function flushPendingUrlDrafts(): void {
-  for (const flush of pendingFlushes) flush()
-}
+export { flushPendingUrlDrafts } from '@/lib/url-draft-registry'
 
 export interface UseUrlDraftOptions {
   /** Auto-commit `debounceMs` after the last keystroke. 0 (default) disables
@@ -88,6 +84,7 @@ export function useUrlDraft(
   const draftRef = useRef(draft)
   draftRef.current = draft
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const typedOnRef = useRef('')
 
   // What WE last committed. Only `commit()` writes to it — never a keystroke
   // handler — so a value in flight (debounced, not yet actually sent) never
@@ -150,6 +147,7 @@ export function useUrlDraft(
   useEffect(() => {
     if (!debounceMs) return
     if (draft === lastCommittedRef.current) return
+    typedOnRef.current = window.location.pathname
     debounceRef.current = setTimeout(() => commit(draft), debounceMs)
     // Nulls the ref too: a non-null ref is what tells a flush a write is still owed.
     return cancelPendingCommit
@@ -158,10 +156,17 @@ export function useUrlDraft(
 
   useEffect(() => {
     if (!debounceMs) return
-    const flush = () => { if (debounceRef.current) commit(draftRef.current) }
-    pendingFlushes.add(flush)
-    return () => { pendingFlushes.delete(flush) }
-  }, [debounceMs, commit])
+    return registerUrlDraft({
+      flush: () => { if (debounceRef.current) commit(draftRef.current) },
+      cancel: () => {
+        if (!debounceRef.current) return
+        cancelPendingCommit()
+        // The write will never run, so its text must not stay in the box.
+        setDraft(lastCommittedRef.current)
+      },
+      typedOn: () => typedOnRef.current,
+    })
+  }, [debounceMs, commit, cancelPendingCommit])
 
   return { draft, setDraft, commit, markCommitted, cancelPendingCommit }
 }

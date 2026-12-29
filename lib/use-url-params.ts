@@ -78,6 +78,14 @@ type Optimistic = {
 
 let optimistic: Optimistic | null = null
 
+const writeListeners = new Set<(next: URLSearchParams) => void>()
+
+/** Hear every write as it is made: `useSearchParams()` shows a navigating one only once it lands. */
+export function subscribeUrlWrites(listener: (next: URLSearchParams) => void): () => void {
+  writeListeners.add(listener)
+  return () => { writeListeners.delete(listener) }
+}
+
 /** Exported for tests — module state outlives a single render tree. */
 export function __resetUrlParamsOptimistic(): void {
   optimistic = null
@@ -165,6 +173,7 @@ export function useUrlParams() {
         // would leave `navigating` stuck true and needlessly upgrade later shallow writes.
         navigating: (carry?.navigating ?? false) || (navigates && next !== (carry?.latest ?? live)),
       }
+      for (const listener of writeListeners) listener(new URLSearchParams(next))
       const href = next ? `${pathname}?${next}` : pathname
       // Native History API — no navigation, no RSC round-trip. Next patches
       // pushState/replaceState and syncs useSearchParams from them, so the

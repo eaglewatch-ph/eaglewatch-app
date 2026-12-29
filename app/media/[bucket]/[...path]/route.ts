@@ -40,6 +40,8 @@ async function recordOpen(userId: string, ref: MediaRef): Promise<boolean> {
   return false
 }
 
+// authz-ok: delegates to canOpenMedia in lib/storage/media-access.ts, which admits staff or the uploader of the object; the
+// session and an active profile are required above it.
 export async function GET(request: NextRequest): Promise<Response> {
   // The path as sent (dot segments already collapsed by the URL parser): the one (bucket, key) checked, recorded and signed.
   const { pathname, search } = request.nextUrl

@@ -117,7 +117,10 @@ function timesText(
   // No window despite sound-offs: they are all SA-entered date stamps, so there is no time to suggest.
   if (!window) return `${count} without a sign-in time — enter hours`
   const { start } = window
-  if ((c.timedStarts ?? c.starts) < SOME_MIN_STARTS) return `${count} · start ${start}`
+  if ((c.timedStarts ?? c.starts) < SOME_MIN_STARTS) {
+    const timed = c.timedStarts == null ? '' : ` · ${c.timedStarts} ${plural(c.timedStarts, 'sign-in time', 'sign-in times')}`
+    return `${count}${timed} · start ${start}`
+  }
   const pct = Math.round((c.startShare ?? 0) * 100)
   const fit = `${pct}%${c.timedStarts == null ? '' : ` of ${c.timedStarts} sign-in times`} fit a ${start} start`
   if ((c.startShare ?? 0) < MIN_SHARE) return `Start times vary (${fit})`
